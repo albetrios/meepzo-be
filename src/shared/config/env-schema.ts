@@ -365,7 +365,7 @@ const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
     meta: {
       allowed: 'true | false (or 1 | 0)',
       description:
-        'Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain). Off keeps the previous behaviour.',
+        'Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain, and settings version 2 so servers without the fence take no tickets). Off keeps the previous behaviour.',
     },
   }),
   RESUME_SWEEPS_ENABLED: envVar({

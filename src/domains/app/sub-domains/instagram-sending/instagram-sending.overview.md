@@ -133,7 +133,12 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `claimStep` (her erasure, the automation or broadcast gone, the reply lane's line and `waiting_count`) and writes
   the attempt with `call_started_at` and the payload fingerprint; the lease is checked right before the call (run out
   → no call, back to `waiting`); Meta's id is written first in its own unfenced commit
-  (`recordProviderMessageId`, duplicate net 1), and the result save is fenced by the attempt's start. With the flag
+  (`recordProviderMessageId`, duplicate net 1), and the result save is fenced by the attempt's start. **The deploy
+  drain** (R9, K6, SNM8): a worker whose shutdown began takes no ticket (back at once) and no claim (`draining`); the
+  call and its save run as started work (`startWorkUnlessDraining`,
+  `src/infrastructure/queue/worker-runtime/worker-drain.util.ts`) that the shutdown awaits before its pools close,
+  and a claim whose call had not started when the shutdown began goes back to `waiting`, its counts given back — so a
+  deploy leaves no `unknown` for a call that never started (AC-7). With the flag
   off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save).
 - `instagram-slow-lane.service.ts` — `InstagramSlowLaneRules` (R43, WC-5): opening DMs as private replies, one per
   box (3600 ÷ the opening hour limit — 600, ≤ 700, 150 for a new account's 7 days; doubled at half speed or Meta's
@@ -233,7 +238,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   them. A plan stop on the account and an error stop on a lane both hold, and both must end.
 - **Sending is off unless switched on and matched** (SN7, D20): `SENDING_ENABLED` (default `false`) and
   `SENDING_ENVIRONMENT_ID` equal to the row's `environment_id`; a server older than the row's minimum compatible
-  settings version takes no tickets, an older but compatible one does (P95).
+  settings version takes no tickets, an older but compatible one does (P95). The fenced send is an incompatible
+  release (R10, SN12): with `SEND_FENCE_ENABLED` a server's versions are both `SEND_FENCE_SETTINGS_VERSION` (2), off
+  they stay 1 (`readSendingSettingsVersions`) — so once a fenced server wrote its version, a server without the fence
+  takes no tickets until the minimum is lowered (`docs/deployment/runbooks/rollback-deploy.md` › Rolling back across
+  the send fence).
 - **A lane step joins its caller's unit of work** (the pick, the disconnect, the swap commit with it); a wake runs after
   commit.
 - **Meta's usage is the connection's** (P51, SN23): every Meta call of this sub-domain reads its pace through

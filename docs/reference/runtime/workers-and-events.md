@@ -314,7 +314,7 @@ Operational sizing per family is documented in [resource-limits.md → Worker Po
 - Workers return `{ worker, queueName, close }` (`WorkerHandle` in `bootstrap.ts`).
 - Bull Board lists each `-dlq` next to its source queue when enabled.
 - **Mirror bounds:** no worker consumes a `-dlq` mirror, so its snapshots stay `waiting` and BullMQ's `removeOnComplete` / `removeOnFail` never fire for them. A mirror holds at most `DEAD_LETTER_MIRROR_MAX_JOBS` (1,000) snapshots — past that a final failure is still recorded in `audit.dead_letter_jobs` and alerted, only not mirrored (`queue.dead_letter.mirror_full`) — and `trimDeadLetterQueueMirrors` removes snapshots older than 30 days on every DLQ-depth tick (`queue.dead_letter.trimmed`). A failure storm cannot fill the Redis every queue runs on.
-- On shutdown: close workers, then `closeDeadLetterQueues()`, then Redis (`src/worker.ts`).
+- On shutdown: drain the workers (`drainWorkerHandles` — each worker stops taking jobs and waits for its active ones, while the started work of `startWorkUnlessDraining` is awaited, all within the one shutdown budget), then `closeDeadLetterQueues()` and the producer queues, then Redis and Postgres last (`src/worker.ts`). With `SEND_FENCE_ENABLED` the Instagram send core registers each Meta call and its save as started work; a send claimed but not yet calling when shutdown begins goes back to `waiting` (fix-dm-engine-hardening K6, SNM8).
 - **Poison messages** (payload that fails `*.job.schema.ts` validation) never burn the retry budget: each worker entry point validates `job.data` via `parseJobDataOrDeadLetter` (`src/infrastructure/queue/dlq/poison-job.util.ts`), which records the dead-letter (Postgres + Redis mirror) and throws BullMQ `UnrecoverableError`, marked `markDeadLetterRecorded`, so remaining attempts are skipped. `attachDeadLetterAndAlerting` alerts on it without a second record. The producer-side `parseBullMQJobData` still throws a plain error — enqueue is not a retry path.
 
 ## Distributed tracing across the queue
@@ -369,7 +369,7 @@ The full rule set is [queue-and-worker-rules.md](queue-and-worker-rules.md); in 
 2. **Handle** — Register once via `registerEventHandlers()`; validate payload, enqueue job, catch/log (do not throw to HTTP).
 3. **Work** — Worker: switch on `job.name`, structured logs, idempotent when possible. A queue whose every job calls one third-party provider is created with `createProviderPausableWorker` ([Provider outage pause](#provider-outage-pause)).
 4. **Bootstrap** — Retention schedules in `scheduler.ts`; domain workers in `bootstrap.ts` (from `src/worker.ts`).
-5. **Shutdown** — SIGTERM/SIGINT: close workers, `closeDeadLetterQueues()`, close Redis, exit 0.
+5. **Shutdown** — SIGTERM/SIGINT: `drainWorkerHandles` (no new job, started work awaited, unstarted work put back by its owner), `closeDeadLetterQueues()` and the producer queues, close Redis and Postgres last, exit 0.
 
 ---
 

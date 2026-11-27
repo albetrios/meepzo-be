@@ -161,7 +161,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-path-to-production/SKILL.md",
-      "computedHash": "51c7fa5ab03155f601eafe9f64176a378484f76653e430bce71dd9bbae6d1da0"
+      "computedHash": "78ab64e97189a10e0cbca5d8bed5cc1ad6a8cc60f2b07d0266965271f75eb447"
     },
     "be-pr-babysit": {
       "source": "local",
@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "4701928bf912750b66edeeb1b3f267a05a79e334f82b273c50e05099d1655e88"
+      "computedHash": "bde08644972765af947db7351c0028eb05bcaeb632473e19561009c3cf267e4f"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

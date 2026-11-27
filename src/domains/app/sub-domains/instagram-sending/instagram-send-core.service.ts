@@ -9,6 +9,8 @@ import {
   type LeasedClaim,
   runLeasedClaim,
 } from '@/infrastructure/queue/worker-runtime/leased-claim.util.js';
+import { hasShutdownStarted } from '@/infrastructure/queue/worker-runtime/shutdown-timing.util.js';
+import { startWorkUnlessDraining } from '@/infrastructure/queue/worker-runtime/worker-drain.util.js';
 import { env } from '@/shared/config/env.config.js';
 import { NotFoundError } from '@/shared/errors/auth.error.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -715,6 +717,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         waitReason: null,
       };
     }
+    if (result.kind === 'refused' && result.reason === 'draining') {
+      // K6: this worker is shutting down — the next turn goes at once, on another server.
+      return { nextRunAt: now, isHeld: false, waitReason: 'box' };
+    }
     if (
       result.kind === 'refused' &&
       (result.reason === 'hour_limit' || result.reason === 'gate_one')
@@ -973,7 +979,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context: InstagramSendTicketContext;
   }): Promise<void> {
     if (result.kind === 'refused') {
-      if (result.reason === 'person_busy') {
+      if (result.reason === 'draining') {
+        // K6: this worker is shutting down — the ticket goes back at once, for another server.
+        await context.returnTicket(0);
+      } else if (result.reason === 'person_busy') {
         await context.returnTicket(FAST_LANE_SETTINGS.personBusyRetryMilliseconds);
       } else if (result.reason === 'fast_busy' || result.reason === 'month_busy') {
         await context.returnTicket(FAST_LANE_SETTINGS.accountBusyRetryMilliseconds);
@@ -1204,7 +1213,11 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
    *   go is skipped from `waiting`. Then one leased claim ({@link runLeasedClaim}): gate 2, her
    *   hour, the month, the composition's last-moment checks and writes, and the attempt with
    *   `call_started_at` and the payload fingerprint. {@link sendClaimed} checks the lease right
-   *   before the call and writes Meta's id first.
+   *   before the call and writes Meta's id first. The deploy drain (K6, SNM8): a worker whose
+   *   shutdown began refuses `draining` before the claim (nothing claimed); after the claim the
+   *   call and its save run as started work (`startWorkUnlessDraining`), which the shutdown awaits
+   *   before the pools close — a shutdown that began first puts the claim back to `waiting`, its
+   *   counts given back (the lease-lost path).
    * - **Failure modes:** a slot miss or a database error before the claim propagates (nothing was
    *   sent, the ticket goes back); a composition that fails reads `not_composed` (the message keeps
    *   waiting); after the claim, as {@link sendClaimed}.
@@ -1261,6 +1274,8 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     const monthPeriod = message.is_counted_as_direct_message
       ? await this.dependencies.readMonthPeriod?.(scope)
       : undefined;
+    // K6, SNM8: a worker shutting down takes no new claim — the message keeps waiting.
+    if (hasShutdownStarted()) return { kind: 'refused', reason: 'draining' };
     const { claimed: claim, lease } = await runLeasedClaim({
       leaseMilliseconds: SETTINGS.leaseSeconds * MILLISECONDS_PER_SECOND,
       clock: this.clock,
@@ -1472,11 +1487,79 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       });
       return result;
     }
-    if (prepared?.lease != null && !prepared.lease.isLeaseHeld()) {
+    if (prepared === undefined) {
+      return this.callAndSettle({
+        target,
+        access,
+        message,
+        attempt,
+        composition,
+        file,
+        settle,
+        context,
+      });
+    }
+    if (prepared.lease !== null && !prepared.lease.isLeaseHeld()) {
       // SNM1: the repair may own the row by now — never call Meta; it waits again if still ours.
       logger.warn({ instagramMessagePublicId: message.public_id }, 'app.instagram_send.lease_lost');
       return settle({ reading: readingOf('never_connected'), outcome: LEASE_LOST_BEFORE_CALL });
     }
+    // K6, SNM8: the call and its save are started work the shutdown waits for; once the shutdown
+    // began, a claim whose call has not started goes back to waiting, its counts given back.
+    const started = startWorkUnlessDraining(() =>
+      this.callAndSettle({
+        target,
+        access,
+        message,
+        attempt,
+        composition,
+        file,
+        settle,
+        context,
+        isIdRecordedFirst: true,
+      }),
+    );
+    if (started !== null) return started;
+    logger.info(
+      { instagramMessagePublicId: message.public_id },
+      'app.instagram_send.drained_before_call',
+    );
+    return settle({ reading: readingOf('never_connected'), outcome: LEASE_LOST_BEFORE_CALL });
+  }
+
+  /**
+   * The Meta call of a claimed, composed message with its file ready, then the save and the stops.
+   * `isIdRecordedFirst` — the fenced send (SNM2): Meta's id gets its own commit before the save.
+   */
+  private async callAndSettle({
+    target,
+    access,
+    message,
+    attempt,
+    composition,
+    file,
+    settle,
+    context,
+    isIdRecordedFirst = false,
+  }: {
+    target: InstagramSendLaneTarget;
+    access: InstagramSendAccess;
+    message: InstagramMessageRow;
+    attempt: InstagramSendAttemptKey;
+    composition: Extract<InstagramSendComposition, { kind: 'send' }>;
+    file: { kind: 'ready'; attachmentId: string | null };
+    settle: (input: {
+      reading: InstagramSendErrorReading;
+      outcome?: InstagramSendOutcome | undefined;
+      instagramMessageId?: string | null | undefined;
+      durationMilliseconds?: number | null | undefined;
+    }) => Promise<InstagramSendResult>;
+    context: InstagramSendTicketContext;
+    isIdRecordedFirst?: boolean;
+  }): Promise<InstagramSendResult> {
+    const { scope } = target;
+    const lane = message.lane as InstagramSendLane;
+    const channel = message.channel as InstagramMessageChannel | null;
     const { reading, instagramMessageId, answerReason, callError, durationMilliseconds } =
       await this.callMeta({
         scope,
@@ -1491,7 +1574,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         { instagramMessagePublicId: message.public_id, metaMessageId: instagramMessageId },
         'app.instagram_send.sent',
       );
-      if (prepared !== undefined) {
+      if (isIdRecordedFirst) {
         await this.recordMetaIdFirst({ scope, message, attempt, instagramMessageId, context });
       }
     }

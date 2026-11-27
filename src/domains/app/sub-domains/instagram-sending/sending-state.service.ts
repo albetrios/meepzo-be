@@ -9,6 +9,7 @@ import { SendingStateRepository, type SendingStateRow } from './sending-state.re
 import {
   INSTAGRAM_SEND_CORE_SETTINGS,
   INSTAGRAM_SENDING_WATCH_SETTINGS,
+  SEND_FENCE_SETTINGS_VERSION,
   SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
   SENDING_SETTINGS_VERSION,
 } from './instagram-sending.constants.js';
@@ -64,6 +65,36 @@ export interface SendingCheck {
   /** This build's settings version. */
   serverSettingsVersion: string;
   checkedAt: Date;
+}
+
+/**
+ * This build's settings versions as the release writes them (D21, P95; fix-dm-engine-hardening
+ * § 6 SN12): with `SEND_FENCE_ENABLED` the fenced send's incompatible version for both, else
+ * today's {@link SENDING_SETTINGS_VERSION} and {@link SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION}.
+ *
+ * @remarks
+ * - **Algorithm:** reads the flag at call time; no other input.
+ * - **Failure modes:** none.
+ * - **Side effects:** none.
+ * - **Notes:** the one place the flag picks the versions — {@link SendingStateService.ensureSendingState}
+ *   writes them and {@link SendingStateService.checkSending} compares this server's version with the
+ *   stored minimum, so a server with the flag off counts as older once a fenced server wrote its
+ *   version (sending pauses there until the minimum is lowered, the rollback runbook's step).
+ */
+export function readSendingSettingsVersions(): {
+  settingsVersion: string;
+  minimumCompatibleSettingsVersion: string;
+} {
+  if (env.SEND_FENCE_ENABLED) {
+    return {
+      settingsVersion: SEND_FENCE_SETTINGS_VERSION,
+      minimumCompatibleSettingsVersion: SEND_FENCE_SETTINGS_VERSION,
+    };
+  }
+  return {
+    settingsVersion: SENDING_SETTINGS_VERSION,
+    minimumCompatibleSettingsVersion: SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
+  };
 }
 
 /** Whether whole-number version `left` is older than `right`. */
@@ -259,15 +290,9 @@ export class SendingStateService implements MetaAppUsageStore {
       scope: MAINTENANCE_SCOPE.SENDING_STATE,
       callback: async (databaseHandle) => {
         const repository = new SendingStateRepository(databaseHandle);
-        const created = await repository.insertIfMissing({
-          environmentId,
-          settingsVersion: SENDING_SETTINGS_VERSION,
-          minimumCompatibleSettingsVersion: SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
-        });
-        const state = await repository.raiseSettingsVersions({
-          settingsVersion: SENDING_SETTINGS_VERSION,
-          minimumCompatibleSettingsVersion: SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
-        });
+        const versions = readSendingSettingsVersions();
+        const created = await repository.insertIfMissing({ environmentId, ...versions });
+        const state = await repository.raiseSettingsVersions(versions);
         return { created, state };
       },
     });
@@ -296,17 +321,18 @@ export class SendingStateService implements MetaAppUsageStore {
   async checkSending(): Promise<SendingCheck> {
     const checkedAt = new Date(Date.now());
     const state = env.SENDING_ENABLED ? await this.readSendingState() : null;
+    const serverSettingsVersion = readSendingSettingsVersions().settingsVersion;
     const decision = decideSending({
       isSendingEnabled: env.SENDING_ENABLED,
       environmentId: env.SENDING_ENVIRONMENT_ID,
-      serverSettingsVersion: SENDING_SETTINGS_VERSION,
+      serverSettingsVersion,
       state,
     });
     return {
       ...decision,
       settingsVersion: state?.settings_version ?? null,
       minimumCompatibleSettingsVersion: state?.minimum_compatible_settings_version ?? null,
-      serverSettingsVersion: SENDING_SETTINGS_VERSION,
+      serverSettingsVersion,
       checkedAt,
     };
   }

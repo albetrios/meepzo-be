@@ -13,6 +13,11 @@ vi.mock('@/infrastructure/queue/dlq/poison-job.util.js', () => ({
   },
 }));
 
+import { env } from '@/shared/config/env.config.js';
+import {
+  resetShutdownBudgetForTests,
+  startShutdownBudget,
+} from '@/infrastructure/queue/worker-runtime/shutdown-timing.util.js';
 import { WorkerDatabaseSlotLimiter } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import type { InstagramSendTicketContext } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 import { runInstagramTicket } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-send-ticket.processor.js';
@@ -45,6 +50,39 @@ describe('Instagram send and task tickets (SN2, SN7, SN24 — ROUTE row R37)', (
     expect(work).not.toHaveBeenCalled();
     const [delayedUntil] = job.moveToDelayed.mock.calls[0] as [number, string];
     expect(delayedUntil).toBeGreaterThanOrEqual(before + 60_000);
+  });
+
+  it('a worker shutting down takes no new ticket: it goes back at once, no try used — only with the fence (fix-dm-engine-hardening K6, SNM8)', async () => {
+    const isFenced = env.SEND_FENCE_ENABLED;
+    try {
+      startShutdownBudget();
+      env.SEND_FENCE_ENABLED = true;
+      const job = fakeJob();
+      const work = vi.fn(async () => {});
+      const before = Date.now();
+      await expect(
+        runInstagramTicket({ job, token: 'lock', queueName: 'q', gate: allowed, work }),
+      ).rejects.toBeInstanceOf(DelayedError);
+      expect(work).not.toHaveBeenCalled();
+      expect(allowed.mayTakeTickets).not.toHaveBeenCalled();
+      const [delayedUntil] = job.moveToDelayed.mock.calls[0] as [number, string];
+      expect(delayedUntil).toBeLessThan(before + 1_000);
+
+      // The flag off: today's behaviour — the ticket runs.
+      env.SEND_FENCE_ENABLED = false;
+      const ran = vi.fn(async () => {});
+      await runInstagramTicket({
+        job: fakeJob(),
+        token: 'lock',
+        queueName: 'q',
+        gate: allowed,
+        work: ran,
+      });
+      expect(ran).toHaveBeenCalledTimes(1);
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+      resetShutdownBudgetForTests();
+    }
   });
 
   it('runs every unit of work in a slot; with none free in time the ticket goes back (AC-17.20)', async () => {

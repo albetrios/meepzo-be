@@ -2,6 +2,15 @@ import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { recordDuplicateDelivery } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
+import {
+  resetShutdownBudgetForTests,
+  startShutdownBudget,
+} from '@/infrastructure/queue/worker-runtime/shutdown-timing.util.js';
+import {
+  awaitStartedWork,
+  countStartedWork,
+  resetStartedWorkForTests,
+} from '@/infrastructure/queue/worker-runtime/worker-drain.util.js';
 import { env } from '@/shared/config/env.config.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import {
@@ -299,6 +308,8 @@ describe('the fenced send (database)', () => {
 
   afterEach(() => {
     nock.cleanAll();
+    resetShutdownBudgetForTests();
+    resetStartedWorkForTests();
   });
 
   it('composes before the claim: a lease running out mid-compose leaves nothing to settle, and the call begins with the claim (SNM1)', async () => {
@@ -356,6 +367,73 @@ describe('the fenced send (database)', () => {
     const [saved] = await readInstagramMessages(organization.id);
     expect(saved).toMatchObject({ status: 'waiting', instagram_message_id: null, tries: 0 });
     expect(await monthUsed()).toBe(0);
+  });
+
+  it('a deploy that begins after the claim but before the call leaves no unknown: the message waits again, its counts back, and the repair keeps it waiting (K6, SNM8, AC-7)', async () => {
+    await waitingDirectMessage();
+    const realGate = new InstagramSendGateService({ laneService, redis: null });
+    const core = buildCore({
+      gateService: {
+        passGateOne: (input) => realGate.passGateOne(input),
+        recordGateOne: (input) => realGate.recordGateOne(input),
+        claimSend: async (input) => {
+          const claimed = await realGate.claimSend(input);
+          // The worker's shutdown begins between the claim's commit and the Meta call.
+          startShutdownBudget();
+          return claimed;
+        },
+      },
+    });
+    const meta = metaAnswers('mid.drained');
+    await turn(core);
+    expect(meta.isDone()).toBe(false);
+    expect(countStartedWork()).toBe(0);
+    const [saved] = await readInstagramMessages(organization.id);
+    expect(saved).toMatchObject({ status: 'waiting', instagram_message_id: null, tries: 0 });
+    expect(await monthUsed()).toBe(0);
+    await repair.settleStuckSends({
+      now: new Date(Date.now() + 10 * MINUTE),
+      isBudgetSpent: () => false,
+    });
+    const [afterRepair] = await readInstagramMessages(organization.id);
+    expect(afterRepair?.status).toBe('waiting');
+  });
+
+  it('a deploy that begins before the claim claims nothing: the message keeps waiting, no attempt (K6, SNM8)', async () => {
+    await waitingDirectMessage();
+    const core = buildCore({
+      laneRules: rules({
+        onCompose: async () => {
+          startShutdownBudget();
+        },
+      }),
+    });
+    const meta = metaAnswers('mid.never-claimed');
+    await turn(core);
+    expect(meta.isDone()).toBe(false);
+    const [saved] = await readInstagramMessages(organization.id);
+    expect(saved).toMatchObject({ status: 'waiting', tries: 0 });
+    expect(await readInstagramSendAttempts(organization.id)).toHaveLength(0);
+    expect(await monthUsed()).toBe(0);
+  });
+
+  it('a deploy that begins during the call lets it finish, save included, before the drain ends (K6, SNM8)', async () => {
+    const message = await waitingDirectMessage();
+    let drained: ReturnType<typeof awaitStartedWork> | null = null;
+    beforeCall = async () => {
+      startShutdownBudget();
+      drained = awaitStartedWork({ timeoutMilliseconds: 15_000 });
+    };
+    const meta = metaAnswers('mid.finished');
+    await turn(buildCore());
+    expect(meta.isDone()).toBe(true);
+    expect(await drained).toEqual({ startedCount: 1, unfinishedCount: 0 });
+    const [saved] = await readInstagramMessages(organization.id);
+    expect(saved).toMatchObject({
+      public_id: message.public_id,
+      status: 'sent',
+      instagram_message_id: 'mid.finished',
+    });
   });
 
   it('net 2: an echo of a send in flight is held and claimed by its id write; a second echo with its fingerprint is a duplicate (SNM2, SNM4, WH8)', async () => {

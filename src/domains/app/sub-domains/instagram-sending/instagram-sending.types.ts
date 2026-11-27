@@ -386,7 +386,12 @@ export type InstagramSendResult =
          * The fenced send's composition failed before its claim (fix-dm-engine-hardening SNM1):
          * nothing was claimed, the message keeps waiting.
          */
-        | 'not_composed';
+        | 'not_composed'
+        /**
+         * The fenced send met this worker's shutdown before its claim (fix-dm-engine-hardening K6,
+         * SNM8): nothing was claimed, the ticket goes back for another server.
+         */
+        | 'draining';
     }
   | {
       kind: 'done';

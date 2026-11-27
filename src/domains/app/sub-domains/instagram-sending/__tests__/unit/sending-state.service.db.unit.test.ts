@@ -2,7 +2,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
-import { SendingStateService } from '@/domains/app/sub-domains/instagram-sending/sending-state.service.js';
+import {
+  SEND_FENCE_SETTINGS_VERSION,
+  SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
+  SENDING_SETTINGS_VERSION,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import {
+  readSendingSettingsVersions,
+  SendingStateService,
+} from '@/domains/app/sub-domains/instagram-sending/sending-state.service.js';
 
 /**
  * The global sending row in the database (feat-instagram-dm-sending routes-final § 6 SN7, P16, P95,
@@ -18,13 +26,20 @@ describe('SendingStateService (database)', () => {
   });
 
   it('creates the row with the environment id once, and never overwrites it', async () => {
-    const first = await service.ensureSendingState({ environmentId: 'production' });
-    expect(first.created).toBe(true);
-    expect(first.state).toMatchObject({
-      environment_id: 'production',
-      settings_version: '1',
-      minimum_compatible_settings_version: '1',
-    });
+    const isFenced = env.SEND_FENCE_ENABLED;
+    try {
+      env.SEND_FENCE_ENABLED = false;
+      const first = await service.ensureSendingState({ environmentId: 'production' });
+      expect(first.created).toBe(true);
+      // The flag off: today's versions.
+      expect(first.state).toMatchObject({
+        environment_id: 'production',
+        settings_version: '1',
+        minimum_compatible_settings_version: '1',
+      });
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+    }
     const again = await service.ensureSendingState({ environmentId: 'restored-copy' });
     expect(again.created).toBe(false);
     expect(again.state?.environment_id).toBe('production');
@@ -41,6 +56,54 @@ describe('SendingStateService (database)', () => {
     });
     const lowered = await service.setMinimumCompatibleSettingsVersion('1');
     expect(lowered?.minimum_compatible_settings_version).toBe('1');
+  });
+
+  it('the fenced send is an incompatible release: once a fenced server wrote its version, a server without the fence takes no ticket until the rollback lowers the minimum (fix-dm-engine-hardening SN12)', async () => {
+    const { SEND_FENCE_ENABLED: isFenced, SENDING_ENABLED: enabled } = env;
+    const { SENDING_ENVIRONMENT_ID: environmentId } = env;
+    const inLine = { readClockSkewMilliseconds: () => 0 };
+    try {
+      env.SENDING_ENABLED = true;
+      env.SENDING_ENVIRONMENT_ID = 'production';
+      // An older server (the flag off = today's version 1) writes and sends.
+      env.SEND_FENCE_ENABLED = false;
+      await service.ensureSendingState({ environmentId: 'production' });
+      expect(await new SendingStateService(inLine).mayTakeTickets()).toBe(true);
+
+      // A fenced server's release raises both versions to the fenced send's.
+      env.SEND_FENCE_ENABLED = true;
+      expect(readSendingSettingsVersions()).toEqual({
+        settingsVersion: SEND_FENCE_SETTINGS_VERSION,
+        minimumCompatibleSettingsVersion: SEND_FENCE_SETTINGS_VERSION,
+      });
+      const raised = await service.ensureSendingState({ environmentId: 'production' });
+      expect(raised.state).toMatchObject({
+        settings_version: SEND_FENCE_SETTINGS_VERSION,
+        minimum_compatible_settings_version: SEND_FENCE_SETTINGS_VERSION,
+      });
+      expect(await new SendingStateService(inLine).mayTakeTickets()).toBe(true);
+
+      // The server below the minimum takes no ticket, and its own release never lowers it.
+      env.SEND_FENCE_ENABLED = false;
+      await service.ensureSendingState({ environmentId: 'production' });
+      expect(await service.checkSending()).toMatchObject({
+        maySend: false,
+        reason: 'settings_version_too_old',
+        minimumCompatibleSettingsVersion: SEND_FENCE_SETTINGS_VERSION,
+        serverSettingsVersion: SENDING_SETTINGS_VERSION,
+      });
+      expect(await new SendingStateService(inLine).mayTakeTickets()).toBe(false);
+
+      // The rollback runbook's step: lower the minimum, and the older server sends again.
+      await service.setMinimumCompatibleSettingsVersion(
+        SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
+      );
+      expect(await new SendingStateService(inLine).mayTakeTickets()).toBe(true);
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+      env.SENDING_ENABLED = enabled;
+      env.SENDING_ENVIRONMENT_ID = environmentId;
+    }
   });
 
   it('keeps the newer app-level usage reading (S13)', async () => {

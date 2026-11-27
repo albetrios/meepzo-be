@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { decideSending } from '@/domains/app/sub-domains/instagram-sending/sending-state.service.js';
+import { env } from '@/shared/config/env.config.js';
+import {
+  SEND_FENCE_SETTINGS_VERSION,
+  SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
+  SENDING_SETTINGS_VERSION,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import {
+  decideSending,
+  readSendingSettingsVersions,
+} from '@/domains/app/sub-domains/instagram-sending/sending-state.service.js';
 
 const STATE = {
   environment_id: 'production',
@@ -81,5 +90,41 @@ describe('decideSending', () => {
         state: { ...STATE, minimum_compatible_settings_version: '9' },
       }).maySend,
     ).toBe(true);
+  });
+
+  it('the fenced send raises both versions with its flag, so a server without it is below the minimum (fix-dm-engine-hardening SN12)', () => {
+    const isFenced = env.SEND_FENCE_ENABLED;
+    try {
+      env.SEND_FENCE_ENABLED = false;
+      expect(readSendingSettingsVersions()).toEqual({
+        settingsVersion: SENDING_SETTINGS_VERSION,
+        minimumCompatibleSettingsVersion: SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION,
+      });
+      env.SEND_FENCE_ENABLED = true;
+      const fenced = readSendingSettingsVersions();
+      expect(fenced).toEqual({
+        settingsVersion: SEND_FENCE_SETTINGS_VERSION,
+        minimumCompatibleSettingsVersion: SEND_FENCE_SETTINGS_VERSION,
+      });
+      const afterRaise = {
+        environment_id: 'production',
+        settings_version: fenced.settingsVersion,
+        minimum_compatible_settings_version: fenced.minimumCompatibleSettingsVersion,
+      };
+      const decide = (serverSettingsVersion: string) =>
+        decideSending({
+          isSendingEnabled: true,
+          environmentId: 'production',
+          serverSettingsVersion,
+          state: afterRaise,
+        });
+      expect(decide(SENDING_SETTINGS_VERSION)).toEqual({
+        maySend: false,
+        reason: 'settings_version_too_old',
+      });
+      expect(decide(fenced.settingsVersion)).toEqual({ maySend: true, reason: null });
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+    }
   });
 });

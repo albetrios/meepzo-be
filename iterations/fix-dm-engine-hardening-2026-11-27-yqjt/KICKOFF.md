@@ -72,8 +72,8 @@ Specs cite `plans/routes-final.md` sections. Every row ships behind its step's f
 | R6 | Meta usage meter (edge flush, never awaited), top-caller brake, versioned write-through cache (K10), segment count lease + `is_stale`; RC-5 (§ 2 CC5–CC6, § 7 BC4, WC-6) | feature | R2 | `/be-build-requirement` · be-read-cache-guard | AC-16 | Claude | done |
 | R7 | Sending tables: attempt facts, `connection_failures`, `app.instagram_unmatched_echoes` (§ 6.A.3) | table | R4 | staged-build prompt · be-rls-tenant-isolation-guard | AC-1 | Claude | done |
 | R8 | The fence: the leased-claim L1 helper, compose before, writes and checks inside, the Meta id first and unfenced, three duplicate nets, settle by facts, 5xx private reply → unknown, reopen job id, echoes held (§ 6.A SNM1–SNM7, SNM9, § 8 WH8, WC-7–WC-9) | sub-domain | R7 | `/be-build-requirement` | AC-1, AC-6 | Claude | done |
-| R9 | Worker drain (K6, SNM8, WC-10) | background | R8 | `/be-build-requirement` · be-workers-events | AC-7 | Claude | open |
-| R10 | The incompatible settings release + rollback runbook (§ 6 SN12) | feature | R8, R9 | `/be-build-requirement` · be-path-to-production (runbook) | AC-2 | Claude | open |
+| R9 | Worker drain (K6, SNM8, WC-10) | background | R8 | `/be-build-requirement` · be-workers-events | AC-7 | Claude | done |
+| R10 | The incompatible settings release + rollback runbook (§ 6 SN12) | feature | R8, R9 | `/be-build-requirement` · be-path-to-production (runbook) | AC-2 | Claude | done |
 | R11 | `app.contact_bulk_actions` + pieces committing their cursor + the resume duty (§ 4 CT1–CT2, WC-12) | table | R2 | staged-build prompt | AC-8 | Claude | open |
 | R12 | (revised → AS-BUILT #2) Broadcast resume cursor + resume duty + the add / done lock + organization-first (§ 7 BC1, BC2, BC5, WC-11) | sub-domain | R11 | `/be-build-requirement` | AC-8 | Claude | open |
 | R13 | `endRun()` + the 7-day expiry on the repair duty, DB clock, late answers honoured, lazy expiry (§ 5 AU1–AU4, WC-13) | sub-domain | R5 | `/be-build-requirement` | AC-9, AC-17 | Claude | open |

@@ -211,7 +211,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `SECRETS_ENCRYPTION_CURRENT_VERSION` | — | `v1` |  | — |
 | `SECRETS_ENCRYPTION_KEY` | — | — *(required)* |  | — |
 | `SECRETS_ENCRYPTION_KEYS` | — | — *(optional)* |  | — |
-| `SEND_FENCE_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain). Off keeps the previous behaviour. |
+| `SEND_FENCE_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain, and settings version 2 so servers without the fence take no tickets). Off keeps the previous behaviour. |
 | `SENDING_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Whether this deployment may send Instagram messages: off, no send worker, Meta-calling task or repair duty runs (webhooks are still saved). Also needs SENDING_ENVIRONMENT_ID to match the database. |
 | `SENDING_ENVIRONMENT_ID` | string, 1–64 characters (e.g. production, development, local) | — *(optional)* | ✓ | This deployment's sending environment id: must equal the database's app.sending_states.environment_id, which prepareDatabase writes when the row is missing — so a restored or copied database never sends from another server. Required in production while SENDING_ENABLED is on. |
 | `SENTRY_DEBUG` | — | `false` |  | — |

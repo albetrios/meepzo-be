@@ -197,9 +197,10 @@ invite-accepted notification and the organization resource fan-out above.
 
 5. **Shutdown**
    - On SIGTERM/SIGINT:
-     - close BullMQ workers (drain)
+     - drain BullMQ workers (`drainWorkerHandles`: no new job, active jobs and the started work of
+       `startWorkUnlessDraining` awaited within the one budget; work that cannot start puts its claim back)
      - close dead-letter `Queue` clients (`closeDeadLetterQueues`)
-     - close Redis connection
+     - close Redis connection and the Postgres pools last
      - exit with code 0
 
 ## Worker registration registry (Postgres pool budget)

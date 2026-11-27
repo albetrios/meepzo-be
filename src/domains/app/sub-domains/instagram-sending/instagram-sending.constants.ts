@@ -99,6 +99,16 @@ export const SENDING_SETTINGS_VERSION = '1';
  */
 export const SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION = '1';
 
+/**
+ * The fenced send's settings version (fix-dm-engine-hardening § 6 SN12, D9): an incompatible
+ * release. A server with `SEND_FENCE_ENABLED` on writes it as both its settings version and the
+ * minimum compatible version, so every server without the fence — an older build, or this build
+ * with the flag off — takes no tickets once it is written. Off, the two values above stay (today's).
+ * A rollback across it pauses sending until the minimum is lowered
+ * (`docs/deployment/runbooks/rollback-deploy.md` › Rolling back across the send fence).
+ */
+export const SEND_FENCE_SETTINGS_VERSION = '2';
+
 /** The four lanes of an account (SN12, D4): opening DMs, public replies and hides, every other DM, broadcasts. */
 export const INSTAGRAM_SEND_LANES = ['slow', 'reply', 'fast', 'broadcast'] as const;
 

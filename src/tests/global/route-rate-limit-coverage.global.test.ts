@@ -68,6 +68,10 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   'src/domains/app/sub-domains/automation/automation.routes.ts → GET /automations/:automation_id',
   // The segment list (feat-instagram-dm-sending R21, route 77): a plain authenticated read.
   'src/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.routes.ts → GET /segments',
+  // The team inbox reads (feat-instagram-inbox R7, routes 155–157): plain authenticated reads.
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations',
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/counts',
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/changes',
   // The broadcast list (feat-instagram-dm-sending R22, route 70): a plain authenticated read.
   'src/domains/app/sub-domains/broadcast/broadcast.routes.ts → GET /broadcasts',
   // The channel connections list (feat-instagram-dm-sending R3): a plain authenticated read.

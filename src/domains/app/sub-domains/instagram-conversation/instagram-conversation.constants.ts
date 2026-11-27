@@ -52,3 +52,43 @@ export const INSTAGRAM_CONVERSATION_PREVIEW_MAX_CHARACTERS = 200;
  * purpose. Last reviewed: 2026-11-27.
  */
 export const INSTAGRAM_CONVERSATION_IDLE_RELEASE_HOURS = 24;
+
+/** Route 155's `assignee` keywords (2.A.8) — besides a member's `mem_…` id. */
+export const INSTAGRAM_CONVERSATION_ASSIGNEE_KEYWORDS = ['me', 'none'] as const;
+
+/** Route 155's `q`: a username of at least this many characters (2.A.8). */
+export const INSTAGRAM_CONVERSATION_SEARCH_MIN_CHARACTERS = 2;
+
+/** Route 155's `q`: a username of at most this many characters (2.A.8, Instagram's 30 with room). */
+export const INSTAGRAM_CONVERSATION_SEARCH_MAX_CHARACTERS = 64;
+
+/**
+ * A conversation's window is "closing" when it is open and ends within this many hours (CV10) —
+ * route 155's `is_window_closing` filter and the window-closing notification share it.
+ *
+ * @remarks
+ * Rationale: two hours leaves a member time to answer before Meta's 24-hour window shuts.
+ * Consequences of change: decreasing → fewer, later warnings; increasing → more conversations shown
+ * as closing. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_CONVERSATION_WINDOW_CLOSING_HOURS = 2;
+
+/** Route 159's `snoozed_until`: at most this many days ahead (2.A.8). */
+export const INSTAGRAM_CONVERSATION_SNOOZE_MAX_DAYS = 30;
+
+/**
+ * Route 157's cursor older than this many hours answers `is_full_reload_needed` (CV7) instead of a
+ * list.
+ *
+ * @remarks
+ * Rationale: a client away that long reloads the list rather than replaying a day of changes.
+ * Consequences of change: decreasing → more full reloads; increasing → longer change pages after an
+ * absence. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_CONVERSATION_CHANGES_MAX_AGE_HOURS = 24;
+
+/** Route 157's page: at most this many changed conversations per poll (the rest on the next poll). */
+export const INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE = 100;
+
+/** The audit resource of the conversation writes (routes 159–161). */
+export const INSTAGRAM_CONVERSATION_AUDIT_RESOURCE_TYPE = 'instagram_conversation';

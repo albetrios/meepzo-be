@@ -113,6 +113,10 @@ function materializeOrganizationScopedPath(
   ) {
     return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
   }
+  // The inbox's changes poll needs its cursor (feat-instagram-inbox route 157).
+  if (route.method === 'GET' && route.path.endsWith('/social/instagram/conversations/changes')) {
+    return `${path}?since=2026-11-27T00:00:00.000Z`;
+  }
   return path;
 }
 
@@ -137,6 +141,8 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
   },
   'PATCH /segments/:segment_id': { name: 'Matrix segment renamed' },
+  // The inbox's change (feat-instagram-inbox route 159).
+  'PATCH /social/instagram/conversations/:instagram_conversation_id': { state: 'closed' },
   // The broadcast writes (feat-instagram-dm-sending R22): a bare draft, a rename, a send now.
   'POST /broadcasts': {
     channel_account_id: publicIdPlaceholderFor('channelAccount'),

@@ -22,6 +22,11 @@ import {
   segmentAudienceCountBodyDto,
   updateSegmentBodyDto,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import {
+  emptyInstagramConversationActionBodyDto,
+  markInstagramConversationReadBodyDto,
+  updateInstagramConversationBodyDto,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.dto.js';
 import type { ZodTypeAny } from 'zod';
 
 // ─── Auth ──────────────────────────────────────────────────────────────
@@ -270,6 +275,15 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/segments': createSegmentBodyDto,
   'PATCH /api/v1/app/segments/{segment_id}': updateSegmentBodyDto,
   'POST /api/v1/app/segments/audience-count': segmentAudienceCountBodyDto,
+  // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
+  'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
+    updateInstagramConversationBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take':
+    emptyInstagramConversationActionBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release':
+    emptyInstagramConversationActionBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/read':
+    markInstagramConversationReadBodyDto,
   // App: broadcasts (DM-sending routes-final § 7.A.8, routes 71, 73, 75 and 76).
   'POST /api/v1/app/broadcasts': createBroadcastBodyDto,
   'PATCH /api/v1/app/broadcasts/{broadcast_id}': updateBroadcastBodyDto,

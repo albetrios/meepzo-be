@@ -94,6 +94,8 @@ import { AutomationBackfillService } from './sub-domains/automation/automation-b
 import { AutomationRunService } from './sub-domains/automation/automation-run/automation-run.service.js';
 import { BroadcastSegmentRepository } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { InstagramConversationRepository } from './sub-domains/instagram-conversation/instagram-conversation.repository.js';
+import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repository.js';
 import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
@@ -199,6 +201,8 @@ export type AppContainer = {
   automationReplyStateService: AutomationReplyStateService;
   automationRunService: AutomationRunService;
   broadcastSegmentService: BroadcastSegmentService;
+  /** The team inbox's conversations (feat-instagram-inbox § 2.A, ROUTE row R7): routes 155–162. */
+  instagramConversationService: InstagramConversationService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
   broadcastService: BroadcastService;
   /**
@@ -671,6 +675,12 @@ function createContactServices({
       bulkActionQueue: contactBulkActionQueue,
       sendingPorts: channelSendingPorts,
       runEventReader,
+      // Route 19's conversation summary (feat-instagram-inbox R7) — the inbox's reader (CTC12).
+      conversationSummaryReader: (input) =>
+        new InstagramConversationService(
+          new InstagramConversationRepository(),
+          organizationService,
+        ).findContactSummary(input),
     },
   );
   return { contactService, contactTagEventService, contactErasureSteps };
@@ -1115,6 +1125,21 @@ export interface AppContainerDependencies {
 }
 
 /**
+ * The team inbox's services (feat-instagram-inbox § 2): the conversations behind routes 155–162
+ * (ROUTE row R7).
+ */
+function createInstagramConversationServices(
+  organizationService: OrganizationService,
+): Pick<AppContainer, 'instagramConversationService'> {
+  return {
+    instagramConversationService: new InstagramConversationService(
+      new InstagramConversationRepository(),
+      organizationService,
+    ),
+  };
+}
+
+/**
  * Builds the app domain container — the one place its sub-domains' repositories and services
  * are wired, with cross-domain services passed in as parameters (the organization service: the
  * team check, user id resolution; billing's entitlement module: every plan switch and limit; billing's trial
@@ -1247,6 +1272,7 @@ export function createAppContainer({
     broadcastRecipientService,
     instagramOutgoingMessageService,
     ...sendAccess,
+    ...createInstagramConversationServices(organizationService),
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();

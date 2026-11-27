@@ -110,6 +110,7 @@ export function serializeInstagramAccountSettings({
     is_comment_reply_trigger_enabled: settings.is_comment_reply_trigger_enabled,
     is_once_per_person_per_post_enabled: settings.is_once_per_person_per_post_enabled,
     is_mark_seen_after_reply_enabled: settings.is_mark_seen_after_reply_enabled,
+    is_mark_seen_on_open_enabled: settings.is_mark_seen_on_open_enabled,
     extra_delay_seconds_min: settings.extra_delay_seconds_min,
     extra_delay_seconds_max: settings.extra_delay_seconds_max,
     updated_by_user_id: updated_by_user_public_id,

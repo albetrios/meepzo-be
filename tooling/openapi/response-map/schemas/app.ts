@@ -59,6 +59,7 @@ export const instagramAccountSettingsSchema = {
     is_comment_reply_trigger_enabled: { type: 'boolean' },
     is_once_per_person_per_post_enabled: { type: 'boolean' },
     is_mark_seen_after_reply_enabled: { type: 'boolean' },
+    is_mark_seen_on_open_enabled: { type: 'boolean' },
     extra_delay_seconds_min: nullableLimit(20),
     extra_delay_seconds_max: nullableLimit(20),
     updated_by_user_id: { type: 'string', nullable: true },
@@ -86,6 +87,7 @@ export const instagramAccountSettingsExample = {
   is_comment_reply_trigger_enabled: true,
   is_once_per_person_per_post_enabled: true,
   is_mark_seen_after_reply_enabled: false,
+  is_mark_seen_on_open_enabled: false,
   extra_delay_seconds_min: null,
   extra_delay_seconds_max: null,
   updated_by_user_id: null,
@@ -811,6 +813,17 @@ export const contactDetailSchema = {
       properties: { id: { type: 'string' }, name: { type: 'string' } },
     },
     open_run_count: { type: 'integer', minimum: 0 },
+    instagram_conversation: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        id: { type: 'string' },
+        state: { type: 'string', enum: ['open', 'waiting_on_us', 'waiting_on_contact', 'closed'] },
+        taken_by: { type: 'string', enum: ['team_member', 'instagram_app'], nullable: true },
+        unread_count: { type: 'integer', minimum: 0 },
+        last_message_at: { type: 'string', format: 'date-time', nullable: true },
+      },
+    },
   },
 };
 
@@ -821,6 +834,13 @@ export const contactDetailExample = {
   last_opening_message_at: '2026-11-21T09:01:00.000Z',
   first_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   open_run_count: 1,
+  instagram_conversation: {
+    id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
+    state: 'waiting_on_us',
+    taken_by: null,
+    unread_count: 2,
+    last_message_at: '2026-11-21T09:06:00.000Z',
+  },
 };
 
 // Mirrors serializeContactTagCount (route 22).
@@ -1560,4 +1580,103 @@ export const broadcastExample = {
   created_by_user_id: 'usr_a1b2c3d4e5f6g7h8i9j0k',
   created_at: '2026-11-25T09:30:00.000Z',
   updated_at: '2026-11-25T10:00:00.000Z',
+};
+
+// ── Instagram conversation (feat-instagram-inbox routes-final § 2.A.6, routes 155–162) ──
+// Mirrors serializeInstagramConversation key for key.
+export const instagramConversationSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    contact: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        username: { type: 'string', nullable: true },
+        full_name: { type: 'string', nullable: true },
+        profile_picture_url: { type: 'string', nullable: true },
+      },
+    },
+    channel_account_id: { type: 'string' },
+    state: { type: 'string', enum: ['open', 'waiting_on_us', 'waiting_on_contact', 'closed'] },
+    taken_by: { type: 'string', enum: ['team_member', 'instagram_app'], nullable: true },
+    taken_by_member_id: { type: 'string', nullable: true },
+    taken_at: { type: 'string', format: 'date-time', nullable: true },
+    snoozed_until: { type: 'string', format: 'date-time', nullable: true },
+    unread_count: { type: 'integer', minimum: 0 },
+    last_message: {
+      type: 'object',
+      properties: {
+        sender_type: {
+          type: 'string',
+          enum: ['contact', 'automation', 'broadcast', 'team_member', 'instagram_app'],
+        },
+        kind: { type: 'string', nullable: true },
+        preview: { type: 'string', nullable: true, maxLength: 200 },
+        at: { type: 'string', format: 'date-time' },
+      },
+    },
+    window: {
+      type: 'object',
+      properties: {
+        is_open: { type: 'boolean' },
+        ends_at: { type: 'string', format: 'date-time', nullable: true },
+        kind: { type: 'string', enum: ['standard'] },
+      },
+    },
+    first_response_at: { type: 'string', format: 'date-time', nullable: true },
+    last_response_at: { type: 'string', format: 'date-time', nullable: true },
+    updated_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const instagramConversationExample = {
+  id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
+  contact: {
+    id: 'con_k7x9m2pqr4w8n1v3a1b2c',
+    username: 'jane.doe',
+    full_name: 'Jane Doe',
+    profile_picture_url: null,
+  },
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  state: 'waiting_on_us',
+  taken_by: 'team_member',
+  taken_by_member_id: 'mem_p3q8r2s7t1u6v4w9x5y0z',
+  taken_at: '2026-11-21T09:05:00.000Z',
+  snoozed_until: null,
+  unread_count: 2,
+  last_message: {
+    sender_type: 'contact',
+    kind: 'text',
+    preview: 'Do you ship to Pune?',
+    at: '2026-11-21T09:06:00.000Z',
+  },
+  window: { is_open: true, ends_at: '2026-11-22T08:51:00.000Z', kind: 'standard' },
+  first_response_at: '2026-11-21T09:02:00.000Z',
+  last_response_at: '2026-11-21T09:02:00.000Z',
+  updated_at: '2026-11-21T09:06:00.000Z',
+};
+
+// Mirrors serializeInstagramConversationCounts (route 156).
+export const instagramConversationCountsSchema = {
+  type: 'object',
+  properties: {
+    unread: { type: 'integer', minimum: 0 },
+    mine: { type: 'integer', minimum: 0 },
+    unassigned: { type: 'integer', minimum: 0 },
+    waiting_on_us: { type: 'integer', minimum: 0 },
+  },
+};
+
+export const instagramConversationCountsExample = {
+  unread: 4,
+  mine: 2,
+  unassigned: 3,
+  waiting_on_us: 5,
+};
+
+// Route 157's extra meta (CV7): the next cursor and the full-reload signal.
+export const instagramConversationChangesMetaProperties = {
+  next_since: { type: 'string' },
+  is_full_reload_needed: { type: 'boolean' },
 };

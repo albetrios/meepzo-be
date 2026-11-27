@@ -97,6 +97,7 @@ export function buildTagDefinitions(
     'Instagram account',
     'Instagram sending',
     'Contact',
+    'Instagram conversation',
     'Automation',
     'Broadcasts',
     'Segments',

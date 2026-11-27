@@ -114,6 +114,12 @@ export const instagram_conversations = appSchema
         table.last_message_at.desc(),
         table.id.desc(),
       ),
+      // Route 157's poll: what changed after a cursor, oldest change first (CV7).
+      index('idx_instagram_conversations_changes').on(
+        table.organization_id,
+        table.updated_at,
+        table.id,
+      ),
       // The account key's index.
       index('idx_instagram_conversations_channel_account').on(
         table.organization_id,

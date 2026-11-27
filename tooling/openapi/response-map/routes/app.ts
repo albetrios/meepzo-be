@@ -402,6 +402,57 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
 
+  // ── Instagram conversations (feat-instagram-inbox routes-final § 2.A, routes 155–162) ──
+  'GET /api/v1/app/social/instagram/conversations': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramConversationSchema, [
+      schemas.instagramConversationExample,
+    ]),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/conversations/counts': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramConversationCountsSchema,
+      schemas.instagramConversationCountsExample,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/conversations/changes': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      { type: 'array', items: schemas.instagramConversationSchema },
+      [schemas.instagramConversationExample],
+      schemas.instagramConversationChangesMetaProperties,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/conversations/{instagram_conversation_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),
+    example: null,
+  },
+  'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),
+    example: null,
+  },
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),
+    example: null,
+  },
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),
+    example: null,
+  },
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/read': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),
+    example: null,
+  },
+
   // ── Instagram webhook events ──
   'GET /api/v1/app/social/instagram/webhook-events': {
     statusCode: 200,

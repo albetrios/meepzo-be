@@ -77,6 +77,7 @@ import type {
   ContactPageOutput,
   ContactPauseStep,
   ContactProfileInput,
+  ContactConversationSummaryReader,
   ContactRunEventReader,
   ContactSendState,
   ContactTagChangeEvent,
@@ -131,6 +132,8 @@ export interface ContactServicePorts {
   sendingPorts?: ChannelSendingPorts;
   /** Her runs' history (route 24) — the run engine's reader (4.B, R19). */
   runEventReader?: ContactRunEventReader;
+  /** Her conversation's summary (route 19) — the channel inbox's reader (feat-instagram-inbox R7). */
+  conversationSummaryReader?: ContactConversationSummaryReader;
 }
 
 /**
@@ -1043,13 +1046,22 @@ export class ContactService {
       contactPublicId,
     });
     if (row === null) throw contactNotFoundError();
+    const conversation =
+      (await this.ports.conversationSummaryReader?.({ organizationId, contactId: row.id })) ?? null;
     const pausedBy = row.automations_off_by_user_id;
     const userPublicIds =
       pausedBy === null
         ? new Map<number, string>()
         : await this.organizationService.resolveUserPublicIdsByInternalIds([pausedBy]);
     return serializeContactDetail({
-      contact: row,
+      contact: {
+        ...row,
+        instagram_conversation_public_id: conversation?.public_id ?? null,
+        instagram_conversation_state: conversation?.state ?? null,
+        instagram_conversation_taken_by: conversation?.taken_by ?? null,
+        instagram_conversation_unread_count: conversation?.unread_count ?? null,
+        instagram_conversation_last_message_at: conversation?.last_message_at ?? null,
+      },
       automations_paused_by_user_public_id:
         pausedBy === null ? null : (userPublicIds.get(pausedBy) ?? null),
       now: new Date(),

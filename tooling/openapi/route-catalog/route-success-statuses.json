@@ -209,5 +209,13 @@
   "GET /api/v1/billing/entitlement-overrides": 200,
   "POST /api/v1/billing/entitlement-overrides": 200,
   "DELETE /api/v1/billing/entitlement-overrides/:entitlement_override_id": 204,
-  "GET /api/v1/billing/entitlements": 200
+  "GET /api/v1/billing/entitlements": 200,
+  "GET /api/v1/app/social/instagram/conversations": 200,
+  "GET /api/v1/app/social/instagram/conversations/counts": 200,
+  "GET /api/v1/app/social/instagram/conversations/changes": 200,
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id": 200,
+  "PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id": 200,
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take": 200,
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release": 200,
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": 200
 }

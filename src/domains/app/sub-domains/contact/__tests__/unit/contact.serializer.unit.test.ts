@@ -129,7 +129,16 @@ describe('serializeContact', () => {
 describe('serializeContactDetail', () => {
   it('adds the note, who paused her, the opening message, her first automation and open runs', () => {
     const output = serializeContactDetail({
-      contact: { ...buildRow(), first_automation_name: 'Price reply', open_run_count: 2 },
+      contact: {
+        ...buildRow(),
+        first_automation_name: 'Price reply',
+        open_run_count: 2,
+        instagram_conversation_public_id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
+        instagram_conversation_state: 'waiting_on_us',
+        instagram_conversation_taken_by: 'team_member',
+        instagram_conversation_unread_count: 3,
+        instagram_conversation_last_message_at: new Date('2026-11-21T09:06:00.000Z'),
+      },
       automations_paused_by_user_public_id: 'usr_k7x9m2pqr4w8n1v3a1b2c',
       now,
     });
@@ -139,6 +148,13 @@ describe('serializeContactDetail', () => {
       last_opening_message_at: '2026-11-21T09:06:20.000Z',
       first_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Price reply' },
       open_run_count: 2,
+      instagram_conversation: {
+        id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
+        state: 'waiting_on_us',
+        taken_by: 'team_member',
+        unread_count: 3,
+        last_message_at: '2026-11-21T09:06:00.000Z',
+      },
     });
   });
 
@@ -148,12 +164,18 @@ describe('serializeContactDetail', () => {
         ...buildRow({ first_automation_public_id: null }),
         first_automation_name: null,
         open_run_count: 0,
+        instagram_conversation_public_id: null,
+        instagram_conversation_state: null,
+        instagram_conversation_taken_by: null,
+        instagram_conversation_unread_count: null,
+        instagram_conversation_last_message_at: null,
       },
       automations_paused_by_user_public_id: null,
       now,
     });
     expect(output.first_automation).toBeNull();
     expect(output.automations_paused_by_user_id).toBeNull();
+    expect(output.instagram_conversation).toBeNull();
   });
 });
 

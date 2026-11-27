@@ -209,5 +209,13 @@
   "GET /api/v1/billing/entitlement-overrides": "both",
   "POST /api/v1/billing/entitlement-overrides": "both",
   "DELETE /api/v1/billing/entitlement-overrides/:entitlement_override_id": "both",
-  "GET /api/v1/billing/entitlements": "both"
+  "GET /api/v1/billing/entitlements": "both",
+  "GET /api/v1/app/social/instagram/conversations": "team",
+  "GET /api/v1/app/social/instagram/conversations/counts": "team",
+  "GET /api/v1/app/social/instagram/conversations/changes": "team",
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id": "team",
+  "PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": "team"
 }

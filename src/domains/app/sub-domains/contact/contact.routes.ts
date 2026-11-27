@@ -56,7 +56,7 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
         schema: {
           summary: 'Get a contact',
           description:
-            "Opens one contact: the list's contact plus the team's private note, who paused her automations, her last opening message time, the automation she came in through (a deleted one keeps its name until purged) and how many of her automation runs are open. 404 contact_not_found when it is not this organization's or was deleted. Team organizations only. Requires CONTACT_READ permission.",
+            "Opens one contact: the list's contact plus the team's private note, who paused her automations, her last opening message time, the automation she came in through (a deleted one keeps its name until purged) how many of her automation runs are open, and her Instagram conversation's summary (id, state, taken_by, unread_count, last_message_at; null before her first message). 404 contact_not_found when it is not this organization's or was deleted. Team organizations only. Requires CONTACT_READ permission.",
           tags: ['Contact'],
           params: contactIdParamsDto,
         },

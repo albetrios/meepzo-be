@@ -374,6 +374,16 @@ describe('InstagramAccountSettingsService', () => {
       ).rejects.toMatchObject({ statusCode: 422, reason: 'feature_not_offered' });
     });
 
+    it('gates mark seen on open by the same mark_seen feature (feat-instagram-inbox CV8)', async () => {
+      const { service } = setup({
+        refusals: { mark_seen: { isAllowed: false, reason: 'feature_not_offered' } },
+      });
+
+      await expect(
+        service.updateSettings(updateInput({ changes: { is_mark_seen_on_open_enabled: true } })),
+      ).rejects.toMatchObject({ statusCode: 422, reason: 'feature_not_offered' });
+    });
+
     it('wakes the lanes after a limit change only (IA14, AC-3.8)', async () => {
       const { service, lanePort } = setup();
 

@@ -219,6 +219,19 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/decline':
     'invitation-email: email-mismatch decline → 403',
 
+  // feat-instagram-inbox R7: instagram-conversation.integration.test.ts opens, changes, takes,
+  // releases and marks read another organization's conversation → 404
+  // instagram_conversation_not_found, and reads the row back unchanged.
+  'GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id':
+    'cross-organization-resource: instagram conversation',
+  'PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id':
+    'cross-organization-mutation: instagram conversation PATCH',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take':
+    'cross-organization-mutation: instagram conversation take',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release':
+    'cross-organization-mutation: instagram conversation release',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read':
+    'cross-organization-mutation: instagram conversation read',
   // ── model: global-role (admin-only.security.test.ts) ───────────────────────
   'GET /api/v1/users/:user_id': 'admin-only: regular user denied',
   'PATCH /api/v1/users/:user_id': 'admin-only: regular user denied',

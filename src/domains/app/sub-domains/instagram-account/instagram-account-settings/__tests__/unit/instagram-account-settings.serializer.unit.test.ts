@@ -102,6 +102,7 @@ describe('serializeInstagramAccountSettings', () => {
       is_comment_reply_trigger_enabled: false,
       is_once_per_person_per_post_enabled: true,
       is_mark_seen_after_reply_enabled: false,
+      is_mark_seen_on_open_enabled: false,
       extra_delay_seconds_min: 2,
       extra_delay_seconds_max: 5,
       updated_by_user_id: 'usr_m7n2p5q8w1r4x9k3a1b2c',

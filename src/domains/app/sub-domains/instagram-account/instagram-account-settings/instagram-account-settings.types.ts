@@ -50,6 +50,8 @@ export interface InstagramAccountSettingsOutput {
   is_comment_reply_trigger_enabled: boolean;
   is_once_per_person_per_post_enabled: boolean;
   is_mark_seen_after_reply_enabled: boolean;
+  /** Mark her messages seen when a team member opens the conversation (feat-instagram-inbox CV8). */
+  is_mark_seen_on_open_enabled: boolean;
   /** 1–20 seconds, or `null` with its other end (the extra delay is off). */
   extra_delay_seconds_min: number | null;
   extra_delay_seconds_max: number | null;

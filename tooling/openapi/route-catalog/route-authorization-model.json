@@ -363,5 +363,24 @@
   "POST /api/v1/app/broadcasts/:broadcast_id/cancel": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": {
+    "model": "organization",
+    "verifyNoMutation": true
   }
 }

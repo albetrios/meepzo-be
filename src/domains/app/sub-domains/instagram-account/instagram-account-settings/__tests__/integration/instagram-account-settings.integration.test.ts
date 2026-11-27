@@ -51,6 +51,7 @@ interface SettingsAnswer {
   is_comment_reply_trigger_enabled: boolean;
   is_once_per_person_per_post_enabled: boolean;
   is_mark_seen_after_reply_enabled: boolean;
+  is_mark_seen_on_open_enabled: boolean;
   extra_delay_seconds_min: number | null;
   extra_delay_seconds_max: number | null;
   updated_by_user_id: string | null;
@@ -78,6 +79,7 @@ const NEW_ACCOUNT_SETTINGS = {
   is_comment_reply_trigger_enabled: true,
   is_once_per_person_per_post_enabled: true,
   is_mark_seen_after_reply_enabled: false,
+  is_mark_seen_on_open_enabled: false,
   extra_delay_seconds_min: null,
   extra_delay_seconds_max: null,
   updated_by_user_id: null,

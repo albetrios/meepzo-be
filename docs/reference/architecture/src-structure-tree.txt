@@ -502,8 +502,14 @@ src/
     │   │   │   └── instagram-messages-webhook-watch.util.ts
     │   │   ├── instagram-conversation/
     │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── instagram-conversation.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── instagram-conversation.integration.test.ts
     │   │   │   │   └── unit/
-    │   │   │   │   │   └── instagram-conversation.schema.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.schema.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.serializer.unit.test.ts
+    │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
     │   │   │   ├── instagram-conversation-message/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -519,8 +525,16 @@ src/
     │   │   │   │   ├── instagram-conversation-note.overview.md
     │   │   │   │   └── instagram-conversation-note.schema.ts
     │   │   │   ├── instagram-conversation.constants.ts
+    │   │   │   ├── instagram-conversation.controller.ts
+    │   │   │   ├── instagram-conversation.dto.ts
     │   │   │   ├── instagram-conversation.overview.md
-    │   │   │   └── instagram-conversation.schema.ts
+    │   │   │   ├── instagram-conversation.repository.ts
+    │   │   │   ├── instagram-conversation.routes.ts
+    │   │   │   ├── instagram-conversation.schema.ts
+    │   │   │   ├── instagram-conversation.serializer.ts
+    │   │   │   ├── instagram-conversation.service.ts
+    │   │   │   ├── instagram-conversation.types.ts
+    │   │   │   └── instagram-conversation.validator.ts
     │   │   ├── instagram-sending/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── e2e/

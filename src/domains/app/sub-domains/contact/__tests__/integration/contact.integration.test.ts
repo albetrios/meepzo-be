@@ -804,6 +804,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           first_automation: { id: automation.public_id, name: automation.name },
           came_in_via: 'comment',
           open_run_count: 1,
+          instagram_conversation: null,
         });
       }
     });

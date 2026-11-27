@@ -57,6 +57,7 @@ export const UpdateInstagramAccountSettingsDto = z
     is_comment_reply_trigger_enabled: z.boolean().optional(),
     is_once_per_person_per_post_enabled: z.boolean().optional(),
     is_mark_seen_after_reply_enabled: z.boolean().optional(),
+    is_mark_seen_on_open_enabled: z.boolean().optional(),
     extra_delay_seconds_min: ownerLimit({ min: 1, max: EXTRA_DELAY_MAX_SECONDS }),
     extra_delay_seconds_max: ownerLimit({ min: 1, max: EXTRA_DELAY_MAX_SECONDS }),
     expected_updated_at: expectedUpdatedAtSchema,

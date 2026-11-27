@@ -74,6 +74,19 @@ export interface ContactDetailOutput extends ContactOutput {
   first_automation: { id: string; name: string } | null;
   /** Her `running` and `waiting` runs. */
   open_run_count: number;
+  /** Her Instagram conversation's summary (feat-instagram-inbox route 19), `null` before one exists. */
+  instagram_conversation: ContactInstagramConversationSummaryOutput | null;
+}
+
+/** The Instagram conversation summary a contact detail carries (feat-instagram-inbox route 19). */
+export interface ContactInstagramConversationSummaryOutput {
+  /** `igcv_…`. */
+  id: string;
+  state: string;
+  /** `team_member` · `instagram_app`, or `null` while nobody holds it. */
+  taken_by: string | null;
+  unread_count: number;
+  last_message_at: string | null;
 }
 
 /** One row of route 22 (CT8). */
@@ -466,3 +479,21 @@ export interface ContactActivityPageOutput {
   next_cursor: string | null;
   messageHorizonDays: number;
 }
+
+/** Her conversation's summary as a channel's inbox stores it (route 19), or `null` when she has none. */
+export interface ContactConversationSummary {
+  public_id: string;
+  state: string;
+  taken_by: string | null;
+  unread_count: number;
+  last_message_at: Date;
+}
+
+/**
+ * The channel inbox's reader of her conversation summary (route 19, feat-instagram-inbox R7) — run
+ * inside the caller's unit; contacts never import a channel's folder (CTC12).
+ */
+export type ContactConversationSummaryReader = (input: {
+  organizationId: number;
+  contactId: number;
+}) => Promise<ContactConversationSummary | null>;

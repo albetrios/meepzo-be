@@ -105,6 +105,9 @@
     "contactBulkTag": "Envía una etiqueta para las acciones de etiqueta y ninguna para las de pausa",
     "invalidPaymentMethodId": "Debe ser un id de tarjeta de Stripe: pm_ y de 1 a 250 letras o dígitos",
     "segmentMessageNumber": "Envía message_number con got_message, y solo con él",
+    "instagramConversationSnooze": "Elige una hora de posposición futura, como mucho {{days}} días más adelante",
+    "instagramConversationCursor": "El cursor de conversaciones no es válido. Vuelve a cargar la lista.",
+    "instagramConversationMember": "Elige un miembro activo de esta organización",
     "segmentCameInValue": "Envía el id de una automatización como value para first_automation, un value opcional para ref y ninguno para las demás vías de entrada",
     "segmentActiveOneWindow": "Envía exactamente uno de last_message_within_hours, last_message_within_days y first_seen_within_days",
     "segmentConditionsTooMany": "Un segmento admite como máximo 20 condiciones",
@@ -382,5 +385,7 @@
   "passwordAuthNotEnabled": "Autenticación por contraseña no habilitada",
   "currentPasswordIncorrect": "Contraseña actual incorrecta",
   "invalidOrExpiredResetToken": "Token de restablecimiento no válido o caducado",
-  "entitlementOverrideConflict": "Otra persona acaba de establecer esta excepción. Inténtalo de nuevo."
+  "entitlementOverrideConflict": "Otra persona acaba de establecer esta excepción. Inténtalo de nuevo.",
+  "instagramConversationTaken": "Otra persona del equipo tiene esta conversación. Pídeselo o reasígnala.",
+  "instagramConversationNotTaken": "Nadie tiene esta conversación."
 }

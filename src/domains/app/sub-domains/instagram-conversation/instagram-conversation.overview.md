@@ -10,7 +10,9 @@ The team inbox (feat-instagram-inbox, `iterations/feat-instagram-inbox-2026-11-2
 conversation per contact (`app.instagram_conversations`, 2.A.3) with its state, who holds it — a team member, or
 the Instagram app when an echo our app did not send arrives (CV4) — the unread count, the newest message and the
 response times. Created lazily by the contact's first message (CV2). ROUTE row R2 built the table; the
-conversation messages (2.B, R3), the notes (2.C, R4) and the routes 155–169 (R7–R9) follow.
+conversation messages (2.B, R3) and the notes (2.C, R4) followed; ROUTE row R7 built routes 155–162 (the list,
+counts, the changes poll, one conversation, its change, take, release, mark read). Route 163 (typing) and mark
+seen on open's Meta call land with the direct send (R8); the message and note routes 164–169 at R8–R9.
 
 ## Layout
 
@@ -22,11 +24,33 @@ conversation messages (2.B, R3), the notes (2.C, R4) and the routes 155–169 (R
   [overview](instagram-conversation-message/instagram-conversation-message.overview.md)
 - `instagram-conversation-note/` — the team's notes, soft-deleted (2.C, ROUTE row R4) —
   [overview](instagram-conversation-note/instagram-conversation-note.overview.md)
-- `__tests__/unit/` — the table's database suite
+- `instagram-conversation.routes.ts` / `.controller.ts` / `.service.ts` / `.repository.ts` / `.dto.ts` /
+  `.validator.ts` / `.serializer.ts` / `.types.ts` — routes 155–162 (R7)
+- `__tests__/unit/` — the table's database suite, the validator and serializer suites
+- `__tests__/integration/` — routes 155–162 over HTTP
+- `__tests__/factories/` — a conversation, a message, a membership read
+
+## Routes
+
+| # | Method | Path (under `/api/v1/app/social/instagram/conversations`) | Gate |
+| --- | --- | --- | --- |
+| 155 | GET | `` (root) — the list, newest message first | `contact:read` |
+| 156 | GET | `/counts` — unread, mine, unassigned, waiting on us | `contact:read` |
+| 157 | GET | `/changes?since=` — the poll (CV7) | `contact:read` |
+| 158 | GET | `/{instagram_conversation_id}` | `contact:read` |
+| 159 | PATCH | `/{instagram_conversation_id}` — state, holder, snooze | `contact:update` |
+| 160 | POST | `/{instagram_conversation_id}/take` | `contact:update` |
+| 161 | POST | `/{instagram_conversation_id}/release` | `contact:update` |
+| 162 | POST | `/{instagram_conversation_id}/read` | `contact:read` |
 
 ## Key invariants
 
 - **One per contact** (CV2): unique `(organization_id, contact_id)` — the lazy upsert's target.
 - **The holder in step** (CV4): no take time without a holder; the Instagram app never names a member.
+- **Take is not a steal**: another member's conversation answers `409 instagram_conversation_taken` (reassign
+  through route 159); the Instagram app's is taken over; a repeat take changes nothing.
+- **Every change bumps `updated_at`** — route 157's poll reads `(updated_at, id)` over
+  `idx_instagram_conversations_changes`; every later writer (the intake, the senders, R8–R13) must bump it too.
+- **An erased contact's conversation reads as absent** — every read joins the live contact.
 - **RLS:** the organization arm plus the maintenance arm (`app.global_retention_cleanup`) in `USING`; `WITH
   CHECK` the organization only (K3).

@@ -89,12 +89,11 @@ function featuresTurnedOn({
     (changes.extra_delay_seconds_min ?? null) !== null ||
     (changes.extra_delay_seconds_max ?? null) !== null;
   if (isDelaySent && saved.extra_delay_seconds_min === null) features.push('extra_delay');
-  if (
-    changes.is_mark_seen_after_reply_enabled === true &&
-    !saved.is_mark_seen_after_reply_enabled
-  ) {
-    features.push('mark_seen');
-  }
+  const isMarkSeenTurnedOn =
+    (changes.is_mark_seen_after_reply_enabled === true &&
+      !saved.is_mark_seen_after_reply_enabled) ||
+    (changes.is_mark_seen_on_open_enabled === true && !saved.is_mark_seen_on_open_enabled);
+  if (isMarkSeenTurnedOn) features.push('mark_seen');
   return features;
 }
 

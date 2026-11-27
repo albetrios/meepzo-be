@@ -177,6 +177,7 @@ export const PARAM_NAME_TO_ENTITY = {
   channel_account_id: 'channelAccount',
   segment_id: 'segment',
   broadcast_id: 'broadcast',
+  instagram_conversation_id: 'instagramConversation',
   entitlement_override_id: 'organizationEntitlementOverride',
 } as const satisfies Record<string, PublicIdEntity>;
 

@@ -17,7 +17,7 @@ import type {
 } from './message-month-count.repository.js';
 import {
   getCachedMessageMonthCount,
-  invalidateCachedMessageMonthCount,
+  settleCachedMessageMonthCountAfterWrite,
   setCachedMessageMonthCount,
 } from './message-month-count.cache.js';
 
@@ -52,7 +52,7 @@ function utcDate(instant: Date): string {
  *
  * Failure modes: none of its own; Redis failures are misses.
  *
- * Side effects: the add writes one slot row and, after commit, one Redis tombstone.
+ * Side effects: the add writes one slot row and, after commit, one Redis tombstone (none with BILLING_PERIOD_COUNTERS_ENABLED — the 10 s TTL, R6).
  *
  * Notes: implements {@link ChannelAccountPlanStopPort} for `plan_limit` (ROUTE row R18); `plan_ended`
  * is ROUTE row R24's. The 80 % / 100 % notices and the plan stop at the crossing are the claim's
@@ -161,7 +161,7 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
       callback: async () => {
         await this.repository.addToMonth({ organizationId, channelAccountId, count, period });
         await runEnqueueAfterCommit(() =>
-          invalidateCachedMessageMonthCount(scope.organizationPublicId),
+          settleCachedMessageMonthCountAfterWrite(scope.organizationPublicId),
         );
       },
     });

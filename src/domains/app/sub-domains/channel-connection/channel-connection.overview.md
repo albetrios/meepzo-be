@@ -99,7 +99,11 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   `SendingStateService`, wired at R18).
 - `channel-connection-usage.service.ts` — `readConnectionUsage` (the pace before a Meta call: the strictest matching
   entry — slow at 80 %, wait at 95 % until Meta's time or 15 minutes) and `buildUsageRecorder` (what the Meta client
-  calls with each answer's usage: the store write in its own unit, then the cache tombstone).
+  calls with each answer's usage: the store write in its own unit, then the cache tombstone). With `BILLING_PERIOD_COUNTERS_ENABLED`
+  (fix-dm-engine-hardening R6) the process's `ChannelConnectionUsageMeter` (`channel-connection-usage-meter.ts`)
+  writes only on a crossed 80 / 95 % line or every 10 s, writes the cache through versioned by the reading's time
+  (no tombstone), keeps the newest local reading for reads, and slows the top callers from 80 % app usage; the
+  Meta client no longer awaits the usage write.
 - `channel-connection-usage.cache.ts` — the Redis copy `app:meta_usage:<organization public id>:<connection public
   id>` (≤ 60 s, tombstoned after each write, fail open to Postgres — be-read-cache-guard, P5, P32).
 

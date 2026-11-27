@@ -2,12 +2,25 @@ import {
   populateTombstonedCacheEntry,
   readTombstonedCacheEntry,
 } from '@/infrastructure/cache/redis-tombstone-cache.util.js';
+import {
+  RedisLockUnavailableError,
+  withRedisLock,
+} from '@/infrastructure/cache/redis-lock.util.js';
 import { recordReadCacheRequest } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { SEGMENT_COUNT_CACHE_TTL_SECONDS } from '@/shared/constants/ttl.constants.js';
 import type { SegmentAudienceCount } from './broadcast-segment.types.js';
 
 /** Logical key prefix (routes-final § 7.B BC14). ioredis prepends the deployment prefix; never include it here. */
 const SEGMENT_COUNT_CACHE_PREFIX = 'app:segment_count';
+
+/** Logical key prefix of the one-counter lease (fix-dm-engine-hardening R6, BC4). */
+const SEGMENT_COUNT_LEASE_PREFIX = 'app:segment_count_lease';
+
+/**
+ * How long one viewer's inline count holds the lease: past the 2 s inline timeout and its unit, so
+ * a crashed counter frees it within seconds.
+ */
+export const SEGMENT_COUNT_LEASE_SECONDS = 5;
 
 /** Metric label and log-event namespace for this cache. */
 const SEGMENT_COUNT_CACHE_NAME = 'app_segment_count';
@@ -132,4 +145,49 @@ export async function setCachedSegmentCount({
     ttlSeconds: SEGMENT_COUNT_CACHE_TTL_SECONDS,
     metricName: SEGMENT_COUNT_CACHE_NAME,
   });
+}
+
+/**
+ * Runs one viewer's inline count of these conditions at a time and keeps its result for the next
+ * viewers (fix-dm-engine-hardening R6, BC4) — `null` when another viewer is counting now.
+ *
+ * @remarks
+ * - **Algorithm:** {@link withRedisLock} on `app:segment_count_lease:<key>` for
+ *   {@link SEGMENT_COUNT_LEASE_SECONDS}, failing fast: the holder runs `count` and writes its
+ *   result with {@link setCachedSegmentCount}, so a viewer within the next minute reads the copy;
+ *   a viewer that finds the lease taken gets `null` (route 82 answers `is_counting: true` — ask
+ *   again). The lease is released with compare-and-delete when the count ends, success or not.
+ * - **Failure modes:** a Redis error while taking the lease runs `count` without it (fail open — a
+ *   lease is load shedding, not a correctness guard); `count`'s own error (a timeout included)
+ *   propagates after the release.
+ * - **Side effects:** the lease key; the cached count.
+ * - **Notes:** without it, a hundred members opening the same segment ran a hundred 2 s counts on
+ *   Postgres at once.
+ */
+export async function countSegmentOnce({
+  key,
+  count,
+}: {
+  key: SegmentCountCacheKey;
+  count: () => Promise<SegmentAudienceCount>;
+}): Promise<SegmentAudienceCount | null> {
+  let isLeased = false;
+  try {
+    return await withRedisLock({
+      options: {
+        key: `${SEGMENT_COUNT_LEASE_PREFIX}:${key.organizationPublicId}:${key.channelAccountPublicId}:${key.conditionsHash}`,
+        ttlSeconds: SEGMENT_COUNT_LEASE_SECONDS,
+      },
+      fn: async () => {
+        isLeased = true;
+        const counted = await count();
+        await setCachedSegmentCount({ key, count: counted });
+        return counted;
+      },
+    });
+  } catch (error) {
+    if (error instanceof RedisLockUnavailableError) return null;
+    if (isLeased) throw error;
+    return count();
+  }
 }

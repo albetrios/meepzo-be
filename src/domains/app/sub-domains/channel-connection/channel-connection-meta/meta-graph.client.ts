@@ -178,7 +178,9 @@ async function reportMetaGraphUsage({
  * @remarks
  * - **Algorithm:** `outboundFetchJsonWithHeaders` expecting 200; an error answer is classified from
  *   its status, body and `Retry-After`; in either case the answer's headers go to
- *   {@link reportMetaGraphUsage} once the call is over.
+ *   {@link reportMetaGraphUsage} once the call is over — awaited, or, with
+ *   `BILLING_PERIOD_COUNTERS_ENABLED` (fix-dm-engine-hardening R6), not awaited, so the answer is
+ *   never held behind the usage write.
  * - **Failure modes:** every failure is a `MetaGraphApiError` (`auth`, `throttled`, `refused`,
  *   `outage`).
  * - **Side effects:** one HTTP request; the recorder's write, outside any transaction.
@@ -217,7 +219,11 @@ export async function callMetaGraph<TAnswer>({
   } catch (error) {
     throw toMetaGraphApiError(error);
   } finally {
-    await reportMetaGraphUsage({ headers: answered.headers, recordUsage });
+    // R6 (F3): the answer is returned without waiting for the usage write, so a caller never
+    // holds Meta's id behind a database write; the report swallows its own failures.
+    const report = reportMetaGraphUsage({ headers: answered.headers, recordUsage });
+    if (getEnv().BILLING_PERIOD_COUNTERS_ENABLED) void report.catch(() => undefined);
+    else await report;
   }
 }
 

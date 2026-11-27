@@ -2,7 +2,10 @@ import {
   getCachedChannelConnectionUsage,
   invalidateCachedChannelConnectionUsage,
   setCachedChannelConnectionUsage,
+  writeThroughCachedChannelConnectionUsage,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.cache.js';
+import { ChannelConnectionUsageMeter } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage-meter.js';
+import { env } from '@/shared/config/env.config.js';
 import type {
   ChannelConnectionUsageEntry,
   ChannelConnectionUsageStore,
@@ -12,6 +15,7 @@ import type {
 import type { MetaGraphUsageRecorder } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import {
   decideMetaUsagePace,
+  type MetaGraphUsageReading,
   type MetaUsageDecision,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -87,6 +91,38 @@ function stricterDecision({
   return first;
 }
 
+/** The meter key of Meta's app-wide usage (one per process, beside the per-connection keys). */
+const APP_USAGE_METER_KEY = 'meta-app';
+
+/** `<organization>:<connection>` — the key of a connection's local reading and its meter. */
+function connectionKeyOf(target: ChannelConnectionUsageTarget): string {
+  return `${target.scope.organizationPublicId}:${target.channelConnectionPublicId}`;
+}
+
+/** `stored` with each (asset, type) of `local` replaced when the local reading is newer. */
+function mergeNewerEntries({
+  stored,
+  local,
+}: {
+  stored: readonly ChannelConnectionUsageEntry[];
+  local: readonly ChannelConnectionUsageEntry[];
+}): ChannelConnectionUsageEntry[] {
+  const merged = new Map(stored.map((entry) => [`${entry.assetId}:${entry.type}`, entry]));
+  for (const entry of local) {
+    const key = `${entry.assetId}:${entry.type}`;
+    const current = merged.get(key);
+    if (current === undefined || current.readAt.getTime() < entry.readAt.getTime()) {
+      merged.set(key, entry);
+    }
+  }
+  return [...merged.values()];
+}
+
+/** The reading's business entries, stamped with the reading's time. */
+function entriesOf(reading: MetaGraphUsageReading): ChannelConnectionUsageEntry[] {
+  return reading.businessUseCases.map((entry) => ({ ...entry, readAt: reading.readAt }));
+}
+
 /**
  * Builds the channel connection's usage service over its Postgres store (P32) and the Redis copy
  * (`channel-connection-usage.cache.ts`, P5).
@@ -111,10 +147,83 @@ function stricterDecision({
 export function createChannelConnectionUsageService({
   usageStore,
   appUsageStore,
+  usageMeter = new ChannelConnectionUsageMeter(),
 }: {
   usageStore: ChannelConnectionUsageStore;
   appUsageStore?: MetaAppUsageStore | undefined;
+  /** The process's meter (R6); one per service, which the app container builds once. */
+  usageMeter?: ChannelConnectionUsageMeter | undefined;
 }): ChannelConnectionUsageService {
+  /** The newest entries this process read from Meta, per connection (R6 — merged into reads). */
+  const localEntries = new Map<string, ChannelConnectionUsageEntry[]>();
+
+  /** The R6 recorder: counts the call, keeps the reading locally, writes only on a due flush. */
+  async function recordMetered({
+    target,
+    reading,
+  }: {
+    target: ChannelConnectionUsageTarget;
+    reading: MetaGraphUsageReading;
+  }): Promise<void> {
+    const nowMilliseconds = reading.readAt.getTime();
+    const organizationPublicId = target.scope.organizationPublicId;
+    usageMeter.recordCall({ organizationPublicId, nowMilliseconds });
+    const entries = entriesOf(reading);
+    if (entries.length > 0) {
+      const key = connectionKeyOf(target);
+      localEntries.set(
+        key,
+        mergeNewerEntries({ stored: localEntries.get(key) ?? [], local: entries }),
+      );
+      const highestPercent = Math.max(...entries.map((entry) => entry.usagePercent));
+      if (usageMeter.shouldFlush({ key, highestPercent, nowMilliseconds })) {
+        await usageStore.writeConnectionUsageEntries({ ...target, entries });
+        await writeThroughCachedChannelConnectionUsage({
+          organizationPublicId,
+          channelConnectionPublicId: target.channelConnectionPublicId,
+          entries: await usageStore.readConnectionUsageEntries(target),
+          version: nowMilliseconds,
+        });
+      }
+    }
+    if (reading.appUsagePercent === null) return;
+    usageMeter.recordAppUsage(reading.appUsagePercent);
+    const isAppFlushDue = usageMeter.shouldFlush({
+      key: APP_USAGE_METER_KEY,
+      highestPercent: reading.appUsagePercent,
+      nowMilliseconds,
+    });
+    if (isAppFlushDue && appUsageStore !== undefined) {
+      await appUsageStore.writeAppUsage({
+        usagePercent: reading.appUsagePercent,
+        readAt: reading.readAt,
+      });
+    }
+  }
+
+  /** The pre-R6 recorder: every reading written, the cache tombstoned. */
+  async function recordEveryReading({
+    target,
+    reading,
+  }: {
+    target: ChannelConnectionUsageTarget;
+    reading: MetaGraphUsageReading;
+  }): Promise<void> {
+    if (reading.businessUseCases.length > 0) {
+      await usageStore.writeConnectionUsageEntries({ ...target, entries: entriesOf(reading) });
+      await invalidateCachedChannelConnectionUsage({
+        organizationPublicId: target.scope.organizationPublicId,
+        channelConnectionPublicId: target.channelConnectionPublicId,
+      });
+    }
+    if (reading.appUsagePercent !== null && appUsageStore !== undefined) {
+      await appUsageStore.writeAppUsage({
+        usagePercent: reading.appUsagePercent,
+        readAt: reading.readAt,
+      });
+    }
+  }
+
   async function readEntries(
     target: ChannelConnectionUsageTarget,
   ): Promise<ChannelConnectionUsageEntry[]> {
@@ -131,7 +240,10 @@ export function createChannelConnectionUsageService({
 
   return {
     async readConnectionUsage({ assetIds, type, now = new Date(), ...target }) {
-      const entries = (await readEntries(target)).filter(
+      const isMetered = env.BILLING_PERIOD_COUNTERS_ENABLED;
+      const stored = await readEntries(target);
+      const local = isMetered ? (localEntries.get(connectionKeyOf(target)) ?? []) : [];
+      const entries = mergeNewerEntries({ stored, local }).filter(
         (entry) =>
           (assetIds === undefined || assetIds.includes(entry.assetId)) &&
           (type === undefined || entry.type === type),
@@ -148,31 +260,26 @@ export function createChannelConnectionUsageService({
           }),
         { pace: 'normal', waitUntil: null },
       );
-      return { ...decision, entries };
+      const isBraked =
+        isMetered &&
+        usageMeter.isBraked({
+          organizationPublicId: target.scope.organizationPublicId,
+          nowMilliseconds: now.getTime(),
+        });
+      return {
+        ...(isBraked
+          ? stricterDecision({ first: decision, second: { pace: 'slow', waitUntil: null } })
+          : decision),
+        entries,
+      };
     },
 
     buildUsageRecorder(target) {
       return async (reading) => {
         try {
-          if (reading.businessUseCases.length > 0) {
-            await usageStore.writeConnectionUsageEntries({
-              ...target,
-              entries: reading.businessUseCases.map((entry) => ({
-                ...entry,
-                readAt: reading.readAt,
-              })),
-            });
-            await invalidateCachedChannelConnectionUsage({
-              organizationPublicId: target.scope.organizationPublicId,
-              channelConnectionPublicId: target.channelConnectionPublicId,
-            });
-          }
-          if (reading.appUsagePercent !== null && appUsageStore !== undefined) {
-            await appUsageStore.writeAppUsage({
-              usagePercent: reading.appUsagePercent,
-              readAt: reading.readAt,
-            });
-          }
+          await (env.BILLING_PERIOD_COUNTERS_ENABLED
+            ? recordMetered({ target, reading })
+            : recordEveryReading({ target, reading }));
         } catch (error) {
           logger.warn(
             {

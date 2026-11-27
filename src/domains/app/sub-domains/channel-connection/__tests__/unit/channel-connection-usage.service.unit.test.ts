@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChannelConnectionUsageEntry,
   ChannelConnectionUsageStore,
@@ -71,6 +71,18 @@ function buildStore() {
   };
   return { store, rows, keyOf };
 }
+
+const { env } = await import('@/shared/config/env.config.js');
+
+// This file pins the pre-R6 recorder (every reading written, the cache tombstoned); the metered
+// recorder has its own file (fix-dm-engine-hardening R6).
+const billingPeriodCounters = env.BILLING_PERIOD_COUNTERS_ENABLED;
+beforeAll(() => {
+  env.BILLING_PERIOD_COUNTERS_ENABLED = false;
+});
+afterAll(() => {
+  env.BILLING_PERIOD_COUNTERS_ENABLED = billingPeriodCounters;
+});
 
 beforeEach(() => {
   redisValues.clear();

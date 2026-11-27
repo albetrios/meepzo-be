@@ -13,7 +13,10 @@ import type { BroadcastSendQueuePort } from './sub-domains/broadcast/broadcast.t
 import type { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import type { SegmentBackgroundCountPort } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.types.js';
 import type { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
-import { getCachedSegmentCount } from './sub-domains/broadcast/broadcast-segment/broadcast-segment-count.cache.js';
+import {
+  countSegmentOnce,
+  getCachedSegmentCount,
+} from './sub-domains/broadcast/broadcast-segment/broadcast-segment-count.cache.js';
 import {
   SEGMENT_COUNT_JOB_NAME,
   type SegmentCountTaskInput,
@@ -151,6 +154,15 @@ export const segmentBackgroundCountPort: SegmentBackgroundCountPort = {
       organizationPublicId: key.organizationPublicId,
       channelAccountPublicId: key.channelAccountPublicId,
       conditionsHash: key.conditionsHash,
+    }),
+  countOnce: ({ key, count }) =>
+    countSegmentOnce({
+      key: {
+        organizationPublicId: key.organizationPublicId,
+        channelAccountPublicId: key.channelAccountPublicId,
+        conditionsHash: key.conditionsHash,
+      },
+      count,
     }),
   requestCount: (key) =>
     enqueueSegmentCount({

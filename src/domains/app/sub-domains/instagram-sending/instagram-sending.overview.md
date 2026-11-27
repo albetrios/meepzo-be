@@ -60,7 +60,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.
 - `message-month-count.schema.ts` / `.repository.ts` / `.service.ts` / `.cache.ts` — `app.message_month_counts`
   (shared, P43): per organization, month of its time zone and 16 slots. The service is the channel account's plan-stop
-  port (`plan_limit`), the month add (tombstones the copy after commit) and route 64's read through the 10-second
+  port (`plan_limit`), the month add (tombstones the copy after commit; TTL-only with `BILLING_PERIOD_COUNTERS_ENABLED`, R6) and route 64's read through the 10-second
   Redis copy `app:message_month_count:<organization>`.
   The month is a hard cap (owner 2026-11-26, P368/P369): the claim's `guardMonth` takes the organization's
   `pg_advisory_xact_lock` (`MESSAGE_MONTH_LIMIT`) and every send lane row only when the month is within the

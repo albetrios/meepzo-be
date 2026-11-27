@@ -37,6 +37,7 @@ TableGroup app {
   app.instagram_send_lanes
   app.instagram_send_minute_counts
   app.instagram_send_stops
+  app.instagram_unmatched_echoes
   app.instagram_webhook_event_keys
   app.instagram_webhook_events
   app.message_month_counts
@@ -694,6 +695,7 @@ Table app.instagram_messages {
   broadcast_id bigint
   channel varchar(14)
   channel_account_id bigint [not null]
+  connection_failures smallint [not null]
   contact_id bigint [not null]
   created_at timestamptz [not null]
   error_code int
@@ -731,6 +733,7 @@ Note app.instagram_messages {
 
 Table app.instagram_send_attempts {
   automation_id bigint
+  call_started_at timestamptz
   channel_account_id bigint [not null]
   contact_id bigint [not null]
   count_group varchar(9) [not null]
@@ -742,6 +745,8 @@ Table app.instagram_send_attempts {
   instagram_message_id bigint [not null]
   lane varchar(9) [not null]
   organization_id bigint [not null]
+  payload_fingerprint varchar(64)
+  provider_message_id varchar(128)
   result_group varchar(20)
   started_at timestamptz [not null]
   indexes {
@@ -842,6 +847,20 @@ Table app.instagram_send_stops {
 
 Note app.instagram_send_stops {
   'RLS: enabled\nPolicies: instagram_send_stops_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_unmatched_echoes {
+  channel_account_id bigint [not null]
+  contact_id bigint [not null]
+  id bigint [pk, increment]
+  organization_id bigint [not null]
+  payload_fingerprint varchar(64) [not null]
+  provider_message_id varchar(128) [not null]
+  received_at timestamptz [not null]
+}
+
+Note app.instagram_unmatched_echoes {
+  'RLS: enabled\nPolicies: instagram_unmatched_echoes_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.instagram_webhook_event_keys {

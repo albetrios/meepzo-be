@@ -39,6 +39,8 @@ import { instagram_webhook_events } from '@/domains/app/sub-domains/instagram-we
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
+import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-unmatched-echo.schema.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { automation_counts } from '@/domains/app/sub-domains/automation/automation-count.schema.js';
@@ -798,6 +800,8 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const contactActivityIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountIds = { organizationA: 0, organizationB: 0 };
   const contactTagEventIds = { organizationA: 0, organizationB: 0 };
+  const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
+  const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
   for (const [side, organization] of [
     ['organizationA', organizationA],
     ['organizationB', organizationB],
@@ -847,7 +851,37 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
       })
       .returning();
     contactTagEventIds[side] = tagEvent!.id;
+    // Tag-count deltas (fix-dm-engine-hardening R5) and held echoes (R7): one row each.
+    const [tagCountDelta] = await database
+      .insert(contact_tag_count_deltas)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        tag: 'vip',
+        change: 1,
+      })
+      .returning();
+    contactTagCountDeltaIds[side] = tagCountDelta!.id;
+    const [heldEcho] = await database
+      .insert(instagram_unmatched_echoes)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        contact_id: contact!.id,
+        provider_message_id: `mid.rls-${side}`,
+        payload_fingerprint: 'a'.repeat(64),
+      })
+      .returning();
+    unmatchedEchoIds[side] = heldEcho!.id;
   }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_tag_count_deltas' }),
+    contactTagCountDeltaIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_unmatched_echoes' }),
+    unmatchedEchoIds,
+  );
   rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contacts' }), contactIds);
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_activities' }),

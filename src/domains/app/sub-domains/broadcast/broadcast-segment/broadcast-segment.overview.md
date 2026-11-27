@@ -69,7 +69,9 @@ and `app.segment.delete`.
   counts under 30 s (S19) and writes `broadcast-segment-count.cache.ts`
   (`app:segment_count:<organization>:<account>:<hash>`, 60 s, never tombstoned — every contact write
   moves the count); its broadcast form fills a "when her chat opens" broadcast's `matched`. Without
-  the port (a unit test), `503 segment_count_unavailable`.
+  the port (a unit test), `503 segment_count_unavailable`. With `BILLING_PERIOD_COUNTERS_ENABLED` (fix-dm-engine-hardening R6, BC4) the inline
+  count runs through `countSegmentOnce`: one viewer counts at a time under a 5 s Redis lease, its result is kept the
+  same 60 s, and another viewer meanwhile gets `is_counting: true`.
 
 ## Policy constants
 

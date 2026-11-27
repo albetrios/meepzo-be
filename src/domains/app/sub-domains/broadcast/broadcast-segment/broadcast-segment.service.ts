@@ -18,6 +18,7 @@ import {
 import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { isPostgresStatementTimeoutError } from '@/shared/utils/infrastructure/timeout-error.util.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { SegmentConditions } from './broadcast-segment.dto.js';
 import { SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS } from './broadcast-segment.constants.js';
@@ -418,8 +419,11 @@ export class BroadcastSegmentService {
    * check for `segments`; a fresh background copy when one exists (R46); else the inline count in
    * its own unit under the 2 s timeout — the tree's automations resolved (`400`). A timeout asks the
    * background count and answers `is_counting: true`, or `503 segment_count_unavailable` while no
-   * background count is wired (R46). Failure modes: as the class lists. Side effects: none, or one
-   * queued task.
+   * background count is wired (R46). With `BILLING_PERIOD_COUNTERS_ENABLED` (fix-dm-engine-hardening
+   * R6, BC4) the inline count runs through the port's `countOnce`: one viewer counts at a time and
+   * its result is kept for 60 s; a viewer that finds the count running gets `is_counting: true`.
+   * Failure modes: as the class lists. Side effects: none, or one queued task, or the lease and the
+   * kept count.
    */
   async countAudience({
     caller,
@@ -478,9 +482,8 @@ export class BroadcastSegmentService {
       const cached = await background.readCount(backgroundKey);
       if (cached !== null) return serializeSegmentAudienceCount(cached);
     }
-    let count: SegmentAudienceCount;
-    try {
-      count = await withAppDatabaseContext({
+    const countInline = () =>
+      withAppDatabaseContext({
         scope: caller.scope,
         callback: async () => {
           const automationIds = await this.resolveAutomationIds({
@@ -496,6 +499,13 @@ export class BroadcastSegmentService {
           });
         },
       });
+    const countOnce = env.BILLING_PERIOD_COUNTERS_ENABLED ? background?.countOnce : undefined;
+    let count: SegmentAudienceCount | null;
+    try {
+      count =
+        countOnce === undefined
+          ? await countInline()
+          : await countOnce({ key: backgroundKey, count: countInline });
     } catch (error) {
       if (!isCountTimeout(error)) throw error;
       logger.info(

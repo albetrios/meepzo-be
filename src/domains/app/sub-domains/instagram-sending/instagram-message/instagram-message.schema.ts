@@ -71,6 +71,8 @@ const instagramMessageColumns = {
   trigger_occurred_at: timestamp('trigger_occurred_at', { withTimezone: true }),
   tries: smallint('tries').notNull().default(0),
   asks: smallint('asks').notNull().default(0),
+  /** Connection failures before the call reached Meta — the backoff counter; `tries` counts real attempts (R7, SN8). */
+  connection_failures: smallint('connection_failures').notNull().default(0),
   /** Meta's `mid` once sent — the own-echo lookup (WHQ1) and a tap's proof. */
   instagram_message_id: varchar('instagram_message_id', {
     length: INSTAGRAM_MESSAGE_ID_MAX_LENGTH,
@@ -157,6 +159,7 @@ function instagramMessageChecks(table: InstagramMessageTableColumns) {
       sql`(${table.status} = 'sent') = (${table.sent_at} IS NOT NULL)`,
     ),
     check('chk_instagram_messages_counters', sql`${table.tries} >= 0 AND ${table.asks} >= 0`),
+    check('chk_instagram_messages_connection_failures', sql`${table.connection_failures} >= 0`),
     check(
       'chk_instagram_messages_error',
       sql`${table.error_subcode} IS NULL OR ${table.error_code} IS NOT NULL`,

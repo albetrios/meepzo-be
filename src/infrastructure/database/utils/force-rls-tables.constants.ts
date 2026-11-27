@@ -46,6 +46,7 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'instagram_send_lanes' },
   { schemaName: 'app', tableName: 'instagram_send_minute_counts' },
   { schemaName: 'app', tableName: 'instagram_send_stops' },
+  { schemaName: 'app', tableName: 'instagram_unmatched_echoes' },
   { schemaName: 'app', tableName: 'instagram_webhook_event_keys' },
   { schemaName: 'app', tableName: 'instagram_webhook_events' },
   { schemaName: 'app', tableName: 'message_month_counts' },

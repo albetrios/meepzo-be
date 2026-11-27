@@ -86,6 +86,7 @@ Not built: `app.automation_counts` is already sharded by slot.
 - **Table:** `app.instagram_send_attempts`
 - **Sources:** `BRIEF.md:19`, review F1, F3, F8, F10, F16
 - **Added:** when the Meta call started, Meta's message id, a payload fingerprint (the counted period comes from the claim's time, D42).
+- **Built (R7):** migration `20261127120000_app_instagram_send_facts.sql`; index `idx_instagram_send_attempts_message` (the message's attempts, newest first — full, not partial; see [AS-BUILT R7](../AS-BUILT.md)).
 
 ```mermaid
 erDiagram
@@ -103,6 +104,7 @@ erDiagram
 - **Holds:** the message; gains a count of connection failures separate from real tries (v3: `tries` stays for real attempts).
 - **Sources:** `BRIEF.md:19`, review F9
 
+- **Built (R7):** `connection_failures` (default 0, never negative) in the same migration.
 ```mermaid
 erDiagram
   instagram_message["instagram_message · CHANGED · app.instagram_messages"] {
@@ -118,6 +120,7 @@ erDiagram
 - **Sources:** `BRIEF.md:19`, review F15
 - **Open:** which echo fields form the fingerprint for buttons and templates (AMBER A3).
 
+- **Built (R7):** `app.instagram_unmatched_echoes` in the same migration (FORCE RLS, Meta's id unique per account, the contact `CASCADE`); schema `instagram-message/instagram-unmatched-echo.schema.ts`.
 ```mermaid
 erDiagram
   instagram_unmatched_echo["instagram_unmatched_echo · NEW · app.instagram_unmatched_echoes"] {

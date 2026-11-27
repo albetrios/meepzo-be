@@ -46,7 +46,7 @@ import {
 } from './instagram-send-lane.repository.js';
 import { InstagramSendMinuteCountRepository } from './instagram-send-minute-count.repository.js';
 import { MessageMonthCountRepository } from './message-month-count.repository.js';
-import { invalidateCachedMessageMonthCount } from './message-month-count.cache.js';
+import { settleCachedMessageMonthCountAfterWrite } from './message-month-count.cache.js';
 import type { InstagramSendLaneService } from './instagram-send-lane.service.js';
 import {
   FAST_LANE_SETTINGS,
@@ -148,7 +148,7 @@ type MonthGuard = { mode: 'unchecked' } | { mode: 'far'; laneCount: number } | {
  *   in the same commit (SN8: slow, fast and broadcast lanes stop; the reply lane goes on).
  * - **Failure modes:** gate 1 fails open (Postgres decides, P32); database errors roll the claim back
  *   (nothing was sent, the ticket goes back).
- * - **Side effects:** the claim's rows; after commit the month's Redis copy is tombstoned and gate 1
+ * - **Side effects:** the claim's rows; after commit the month's Redis copy is tombstoned (TTL-only with BILLING_PERIOD_COUNTERS_ENABLED, R6) and gate 1
  *   records the claim.
  * - **Notes:** a counted DM that moves the month over its 80 % or 100 % line tells the organization
  *   after the commit (`monthNotice`, WC-56, ROUTE row R53); the every-minute backup check covers a
@@ -349,7 +349,7 @@ export class InstagramSendGateService {
    *
    * @remarks
    * Algorithm: as the class says. Failure modes: database errors roll it back. Side effects: the
-   * rows; the month's copy tombstoned after commit.
+   * rows; the month's copy tombstoned after commit (TTL-only with the R6 flag).
    */
   async claimSend(input: InstagramSendClaimInput): Promise<InstagramSendClaim> {
     return withAppDatabaseContext({
@@ -528,7 +528,7 @@ export class InstagramSendGateService {
     if (isCounted) {
       await month.addToMonth({ ...account, count: 1, period: input.monthPeriod });
       await runEnqueueAfterCommit(() =>
-        invalidateCachedMessageMonthCount(input.scope.organizationPublicId),
+        settleCachedMessageMonthCountAfterWrite(input.scope.organizationPublicId),
       );
     }
     const message = await messages.claimWaiting({

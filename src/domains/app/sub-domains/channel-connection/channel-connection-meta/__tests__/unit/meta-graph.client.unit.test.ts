@@ -995,4 +995,46 @@ describe("Meta's usage on every answer (MC19)", () => {
       }),
     ).resolves.toBe('5550001234');
   });
+
+  describe('the answer is never held behind the usage write (fix-dm-engine-hardening R6, F3)', () => {
+    const replyWithUsage = () =>
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/me`)
+        .query(true)
+        .reply(
+          200,
+          { client_business_id: '5550001234' },
+          { 'X-Business-Use-Case-Usage': usageHeader },
+        );
+    const stuckRecorder = () => new Promise<void>(() => undefined);
+    const enabled = getEnv().BILLING_PERIOD_COUNTERS_ENABLED;
+
+    afterEach(() => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = enabled;
+    });
+
+    it('with the R6 flag on, a recorder that never settles does not hold the answer', async () => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = true;
+      replyWithUsage();
+      await expect(
+        readMetaClientBusinessId({
+          encryptedAccessToken: encryptedAccountToken,
+          recordUsage: stuckRecorder,
+        }),
+      ).resolves.toBe('5550001234');
+    });
+
+    it('with it off, the answer waits for the recorder (the pre-R6 behaviour)', async () => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = false;
+      replyWithUsage();
+      const outcome = await Promise.race([
+        readMetaClientBusinessId({
+          encryptedAccessToken: encryptedAccountToken,
+          recordUsage: stuckRecorder,
+        }),
+        new Promise((resolve) => setTimeout(() => resolve('held'), 200)),
+      ]);
+      expect(outcome).toBe('held');
+    });
+  });
 });

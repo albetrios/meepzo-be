@@ -13,7 +13,7 @@ import { InstagramSendDayCountRepository } from '@/domains/app/sub-domains/insta
 import type { InstagramSendDayCounts } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import { InstagramSendMinuteCountRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-minute-count.repository.js';
 import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
-import { invalidateCachedMessageMonthCount } from '@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js';
+import { settleCachedMessageMonthCountAfterWrite } from '@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type {
   ChannelActivityCursor,
@@ -988,7 +988,7 @@ export class InstagramMessageService implements ChannelSendingPort {
         period: giveBack.monthPeriod,
       });
       await runEnqueueAfterCommit(() =>
-        invalidateCachedMessageMonthCount(input.scope.organizationPublicId),
+        settleCachedMessageMonthCountAfterWrite(input.scope.organizationPublicId),
       );
     }
   }

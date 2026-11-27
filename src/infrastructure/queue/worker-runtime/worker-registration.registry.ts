@@ -695,6 +695,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           tagIntakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
           openKeyRunService: appDomain.automationRunService,
           runInDatabaseSlot,
+          readMonthPeriod: (scope) => appDomain.messageMonthCountService.readMonthPeriod(scope),
         }),
         watch: {
           watchService: workerContainers.appDomain.instagramSendingWatchService,

@@ -1,5 +1,6 @@
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import type { ChannelMessageResultInput } from '@/domains/app/app.channel-ports.js';
@@ -512,8 +513,17 @@ describe('InstagramSendCoreService (database)', () => {
     metaAnswers(200, { message_id: 'mid.lost-save' });
     const deadlock = Object.assign(new Error('deadlock detected'), { code: '40P01' });
     let saves = 0;
+    const real = new InstagramMessageService({
+      recordRunMessageResult: async (input) => {
+        recorded.push(input);
+      },
+      recordBroadcastMessageResult: async () => undefined,
+    });
     core = buildCore({
       messageService: {
+        settleWaitingMessages: (input) => real.settleWaitingMessages(input),
+        recordProviderMessageId: (input) => real.recordProviderMessageId(input),
+        settleProvenResend: (input) => real.settleProvenResend(input),
         saveSendResult: async () => {
           saves += 1;
           throw deadlock;
@@ -524,6 +534,12 @@ describe('InstagramSendCoreService (database)', () => {
     expect(saves).toBe(4);
     const [stuck] = await readInstagramMessages(organization.id);
     expect(stuck?.status).toBe('sending');
+    // fix-dm-engine-hardening SNM2: with the fence on, Meta's id was written first — the failed
+    // save never lost it.
+    const fencedId = env.SEND_FENCE_ENABLED ? 'mid.lost-save' : null;
+    expect(stuck?.instagram_message_id).toBe(fencedId);
+    const [attempt] = await readInstagramSendAttempts(organization.id);
+    expect(attempt?.provider_message_id).toBe(fencedId);
     // A later ticket finds it not waiting: never sent again by itself.
     const again = metaAnswers(200, { message_id: 'mid.again' });
     await turn('slow');

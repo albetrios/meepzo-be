@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   MILLISECONDS_PER_HOUR,
   MILLISECONDS_PER_MINUTE,
@@ -355,7 +356,10 @@ function stopOf({
  * - **Notes:** the counts stay for a final status: Meta was tried (WC-20's daily check compares the
  *   month with the tried DMs). The comment's re-read before `deleted_comment` is the lane's call
  *   (`callWithCommentCheck`, R43); the automation's `bad_text` stop after 5 in a row is the send
- *   core's, read from the attempts (`automationBadTextInARow`, R54).
+ *   core's, read from the attempts (`automationBadTextInARow`, R54). With `SEND_FENCE_ENABLED`
+ *   (fix-dm-engine-hardening SNM7) an opening private reply's `try_later` that is a 5xx is
+ *   `unknown`, never tried again: Meta may have delivered it ("already replied" is unmapped) — its
+ *   echo (duplicate net 2) settles it.
  */
 export function decideInstagramSendOutcome({
   reading,
@@ -389,7 +393,7 @@ export function decideInstagramSendOutcome({
         ? putBack({ isTryUsed: true })
         : settle({ status: 'unknown', reason: null });
     case 'try_later':
-      return decideTryLater({ messageType, channel, tries });
+      return decideTryLater({ messageType, channel, tries, httpStatus: reading.httpStatus });
     case 'attachment':
       // Never counted: the file did not reach her (plan §33.1 "Attachment error").
       return tries + 1 >= INSTAGRAM_ATTACHMENT_UPLOAD_MAX_TRIES
@@ -428,12 +432,18 @@ function decideTryLater({
   messageType,
   channel,
   tries,
+  httpStatus,
 }: {
   messageType: string;
   channel: InstagramMessageChannel | null;
   tries: number;
+  httpStatus: number | null;
 }): InstagramSendOutcome {
   if (messageType !== 'opening_message' || channel !== 'private_reply') {
+    return settle({ status: 'unknown', reason: null });
+  }
+  if (env.SEND_FENCE_ENABLED && httpStatus !== null && httpStatus >= 500) {
+    // SNM7: a 5xx may have delivered it — `unknown`, settled by its echo (net 2), never sent twice.
     return settle({ status: 'unknown', reason: null });
   }
   if (tries >= SETTINGS.tryLaterMinutes.length)

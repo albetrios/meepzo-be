@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -481,7 +482,12 @@ describe('InstagramMessageService (database)', () => {
       const rows = await readInstagramMessages(organization.id);
       expect(rows).toHaveLength(1);
       [row] = rows;
-      expect(row).toMatchObject({ status: 'waiting', reason: null, asks: 0 });
+      // fix-dm-engine-hardening SNM9: with the fence on, every reopen counts in `asks` (the fast ticket's id).
+      expect(row).toMatchObject({
+        status: 'waiting',
+        reason: null,
+        asks: env.SEND_FENCE_ENABLED ? 1 : 0,
+      });
     });
 
     it('cancels and skips waiting rows only, and moves a waiting row between lanes', async () => {

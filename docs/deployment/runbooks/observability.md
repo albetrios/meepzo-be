@@ -59,7 +59,7 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `repair_duty_round_seconds` | Histogram (`duty`) | How long one round of a scheduled repair duty took (feat-instagram-dm-sending P94 — `repair-lost-turns`, `repair-stuck-sends`, `repair-expiry`, `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`). Each round works until its 40 s budget is spent; rounds that keep reaching 40 s mean the duty cannot keep up — read `repair_duty_backlog` beside it. |
 | `repair_duty_backlog` | Gauge (`duty`) | Rows a repair duty left due at the end of its last round (0 = caught up; otherwise at least its last piece of 500). Alert when a duty's backlog stays above 0 for more than ~5 minutes. |
 | `repair_duty_seconds_behind` | Gauge (`duty`) | Seconds since a repair duty last ended a round caught up (0 while it keeps up), per process: alert on the **max across instances**. The tiered alerts below read it (fix-dm-engine-hardening R1, D14) |
-| `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
+| `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Incremented with `SEND_FENCE_ENABLED` on (fix-dm-engine-hardening R8): `save` when Meta's id write finds the message already holding another id; `echo` when an echo's payload fingerprint matches only sends that already hold another id (at intake, or by the held-echo match in `repair-stuck-sends`); `resend` when a reopened message's earlier call is proved by a held echo. Each increment logs `app.instagram_send.duplicate` with the organization and Meta id. Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
 | `process_unhandled_rejections_total` | Counter (`process`) | Non-fatal `unhandledRejection` events tolerated by the burst handler (`process="api"` / `"worker"`); alert on a sustained sub-threshold rate — it hides a persistent failing path that never trips the fatal burst exit |
 
 Also exported: `http_requests_total`, default Node metrics (`nodejs_eventloop_lag_*`, heap), and domain gauges (e.g. `stripe_webhook_events_failed`). See [health-checks.md](../../reference/reliability/health-checks.md) and [workers-and-events.md](../../reference/runtime/workers-and-events.md).
@@ -103,7 +103,8 @@ sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
 ```
 
 A new duty is added to its tier's list when it lands (later rows of fix-dm-engine-hardening add the bulk-action resume,
-the broadcast resume, the fold, the echo match and the paced Meta checks).
+the broadcast resume, the fold and the paced Meta checks). The held-echo match (R8, WC-9) runs inside
+`repair-stuck-sends`, so it is already in the repairs tier.
 
 ### Local smoke
 

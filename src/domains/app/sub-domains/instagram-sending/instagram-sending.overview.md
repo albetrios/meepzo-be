@@ -42,7 +42,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   budget, pieces of 500, `repair_duty_round_seconds` / `repair_duty_backlog`). Lost tickets are re-added in one `addBulk`
   per piece by `addMissingInstagramSendLaneTurns` / `addMissingInstagramSendFastMessages` (a ticket still on its way is
   only counted). Waiting messages end through `InstagramMessageService.settleWaitingMessages` (the result save's
-  bookkeeping, the engine told); a stuck send through `saveSendResult`.
+  bookkeeping, the engine told); a stuck send through `saveSendResult`. With `SEND_FENCE_ENABLED` (fix-dm-engine-hardening
+  R8) WC-14 settles a stuck send by its attempt's facts (SNM6 / WC-8: Meta's id → `sent`; a claim whose call never
+  began → `waiting`, its counts back; a call begun without an id → `unknown` · `worker_lost`), and the same
+  `repair-stuck-sends` round matches the held echoes again and drops them after 15 minutes (WC-9,
+  `settleHeldEcho`).
 
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and
@@ -121,6 +125,16 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `InstagramSendLaneRules` (R43–R45; the fast lane's `checkFastMessage` before its claim, R44); a lane without rules
   sends nothing. A test that says nothing about the
   account (that person, that text) tests again up to 3 turns (`testMaxTurns`), then the stop waits its time again.
+  **The fence** (fix-dm-engine-hardening R8, § 6.A SNM1–SNM7, behind `SEND_FENCE_ENABLED`): duplicate net 3 first
+  (`settleProvenResend` — an earlier call's held echo proves the message `sent`, never sent again); the lane's
+  composition (its reads) and the file's upload **before** the claim, so no lease runs while they wait; a message that
+  can never go is skipped from `waiting`; then one leased claim (`runLeasedClaim`,
+  `src/infrastructure/queue/worker-runtime/leased-claim.util.ts`) whose commit also runs the composition's
+  `claimStep` (her erasure, the automation or broadcast gone, the reply lane's line and `waiting_count`) and writes
+  the attempt with `call_started_at` and the payload fingerprint; the lease is checked right before the call (run out
+  → no call, back to `waiting`); Meta's id is written first in its own unfenced commit
+  (`recordProviderMessageId`, duplicate net 1), and the result save is fenced by the attempt's start. With the flag
+  off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save).
 - `instagram-slow-lane.service.ts` — `InstagramSlowLaneRules` (R43, WC-5): opening DMs as private replies, one per
   box (3600 ÷ the opening hour limit — 600, ≤ 700, 150 for a new account's 7 days; doubled at half speed or Meta's
   80 %) at a random millisecond, at least 1.5 s apart (`box_start`, `last_sent_at`, `pick_count` written in the

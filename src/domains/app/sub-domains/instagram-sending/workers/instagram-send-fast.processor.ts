@@ -51,6 +51,7 @@ export async function processInstagramSendFastTicket({
     instagramMessagePublicId,
     automationRunStartedAt,
     tries,
+    reopenCount,
   } = jobData;
   const { fastMessage } = services;
   if (fastMessage === null) {
@@ -74,6 +75,7 @@ export async function processInstagramSendFastTicket({
           instagramMessagePublicId,
           automationRunStartedAt,
           tries,
+          ...(reopenCount === undefined ? {} : { reopenCount }),
         },
         context,
       }),

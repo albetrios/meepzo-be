@@ -365,7 +365,23 @@ describe('readInstagramWebhookEventDispatch', () => {
       inboundKind: 'owner_message',
       contactInstagramUserId: SENDER,
       instagramMessageId: 'm_10',
+      echoText: 'typed by hand',
+      echoAttachmentType: null,
     });
+    // fix-dm-engine-hardening WH8: the echo's attachment type feeds its payload fingerprint.
+    expect(
+      readInstagramWebhookEventDispatch({
+        eventKind: 'echo',
+        contactInstagramUserId: SENDER,
+        payload: {
+          message: {
+            mid: 'm_11',
+            is_echo: true,
+            attachments: [{ type: 'image', payload: { url: 'https://cdn.example/a.jpg' } }],
+          },
+        },
+      }),
+    ).toMatchObject({ echoText: null, echoAttachmentType: 'image' });
   });
 
   it.each([

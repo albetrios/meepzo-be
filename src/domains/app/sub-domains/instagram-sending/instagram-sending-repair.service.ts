@@ -11,6 +11,9 @@ import {
   type WorkerDatabaseHandle,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import { env } from '@/shared/config/env.config.js';
+import type { MessageQuotaPeriodKey } from './message-month-count.repository.js';
+import type { InstagramSendResultInput } from './instagram-message/instagram-message.types.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { createWorkerAutomationReplyStateRepository } from '@/domains/app/sub-domains/automation/automation-reply-state.repository.js';
@@ -32,6 +35,7 @@ import {
   createWorkerInstagramSendingRepairRepository,
   type InstagramRepairLaneRow,
   type InstagramRepairMessageRow,
+  type InstagramRepairStuckMessageRow,
 } from './instagram-sending-repair.repository.js';
 
 /**
@@ -59,6 +63,8 @@ export interface InstagramRepairFastTicket {
   instagramMessagePublicId: string;
   automationRunStartedAt: string;
   tries: number;
+  /** The message's reopen counter (fix-dm-engine-hardening SNM9). */
+  reopenCount?: number | undefined;
   delayMilliseconds?: number | undefined;
 }
 
@@ -71,8 +77,19 @@ export interface InstagramRepairFastTicket {
  * limiter (SN24). Tests pass fakes.
  */
 export interface InstagramSendingRepairDependencies {
-  messageService: Pick<InstagramMessageService, 'saveSendResult' | 'settleWaitingMessages'>;
+  messageService: Pick<
+    InstagramMessageService,
+    'saveSendResult' | 'settleWaitingMessages' | 'settleHeldEcho'
+  >;
   gateService: Pick<InstagramSendGateService, 'readGateOneCount'>;
+  /**
+   * The organization's quota period now (`MessageMonthCountService.readMonthPeriod`) — a claim the
+   * settle puts back gives its month count back to it (fix-dm-engine-hardening SNM6, D42); absent =
+   * the calendar month.
+   */
+  readMonthPeriod?:
+    | ((scope: OrganizationPrincipalDatabaseScope) => Promise<MessageQuotaPeriodKey | undefined>)
+    | undefined;
   addLaneTurns(tickets: readonly InstagramRepairLaneTicket[]): Promise<{ added: number }>;
   addFastMessages(tickets: readonly InstagramRepairFastTicket[]): Promise<{ added: number }>;
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
@@ -319,6 +336,7 @@ export class InstagramSendingRepairService {
         instagramMessagePublicId: message.public_id,
         automationRunStartedAt: new Date(message.automation_run_started_at).toISOString(),
         tries: Number(message.tries),
+        reopenCount: Number(message.asks),
         delayMilliseconds:
           message.stop_until === null ? undefined : Math.floor((index * spread) / messages.length),
       })),
@@ -361,11 +379,14 @@ export class InstagramSendingRepairService {
    * WC-14 — settles stuck sends: a message `sending` past its lease becomes `unknown` · `worker_lost`
    * through the one result save (one with Meta's id `sent`; a follow check back to waiting) — never
    * sent again by itself (D17); a lane whose turn lease ran out is released with a new turn now and
-   * its ticket; an account test that ran out ends "not clear" (its stop stays).
+   * its ticket; an account test that ran out ends "not clear" (its stop stays). With
+   * `SEND_FENCE_ENABLED` the message is settled by its attempt's facts (fix-dm-engine-hardening
+   * SNM6, WC-8) and the held echoes are matched again and dropped after 15 minutes (WC-9).
    *
    * @remarks
-   * Algorithm: messages first, then lanes, then tests, on one budget. Failure modes: as the class
-   * says. Side effects: the messages and what their save moves, the lanes, the tickets.
+   * Algorithm: messages first, then lanes, then tests, then (fence on) held echoes, on one budget.
+   * Failure modes: as the class says. Side effects: the messages and what their save moves, the
+   * lanes, the tickets, the held echoes.
    */
   async settleStuckSends(context: RepairDutyContext): Promise<RepairDutyOutcome> {
     const sendingBefore = new Date(
@@ -384,7 +405,45 @@ export class InstagramSendingRepairService {
       context,
       runPiece: (cursor) => this.endExpiredTests({ now: context.now, afterLaneId: cursor ?? 0 }),
     });
-    return sumOutcomes([messages, lanes, tests]);
+    if (!env.SEND_FENCE_ENABLED) return sumOutcomes([messages, lanes, tests]);
+    const echoes = await runRepairDutyPieces<number>({
+      context,
+      runPiece: (cursor) => this.settleHeldEchoes({ afterId: cursor ?? 0 }),
+    });
+    return sumOutcomes([messages, lanes, tests, echoes]);
+  }
+
+  /**
+   * WC-9 — each held echo matched again in its organization ({@link InstagramMessageService.settleHeldEcho}):
+   * ours, proved, a duplicate or not ours → dropped; one still waiting for its save is kept until 15
+   * minutes pass. Counts the echoes the piece settled.
+   */
+  private async settleHeldEchoes({ afterId }: { afterId: number }): Promise<RepairPiece<number>> {
+    const echoes = await this.read((databaseHandle) =>
+      createRetentionInstagramSendingRepairRepository(databaseHandle).listHeldEchoes({
+        afterId,
+        limit: REPAIR_DUTY_PIECE_SIZE,
+      }),
+    );
+    let settled = 0;
+    for (const echo of echoes) {
+      try {
+        const outcome = await this.dependencies.runInDatabaseSlot(() =>
+          this.dependencies.messageService.settleHeldEcho({
+            scope: this.dependencies.jobScopeFor(echo.organization_public_id),
+            organizationId: Number(echo.organization_id),
+            echoId: Number(echo.id),
+          }),
+        );
+        if (outcome !== 'held') settled += 1;
+      } catch (error) {
+        logger.warn(
+          { error, organizationPublicId: echo.organization_public_id },
+          'app.instagram_sending.repair_failed',
+        );
+      }
+    }
+    return pieceOf({ rows: echoes, done: settled, idOf: (echo) => Number(echo.id) });
   }
 
   /** WC-14's messages: each through the one result save. */
@@ -405,25 +464,18 @@ export class InstagramSendingRepairService {
     let settled = 0;
     for (const message of messages) {
       const scope = this.dependencies.jobScopeFor(message.organization_public_id);
-      const isFollowCheck = message.message_type === 'follow_check';
-      const isSent = message.instagram_message_id !== null;
-      let status: 'waiting' | 'sent' | 'unknown' = 'unknown';
-      if (isFollowCheck) status = 'waiting';
-      else if (isSent) status = 'sent';
       try {
+        const settle = await this.decideStuckSettle({ scope, message });
         const saved = await this.dependencies.runInDatabaseSlot(() =>
           this.dependencies.messageService.saveSendResult({
             scope,
             key: messageKeyOf(message),
             attempt: null,
-            status,
-            reason: isFollowCheck || isSent ? null : 'worker_lost',
-            instagramMessageId: message.instagram_message_id,
             errorCode: null,
             errorSubcode: null,
-            resultGroup: isSent ? 'sent' : 'no_answer',
             httpStatus: null,
             durationMilliseconds: null,
+            ...settle,
           }),
         );
         if (saved !== null) settled += 1;
@@ -439,6 +491,72 @@ export class InstagramSendingRepairService {
       }
     }
     return pieceOf({ rows: messages, done: settled, idOf: (message) => Number(message.id) });
+  }
+
+  /**
+   * How a stuck send settles (WC-14; fence on, fix-dm-engine-hardening SNM6 / WC-8 — by facts): a
+   * follow check goes back to waiting; Meta's id on the message or its attempt → `sent`; with the
+   * fence on, a claim whose call never began → back to `waiting` (no try, its counts given back);
+   * anything else → `unknown` · `worker_lost` (the call began and Meta's answer was lost — never
+   * sent again by itself, D17). A message whose attempt the read cannot find counts as a call begun.
+   */
+  private async decideStuckSettle({
+    scope,
+    message,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramRepairStuckMessageRow;
+  }): Promise<
+    Pick<
+      InstagramSendResultInput,
+      'status' | 'reason' | 'instagramMessageId' | 'resultGroup' | 'isTryUsed' | 'giveBack'
+    >
+  > {
+    const isFenced = env.SEND_FENCE_ENABLED;
+    const metaId =
+      message.instagram_message_id ?? (isFenced ? message.provider_message_id : null) ?? null;
+    if (message.message_type === 'follow_check') {
+      return {
+        status: 'waiting',
+        reason: null,
+        instagramMessageId: metaId,
+        resultGroup: 'no_answer',
+      };
+    }
+    if (metaId !== null) {
+      return { status: 'sent', reason: null, instagramMessageId: metaId, resultGroup: 'sent' };
+    }
+    const isCallNeverBegun =
+      isFenced && message.attempt_id !== null && message.call_started_at === null;
+    if (!isCallNeverBegun) {
+      return {
+        status: 'unknown',
+        reason: 'worker_lost',
+        instagramMessageId: null,
+        resultGroup: 'no_answer',
+      };
+    }
+    const claimedAt =
+      message.attempt_started_at === null ? null : new Date(message.attempt_started_at);
+    const monthPeriod = await this.dependencies.readMonthPeriod?.(scope);
+    const isInPeriod =
+      claimedAt !== null &&
+      (monthPeriod === undefined || claimedAt.toISOString().slice(0, 10) >= monthPeriod.startDate);
+    return {
+      status: 'waiting',
+      reason: null,
+      instagramMessageId: null,
+      resultGroup: 'never_connected',
+      isTryUsed: false,
+      giveBack:
+        isInPeriod && claimedAt !== null
+          ? {
+              countGroup: (message.count_group ?? 'none') as InstagramSendAttemptCountGroup,
+              claimedAt,
+              monthPeriod,
+            }
+          : null,
+    };
   }
 
   /** WC-14's lanes: released with a new turn now; a slow-queue lane gets its ticket. */

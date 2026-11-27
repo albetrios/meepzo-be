@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
@@ -512,7 +513,8 @@ describe('InstagramFastLaneRules (database)', () => {
     eraseAfterClaim(contact.id, statuses);
     const meta = metaSends([{ status: 200, body: { message_id: 'mid.never' } }]);
     await harness.fast(message);
-    expect(statuses).toEqual(['sending']);
+    // fix-dm-engine-hardening SNM1: with the fence on, compose runs before the claim.
+    expect(statuses).toEqual([env.SEND_FENCE_ENABLED ? 'waiting' : 'sending']);
     expect(meta.isDone()).toBe(false);
     expect(await messageOf(message.public_id)).toMatchObject({
       status: 'skipped',
@@ -548,7 +550,8 @@ describe('InstagramFastLaneRules (database)', () => {
       .query(true)
       .reply(200, { username: 'riya.k', is_user_follow_business: true });
     await harness.fast(check);
-    expect(statuses).toEqual(['sending']);
+    // fix-dm-engine-hardening SNM1: with the fence on, compose runs before the claim.
+    expect(statuses).toEqual([env.SEND_FENCE_ENABLED ? 'waiting' : 'sending']);
     expect(read.isDone()).toBe(false);
     expect(await messageOf(check.public_id)).toMatchObject({
       status: 'skipped',

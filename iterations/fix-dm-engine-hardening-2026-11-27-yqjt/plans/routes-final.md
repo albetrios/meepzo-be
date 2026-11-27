@@ -598,6 +598,11 @@ index on attempts with no Meta id for the repair.
   spike for one organization.
 - Echo matching stays a Postgres lookup (P62); the held-echo table is that lookup's memory.
 
+**Rev 2 (built, R8 — AMBER [D49](decisions.md), reviewed at Close):** WC-9 is a piece of `repair-stuck-sends`; net 3 runs
+in the send core before a resend; no separate advance key (the guarded `unknown` → `sent` update tells the run once);
+the save fence is `sending_at` = the attempt's `started_at`; the fingerprint is SHA-256 of [recipient id, text,
+attachment type] (A3).
+
 ##### 6.A.11 Code changes
 
 | # | Change | Decisions |

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { ExternalServiceError } from '@/infrastructure/outbound/outbound-error.js';
 import {
   type MetaGraphApiError,
@@ -259,6 +260,26 @@ describe('instagram send error groups (SNC4)', () => {
     expect(tryLater(2)).toMatchObject({ status: 'waiting', notBeforeDelayMilliseconds: 900_000 });
     expect(tryLater(3)).toMatchObject({ status: 'failed', reason: 'tries_used_up' });
     expect(tryLater(0, 'message')).toMatchObject({ status: 'unknown' });
+  });
+
+  it('saves an opening private reply that met a 5xx as unknown with the fence on, tries it later with it off (fix-dm-engine-hardening SNM7)', () => {
+    const fiveHundred = () =>
+      decideInstagramSendOutcome({
+        reading: { ...reading('try_later'), httpStatus: 502 },
+        lane: 'slow',
+        messageType: 'opening_message',
+        channel: 'private_reply',
+        tries: 0,
+      });
+    const isFenced = env.SEND_FENCE_ENABLED;
+    try {
+      env.SEND_FENCE_ENABLED = true;
+      expect(fiveHundred()).toMatchObject({ status: 'unknown', reason: null, isGivenBack: false });
+      env.SEND_FENCE_ENABLED = false;
+      expect(fiveHundred()).toMatchObject({ status: 'waiting', isTryUsed: true });
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+    }
   });
 
   it('uploads a refused file 3 times, then fails it, never counted', () => {

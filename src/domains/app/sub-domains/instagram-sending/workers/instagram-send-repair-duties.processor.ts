@@ -18,7 +18,10 @@ import {
 } from '@/domains/app/sub-domains/broadcast/workers/broadcast-start.processor.js';
 import type { BroadcastSendQueuePort } from '@/domains/app/sub-domains/broadcast/broadcast.types.js';
 import { INSTAGRAM_SENDING_REPAIR_SETTINGS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
-import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
+import {
+  type InstagramSendingRepairDependencies,
+  InstagramSendingRepairService,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
 import type { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import type { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
 import { addMissingInstagramSendFastMessages } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
@@ -228,9 +231,13 @@ export function createInstagramSendRepairDutyServices({
   tagIntakeQueue,
   openKeyRunService,
   runInDatabaseSlot,
+  readMonthPeriod,
 }: {
   sendingGate: RepairDutyGate;
-  messageService: Pick<InstagramMessageService, 'saveSendResult' | 'settleWaitingMessages'>;
+  messageService: Pick<
+    InstagramMessageService,
+    'saveSendResult' | 'settleWaitingMessages' | 'settleHeldEcho'
+  >;
   /** The container's gate service (gate 1's count read, WC-20). */
   gateService: Pick<InstagramSendGateService, 'readGateOneCount'>;
   recipientService: Pick<BroadcastRecipientService, 'skipBroadcastWaitingRecipients'>;
@@ -239,6 +246,8 @@ export function createInstagramSendRepairDutyServices({
   tagIntakeQueue: ContactTagEventIntakeQueue;
   openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  /** The quota period now (`MessageMonthCountService.readMonthPeriod`, fix-dm-engine-hardening SNM6). */
+  readMonthPeriod?: InstagramSendingRepairDependencies['readMonthPeriod'];
 }): InstagramSendRepairDutyServices {
   return {
     sendingGate,
@@ -249,6 +258,7 @@ export function createInstagramSendRepairDutyServices({
       addFastMessages: addMissingInstagramSendFastMessages,
       runInDatabaseSlot,
       jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+      readMonthPeriod,
     }),
     broadcastSendQueue,
     broadcastEnd: { recipientService, sendingPorts, runInDatabaseSlot },

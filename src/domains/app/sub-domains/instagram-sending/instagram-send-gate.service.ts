@@ -38,8 +38,10 @@ import {
 } from './instagram-message/instagram-send-attempt.repository.js';
 import type {
   InstagramMessageChannel,
+  InstagramMessageReason,
   InstagramSendAttemptCountGroup,
 } from './instagram-message/instagram-message.constants.js';
+import type { InstagramSendClaimStep } from './instagram-sending.types.js';
 import {
   InstagramSendLaneRepository,
   type InstagramSendLaneRow,
@@ -91,6 +93,15 @@ export interface InstagramSendClaimInput {
   monthLimit: number | null;
   /** The quota period, read before the commit (fix-dm-engine-hardening R4); absent = the calendar month. */
   monthPeriod?: MessageQuotaPeriodKey | undefined;
+  /**
+   * The composition's last-moment checks and writes (fix-dm-engine-hardening SNM1), run after every
+   * refusal and before the counts: a reason answers `skipped` (its writes kept, nothing claimed).
+   */
+  claimStep?: InstagramSendClaimStep | undefined;
+  /** The fenced claim: Meta's call follows the commit at once — its attempt begins the call (SNM1). */
+  isCallStarting?: boolean | undefined;
+  /** The send's payload fingerprint for its attempt (SNM4). */
+  payloadFingerprint?: string | null | undefined;
 }
 
 /**
@@ -117,7 +128,9 @@ export type InstagramSendClaim =
         | 'month_busy'
         | 'person_busy'
         | 'fast_busy';
-    };
+    }
+  /** The claim step found the message can never go (SNM1): it still waits, to be skipped. */
+  | { kind: 'skipped'; reason: InstagramMessageReason };
 
 /**
  * How the claim guards the month (the hard cap, owner 2026-11-26): not counted or no limit
@@ -522,6 +535,8 @@ export class InstagramSendGateService {
       return { kind: 'refused', reason: monthCheck };
     }
     const { isMonthLimitReached } = monthCheck;
+    const skipReason = (await input.claimStep?.()) ?? null;
+    if (skipReason !== null) return { kind: 'skipped', reason: skipReason };
     if (input.countGroup !== 'none') {
       await minutes.addToMinute({ ...account, countGroup: input.countGroup, count: 1 });
     }
@@ -545,6 +560,8 @@ export class InstagramSendGateService {
       contactId: message.contact_id,
       lane: input.lane,
       countGroup: input.countGroup,
+      isCallStarting: input.isCallStarting,
+      payloadFingerprint: input.payloadFingerprint,
     });
     if (isMonthLimitReached) {
       await this.startPlanLimit({ scope: input.scope, organizationId: found.organization_id });

@@ -27,6 +27,7 @@ BullMQ + Redis runtime for the platform. Owns connection management, the worker 
 
 - **Worker stall detection**: `BULLMQ_STALLED_INTERVAL_MS = 30 000` and `BULLMQ_DEFAULT_LOCK_DURATION_MS = 30 000`. Webhook delivery uses a longer 60 000 ms lock; retention sweepers use 120 000 ms.
 - **Graceful shutdown**: the worker process drains in-flight jobs and closes connections within `FIFTEEN_SECONDS_MS`. The shutdown-timing util records the exact phase durations for post-incident review.
+- **Leased claim** (fix-dm-engine-hardening K11, SNM1): [worker-runtime/leased-claim.util.ts](src/infrastructure/queue/worker-runtime/leased-claim.util.ts) — `runLeasedClaim` starts a lease clock before a claim's commit and answers the claim's token with `isLeaseHeld` / `assertLeaseHeld`; a worker checks it right before a provider call it cannot take back (the fenced Instagram send), and records the call's facts unfenced.
 - **Connection-budget enforcement**: [worker-runtime/worker-connection-budget.ts](src/infrastructure/queue/worker-runtime/worker-connection-budget.ts) sums each process's Postgres demand from the registry; the boot check fails a worker whose demand exceeds `DATABASE_POOL_MAX`.
 - **Queue dashboard**: optional Bull Board UI mounted by [queue-dashboard.ts](src/infrastructure/queue/queue-dashboard.ts) when `ENABLE_QUEUE_DASHBOARD=true`. Authenticated; admin-only.
 

@@ -188,6 +188,12 @@ export const INSTAGRAM_MESSAGE_WORDING_MAX = 10;
 /** Messages are kept about this many days — "what happened" and the retry read them (D50, P13). */
 export const INSTAGRAM_MESSAGE_KEEP_DAYS = 30;
 
+/**
+ * How long an unmatched echo of one of our sends is held, and how far back the duplicate nets look
+ * for a send with its fingerprint (fix-dm-engine-hardening D23, SNM4, SNM5), in minutes.
+ */
+export const INSTAGRAM_ECHO_HOLD_MINUTES = 15;
+
 /** Send attempts are kept this many days (D16, P33). */
 export const INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS = 8;
 

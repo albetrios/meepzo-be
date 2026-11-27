@@ -30,6 +30,17 @@ import {
 } from './instagram-message.constants.js';
 import { instagram_messages } from './instagram-message.schema.js';
 
+/**
+ * The fenced result save's guard (fix-dm-engine-hardening SNM2): the claim stamps `sending_at` and
+ * its attempt's `started_at` from one `now()`, so a save whose attempt start no longer matches
+ * `sending_at` (to the millisecond) belongs to an older claim — the repair settled it and a new
+ * claim took the row — and changes nothing. `null` = unfenced (the flag off, the repair).
+ */
+function sendingFenceCondition(fence: Date | null): SQL | undefined {
+  if (fence === null) return undefined;
+  return sql`date_trunc('milliseconds', ${instagram_messages.sending_at}) = ${fence.toISOString()}::timestamptz`;
+}
+
 /** One `app.instagram_messages` row as Drizzle reads it. */
 export type InstagramMessageRow = typeof instagram_messages.$inferSelect;
 
@@ -313,6 +324,7 @@ export class InstagramMessageRepository {
     row,
     values,
     isAskedAgain,
+    isFenced = false,
   }: {
     row: InstagramMessageRow;
     values: Pick<
@@ -320,6 +332,12 @@ export class InstagramMessageRepository {
       'lane' | 'channel' | 'notBefore' | 'versionNumber' | 'wordingNumber'
     >;
     isAskedAgain: boolean;
+    /**
+     * The fenced send (fix-dm-engine-hardening SNM2, SNM9): every reopen adds to `asks` — the reopen
+     * counter a fast ticket's job id carries — and Meta's old id is cleared, so the new send's id
+     * write is never mistaken for a second delivery.
+     */
+    isFenced?: boolean | undefined;
   }): Promise<InstagramMessageRow | null> {
     const [updated] = await this.db()
       .update(instagram_messages)
@@ -333,7 +351,9 @@ export class InstagramMessageRepository {
         wording_number: values.wordingNumber,
         sent_at: null,
         tries: 0,
-        asks: isAskedAgain ? sql`${instagram_messages.asks} + 1` : instagram_messages.asks,
+        asks:
+          isAskedAgain || isFenced ? sql`${instagram_messages.asks} + 1` : instagram_messages.asks,
+        ...(isFenced ? { instagram_message_id: null } : {}),
         updated_at: sql`now()`,
       })
       .where(
@@ -457,6 +477,7 @@ export class InstagramMessageRepository {
     instagramMessageId,
     errorCode,
     errorSubcode,
+    fence = null,
   }: {
     key: InstagramMessageKey;
     status: InstagramMessageFinalStatus;
@@ -464,13 +485,19 @@ export class InstagramMessageRepository {
     instagramMessageId: string | null;
     errorCode: number | null;
     errorSubcode: number | null;
+    /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
+    fence?: Date | null | undefined;
   }): Promise<InstagramMessageRow | null> {
     const [row] = await this.db()
       .update(instagram_messages)
       .set({
         status,
         reason,
-        instagram_message_id: instagramMessageId,
+        // Fenced: Meta's id was written first (SNM2) and is never cleared by the save.
+        instagram_message_id:
+          fence === null
+            ? instagramMessageId
+            : sql`coalesce(${instagram_messages.instagram_message_id}, ${instagramMessageId})`,
         error_code: errorCode,
         error_subcode: errorSubcode,
         sending_at: null,
@@ -483,6 +510,7 @@ export class InstagramMessageRepository {
           eq(instagram_messages.public_id, key.publicId),
           eq(instagram_messages.automation_run_started_at, key.automationRunStartedAt),
           eq(instagram_messages.status, 'sending'),
+          sendingFenceCondition(fence),
         ),
       )
       .returning();
@@ -510,12 +538,15 @@ export class InstagramMessageRepository {
     notBefore,
     errorCode,
     errorSubcode,
+    fence = null,
   }: {
     key: InstagramMessageKey;
     isTryUsed: boolean;
     notBefore: Date;
     errorCode: number | null;
     errorSubcode: number | null;
+    /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
+    fence?: Date | null | undefined;
   }): Promise<InstagramMessageRow | null> {
     const [row] = await this.db()
       .update(instagram_messages)
@@ -529,8 +560,92 @@ export class InstagramMessageRepository {
         error_subcode: errorSubcode,
         updated_at: sql`now()`,
       })
-      .where(and(this.whereKey(key), eq(instagram_messages.status, 'sending')))
+      .where(
+        and(
+          this.whereKey(key),
+          eq(instagram_messages.status, 'sending'),
+          sendingFenceCondition(fence),
+        ),
+      )
       .returning();
+    return row ?? null;
+  }
+
+  /**
+   * Meta's id written first, in its own commit (fix-dm-engine-hardening SNM2) — never fenced: a
+   * message without an id takes it; an `unknown` one becomes `sent` with it. Answers the row when it
+   * changed, else `null` (an id already there — the caller compares it, net 1 — or a message that
+   * went back to waiting or ended otherwise).
+   */
+  async writeProviderMessageId({
+    key,
+    providerMessageId,
+  }: {
+    key: InstagramMessageKey;
+    providerMessageId: string;
+  }): Promise<InstagramMessageRow | null> {
+    const isUnknown = sql`${instagram_messages.status} = 'unknown'`;
+    const [row] = await this.db()
+      .update(instagram_messages)
+      .set({
+        instagram_message_id: providerMessageId,
+        status: sql`CASE WHEN ${isUnknown} THEN 'sent' ELSE ${instagram_messages.status} END`,
+        reason: sql`CASE WHEN ${isUnknown} THEN NULL ELSE ${instagram_messages.reason} END`,
+        sent_at: sql`CASE WHEN ${isUnknown} THEN now() ELSE ${instagram_messages.sent_at} END`,
+        updated_at: sql`now()`,
+      })
+      .where(
+        and(
+          this.whereKey(key),
+          isNull(instagram_messages.instagram_message_id),
+          inArray(instagram_messages.status, ['sending', 'sent', 'unknown']),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  /**
+   * A waiting message proved delivered by a held echo of its earlier send (SNM5, net 3): `sent` with
+   * the echo's id, never sent again. Answers the row, or `null` when it no longer waits.
+   */
+  async markWaitingSent({
+    key,
+    instagramMessageId,
+  }: {
+    key: InstagramMessageKey;
+    instagramMessageId: string;
+  }): Promise<InstagramMessageRow | null> {
+    const [row] = await this.db()
+      .update(instagram_messages)
+      .set({
+        status: 'sent',
+        reason: null,
+        instagram_message_id: instagramMessageId,
+        not_before: null,
+        sent_at: sql`now()`,
+        updated_at: sql`now()`,
+      })
+      .where(and(this.whereKey(key), eq(instagram_messages.status, 'waiting')))
+      .returning();
+    return row ?? null;
+  }
+
+  /** One message of the organization by its internal id (an attempt names it), or `null`. */
+  async findById({
+    organizationId,
+    id,
+  }: {
+    organizationId: number;
+    id: number;
+  }): Promise<InstagramMessageRow | null> {
+    const [row] = await this.db()
+      .select()
+      .from(instagram_messages)
+      .where(
+        and(eq(instagram_messages.organization_id, organizationId), eq(instagram_messages.id, id)),
+      )
+      .limit(1);
     return row ?? null;
   }
 

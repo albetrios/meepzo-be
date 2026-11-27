@@ -359,6 +359,7 @@ export class InstagramSlowLaneRules implements InstagramSendLaneRules {
         instagramMessagePublicId: key.publicId,
         automationRunStartedAt: key.automationRunStartedAt.toISOString(),
         tries: message.tries,
+        reopenCount: message.asks,
       });
     } catch (error) {
       logger.warn(

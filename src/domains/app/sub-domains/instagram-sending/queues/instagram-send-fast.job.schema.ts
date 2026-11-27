@@ -16,6 +16,11 @@ export const instagramSendFastJobDataSchema = z
     instagramMessagePublicId: z.string().min(1).max(28),
     automationRunStartedAt: instantSchema,
     tries: z.number().int().min(0),
+    /**
+     * How many times the message was reopened (its `asks`, fix-dm-engine-hardening SNM9): part of
+     * the job id with the fence on, so a reopened message's ticket is never the old one's.
+     */
+    reopenCount: z.number().int().min(0).optional(),
   })
   .extend(traceContextJobFieldsSchema.shape)
   .extend(dlqReplayJobFieldsSchema.shape);

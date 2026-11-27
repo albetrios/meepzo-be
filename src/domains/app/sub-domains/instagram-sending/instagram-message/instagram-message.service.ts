@@ -5,6 +5,9 @@ import { brandWorkerContextDatabaseHandle } from '@/infrastructure/database/util
 import { randomInt } from 'node:crypto';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { env } from '@/shared/config/env.config.js';
+import { recordDuplicateDelivery } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { InstagramAccountSettingsRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
@@ -39,6 +42,7 @@ import {
   type InstagramSendLane,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
+  INSTAGRAM_ECHO_HOLD_MINUTES,
   INSTAGRAM_MESSAGE_KEEP_DAYS,
   INSTAGRAM_MESSAGE_KINDS,
   INSTAGRAM_MESSAGE_NOT_RETRYABLE_REASONS,
@@ -51,7 +55,14 @@ import {
   InstagramMessageRepository,
   type InstagramMessageRow,
 } from './instagram-message.repository.js';
-import { InstagramSendAttemptRepository } from './instagram-send-attempt.repository.js';
+import {
+  type InstagramSendAttemptKey,
+  InstagramSendAttemptRepository,
+} from './instagram-send-attempt.repository.js';
+import {
+  type InstagramUnmatchedEchoTarget,
+  InstagramUnmatchedEchoRepository,
+} from './instagram-unmatched-echo.repository.js';
 import type {
   InstagramMessageBroadcastResultPort,
   InstagramMessageBroadcastSentPort,
@@ -67,6 +78,7 @@ import {
   channelResultOf,
   chooseInstagramMessagePlace,
   drawInstagramExtraDelayMilliseconds,
+  fingerprintInstagramPayload,
   instagramMessageStepOf,
   isInstagramChatWindowOpen,
 } from './instagram-message.util.js';
@@ -106,6 +118,26 @@ function dayCountsOf({
     default:
       return null;
   }
+}
+
+/**
+ * One duplicate delivery or prevented resend (fix-dm-engine-hardening D1, D10): the
+ * `duplicate_delivery_total{net}` counter the team alert reads, and a warning with ids only.
+ */
+function countDuplicate({
+  net,
+  organizationId,
+  providerMessageId,
+}: {
+  net: 'save' | 'echo' | 'resend';
+  organizationId: number;
+  providerMessageId: string;
+}): void {
+  recordDuplicateDelivery({ net });
+  logger.warn(
+    { net, organizationId, metaMessageId: providerMessageId },
+    'app.instagram_send.duplicate',
+  );
 }
 
 /**
@@ -301,7 +333,13 @@ export class InstagramMessageService implements ChannelSendingPort {
   }: {
     input: SaveWaitingMessageInput;
     place: { lane: InstagramSendLane };
-    ticket: { publicId: string; automationRunStartedAt: Date; tries: number };
+    ticket: {
+      publicId: string;
+      automationRunStartedAt: Date;
+      tries: number;
+      /** The reopen counter (fix-dm-engine-hardening SNM9); absent for a new message. */
+      reopenCount?: number | undefined;
+    };
     notBefore: Date;
   }): Promise<void> {
     const enqueue = this.options.enqueueFastMessage;
@@ -320,6 +358,7 @@ export class InstagramMessageService implements ChannelSendingPort {
           instagramMessagePublicId: ticket.publicId,
           automationRunStartedAt: ticket.automationRunStartedAt.toISOString(),
           tries: ticket.tries,
+          ...(ticket.reopenCount === undefined ? {} : { reopenCount: ticket.reopenCount }),
           delayMilliseconds: Math.max(notBefore.getTime() - Date.now(), 0),
         });
       } catch (error) {
@@ -386,7 +425,13 @@ export class InstagramMessageService implements ChannelSendingPort {
       messageKind: input.messageKind,
     });
     if (existing === null) return null;
-    const reused = await this.reuseRunPlace({ repository, existing, place, input, notBefore });
+    const { result: reused, asks } = await this.reuseRunPlace({
+      repository,
+      existing,
+      place,
+      input,
+      notBefore,
+    });
     if (reused.status === 'waiting' && existing.status !== 'waiting') {
       await this.addFastTicketAfterCommit({
         input,
@@ -395,6 +440,7 @@ export class InstagramMessageService implements ChannelSendingPort {
           publicId: reused.messagePublicId,
           automationRunStartedAt: existing.automation_run_started_at,
           tries: 0,
+          reopenCount: asks,
         },
         notBefore,
       });
@@ -414,12 +460,13 @@ export class InstagramMessageService implements ChannelSendingPort {
     place: Extract<ReturnType<typeof chooseInstagramMessagePlace>, { kind: 'place' }>;
     input: SaveWaitingMessageInput;
     notBefore: Date;
-  }): Promise<SaveWaitingMessageResult> {
+  }): Promise<{ result: SaveWaitingMessageResult; asks: number }> {
+    const kept = { asks: existing.asks };
     if (existing.status === 'waiting' || existing.status === 'sending') {
-      return { messagePublicId: existing.public_id, status: 'waiting' };
+      return { ...kept, result: { messagePublicId: existing.public_id, status: 'waiting' } };
     }
     if (existing.status !== 'sent' && existing.status !== 'unknown') {
-      return { messagePublicId: null, status: 'skipped', reason: 'duplicate' };
+      return { ...kept, result: { messagePublicId: null, status: 'skipped', reason: 'duplicate' } };
     }
     const reopened = await repository.reopenAsWaiting({
       row: existing,
@@ -431,10 +478,14 @@ export class InstagramMessageService implements ChannelSendingPort {
         wordingNumber: input.wordingNumber,
       },
       isAskedAgain: existing.status === 'sent',
+      isFenced: env.SEND_FENCE_ENABLED,
     });
     return reopened === null
-      ? { messagePublicId: null, status: 'skipped', reason: 'duplicate' }
-      : { messagePublicId: reopened.public_id, status: 'waiting' };
+      ? { ...kept, result: { messagePublicId: null, status: 'skipped', reason: 'duplicate' } }
+      : {
+          asks: reopened.asks,
+          result: { messagePublicId: reopened.public_id, status: 'waiting' },
+        };
   }
 
   /**
@@ -693,7 +744,9 @@ export class InstagramMessageService implements ChannelSendingPort {
    * then the guarded `unknown` → `sent` update and the engine's `recordMessageResult` in the same
    * commit, as the result save does. Failure modes: a database error rolls the event back. Side
    * effects: the message row and the run's next step. Notes: no message text is stored, so the
-   * match is by person and time, not by text.
+   * match is by person and time, not by text. With `SEND_FENCE_ENABLED` (fix-dm-engine-hardening
+   * WH8, SNM4) the match is by the payload fingerprint instead — a single time-window match is never
+   * proof: see {@link matchEchoByFingerprint}.
    */
   async matchEchoedMessage({
     scope,
@@ -702,13 +755,33 @@ export class InstagramMessageService implements ChannelSendingPort {
     contactInstagramUserId,
     instagramMessageId,
     withinMinutes,
+    echoText,
+    echoAttachmentType,
   }: InstagramSendLaneTarget & {
     /** Her Instagram id (the echo's recipient). */
     contactInstagramUserId: string;
     /** The echo's `mid`. */
     instagramMessageId: string;
     withinMinutes: number;
-  }): Promise<'confirmed' | 'in_flight' | 'none'> {
+    /** The echo's `text` (fix-dm-engine-hardening WH8: its fingerprint); `null` when none. */
+    echoText?: string | null | undefined;
+    /** The echo's first attachment's type; `null` when none. */
+    echoAttachmentType?: string | null | undefined;
+  }): Promise<'confirmed' | 'in_flight' | 'none' | 'held' | 'duplicate'> {
+    if (env.SEND_FENCE_ENABLED) {
+      return this.matchEchoByFingerprint({
+        scope,
+        organizationId,
+        channelAccountId,
+        contactInstagramUserId,
+        providerMessageId: instagramMessageId,
+        payloadFingerprint: fingerprintInstagramPayload({
+          recipientInstagramUserId: contactInstagramUserId,
+          text: echoText ?? null,
+          attachmentType: echoAttachmentType ?? null,
+        }),
+      });
+    }
     return withAppDatabaseContext({
       scope,
       callback: async (databaseHandle) => {
@@ -751,6 +824,351 @@ export class InstagramMessageService implements ChannelSendingPort {
         }
         return 'confirmed';
       },
+    });
+  }
+
+  /**
+   * The fenced echo match (fix-dm-engine-hardening WH8, SNM4 — duplicate net 2): an echo of one of
+   * our sends is matched by its payload fingerprint against her attempts of the last
+   * `INSTAGRAM_ECHO_HOLD_MINUTES`, never by time alone.
+   *
+   * @remarks
+   * - **Algorithm:** her contact by her Instagram id; {@link reconcileEcho}: no attempt with the
+   *   fingerprint → `none` (the owner typed it); one whose Meta id is this echo's → `confirmed`
+   *   (already matched); exactly one call without an id whose message is `unknown` → it becomes
+   *   `sent` with the echo's id (`confirmed`); every attempt already has another id → a second
+   *   delivery (`duplicate`, `net="echo"`); else the echo is held in
+   *   `app.instagram_unmatched_echoes` for the save that writes its id to claim (`held`) — and more
+   *   held echoes with the fingerprint than calls still without an id is a duplicate too.
+   * - **Failure modes:** a database error rolls the intake's event back (it is tried again).
+   * - **Side effects:** the held echo, the message and its run's next step; the duplicate metric
+   *   and a warning log (ids only).
+   * - **Notes:** joins the intake's open unit.
+   */
+  async matchEchoByFingerprint({
+    scope,
+    organizationId,
+    channelAccountId,
+    contactInstagramUserId,
+    providerMessageId,
+    payloadFingerprint,
+  }: InstagramSendLaneTarget & {
+    contactInstagramUserId: string;
+    providerMessageId: string;
+    payloadFingerprint: string;
+  }): Promise<'confirmed' | 'none' | 'held' | 'duplicate'> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle) => {
+        const echoes = new InstagramUnmatchedEchoRepository(databaseHandle);
+        const contactId = await echoes.findContactId({
+          organizationId,
+          channelAccountId,
+          contactInstagramUserId,
+        });
+        if (contactId === null) return 'none';
+        const target = { organizationId, channelAccountId, contactId };
+        const since = new Date(Date.now() - INSTAGRAM_ECHO_HOLD_MINUTES * MILLISECONDS_PER_MINUTE);
+        const reconciled = await this.reconcileEcho({
+          scope,
+          databaseHandle,
+          target,
+          providerMessageId,
+          payloadFingerprint,
+          since,
+        });
+        switch (reconciled.outcome) {
+          case 'none':
+            return 'none';
+          case 'matched':
+          case 'confirmed':
+            return 'confirmed';
+          case 'duplicate':
+            countDuplicate({ net: 'echo', organizationId, providerMessageId });
+            return 'duplicate';
+          default: {
+            await echoes.hold({ target, providerMessageId, payloadFingerprint });
+            const held = await echoes.countHeld({ target, payloadFingerprint, since });
+            if (held > reconciled.openCount) {
+              countDuplicate({ net: 'echo', organizationId, providerMessageId });
+              return 'duplicate';
+            }
+            return 'held';
+          }
+        }
+      },
+    });
+  }
+
+  /**
+   * Meta's id of a call, written first and unfenced (fix-dm-engine-hardening SNM2, SNM3 — duplicate
+   * net 1), in its own commit before the result save.
+   *
+   * @remarks
+   * - **Algorithm:** one unit: the id on the attempt (once); on the message when it has none — an
+   *   `unknown` message becomes `sent` and its run hears `sent`; the held echo with this id is
+   *   claimed. A message that already holds **another** id was delivered twice: counted
+   *   (`net="save"`) and logged; it stays `sent`.
+   * - **Failure modes:** a database error propagates (the send core retries it inside the send; a
+   *   lost id is still found by the echo, net 2).
+   * - **Side effects:** the attempt, the message, the held echo, the run's next step once (the
+   *   update is guarded and the engine ignores a repeat for a settled step); the duplicate metric.
+   */
+  async recordProviderMessageId({
+    scope,
+    key,
+    attempt,
+    channelAccountId,
+    providerMessageId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    key: InstagramMessageKey;
+    attempt: InstagramSendAttemptKey;
+    channelAccountId: number;
+    providerMessageId: string;
+  }): Promise<'written' | 'duplicate' | 'kept'> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle) => {
+        await new InstagramSendAttemptRepository(databaseHandle).recordProviderMessageId({
+          key: attempt,
+          providerMessageId,
+        });
+        await new InstagramUnmatchedEchoRepository(databaseHandle).claimByProviderMessageId({
+          organizationId: key.organizationId,
+          channelAccountId,
+          providerMessageId,
+        });
+        const messages = new InstagramMessageRepository(databaseHandle);
+        const before = await messages.findByKey(key);
+        const written = await messages.writeProviderMessageId({ key, providerMessageId });
+        if (written !== null) {
+          if (before?.status === 'unknown') {
+            await this.reportProvedSent({ scope, databaseHandle, message: written });
+          }
+          return 'written';
+        }
+        const existing = before?.instagram_message_id ?? null;
+        if (existing !== null && existing !== providerMessageId) {
+          countDuplicate({ net: 'save', organizationId: key.organizationId, providerMessageId });
+          return 'duplicate';
+        }
+        return 'kept';
+      },
+    });
+  }
+
+  /**
+   * Duplicate net 3, before a resend (fix-dm-engine-hardening SNM5): a waiting message whose earlier
+   * call (last `INSTAGRAM_ECHO_HOLD_MINUTES`) began without Meta's id, and whose echo is held with
+   * that call's fingerprint, was delivered — it becomes `sent` with the echo's id instead of going
+   * again. Answers whether it did.
+   *
+   * @remarks
+   * Algorithm: one unit: the message's newest unconfirmed call, the held echo with its fingerprint
+   * received after the call began, the guarded `waiting` → `sent`, the id on that attempt, the echo
+   * claimed, then the settled message's bookkeeping (today's line, the run or the recipient told
+   * `sent`). Failure modes: a database error propagates (the ticket goes back; nothing was sent).
+   * Side effects: as the algorithm; `net="resend"` counts the prevented duplicate.
+   */
+  async settleProvenResend({
+    scope,
+    message,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramMessageRow;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle) => {
+        const attempts = new InstagramSendAttemptRepository(databaseHandle);
+        const earlier = await attempts.findLatestUnconfirmedCall({
+          organizationId: message.organization_id,
+          messageId: message.id,
+          since: new Date(Date.now() - INSTAGRAM_ECHO_HOLD_MINUTES * MILLISECONDS_PER_MINUTE),
+        });
+        if (earlier === null) return false;
+        const echoes = new InstagramUnmatchedEchoRepository(databaseHandle);
+        const echo = await echoes.findHeld({
+          target: {
+            organizationId: message.organization_id,
+            channelAccountId: earlier.channelAccountId,
+            contactId: earlier.contactId,
+          },
+          payloadFingerprint: earlier.payloadFingerprint,
+          since: earlier.callStartedAt,
+        });
+        if (echo === null) return false;
+        const sent = await new InstagramMessageRepository(databaseHandle).markWaitingSent({
+          key: {
+            organizationId: message.organization_id,
+            publicId: message.public_id,
+            automationRunStartedAt: message.automation_run_started_at,
+          },
+          instagramMessageId: echo.provider_message_id,
+        });
+        if (sent === null) return false;
+        await attempts.recordProviderMessageId({
+          key: earlier.key,
+          providerMessageId: echo.provider_message_id,
+        });
+        await echoes.deleteById({ organizationId: message.organization_id, id: echo.id });
+        await this.recordSettledMessage({
+          input: { scope, reason: null },
+          status: 'sent',
+          message: sent,
+          databaseHandle,
+        });
+        countDuplicate({
+          net: 'resend',
+          organizationId: message.organization_id,
+          providerMessageId: echo.provider_message_id,
+        });
+        return true;
+      },
+    });
+  }
+
+  /**
+   * The held-echo duty's one echo (fix-dm-engine-hardening WC-9): matched again by its fingerprint,
+   * as at intake — ours with an id → dropped; exactly one call without an id whose message is now
+   * `unknown` → `sent` with the echo's id; a second delivery → counted (`net="echo"`) and dropped;
+   * not ours → dropped; still waiting for a save → kept until `INSTAGRAM_ECHO_HOLD_MINUTES` pass,
+   * then dropped.
+   *
+   * @remarks
+   * Algorithm: one unit in the organization's scope (see {@link reconcileEcho}). Failure modes: a
+   * database error propagates (the next minute tries again). Side effects: the echo, the message,
+   * the run's next step; the duplicate metric.
+   */
+  async settleHeldEcho({
+    scope,
+    organizationId,
+    echoId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    echoId: number;
+  }): Promise<'gone' | 'matched' | 'confirmed' | 'duplicate' | 'dropped' | 'held'> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle) => {
+        const echoes = new InstagramUnmatchedEchoRepository(databaseHandle);
+        const echo = await echoes.findById({ organizationId, id: echoId });
+        if (echo === null) return 'gone';
+        const holdMilliseconds = INSTAGRAM_ECHO_HOLD_MINUTES * MILLISECONDS_PER_MINUTE;
+        const reconciled = await this.reconcileEcho({
+          scope,
+          databaseHandle,
+          target: {
+            organizationId,
+            channelAccountId: echo.channel_account_id,
+            contactId: echo.contact_id,
+          },
+          providerMessageId: echo.provider_message_id,
+          payloadFingerprint: echo.payload_fingerprint,
+          since: new Date(echo.received_at.getTime() - holdMilliseconds),
+        });
+        const isExpired = echo.received_at.getTime() + holdMilliseconds <= Date.now();
+        if (reconciled.outcome === 'open' && !isExpired) return 'held';
+        await echoes.deleteById({ organizationId, id: echo.id });
+        if (reconciled.outcome === 'duplicate') {
+          countDuplicate({
+            net: 'echo',
+            organizationId,
+            providerMessageId: echo.provider_message_id,
+          });
+        }
+        if (reconciled.outcome === 'none' || reconciled.outcome === 'open') return 'dropped';
+        return reconciled.outcome;
+      },
+    });
+  }
+
+  /**
+   * An echo against her attempts with its fingerprint since `since` (SNM4): `none` (no such send),
+   * `matched` (one already carries this id), `confirmed` (the only call without an id was `unknown`
+   * — now `sent` with this id), `duplicate` (every such call already has another id), else `open`
+   * with how many calls still have no id.
+   */
+  private async reconcileEcho({
+    scope,
+    databaseHandle,
+    target,
+    providerMessageId,
+    payloadFingerprint,
+    since,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    databaseHandle: RequestScopedPostgresDatabase;
+    target: InstagramUnmatchedEchoTarget;
+    providerMessageId: string;
+    payloadFingerprint: string;
+    since: Date;
+  }): Promise<
+    | { outcome: 'none' | 'matched' | 'confirmed' | 'duplicate' }
+    | { outcome: 'open'; openCount: number }
+  > {
+    const attempts = new InstagramSendAttemptRepository(databaseHandle);
+    const matches = await attempts.listFingerprintMatches({ ...target, payloadFingerprint, since });
+    if (matches.length === 0) return { outcome: 'none' };
+    if (matches.some((match) => match.providerMessageId === providerMessageId)) {
+      return { outcome: 'matched' };
+    }
+    const open = matches.filter((match) => match.providerMessageId === null);
+    if (open.length === 0) return { outcome: 'duplicate' };
+    const [only] = open;
+    if (open.length === 1 && only !== undefined) {
+      const messages = new InstagramMessageRepository(databaseHandle);
+      const message = await messages.findById({
+        organizationId: target.organizationId,
+        id: only.messageId,
+      });
+      if (message?.status === 'unknown') {
+        await attempts.recordProviderMessageId({ key: only.key, providerMessageId });
+        const sent = await messages.writeProviderMessageId({
+          key: {
+            organizationId: target.organizationId,
+            publicId: message.public_id,
+            automationRunStartedAt: message.automation_run_started_at,
+          },
+          providerMessageId,
+        });
+        if (sent !== null) {
+          await this.reportProvedSent({ scope, databaseHandle, message: sent });
+          return { outcome: 'confirmed' };
+        }
+      }
+    }
+    return { outcome: 'open', openCount: open.length };
+  }
+
+  /** An `unknown` message proved `sent` (an id or an echo): its run hears `sent` in the same unit. */
+  private async reportProvedSent({
+    scope,
+    databaseHandle,
+    message,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    databaseHandle: RequestScopedPostgresDatabase;
+    message: InstagramMessageRow;
+  }): Promise<void> {
+    if (message.automation_run_id === null) return;
+    await this.options.recordRunMessageResult({
+      scope,
+      databaseHandle,
+      organizationId: message.organization_id,
+      channelAccountId: message.channel_account_id,
+      automationRunId: message.automation_run_id,
+      automationRunStartedAt: message.automation_run_started_at,
+      messagePublicId: message.public_id,
+      step: instagramMessageStepOf(
+        message.message_type as Parameters<typeof instagramMessageStepOf>[0],
+      ),
+      messageNumber: message.message_number,
+      result: 'sent',
+      reason: null,
+      occurredAt: new Date(),
     });
   }
 
@@ -864,6 +1282,9 @@ export class InstagramMessageService implements ChannelSendingPort {
    * broadcast's numbers and its next message.
    */
   async saveSendResult(input: InstagramSendResultInput): Promise<InstagramMessageRow | null> {
+    // SNM2: with the fence on, a save of an attempt is fenced by it — an older claim's late save
+    // finds `sending_at` moved and changes nothing.
+    const fence = env.SEND_FENCE_ENABLED && input.attempt !== null ? input.attempt.startedAt : null;
     return withAppDatabaseContext({
       scope: input.scope,
       callback: async (databaseHandle) => {
@@ -876,6 +1297,7 @@ export class InstagramMessageService implements ChannelSendingPort {
                 notBefore: input.notBefore ?? new Date(),
                 errorCode: input.errorCode,
                 errorSubcode: input.errorSubcode,
+                fence,
               })
             : await repository.finishSending({
                 key: input.key,
@@ -884,6 +1306,7 @@ export class InstagramMessageService implements ChannelSendingPort {
                 instagramMessageId: input.instagramMessageId,
                 errorCode: input.errorCode,
                 errorSubcode: input.errorSubcode,
+                fence,
               });
         if (message === null) return null;
         if (message.lane === 'fast') {

@@ -121,7 +121,15 @@ export type InstagramWebhookEventDispatch =
       carriedMessage: InstagramWebhookCarriedMessage | null;
     }
   | { inboundKind: 'reaction'; contactInstagramUserId: string }
-  | { inboundKind: 'owner_message'; contactInstagramUserId: string; instagramMessageId: string };
+  | {
+      inboundKind: 'owner_message';
+      contactInstagramUserId: string;
+      instagramMessageId: string;
+      /** The echo's text — its payload fingerprint (fix-dm-engine-hardening WH8, A3); `null` when none. */
+      echoText: string | null;
+      /** The echo's first attachment's type (`image`, …); `null` when none. */
+      echoAttachmentType: string | null;
+    };
 
 /** What a message hands on beside its kind: her text, the quick reply's payload, an email. */
 export interface InstagramWebhookCarriedMessage {
@@ -405,7 +413,14 @@ function readOwnerMessage({
   const message = asMetaObject(readMessagingItem(payload).message);
   const instagramMessageId = readOptionalId(message?.mid);
   if (instagramMessageId === null) throw invalidPayload('echo_mid_missing');
-  return { inboundKind: 'owner_message', contactInstagramUserId, instagramMessageId };
+  const [attachment] = message === null ? [] : readAttachments(message);
+  return {
+    inboundKind: 'owner_message',
+    contactInstagramUserId,
+    instagramMessageId,
+    echoText: readText(message?.text),
+    echoAttachmentType: readText(attachment?.type),
+  };
 }
 
 /**

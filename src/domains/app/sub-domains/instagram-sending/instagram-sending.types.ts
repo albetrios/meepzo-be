@@ -192,6 +192,8 @@ export interface InstagramSendFastMessageTicket {
   instagramMessagePublicId: string;
   automationRunStartedAt: string;
   tries: number;
+  /** The message's reopen counter (its `asks`, fix-dm-engine-hardening SNM9). */
+  reopenCount?: number | undefined;
 }
 
 /**
@@ -327,7 +329,29 @@ export type InstagramSendCall = (input: {
  */
 export type InstagramSendComposition =
   | { kind: 'skip'; reason: InstagramMessageReason }
-  | { kind: 'send'; uploadPublicId: string | null; call: InstagramSendCall };
+  | {
+      kind: 'send';
+      uploadPublicId: string | null;
+      call: InstagramSendCall;
+      /**
+       * The composition's last-moment checks and writes (fix-dm-engine-hardening SNM1): run inside
+       * the claim's commit when the fence is on, else in their own unit right after compose. A
+       * reason = the message is skipped with it and never sent. Absent = nothing to check or write.
+       */
+      claimStep?: InstagramSendClaimStep | undefined;
+      /**
+       * The payload fingerprint the attempt keeps (SNM4, `fingerprintInstagramPayload`); `null` or
+       * absent for a send Meta never echoes (a public reply, a hide, a follow check).
+       */
+      payloadFingerprint?: string | null | undefined;
+    };
+
+/**
+ * A composition's step inside the claim (SNM1): re-checks what may have changed since compose (her
+ * erasure, the automation or broadcast gone) and writes compose's own rows (the reply lane's state).
+ * Joins the open unit; answers the skip reason, or `null` to send.
+ */
+export type InstagramSendClaimStep = () => Promise<InstagramMessageReason | null>;
 
 /** The limits a lane reads for one send (the account's settings, `resolveInstagramEffectiveLimits`). */
 export interface InstagramSendLimits {
@@ -357,7 +381,12 @@ export type InstagramSendResult =
          * A counted DM: the month moved near its limit between the claim's free read and its check —
          * the next try takes the month lock (the hard cap, SN8).
          */
-        | 'month_busy';
+        | 'month_busy'
+        /**
+         * The fenced send's composition failed before its claim (fix-dm-engine-hardening SNM1):
+         * nothing was claimed, the message keeps waiting.
+         */
+        | 'not_composed';
     }
   | {
       kind: 'done';

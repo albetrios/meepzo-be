@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
@@ -382,7 +383,8 @@ describe('InstagramReplyLaneRules (database)', () => {
     await harness.turn('reply');
     harness.beforeCompose.value = null;
     await harness.turn('reply');
-    expect(statuses).toEqual(['sending']);
+    // fix-dm-engine-hardening SNM1: with the fence on, compose runs before the claim.
+    expect(statuses).toEqual([env.SEND_FENCE_ENABLED ? 'waiting' : 'sending']);
     expect(replied.isDone()).toBe(false);
     expect(hidden.isDone()).toBe(false);
     const rows = await readInstagramMessages(organization.id);

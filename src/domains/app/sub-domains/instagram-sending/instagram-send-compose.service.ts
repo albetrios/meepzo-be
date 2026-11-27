@@ -1,4 +1,5 @@
 import i18next from 'i18next';
+import { env } from '@/shared/config/env.config.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -20,9 +21,14 @@ import { buildBroadcastButtonPayload } from '@/domains/app/sub-domains/broadcast
 import { BroadcastRecipientRepository } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.repository.js';
 import { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
 import { composeInstagramMessage } from './instagram-message/instagram-message-compose.util.js';
+import { fingerprintInstagramPayload } from './instagram-message/instagram-message.util.js';
 import type { InstagramMessageRow } from './instagram-message/instagram-message.repository.js';
 import type { InstagramMessageReason } from './instagram-message/instagram-message.constants.js';
-import type { InstagramSendAccess, InstagramSendComposition } from './instagram-sending.types.js';
+import type {
+  InstagramSendAccess,
+  InstagramSendClaimStep,
+  InstagramSendComposition,
+} from './instagram-sending.types.js';
 
 /** Graph's invalid-parameter code and the two subcodes that may mean "the comment is gone" (§33.7). */
 const INVALID_PARAMETER_CODE = 100;
@@ -211,10 +217,27 @@ export class InstagramSendComposeService {
       translate: this.options.translate ?? translateDefault,
     });
     if (composed.kind === 'skip') return skipOf(composed.reason);
+    const key = { organizationId: message.organization_id };
     return this.sendComposed({
       composed,
       recipient,
       commentId: 'comment_id' in recipient ? recipient.comment_id : null,
+      recipientInstagramUserId: contact.instagram_user_id,
+      claimStep: async () => {
+        // SNM1: what may have changed since compose, read again inside the claim.
+        const automationNow = await new AutomationRepository().findByIdIncludingDeleted({
+          ...key,
+          automationId,
+        });
+        if (automationNow === null || automationNow.deleted_at !== null) {
+          return 'automation_deleted';
+        }
+        const contactNow = await new ContactRepository().findLiveById({
+          ...key,
+          contactId: message.contact_id,
+        });
+        return contactNow === null ? 'contact_deleted' : null;
+      },
     });
   }
 
@@ -283,26 +306,60 @@ export class InstagramSendComposeService {
       translate: this.options.translate ?? translateDefault,
     });
     if (composed.kind === 'skip') return skipOf(composed.reason);
+    const key = { organizationId: message.organization_id };
     return this.sendComposed({
       composed,
       recipient: { id: contact.instagram_user_id },
       commentId: null,
+      recipientInstagramUserId: contact.instagram_user_id,
+      claimStep: async () => {
+        // SNM1: the broadcast and her, read again inside the claim.
+        const broadcastNow = await new BroadcastRecipientRepository().findBroadcast({
+          ...key,
+          broadcastId,
+        });
+        if (broadcastNow === null) return 'cancelled_by_owner';
+        const contactNow = await new ContactRepository().findLiveById({
+          ...key,
+          contactId: message.contact_id,
+        });
+        return contactNow?.instagram_user_id ? null : 'contact_deleted';
+      },
     });
   }
 
-  /** The call of a composed message: the send, its plain-text fallback, a private reply's comment check. */
+  /**
+   * The call of a composed message: the send, its plain-text fallback, a private reply's comment
+   * check — with the claim's re-checks and the payload fingerprint (her id, the first form's text
+   * and attachment type; SNM4, A3).
+   */
   private sendComposed({
     composed,
     recipient,
     commentId,
+    recipientInstagramUserId,
+    claimStep,
   }: {
     composed: Extract<ReturnType<typeof composeInstagramMessage>, { kind: 'send' }>;
     recipient: InstagramMessageRecipient;
     commentId: string | null;
+    recipientInstagramUserId: string | null;
+    /** The claim's re-checks — only with the fence on (with it off nothing re-reads, as before). */
+    claimStep: InstagramSendClaimStep;
   }): InstagramSendComposition {
+    const shape = composed.build(null);
     return {
       kind: 'send',
       uploadPublicId: composed.uploadPublicId,
+      claimStep: env.SEND_FENCE_ENABLED ? claimStep : undefined,
+      payloadFingerprint:
+        recipientInstagramUserId === null
+          ? null
+          : fingerprintInstagramPayload({
+              recipientInstagramUserId,
+              text: shape.text ?? null,
+              attachmentType: shape.attachment?.type ?? null,
+            }),
       call: async ({ access, attachmentId, recordUsage }) => {
         const send = (outgoing: InstagramOutgoingMessage) =>
           sendInstagramMessage({

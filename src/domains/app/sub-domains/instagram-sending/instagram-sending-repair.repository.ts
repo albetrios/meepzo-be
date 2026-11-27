@@ -15,6 +15,26 @@ function rowsOf<Row>(result: unknown): Row[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Row[];
 }
 
+/**
+ * A message `sending` past its lease with the facts of its claim's attempt (fix-dm-engine-hardening
+ * SNM6): the attempt's key, whether its Meta call began and Meta's id. Attempt columns are `null`
+ * when the claim wrote no attempt row the read can find.
+ */
+export interface InstagramRepairStuckMessageRow extends InstagramRepairMessageRow {
+  attempt_id: number | null;
+  attempt_started_at: Date | null;
+  count_group: string | null;
+  call_started_at: Date | null;
+  provider_message_id: string | null;
+}
+
+/** One held echo the echo duty works (fix-dm-engine-hardening WC-9). */
+export interface InstagramRepairHeldEchoRow {
+  id: number;
+  organization_id: number;
+  organization_public_id: string;
+}
+
 /** One lane a repair read found, with the public ids its ticket names (K8). */
 export interface InstagramRepairLaneRow {
   lane_id: number;
@@ -38,6 +58,8 @@ export interface InstagramRepairMessageRow {
   automation_run_started_at: Date;
   message_type: InstagramMessageType;
   tries: number;
+  /** The reopen counter (fix-dm-engine-hardening SNM9: the fast ticket's job id). */
+  asks: number;
   instagram_message_id: string | null;
   /** The account's plan stop, when the read asks for it (the 7-day expiry's `plan_limit`). */
   plan_stop_reason: string | null;
@@ -85,7 +107,7 @@ const ACCOUNT_FREE = sql`a.paused_at IS NULL AND a.suspended_at IS NULL AND o.de
 const MESSAGE_COLUMNS = sql`
   m.id, m.public_id, m.organization_id, o.public_id AS organization_public_id, m.channel_account_id,
   a.public_id AS channel_account_public_id, m.automation_run_started_at, m.message_type, m.tries,
-  m.instagram_message_id`;
+  m.asks, m.instagram_message_id`;
 
 /**
  * The repair duties' reads and writes over the send tables (feat-instagram-dm-sending § 6 SN6,
@@ -235,15 +257,43 @@ export class InstagramSendingRepairRepository {
     sendingBefore: Date;
     afterId: number;
     limit: number;
-  }): Promise<InstagramRepairMessageRow[]> {
-    return this.rows<InstagramRepairMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until
+  }): Promise<InstagramRepairStuckMessageRow[]> {
+    // The claim's attempt started at the same `now()` as `sending_at` (to the millisecond): one
+    // day part read through `idx_instagram_send_attempts_message` (SNM6).
+    return this.rows<InstagramRepairStuckMessageRow>(sql`
+      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until,
+        f.id AS attempt_id, f.started_at AS attempt_started_at, f.count_group,
+        f.call_started_at, f.provider_message_id
       FROM app.instagram_messages m
       JOIN app.channel_accounts a ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       JOIN tenancy.organizations o ON o.id = m.organization_id
+      LEFT JOIN LATERAL (
+        SELECT sa.id, sa.started_at, sa.count_group, sa.call_started_at, sa.provider_message_id
+        FROM app.instagram_send_attempts sa
+        WHERE sa.organization_id = m.organization_id AND sa.instagram_message_id = m.id
+          AND sa.started_at = date_trunc('milliseconds', m.sending_at)
+        ORDER BY sa.id DESC
+        LIMIT 1) f ON true
       WHERE m.status = 'sending' AND m.sending_at < ${sendingBefore.toISOString()}::timestamptz
         AND m.id > ${afterId}
       ORDER BY m.id
+      LIMIT ${limit}`);
+  }
+
+  /** Held echoes after `afterId`, oldest id first (WC-9) — the duty matches each in its organization. */
+  async listHeldEchoes({
+    afterId,
+    limit,
+  }: {
+    afterId: number;
+    limit: number;
+  }): Promise<InstagramRepairHeldEchoRow[]> {
+    return this.rows<InstagramRepairHeldEchoRow>(sql`
+      SELECT e.id, e.organization_id, o.public_id AS organization_public_id
+      FROM app.instagram_unmatched_echoes e
+      JOIN tenancy.organizations o ON o.id = e.organization_id
+      WHERE e.id > ${afterId}
+      ORDER BY e.id
       LIMIT ${limit}`);
   }
 

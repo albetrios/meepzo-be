@@ -7,6 +7,7 @@ import { DEFAULT_JOB_RETENTION_COUNT } from '@/infrastructure/queue/queue.consta
 import { captureTraceContextForPropagation } from '@/infrastructure/observability/tracing/trace-context.util.js';
 import { SEVEN_DAYS_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { parseBullMQJobData } from '@/shared/utils/validation/bullmq-job-validation.util.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   type InstagramSendFastJobData,
   instagramSendFastJobDataSchema,
@@ -48,18 +49,26 @@ function getInstagramSendFastQueue(): Queue<InstagramSendFastJobData> {
 }
 
 /**
- * The ticket id of one fast message's try (SN2): `fast-<igm_…>-<tries>` — one job per try.
+ * The ticket id of one fast message's try (SN2): `fast-<igm_…>-<tries>` — one job per try; with the
+ * fence on and a reopened message, `fast-<igm_…>-r<reopens>-<tries>` (fix-dm-engine-hardening SNM9).
  *
  * @remarks
- * Pure. A new try has a new number, so a retained completed ticket never blocks the next one.
+ * Pure but for the flag. A new try has a new number, so a retained completed ticket never blocks
+ * the next one; a reopen sets `tries` back to 0, so without the reopen counter its ticket would reuse
+ * `fast-<igm_…>-0` and BullMQ would drop the add.
  */
 export function instagramSendFastMessageJobId({
   instagramMessagePublicId,
   tries,
+  reopenCount,
 }: {
   instagramMessagePublicId: string;
   tries: number;
+  reopenCount?: number | undefined;
 }): string {
+  if (env.SEND_FENCE_ENABLED && reopenCount !== undefined && reopenCount > 0) {
+    return `fast-${instagramMessagePublicId}-r${String(reopenCount)}-${String(tries)}`;
+  }
   return `fast-${instagramMessagePublicId}-${String(tries)}`;
 }
 
@@ -82,6 +91,7 @@ export async function enqueueInstagramSendFastMessage(
     | 'instagramMessagePublicId'
     | 'automationRunStartedAt'
     | 'tries'
+    | 'reopenCount'
   > & {
     /** Holds the ticket until the message's `not_before` (no worker ever waits, plan §24.6). */
     delayMilliseconds?: number | undefined;
@@ -119,6 +129,7 @@ export async function addMissingInstagramSendFastMessages(
     | 'instagramMessagePublicId'
     | 'automationRunStartedAt'
     | 'tries'
+    | 'reopenCount'
   > & { delayMilliseconds?: number | undefined })[],
 ): Promise<{ added: number; present: number }> {
   const queue = getInstagramSendFastQueue();

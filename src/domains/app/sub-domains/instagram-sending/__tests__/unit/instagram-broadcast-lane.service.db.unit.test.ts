@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
@@ -411,7 +412,8 @@ describe('InstagramBroadcastLaneRules (database)', () => {
 
     await harness.turn('broadcast');
 
-    expect(statuses).toEqual(['sending']);
+    // fix-dm-engine-hardening SNM1: with the fence on, compose runs before the claim.
+    expect(statuses).toEqual([env.SEND_FENCE_ENABLED ? 'waiting' : 'sending']);
     expect(meta.isDone()).toBe(false);
     const [message] = await readInstagramMessages(organization.id);
     expect(message).toMatchObject({ status: 'skipped', reason: 'contact_deleted' });

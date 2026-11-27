@@ -5,6 +5,11 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { WorkerDatabaseSlotUnavailableError } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
+import {
+  type LeasedClaim,
+  runLeasedClaim,
+} from '@/infrastructure/queue/worker-runtime/leased-claim.util.js';
+import { env } from '@/shared/config/env.config.js';
 import { NotFoundError } from '@/shared/errors/auth.error.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
@@ -71,6 +76,7 @@ import type {
   InstagramFastMessageWork,
   InstagramLaneTurnWork,
   InstagramSendAccess,
+  InstagramSendComposition,
   InstagramSendFastMessageTicket,
   InstagramSendLanePaceUpdate,
   InstagramSendLaneRules,
@@ -184,7 +190,10 @@ export interface InstagramSendCoreDependencies {
     InstagramSendLaneService,
     'claimLaneTurn' | 'releaseLaneTurn' | 'startLaneStop' | 'endLaneStops' | 'listLanes'
   >;
-  messageService: Pick<InstagramMessageService, 'saveSendResult'>;
+  messageService: Pick<
+    InstagramMessageService,
+    'saveSendResult' | 'settleWaitingMessages' | 'recordProviderMessageId' | 'settleProvenResend'
+  >;
   gateService: Pick<InstagramSendGateService, 'passGateOne' | 'recordGateOne' | 'claimSend'>;
   accessService: Pick<
     InstagramSendAccessService,
@@ -214,6 +223,8 @@ export interface InstagramSendCoreDependencies {
   producers?: InstagramSendTicketProducers | undefined;
   /** Waits between result-save tries (tests pass a fake). */
   sleep?: ((milliseconds: number) => Promise<void>) | undefined;
+  /** The clock a claim's lease is measured by (fix-dm-engine-hardening SNM1; tests pass a fake). */
+  clock?: (() => number) | undefined;
   /**
    * Stops an automation for a refused text (`bad_text`, plan §33.1; ROUTE row R54) and tells its
    * owners — `AutomationService.stopForRefusedText`; absent = no automation stop.
@@ -309,6 +320,13 @@ const SKIPPED_BEFORE_CALL: InstagramSendOutcome = {
   stop: null,
 };
 
+/** A fenced claim whose lease ran out before the call (SNM1): back to waiting, counts given back. */
+const LEASE_LOST_BEFORE_CALL: InstagramSendOutcome = {
+  ...SKIPPED_BEFORE_CALL,
+  status: 'waiting',
+  reason: null,
+};
+
 /** What a claimed turn does before its release: when next, and why it waits. */
 interface TurnEnd {
   nextRunAt: Date | null;
@@ -347,8 +365,10 @@ interface TurnEnd {
 export class InstagramSendCoreService implements InstagramLaneTurnWork, InstagramFastMessageWork {
   private readonly producers: InstagramSendTicketProducers;
   private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly clock: () => number;
 
   constructor(private readonly dependencies: InstagramSendCoreDependencies) {
+    this.clock = dependencies.clock ?? Date.now;
     this.producers = dependencies.producers ?? {
       enqueueLaneTurn: enqueueInstagramSendLaneTurn,
       enqueueFastMessage: enqueueInstagramSendFastMessage,
@@ -969,6 +989,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
           instagramMessagePublicId: ticket.instagramMessagePublicId,
           automationRunStartedAt: ticket.automationRunStartedAt,
           tries: result.tries,
+          reopenCount: ticket.reopenCount,
           delayMilliseconds: Math.max(retryAt.getTime() - Date.now(), 0),
         }),
       );
@@ -1115,6 +1136,9 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     );
     if (message === null || message.status !== 'waiting')
       return { kind: 'refused', reason: 'gone' };
+    if (env.SEND_FENCE_ENABLED) {
+      return this.sendFenced({ target, access, rules, limits, key, message, context });
+    }
     const countGroup = countGroupOf(message);
     const isGateOnePassed = await this.dependencies.gateService.passGateOne({
       scope,
@@ -1143,6 +1167,8 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       }),
     );
     if (claim.kind === 'refused') return claim;
+    // No claim step is passed here, so a claim is never `skipped` on this path.
+    if (claim.kind === 'skipped') return { kind: 'refused', reason: 'gone' };
     await this.dependencies.gateService.recordGateOne({
       scope,
       channelAccountPublicId: access.channelAccountPublicId,
@@ -1160,6 +1186,184 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }
 
   /**
+   * One message's fenced send (fix-dm-engine-hardening § 6.A SNM1, SNM5; `SEND_FENCE_ENABLED`): the
+   * claim is the fence — everything that can wait happens before it, and the Meta call follows its
+   * commit at once.
+   *
+   * @remarks
+   * - **Algorithm:** gate 1; duplicate net 3 (an earlier call of this message already delivered —
+   *   `sent`, never again); the lane's composition (its reads) and the file's upload, both before
+   *   the claim, so no lease runs while they wait for a slot or for Meta; a message that can never
+   *   go is skipped from `waiting`. Then one leased claim ({@link runLeasedClaim}): gate 2, her
+   *   hour, the month, the composition's last-moment checks and writes, and the attempt with
+   *   `call_started_at` and the payload fingerprint. {@link sendClaimed} checks the lease right
+   *   before the call and writes Meta's id first.
+   * - **Failure modes:** a slot miss or a database error before the claim propagates (nothing was
+   *   sent, the ticket goes back); a composition that fails reads `not_composed` (the message keeps
+   *   waiting); after the claim, as {@link sendClaimed}.
+   * - **Side effects:** as {@link sendMessage}; a skipped message's bookkeeping.
+   */
+  private async sendFenced({
+    target,
+    access,
+    rules,
+    limits,
+    key,
+    message,
+    context,
+  }: {
+    target: InstagramSendLaneTarget;
+    access: InstagramSendAccess;
+    rules: InstagramSendLaneRules;
+    limits: InstagramSendLimits;
+    key: InstagramSendMessageKey;
+    message: InstagramMessageRow;
+    context: InstagramSendTicketContext;
+  }): Promise<InstagramSendResult> {
+    const { scope } = target;
+    const countGroup = countGroupOf(message);
+    const isGateOnePassed = await this.dependencies.gateService.passGateOne({
+      scope,
+      channelAccountPublicId: access.channelAccountPublicId,
+      countGroup,
+      hourLimit: limits.hourLimit,
+    });
+    if (!isGateOnePassed) return { kind: 'refused', reason: 'gate_one' };
+    const isProven = await context.runInDatabaseSlot(() =>
+      this.dependencies.messageService.settleProvenResend({ scope, message }),
+    );
+    if (isProven) {
+      return { kind: 'done', group: 'sent', status: 'sent', retryAt: null, tries: message.tries };
+    }
+    const composition = await this.composeBeforeClaim({ rules, scope, message, access, context });
+    if (composition === null) return { kind: 'refused', reason: 'not_composed' };
+    if (composition.kind === 'skip') {
+      return this.skipWaiting({ scope, key, reason: composition.reason, message, context });
+    }
+    const channel = message.channel as InstagramMessageChannel | null;
+    const file = await this.resolveAttachment({
+      target,
+      access,
+      uploadPublicId: composition.uploadPublicId,
+      channel,
+    });
+    const isCallStarting = file.kind === 'ready';
+    const monthLimit = message.is_counted_as_direct_message
+      ? await this.dependencies.readMonthLimit(scope)
+      : null;
+    const monthPeriod = message.is_counted_as_direct_message
+      ? await this.dependencies.readMonthPeriod?.(scope)
+      : undefined;
+    const { claimed: claim, lease } = await runLeasedClaim({
+      leaseMilliseconds: SETTINGS.leaseSeconds * MILLISECONDS_PER_SECOND,
+      clock: this.clock,
+      claim: () =>
+        context.runInDatabaseSlot(() =>
+          this.dependencies.gateService.claimSend({
+            scope,
+            key,
+            lane: message.lane as InstagramSendLane,
+            channel,
+            countGroup,
+            hourLimit: limits.hourLimit,
+            personHourLimit: limits.personHourLimit,
+            monthLimit,
+            monthPeriod,
+            claimStep: isCallStarting ? composition.claimStep : undefined,
+            isCallStarting,
+            payloadFingerprint: composition.payloadFingerprint ?? null,
+          }),
+        ),
+      tokenOf: (claimed) => (claimed.kind === 'claimed' ? claimed.attempt : null),
+    });
+    if (claim.kind === 'skipped') {
+      return this.skipWaiting({ scope, key, reason: claim.reason, message, context });
+    }
+    if (claim.kind === 'refused') return claim;
+    await this.dependencies.gateService.recordGateOne({
+      scope,
+      channelAccountPublicId: access.channelAccountPublicId,
+      countGroup,
+    });
+    return this.sendClaimed({
+      target,
+      access,
+      rules,
+      message: claim.message,
+      attempt: claim.attempt,
+      giveBack: { countGroup, claimedAt: claim.attempt.startedAt, monthPeriod },
+      context,
+      prepared: { composition, file, lease },
+    });
+  }
+
+  /**
+   * The lane's composition before the claim (SNM1): a slot miss propagates (the ticket goes back);
+   * any other error is logged and answers `null` (the message keeps waiting).
+   */
+  private async composeBeforeClaim({
+    rules,
+    scope,
+    message,
+    access,
+    context,
+  }: {
+    rules: InstagramSendLaneRules;
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramMessageRow;
+    access: InstagramSendAccess;
+    context: InstagramSendTicketContext;
+  }): Promise<InstagramSendComposition | null> {
+    try {
+      return await context.runInDatabaseSlot(() =>
+        rules.composeMessage({ scope, message, access }),
+      );
+    } catch (error) {
+      if (error instanceof WorkerDatabaseSlotUnavailableError) throw error;
+      logger.error(
+        {
+          what: 'compose',
+          error_name: (error as Error | null)?.name,
+          error_code: getPostgresErrorCode(error),
+        },
+        'app.instagram_send.step_failed',
+      );
+      return null;
+    }
+  }
+
+  /** A waiting message that can never go (SNM1): `skipped` with its reason, never claimed. */
+  private async skipWaiting({
+    scope,
+    key,
+    reason,
+    message,
+    context,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    key: InstagramSendMessageKey;
+    reason: InstagramMessageReason;
+    message: InstagramMessageRow;
+    context: InstagramSendTicketContext;
+  }): Promise<InstagramSendResult> {
+    await context.runInDatabaseSlot(() =>
+      this.dependencies.messageService.settleWaitingMessages({
+        scope,
+        keys: [key],
+        status: 'skipped',
+        reason,
+      }),
+    );
+    return {
+      kind: 'done',
+      group: 'never_connected',
+      status: 'skipped',
+      retryAt: null,
+      tries: message.tries,
+    };
+  }
+
+  /**
    * The part of a send after its claim committed: nothing here gives the ticket back. `giveBack` is
    * what a given-back outcome returns: the count group and the quota period the claim counted in (D42).
    */
@@ -1171,6 +1375,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     attempt,
     giveBack,
     context,
+    prepared,
   }: {
     giveBack: NonNullable<InstagramSendResultInput['giveBack']>;
     target: InstagramSendLaneTarget;
@@ -1179,6 +1384,17 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     message: InstagramMessageRow;
     attempt: InstagramSendAttemptKey;
     context: InstagramSendTicketContext;
+    /**
+     * The fenced send (SNM1): the composition and the file made before the claim, and the claim's
+     * lease checked right before the call. Absent = compose and upload here, after the claim.
+     */
+    prepared?:
+      | {
+          composition: Extract<InstagramSendComposition, { kind: 'send' }>;
+          file: Awaited<ReturnType<InstagramSendCoreService['resolveAttachment']>>;
+          lease: LeasedClaim<InstagramSendAttemptKey> | null;
+        }
+      | undefined;
   }): Promise<InstagramSendResult> {
     const { scope } = target;
     const lane = message.lane as InstagramSendLane;
@@ -1219,24 +1435,24 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         outcome,
         message,
       });
-    const composition = await this.untilSaved({
-      context,
-      what: 'compose',
-      callback: () => rules.composeMessage({ scope, message, access }),
-    });
-    if (composition === null) return settle({ reading: readingOf('never_connected') });
-    if (composition.kind === 'skip') {
-      return settle({
-        reading: readingOf('never_connected'),
-        outcome: { ...SKIPPED_BEFORE_CALL, reason: composition.reason },
-      });
-    }
-    const file = await this.resolveAttachment({
-      target,
+    const composed = await this.composeAfterClaim({
+      rules,
+      scope,
+      message,
       access,
-      uploadPublicId: composition.uploadPublicId,
-      channel,
+      context,
+      prepared: prepared?.composition,
     });
+    if (composed.kind !== 'send') return settle(composed);
+    const { composition } = composed;
+    const file =
+      prepared?.file ??
+      (await this.resolveAttachment({
+        target,
+        access,
+        uploadPublicId: composition.uploadPublicId,
+        channel,
+      }));
     if (file.kind !== 'ready') {
       const result = await settle({ reading: file.reading, outcome: file.outcome });
       await this.applyStops({
@@ -1249,30 +1465,28 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       });
       return result;
     }
-    const startedAt = Date.now();
-    let reading = readingOf('sent');
-    let instagramMessageId: string | null = null;
-    let answerReason: InstagramMessageReason | null = null;
-    let callError: unknown = null;
-    try {
-      const answer = await composition.call({
-        access,
-        attachmentId: file.attachmentId,
-        recordUsage: this.dependencies.accessService.buildUsageRecorder({ scope, access }),
-      });
-      instagramMessageId = answer.instagramMessageId;
-      answerReason = answer.reason ?? null;
-    } catch (error) {
-      callError = error;
-      reading = classifyInstagramSendError({ error, channel });
+    if (prepared?.lease != null && !prepared.lease.isLeaseHeld()) {
+      // SNM1: the repair may own the row by now — never call Meta; it waits again if still ours.
+      logger.warn({ instagramMessagePublicId: message.public_id }, 'app.instagram_send.lease_lost');
+      return settle({ reading: readingOf('never_connected'), outcome: LEASE_LOST_BEFORE_CALL });
     }
-    const durationMilliseconds = Date.now() - startedAt;
+    const { reading, instagramMessageId, answerReason, callError, durationMilliseconds } =
+      await this.callMeta({
+        scope,
+        access,
+        call: composition.call,
+        attachmentId: file.attachmentId,
+        channel,
+      });
     if (instagramMessageId !== null) {
       // An id, never text (SN4): an echo or a tap can still prove the message `sent`.
       logger.info(
         { instagramMessagePublicId: message.public_id, metaMessageId: instagramMessageId },
         'app.instagram_send.sent',
       );
+      if (prepared !== undefined) {
+        await this.recordMetaIdFirst({ scope, message, attempt, instagramMessageId, context });
+      }
     }
     const uploadPublicId = composition.uploadPublicId;
     if (reading.group === 'attachment' && uploadPublicId !== null) {
@@ -1347,6 +1561,147 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
           automationId,
         }),
     });
+  }
+
+  /**
+   * The claimed message's composition: the one made before a fenced claim, else the lane's compose
+   * and its claim step here (the old order) — or the reading and outcome it settles with instead.
+   */
+  private async composeAfterClaim({
+    rules,
+    scope,
+    message,
+    access,
+    context,
+    prepared,
+  }: {
+    rules: InstagramSendLaneRules;
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramMessageRow;
+    access: InstagramSendAccess;
+    context: InstagramSendTicketContext;
+    prepared: Extract<InstagramSendComposition, { kind: 'send' }> | undefined;
+  }): Promise<
+    | { kind: 'send'; composition: Extract<InstagramSendComposition, { kind: 'send' }> }
+    | { kind: 'settle'; reading: InstagramSendErrorReading; outcome?: InstagramSendOutcome }
+  > {
+    if (prepared !== undefined) return { kind: 'send', composition: prepared };
+    const composition = await this.untilSaved({
+      context,
+      what: 'compose',
+      callback: () => rules.composeMessage({ scope, message, access }),
+    });
+    if (composition === null) return { kind: 'settle', reading: readingOf('never_connected') };
+    const skipReason =
+      composition.kind === 'skip'
+        ? composition.reason
+        : await this.runClaimStepAfterClaim({ scope, composition, context });
+    if (skipReason === 'failed') return { kind: 'settle', reading: readingOf('never_connected') };
+    if (skipReason !== null || composition.kind === 'skip') {
+      return {
+        kind: 'settle',
+        reading: readingOf('never_connected'),
+        outcome: { ...SKIPPED_BEFORE_CALL, reason: skipReason },
+      };
+    }
+    return { kind: 'send', composition };
+  }
+
+  /** The Meta call outside any unit: Meta's id and answer, or the error's reading. */
+  private async callMeta({
+    scope,
+    access,
+    call,
+    attachmentId,
+    channel,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    call: Extract<InstagramSendComposition, { kind: 'send' }>['call'];
+    attachmentId: string | null;
+    channel: InstagramMessageChannel | null;
+  }): Promise<{
+    reading: InstagramSendErrorReading;
+    instagramMessageId: string | null;
+    answerReason: InstagramMessageReason | null;
+    callError: unknown;
+    durationMilliseconds: number;
+  }> {
+    const startedAt = Date.now();
+    try {
+      const answer = await call({
+        access,
+        attachmentId,
+        recordUsage: this.dependencies.accessService.buildUsageRecorder({ scope, access }),
+      });
+      return {
+        reading: readingOf('sent'),
+        instagramMessageId: answer.instagramMessageId,
+        answerReason: answer.reason ?? null,
+        callError: null,
+        durationMilliseconds: Date.now() - startedAt,
+      };
+    } catch (error) {
+      return {
+        reading: classifyInstagramSendError({ error, channel }),
+        instagramMessageId: null,
+        answerReason: null,
+        callError: error,
+        durationMilliseconds: Date.now() - startedAt,
+      };
+    }
+  }
+
+  /** SNM2: Meta's id first, in its own commit and unfenced — a failed save never loses it. */
+  private async recordMetaIdFirst({
+    scope,
+    message,
+    attempt,
+    instagramMessageId,
+    context,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    message: InstagramMessageRow;
+    attempt: InstagramSendAttemptKey;
+    instagramMessageId: string;
+    context: InstagramSendTicketContext;
+  }): Promise<void> {
+    await this.untilSaved({
+      context,
+      what: 'meta id',
+      callback: () =>
+        this.dependencies.messageService.recordProviderMessageId({
+          scope,
+          key: keyOf(message),
+          attempt,
+          channelAccountId: message.channel_account_id,
+          providerMessageId: instagramMessageId,
+        }),
+    });
+  }
+
+  /**
+   * The composition's claim step with the fence off: in its own unit right after compose (the old
+   * order). Answers the skip reason, `null` to send, or `failed` (logged; read as a failed compose).
+   */
+  private async runClaimStepAfterClaim({
+    scope,
+    composition,
+    context,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    composition: Extract<InstagramSendComposition, { kind: 'send' }>;
+    context: InstagramSendTicketContext;
+  }): Promise<InstagramMessageReason | null | 'failed'> {
+    const claimStep = composition.claimStep;
+    if (claimStep === undefined) return null;
+    const stepped = await this.untilSaved({
+      context,
+      what: 'compose writes',
+      callback: () =>
+        withAppDatabaseContext({ scope, callback: async () => ({ reason: await claimStep() }) }),
+    });
+    return stepped === null ? 'failed' : stepped.reason;
   }
 
   /** Saves an outcome through the one result save and answers the lane's result. */

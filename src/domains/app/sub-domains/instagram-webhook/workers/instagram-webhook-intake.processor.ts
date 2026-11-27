@@ -941,7 +941,8 @@ async function runEventTransaction({
         }
         if (dispatch.inboundKind === 'owner_message') {
           // WH10: our own message whose send was not saved with Meta's id yet → `sent`; else the
-          // owner typed it — the quiet time reads this processed echo (6 hours).
+          // owner typed it — the quiet time reads this processed echo (6 hours). With the fence on
+          // (fix-dm-engine-hardening WH8) an echo of a send still in flight is held, never dropped.
           await services.instagramMessageService.matchEchoedMessage({
             scope,
             organizationId,
@@ -949,6 +950,8 @@ async function runEventTransaction({
             contactInstagramUserId: dispatch.contactInstagramUserId,
             instagramMessageId: dispatch.instagramMessageId,
             withinMinutes: INSTAGRAM_ECHO_MATCH_MINUTES,
+            echoText: dispatch.echoText,
+            echoAttachmentType: dispatch.echoAttachmentType,
           });
           return { outcome: decision.status, ...empty, handling: 'owner_message' };
         }

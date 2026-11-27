@@ -7,6 +7,10 @@
  */
 import type { ZodTypeAny } from 'zod';
 import { ListAuditLogsQueryDto } from '@/domains/audit/audit.dto.js';
+import {
+  instagramConversationChangesQueryDto,
+  listInstagramConversationsQueryDto,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.dto.js';
 import { ListInstagramWebhookEventsQueryDto } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.dto.js';
 import { InstagramWebhookSubscriptionQueryDto } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.dto.js';
 import {
@@ -90,6 +94,9 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   // App: automations (routes-final § 3.A.8, routes 11 and 15).
   'GET /api/v1/app/automations': listAutomationsQueryDto,
   'DELETE /api/v1/app/automations/{automation_id}': deleteAutomationQueryDto,
+  // App: the team inbox (feat-instagram-inbox routes-final § 2.A.8, routes 155 and 157).
+  'GET /api/v1/app/social/instagram/conversations': listInstagramConversationsQueryDto,
+  'GET /api/v1/app/social/instagram/conversations/changes': instagramConversationChangesQueryDto,
   // App: segments (feat-instagram-dm-sending routes-final § 7.B.8, route 77).
   'GET /api/v1/app/segments': listSegmentsQueryDto,
   // App: broadcasts (feat-instagram-dm-sending routes-final § 7.A.8, route 70).

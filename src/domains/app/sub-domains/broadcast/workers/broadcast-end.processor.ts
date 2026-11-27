@@ -10,6 +10,7 @@ import {
   runOrganizationScopedWorkerJob,
   type WorkerDatabaseHandle,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notification/notification-notice.service.js';
 import type { ChannelSendingPorts } from '@/domains/app/app.channel-ports.js';
@@ -94,6 +95,8 @@ async function endFinished({
   const done = await new BroadcastRepository(databaseHandle).markDone({
     organizationId: Number(broadcast.organization_id),
     broadcastId: Number(broadcast.broadcast_id),
+    // fix-dm-engine-hardening R12, BC2: wait for a "chat opened" add holding the row FOR SHARE.
+    lockFirst: env.RESUME_SWEEPS_ENABLED,
   });
   if (done === null) return 0;
   await (services.notifyDone ?? notifyOrganizationKind)({
@@ -116,6 +119,47 @@ async function endFinished({
   return 1;
 }
 
+/** An active broadcast of an organization no longer active: `cancelled` · `organization_off` (K12). */
+async function cancelForInactiveOrganization({
+  broadcast,
+  databaseHandle,
+}: {
+  broadcast: BroadcastDutyRow;
+  databaseHandle: WorkerDatabaseHandle;
+}): Promise<number> {
+  const isCancelled = await new BroadcastRepository(databaseHandle).cancelForOrganizationOff({
+    organizationId: Number(broadcast.organization_id),
+    broadcastId: Number(broadcast.broadcast_id),
+  });
+  return isCancelled ? 1 : 0;
+}
+
+/** One broadcast's end work in its organization's scope: cancel (K12), settle, or end. */
+function endWorkOf({
+  broadcast,
+  databaseHandle,
+  services,
+}: {
+  broadcast: BroadcastDutyRow;
+  databaseHandle: WorkerDatabaseHandle;
+  services: BroadcastEndDutyServices;
+}): Promise<{ done: number; isFull: boolean }> {
+  if (broadcast.status === 'cancelled') {
+    return settleCancelledPiece({ broadcast, databaseHandle, services });
+  }
+  if (env.RESUME_SWEEPS_ENABLED && !broadcast.organization_is_active) {
+    return cancelForInactiveOrganization({ broadcast, databaseHandle }).then((done) => ({
+      done,
+      // Read again: its waiting recipients are settled as a cancelled broadcast's.
+      isFull: done > 0,
+    }));
+  }
+  return endFinished({ broadcast, databaseHandle, services }).then((done) => ({
+    done,
+    isFull: false,
+  }));
+}
+
 /**
  * Ends broadcasts (feat-instagram-dm-sending § 7.A BC7, BC11, BCC7; WC-29; P94; AC-9.6, AC-9.7): a
  * sending broadcast whose audience is built with nobody waiting, and a "when her chat opens" one
@@ -133,6 +177,11 @@ async function endFinished({
  * - **Failure modes:** an organization's failure is logged; its broadcast stays due for the next
  *   minute. A cancelled broadcast with more than a piece left is read again next round.
  * - **Side effects:** recipients, messages, the broadcasts' status and numbers, notices.
+ * - **Organization first (fix-dm-engine-hardening R12, BC5, K12):** with `RESUME_SWEEPS_ENABLED`
+ *   the read also lists the scheduled, sending and waiting broadcasts of an organization that is
+ *   suspended, archived or being erased; each becomes `cancelled` · `organization_off` and is
+ *   settled as a cancelled one. `markDone` then locks the row first (BC2), so a broadcast never
+ *   ends while a "chat opened" add holds it.
  * - **Notes:** safe to run twice — every write is guarded on `waiting` or the status. Until a
  *   cancelled broadcast is settled the broadcast lane skips its messages (R45).
  */
@@ -152,6 +201,7 @@ export async function runBroadcastEndDuty({
             now: context.now,
             afterBroadcastId: cursor ?? 0,
             limit: REPAIR_DUTY_PIECE_SIZE,
+            includeInactiveOrganizations: env.RESUME_SWEEPS_ENABLED,
           }),
         ),
       );
@@ -163,13 +213,7 @@ export async function runBroadcastEndDuty({
           const outcome = await services.runInDatabaseSlot(() =>
             runOrganizationScopedWorkerJob({
               job: { organizationPublicId: broadcast.organization_public_id },
-              processor: async (databaseHandle) =>
-                broadcast.status === 'cancelled'
-                  ? settleCancelledPiece({ broadcast, databaseHandle, services })
-                  : {
-                      done: await endFinished({ broadcast, databaseHandle, services }),
-                      isFull: false,
-                    },
+              processor: (databaseHandle) => endWorkOf({ broadcast, databaseHandle, services }),
             }),
           );
           done += outcome.done;

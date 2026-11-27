@@ -188,6 +188,22 @@ export interface BroadcastSendQueuePort {
 }
 
 /**
+ * The audience resume duty's queue port (fix-dm-engine-hardening R12, BC1, WC-11): re-adds a stalled
+ * build's next piece from the broadcast's committed cursor — a job id unique to the round,
+ * deduplicated by the broadcast. The app container passes `app.tasks.ts`'s.
+ */
+export interface BroadcastAudienceResumeQueuePort {
+  resumeBroadcastAudience(
+    input: BroadcastSentKey & {
+      /** The committed `audience_cursor` (`con_…`); `null` before the first piece. */
+      afterContactPublicId: string | null;
+      /** The duty round's time — the job id's minute. */
+      resumedAt: Date;
+    },
+  ): Promise<void>;
+}
+
+/**
  * The ports the broadcast service reads (KICKOFF build-order rule): the month count (R18), the
  * usable-file read (R12) and the send's background work (R46).
  *

@@ -1,3 +1,4 @@
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { createMailWorker } from '@/infrastructure/mail/workers/mail.worker.js';
 import { createMailOutboxSweeperWorker } from '@/infrastructure/mail/workers/mail-outbox-sweeper.worker.js';
 import { MAIL_OUTBOX_SWEEPER_QUEUE_NAME } from '@/infrastructure/mail/workers/mail-outbox-sweeper.constants.js';
@@ -89,7 +90,11 @@ import {
   enqueueInstagramTagEventIntake,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
 } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
-import { broadcastSendQueue } from '@/domains/app/app.tasks.js';
+import {
+  broadcastAudienceResumeQueue,
+  broadcastSendQueue,
+  contactBulkActionQueue,
+} from '@/domains/app/app.tasks.js';
 import { createAppPartitionUpkeepWorker } from '@/domains/app/workers/app-partition-upkeep.worker.js';
 import { APP_PARTITION_UPKEEP_QUEUE_NAME } from '@/domains/app/workers/app-partition-upkeep.constants.js';
 import { createNotificationRetentionWorker } from '@/domains/notify/sub-domains/notification/workers/notification-retention.worker.js';
@@ -693,8 +698,12 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           sendingPorts: appDomain.channelSendingPorts,
           // R46's `BroadcastSendQueuePort` (`app.tasks.ts`) — the start duty's audience task.
           broadcastSendQueue,
+          // R12's audience resume port — the stalled audience build's re-add.
+          broadcastAudienceResumeQueue,
           tagIntakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
           openKeyRunService: appDomain.automationRunService,
+          // R46's bulk-action port — the resume duty's re-add (fix-dm-engine-hardening R11).
+          bulkActionQueue: contactBulkActionQueue,
           runInDatabaseSlot,
           readMonthPeriod: (scope) => appDomain.messageMonthCountService.readMonthPeriod(scope),
         }),
@@ -707,6 +716,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           organizationService: workerContainers.tenancyDomain.organizationService,
           contactService: appDomain.contactService,
           automationRunService: appDomain.automationRunService,
+          jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
           runInDatabaseSlot,
         }),
       });

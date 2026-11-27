@@ -74,8 +74,8 @@ Specs cite `plans/routes-final.md` sections. Every row ships behind its step's f
 | R8 | The fence: the leased-claim L1 helper, compose before, writes and checks inside, the Meta id first and unfenced, three duplicate nets, settle by facts, 5xx private reply → unknown, reopen job id, echoes held (§ 6.A SNM1–SNM7, SNM9, § 8 WH8, WC-7–WC-9) | sub-domain | R7 | `/be-build-requirement` | AC-1, AC-6 | Claude | done |
 | R9 | Worker drain (K6, SNM8, WC-10) | background | R8 | `/be-build-requirement` · be-workers-events | AC-7 | Claude | done |
 | R10 | The incompatible settings release + rollback runbook (§ 6 SN12) | feature | R8, R9 | `/be-build-requirement` · be-path-to-production (runbook) | AC-2 | Claude | done |
-| R11 | `app.contact_bulk_actions` + pieces committing their cursor + the resume duty (§ 4 CT1–CT2, WC-12) | table | R2 | staged-build prompt | AC-8 | Claude | open |
-| R12 | (revised → AS-BUILT #2) Broadcast resume cursor + resume duty + the add / done lock + organization-first (§ 7 BC1, BC2, BC5, WC-11) | sub-domain | R11 | `/be-build-requirement` | AC-8 | Claude | open |
+| R11 | `app.contact_bulk_actions` + pieces committing their cursor + the resume duty (§ 4 CT1–CT2, WC-12) | table | R2 | staged-build prompt | AC-8 | Claude | done |
+| R12 | (revised → AS-BUILT #2) Broadcast resume cursor + resume duty + the add / done lock + organization-first (§ 7 BC1, BC2, BC5, WC-11) | sub-domain | R11 | `/be-build-requirement` | AC-8 | Claude | done |
 | R13 | `endRun()` + the 7-day expiry on the repair duty, DB clock, late answers honoured, lazy expiry (§ 5 AU1–AU4, WC-13) | sub-domain | R5 | `/be-build-requirement` | AC-9, AC-17 | Claude | open |
 | R14 | Missed-comment due-date sweep: the L1 due-date helper, the column, the gap trigger, the usage share (§ 3 IA1–IA3, WC-14) | sub-domain | R2 | `/be-build-requirement` | AC-9, AC-17 | Claude | open |
 | R15 | Webhook hygiene: the flood window, masked payload 72 h + replay script, unsend, erased skip, advisory-locked dedupe, DB clock, the visible backlog + indexed pick-up (§ 8 WH1, WH4–WH7, WH9, WH10, WC-17) | sub-domain | R13 | `/be-build-requirement` | AC-4 | Claude | open |

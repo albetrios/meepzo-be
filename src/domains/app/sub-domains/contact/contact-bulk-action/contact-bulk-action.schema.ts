@@ -1,0 +1,135 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  bigserial,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgPolicy,
+  timestamp,
+  unique,
+  varchar,
+} from 'drizzle-orm/pg-core';
+import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
+import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
+import {
+  CONTACT_BULK_ACTIONS,
+  type ContactBulkAction,
+  CONTACT_TAG_MAX_LENGTH,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_BULK_ACTION_STATUSES,
+  type ContactBulkActionSelection,
+  type ContactBulkActionStatus,
+} from './contact-bulk-action.types.js';
+
+/**
+ * `app.contact_bulk_actions` — one bulk contact change of route 21, the row its pieces resume
+ * from (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
+ *
+ * @remarks
+ * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 inserts it in its commit (`running`); each
+ *   piece moves `cursor`, `done_count` and `last_piece_at` in the commit of its contacts, the last
+ *   piece sets `done` with `finished_at`; the resume duty re-enqueues a `running` row whose last
+ *   piece is older than 2 minutes, and marks the row `failed` when its organization is suspended
+ *   or being erased (K12).
+ * - **Keys:** `token` (the random handle its jobs carry — no bigserial in a job) is unique; the
+ *   account is `(organization_id, channel_account_id)` `CASCADE`, as is the organization. No
+ *   public id: never returned (D29 kept the route's answer).
+ * - **Lifecycle:** kept 90 days after `finished_at` (D23) — the hourly clean-up's index
+ *   `idx_contact_bulk_actions_finished` (WC-23).
+ * - **RLS:** the organization arm, plus the retention arm in `USING` only — the resume duty and
+ *   the clean-up read across organizations, every write stays inside its organization.
+ */
+export const contact_bulk_actions = appSchema
+  .table(
+    'contact_bulk_actions',
+    {
+      id: bigserial('id', { mode: 'number' }).primaryKey(),
+      organization_id: bigint('organization_id', { mode: 'number' })
+        .notNull()
+        .references(() => organizations.id, { onDelete: 'cascade' }),
+      channel_account_id: bigint('channel_account_id', { mode: 'number' }).notNull(),
+      /** The random handle the action's jobs carry (`contact-bulk-<token>-…` job ids). */
+      token: varchar('token', { length: 32 }).notNull(),
+      action: varchar('action', { length: 20 }).$type<ContactBulkAction>().notNull(),
+      /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions. */
+      tag: varchar('tag', { length: CONTACT_TAG_MAX_LENGTH }),
+      /** The ids or the filter, as the job carries them. */
+      selection: jsonb('selection').$type<ContactBulkActionSelection>().notNull(),
+      /** The acting user (the pause names her); `null` when none. */
+      actor_user_public_id: varchar('actor_user_public_id', { length: 28 }),
+      status: varchar('status', { length: 10 })
+        .$type<ContactBulkActionStatus>()
+        .notNull()
+        .default('running'),
+      /** The contact the last committed piece ended on (`con_…`); `null` before the first. */
+      cursor: varchar('cursor', { length: 28 }),
+      /** How many contacts the committed pieces changed. */
+      done_count: integer('done_count').notNull().default(0),
+      started_at: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+      /** When the last piece committed (the insert for none yet) — the resume duty's clock. */
+      last_piece_at: timestamp('last_piece_at', { withTimezone: true }).notNull().defaultNow(),
+      finished_at: timestamp('finished_at', { withTimezone: true }),
+    },
+    (table) => [
+      unique('uq_contact_bulk_actions_token').on(table.token),
+      // The resume duty: running actions by their last piece's time (CT2).
+      index('idx_contact_bulk_actions_running')
+        .on(table.last_piece_at, table.id)
+        .where(sql`${table.status} = 'running'`),
+      // The 90-day clean-up after an action finishes (D23, WC-23).
+      index('idx_contact_bulk_actions_finished')
+        .on(table.finished_at)
+        .where(sql`${table.finished_at} IS NOT NULL`),
+      // The channel account foreign key's cascade.
+      index('idx_contact_bulk_actions_channel_account').on(
+        table.organization_id,
+        table.channel_account_id,
+      ),
+      foreignKey({
+        name: 'contact_bulk_actions_channel_account_fk',
+        columns: [table.organization_id, table.channel_account_id],
+        foreignColumns: [channel_accounts.organization_id, channel_accounts.id],
+      }).onDelete('cascade'),
+      check('chk_contact_bulk_actions_token', sql`${table.token} ~ '^[a-z0-9]{8,32}$'`),
+      check(
+        'chk_contact_bulk_actions_action',
+        sql`${table.action} IN (${sqlLiteralList(CONTACT_BULK_ACTIONS)})`,
+      ),
+      check(
+        'chk_contact_bulk_actions_tag',
+        sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations'))
+          AND (${table.tag} IS NULL OR char_length(${table.tag}) BETWEEN 1 AND 50)`,
+      ),
+      check('chk_contact_bulk_actions_selection', sql`jsonb_typeof(${table.selection}) = 'object'`),
+      check(
+        'chk_contact_bulk_actions_status',
+        sql`${table.status} IN (${sqlLiteralList(CONTACT_BULK_ACTION_STATUSES)})`,
+      ),
+      check(
+        'chk_contact_bulk_actions_finished',
+        sql`(${table.status} = 'running') = (${table.finished_at} IS NULL)`,
+      ),
+      check('chk_contact_bulk_actions_done_count', sql`${table.done_count} >= 0`),
+      pgPolicy('contact_bulk_actions_tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: 'public',
+        using: sql`${table.organization_id} = (
+            SELECT id FROM tenancy.organizations
+            WHERE public_id = current_setting('app.current_organization_public_id', true)
+          )
+          OR ${maintenanceBypassArm('app.global_retention_cleanup')}`,
+        withCheck: sql`${table.organization_id} = (
+            SELECT id FROM tenancy.organizations
+            WHERE public_id = current_setting('app.current_organization_public_id', true)
+          )`,
+      }),
+    ],
+  )
+  .enableRLS();

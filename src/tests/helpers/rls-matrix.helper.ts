@@ -40,6 +40,7 @@ import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
 import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-unmatched-echo.schema.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
@@ -802,6 +803,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const contactTagEventIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
   const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
+  const bulkActionIds = { organizationA: 0, organizationB: 0 };
   for (const [side, organization] of [
     ['organizationA', organizationA],
     ['organizationB', organizationB],
@@ -873,6 +875,19 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
       })
       .returning();
     unmatchedEchoIds[side] = heldEcho!.id;
+    // Bulk actions (fix-dm-engine-hardening R11): one running action each.
+    const [bulkAction] = await database
+      .insert(contact_bulk_actions)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        token: side === 'organizationA' ? 'rlsbulkactiona' : 'rlsbulkactionb',
+        action: 'add_tag',
+        tag: 'vip',
+        selection: { contactPublicIds: [contact!.public_id], filter: null },
+      })
+      .returning();
+    bulkActionIds[side] = bulkAction!.id;
   }
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_tag_count_deltas' }),
@@ -881,6 +896,10 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'instagram_unmatched_echoes' }),
     unmatchedEchoIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_bulk_actions' }),
+    bulkActionIds,
   );
   rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contacts' }), contactIds);
   rowIdsByTable.set(

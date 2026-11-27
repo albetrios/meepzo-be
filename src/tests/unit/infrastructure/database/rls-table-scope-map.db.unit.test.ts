@@ -75,6 +75,12 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // Bulk actions (fix-dm-engine-hardening R11): organization-scoped, plus the resume duty's and the
+  // 90-day clean-up's arm.
+  'app.contact_bulk_actions': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
   // Held echoes (fix-dm-engine-hardening R7): organization-scoped, plus the 15-minute clean-up's arm.
   'app.instagram_unmatched_echoes': [
     'app.current_organization_public_id',

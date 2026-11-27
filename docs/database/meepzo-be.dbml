@@ -23,6 +23,7 @@ TableGroup app {
   app.channel_connection_usages
   app.channel_connections
   app.contact_activities
+  app.contact_bulk_actions
   app.contact_tag_count_deltas
   app.contact_tag_counts
   app.contact_tag_events
@@ -369,6 +370,8 @@ Note app.broadcast_recipients {
 Table app.broadcasts {
   AND 
   audience_built_at timestamptz
+  audience_cursor varchar(28)
+  audience_piece_at timestamptz
   cancel_reason varchar(16)
   cancelled_at timestamptz
   channel varchar(10) [not null]
@@ -506,6 +509,27 @@ Table app.contact_activities {
 
 Note app.contact_activities {
   'RLS: enabled\nPolicies: contact_activities_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_bulk_actions {
+  action varchar(20) [not null]
+  actor_user_public_id varchar(28)
+  channel_account_id bigint [not null]
+  cursor varchar(28)
+  done_count int [not null]
+  finished_at timestamptz
+  id bigint [pk, increment]
+  last_piece_at timestamptz [not null]
+  organization_id bigint [not null]
+  selection jsonb [not null]
+  started_at timestamptz [not null]
+  status varchar(10) [not null]
+  tag varchar(50)
+  token varchar(32) [not null, unique]
+}
+
+Note app.contact_bulk_actions {
+  'RLS: enabled\nPolicies: contact_bulk_actions_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.contact_tag_count_deltas {

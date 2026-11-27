@@ -87,8 +87,13 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    error leaves the row pending — never marks it failed — and a sweep re-enqueues rows still pending
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
    `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
-   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`). Table: [When Redis refuses the
-   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue).
+   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`, `repair-bulk-action-resume`,
+   `repair-broadcast-audience-resume`). Work chained in pieces commits its cursor with each piece, so
+   the sweep re-adds the next piece from the row (`app.contact_bulk_actions.cursor`,
+   `app.broadcasts.audience_cursor`). Table: [When Redis refuses the
+   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue). **(test)**
+   `enqueue-recovery.global.test.ts` — every producer and every job name not itself scheduled names
+   its sweep or the reason it is not recovered.
 7. A queue may set a **rate limiter** only for a real provider limit (mail:
    `RESEND_MAX_REQUESTS_PER_SECOND`, counted across every replica). Put urgent work ahead with
    `priority` lanes (sign-in mail before bulk), not with a second queue.

@@ -54,6 +54,12 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   channel
 - `contact-tag-event/` — nested: `app.contact_tag_events`, one row per tag change written in its
   commit, handed to intake after it; no routes
+- `contact-bulk-action/` — nested persistence part (fix-dm-engine-hardening R11, CT1–CT2, D16):
+  `app.contact_bulk_actions` (schema, repository, types), the row a bulk action resumes from; no
+  routes and no service — the contact service writes it, the resume duty reads it
+- `workers/contact-bulk-action-resume.processor.ts` — the `repair-bulk-action-resume` duty (WC-12):
+  every minute, re-adds the next piece of a running action whose last piece is older than 2 minutes,
+  the organization resolved first (K12); `workers/contact-tag-count-fold.processor.ts` — R5's fold
 - `contact.dto.ts`, `contact.validator.ts` — the list and tag-list queries, route 20's and 21's
   bodies; the email, phone and tag rules (CT9)
 - `contact.serializer.ts`, `contact.controller.ts`, `contact.routes.ts`, `contact.constants.ts`
@@ -89,7 +95,13 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   (`422 contact_bulk_too_many`), then one job through `ContactBulkActionQueue` and `200` with
   `is_queued: true`. The job works 500 contacts a piece, one commit each, each changed as on route 20
   (the tag count, a tag event, the pause steps); a re-run writes nothing twice (R46). Without the port
-  (a unit test) the route answers `503 contact_bulk_action_unavailable`.
+  (a unit test) the route answers `503 contact_bulk_action_unavailable`. With `RESUME_SWEEPS_ENABLED`
+  (fix-dm-engine-hardening R11) the route also writes the action's `app.contact_bulk_actions` row in
+  its commit and queues the first piece under the row's token after it (an add error is logged — the
+  row is the outbox); each piece locks the row, starts at its committed `cursor` and commits the new
+  cursor, `done_count` and `last_piece_at` with its contacts (`done` on the last); job ids follow the
+  cursor (`contact-bulk-<token>-<cursor|start>`). The resume duty re-adds a stalled action within
+  about 2 minutes; a suspended, archived or erasing organization's action is `failed`.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
   (`404 channel_account_not_found`), then one index range of `app.contact_tag_counts`, most first —
   no cache: the table is kept in every tag commit (P123).

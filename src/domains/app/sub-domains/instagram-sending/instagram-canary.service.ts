@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { env } from '@/shared/config/env.config.js';
 import {
   type OrganizationPrincipalDatabaseScope,
-  PRINCIPAL_SCOPE,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
@@ -65,6 +64,8 @@ export interface InstagramCanaryDependencies {
   organizationService: Pick<OrganizationService, 'findOrganizationByPublicId'>;
   contactService: Pick<ContactService, 'recordInboundContactEvent'>;
   automationRunService: Pick<AutomationRunService, 'handleDirectMessage'>;
+  /** The canary organization's job scope, minted by the worker wiring (scope minting stays on worker paths). */
+  jobScopeFor(organizationPublicId: string): OrganizationPrincipalDatabaseScope;
   /** Each database unit in a slot of the process's `instagram-database` limiter (SN24). */
   runInDatabaseSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
 }
@@ -137,7 +138,7 @@ export class InstagramCanaryService {
     }
     const organization =
       await this.dependencies.organizationService.findOrganizationByPublicId(organizationPublicId);
-    const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId });
+    const scope = this.dependencies.jobScopeFor(organizationPublicId);
     const read =
       organization === null
         ? null

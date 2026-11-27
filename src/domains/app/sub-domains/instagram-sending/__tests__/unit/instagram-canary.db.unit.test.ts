@@ -1,3 +1,4 @@
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
@@ -138,6 +139,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       },
       contactService,
       automationRunService: engine,
+      jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
     });
     env.BACKLOG_ALERTS_ENABLED = true;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = organization.public_id;

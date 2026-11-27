@@ -83,6 +83,8 @@ export interface BroadcastDutyRow {
   cancel_reason: string | null;
   /** The channel whose sending port cancels its messages. */
   channel: string;
+  /** False when its organization is suspended, archived or being erased (K12, R12). */
+  organization_is_active: boolean;
 }
 
 /** The rows of a raw `execute` — postgres-js answers an array, node-postgres `{ rows }`. */
@@ -97,11 +99,18 @@ function dutyRowsOf<Row>(result: unknown): Row[] {
  */
 const BROADCAST_AUDIENCE_BUILT_CONDITION = sql`b.audience_built_at IS NOT NULL`;
 
+/**
+ * Whether a broadcast's organization is active (fix-dm-engine-hardening R12, K12): not suspended,
+ * archived or being erased. A soft-deleted one is left out of the duties' new reads — its own scope
+ * no longer sees its rows, which go with its hard delete.
+ */
+const ORGANIZATION_ACTIVE_CONDITION = sql`(o.status = 'ACTIVE' AND o.deletion_started_at IS NULL)`;
+
 /** The duties' reads across organizations (`app.global_retention_cleanup` arm). */
 const BROADCAST_DUTY_COLUMNS = sql`
   b.id AS broadcast_id, b.organization_id, o.public_id AS organization_public_id,
   b.public_id AS broadcast_public_id, a.public_id AS channel_account_public_id, b.status,
-  b.cancel_reason, b.channel`;
+  b.cancel_reason, b.channel, ${ORGANIZATION_ACTIVE_CONDITION} AS organization_is_active`;
 const BROADCAST_DUTY_JOINS = sql`
   JOIN tenancy.organizations o ON o.id = b.organization_id
   JOIN app.channel_accounts a ON a.organization_id = b.organization_id AND a.id = b.channel_account_id`;
@@ -537,17 +546,26 @@ export class BroadcastRepository {
   /**
    * Broadcasts the end duty has work on (WC-29): a cancelled one still holding a waiting recipient
    * or message; a "when her chat opens" one past its end with nobody waiting; a sending one whose
-   * audience is built with nobody waiting — keyset by id, on a retention handle.
+   * audience is built with nobody waiting; with `includeInactiveOrganizations` (R12, BC5) a
+   * scheduled, sending or waiting one of an organization no longer active — keyset by id, on a
+   * retention handle.
    */
   async listToEnd({
     now,
     afterBroadcastId,
     limit,
+    includeInactiveOrganizations = false,
   }: {
     now: Date;
     afterBroadcastId: number;
     limit: number;
+    /** Also the active broadcasts of an organization no longer active (R12, BC5, K12). */
+    includeInactiveOrganizations?: boolean;
   }): Promise<BroadcastDutyRow[]> {
+    const inactiveOrganizations = includeInactiveOrganizations
+      ? sql`OR (b.status IN ('scheduled', 'sending', 'waiting_for_chats') AND b.deleted_at IS NULL
+          AND o.deleted_at IS NULL AND NOT ${ORGANIZATION_ACTIVE_CONDITION})`
+      : sql``;
     const nobodyWaits = sql`NOT EXISTS (
       SELECT 1 FROM app.broadcast_recipients r
       WHERE r.organization_id = b.organization_id AND r.broadcast_id = b.id AND r.status = 'waiting')`;
@@ -565,7 +583,62 @@ export class BroadcastRepository {
                 AND m.status = 'waiting')))
           OR (b.status = 'waiting_for_chats' AND b.ends_at <= ${now.toISOString()}::timestamptz
             AND ${nobodyWaits})
-          OR (b.status = 'sending' AND ${BROADCAST_AUDIENCE_BUILT_CONDITION} AND ${nobodyWaits}))
+          OR (b.status = 'sending' AND ${BROADCAST_AUDIENCE_BUILT_CONDITION} AND ${nobodyWaits})
+          ${inactiveOrganizations})
+        ORDER BY b.id
+        LIMIT ${limit}`),
+    );
+  }
+
+  /**
+   * The duties' cancel of an organization no longer active (fix-dm-engine-hardening R12, BC5, K12):
+   * a live `scheduled`, `sending` or `waiting_for_chats` broadcast becomes `cancelled` ·
+   * `organization_off`; the end duty then settles its waiting recipients and messages. `false`
+   * when it moved meanwhile.
+   */
+  async cancelForOrganizationOff({ organizationId, broadcastId }: BroadcastKey): Promise<boolean> {
+    const rows = await this.db()
+      .update(broadcasts)
+      .set({
+        status: 'cancelled',
+        cancelled_at: sql`now()`,
+        cancel_reason: 'organization_off',
+        updated_at: broadcastUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          liveBroadcastWhere({ organizationId, broadcastId }),
+          inArray(broadcasts.status, ['scheduled', 'sending', 'waiting_for_chats']),
+        ),
+      )
+      .returning({ id: broadcasts.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * `sending` broadcasts whose audience build stalled (fix-dm-engine-hardening R12, BC1, WC-11;
+   * `idx_broadcasts_audience_resume`): no "built" mark, and the last piece — or the start, before
+   * any — older than `resumeAfterSeconds` on the database clock (K13); live, of an organization not
+   * soft-deleted, keyset by id, read across organizations on a retention handle. Each row carries
+   * the committed cursor and whether its organization is active (K12).
+   */
+  async listAudienceToResume({
+    resumeAfterSeconds,
+    afterBroadcastId,
+    limit,
+  }: {
+    resumeAfterSeconds: number;
+    afterBroadcastId: number;
+    limit: number;
+  }): Promise<(BroadcastDutyRow & { audience_cursor: string | null })[]> {
+    return dutyRowsOf<BroadcastDutyRow & { audience_cursor: string | null }>(
+      await this.db().execute(sql`
+        SELECT ${BROADCAST_DUTY_COLUMNS}, b.audience_cursor
+        FROM app.broadcasts b ${BROADCAST_DUTY_JOINS}
+        WHERE b.status = 'sending' AND b.audience_built_at IS NULL
+          AND COALESCE(b.audience_piece_at, b.started_at)
+            < now() - make_interval(secs => ${resumeAfterSeconds})
+          AND b.deleted_at IS NULL AND o.deleted_at IS NULL AND b.id > ${afterBroadcastId}
         ORDER BY b.id
         LIMIT ${limit}`),
     );
@@ -597,14 +670,28 @@ export class BroadcastRepository {
   /**
    * The end duty's `done` (WC-29): a `sending` or `waiting_for_chats` broadcast with nobody waiting
    * gets `finished_at`. Answers the row's name, numbers and creator, or `null` when it moved.
+   *
+   * @remarks
+   * Notes: `lockFirst` (fix-dm-engine-hardening R12, BC2) takes the row `FOR UPDATE` in a statement
+   * of its own first: it waits for a "chat opened" add holding the row `FOR SHARE`, and the update
+   * then reads the waiting recipients that add committed (READ COMMITTED takes a new snapshot per
+   * statement) — so a broadcast never ends while someone is being added.
    */
   async markDone({
     organizationId,
     broadcastId,
-  }: BroadcastKey): Promise<Pick<
+    lockFirst = false,
+  }: BroadcastKey & { lockFirst?: boolean }): Promise<Pick<
     BroadcastRow,
     'public_id' | 'name' | 'sent' | 'skipped' | 'replies' | 'created_by_user_id'
   > | null> {
+    if (lockFirst) {
+      await this.db()
+        .select({ id: broadcasts.id })
+        .from(broadcasts)
+        .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
+        .for('update');
+    }
     const [row] = await this.db()
       .update(broadcasts)
       .set({ status: 'done', finished_at: sql`now()`, updated_at: broadcastUpdatedAtTimestamp })

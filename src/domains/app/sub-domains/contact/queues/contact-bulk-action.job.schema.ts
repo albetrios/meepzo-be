@@ -78,6 +78,41 @@ export function contactBulkActionJobId({
   return `contact-bulk-${bulkActionToken}-${String(pieceNumber)}`;
 }
 
+/**
+ * The job id of one bulk piece with `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R11, CT1):
+ * `contact-bulk-<token>-<cursor>` (`start` for the first piece) — keyed by where the piece starts,
+ * so a stalled chain and its resume that reach the same cursor add one job, and a resumed chain
+ * never meets a finished job's id.
+ */
+export function contactBulkActionCursorJobId({
+  bulkActionToken,
+  afterContactPublicId,
+}: {
+  bulkActionToken: string;
+  afterContactPublicId: string | null;
+}): string {
+  return `contact-bulk-${bulkActionToken}-${afterContactPublicId ?? 'start'}`;
+}
+
+/**
+ * The resume duty's job of one stalled action (fix-dm-engine-hardening R11, CT2): a job id unique
+ * to the round (`contact-bulk-<token>-resume-<minute>`) and one deduplication id per action, so one
+ * resume is live at a time and a failed one never blocks the next round's.
+ */
+export function contactBulkActionResumeJobKeys({
+  bulkActionToken,
+  resumedAt,
+}: {
+  bulkActionToken: string;
+  resumedAt: Date;
+}): { jobId: string; deduplicationId: string } {
+  const minute = Math.floor(resumedAt.getTime() / 60_000);
+  return {
+    jobId: `contact-bulk-${bulkActionToken}-resume-${String(minute)}`,
+    deduplicationId: `contact-bulk-resume-${bulkActionToken}`,
+  };
+}
+
 /** The contact service's piece input from the job's input (the filter's optional fields kept as given). */
 export function toContactBulkActionPieceInput(
   taskInput: ContactBulkActionTaskInput,
@@ -107,5 +142,6 @@ export function toContactBulkActionPieceInput(
           },
     actorUserPublicId: taskInput.actorUserPublicId,
     afterContactPublicId: taskInput.afterContactPublicId,
+    bulkActionToken: taskInput.bulkActionToken,
   };
 }

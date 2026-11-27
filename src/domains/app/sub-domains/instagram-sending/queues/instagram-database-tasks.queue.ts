@@ -47,7 +47,8 @@ function getInstagramDatabaseTasksQueue(): Queue<InstagramDatabaseTaskJobData> {
  * - **Algorithm:** validates the payload (`organizationPublicId` for the job scope, the task's
  *   input), then `queue.add` under the task's job name with the owner's job id — one job per piece
  *   or key (`contact-bulk-<token>-<piece>`, `bcaud-<brc_…>-<piece>`, `segment-count-…`,
- *   `retry-failed-…`, R46).
+ *   `retry-failed-…`, R46); a resume duty's add also names a `deduplicationId`, so one resume per
+ *   row is live at a time (fix-dm-engine-hardening R11, R12).
  * - **Failure modes:** propagates BullMQ / Redis errors — the owner logs them or answers the
  *   request with them; nothing is committed by the add.
  * - **Side effects:** at most one job on the queue.
@@ -58,12 +59,14 @@ export async function enqueueInstagramDatabaseTask({
   organizationPublicId,
   taskInput,
   priority,
+  deduplicationId,
 }: {
   jobName: string;
   jobId: string;
   organizationPublicId: string;
   taskInput: InstagramDatabaseTaskJobData['taskInput'];
   priority?: number;
+  deduplicationId?: string;
 }): Promise<void> {
   const jobData = parseBullMQJobData({
     schema: instagramDatabaseTaskJobDataSchema,
@@ -73,6 +76,7 @@ export async function enqueueInstagramDatabaseTask({
   await getInstagramDatabaseTasksQueue().add(jobName, jobData, {
     jobId,
     ...(priority === undefined ? {} : { priority }),
+    ...(deduplicationId === undefined ? {} : { deduplication: { id: deduplicationId } }),
   });
 }
 

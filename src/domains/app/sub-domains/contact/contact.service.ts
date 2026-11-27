@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   type ChannelActivityCursor,
   type ChannelFailedMessagesRetry,
@@ -94,6 +96,7 @@ import {
   normalizeContactEmail,
   normalizeContactPhone,
 } from './contact.validator.js';
+import { ContactBulkActionRepository } from './contact-bulk-action/contact-bulk-action.repository.js';
 
 /**
  * The normalized kinds that are a message in her chat — the first one sets `first_message_at`
@@ -207,6 +210,22 @@ function channelAccountNotFoundError(): NotFoundError {
   return new NotFoundError('Channel account').withReason('channel_account_not_found');
 }
 
+/** `503 contact_bulk_action_unavailable` — no bulk-action queue port is wired (a unit test). */
+function bulkActionUnavailableError(): ServiceUnavailableError {
+  return new ServiceUnavailableError('errors:contactBulkActionUnavailable').withReason(
+    'contact_bulk_action_unavailable',
+  );
+}
+
+/** `422 contact_bulk_too_many` when route 21's selection matches more than 100,000 contacts (P66). */
+function assertBulkMatchCount(matchedCount: number): void {
+  if (matchedCount > CONTACT_BULK_ACTION_MATCH_MAX_COUNT) {
+    throw new UnprocessableEntityError('errors:contactBulkTooMany', {
+      max: CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
+    }).withReason('contact_bulk_too_many');
+  }
+}
+
 /** An empty first page — the list of an account the organization does not have (CT12). */
 function emptyContactPage(limit: number): ContactPageOutput {
   return { items: [], limit, has_more: false, next_cursor: null, total: 0 };
@@ -296,6 +315,9 @@ type BulkActionPiece = ReadonlyArray<
  */
 export class ContactService {
   private readonly pauseSteps: readonly ContactPauseStep[];
+
+  /** The bulk action rows (fix-dm-engine-hardening R11) — inside the caller's unit of work. */
+  private readonly bulkActionRepository = new ContactBulkActionRepository();
 
   constructor(
     private readonly contactRepository: ContactRepository,
@@ -690,9 +712,13 @@ export class ContactService {
    * contacts the ids or the filter select counted up to 100,001 — more than 100,000 → `422
    * contact_bulk_too_many`; then, after commit, the job enqueued through the bulk-action port with the
    * organization's and account's public ids, the action and the selection. The job works in pieces of
-   * 500 ({@link applyBulkActionPiece}, WC-36, R46). Failure modes: as listed; an enqueue error
-   * propagates (nothing was changed); `503 contact_bulk_action_unavailable` without a queue port (a
-   * unit test). Side effects: one queued job.
+   * 500 ({@link applyBulkActionPiece}, WC-36, R46). With `RESUME_SWEEPS_ENABLED`
+   * (fix-dm-engine-hardening R11, CT1) the unit also writes the action's `app.contact_bulk_actions`
+   * row under a fresh random token, and the first piece is enqueued under that token after the
+   * commit. Failure modes: as listed; flag off, an enqueue error propagates (nothing was changed);
+   * flag on, it is logged — the row is the outbox and the resume duty adds the piece within about 2
+   * minutes (CT2); `503 contact_bulk_action_unavailable` without a queue port (a unit test). Side
+   * effects: one queued job; with the flag, the action row.
    */
   async startBulkAction({
     caller,
@@ -701,6 +727,11 @@ export class ContactService {
     caller: ContactCaller;
     input: ContactBulkActionInput;
   }): Promise<ContactBulkActionOutput> {
+    const isRowBacked = env.RESUME_SWEEPS_ENABLED;
+    if (isRowBacked && this.ports.bulkActionQueue === undefined) {
+      throw bulkActionUnavailableError();
+    }
+    const bulkActionToken = isRowBacked ? randomBytes(8).toString('hex') : undefined;
     const matchedCount = await withAppDatabaseContext({
       scope: caller.scope,
       callback: async () => {
@@ -724,27 +755,32 @@ export class ContactService {
                   filter: input.filter,
                 })),
               };
-        return this.contactRepository.countBulkSelection({
+        const count = await this.contactRepository.countBulkSelection({
           organizationId: organization.id,
           channelAccountId,
           contactPublicIds: input.contactPublicIds,
           filter,
           cap: CONTACT_BULK_ACTION_MATCH_MAX_COUNT + 1,
         });
+        if (bulkActionToken !== undefined) {
+          assertBulkMatchCount(count);
+          await this.bulkActionRepository.insert({
+            organizationId: organization.id,
+            channelAccountId,
+            token: bulkActionToken,
+            action: input.action,
+            tag: input.tag,
+            selection: { contactPublicIds: input.contactPublicIds, filter: input.filter },
+            actorUserPublicId: caller.userPublicId === '' ? null : caller.userPublicId,
+          });
+        }
+        return count;
       },
     });
-    if (matchedCount > CONTACT_BULK_ACTION_MATCH_MAX_COUNT) {
-      throw new UnprocessableEntityError('errors:contactBulkTooMany', {
-        max: CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
-      }).withReason('contact_bulk_too_many');
-    }
+    assertBulkMatchCount(matchedCount);
     const queue = this.ports.bulkActionQueue;
-    if (queue === undefined) {
-      throw new ServiceUnavailableError('errors:contactBulkActionUnavailable').withReason(
-        'contact_bulk_action_unavailable',
-      );
-    }
-    await queue.enqueueContactBulkAction({
+    if (queue === undefined) throw bulkActionUnavailableError();
+    const jobInput = {
       organizationPublicId: caller.scope.organizationPublicId,
       channelAccountPublicId: input.channelAccountPublicId,
       action: input.action,
@@ -752,7 +788,22 @@ export class ContactService {
       contactPublicIds: input.contactPublicIds,
       filter: input.filter,
       actorUserPublicId: caller.userPublicId,
-    });
+    };
+    if (bulkActionToken === undefined) {
+      await queue.enqueueContactBulkAction(jobInput);
+    } else {
+      try {
+        await queue.enqueueContactBulkAction({ ...jobInput, bulkActionToken });
+      } catch (error) {
+        logger.warn(
+          {
+            organizationPublicId: caller.scope.organizationPublicId,
+            error_name: (error as Error | null)?.name,
+          },
+          'app.contact.bulk_action.enqueue_failed',
+        );
+      }
+    }
     return { action: input.action, matched_count: matchedCount, is_queued: true };
   }
 
@@ -763,16 +814,22 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit in the job's scope (the organization, and the acting user so the pause names
-   * her): the account read back (gone → an empty last piece); the filter's automation ids resolved;
-   * the cursor's contact resolved (gone → from the start: every change below is a no-op when already
-   * made); the piece locked in id order; then per contact — `add_tag` (not held and under
-   * {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as she is), `remove_tag` (held),
-   * `pause_automations` (not paused: the pause, the acting user, every pause step with
-   * `contact_excluded`), `resume_automations` (paused). The tag counts move once for the piece and
-   * one tag event is written per changed contact (3.B), as on route 20. A short piece, or the named
-   * ids (one piece of at most 500), is the last. Failure modes: a database error rolls the piece
-   * back — the job's re-run finds the tag in place or the pause set and writes nothing twice. Side
-   * effects: the contacts, the tag counts and events, the pause steps' rows.
+   * her): the account read back (gone → an empty last piece); with `RESUME_SWEEPS_ENABLED` and the
+   * job's `bulkActionToken`, the action row locked `FOR UPDATE` (fix-dm-engine-hardening R11, CT1) —
+   * no longer `running` → an empty last piece; its committed cursor replaces the job's, so a
+   * resumed or repeated piece starts where the last commit ended and never redoes done work; the
+   * filter's automation ids resolved; the cursor's contact resolved (gone → from the start: every
+   * change below is a no-op when already made); the piece locked in id order; then per contact —
+   * `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as
+   * she is), `remove_tag` (held), `pause_automations` (not paused: the pause, the acting user, every
+   * pause step with `contact_excluded`), `resume_automations` (paused). The tag counts move once for
+   * the piece and one tag event is written per changed contact (3.B), as on route 20; with a row,
+   * the row's cursor, `done_count` and `last_piece_at` (`done` on the last piece) in the same
+   * commit. A short piece, or the named ids (one piece of at most 500), is the last. A job without
+   * a row (added before the flag) follows its own cursor, as before. Failure modes: a database error
+   * rolls the piece back, cursor included — the job's re-run finds the tag in place or the pause set
+   * and writes nothing twice. Side effects: the contacts, the tag counts and events, the pause
+   * steps' rows; the action row.
    */
   async applyBulkActionPiece({
     scope,
@@ -795,6 +852,22 @@ export class ContactService {
         if (channelAccountId === null) {
           return { changedCount: 0, lastContactPublicId: null, isLastPiece: true };
         }
+        const bulkAction =
+          env.RESUME_SWEEPS_ENABLED && input.bulkActionToken !== undefined
+            ? await this.bulkActionRepository.lockByToken({
+                organizationId,
+                token: input.bulkActionToken,
+              })
+            : null;
+        if (bulkAction !== null && bulkAction.status !== 'running') {
+          return {
+            changedCount: 0,
+            lastContactPublicId: bulkAction.cursor,
+            isLastPiece: true,
+          };
+        }
+        const afterContactPublicId =
+          bulkAction === null ? input.afterContactPublicId : bulkAction.cursor;
         const filter =
           input.filter === null
             ? null
@@ -807,11 +880,11 @@ export class ContactService {
                 })),
               };
         const afterContactId =
-          input.afterContactPublicId === null
+          afterContactPublicId === null
             ? 0
             : ((await this.contactRepository.findIdByPublicId({
                 organizationId,
-                contactPublicId: input.afterContactPublicId,
+                contactPublicId: afterContactPublicId,
               })) ?? 0);
         const piece = await this.contactRepository.lockBulkPiece({
           organizationId,
@@ -827,12 +900,22 @@ export class ContactService {
           input,
           piece,
         });
-        return {
+        const result = {
           changedCount,
-          lastContactPublicId: piece.at(-1)?.public_id ?? input.afterContactPublicId,
+          lastContactPublicId: piece.at(-1)?.public_id ?? afterContactPublicId,
           isLastPiece:
             input.contactPublicIds !== null || piece.length < CONTACT_BULK_ACTION_PIECE_SIZE,
         };
+        if (bulkAction !== null) {
+          await this.bulkActionRepository.commitPiece({
+            organizationId,
+            bulkActionId: bulkAction.id,
+            cursor: result.lastContactPublicId,
+            changedCount,
+            isLastPiece: result.isLastPiece,
+          });
+        }
+        return result;
       },
     });
   }

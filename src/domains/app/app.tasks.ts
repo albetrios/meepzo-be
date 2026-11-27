@@ -1,15 +1,24 @@
 import { randomBytes } from 'node:crypto';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { ContactBulkActionQueue } from './sub-domains/contact/contact.types.js';
+import type {
+  ContactBulkActionJobInput,
+  ContactBulkActionQueue,
+} from './sub-domains/contact/contact.types.js';
 import type { ContactService } from './sub-domains/contact/contact.service.js';
 import {
   CONTACT_BULK_ACTION_JOB_NAME,
   type ContactBulkActionTaskInput,
+  contactBulkActionCursorJobId,
   contactBulkActionJobId,
+  contactBulkActionResumeJobKeys,
   contactBulkActionTaskInputSchema,
 } from './sub-domains/contact/queues/contact-bulk-action.job.schema.js';
 import { runContactBulkActionPiece } from './sub-domains/contact/workers/contact-bulk-action.processor.js';
-import type { BroadcastSendQueuePort } from './sub-domains/broadcast/broadcast.types.js';
+import type {
+  BroadcastAudienceResumeQueuePort,
+  BroadcastSendQueuePort,
+} from './sub-domains/broadcast/broadcast.types.js';
 import type { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import type { SegmentBackgroundCountPort } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.types.js';
 import type { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
@@ -28,7 +37,9 @@ import type { BroadcastRecipientService } from './sub-domains/broadcast/broadcas
 import {
   BROADCAST_AUDIENCE_JOB_NAME,
   type BroadcastAudienceTaskInput,
+  broadcastAudienceCursorJobId,
   broadcastAudienceJobId,
+  broadcastAudienceResumeJobKeys,
   broadcastAudienceTaskInputSchema,
 } from './sub-domains/broadcast/broadcast-recipient/queues/broadcast-audience.job.schema.js';
 import { runBroadcastAudiencePiece } from './sub-domains/broadcast/broadcast-recipient/workers/broadcast-audience.processor.js';
@@ -61,7 +72,10 @@ import {
 } from './sub-domains/instagram-sending/queues/instagram-plan-change.job.schema.js';
 import { runInstagramPlanChangeTask } from './sub-domains/instagram-sending/workers/instagram-plan-change.processor.js';
 
-/** Adds one piece of a bulk contact change (WC-36) on the database-heavy task queue. */
+/**
+ * Adds one piece of a bulk contact change (WC-36) on the database-heavy task queue — keyed by the
+ * piece number, or with `RESUME_SWEEPS_ENABLED` by the piece's cursor (fix-dm-engine-hardening R11).
+ */
 async function enqueueContactBulkActionPiece({
   organizationPublicId,
   taskInput,
@@ -71,10 +85,42 @@ async function enqueueContactBulkActionPiece({
 }): Promise<void> {
   await enqueueInstagramDatabaseTask({
     jobName: CONTACT_BULK_ACTION_JOB_NAME,
-    jobId: contactBulkActionJobId(taskInput),
+    jobId: env.RESUME_SWEEPS_ENABLED
+      ? contactBulkActionCursorJobId(taskInput)
+      : contactBulkActionJobId(taskInput),
     organizationPublicId,
     taskInput,
   });
+}
+
+/** A bulk piece's task input from route 21's job input: the selection copied, the given cursor. */
+function contactBulkActionTaskInputOf({
+  input,
+  bulkActionToken,
+  afterContactPublicId,
+}: {
+  input: ContactBulkActionJobInput;
+  bulkActionToken: string;
+  afterContactPublicId: string | null;
+}): ContactBulkActionTaskInput {
+  return {
+    bulkActionToken,
+    pieceNumber: 1,
+    channelAccountPublicId: input.channelAccountPublicId,
+    action: input.action,
+    tag: input.tag,
+    contactPublicIds: input.contactPublicIds === null ? null : [...input.contactPublicIds],
+    filter:
+      input.filter === null
+        ? null
+        : {
+            ...input.filter,
+            tags: [...input.filter.tags],
+            cameInVia: [...input.filter.cameInVia],
+          },
+    actorUserPublicId: input.actorUserPublicId,
+    afterContactPublicId,
+  };
 }
 
 /** Adds one background segment count (WC-39) on the database-heavy task queue. */
@@ -93,7 +139,11 @@ async function enqueueSegmentCount({
   });
 }
 
-/** Adds one piece of a broadcast's audience build (WC-40) on the database-heavy task queue. */
+/**
+ * Adds one piece of a broadcast's audience build (WC-40) on the database-heavy task queue — keyed by
+ * the piece number, or with `RESUME_SWEEPS_ENABLED` by the piece's cursor (fix-dm-engine-hardening
+ * R12).
+ */
 async function enqueueBroadcastAudiencePiece({
   organizationPublicId,
   taskInput,
@@ -103,42 +153,48 @@ async function enqueueBroadcastAudiencePiece({
 }): Promise<void> {
   await enqueueInstagramDatabaseTask({
     jobName: BROADCAST_AUDIENCE_JOB_NAME,
-    jobId: broadcastAudienceJobId(taskInput),
+    jobId: env.RESUME_SWEEPS_ENABLED
+      ? broadcastAudienceCursorJobId(taskInput)
+      : broadcastAudienceJobId(taskInput),
     organizationPublicId,
     taskInput,
   });
 }
 
 /**
- * Route 21's queue port (CT7, WC-36 — ROUTE row R46): the first piece of the bulk change, under a
- * fresh random token (its job ids), with no cursor.
+ * Route 21's queue port (CT7, WC-36 — ROUTE row R46): the first piece of the bulk change, under the
+ * action row's token (fix-dm-engine-hardening R11) or a fresh random one (no row), with no cursor;
+ * and the resume duty's re-add of a stalled action's next piece (CT2).
  *
  * @remarks
- * Notes: an add error propagates into route 21 (nothing changed yet — the owner presses again).
+ * Notes: an add error propagates to the caller — route 21 (flag off: nothing changed yet, the owner
+ * presses again; flag on: logged, the row is the outbox) or the resume duty (logged, the next
+ * round tries again). A resumed chain counts its pieces from 1 again (logs only).
  */
 export const contactBulkActionQueue: ContactBulkActionQueue = {
   enqueueContactBulkAction: (input) =>
     enqueueContactBulkActionPiece({
       organizationPublicId: input.organizationPublicId,
-      taskInput: {
-        bulkActionToken: randomBytes(8).toString('hex'),
-        pieceNumber: 1,
-        channelAccountPublicId: input.channelAccountPublicId,
-        action: input.action,
-        tag: input.tag,
-        contactPublicIds: input.contactPublicIds === null ? null : [...input.contactPublicIds],
-        filter:
-          input.filter === null
-            ? null
-            : {
-                ...input.filter,
-                tags: [...input.filter.tags],
-                cameInVia: [...input.filter.cameInVia],
-              },
-        actorUserPublicId: input.actorUserPublicId,
+      taskInput: contactBulkActionTaskInputOf({
+        input,
+        bulkActionToken: input.bulkActionToken ?? randomBytes(8).toString('hex'),
         afterContactPublicId: null,
-      },
+      }),
     }),
+  resumeContactBulkAction: async (input) => {
+    const { jobId, deduplicationId } = contactBulkActionResumeJobKeys(input);
+    await enqueueInstagramDatabaseTask({
+      jobName: CONTACT_BULK_ACTION_JOB_NAME,
+      jobId,
+      deduplicationId,
+      organizationPublicId: input.organizationPublicId,
+      taskInput: contactBulkActionTaskInputOf({
+        input,
+        bulkActionToken: input.bulkActionToken,
+        afterContactPublicId: input.afterContactPublicId,
+      }),
+    });
+  },
 };
 
 /**
@@ -199,8 +255,9 @@ async function enqueueQuietly({
  * "send now", or the matched count of a "when her chat opens".
  *
  * @remarks
- * Notes: route 75 already committed the send — an add error is logged, never thrown; the start
- * duty's repair (WC-28, R47) puts a lost audience job back.
+ * Notes: route 75 already committed the send — an add error is logged, never thrown; with
+ * `RESUME_SWEEPS_ENABLED` the audience resume duty (`repair-broadcast-audience-resume`,
+ * fix-dm-engine-hardening R12) puts a lost audience job back within about 2 minutes.
  */
 export const broadcastSendQueue: BroadcastSendQueuePort = {
   enqueueBroadcastAudience: ({ organizationPublicId, broadcastPublicId, channelAccountPublicId }) =>
@@ -226,6 +283,42 @@ export const broadcastSendQueue: BroadcastSendQueuePort = {
           taskInput: { kind: 'broadcast', broadcastPublicId },
         }),
     }),
+};
+
+/**
+ * The audience resume duty's port (fix-dm-engine-hardening R12, BC1, WC-11): the stalled build's
+ * next piece from the broadcast's committed cursor, under a job id unique to the round and one
+ * deduplication id per broadcast.
+ *
+ * @remarks
+ * Notes: an add error propagates to the duty, which logs it (the next round tries again). A resumed
+ * chain counts its pieces from 1 again (logs only).
+ */
+export const broadcastAudienceResumeQueue: BroadcastAudienceResumeQueuePort = {
+  resumeBroadcastAudience: async ({
+    organizationPublicId,
+    broadcastPublicId,
+    channelAccountPublicId,
+    afterContactPublicId,
+    resumedAt,
+  }) => {
+    const { jobId, deduplicationId } = broadcastAudienceResumeJobKeys({
+      broadcastPublicId,
+      resumedAt,
+    });
+    await enqueueInstagramDatabaseTask({
+      jobName: BROADCAST_AUDIENCE_JOB_NAME,
+      jobId,
+      deduplicationId,
+      organizationPublicId,
+      taskInput: {
+        broadcastPublicId,
+        channelAccountPublicId,
+        pieceNumber: 1,
+        afterContactPublicId,
+      },
+    });
+  },
 };
 
 /**

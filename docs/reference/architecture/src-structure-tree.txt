@@ -163,6 +163,7 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── broadcast.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── broadcast-audience-resume.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-channel-seam.policy.unit.test.ts
     │   │   │   │   │   ├── broadcast-duties.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.repository.db.unit.test.ts
@@ -221,6 +222,7 @@ src/
     │   │   │   │   ├── broadcast.bulk.seed.ts
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
+    │   │   │   │   ├── broadcast-audience-resume.processor.ts
     │   │   │   │   ├── broadcast-end.processor.ts
     │   │   │   │   └── broadcast-start.processor.ts
     │   │   │   ├── broadcast.constants.ts
@@ -361,6 +363,14 @@ src/
     │   │   │   │   │   ├── contact.service.db.unit.test.ts
     │   │   │   │   │   ├── contact.service.unit.test.ts
     │   │   │   │   │   └── contact.validator.unit.test.ts
+    │   │   │   ├── contact-bulk-action/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── contact-bulk-action-resume.db.unit.test.ts
+    │   │   │   │   ├── contact-bulk-action.overview.md
+    │   │   │   │   ├── contact-bulk-action.repository.ts
+    │   │   │   │   ├── contact-bulk-action.schema.ts
+    │   │   │   │   └── contact-bulk-action.types.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -385,6 +395,7 @@ src/
     │   │   │   │   ├── contact.faker.ts
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
+    │   │   │   │   ├── contact-bulk-action-resume.processor.ts
     │   │   │   │   ├── contact-bulk-action.processor.ts
     │   │   │   │   └── contact-tag-count-fold.processor.ts
     │   │   │   ├── contact-activity.schema.ts
@@ -2820,6 +2831,7 @@ src/
     │   ├── authz-runtime-coverage.global.test.ts
     │   ├── bullmq-key-prefix.global.test.ts
     │   ├── domain-consistency.global.test.ts
+    │   ├── enqueue-recovery.global.test.ts
     │   ├── ensure-openapi-spec.global-setup.ts
     │   ├── event-wiring-parity.global.test.ts
     │   ├── external-sdk-coverage.global.test.ts

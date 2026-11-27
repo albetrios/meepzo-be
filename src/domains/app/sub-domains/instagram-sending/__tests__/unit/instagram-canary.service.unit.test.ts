@@ -1,3 +1,4 @@
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 
@@ -78,6 +79,7 @@ describe('instagram canary', () => {
       organizationService: { findOrganizationByPublicId },
       contactService: { recordInboundContactEvent },
       automationRunService: { handleDirectMessage },
+      jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
     });
   }
 

@@ -106,3 +106,55 @@ export async function invalidateTombstonedCacheEntry(options: {
     logger.warn({ error, key: options.key }, `${options.metricName}.cache.invalidate.failed`);
   }
 }
+
+/**
+ * Writes `value` only when `version` is newer than the version already written (compare-and-set
+ * in one Lua call) — the newest reading wins whatever order the writers land in. The value key is
+ * left exactly as {@link readTombstonedCacheEntry} reads it; the version lives in a sibling key.
+ */
+const VERSIONED_WRITE_THROUGH_LUA = `
+local stored = redis.call('GET', KEYS[2])
+if stored and tonumber(stored) >= tonumber(ARGV[2]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+return 1`;
+
+/**
+ * Writes a cache value through after a commit, but only when it is newer than what is cached
+ * (fix-dm-engine-hardening K10): a stale writer landing last can no longer overwrite a newer
+ * value, and readers are never left cold by a tombstone after every write.
+ *
+ * @remarks
+ * - **Algorithm:** one `EVAL`: compare `version` (a number that only grows — a reading's time in
+ *   milliseconds, a row's update time) with the sibling `<key>:version`; write both with the TTL
+ *   when newer. Answers whether it wrote.
+ * - **Failure modes:** fail-open — a Redis error is logged and answers `false`; Postgres stays
+ *   the truth.
+ * - **Side effects:** the value key and its `:version` key.
+ * - **Notes:** reads stay {@link readTombstonedCacheEntry}; a tombstone written later still wins
+ *   until a newer version is written through.
+ */
+export async function writeThroughVersionedCacheEntry(options: {
+  key: string;
+  value: string;
+  version: number;
+  ttlSeconds: number;
+  metricName: string;
+}): Promise<boolean> {
+  if (options.ttlSeconds <= 0) return false;
+  try {
+    const written = await redisConnection.eval(
+      VERSIONED_WRITE_THROUGH_LUA,
+      2,
+      options.key,
+      `${options.key}:version`,
+      options.value,
+      String(options.version),
+      String(options.ttlSeconds),
+    );
+    return Number(written) === 1;
+  } catch (error) {
+    logger.warn({ error, key: options.key }, `${options.metricName}.cache.write_through.failed`);
+    return false;
+  }
+}

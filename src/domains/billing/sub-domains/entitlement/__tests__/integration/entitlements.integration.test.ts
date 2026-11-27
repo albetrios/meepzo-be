@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { addMonths } from '@/domains/billing/sub-domains/subscription/subscription-period.util.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   CREATOR_PLAN_FEATURES,
@@ -71,7 +72,11 @@ describe('GET /billing/entitlements (P271)', () => {
       overrides: [],
     });
     expect(data.plan?.id).toMatch(/^pln_/);
-    expect(data.limits.direct_messages.resets_on).toMatch(/^\d{4}-\d{2}-01$/);
+    // The billing-period count (fix-dm-engine-hardening R4, RC-1 / RC-2): a new organization's period
+    // is monthly from its creation, so it resets a month from today (UTC date).
+    expect(data.limits.direct_messages.resets_on).toBe(
+      addMonths({ base: new Date(), months: 1 }).toISOString().slice(0, 10),
+    );
     // The four members of the fixture (owner, admin, editor, viewer).
     expect(data.limits.seats.used).toBeGreaterThanOrEqual(1);
   });

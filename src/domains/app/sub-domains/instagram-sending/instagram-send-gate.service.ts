@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { MessageQuotaPeriodKey } from './message-month-count.repository.js';
 import type { Redis } from 'ioredis';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -88,6 +89,8 @@ export interface InstagramSendClaimInput {
   personHourLimit: number | null;
   /** The plan's `message_month_limit`, read before the commit; `null` = no limit. */
   monthLimit: number | null;
+  /** The quota period, read before the commit (fix-dm-engine-hardening R4); absent = the calendar month. */
+  monthPeriod?: MessageQuotaPeriodKey | undefined;
 }
 
 /**
@@ -378,7 +381,7 @@ export class InstagramSendGateService {
     if (guard.mode === 'unchecked' || input.monthLimit === null) {
       return { isMonthLimitReached: false };
     }
-    const used = (await month.readMonth(found.organization_id))?.used ?? 0;
+    const used = (await month.readMonth(found.organization_id, input.monthPeriod))?.used ?? 0;
     if (used >= input.monthLimit) {
       await this.startPlanLimit({ scope: input.scope, organizationId: found.organization_id });
       return 'month_limit';
@@ -433,7 +436,12 @@ export class InstagramSendGateService {
     }
     const organizationId = found.organization_id;
     const used =
-      (await new MessageMonthCountRepository(databaseHandle).readMonth(organizationId))?.used ?? 0;
+      (
+        await new MessageMonthCountRepository(databaseHandle).readMonth(
+          organizationId,
+          input.monthPeriod,
+        )
+      )?.used ?? 0;
     const laneCount = await lanes.countOrganizationLanes(organizationId);
     if (used + laneCount <= input.monthLimit) return { mode: 'far', laneCount };
     await acquireResourceQuotaLock({
@@ -518,7 +526,7 @@ export class InstagramSendGateService {
       await minutes.addToMinute({ ...account, countGroup: input.countGroup, count: 1 });
     }
     if (isCounted) {
-      await month.addToMonth({ ...account, count: 1 });
+      await month.addToMonth({ ...account, count: 1, period: input.monthPeriod });
       await runEnqueueAfterCommit(() =>
         invalidateCachedMessageMonthCount(input.scope.organizationPublicId),
       );

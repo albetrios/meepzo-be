@@ -35,6 +35,10 @@ import {
   runContactTagEventPickupDuty,
 } from '@/domains/app/sub-domains/contact/contact-tag-event/workers/contact-tag-event-pickup.processor.js';
 import type { ContactTagEventIntakeQueue } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.types.js';
+import {
+  CONTACT_TAG_COUNT_FOLD_JOB_NAME,
+  runContactTagCountFoldDuty,
+} from '@/domains/app/sub-domains/contact/workers/contact-tag-count-fold.processor.js';
 
 /**
  * ROUTE row R47's repair duties on the sending repair queue `instagram-sending-repair`
@@ -59,6 +63,7 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   BROADCAST_START: BROADCAST_START_DUTY_JOB_NAME,
   BROADCAST_END: BROADCAST_END_DUTY_JOB_NAME,
   TAG_EVENT_PICKUP: CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
+  TAG_COUNT_FOLD: CONTACT_TAG_COUNT_FOLD_JOB_NAME,
   OPEN_RUN_KEYS: AUTOMATION_RUN_OPEN_KEY_REPAIR_JOB_NAME,
 } as const;
 
@@ -71,6 +76,7 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
  */
 const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_EVENT_PICKUP,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS,
 ]);
 
@@ -156,6 +162,9 @@ function dutyWork({
           intakeQueue: services.tagIntakeQueue,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD:
+      return (context) =>
+        runContactTagCountFoldDuty({ context, runInDatabaseSlot: services.runInDatabaseSlot });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS:
       return (context) =>
         runAutomationRunOpenKeyRepairDuty({

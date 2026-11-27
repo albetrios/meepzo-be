@@ -1,4 +1,5 @@
 import { setTimeout as sleepFor } from 'node:timers/promises';
+import type { MessageQuotaPeriodKey } from './message-month-count.repository.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -199,6 +200,14 @@ export interface InstagramSendCoreDependencies {
   >;
   /** The plan's `message_month_limit` (billing, through `MessageMonthCountService.readMonthLimit`). */
   readMonthLimit(scope: OrganizationPrincipalDatabaseScope): Promise<number | null>;
+  /**
+   * The quota period a counted DM goes into (fix-dm-engine-hardening R4, through
+   * `MessageMonthCountService.readMonthPeriod`); `undefined` = the calendar month. Read before the
+   * claim's unit, never inside it.
+   */
+  readMonthPeriod?:
+    | ((scope: OrganizationPrincipalDatabaseScope) => Promise<MessageQuotaPeriodKey | undefined>)
+    | undefined;
   breakPort: InstagramSendBreakPort;
   /** Each lane's own rules (R43 slow / reply, R44 fast, R45 broadcast); a lane without rules sends nothing. */
   laneRules: Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
@@ -1117,6 +1126,9 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     const monthLimit = message.is_counted_as_direct_message
       ? await this.dependencies.readMonthLimit(scope)
       : null;
+    const monthPeriod = message.is_counted_as_direct_message
+      ? await this.dependencies.readMonthPeriod?.(scope)
+      : undefined;
     const claim = await context.runInDatabaseSlot(() =>
       this.dependencies.gateService.claimSend({
         scope,
@@ -1127,6 +1139,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         hourLimit: limits.hourLimit,
         personHourLimit: limits.personHourLimit,
         monthLimit,
+        monthPeriod,
       }),
     );
     if (claim.kind === 'refused') return claim;
@@ -1141,27 +1154,30 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       rules,
       message: claim.message,
       attempt: claim.attempt,
-      countGroup,
+      giveBack: { countGroup, claimedAt: claim.attempt.startedAt, monthPeriod },
       context,
     });
   }
 
-  /** The part of a send after its claim committed: nothing here gives the ticket back. */
+  /**
+   * The part of a send after its claim committed: nothing here gives the ticket back. `giveBack` is
+   * what a given-back outcome returns: the count group and the quota period the claim counted in (D42).
+   */
   private async sendClaimed({
     target,
     access,
     rules,
     message,
     attempt,
-    countGroup,
+    giveBack,
     context,
   }: {
+    giveBack: NonNullable<InstagramSendResultInput['giveBack']>;
     target: InstagramSendLaneTarget;
     access: InstagramSendAccess;
     rules: InstagramSendLaneRules;
     message: InstagramMessageRow;
     attempt: InstagramSendAttemptKey;
-    countGroup: InstagramSendAttemptCountGroup;
     context: InstagramSendTicketContext;
   }): Promise<InstagramSendResult> {
     const { scope } = target;
@@ -1198,7 +1214,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
           status: outcome.status,
           reason: outcome.reason,
           resultGroup: reading.group,
-          giveBack: outcome.isGivenBack ? { countGroup, claimedAt: attempt.startedAt } : null,
+          giveBack: outcome.isGivenBack ? giveBack : null,
         },
         outcome,
         message,

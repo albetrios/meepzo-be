@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { env } from '@/shared/config/env.config.js';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -102,12 +103,18 @@ describe('Instagram sending routes and lane steps', () => {
   let app: FastifyInstance;
   let team: InstagramTeamFixture;
 
+  // The month-count rows come from a calendar-month factory; the billing-period count and its
+  // resets_on have their own tests (fix-dm-engine-hardening R4).
+  const billingPeriodCounters = env.BILLING_PERIOD_COUNTERS_ENABLED;
+
   beforeAll(async () => {
+    env.BILLING_PERIOD_COUNTERS_ENABLED = false;
     ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
     await app.close();
+    env.BILLING_PERIOD_COUNTERS_ENABLED = billingPeriodCounters;
   });
 
   beforeEach(async () => {

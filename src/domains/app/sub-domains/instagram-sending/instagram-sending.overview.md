@@ -178,7 +178,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   queue `instagram-sending-repair` (SN6, one repeat job per duty; R47's eleven and R48's watches beside them): `repair-month-wake` every minute
   (organizations holding `plan_limit` since before their month turned, their time zone) and `repair-plan-stops` every
   15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
-  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (16 — one place per duty, so a 40 s round never holds another back) duties
+  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (17 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no
   Postgres demand of its own).
 - **The watches (ROUTE row R48)** — `workers/instagram-sending-watch.*` on the repair queue, over

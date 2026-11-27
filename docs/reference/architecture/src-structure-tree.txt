@@ -283,6 +283,7 @@ src/
     │   │   │   │   │   ├── channel-connection-token-check.processor.unit.test.ts
     │   │   │   │   │   ├── channel-connection-token-isolation.policy.unit.test.ts
     │   │   │   │   │   ├── channel-connection-token.service.db.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage-meter.unit.test.ts
     │   │   │   │   │   ├── channel-connection-usage.repository.db.unit.test.ts
     │   │   │   │   │   ├── channel-connection-usage.service.unit.test.ts
     │   │   │   │   │   ├── channel-connection.serializer.unit.test.ts
@@ -326,6 +327,7 @@ src/
     │   │   │   ├── channel-connection-token.repository.ts
     │   │   │   ├── channel-connection-token.schema.ts
     │   │   │   ├── channel-connection-token.service.ts
+    │   │   │   ├── channel-connection-usage-meter.ts
     │   │   │   ├── channel-connection-usage.cache.ts
     │   │   │   ├── channel-connection-usage.repository.ts
     │   │   │   ├── channel-connection-usage.schema.ts
@@ -351,6 +353,7 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
     │   │   │   │   │   ├── contact-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-tag-count-fold.db.unit.test.ts
     │   │   │   │   │   ├── contact.repository.db.unit.test.ts
     │   │   │   │   │   ├── contact.serializer.unit.test.ts
     │   │   │   │   │   ├── contact.service.db.unit.test.ts
@@ -380,8 +383,10 @@ src/
     │   │   │   │   ├── contact.faker.ts
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
-    │   │   │   │   └── contact-bulk-action.processor.ts
+    │   │   │   │   ├── contact-bulk-action.processor.ts
+    │   │   │   │   └── contact-tag-count-fold.processor.ts
     │   │   │   ├── contact-activity.schema.ts
+    │   │   │   ├── contact-tag-count-delta.schema.ts
     │   │   │   ├── contact-tag-count.schema.ts
     │   │   │   ├── contact.constants.ts
     │   │   │   ├── contact.controller.ts
@@ -526,6 +531,7 @@ src/
     │   │   │   │   │   ├── instagram-send-pace.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-slow.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-send-ticket.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending-repair.month-wake-period.unit.test.ts
     │   │   │   │   │   ├── instagram-sending-repair.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-sending-watch.processor.db.unit.test.ts
     │   │   │   │   │   ├── instagram-sending.constants.unit.test.ts
@@ -534,6 +540,8 @@ src/
     │   │   │   │   │   ├── instagram-slow-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-tasks.processor.unit.test.ts
     │   │   │   │   │   ├── message-month-count.month-edge.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.period.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.service.period.unit.test.ts
     │   │   │   │   │   ├── sending-state.all-accounts-test.db.unit.test.ts
     │   │   │   │   │   ├── sending-state.clock.unit.test.ts
     │   │   │   │   │   ├── sending-state.decide.unit.test.ts
@@ -2055,7 +2063,8 @@ src/
     ├── cache/
     │   ├── __tests__/
     │   │   ├── integration/
-    │   │   │   └── redis-semaphore.integration.test.ts
+    │   │   │   ├── redis-semaphore.integration.test.ts
+    │   │   │   └── redis-versioned-write-through.integration.test.ts
     │   │   └── unit/
     │   │   │   ├── assert-redis-eviction-policy.unit.test.ts
     │   │   │   ├── assert-redis-tls-safety.unit.test.ts

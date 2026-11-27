@@ -2,6 +2,7 @@ import type {
   ChannelBroadcastMessageResultInput,
   ChannelMessageResultInput,
 } from '@/domains/app/app.channel-ports.js';
+import type { MessageQuotaPeriodKey } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { InstagramSendLane } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import type {
@@ -98,7 +99,15 @@ export interface InstagramSendResultInput {
    * The claim's counts to give back in this commit (SN4: a sure "not sent") — the attempt's count
    * group and when the claim added it; the month only for a counted DM.
    */
-  giveBack?: { countGroup: InstagramSendAttemptCountGroup; claimedAt: Date } | null | undefined;
+  giveBack?:
+    | {
+        countGroup: InstagramSendAttemptCountGroup;
+        claimedAt: Date;
+        /** The quota period the claim counted in (fix-dm-engine-hardening D42); absent = the calendar month. */
+        monthPeriod?: MessageQuotaPeriodKey | undefined;
+      }
+    | null
+    | undefined;
 }
 
 /**

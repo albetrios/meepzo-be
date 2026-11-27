@@ -46,7 +46,7 @@ export const INSTAGRAM_WATCH_LATE_LANES_TTL_SECONDS = 120;
  * Consequences of change: a duty added to or removed from the repair queue changes this number —
  * `scheduler.unit.test.ts` pins it to the queue's scheduler count.
  */
-export const INSTAGRAM_SENDING_REPAIR_CONCURRENCY = 16;
+export const INSTAGRAM_SENDING_REPAIR_CONCURRENCY = 17;
 
 /** How long a repair duty's database unit waits for a limiter slot (longer than a ticket's 2 s). */
 export const INSTAGRAM_REPAIR_DATABASE_SLOT_WAIT_MILLISECONDS = 10_000;

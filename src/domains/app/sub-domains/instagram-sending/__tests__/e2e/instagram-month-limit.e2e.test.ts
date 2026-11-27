@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
@@ -300,12 +301,18 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
     });
   }
 
+  // This flow pins the calendar month in the organization's time zone (the behaviour while the
+  // billing-period count is off); the period mode has its own tests (fix-dm-engine-hardening R4).
+  const billingPeriodCounters = env.BILLING_PERIOD_COUNTERS_ENABLED;
+
   beforeAll(async () => {
+    env.BILLING_PERIOD_COUNTERS_ENABLED = false;
     ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
     await app.close();
+    env.BILLING_PERIOD_COUNTERS_ENABLED = billingPeriodCounters;
   });
 
   beforeEach(async () => {

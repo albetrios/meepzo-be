@@ -982,7 +982,11 @@ export class InstagramMessageService implements ChannelSendingPort {
       });
     }
     if (message.is_counted_as_direct_message) {
-      await new MessageMonthCountRepository(databaseHandle).subtractFromMonth({ ...key, count: 1 });
+      await new MessageMonthCountRepository(databaseHandle).subtractFromMonth({
+        ...key,
+        count: 1,
+        period: giveBack.monthPeriod,
+      });
       await runEnqueueAfterCommit(() =>
         invalidateCachedMessageMonthCount(input.scope.organizationPublicId),
       );

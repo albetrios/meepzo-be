@@ -12,8 +12,6 @@ erDiagram
   message_month_count["message_month_count · CHANGED"]
   contact_tag_count["contact_tag_count · EXISTING"]
   contact_tag_count_delta["contact_tag_count_delta · NEW · app.contact_tag_count_deltas"]
-  automation_count["automation_count · EXISTING"]
-  automation_count_delta["automation_count_delta · NEW · app.automation_count_deltas"]
   instagram_message["instagram_message · CHANGED"]
   instagram_send_attempt["instagram_send_attempt · CHANGED"]
   instagram_unmatched_echo["instagram_unmatched_echo · NEW · app.instagram_unmatched_echoes"]
@@ -27,7 +25,6 @@ erDiagram
   channel_connection_check["channel_connection_check · NEW · app.channel_connection_checks"]
   subscription ||--o{ message_month_count : "ADDED: sets the period of"
   contact_tag_count ||--o{ contact_tag_count_delta : "ADDED: is folded from"
-  automation_count ||--o{ automation_count_delta : "ADDED: is folded from"
   instagram_message ||--o{ instagram_send_attempt : "is tried by"
   instagram_send_attempt ||--o| instagram_unmatched_echo : "ADDED: is matched by"
   channel_connection ||--o{ channel_connection_check : "ADDED: is verified by"
@@ -77,23 +74,9 @@ erDiagram
   }
 ```
 
-### automation_count_delta (NEW)
+### automation_count_delta — dropped (D46)
 
-- **Holds:** the +1 / −1 changes to an automation's counts (runs, sends), folded into `automation_count` every minute, so intake never locks the automation row (D17, v3 X4).
-- **Table:** `app.automation_count_deltas` (D21) · rows deleted when folded (D23)
-- **Sources:** `BRIEF.md:12`, D17
-
-```mermaid
-erDiagram
-  automation_count_delta["automation_count_delta · NEW · app.automation_count_deltas"] {
-    id id PK
-    id organization_id FK
-    id automation_id FK
-    choice counter
-    number change
-    datetime created_at
-  }
-```
+Not built: `app.automation_counts` is already sharded by slot.
 
 ## Stage 2 — Fence the send
 

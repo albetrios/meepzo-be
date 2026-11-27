@@ -48,8 +48,11 @@ import {
 } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { CONTACT_SEARCH_STATEMENT_TIMEOUT_MS } from './contact.constants.js';
 import { contacts } from './contact.schema.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { contact_activities } from './contact-activity.schema.js';
 import { contact_tag_counts } from './contact-tag-count.schema.js';
+import { contact_tag_count_deltas } from './contact-tag-count-delta.schema.js';
+import { env } from '@/shared/config/env.config.js';
 import type { ContactBulkActionFilter, ContactRepositoryListQuery } from './contact.types.js';
 
 /** `updated_at` for every change of a contact — never before the row's `created_at`. */
@@ -993,6 +996,22 @@ export class ContactRepository {
     channelAccountId: number;
     deltas: readonly ContactTagCountDelta[];
   }): Promise<void> {
+    if (env.BILLING_PERIOD_COUNTERS_ENABLED) {
+      // fix-dm-engine-hardening R5 (F14): append, never lock a count row; the fold applies it.
+      const changes = deltas.filter((entry) => entry.delta !== 0);
+      if (changes.length === 0) return;
+      await this.db()
+        .insert(contact_tag_count_deltas)
+        .values(
+          changes.map((entry) => ({
+            organization_id: organizationId,
+            channel_account_id: channelAccountId,
+            tag: entry.tag,
+            change: entry.delta,
+          })),
+        );
+      return;
+    }
     const sorted = deltas.filter((entry) => entry.delta !== 0).sort(compareTagDeltas);
     const increments = sorted.filter((entry) => entry.delta > 0);
     const decrements = sorted.filter((entry) => entry.delta < 0);
@@ -1088,6 +1107,112 @@ export class ContactRepository {
     if (rows.length === 0) return null;
     return this.findLiveById({ organizationId, contactId });
   }
+  /**
+   * Folds every pending tag-count delta of the organization into `app.contact_tag_counts`, exactly
+   * once (fix-dm-engine-hardening R5): one statement deletes the deltas (`DELETE … RETURNING`), sums
+   * them per account and tag, updates the existing counts (never below zero) and inserts the new
+   * positive ones; a second statement removes counts that reached zero. Answers the deltas folded.
+   */
+  async foldTagCountDeltas(organizationId: number): Promise<number> {
+    const result = await this.db().execute(sql`
+      WITH moved AS (
+        DELETE FROM ${contact_tag_count_deltas}
+        WHERE ${contact_tag_count_deltas.organization_id} = ${organizationId}
+        RETURNING channel_account_id, tag, change
+      ),
+      summed AS (
+        SELECT channel_account_id, tag, sum(change)::int AS change, count(*)::int AS rows_folded
+        FROM moved GROUP BY channel_account_id, tag
+      ),
+      updated AS (
+        UPDATE ${contact_tag_counts} AS counts
+        SET contact_count = greatest(counts.contact_count + summed.change, 0)
+        FROM summed
+        WHERE counts.organization_id = ${organizationId}
+          AND counts.channel_account_id = summed.channel_account_id
+          AND counts.tag = summed.tag
+        RETURNING counts.channel_account_id, counts.tag
+      ),
+      inserted AS (
+        INSERT INTO ${contact_tag_counts} (organization_id, channel_account_id, tag, contact_count)
+        SELECT ${organizationId}, summed.channel_account_id, summed.tag, summed.change
+        FROM summed
+        WHERE summed.change > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM updated
+            WHERE updated.channel_account_id = summed.channel_account_id AND updated.tag = summed.tag)
+        ON CONFLICT (organization_id, channel_account_id, tag)
+        DO UPDATE SET contact_count = ${contact_tag_counts}.contact_count + excluded.contact_count
+        RETURNING 1
+      )
+      SELECT coalesce((SELECT sum(rows_folded) FROM summed), 0)::int AS folded`);
+    await this.db()
+      .delete(contact_tag_counts)
+      .where(
+        and(
+          eq(contact_tag_counts.organization_id, organizationId),
+          eq(contact_tag_counts.contact_count, 0),
+        ),
+      );
+    const [row] = (
+      Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
+    ) as { folded: number }[];
+    return Number(row?.folded ?? 0);
+  }
+
+  /**
+   * Recounts one random tag of the organization from its live contacts (the drift repair, CT5):
+   * the true count is the live contacts holding the tag minus the deltas still pending for it, so
+   * a tag change between the fold and this read is never counted twice. Answers whether it was wrong.
+   */
+  async recountOneTagCount(organizationId: number): Promise<boolean> {
+    const result = await this.db().execute(sql`
+      WITH picked AS (
+        SELECT id, channel_account_id, tag, contact_count FROM ${contact_tag_counts}
+        WHERE organization_id = ${organizationId}
+        ORDER BY random() LIMIT 1
+      ),
+      truth AS (
+        SELECT picked.id, picked.contact_count,
+          (SELECT count(*)::int FROM ${contacts}
+            WHERE ${contacts.organization_id} = ${organizationId}
+              AND ${contacts.channel_account_id} = picked.channel_account_id
+              AND ${contacts.deleted_at} IS NULL
+              AND picked.tag = ANY(${contacts.tags}))
+          - (SELECT coalesce(sum(change), 0)::int FROM ${contact_tag_count_deltas}
+            WHERE organization_id = ${organizationId}
+              AND channel_account_id = picked.channel_account_id
+              AND tag = picked.tag) AS true_count
+        FROM picked
+      )
+      UPDATE ${contact_tag_counts} AS counts
+      SET contact_count = greatest(truth.true_count, 0)
+      FROM truth
+      WHERE counts.id = truth.id AND counts.contact_count <> greatest(truth.true_count, 0)
+      RETURNING counts.id`);
+    const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+    return rows.length > 0;
+  }
+
+  /** The organizations with pending tag-count deltas, after a cursor (the fold's cross-tenant read). */
+  async listOrganizationsWithTagCountDeltas({
+    afterOrganizationId,
+    limit,
+  }: {
+    afterOrganizationId: number;
+    limit: number;
+  }): Promise<{ organizationId: number; organizationPublicId: string }[]> {
+    return this.db()
+      .selectDistinct({
+        organizationId: contact_tag_count_deltas.organization_id,
+        organizationPublicId: organizations.public_id,
+      })
+      .from(contact_tag_count_deltas)
+      .innerJoin(organizations, eq(organizations.id, contact_tag_count_deltas.organization_id))
+      .where(sql`${contact_tag_count_deltas.organization_id} > ${afterOrganizationId}`)
+      .orderBy(asc(contact_tag_count_deltas.organization_id))
+      .limit(limit);
+  }
 }
 
 /** One activity of a contact (3.A.10): what happened and Instagram's (or our send's) time. */
@@ -1159,5 +1284,16 @@ export function createWorkerContactRepository(
   databaseHandle: WorkerDatabaseHandle,
 ): ContactRepository {
   assertWorkerDatabaseContext(['organization']);
+  return new ContactRepository(databaseHandle);
+}
+
+/**
+ * {@link ContactRepository} on the retention handle (`runGlobalRetentionWorkerJob`) — only for the
+ * tag-count fold's cross-tenant list of organizations with pending deltas (fix-dm-engine-hardening R5).
+ */
+export function createRetentionContactRepository(
+  databaseHandle: WorkerDatabaseHandle,
+): ContactRepository {
+  assertWorkerDatabaseContext(['global_retention_cleanup']);
   return new ContactRepository(databaseHandle);
 }

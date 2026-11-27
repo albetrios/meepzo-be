@@ -13,6 +13,8 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 
 /** `GET /app/contacts` (route 18). */
@@ -247,4 +249,14 @@ export async function readAccountContactRows({
     )
     .orderBy(contacts.id);
   return rows as ContactFixtureRow[];
+}
+
+/**
+ * Folds the organization's pending tag-count deltas into the counts, as the every-minute fold does
+ * (fix-dm-engine-hardening R5) — tests that read counts right after a tag change call it first.
+ */
+export async function foldPendingTagCountDeltas(organizationId: number): Promise<number> {
+  return new ContactRepository(
+    getOperatorDatabase() as unknown as RequestScopedPostgresDatabase,
+  ).foldTagCountDeltas(organizationId);
 }

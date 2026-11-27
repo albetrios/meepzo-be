@@ -8,15 +8,35 @@ import type {
   ChannelAccountPlanStopPort,
   ChannelAccountPortScope,
 } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
+import { env } from '@/shared/config/env.config.js';
+import type { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
 import type {
   MessageMonthCountRead,
   MessageMonthCountRepository,
+  MessageQuotaPeriodKey,
 } from './message-month-count.repository.js';
 import {
   getCachedMessageMonthCount,
   invalidateCachedMessageMonthCount,
   setCachedMessageMonthCount,
 } from './message-month-count.cache.js';
+
+/**
+ * Billing's quota-period read, the one the month count follows (fix-dm-engine-hardening BP1).
+ *
+ * @remarks
+ * Notes: the subscription service in production (`AppContainerDependencies.quotaPeriodReader`);
+ * absent, the month count stays on the calendar month.
+ */
+export type MessageQuotaPeriodReader = Pick<SubscriptionService, 'readQuotaPeriod'>;
+
+/** How long one organization's current period is kept in process at most (it also ends at the period's end). */
+const QUOTA_PERIOD_CACHE_MILLISECONDS = 5 * 60 * 1000;
+
+/** `YYYY-MM-DD` of an instant in UTC — the month count's period key. */
+function utcDate(instant: Date): string {
+  return instant.toISOString().slice(0, 10);
+}
 
 /**
  * The organization's month count of messages sent into people's chats (feat-instagram-dm-sending
@@ -39,10 +59,49 @@ import {
  * (ROUTE row R42, WC-56).
  */
 export class MessageMonthCountService implements ChannelAccountPlanStopPort {
+  private readonly periodCache = new Map<
+    string,
+    { period: MessageQuotaPeriodKey; expiresAt: number }
+  >();
+
   constructor(
     private readonly repository: MessageMonthCountRepository,
     private readonly planAccessService: ChannelAccountPlanAccessService,
+    private readonly quotaPeriodReader?: MessageQuotaPeriodReader | undefined,
   ) {}
+
+  /**
+   * The quota period the month count uses now (fix-dm-engine-hardening R4, D2): `undefined` in
+   * calendar mode — `BILLING_PERIOD_COUNTERS_ENABLED` off, or no billing reader wired.
+   *
+   * @remarks
+   * - **Algorithm:** billing's `readQuotaPeriod`, kept per organization in process until the
+   *   period's end or 5 minutes, whichever comes first, so the claim path reads it from memory.
+   *   Callers read it **before** opening their own database unit: billing opens its own context,
+   *   which must never nest inside a claim's transaction (the F3 pool lesson).
+   * - **Failure modes:** a billing error propagates (the send's ticket goes back, nothing counted).
+   * - **Side effects:** the in-process cache.
+   * - **Notes:** a subscription change (a trial converting) is seen within 5 minutes. A give-back
+   *   uses the period its claim read (passed along by the send core, D42), never a new read.
+   */
+  async readMonthPeriod(
+    scope: OrganizationPrincipalDatabaseScope,
+  ): Promise<MessageQuotaPeriodKey | undefined> {
+    if (!env.BILLING_PERIOD_COUNTERS_ENABLED || this.quotaPeriodReader === undefined) {
+      return undefined;
+    }
+    const key = scope.organizationPublicId;
+    const nowMilliseconds = Date.now();
+    const cached = this.periodCache.get(key);
+    if (cached !== undefined && cached.expiresAt > nowMilliseconds) return cached.period;
+    const read = await this.quotaPeriodReader.readQuotaPeriod({ organizationPublicId: key });
+    const period = { startDate: utcDate(read.start), endDate: utcDate(read.end) };
+    this.periodCache.set(key, {
+      period,
+      expiresAt: Math.min(read.end.getTime(), nowMilliseconds + QUOTA_PERIOD_CACHE_MILLISECONDS),
+    });
+    return period;
+  }
 
   /**
    * This month's count for the meter (route 64), through the Redis copy.
@@ -73,9 +132,10 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
     scope,
     organizationId,
   }: ChannelAccountPortScope): Promise<MessageMonthCountRead> {
+    const period = await this.readMonthPeriod(scope);
     const month = await withAppDatabaseContext({
       scope,
-      callback: () => this.repository.readMonth(organizationId),
+      callback: () => this.repository.readMonth(organizationId, period),
     });
     return month ?? { monthStart: '1970-01-01', resetsOn: '1970-02-01', used: 0 };
   }
@@ -95,10 +155,11 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
     channelAccountId,
     count,
   }: ChannelAccountPortScope & { channelAccountId: number; count: number }): Promise<void> {
+    const period = await this.readMonthPeriod(scope);
     await withAppDatabaseContext({
       scope,
       callback: async () => {
-        await this.repository.addToMonth({ organizationId, channelAccountId, count });
+        await this.repository.addToMonth({ organizationId, channelAccountId, count, period });
         await runEnqueueAfterCommit(() =>
           invalidateCachedMessageMonthCount(scope.organizationPublicId),
         );

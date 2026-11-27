@@ -8,8 +8,8 @@ Proposals; the built truth is `docs/routes.txt`.
 | Sending | 0 | 1 | 0 |
 | Billing | 0 | 1 | 0 |
 | Channel connections | 0 | 2 | 0 |
-| Segments | 0 | 1 | 0 |
-| **Total** | **0** | **5** | **0** |
+| Segments | 0 | 0 | 0 |
+| **Total** | **0** | **4** | **0** |
 
 ## Sending
 
@@ -34,7 +34,7 @@ Proposals; the built truth is `docs/routes.txt`.
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-5 | CHANGED: output adds `is_stale` | POST | `/api/v1/app/segments/audience-count` | automation · read | the segment audience count | routes-final § 7 BC4, D32 |
+| RC-5 | ~~CHANGED: output adds `is_stale`~~ — **dropped** (D47): no route change; the existing `is_counting` is reused | POST | `/api/v1/app/segments/audience-count` | automation · read | the segment audience count | routes-final § 7 BC4, D47 |
 
 ## Before → after
 

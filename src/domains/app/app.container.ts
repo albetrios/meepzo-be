@@ -107,7 +107,10 @@ import { InstagramSendStopRepository } from './sub-domains/instagram-sending/ins
 import { InstagramSendDayCountRepository } from './sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import { MessageMonthCountRepository } from './sub-domains/instagram-sending/message-month-count.repository.js';
 import { MessageMonthNoticeService } from './sub-domains/instagram-sending/message-month-notice.service.js';
-import { MessageMonthCountService } from './sub-domains/instagram-sending/message-month-count.service.js';
+import {
+  MessageMonthCountService,
+  type MessageQuotaPeriodReader,
+} from './sub-domains/instagram-sending/message-month-count.service.js';
 import { SendingStateService } from './sub-domains/instagram-sending/sending-state.service.js';
 import { InstagramSendingService } from './sub-domains/instagram-sending/instagram-sending.service.js';
 import { InstagramMessageService } from './sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
@@ -404,9 +407,11 @@ function createBroadcastServices({
 function createInstagramSendingServices({
   planAccessService,
   organizationService,
+  quotaPeriodReader,
 }: {
   planAccessService: ChannelConnectionPlanAccessService;
   organizationService: OrganizationService;
+  quotaPeriodReader?: MessageQuotaPeriodReader | undefined;
 }) {
   const instagramSendLaneService = new InstagramSendLaneService(
     new InstagramSendLaneRepository(),
@@ -436,6 +441,7 @@ function createInstagramSendingServices({
   const messageMonthCountService = new MessageMonthCountService(
     new MessageMonthCountRepository(),
     planAccessService,
+    quotaPeriodReader,
   );
   // The month at 80 % and 100 % (WC-56, R53): told after the claim that crossed a line.
   const messageMonthNoticeService = new MessageMonthNoticeService(
@@ -891,6 +897,7 @@ function createInstagramSendWork(
     attachmentService: container.instagramAttachmentService,
     sendingStateService: container.sendingStateService,
     readMonthLimit: (scope) => container.messageMonthCountService.readMonthLimit(scope),
+    readMonthPeriod: (scope) => container.messageMonthCountService.readMonthPeriod(scope),
     breakPort: {
       markConnectionBroken: (input) =>
         container.channelConnectionService.markConnectionBroken(input),
@@ -1101,6 +1108,11 @@ export interface AppContainerDependencies {
   /** Billing's trial port — a pick during a trial (MC7, BL7, ROUTE row R24). */
   trialPort: ChannelConnectionTrialPort;
   /**
+   * Billing's quota-period read — the month count's period (fix-dm-engine-hardening R4). Absent:
+   * the calendar month, as before.
+   */
+  quotaPeriodReader?: MessageQuotaPeriodReader | undefined;
+  /**
    * The upload domain's usable-file read (`UploadService.findUsableMessageFile`, R12) — go-live's
    * file check (AU13 check 15) and the Instagram attachment (6.C, R20); absent in a unit test.
    */
@@ -1124,12 +1136,17 @@ export function createAppContainer({
   planAccessService,
   trialPort,
   messageFilePort,
+  quotaPeriodReader,
 }: AppContainerDependencies): AppContainer {
   const { instagramMessageService, channelSendingPorts, broadcastRecipientService } =
     createChannelSendingServices({ automation: () => automation });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   // The sending sub-domain's root (§ 6.A, ROUTE row R18).
-  const sending = createInstagramSendingServices({ planAccessService, organizationService });
+  const sending = createInstagramSendingServices({
+    planAccessService,
+    organizationService,
+    quotaPeriodReader,
+  });
   const {
     channelAccountRepository,
     instagramAccountExtensionService,
@@ -1249,6 +1266,7 @@ export function registerAppContainer(application: FastifyInstance): void {
     createAppContainer({
       organizationService,
       planAccessService: application.billingDomain.subscriptionService,
+      quotaPeriodReader: application.billingDomain.subscriptionService,
       trialPort: application.billingDomain.subscriptionTrialService,
       messageFilePort: application.uploadDomain.uploadService,
     }),

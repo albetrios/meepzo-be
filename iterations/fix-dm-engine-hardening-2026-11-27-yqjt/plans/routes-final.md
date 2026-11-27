@@ -23,11 +23,11 @@ Paths are under `/api/v1`. `{x_id}` is a public id. **Gate** is the permission t
 | 4 | Contact | `app/sub-domains/contact/` (+ `contact-bulk-action/`, `contact-tag-event/`) | `app/contacts/bulk-actions` (behaviour only) | 0 | 3 | **final (rev 1, confirmed 2026-11-27)** |
 | 5 | Automation | `app/sub-domains/automation/` (+ `automation-run/`) | — | 0 | 3, 4 | **final (rev 1, confirmed 2026-11-27)** |
 | 6 | Instagram sending | `app/sub-domains/instagram-sending/` (+ `instagram-message/`) | `app/social/instagram/accounts/{channel_account_id}/sending-status` | 1 (RC-1) | 1, 2, 3, 5 | **final (rev 1, confirmed 2026-11-27)** |
-| 7 | Broadcast | `app/sub-domains/broadcast/` (+ `broadcast-recipient/`) | `app/segments/audience-count` | 1 (RC-5) | 4, 6 | **final (rev 1, confirmed 2026-11-27)** |
+| 7 | Broadcast | `app/sub-domains/broadcast/` (+ `broadcast-recipient/`) | — | 0 (RC-5 dropped, D47) | 4, 6 | **final (rev 2, confirmed 2026-11-27: BC4 reuses `is_counting`, D47)** |
 | 8 | Instagram webhook | `app/sub-domains/instagram-webhook/` | — | 0 | 4, 5, 6 | **final (rev 1, confirmed 2026-11-27)** |
 | 9 | App workers | `app/workers/` (partition upkeep, table clean-up) | — | 0 | all | **final (rev 1, confirmed 2026-11-27)** |
 
-Domain total: **5 routes changed, 0 added, 0 removed**: two `resets_on` outputs (1, 6), two callback behaviours (2) and the segment count's `is_stale` (7).
+Domain total: **4 routes changed, 0 added, 0 removed**: two `resets_on` outputs (1, 6) and two callback behaviours (2). (RC-5's `is_stale` was dropped by D47.)
 
 ## File header — code layout and tables without routes
 
@@ -404,7 +404,7 @@ automation row.
 | AU2 | The expiry keeps up (F4) | the hourly sweep cancels at most 500 runs across all tenants in one batch (`automation-run-wait-expiry.constants.ts:8`); `AUTOMATION_RUN_WAIT_MAX_MILLISECONDS` is unused | every minute on `repair-duty.util.ts`: batches with SKIP LOCKED, oldest first, until the 40 s budget is spent; backlog exported (K3) |
 | AU3 | Expiry by Meta's time | the cutoff is `new Date()` minus 7 days (`…wait-expiry.processor.ts:76-78`) | a run is expired when `waiting_since_at + 7 d` is past by the database's `now()`, **and** no unprocessed event of hers older than that deadline is waiting (an answer processed late still counts, v3 4.1) |
 | AU4 | Also checked on read | a stale run resumes when her next DM arrives | intake loading a waiting run past its deadline (AU3) ends it through `endRun('wait_expired')` first, then treats the event as new (v3 4.2–4.3) |
-| AU5 | Automation counts as deltas (D17) | run and send counts upsert `app.automation_counts` in the intake transaction, locking the automation row | appended `app.automation_count_deltas` rows, folded every minute like tag counts (CT3). Intake reads the automation without locking it (`FOR SHARE` or none), which removes the hot lock before per-conversation intake (v3 X4) |
+| AU5 | Automation counts as deltas (D17) — **dropped, rev 2 (D46)** | run and send counts upsert `app.automation_counts`, already sharded by slot (`runId % AUTOMATION_COUNT_SLOTS`) with `ON CONFLICT`, never locking the automation row | unchanged: the shards already remove the hot row; no `app.automation_count_deltas` |
 
 ### 5.2 Open questions
 

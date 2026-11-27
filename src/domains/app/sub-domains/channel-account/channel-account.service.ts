@@ -1271,6 +1271,7 @@ export class ChannelAccountService
     since: Date;
     until: Date;
   }): Promise<ChannelAccountWeeklySummary> {
+    const period = await this.planStopPort?.readMonthPeriod?.(scope);
     const read = await withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1283,7 +1284,7 @@ export class ChannelAccountService
           since,
           until,
         });
-        const month = await new MessageMonthCountRepository().readMonth(organization.id);
+        const month = await new MessageMonthCountRepository().readMonth(organization.id, period);
         return { accounts, monthUsed: month?.used ?? 0 };
       },
     });

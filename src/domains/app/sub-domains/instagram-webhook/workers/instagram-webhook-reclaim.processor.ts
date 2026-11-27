@@ -3,13 +3,19 @@ import {
   runOrganizationScopedWorkerJob,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES } from '@/shared/constants/instagram.constants.js';
+import { env } from '@/shared/config/env.config.js';
+import { setInstagramWebhookIntakeOldestWaitingSeconds } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
+import {
+  INSTAGRAM_WEBHOOK_EVENT_INTAKE_GROUPS,
+  type InstagramWebhookEventIntakeGroup,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
   createRetentionInstagramWebhookEventRepository,
   createWorkerInstagramWebhookEventRepository,
   type InstagramWebhookDueFailedEvent,
+  type InstagramWebhookStuckAccount,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import {
   INSTAGRAM_WEBHOOK_EVENT_PICK_UP_AFTER_MINUTES,
@@ -102,6 +108,40 @@ async function retryDueFailedEvents(
 }
 
 /**
+ * The (account, kind group) pairs whose events are stuck. With `SCALED_SWEEPS_ENABLED`
+ * (fix-dm-engine-hardening WH10, F22): the indexed due scan of each group's oldest waiting event,
+ * which also sets the oldest waiting event's age per kind group
+ * (`instagram_webhook_intake_oldest_waiting_seconds`); else the launch's aggregate read.
+ */
+async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
+  const read = {
+    stuckAfterMinutes: INSTAGRAM_WEBHOOK_EVENT_PICK_UP_AFTER_MINUTES,
+    leaseMinutes: INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES,
+    limit: INSTAGRAM_WEBHOOK_RECLAIM_BATCH_SIZE,
+  };
+  if (!env.SCALED_SWEEPS_ENABLED) {
+    return runGlobalRetentionWorkerJob((databaseHandle) =>
+      createRetentionInstagramWebhookEventRepository(databaseHandle).listAccountsWithStuckEvents(
+        read,
+      ),
+    );
+  }
+  const { stuck, oldestWaitingSecondsByGroup } = await runGlobalRetentionWorkerJob(
+    (databaseHandle) =>
+      createRetentionInstagramWebhookEventRepository(databaseHandle).scanWaitingHeads(read),
+  );
+  setInstagramWebhookIntakeOldestWaitingSeconds(
+    Object.fromEntries(
+      INSTAGRAM_WEBHOOK_EVENT_INTAKE_GROUPS.map((intakeGroup) => [
+        intakeGroup,
+        oldestWaitingSecondsByGroup[intakeGroup] ?? 0,
+      ]),
+    ),
+  );
+  return stuck;
+}
+
+/**
  * The stuck-event pick-up (feat-instagram-dm-sending § 5.A WH17, worker-changes WC-12): every
  * minute, (1) hands each Instagram account's kind group whose events still wait back to intake — the
  * recovery for an intake add the receiver lost (WH9 step 8) and for a job that crashed mid-event —
@@ -110,7 +150,8 @@ async function retryDueFailedEvents(
  * @remarks
  * - **Algorithm:** (1) one read across organizations under `runGlobalRetentionWorkerJob` (the
  *   events and channel accounts policies' sweep arm, `USING` only — it reads ids and can change
- *   nothing, WH3): the accounts of live organizations with an event still `received` or `queued`
+ *   nothing, WH3) — with `SCALED_SWEEPS_ENABLED` an indexed scan of each group's oldest waiting
+ *   event that also exports its age (fix-dm-engine-hardening WH10): the accounts of live organizations with an event still `received` or `queued`
  *   more than {@link INSTAGRAM_WEBHOOK_EVENT_PICK_UP_AFTER_MINUTES} minute after it arrived and
  *   not claimed in {@link INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES} (intake's lease), oldest
  *   waiting first, at most {@link INSTAGRAM_WEBHOOK_RECLAIM_BATCH_SIZE} (account, kind group)
@@ -138,13 +179,7 @@ export async function runInstagramWebhookReclaimJob({
   requestId?: string | undefined;
   enqueue?: InstagramWebhookIntakeEnqueue | undefined;
 } = {}): Promise<InstagramWebhookReclaimResult> {
-  const accounts = await runGlobalRetentionWorkerJob((databaseHandle) =>
-    createRetentionInstagramWebhookEventRepository(databaseHandle).listAccountsWithStuckEvents({
-      stuckAfterMinutes: INSTAGRAM_WEBHOOK_EVENT_PICK_UP_AFTER_MINUTES,
-      leaseMinutes: INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES,
-      limit: INSTAGRAM_WEBHOOK_RECLAIM_BATCH_SIZE,
-    }),
-  );
+  const accounts = await listStuckAccounts();
   const result: InstagramWebhookReclaimResult = {
     listedCount: accounts.length,
     addedCount: 0,

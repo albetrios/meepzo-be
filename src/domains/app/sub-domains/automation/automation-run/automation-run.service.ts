@@ -780,7 +780,7 @@ export class AutomationRunService {
       end: { status: 'cancelled', reason: 'wait_expired' },
     });
     for (const run of cancelled) {
-      await this.cancelWaitingMessagesOfExpiredRun({ repositories, organizationId, run });
+      await this.cancelWaitingMessagesOfEndedRun({ repositories, organizationId, run });
     }
     return cancelled.length;
   }
@@ -894,6 +894,65 @@ export class AutomationRunService {
   }
 
   /**
+   * Her unsend (fix-dm-engine-hardening WH5, F28), in intake's unit: every open run of hers that
+   * the taken-back message last moved (`last_instagram_event_key` = its key) is ended `cancelled` ·
+   * `unsent` through {@link endRun}, and its waiting messages — the reply it waits to send — are
+   * cancelled `unsent` through its channel's port. Answers how many runs it ended.
+   *
+   * @remarks
+   * Algorithm: her contact is already locked by intake; the automations of her open runs
+   * `FOR KEY SHARE`, then the matching runs `FOR UPDATE` (D47's order), each ended with its
+   * account's end hook rules and its messages cancelled. Failure modes: a database error rolls
+   * intake's unit back (the event is tried again). Side effects: the ended runs, their keys, events,
+   * logs and cancelled messages. Notes: a run a later message of hers moved on is not this message's
+   * any more, and stays.
+   */
+  async endUnsentMessageRuns({
+    databaseHandle,
+    scope,
+    organizationId,
+    contactId,
+    eventKey,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    contactId: number;
+    /** The taken-back message's own event key (`message:<mid>`). */
+    eventKey: string;
+  }): Promise<number> {
+    const repositories = this.bindRepositories(databaseHandle);
+    await repositories.automations.lockForRunChanges({
+      organizationId,
+      automationIds: await repositories.openKeys.listAutomationIdsOfContact({
+        organizationId,
+        contactId,
+      }),
+    });
+    const now = new Date();
+    const runs = await repositories.runs.lockOpenRunsMovedByEvent({
+      organizationId,
+      contactId,
+      eventKey,
+      since: new Date(now.getTime() - AUTOMATION_RUN_WAIT_MAX_MILLISECONDS - MILLISECONDS_PER_DAY),
+    });
+    for (const run of runs) {
+      await this.endRun({
+        unit: { ...repositories, organizationId, scope, now },
+        selection: { kind: 'run', run },
+        end: { status: 'cancelled', reason: 'unsent' },
+      });
+      await this.cancelWaitingMessagesOfEndedRun({
+        repositories,
+        organizationId,
+        run,
+        reason: 'unsent',
+      });
+    }
+    return runs.length;
+  }
+
+  /**
    * The repair duty of the open keys (WC-67, P100, P94): removes up to `limit` keys of every
    * organization whose run has ended — a missed delete never blocks her for good. Its own repeat job
    * on sub-domain 6's repair queue (40 s budget) is scheduled by ROUTE row R47. Answers how many.
@@ -999,19 +1058,24 @@ export class AutomationRunService {
       selection: { kind: 'run', run },
       end: { status: 'cancelled', reason: 'wait_expired' },
     });
-    await this.cancelWaitingMessagesOfExpiredRun({ repositories, organizationId, run });
+    await this.cancelWaitingMessagesOfEndedRun({ repositories, organizationId, run });
     return true;
   }
 
-  /** An expired run's waiting messages, cancelled `wait_expired` through its channel's port. */
-  private async cancelWaitingMessagesOfExpiredRun({
+  /**
+   * An ended run's waiting messages, cancelled through its channel's port with the end's reason —
+   * `wait_expired` (the 7-day expiry) or `unsent` (fix-dm-engine-hardening WH5).
+   */
+  private async cancelWaitingMessagesOfEndedRun({
     repositories,
     organizationId,
     run,
+    reason = 'wait_expired',
   }: {
     repositories: AutomationRunRepositories;
     organizationId: number;
     run: Pick<AutomationEndedRun, 'id' | 'automation_id'>;
+    reason?: 'wait_expired' | 'unsent';
   }): Promise<void> {
     const automation = await repositories.automations.findByIdIncludingDeleted({
       organizationId,
@@ -1026,7 +1090,7 @@ export class AutomationRunService {
       organizationId,
       by: 'run',
       id: run.id,
-      reason: 'wait_expired',
+      reason,
     });
   }
 

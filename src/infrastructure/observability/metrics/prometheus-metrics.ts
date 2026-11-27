@@ -44,6 +44,7 @@ let repairDutyBacklog: Gauge<'duty'> | null = null;
 let repairDutySecondsBehind: Gauge<'duty'> | null = null;
 let duplicateDeliveryTotal: Counter<'net'> | null = null;
 let instagramCanaryLastPassTimestampSeconds: Gauge | null = null;
+let instagramWebhookIntakeOldestWaitingSeconds: Gauge<'intake_group'> | null = null;
 
 /** When each repair duty last ended a round caught up, per process (feeds `repair_duty_seconds_behind`). */
 const repairDutyCaughtUpAtMilliseconds = new Map<string, number>();
@@ -154,6 +155,13 @@ function registerQueueMetrics(registry: Registry): void {
   instagramCanaryLastPassTimestampSeconds = new Gauge({
     name: 'instagram_canary_last_pass_timestamp_seconds',
     help: 'Unix time (seconds) of the last full pass of the synthetic DM canary: the previous canary message went claim → send → save to sent with its synthetic mid.canary. id (fix-dm-engine-hardening R8b, D36). Per process; the page alert fires when time() minus the max across instances exceeds 1800 for 5 minutes',
+    registers: [registry],
+  });
+
+  instagramWebhookIntakeOldestWaitingSeconds = new Gauge({
+    name: 'instagram_webhook_intake_oldest_waiting_seconds',
+    help: 'Age in seconds of the oldest Instagram webhook event still waiting for intake, by kind group (comments | live | messages), as the stuck-event pick-up read it at its last minute (fix-dm-engine-hardening WH10, F22); 0 when none waits. The intake tier alerts read it: warn 2 min, page 5 min. Per process: alert on the max across instances',
+    labelNames: ['intake_group'],
     registers: [registry],
   });
 
@@ -359,6 +367,9 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
   instagramCanaryLastPassTimestampSeconds = registry.getSingleMetric(
     'instagram_canary_last_pass_timestamp_seconds',
   ) as Gauge;
+  instagramWebhookIntakeOldestWaitingSeconds = registry.getSingleMetric(
+    'instagram_webhook_intake_oldest_waiting_seconds',
+  ) as Gauge<'intake_group'>;
   readCacheRequestsTotal = registry.getSingleMetric('read_cache_requests_total') as Counter<
     'cache' | 'result'
   >;
@@ -741,6 +752,26 @@ export function recordInstagramCanaryPass({
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   instagramCanaryLastPassTimestampSeconds?.set(Math.floor(nowMilliseconds / 1000));
+}
+
+/**
+ * Sets `instagram_webhook_intake_oldest_waiting_seconds{intake_group}` (fix-dm-engine-hardening
+ * WH10, F22): the age of the oldest Instagram webhook event still waiting for intake, per kind
+ * group, from the stuck-event pick-up's indexed scan; a group with nothing waiting is set to 0.
+ * No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: the queue depth stays flat while events pile up in Postgres — this gauge is the backlog's
+ * visible age; the D14 intake tier alerts on it (warn 2 min, page 5 min).
+ */
+export function setInstagramWebhookIntakeOldestWaitingSeconds(
+  oldestWaitingSecondsByGroup: Readonly<Record<string, number>>,
+): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  for (const [intakeGroup, seconds] of Object.entries(oldestWaitingSecondsByGroup)) {
+    instagramWebhookIntakeOldestWaitingSeconds?.set({ intake_group: intakeGroup }, seconds);
+  }
 }
 
 /**

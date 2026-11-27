@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { retentionRepository, workerRepository, contextKinds, loggerMock } = vi.hoisted(() => ({
-  retentionRepository: { listAccountsWithStuckEvents: vi.fn(), listDueFailedEvents: vi.fn() },
+  retentionRepository: {
+    listAccountsWithStuckEvents: vi.fn(),
+    listDueFailedEvents: vi.fn(),
+    scanWaitingHeads: vi.fn(),
+  },
   workerRepository: { retryDueFailedEvents: vi.fn() },
   /** Which context each read ran in — a plain list, so the harness's mock reset never clears it. */
   contextKinds: [] as string[],
@@ -40,6 +44,7 @@ vi.mock('@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.qu
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({ logger: loggerMock }));
 
 import { runInstagramWebhookReclaimJob } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-reclaim.processor.js';
+import { env } from '@/shared/config/env.config.js';
 
 /**
  * The stuck-event pick-up (feat-instagram-dm-sending § 5.A WH17, worker-changes WC-12): one read
@@ -61,8 +66,18 @@ const STUCK = [
   },
 ];
 
+// The launch's aggregate read: pinned to `SCALED_SWEEPS_ENABLED` off; the indexed scan is the last
+// test (fix-dm-engine-hardening WH10).
+const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+
+afterEach(() => {
+  env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+});
+
 beforeEach(() => {
+  env.SCALED_SWEEPS_ENABLED = false;
   contextKinds.length = 0;
+  retentionRepository.scanWaitingHeads.mockReset();
   retentionRepository.listAccountsWithStuckEvents.mockReset();
   retentionRepository.listAccountsWithStuckEvents.mockResolvedValue(STUCK);
   retentionRepository.listDueFailedEvents.mockReset();
@@ -211,5 +226,30 @@ describe('runInstagramWebhookReclaimJob', () => {
 
     await expect(runInstagramWebhookReclaimJob({ enqueue })).rejects.toThrow('timeout');
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('with SCALED_SWEEPS_ENABLED, reads the stuck groups through the indexed scan of each group’s oldest waiting event (WH10)', async () => {
+    env.SCALED_SWEEPS_ENABLED = true;
+    retentionRepository.scanWaitingHeads.mockResolvedValueOnce({
+      stuck: [STUCK[1]],
+      oldestWaitingSecondsByGroup: { messages: 180 },
+    });
+    const enqueue = vi.fn(async () => undefined);
+
+    const result = await runInstagramWebhookReclaimJob({ requestId: 'reclaim-job-1', enqueue });
+
+    expect(retentionRepository.scanWaitingHeads).toHaveBeenCalledWith({
+      stuckAfterMinutes: 1,
+      leaseMinutes: 5,
+      limit: 100,
+    });
+    expect(retentionRepository.listAccountsWithStuckEvents).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ listedCount: 1, addedCount: 1 });
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelAccountPublicId: STUCK[1]?.channelAccountPublicId,
+        intakeKind: 'messages',
+      }),
+    );
   });
 });

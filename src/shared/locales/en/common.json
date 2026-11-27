@@ -53,6 +53,10 @@
     "ownerProblemPlanEndedMessage": "Sending from @{{username}} stopped because the plan ended. Choose a plan to start again.",
     "ownerProblemPlanSwitchOffTitle": "Sending off after the plan change",
     "ownerProblemPlanSwitchOffMessage": "@{{username}} is over the new plan's limits and stopped sending. Choose which accounts stay on, or upgrade.",
+    "metaAppRemovedConnectionActiveTitle": "Instagram connection still active",
+    "metaAppRemovedConnectionActiveMessage": "Someone removed the app from their Meta account. We checked with Meta: your Instagram connection still works, so nothing changed.",
+    "metaAppRemovedConnectionRevokedTitle": "Instagram connection removed",
+    "metaAppRemovedConnectionRevokedMessage": "Meta reports the app was removed from your Meta business, so we disconnected your Instagram connection. Connect again to keep your automations running.",
     "ownerProblemLongStopTitle": "Sending has been paused for over an hour",
     "ownerProblemLongStopMessage": "Messages from @{{username}} have been paused for over an hour. Open the account to see why."
   },

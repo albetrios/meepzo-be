@@ -274,6 +274,14 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
+      // fix-dm-engine-hardening WC-17 (SCALED_SWEEPS_ENABLED): the masked webhook payloads — none
+      // expired here (the hygiene suite clears one).
+      {
+        table: 'app.instagram_webhook_events',
+        deletedCount: 0,
+        stoppedBy: 'done',
+        oldestOverdueSeconds: 0,
+      },
     ]);
     const database = getOperatorDatabase();
     const recipientIds = (

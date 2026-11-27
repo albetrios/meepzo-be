@@ -22,6 +22,12 @@ import { INSTAGRAM_SEND_STOP_KEEP_DAYS } from '@/domains/app/sub-domains/instagr
 import { createRetentionInstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { createRetentionMessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import {
+  clearExpiredInstagramWebhookPayloads,
+  readInstagramWebhookPayloadOverdueSeconds,
+} from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-payload-clean-up.processor.js';
+import { env } from '@/shared/config/env.config.js';
+import { DEFAULT_BATCH_DELETE_ROW_COUNT } from '@/shared/constants/limits.constants.js';
+import {
   APP_TABLE_CLEAN_UP_FILE_LINK_LEAD_DAYS,
   APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
 } from './app-table-clean-up.constants.js';
@@ -156,6 +162,21 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
           createRetentionMessageMonthCountRepository(handle).readMonthsOverdueSeconds(monthCutoff),
         ),
     },
+    // fix-dm-engine-hardening WC-17 (WH4, D7): a done event's masked payload goes 72 h after it
+    // was processed — the payload is cleared, the event stays until its day part goes.
+    ...(env.SCALED_SWEEPS_ENABLED
+      ? [
+          {
+            table: 'app.instagram_webhook_events',
+            maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.instagramWebhookPayloads,
+            deleteUnit: ({ maxBatches }: { maxBatches: number }) =>
+              clearExpiredInstagramWebhookPayloads({
+                maxRows: maxBatches * DEFAULT_BATCH_DELETE_ROW_COUNT,
+              }),
+            readOldestOverdueSeconds: readInstagramWebhookPayloadOverdueSeconds,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -163,7 +184,8 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
  * The hourly batch clean-up of the plain `app` tables (feat-instagram-dm-sending WC-53, WC-54,
  * WC-62; routes-final § 7 BCC3, § 7.C BCC9; P75, P92, P9): deleted broadcasts and segments 90
  * days after their delete, broadcast recipients and ended stops after 90 days, contact tag events
- * after 8 days, month counts after 13 months.
+ * after 8 days, month counts after 13 months — and, with `SCALED_SWEEPS_ENABLED`, the masked
+ * webhook payloads 72 h after processing (fix-dm-engine-hardening WC-17).
  *
  * @remarks
  * - **Algorithm:** first one retention unit of work deletes the account file links

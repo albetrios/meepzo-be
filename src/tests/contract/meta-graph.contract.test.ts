@@ -13,8 +13,10 @@ import {
   readInstagramLatestConversationTime,
   readInstagramMediaItem,
   readInstagramUserProfile,
+  debugMetaToken,
   readMetaClientBusinessId,
   readMetaGrantedPermissions,
+  readMetaLoginIdentity,
   replyToInstagramComment,
   sendInstagramMessage,
   subscribeInstagramWebhookFields,
@@ -367,6 +369,46 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         'instagram_manage_comments',
       ]);
       for (const url of interceptedUrls) expectUrlWithoutToken(url);
+    });
+
+    test('the login identity reads the person and the business from one /me call (fix-dm-engine-hardening CC3)', async () => {
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/me`)
+        .query(
+          (query) => query.fields === 'id,client_business_id' && Boolean(query.appsecret_proof),
+        )
+        .reply(200, { id: '10001', client_business_id: '5550001234567890' });
+
+      await expect(
+        readMetaLoginIdentity({ encryptedAccessToken: encryptedAccountAccessToken }),
+      ).resolves.toEqual({ clientBusinessId: '5550001234567890', providerUserId: '10001' });
+    });
+
+    test('debug_token sends the stored token as input_token and the app token in Authorization (fix-dm-engine-hardening CC1)', async () => {
+      const environment = getEnv();
+      nock(META_GRAPH_BASE_URL)
+        .matchHeader(
+          'authorization',
+          `Bearer ${environment.META_APP_ID}|${environment.META_APP_SECRET}`,
+        )
+        .get(`${GRAPH_VERSION_PATH}/debug_token`)
+        .query((query) => query.input_token === ACCOUNT_ACCESS_TOKEN)
+        .reply(200, { data: { app_id: environment.META_APP_ID, is_valid: false } });
+
+      await expect(
+        debugMetaToken({ encryptedAccessToken: encryptedAccountAccessToken }),
+      ).resolves.toEqual({ isValid: false });
+    });
+
+    test('a debug_token answer without data.is_valid is an outage (the check stays pending)', async () => {
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_VERSION_PATH}/debug_token`)
+        .query(true)
+        .reply(200, { data: {} });
+
+      await expect(
+        debugMetaToken({ encryptedAccessToken: encryptedAccountAccessToken }),
+      ).rejects.toMatchObject({ errorClass: 'outage' });
     });
 
     test("the assigned accounts follow Meta's paging.next with the after cursor until the last page (P353)", async () => {

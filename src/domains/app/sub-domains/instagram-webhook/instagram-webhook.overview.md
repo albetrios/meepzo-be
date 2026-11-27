@@ -165,6 +165,19 @@ service.
   transaction** whose first statement locks her live contact `FOR UPDATE`, then marks the event
   final while it still waits (0 rows → another job did it: stop; an erase that held her went first,
   and the event starts her afresh, CT9); its messages are saved `waiting` through the engine and `ChannelSendingPort`.
+- **Webhook hygiene** (fix-dm-engine-hardening R15, behind `SCALED_SWEEPS_ENABLED`): the flood
+  count's window is closed — only her events received up to this one count (WH1); a done event
+  keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),
+  and `pnpm ops:instagram-webhook:replay` (`workers/instagram-webhook-event-replay.processor.ts`,
+  audited) sends events of that window back to intake (WH4); her unsend (`is_deleted`, kind
+  `unsend`, key `unsend:<mid>`) ends the open runs her message last moved (`cancelled · unsent`,
+  their waiting replies `cancelled · unsent`) — and when the unsend came first, its key keeps the
+  message from starting anything for 24 h (`skipped unsent`, WH5); under her contact's lock an event
+  whose Meta time is before her erasure (the `erased:<id>` key the erase writes) is `skipped erased`
+  and never recreates her (WH6); the store function takes a transaction-scoped advisory lock per
+  key before its nearby-day look (WH7) and reads the received time from the database (WH9); the
+  pick-up reads each group's oldest waiting event by an index skip scan and exports its age,
+  `instagram_webhook_intake_oldest_waiting_seconds` (WH10).
 - **One lock order in every intake path** (WH26, P47 F5): her contact (`recordInboundContactEvent`'s
   upsert) → the automation → the runs — the comment, message, Live and tag paths alike; two groups'
   jobs racing on one contact never deadlock (the DB test races them).

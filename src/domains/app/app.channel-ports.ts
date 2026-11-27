@@ -165,7 +165,8 @@ export type ChannelInboundEventKind =
   | 'shared_post'
   | 'referral'
   | 'reaction'
-  | 'owner_message';
+  | 'owner_message'
+  | 'unsend';
 
 /** Why a failed message cannot go again now (SN18, CT15, AU18). */
 export type ChannelFailedMessageBlock =

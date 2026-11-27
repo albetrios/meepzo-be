@@ -220,7 +220,7 @@ export interface RecordInboundContactEventInput extends ContactWorkerTarget {
   /** The provider's id of the person (Instagram's `sender.id` / `from.id`) — digits. */
   providerUserId: string;
   /** The normalized kind (WH27); `owner_message` never reaches contacts. */
-  kind: Exclude<ChannelInboundEventKind, 'owner_message'>;
+  kind: Exclude<ChannelInboundEventKind, 'owner_message' | 'unsend'>;
   /** The event's own time. */
   occurredAt: Date;
   /** The username the event carried, when it carried one. */

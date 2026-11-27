@@ -1316,8 +1316,9 @@ export class ContactService {
   /**
    * Intake's first lock of an event (WH26, the inbound seam): her live contact on this account,
    * `FOR UPDATE`, before the event is marked — two intake jobs of one person queue on it, and an
-   * erase that holds her goes first (the event then starts her afresh, CT9). Answers whether she
-   * has a live contact.
+   * erase that holds her goes first (the event then starts her afresh, CT9 — or, with
+   * `SCALED_SWEEPS_ENABLED`, is skipped `erased` when it happened before the erase, WH6). Answers
+   * her live contact's id, or `null` when she has none.
    *
    * @remarks
    * Algorithm: one locking read on the intake's handle. Failure modes: none of its own. Side
@@ -1328,15 +1329,15 @@ export class ContactService {
     organizationId,
     channelAccountId,
     providerUserId,
-  }: ContactWorkerTarget & { channelAccountId: number; providerUserId: string }): Promise<boolean> {
-    const contactId = await createWorkerContactRepository(
-      databaseHandle,
-    ).lockLiveIdByInstagramUserId({
+  }: ContactWorkerTarget & {
+    channelAccountId: number;
+    providerUserId: string;
+  }): Promise<number | null> {
+    return createWorkerContactRepository(databaseHandle).lockLiveIdByInstagramUserId({
       organizationId,
       channelAccountId,
       instagramUserId: providerUserId,
     });
-    return contactId !== null;
   }
 
   /**

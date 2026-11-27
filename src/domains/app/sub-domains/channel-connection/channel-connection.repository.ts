@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { type SQL, and, asc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -17,6 +17,7 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { channel_connections } from './channel-connection.schema.js';
 import type { ChannelConnectionProvider } from './channel-connection-state.js';
 
@@ -26,6 +27,25 @@ function readOrganizationPublicIds(result: unknown): string[] {
     organization_public_id: string;
   }>;
   return rows.map((row) => row.organization_public_id);
+}
+
+/**
+ * How a Meta callback's signed id names the connections it means (fix-dm-engine-hardening CC1,
+ * CC3): the person who made them, a channel account's provider id, the business — or, when it
+ * matched nothing, every connected connection (`live`).
+ */
+export type ChannelConnectionCallbackMatch =
+  | { kind: 'provider_user'; providerUserId: string }
+  | { kind: 'provider_account'; providerAccountId: string }
+  | { kind: 'provider_business'; clientBusinessId: string }
+  | { kind: 'live' };
+
+/** One connection a callback's match names: its keys, status and when it was (re)connected. */
+export interface ChannelConnectionCallbackTarget {
+  id: number;
+  organizationId: number;
+  status: string;
+  connectedAt: Date;
 }
 
 /** One connection the token check's sweep hands to the queue (MC10). */
@@ -58,6 +78,11 @@ export interface ChannelConnectionConnectValues {
   scopes: readonly string[];
   /** `auth.users.id` of the connecting user; `null` when the caller has none. */
   connectedByUserId: number | null;
+  /**
+   * The person `/me` named (fix-dm-engine-hardening CC3) — written on connect and reconnect;
+   * `undefined` leaves the column as it is (the flag off).
+   */
+  providerUserId?: string | null | undefined;
 }
 
 /** The result of {@link ChannelConnectionRepository.upsertConnected}. */
@@ -167,6 +192,7 @@ export class ChannelConnectionRepository {
       last_checked_at: databaseNowTimestamp,
       last_check_error: null,
       disconnected_at: null,
+      ...(values.providerUserId === undefined ? {} : { provider_user_id: values.providerUserId }),
     };
     const rows = await runInsertWithPublicIdentifierRetry({
       insert: () =>
@@ -301,6 +327,153 @@ export class ChannelConnectionRepository {
       sql`SELECT organization_public_id FROM app.resolve_organization_public_ids_for_provider_business(${provider}, ${clientBusinessId}) AS organization_public_id`,
     );
     return readOrganizationPublicIds(result);
+  }
+
+  /**
+   * The public ids of every organization with a connection of this provider made by this Meta person
+   * (`provider_user_id`, fix-dm-engine-hardening CC3 — the SECURITY DEFINER
+   * `app.resolve_organization_public_ids_for_provider_user`); empty when none. Context-free, public
+   * ids only.
+   */
+  async resolveOrganizationPublicIdsForProviderUser({
+    provider,
+    providerUserId,
+  }: {
+    provider: ChannelConnectionProvider;
+    providerUserId: string;
+  }): Promise<string[]> {
+    const result = await getContextFreeDatabase().execute(
+      sql`SELECT organization_public_id FROM app.resolve_organization_public_ids_for_provider_user(${provider}, ${providerUserId}) AS organization_public_id`,
+    );
+    return readOrganizationPublicIds(result);
+  }
+
+  /**
+   * The public ids of every live organization with a `connected` connection of this provider
+   * (fix-dm-engine-hardening CC1 — the SECURITY DEFINER
+   * `app.resolve_organization_public_ids_with_live_provider_connections`): where an unmatched
+   * callback's paced checks go. Context-free, public ids only.
+   */
+  async resolveOrganizationPublicIdsWithLiveProviderConnections({
+    provider,
+  }: {
+    provider: ChannelConnectionProvider;
+  }): Promise<string[]> {
+    const result = await getContextFreeDatabase().execute(
+      sql`SELECT organization_public_id FROM app.resolve_organization_public_ids_with_live_provider_connections(${provider}) AS organization_public_id`,
+    );
+    return readOrganizationPublicIds(result);
+  }
+
+  /**
+   * The connections of the organization with this public id a callback's match names
+   * (fix-dm-engine-hardening CC1): made by the person, of a channel account with that provider id,
+   * of that business (any status), or every `connected` one — run inside that organization's scope.
+   */
+  async listCallbackTargets({
+    organizationPublicId,
+    provider,
+    match,
+  }: {
+    organizationPublicId: string;
+    provider: ChannelConnectionProvider;
+    match: ChannelConnectionCallbackMatch;
+  }): Promise<ChannelConnectionCallbackTarget[]> {
+    const organizationId = this.db()
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.public_id, organizationPublicId));
+    let matchCondition: SQL;
+    switch (match.kind) {
+      case 'provider_user':
+        matchCondition = eq(channel_connections.provider_user_id, match.providerUserId);
+        break;
+      case 'provider_account':
+        matchCondition = inArray(
+          channel_connections.id,
+          this.db()
+            .select({ id: channel_accounts.channel_connection_id })
+            .from(channel_accounts)
+            .where(
+              and(
+                inArray(channel_accounts.organization_id, organizationId),
+                eq(channel_accounts.provider_account_id, match.providerAccountId),
+              ),
+            ),
+        );
+        break;
+      case 'provider_business':
+        matchCondition = eq(channel_connections.client_business_id, match.clientBusinessId);
+        break;
+      default:
+        matchCondition = eq(channel_connections.status, 'connected');
+    }
+    return this.db()
+      .select({
+        id: channel_connections.id,
+        organizationId: channel_connections.organization_id,
+        status: channel_connections.status,
+        connectedAt: channel_connections.connected_at,
+      })
+      .from(channel_connections)
+      .where(
+        and(
+          inArray(channel_connections.organization_id, organizationId),
+          eq(channel_connections.provider, provider),
+          matchCondition,
+        ),
+      )
+      .orderBy(asc(channel_connections.id));
+  }
+
+  /**
+   * A person's data-deletion request (fix-dm-engine-hardening CC2): the Meta id we hold for them —
+   * `provider_user_id` on the connections they made in the organization with this public id —
+   * cleared. Answers how many connections held it.
+   */
+  async clearProviderUserId({
+    organizationPublicId,
+    provider,
+    providerUserId,
+  }: {
+    organizationPublicId: string;
+    provider: ChannelConnectionProvider;
+    providerUserId: string;
+  }): Promise<number> {
+    const organizationId = this.db()
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.public_id, organizationPublicId));
+    const rows = await this.db()
+      .update(channel_connections)
+      .set({ provider_user_id: null, updated_at: connectionUpdatedAtTimestamp })
+      .where(
+        and(
+          inArray(channel_connections.organization_id, organizationId),
+          eq(channel_connections.provider, provider),
+          eq(channel_connections.provider_user_id, providerUserId),
+        ),
+      )
+      .returning({ id: channel_connections.id });
+    return rows.length;
+  }
+
+  /** A token check found the token valid (fix-dm-engine-hardening CC1, CC3): `token_verified_at` now. */
+  async recordTokenVerified({
+    organizationId,
+    channelConnectionId,
+  }: ChannelConnectionKey): Promise<boolean> {
+    const rows = await this.db()
+      .update(channel_connections)
+      .set({ token_verified_at: databaseNowTimestamp, updated_at: connectionUpdatedAtTimestamp })
+      .where(
+        and(
+          eq(channel_connections.organization_id, organizationId),
+          eq(channel_connections.id, channelConnectionId),
+        ),
+      )
+      .returning({ id: channel_connections.id });
+    return rows.length > 0;
   }
 
   /**

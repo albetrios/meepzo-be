@@ -29,6 +29,8 @@ function connectionRow(overrides: Partial<ChannelConnectionRow> = {}): ChannelCo
     last_checked_at: null,
     last_check_error: null,
     disconnected_at: null,
+    provider_user_id: null,
+    token_verified_at: null,
     created_at: timestamp,
     updated_at: timestamp,
     ...overrides,

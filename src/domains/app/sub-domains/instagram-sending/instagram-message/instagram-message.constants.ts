@@ -110,7 +110,8 @@ export type InstagramMessageFinalStatus = (typeof INSTAGRAM_MESSAGE_FINAL_STATUS
  * Every `reason` of a message, one place (plan §19.1 "All reason values", plus P35's `replaced`, the
  * engine's 7-day wait cancel `wait_expired` (R14), a follow check's `following` /
  * `not_following` on its `sent` result (P130) and the 7-day expiry's `plan_downgrade` behind that
- * plan stop (P265)). Mirrors `chk_instagram_messages_reason`.
+ * plan stop (P265), and `unsent` — she took back the message the run answered
+ * (fix-dm-engine-hardening WH5)). Mirrors `chk_instagram_messages_reason`.
  */
 export const INSTAGRAM_MESSAGE_REASONS = [
   'opted_out',
@@ -146,6 +147,7 @@ export const INSTAGRAM_MESSAGE_REASONS = [
   'assumed_following',
   'following',
   'not_following',
+  'unsent',
 ] as const;
 
 /** One value of {@link INSTAGRAM_MESSAGE_REASONS}. */

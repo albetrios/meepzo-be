@@ -14,9 +14,15 @@ export interface MetaCallbackInput {
 /**
  * How Meta's signed id was matched (routes-final § 1 MC15, P56): an account's
  * `provider_account_id` first, else a connection's `client_business_id`; `none` when neither
- * matched (MC16 — answered all the same, and the team alerted).
+ * matched (MC16 — answered all the same, and the team alerted). With `META_CALLBACK_VERIFY_ENABLED`
+ * the person who made a connection (`provider_user_id`, fix-dm-engine-hardening CC3) is tried first
+ * (`provider_user`).
  */
-export type MetaCallbackMatchKind = 'provider_account' | 'provider_business' | 'none';
+export type MetaCallbackMatchKind =
+  | 'provider_user'
+  | 'provider_account'
+  | 'provider_business'
+  | 'none';
 
 /**
  * One organization a Meta callback changed (MC15, MC16) — the controller writes one audit entry
@@ -39,6 +45,17 @@ export interface MetaCallbackOrganizationChange {
   revokedChannelConnectionPublicIds: string[];
   /** Stored posts erased (`0` on a deauthorize). */
   erasedPostCount: number;
+  /**
+   * Token checks queued for the organization's matched connections (fix-dm-engine-hardening CC1,
+   * with `META_CALLBACK_VERIFY_ENABLED`): nothing is revoked at the callback — the paced check
+   * revokes a connection only when Meta says its token is invalid.
+   */
+  queuedCheckCount?: number | undefined;
+  /**
+   * Connections whose Meta person id (`provider_user_id`) the data-deletion request erased
+   * (fix-dm-engine-hardening CC2) — that person's data, never contacts.
+   */
+  erasedPersonConnectionCount?: number | undefined;
 }
 
 /** What Meta's deauthorize callback did (route 16, MC15). */

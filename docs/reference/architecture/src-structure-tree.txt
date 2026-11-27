@@ -275,6 +275,7 @@ src/
     │   │   │   │   │   └── channel-connection.factory.ts
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── channel-connection-ad-picker.integration.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback-verify.integration.test.ts
     │   │   │   │   │   ├── channel-connection-meta-callback.integration.test.ts
     │   │   │   │   │   ├── channel-connection-token-check.integration.test.ts
     │   │   │   │   │   └── channel-connection.integration.test.ts
@@ -318,6 +319,9 @@ src/
     │   │   │   │   ├── channel-connection-token-check.constants.ts
     │   │   │   │   ├── channel-connection-token-check.processor.ts
     │   │   │   │   └── channel-connection-token-check.worker.ts
+    │   │   │   ├── channel-connection-check.constants.ts
+    │   │   │   ├── channel-connection-check.repository.ts
+    │   │   │   ├── channel-connection-check.schema.ts
     │   │   │   ├── channel-connection-error.util.ts
     │   │   │   ├── channel-connection-meta-callback-confirmation-code.util.ts
     │   │   │   ├── channel-connection-meta-callback-ingress.plugin.ts
@@ -701,6 +705,7 @@ src/
     │   │   │       │   ├── instagram-tag-event-intake.processor.db.unit.test.ts
     │   │   │       │   ├── instagram-webhook-event-classifier.util.unit.test.ts
     │   │   │       │   ├── instagram-webhook-event-dispatch.util.unit.test.ts
+    │   │   │       │   ├── instagram-webhook-hygiene.db.unit.test.ts
     │   │   │       │   ├── instagram-webhook-inbound-seam.policy.unit.test.ts
     │   │   │       │   ├── instagram-webhook-ingress.plugin.unit.test.ts
     │   │   │       │   ├── instagram-webhook-intake.processor.db.unit.test.ts
@@ -751,7 +756,9 @@ src/
     │   │   │       ├── instagram-next-post-linking.processor.ts
     │   │   │       ├── instagram-past-comment-read.processor.ts
     │   │   │       ├── instagram-tag-event-intake.processor.ts
+    │   │   │       ├── instagram-webhook-event-replay.processor.ts
     │   │   │       ├── instagram-webhook-intake.processor.ts
+    │   │   │       ├── instagram-webhook-payload-clean-up.processor.ts
     │   │   │       ├── instagram-webhook-reclaim.constants.ts
     │   │   │       ├── instagram-webhook-reclaim.processor.ts
     │   │   │       └── instagram-webhook.worker.ts
@@ -2410,6 +2417,7 @@ src/
     │   ├── db-prepare.ts
     │   ├── db-restore-smoke.ts
     │   ├── db-sequences-advance.ts
+    │   ├── instagram-webhook-replay.ts
     │   ├── memory-soak.ts
     │   ├── next-migration-prefix.ts
     │   ├── probe-live-api.ts

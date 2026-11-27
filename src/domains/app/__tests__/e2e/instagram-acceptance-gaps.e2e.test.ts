@@ -203,6 +203,18 @@ describe('Instagram acceptance across features (e2e)', () => {
   }
 
   describe('a disconnect and a reconnect (AC-2.15, D24)', () => {
+    // The launch's direct revoke: pinned to META_CALLBACK_VERIFY_ENABLED off — verify before revoke
+    // (fix-dm-engine-hardening R20) is covered by channel-connection-meta-callback-verify.
+    const savedCallbackVerify = env.META_CALLBACK_VERIFY_ENABLED;
+
+    beforeAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = false;
+    });
+
+    afterAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = savedCallbackVerify;
+    });
+
     it.each([
       { way: 'a disconnect (route 4)', disconnect: disconnectOverRoute },
       { way: "Meta's deauthorize (route 7)", disconnect: deauthorizeOnInstagram },

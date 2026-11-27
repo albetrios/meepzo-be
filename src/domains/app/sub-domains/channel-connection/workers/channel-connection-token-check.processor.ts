@@ -6,15 +6,31 @@ import {
   runGlobalRetentionWorkerJob,
   runOrganizationScopedWorkerJob,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { reencryptFieldSecretToCurrentVersion } from '@/shared/utils/security/field-secret-encryption.util.js';
 import {
   type InstagramAccountProfile,
   type MetaGraphUsageRecorder,
+  debugMetaToken,
   listMetaAssignedInstagramAccounts,
   readInstagramAccountProfile,
   readMetaGrantedPermissions,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notification/notification-notice.service.js';
+import { INSTAGRAM_ACCOUNT_FRONTEND_PATH } from '@/domains/app/sub-domains/instagram-account/instagram-account.constants.js';
+import type { ChannelConnectionMetaCallbackService } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta-callback.service.js';
+import {
+  CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE,
+  CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE_SLOW,
+  CHANNEL_CONNECTION_CALLBACK_CHECK_SLOW_FROM_PERCENT,
+  CHANNEL_CONNECTION_CALLBACK_CHECK_STOP_FROM_PERCENT,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
+import {
+  type ChannelConnectionPendingCheck,
+  createRetentionChannelConnectionCheckRepository,
+  createWorkerChannelConnectionCheckRepository,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-check.repository.js';
 import {
   MetaGraphApiError,
   describeMetaGraphError,
@@ -105,7 +121,22 @@ export interface ChannelConnectionTokenCheckServices {
     ChannelConnectionAccountPort,
     'listAccountsOfConnections' | 'markAccountBroken' | 'refreshAccountProfile'
   >;
-  usageService?: Pick<ChannelConnectionUsageService, 'buildUsageRecorder'> | undefined;
+  usageService?:
+    | (Pick<ChannelConnectionUsageService, 'buildUsageRecorder'> &
+        Partial<Pick<ChannelConnectionUsageService, 'readAppUsagePercent'>>)
+    | undefined;
+  /**
+   * The one revoke of Meta's callbacks (fix-dm-engine-hardening CC1): the paced callback-check duty
+   * calls it when Meta's `debug_token` says a connection's token is invalid. Absent → the duty is
+   * logged and skipped.
+   */
+  metaCallbackService?:
+    | Pick<ChannelConnectionMetaCallbackService, 'revokeConfirmedInvalidConnection'>
+    | undefined;
+  /** Meta's `debug_token` (CC1); the real client by default, a fake in tests. */
+  debugToken?: typeof debugMetaToken | undefined;
+  /** The owner notices of the duty (CC4); notify's `notifyOrganizationKind` by default. */
+  notifyOrganization?: typeof notifyOrganizationKind | undefined;
   /**
    * The 10-minute webhook subscription sweep (WC-25, ROUTE row R40) that rides this queue — the
    * Instagram account jobs' `runInstagramWebhookSubscriptionCheckSweep`, wired by the worker
@@ -710,5 +741,306 @@ export async function runChannelConnectionTokenCheckSweep(
   }
   const result = { listedCount, addedCount, capped: true };
   logger.error(result, 'app.channel_connection.token_check.sweep_capped');
+  return result;
+}
+
+/**
+ * How many callback checks one minute may work at Meta's app-wide usage `appUsagePercent`
+ * (fix-dm-engine-hardening CC4, K5: "at most N per minute, N from the Meta usage share"): the full
+ * rate below 80 %, the slow rate from 80 %, none from 95 %; the full rate when no reading was seen.
+ *
+ * @remarks
+ * Algorithm: two thresholds. Failure modes: none — pure. Side effects: none. Notes: the reading is
+ * this process's latest `X-App-Usage` (per process, D48); `debug_token` spends the app's own quota.
+ */
+export function channelConnectionCallbackChecksPerMinute(appUsagePercent: number | null): number {
+  if (
+    appUsagePercent === null ||
+    appUsagePercent < CHANNEL_CONNECTION_CALLBACK_CHECK_SLOW_FROM_PERCENT
+  ) {
+    return CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE;
+  }
+  if (appUsagePercent < CHANNEL_CONNECTION_CALLBACK_CHECK_STOP_FROM_PERCENT) {
+    return CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE_SLOW;
+  }
+  return 0;
+}
+
+/** What one check of the paced duty came to. */
+type CallbackCheckOutcome = 'valid' | 'invalid' | 'failed' | 'deferred';
+
+/**
+ * What one minute of the paced callback-check duty did (fix-dm-engine-hardening CC4, WC-21).
+ *
+ * @remarks
+ * - **Algorithm:** `limit` the minute's rate; `listedCount` pending checks read; one count per
+ *   outcome — `deferred` stays pending (Meta down or busy), the others are decided.
+ * - **Failure modes:** none — a return shape.
+ * - **Side effects:** none.
+ * - **Notes:** logged as `app.channel_connection.callback_check.completed`.
+ */
+export interface ChannelConnectionCallbackCheckResult {
+  limit: number;
+  listedCount: number;
+  validCount: number;
+  invalidCount: number;
+  failedCount: number;
+  deferredCount: number;
+}
+
+/** The ciphertext of a pending check's connection, or why it cannot be checked (`null`). */
+async function readCheckedToken(
+  check: ChannelConnectionPendingCheck,
+): Promise<{ encryptedAccessToken: string } | null> {
+  return runOrganizationScopedWorkerJob({
+    job: { organizationPublicId: check.organizationPublicId },
+    processor: async (databaseHandle) => {
+      const connection = await createWorkerChannelConnectionRepository(
+        databaseHandle,
+      ).findByPublicIdInOrganization({
+        organizationPublicId: check.organizationPublicId,
+        channelConnectionPublicId: check.channelConnectionPublicId,
+      });
+      if (connection === null || connection.status === 'revoked') return null;
+      const token = await createWorkerChannelConnectionTokenRepository(
+        databaseHandle,
+      ).findByConnection({
+        organizationId: check.organizationId,
+        channelConnectionId: check.channelConnectionId,
+      });
+      return token === null ? null : { encryptedAccessToken: token.encryptedAccessToken };
+    },
+  });
+}
+
+/** A check's result, in its organization's job scope; `token_verified_at` with a valid one. */
+async function recordCallbackCheckResult({
+  check,
+  result,
+}: {
+  check: ChannelConnectionPendingCheck;
+  result: 'valid' | 'invalid' | 'failed';
+}): Promise<boolean> {
+  return runOrganizationScopedWorkerJob({
+    job: { organizationPublicId: check.organizationPublicId },
+    processor: async (databaseHandle) => {
+      const isDecided = await createWorkerChannelConnectionCheckRepository(
+        databaseHandle,
+      ).recordCheckResult({
+        organizationId: check.organizationId,
+        checkIds: [check.checkId],
+        result,
+      });
+      if (isDecided && result === 'valid') {
+        await createWorkerChannelConnectionRepository(databaseHandle).recordTokenVerified({
+          organizationId: check.organizationId,
+          channelConnectionId: check.channelConnectionId,
+        });
+      }
+      return isDecided;
+    },
+  });
+}
+
+/**
+ * The owner's notice of a decided check (CC4, WC-21; routes-final § 2.10): a revoked connection —
+ * "Meta reports the app was removed…" (`instagram.reconnect_required`); a person's removal that
+ * left the token working — "…your connection is still active" (`automation.stopped` kind's
+ * notice, as the missed-comment notice). Once per connection and day; a failure is logged.
+ */
+async function noticeOwners({
+  check,
+  outcome,
+  services,
+}: {
+  check: ChannelConnectionPendingCheck;
+  outcome: 'valid' | 'invalid';
+  services: ChannelConnectionTokenCheckServices;
+}): Promise<void> {
+  const notify = services.notifyOrganization ?? notifyOrganizationKind;
+  const day = new Date().toISOString().slice(0, 10);
+  const problem =
+    outcome === 'invalid'
+      ? 'meta_app_removed_connection_revoked'
+      : 'meta_app_removed_connection_active';
+  try {
+    await notify({
+      scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: check.organizationPublicId }),
+      type: outcome === 'invalid' ? 'instagram.reconnect_required' : 'automation.stopped',
+      copy: {
+        key:
+          outcome === 'invalid'
+            ? 'metaAppRemovedConnectionRevoked'
+            : 'metaAppRemovedConnectionActive',
+      },
+      dedupeKey: `meta-callback-check:${check.channelConnectionPublicId}:${problem}:${day}`,
+      actionPath: INSTAGRAM_ACCOUNT_FRONTEND_PATH,
+      data: { problem, channel_connection_id: check.channelConnectionPublicId },
+    });
+  } catch (error) {
+    logger.warn(
+      {
+        organizationPublicId: check.organizationPublicId,
+        channelConnectionPublicId: check.channelConnectionPublicId,
+        problem,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      'app.channel_connection.callback_check.notice_failed',
+    );
+  }
+}
+
+/** One pending check: Meta's `debug_token`, then the result, the revoke on invalid, the notice. */
+async function workCallbackCheck({
+  check,
+  services,
+  requestId,
+}: {
+  check: ChannelConnectionPendingCheck;
+  services: ChannelConnectionTokenCheckServices & {
+    metaCallbackService: NonNullable<ChannelConnectionTokenCheckServices['metaCallbackService']>;
+  };
+  requestId: string;
+}): Promise<CallbackCheckOutcome> {
+  const logFields = {
+    organizationPublicId: check.organizationPublicId,
+    channelConnectionPublicId: check.channelConnectionPublicId,
+    reason: check.reason,
+  };
+  const token = await readCheckedToken(check);
+  if (token === null) {
+    await recordCallbackCheckResult({ check, result: 'failed' });
+    return 'failed';
+  }
+  let isValid: boolean;
+  try {
+    ({ isValid } = await (services.debugToken ?? debugMetaToken)({
+      encryptedAccessToken: token.encryptedAccessToken,
+      requestId,
+      recordUsage: services.usageService?.buildUsageRecorder({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: check.organizationPublicId }),
+        channelConnectionPublicId: check.channelConnectionPublicId,
+      }),
+    }));
+  } catch (error) {
+    const failure = classifyChannelConnectionTokenCheckFailure(error);
+    logger.warn(
+      { ...logFields, failure: describeMetaGraphError(error) },
+      'app.channel_connection.callback_check.meta_failed',
+    );
+    // Meta down, busy or its circuit open: the check stays pending for a later minute.
+    if (failure === 'defer') return 'deferred';
+    await recordCallbackCheckResult({ check, result: 'failed' });
+    return 'failed';
+  }
+  if (isValid) {
+    const isDecided = await recordCallbackCheckResult({ check, result: 'valid' });
+    // A person's removal that changed nothing: the owner is told the connection still works.
+    if (isDecided && check.reason !== 'scheduled') {
+      await noticeOwners({ check, outcome: 'valid', services });
+    }
+    return 'valid';
+  }
+  // Verified: Meta says the token is invalid — the one case a callback revokes (CC1).
+  const change = await services.metaCallbackService.revokeConfirmedInvalidConnection({
+    scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: check.organizationPublicId }),
+    channelConnection: {
+      organizationId: check.organizationId,
+      channelConnectionId: check.channelConnectionId,
+    },
+    channelConnectionPublicId: check.channelConnectionPublicId,
+    shouldEraseData: check.reason === 'data_deletion',
+  });
+  const isDecided = await recordCallbackCheckResult({ check, result: 'invalid' });
+  logger.warn(
+    {
+      ...logFields,
+      revokedChannelConnectionPublicIds: change?.revokedChannelConnectionPublicIds ?? [],
+      channelAccountPublicIds: change?.channelAccountPublicIds ?? [],
+      erasedPostCount: change?.erasedPostCount ?? 0,
+    },
+    'app.channel_connection.callback_check.revoked',
+  );
+  if (isDecided && change !== null) await noticeOwners({ check, outcome: 'invalid', services });
+  return 'invalid';
+}
+
+/**
+ * The paced callback-check duty (fix-dm-engine-hardening R20, routes-final § 2 CC1, CC4, CCC3;
+ * WC-21; AC-14): every minute, the oldest pending checks Meta's callbacks queued — at most
+ * {@link channelConnectionCallbackChecksPerMinute} a minute — asked of Meta's `debug_token`; a
+ * connection is revoked only when Meta says its token is invalid.
+ *
+ * @remarks
+ * - **Algorithm:** the minute's rate from this process's app-wide Meta usage; the oldest pending
+ *   checks of live organizations read under `runGlobalRetentionWorkerJob` (the sweep arm, `USING`
+ *   only); per check: the connection and its token ciphertext in the organization's job scope
+ *   (gone, revoked or tokenless → `failed`), then `debug_token` outside any database context:
+ *   valid → `valid` with the connection's `token_verified_at`, and — for a callback's own check —
+ *   the owner's "still active" notice; invalid → the connection revoked through
+ *   `ChannelConnectionMetaCallbackService.revokeConfirmedInvalidConnection` (its accounts and token,
+ *   and for a data-deletion check the business's profiles and posts — D3), `invalid`, and the
+ *   owner's "removed" notice; Meta down or busy → left pending; Meta refusing the question →
+ *   `failed`. A round that worked any check logs the checks still pending (its backlog).
+ * - **Failure modes:** a check whose database step fails is logged and stays pending; the duty goes
+ *   on. Nothing happens while `META_CALLBACK_VERIFY_ENABLED` is off or the callback service is not
+ *   wired (the callbacks queue no check then).
+ * - **Side effects:** Meta calls (their usage recorded per connection); the checks' results, the
+ *   connections' `token_verified_at`, revokes, notices.
+ * - **Notes:** a repeatable job on the token-check queue every minute (`scheduler.ts`), run by the
+ *   token-check worker. Safe to run twice: a decided check is never decided again.
+ */
+export async function runChannelConnectionCallbackChecks({
+  services,
+  requestId,
+}: {
+  services: ChannelConnectionTokenCheckServices;
+  requestId: string;
+}): Promise<ChannelConnectionCallbackCheckResult> {
+  const limit = channelConnectionCallbackChecksPerMinute(
+    services.usageService?.readAppUsagePercent?.() ?? null,
+  );
+  const result: ChannelConnectionCallbackCheckResult = {
+    limit,
+    listedCount: 0,
+    validCount: 0,
+    invalidCount: 0,
+    failedCount: 0,
+    deferredCount: 0,
+  };
+  const metaCallbackService = services.metaCallbackService;
+  if (!env.META_CALLBACK_VERIFY_ENABLED || metaCallbackService === undefined || limit === 0) {
+    return result;
+  }
+  const checks = await runGlobalRetentionWorkerJob((databaseHandle) =>
+    createRetentionChannelConnectionCheckRepository(databaseHandle).listPendingChecks({ limit }),
+  );
+  result.listedCount = checks.length;
+  for (const check of checks) {
+    try {
+      const outcome = await workCallbackCheck({
+        check,
+        services: { ...services, metaCallbackService },
+        requestId,
+      });
+      result[`${outcome}Count`] += 1;
+    } catch (error) {
+      result.deferredCount += 1;
+      logger.warn(
+        {
+          organizationPublicId: check.organizationPublicId,
+          channelConnectionPublicId: check.channelConnectionPublicId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        'app.channel_connection.callback_check.failed',
+      );
+    }
+  }
+  if (result.listedCount > 0) {
+    const backlog = await runGlobalRetentionWorkerJob((databaseHandle) =>
+      createRetentionChannelConnectionCheckRepository(databaseHandle).countPendingChecks(),
+    );
+    logger.info({ ...result, backlog }, 'app.channel_connection.callback_check.completed');
+  }
   return result;
 }

@@ -61,6 +61,14 @@ export const channel_connections = appSchema
       last_check_error: varchar('last_check_error', { length: 500 }),
       /** Set exactly while `revoked`. */
       disconnected_at: timestamp('disconnected_at', { withTimezone: true }),
+      /**
+       * The `id` Meta's `/me` answers for the login — the person who connected (fix-dm-engine-
+       * hardening CC3): the callbacks match it first. Cleared by that person's data-deletion
+       * request (CC2); `NULL` for a connection made before R20.
+       */
+      provider_user_id: text('provider_user_id'),
+      /** When a token check last found the token valid (`debug_token`, CC1, CC3). */
+      token_verified_at: timestamp('token_verified_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
@@ -79,6 +87,10 @@ export const channel_connections = appSchema
         table.provider,
         table.client_business_id,
       ),
+      // Meta's callbacks matched by the person who made the connection (fix-dm-engine-hardening CC3).
+      index('idx_channel_connections_provider_user')
+        .on(table.provider, table.provider_user_id)
+        .where(sql`${table.provider_user_id} IS NOT NULL`),
       // The daily token check's sweep across organizations (MC10).
       index('idx_channel_connections_check_due')
         .on(table.last_checked_at)
@@ -101,6 +113,10 @@ export const channel_connections = appSchema
         sql`(${table.status} = 'revoked') = (${table.disconnected_at} IS NOT NULL)`,
       ),
       check('chk_channel_connections_scopes', sql`cardinality(${table.scopes}) <= 20`),
+      check(
+        'chk_channel_connections_provider_user_id',
+        sql`${table.provider_user_id} IS NULL OR ${table.provider_user_id} ~ '^[0-9]{1,64}$'`,
+      ),
       check('chk_channel_connections_updated', sql`${table.updated_at} >= ${table.created_at}`),
       pgPolicy('channel_connections_tenant_isolation', {
         as: 'permissive',

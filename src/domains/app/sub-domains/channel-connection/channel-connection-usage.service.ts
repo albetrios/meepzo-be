@@ -79,6 +79,11 @@ export interface ChannelConnectionUsageService {
    * this process (fix-dm-engine-hardening IA3) — always `false` while `SCALED_SWEEPS_ENABLED` is off.
    */
   isSweepShareSpent(target: ChannelConnectionUsageTarget & { now?: Date | undefined }): boolean;
+  /**
+   * Meta's latest app-wide usage percent this process saw (`X-App-Usage`), or `null` — the paced
+   * callback-check duty's rate (fix-dm-engine-hardening CC4, K5; per process, D48).
+   */
+  readAppUsagePercent(): number | null;
 }
 
 /** The order of strictness of a pace. */
@@ -298,6 +303,10 @@ export function createChannelConnectionUsageService({
           nowMilliseconds: now.getTime(),
         })
       );
+    },
+
+    readAppUsagePercent() {
+      return usageMeter.readAppUsage();
     },
 
     buildUsageRecorder({ isSweep = false, ...target }) {

@@ -60,6 +60,7 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `repair_duty_backlog` | Gauge (`duty`) | Rows a repair duty left due at the end of its last round (0 = caught up; otherwise at least its last piece of 500). Alert when a duty's backlog stays above 0 for more than ~5 minutes. |
 | `repair_duty_seconds_behind` | Gauge (`duty`) | Seconds since a repair duty last ended a round caught up (0 while it keeps up), per process: alert on the **max across instances**. The tiered alerts below read it (fix-dm-engine-hardening R1, D14) |
 | `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Incremented with `SEND_FENCE_ENABLED` on (fix-dm-engine-hardening R8): `save` when Meta's id write finds the message already holding another id; `echo` when an echo's payload fingerprint matches only sends that already hold another id (at intake, or by the held-echo match in `repair-stuck-sends`); `resend` when a reopened message's earlier call is proved by a held echo. Each increment logs `app.instagram_send.duplicate` with the organization and Meta id. Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
+| `instagram_webhook_intake_oldest_waiting_seconds` | Gauge (`intake_group`: `comments` / `live` / `messages`) | Age in seconds of the oldest Instagram webhook event still waiting for intake, per kind group, as the stuck-event pick-up's indexed scan read it at its last minute (fix-dm-engine-hardening R15, WH10, F22) — the BullMQ depth stays flat while events pile up in Postgres, so this is the intake backlog's visible age; 0 when none waits. Set with `SCALED_SWEEPS_ENABLED`. Per process: alert on the **max across instances**; intake is in the sends tier below (warn 2 min, page 5 min) |
 | `instagram_canary_last_pass_timestamp_seconds` | Gauge | Unix time (seconds) of the synthetic DM canary's last full pass (fix-dm-engine-hardening R8b, D36): the previous canary message went claim → send → save to `sent` with a synthetic `mid.canary.` id. Per process (the worker running `instagram-sending-repair`): alert on the **max across instances**; see [Synthetic DM canary](#synthetic-dm-canary) |
 | `process_unhandled_rejections_total` | Counter (`process`) | Non-fatal `unhandledRejection` events tolerated by the burst handler (`process="api"` / `"worker"`); alert on a sustained sub-threshold rate — it hides a persistent failing path that never trips the fatal burst exit |
 
@@ -85,7 +86,7 @@ Every duty pages by how fast it hurts customers. Use `max by (duty) (repair_duty
 
 | Tier | Duties | Warn | Page |
 | --- | --- | --- | --- |
-| Sends | `repair-lost-turns`, `repair-stuck-sends` | 2 min | 5 min |
+| Sends and intake | `repair-lost-turns`, `repair-stuck-sends`; `instagram_webhook_intake_oldest_waiting_seconds` (by `intake_group`) | 2 min | 5 min |
 | Repairs and sweeps | `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume`, `repair-missed-comment-sweep` | 10 min | 30 min |
 | Expiry and clean-ups | `repair-expiry`, `repair-run-wait-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`) | 1 h | 6 h |
 
@@ -93,6 +94,9 @@ Every duty pages by how fast it hurts customers. Use `max by (duty) (repair_duty
 # Sends — warn / page
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 120
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 300
+# Intake (fix-dm-engine-hardening WH10) — warn / page
+max by (intake_group) (instagram_webhook_intake_oldest_waiting_seconds) > 120
+max by (intake_group) (instagram_webhook_intake_oldest_waiting_seconds) > 300
 # Repairs and sweeps — warn / page
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys|bulk-action-resume|broadcast-audience-resume|missed-comment-sweep)"}) > 600
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys|bulk-action-resume|broadcast-audience-resume|missed-comment-sweep)"}) > 1800

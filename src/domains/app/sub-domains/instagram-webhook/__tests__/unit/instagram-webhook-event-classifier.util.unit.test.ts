@@ -9,6 +9,7 @@ import {
   readInstagramWebhookTime,
   readInstagramWebhookUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
+import { env } from '@/shared/config/env.config.js';
 
 /**
  * The one pure classifier of the Instagram webhook (feat-instagram-dm-sending routes-final § 5.A.10,
@@ -353,14 +354,33 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     });
   });
 
-  it('a deleted message is `deleted:<mid>`, kind `unknown`, skipped `unsupported`', () => {
+  it('a deleted message (her unsend) is `unsend:<mid>`, kind `unsend`, taken in (fix-dm-engine-hardening WH5)', () => {
     const event = classifyMessaging(fromContact({ message: { mid: 'm_gone', is_deleted: true } }));
 
     expect(event).toMatchObject({
-      eventKind: 'unknown',
-      eventKey: 'deleted:m_gone',
-      kindSkipReason: 'unsupported',
+      eventKind: 'unsend',
+      eventKey: 'unsend:m_gone',
+      kindSkipReason: null,
+      contactInstagramUserId: CONTACT_ID,
     });
+  });
+
+  it('with SCALED_SWEEPS_ENABLED off, a deleted message is `deleted:<mid>`, kind `unknown`, skipped `unsupported`', () => {
+    const saved = env.SCALED_SWEEPS_ENABLED;
+    env.SCALED_SWEEPS_ENABLED = false;
+    try {
+      const event = classifyMessaging(
+        fromContact({ message: { mid: 'm_gone', is_deleted: true } }),
+      );
+
+      expect(event).toMatchObject({
+        eventKind: 'unknown',
+        eventKey: 'deleted:m_gone',
+        kindSkipReason: 'unsupported',
+      });
+    } finally {
+      env.SCALED_SWEEPS_ENABLED = saved;
+    }
   });
 
   it('a button click is `postback:<mid>`, received', () => {

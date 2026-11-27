@@ -54,7 +54,7 @@ describe('infrastructure queue scheduler', () => {
   it('getScheduledJobs returns audit, session, stripe retention, audit export, tombstone retention, membership invitation expiry, idempotency, dlq depth, mail sweeper, upload pending sweep, stripe reclaim, webhook delivery reclaim, and audit-outbox drain jobs', async () => {
     const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const scheduledJobs = getScheduledJobs();
-    expect(scheduledJobs).toHaveLength(66);
+    expect(scheduledJobs).toHaveLength(67);
     expect(scheduledJobs.map((job) => job.queueName)).toEqual([
       'audit-retention',
       'audit-outbox-drain',
@@ -69,6 +69,9 @@ describe('infrastructure queue scheduler', () => {
       'channel-connection-token-check',
       // feat-instagram-dm-sending WC-25 (R40): the 10-minute webhook subscription sweep rides it too
       // (job `sweep-instagram-webhook-subscriptions`; the launch daily check is retired).
+      'channel-connection-token-check',
+      // fix-dm-engine-hardening CC4 (WC-21): the every-minute paced callback checks ride it too
+      // (job `work-channel-connection-checks`).
       'channel-connection-token-check',
       // feat-instagram-dm-sending WC-55 (R49): the partition upkeep's daily make and hourly drop —
       // webhook events and keys, attempts, messages, comment logs, run events and runs expire by
@@ -440,10 +443,10 @@ describe('infrastructure queue scheduler', () => {
   it('registerScheduledJobs registers one repeatable job per cleanup queue when enabled', async () => {
     const { registerScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const schedulerHandle = await registerScheduledJobs();
-    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(66);
-    // Each scheduled job opens one Queue for upsert (66) + the reconcile pass opens one Queue per
+    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(67);
+    // Each scheduled job opens one Queue for upsert (67) + the reconcile pass opens one Queue per
     // unique queue name (37 — the channel connection token-check sweep (with the 10-minute webhook
-    // subscription sweep, R40), the plan-state check, the export reclaim, the weekly summary's sweep
+    // subscription sweep, R40, and the paced callback checks of fix-dm-engine-hardening R20), the plan-state check, the export reclaim, the weekly summary's sweep
     // on the notification queue (R53) and the Instagram stuck-event pick-up ride queues no other
     // cron uses; the missed-comment sweep, the past-comments watch, the "next post" linking sweep,
     // the owners' problem emails and the month notices' check ride the pick-up's queue; the sending
@@ -454,9 +457,9 @@ describe('infrastructure queue scheduler', () => {
     // partition upkeep's make and drop and the plain-table clean-up share one queue, R49 and R50), each closed in its own loop
     // iteration. The upsert queues are closed as soon as registration ends — not held open for the
     // life of the process.
-    expect(queueCloseMock).toHaveBeenCalledTimes(103);
+    expect(queueCloseMock).toHaveBeenCalledTimes(104);
     await schedulerHandle.close();
-    expect(queueCloseMock).toHaveBeenCalledTimes(103);
+    expect(queueCloseMock).toHaveBeenCalledTimes(104);
   });
 
   it('registerScheduledJobs does not instantiate queues when SCHEDULER_ENABLED is false', async () => {

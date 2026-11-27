@@ -271,12 +271,11 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     const result = await runJob('comments');
 
     expect(result).toMatchObject({ outcome: 'drained', processedEventCount: 1 });
-    expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
-      status: 'processed',
-      attempt_count: 1,
-      error_message: null,
-      payload: null,
-    });
+    const processed = await readTestInstagramWebhookEvent(stored.id);
+    expect(processed).toMatchObject({ status: 'processed', attempt_count: 1, error_message: null });
+    // The body is kept masked for 72 h (fix-dm-engine-hardening WH4).
+    expect(processed?.payload).toMatchObject({ value: { text: 'Link please' } });
+    expect(processed?.payload_expires_at).not.toBeNull();
     const [contact] = await readAccountContactRows({
       organizationId: organization.id,
       instagramAccountId: account.id,

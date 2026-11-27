@@ -622,7 +622,8 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
         'Charlie',
       ]);
       const unknown = await injectAuthenticated(app, {
-        url: `${BROADCASTS_PATH}?channel_account_id=${account.public_id.replace(/.$/, 'z')}`,
+        // Another last character — never the same one, which would name the real account.
+        url: `${BROADCASTS_PATH}?channel_account_id=${account.public_id.replace(/.$/, account.public_id.endsWith('z') ? 'y' : 'z')}`,
         token: team.ownerToken,
       });
       expect(unknown.statusCode).toBe(200);

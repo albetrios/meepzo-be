@@ -8,12 +8,15 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
-import { nextInstagramObjectId } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import {
+  ageRunWait,
+  nextInstagramObjectId,
+  runWaitExpiryDutyRound,
+} from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
 import { automationActionPath } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { organizationChannelAccountPath } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
-import { runAutomationRunWaitExpiryJob } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { InstagramCommentFlow, type TestInstagramPerson } from './instagram-comment-flow.helper.js';
 import { InstagramSendDriver } from './instagram-send-flow.helper.js';
@@ -478,11 +481,11 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
     it('a run still waiting 7 days after it started is cancelled wait_expired, and she may start that automation again (AC-19.12)', async () => {
       const automation = await guide();
       await riyaComments('GUIDE');
-      const result = await runAutomationRunWaitExpiryJob({
-        runService: app.appDomain.automationRunService,
-        now: new Date(Date.now() + 7 * 24 * HOUR + 60_000),
-      });
-      expect(result.cancelled).toBe(1);
+      // Her run has waited a week and a minute: the every-minute duty ends it (R13, AU2).
+      const [waiting] = await flow.runsOf(automation);
+      await ageRunWait({ runId: waiting?.id ?? 0, days: 7 + 1 / (24 * 60) });
+      const result = await runWaitExpiryDutyRound(app.appDomain.automationRunService);
+      expect(result.done).toBe(1);
       // A week went by: her 24-hour opening rule (D8) is long over.
       await flow.updateContact({
         person: riya,

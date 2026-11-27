@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
-import type {
-  InstagramWebhookEventKind,
-  InstagramWebhookEventSkipReason,
+import { env } from '@/shared/config/env.config.js';
+import {
+  INSTAGRAM_WEBHOOK_UNSEND_KEY_PREFIX,
+  type InstagramWebhookEventKind,
+  type InstagramWebhookEventSkipReason,
 } from './instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
   INSTAGRAM_WEBHOOK_EVENT_KEY_MAX_LENGTH,
@@ -279,6 +281,16 @@ function messageRule({
     };
   }
   if (message.is_deleted === true) {
+    // She took the message back (fix-dm-engine-hardening WH5): with the flag on it is taken in — it
+    // ends what the message started, and its key is the marker for a message that arrives later.
+    if (env.SCALED_SWEEPS_ENABLED) {
+      return {
+        eventKind: 'unsend',
+        prefix: INSTAGRAM_WEBHOOK_UNSEND_KEY_PREFIX,
+        parts: [messageId],
+        kindSkipReason: null,
+      };
+    }
     return {
       eventKind: 'unknown',
       prefix: 'deleted',

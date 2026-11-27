@@ -3,7 +3,6 @@ import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import type { RepairDutyContext } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import { env } from '@/shared/config/env.config.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { AutomationRunChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
@@ -21,7 +20,6 @@ import { AutomationReplyStateRepository } from '@/domains/app/sub-domains/automa
 import { AutomationReplyStateService } from '@/domains/app/sub-domains/automation/automation-reply-state.service.js';
 import { AutomationRunRepository } from '@/domains/app/sub-domains/automation/automation-run/automation-run.repository.js';
 import { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
-import { runAutomationRunWaitExpiryDuty } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
 import {
   insertAutomationRun,
   nextInstagramObjectId,
@@ -29,6 +27,7 @@ import {
   readRunEventTrail,
   readRunRow,
   readRunRows,
+  runWaitExpiryDutyRound,
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { RecordingSendingPort } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/recording-sending-port.factory.js';
 import { instagramInboundBacklogPort } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
@@ -103,12 +102,7 @@ describe('the 7-day expiry duty and endRun (database)', () => {
 
   /** One round of the duty with an unlimited budget. */
   function runDuty() {
-    const context: RepairDutyContext = { now: new Date(), isBudgetSpent: () => false };
-    return runAutomationRunWaitExpiryDuty({
-      context,
-      runService: service,
-      runInDatabaseSlot: (callback) => callback(),
-    });
+    return runWaitExpiryDutyRound(service);
   }
 
   async function liveAutomation(keywords: string[] = ['guide']) {

@@ -81,6 +81,18 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   `ChannelConnectionMetaCallbackTeamAlertPort` — the team email to `GLOBAL_ADMIN_EMAILS`
   (`channelConnectionMetaCallbackTeamAlert`, notify's `sendTeamAlertEmail`, once per id — R53). Audit
   `app.channel_connection.deauthorize` / `.data_deletion` (WARNING, anonymous, `source = 'meta'`, `match`).
+  **Verify before revoke** (fix-dm-engine-hardening R20, CC1–CC4, behind `META_CALLBACK_VERIFY_ENABLED`): the callbacks
+  revoke nothing. The id is matched as the person who made a connection first (`provider_user_id`, the `/me` `id` the
+  connect flow stores — `app.resolve_organization_public_ids_for_provider_user`), then as above; each matched
+  connection gets one `pending` row in `app.channel_connection_checks` (`channel-connection-check.{schema,repository,
+  constants}.ts`, FORCE RLS, one pending check per connection); an unmatched id alerts the team and queues a
+  `scheduled` check of every connected Meta connection (`…_with_live_provider_connections`). Route 17 also erases that
+  person's id (`provider_user_id`) everywhere — contacts are never touched. The audit gains `queued_check_count` and
+  `erased_person_connection_count`. The paced duty `work-channel-connection-checks` (every minute on the token-check
+  queue, `runChannelConnectionCallbackChecks`, at most 60 a minute — 10 from 80 % of Meta's app-wide usage, none from
+  95 %) asks Meta's `debug_token` (`debugMetaToken`): valid → `token_verified_at`, and for a callback's own check the
+  owner's "connection still active" notice; invalid → `revokeConfirmedInvalidConnection` (accounts, lanes, token — and
+  for `data_deletion` the profiles and posts), the owner's "removed" notice; Meta down → stays pending.
 - `queues/channel-connection-token-check.{queue,job.schema}.ts`, `workers/channel-connection-token-check.{worker,processor,constants}.ts`
   — the daily token check (MC10): the hourly sweep (`sweep-due-channel-connections`, `runGlobalRetentionWorkerJob`
   over `idx_channel_connections_check_due`) and one job per due connection (job id connection + UTC hour), payload

@@ -17,6 +17,7 @@ import {
   type ChannelConnectionTokenCheckJobData,
 } from '@/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.js';
 import { channelConnectionTokenCheckJobDataSchema } from '@/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.job.schema.js';
+import { CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import {
   CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME,
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
@@ -24,6 +25,7 @@ import {
 import {
   type ChannelConnectionTokenCheckServices,
   processChannelConnectionTokenCheckJob,
+  runChannelConnectionCallbackChecks,
   runChannelConnectionTokenCheckSweep,
 } from './channel-connection-token-check.processor.js';
 
@@ -38,7 +40,9 @@ import {
  *   ({@link CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME}, no payload) runs
  *   {@link runChannelConnectionTokenCheckSweep}; the 10-minute webhook subscription sweep
  *   ({@link INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME}, WC-25) runs the services'
- *   `webhookSubscriptionSweep`; every other job validates its payload at the
+ *   `webhookSubscriptionSweep`; the paced callback-check duty
+ *   ({@link CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME}, every minute, fix-dm-engine-hardening CC4)
+ *   runs {@link runChannelConnectionCallbackChecks}; every other job validates its payload at the
  *   boundary (`parseJobDataOrDeadLetter`), carries the organization's public id into the job scope,
  *   and runs {@link processChannelConnectionTokenCheckJob} under the propagated trace context.
  *   Concurrency `RETENTION_WORKER_CONCURRENCY`, the retention lock.
@@ -58,6 +62,12 @@ export function createChannelConnectionTokenCheckWorker(
     async (job) => {
       if (job.name === CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME) {
         return runChannelConnectionTokenCheckSweep();
+      }
+      if (job.name === CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME) {
+        return runChannelConnectionCallbackChecks({
+          services,
+          requestId: job.id ?? CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME,
+        });
       }
       if (job.name === INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME) {
         if (services.webhookSubscriptionSweep === undefined) {

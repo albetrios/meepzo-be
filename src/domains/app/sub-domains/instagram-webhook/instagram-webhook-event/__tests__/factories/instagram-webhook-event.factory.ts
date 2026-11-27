@@ -78,6 +78,8 @@ export interface TestInstagramWebhookEventValues {
   /** A failed event's next try. */
   nextAttemptAt?: Date | null;
   contactInstagramUserId?: string | null;
+  /** Meta's own time (`occurred_at`); defaults to none. */
+  occurredAt?: Date | null;
 }
 
 /**
@@ -107,7 +109,7 @@ export async function insertTestInstagramWebhookEvent(
     INSERT INTO app.instagram_webhook_events
       (public_id, organization_id, channel_account_id, instagram_user_id,
        contact_instagram_user_id, event_kind, event_key, status, skip_reason, error_message,
-       attempt_count, next_attempt_at, payload, processed_at, created_at, updated_at)
+       attempt_count, next_attempt_at, payload, occurred_at, processed_at, created_at, updated_at)
     VALUES (${publicId}, ${values.organizationId},
             COALESCE(${values.account.channelAccountId ?? null}::bigint,
                      (SELECT channel_account_id FROM app.instagram_accounts
@@ -118,7 +120,7 @@ export async function insertTestInstagramWebhookEvent(
             ${values.skipReason ?? (status === 'skipped' ? 'own_comment' : null)},
             ${values.errorMessage ?? (status === 'failed' ? 'instagram_api:2/0' : null)},
             ${values.attemptCount ?? 0}, ${values.nextAttemptAt ?? null},
-            ${keepsBody ? JSON.stringify(payload) : null}::jsonb,
+            ${keepsBody ? JSON.stringify(payload) : null}::jsonb, ${values.occurredAt ?? null},
             ${isFinal ? receivedAt : null}, ${receivedAt}, ${receivedAt})
     RETURNING id`;
   return { id: Number(row?.id), publicId };
@@ -134,6 +136,7 @@ export async function readTestInstagramWebhookEvent(eventId: number): Promise<{
   processed_at: Date | null;
   next_attempt_at: Date | null;
   payload: Record<string, unknown> | null;
+  payload_expires_at: Date | null;
 } | null> {
   const [row] = await operatorQuery<
     Array<{
@@ -145,10 +148,11 @@ export async function readTestInstagramWebhookEvent(eventId: number): Promise<{
       processed_at: Date | null;
       next_attempt_at: Date | null;
       payload: Record<string, unknown> | null;
+      payload_expires_at: Date | null;
     }>
   >`
     SELECT status, attempt_count, last_attempted_at, error_message, skip_reason, processed_at,
-           next_attempt_at, payload
+           next_attempt_at, payload, payload_expires_at
     FROM app.instagram_webhook_events WHERE id = ${eventId}`;
   return row ?? null;
 }

@@ -789,6 +789,7 @@ function createAutomationServices({
   );
   contactErasureSteps.push((input) => automationRunService.eraseContactRunCopies(input));
   return {
+    contactErasureSteps,
     automationService,
     automationBackfillService,
     automationCountService,
@@ -1210,7 +1211,7 @@ export function createAppContainer({
     messageFilePort,
   });
   // The automations, their runs and the contacts (§ 3, § 5).
-  const automation = createAutomationServices({
+  const { contactErasureSteps, ...automation } = createAutomationServices({
     attachmentUploads: sendAccess.instagramAttachmentService,
     organizationService,
     channelAccountService,
@@ -1225,6 +1226,9 @@ export function createAppContainer({
     organizationService,
     instagramMessageService,
   });
+  // fix-dm-engine-hardening WH6: her erasure marker in the erase's commit — intake then skips her
+  // events from before it (`erased`) instead of starting her afresh.
+  contactErasureSteps.push((input) => instagramWebhookEventService.recordContactErasure(input));
   const container = {
     ...sending,
     ...createInstagramAccountTaskWork({

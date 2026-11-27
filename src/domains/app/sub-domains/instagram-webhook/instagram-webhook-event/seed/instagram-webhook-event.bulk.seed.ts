@@ -82,7 +82,7 @@ function commentItem({ parties, commentId }: { parties: SeededParties; commentId
   };
 }
 
-/** Every kind, status and skip reason of route 62 (19 events per account). */
+/** Every kind, status and skip reason of route 62 (22 events per account). */
 const SEEDED_EVENT_TEMPLATES: readonly SeededEventTemplate[] = [
   {
     eventKind: 'comment',
@@ -366,6 +366,42 @@ const SEEDED_EVENT_TEMPLATES: readonly SeededEventTemplate[] = [
     namesContact: true,
     buildPayload: (parties) => commentItem({ parties, commentId: '18000000000000004' }),
   },
+  // fix-dm-engine-hardening WH5: her unsend, taken in.
+  {
+    eventKind: 'unsend',
+    eventKey: 'unsend:seed-mid-unsent',
+    status: 'processed',
+    skipReason: null,
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: true,
+    buildPayload: (parties) =>
+      messagingItem({ parties, item: { message: { mid: 'seed-mid-unsent', is_deleted: true } } }),
+  },
+  // WH5: the message she took back, arriving after its unsend.
+  {
+    eventKind: 'message',
+    eventKey: 'message:seed-mid-unsent',
+    status: 'skipped',
+    skipReason: 'unsent',
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: true,
+    buildPayload: (parties) =>
+      messagingItem({ parties, item: { message: { mid: 'seed-mid-unsent', text: 'oops' } } }),
+  },
+  // WH6: a retried message from before her contact's erasure.
+  {
+    eventKind: 'message',
+    eventKey: 'message:seed-mid-erased',
+    status: 'skipped',
+    skipReason: 'erased',
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: true,
+    buildPayload: (parties) =>
+      messagingItem({ parties, item: { message: { mid: 'seed-mid-erased', text: 'hello' } } }),
+  },
 ];
 
 /** The demo contact's Instagram id, derived from the account id (digits behind a `7`). */
@@ -374,7 +410,7 @@ function seededContactInstagramUserId(channelAccountId: number): string {
 }
 
 /**
- * Seeds the 19 demo events of every not-revoked Instagram channel account of the registry
+ * Seeds the 22 demo events of every not-revoked Instagram channel account of the registry
  * organizations.
  *
  * @remarks
@@ -382,7 +418,7 @@ function seededContactInstagramUserId(channelAccountId: number): string {
  * for them (the app domain composes this contribution after them). Algorithm: list those
  * organizations' not-revoked Instagram channel accounts; skip an account whose seed keys are already
  * stored; else insert the templates' keys (each on the UTC day of its Meta time) and then the events
- * — received an hour apart over the last 19 hours, Meta's time two seconds before, final statuses
+ * — received an hour apart over the last 22 hours, Meta's time two seconds before, final statuses
  * finished three seconds after, done ones without a body. Side effects: inserts into
  * `app.instagram_webhook_event_keys` and `app.instagram_webhook_events`. Failure modes: warns and
  * returns early when the registry has no organizations or they have no accounts; otherwise

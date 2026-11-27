@@ -252,7 +252,7 @@ describe('Security: Instagram account resolvers and token isolation (IA5, IA6) a
     ).resolves.toEqual([organizationA.public_id]);
   });
 
-  it('the three resolvers are SECURITY DEFINER, pin search_path, return text, and are not PUBLIC-executable', async () => {
+  it('the five resolvers are SECURITY DEFINER, pin search_path, return text, and are not PUBLIC-executable', async () => {
     const functions = rowsOf<{
       name: string;
       is_security_definer: boolean;
@@ -289,6 +289,10 @@ describe('Security: Instagram account resolvers and token isolation (IA5, IA6) a
       'resolve_organization_public_id_for_instagram_user',
       'resolve_organization_public_ids_for_provider_account',
       'resolve_organization_public_ids_for_provider_business',
+      // fix-dm-engine-hardening R20 (CC1, CC3): the person who made a connection, and the
+      // organizations with a live connection (an unmatched callback's paced checks).
+      'resolve_organization_public_ids_for_provider_user',
+      'resolve_organization_public_ids_with_live_provider_connections',
     ]);
     for (const entry of functions) {
       expect(entry.is_security_definer, entry.name).toBe(true);
@@ -297,7 +301,7 @@ describe('Security: Instagram account resolvers and token isolation (IA5, IA6) a
       expect(entry.public_can_execute, entry.name).toBe(false);
       expect(entry.app_can_execute, entry.name).toBe(true);
     }
-    expect(functions.map((entry) => entry.returns_set)).toEqual([false, true, true]);
+    expect(functions.map((entry) => entry.returns_set)).toEqual([false, true, true, true, true]);
   });
 
   it('MC9: the retention sweep context sees every account but no connection token', async () => {

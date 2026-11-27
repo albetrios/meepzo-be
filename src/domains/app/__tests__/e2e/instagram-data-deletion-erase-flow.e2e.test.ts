@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
-import { getEnv } from '@/shared/config/env.config.js';
+import { env, getEnv } from '@/shared/config/env.config.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { runAppTableCleanUpJob } from '@/domains/app/workers/app-table-clean-up.processor.js';
@@ -301,6 +301,18 @@ describe('Meta data deletion and contact erase flow (e2e, AC-26)', () => {
   });
 
   describe("Meta's data deletion (route 17)", () => {
+    // The launch's direct revoke: pinned to META_CALLBACK_VERIFY_ENABLED off — verify before revoke
+    // (fix-dm-engine-hardening R20) is covered by channel-connection-meta-callback-verify.
+    const savedCallbackVerify = env.META_CALLBACK_VERIFY_ENABLED;
+
+    beforeAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = false;
+    });
+
+    afterAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = savedCallbackVerify;
+    });
+
     it('erases the token, profile and posts in every organization holding the account, keeps the history a disconnect kept, and answers the same code again (AC-26.4, AC-26.6)', async () => {
       const formerTeam = await connectInstagramTeam(app);
       mockInstagramConversation({

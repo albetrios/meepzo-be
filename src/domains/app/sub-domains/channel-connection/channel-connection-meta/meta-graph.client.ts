@@ -1338,6 +1338,98 @@ export async function readMetaClientBusinessId({
   return clientBusinessId;
 }
 
+/** Who a Unified Login token speaks for (fix-dm-engine-hardening CC3): the business and the person. */
+export interface MetaLoginIdentity {
+  /** Meta's `client_business_id` — the business portfolio; digits. */
+  clientBusinessId: string;
+  /** The `id` `/me` answers — the person who logged in; `null` when Meta sent none. */
+  providerUserId: string | null;
+}
+
+/**
+ * Reads the business portfolio and the person a Unified Login token belongs to
+ * (`GET /me?fields=id,client_business_id`, MC5 step 3; fix-dm-engine-hardening CC3) — the connect
+ * flow's read with `META_CALLBACK_VERIFY_ENABLED`, so Meta's callbacks can match the person first.
+ *
+ * @remarks
+ * - **Algorithm:** one Graph read with the token in `Authorization` and `appsecret_proof`; both ids
+ *   read from the flat body or `data[0]` (D33).
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `client_business_id` → `outage`; an
+ *   answer without `id` keeps the person `null`.
+ * - **Side effects:** one Meta call; its usage goes to `recordUsage`.
+ * - **Notes:** {@link readMetaClientBusinessId} stays the read with the flag off.
+ */
+export async function readMetaLoginIdentity({
+  encryptedAccessToken,
+  requestId,
+  recordUsage,
+}: MetaConnectionReadOptions): Promise<MetaLoginIdentity> {
+  const answer = readInstagramAnswerRecord(
+    await callMetaGraphWithToken<unknown>({
+      encryptedAccessToken,
+      path: 'me',
+      query: { fields: 'id,client_business_id' },
+      requestId,
+      recordUsage,
+    }),
+  );
+  const clientBusinessId = readAnswerId(answer.client_business_id);
+  if (clientBusinessId === null) {
+    throw buildMetaGraphMalformedAnswerError({
+      operation: '/me (client_business_id)',
+      missing: 'client_business_id',
+    });
+  }
+  return { clientBusinessId, providerUserId: readAnswerId(answer.id) };
+}
+
+/** What Meta's `debug_token` says of a stored token (fix-dm-engine-hardening CC1). */
+export interface MetaTokenDebugAnswer {
+  /** `data.is_valid` — `false` when Meta no longer accepts the token (removed app, expired, …). */
+  isValid: boolean;
+}
+
+/**
+ * Asks Meta whether a stored token is still valid (`GET /debug_token?input_token=…`,
+ * fix-dm-engine-hardening CC1, CC4) — the verify-before-revoke of Meta's callbacks: a connection is
+ * revoked only when this answers `isValid: false`.
+ *
+ * @remarks
+ * - **Algorithm:** one Graph read; the stored token (decrypted only here) travels as `input_token`
+ *   and the app's own access token (`<META_APP_ID>|<META_APP_SECRET>`) in `Authorization`, through
+ *   {@link callMetaGraph} (the `meta-graph` timeout and circuit).
+ * - **Failure modes:** `MetaGraphApiError` for any failure (`outage` for an answer without
+ *   `data.is_valid`); 503 `instagram_not_configured` when the app id or secret is unset.
+ * - **Side effects:** one Meta call; its usage goes to `recordUsage`.
+ * - **Notes:** the outbound layer never logs a full URL, so neither token is logged.
+ */
+export async function debugMetaToken({
+  encryptedAccessToken,
+  requestId,
+  recordUsage,
+}: MetaConnectionReadOptions): Promise<MetaTokenDebugAnswer> {
+  const appId = getEnv().META_APP_ID;
+  const appSecret = readMetaAppSecret();
+  if (!appId) throw instagramNotConfiguredError();
+  const url = buildMetaGraphUrl({
+    path: 'debug_token',
+    query: { input_token: decryptFieldSecret(encryptedAccessToken) },
+  });
+  const answer = await callMetaGraph<{ data?: { is_valid?: unknown } }>({
+    url,
+    init: { method: 'GET', headers: { Authorization: `Bearer ${appId}|${appSecret}` } },
+    requestId,
+    recordUsage,
+  });
+  if (typeof answer.data?.is_valid !== 'boolean') {
+    throw buildMetaGraphMalformedAnswerError({
+      operation: '/debug_token',
+      missing: 'data.is_valid',
+    });
+  }
+  return { isValid: answer.data.is_valid };
+}
+
 /** An Instagram account a Unified Login token is assigned (MC5, MC7). */
 export interface MetaAssignedInstagramAccount {
   /** The Instagram user id (`provider_account_id` of the channel account). */

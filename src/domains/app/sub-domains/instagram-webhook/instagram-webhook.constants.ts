@@ -172,3 +172,22 @@ export const INSTAGRAM_MISSED_COMMENT_ROUND_PRIORITY = INSTAGRAM_INTAKE_LOW_PRIO
  * sends, profile reads and account jobs go first.
  */
 export const INSTAGRAM_MISSED_COMMENT_FULL_PASS_PRIORITY = 2 * INSTAGRAM_INTAKE_LOW_PRIORITY;
+
+/**
+ * How long a processed event keeps its masked payload (fix-dm-engine-hardening WH4, D7, WC-17):
+ * `payload_expires_at` = processed + this many hours; the hourly app clean-up then removes it, and
+ * the operator replay (`pnpm ops:instagram-webhook:replay`) reprocesses events inside the window.
+ */
+export const INSTAGRAM_WEBHOOK_EVENT_MASKED_PAYLOAD_KEEP_HOURS = 72;
+
+/**
+ * How long an unsend's marker keeps her later-arriving message from starting anything
+ * (fix-dm-engine-hardening WH5), in hours.
+ */
+export const INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS = 24;
+
+/**
+ * Most events one operator replay sends back to intake (fix-dm-engine-hardening WH4) — a larger
+ * window is replayed in several runs.
+ */
+export const INSTAGRAM_WEBHOOK_EVENT_REPLAY_MAX_EVENTS = 5000;

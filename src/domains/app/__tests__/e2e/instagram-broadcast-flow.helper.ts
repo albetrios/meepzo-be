@@ -338,11 +338,18 @@ export async function readRecipients(broadcastId: number) {
     .orderBy(asc(broadcast_recipients.contact_id));
 }
 
-/** The organization's DMs counted this month. */
+/**
+ * The organization's DMs counted in its latest quota period — only that period's slots, because a
+ * billing period that does not start on the 1st carries its calendar month's count in once
+ * (fix-dm-engine-hardening D8) and both rows then stay.
+ */
 export async function monthUsed(organizationId: number): Promise<number> {
   const [row] = await operatorQuery<Array<{ used: number }>>`
     SELECT COALESCE(sum(count), 0)::int AS used FROM app.message_month_counts
-    WHERE organization_id = ${organizationId}`;
+    WHERE organization_id = ${organizationId}
+      AND period_start = (
+        SELECT max(period_start) FROM app.message_month_counts
+        WHERE organization_id = ${organizationId})`;
   return row?.used ?? 0;
 }
 

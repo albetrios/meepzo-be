@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 
@@ -87,6 +88,18 @@ function connectionRow(overrides: Record<string, unknown> = {}) {
  * an unmatched id answers and alerts the team (MC15, MC16).
  */
 describe('ChannelConnectionMetaCallbackService (no database)', () => {
+  // The launch's direct revoke: pinned to META_CALLBACK_VERIFY_ENABLED off (fix-dm-engine-hardening
+  // R20's verify-before-revoke has its own suites).
+  const savedCallbackVerify = env.META_CALLBACK_VERIFY_ENABLED;
+
+  beforeAll(() => {
+    env.META_CALLBACK_VERIFY_ENABLED = false;
+  });
+
+  afterAll(() => {
+    env.META_CALLBACK_VERIFY_ENABLED = savedCallbackVerify;
+  });
+
   const resolveOrganizationPublicIdsForProviderAccount = vi.fn();
   const resolveOrganizationPublicIdsForProviderBusiness = vi.fn();
   const listByBusiness = vi.fn();

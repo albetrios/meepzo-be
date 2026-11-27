@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import type { Redis } from 'ioredis';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -20,6 +21,7 @@ import {
   readMetaAppSettings,
   readMetaPageConfigId,
   readMetaClientBusinessId,
+  readMetaLoginIdentity,
   readMetaGrantedPermissions,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { describeMetaGraphError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
@@ -390,6 +392,7 @@ export class ChannelConnectionService {
           organizationId: caller.organizationId,
           provider,
           clientBusinessId: login.clientBusinessId,
+          providerUserId: login.providerUserId,
           // P356: the configuration the login address carried, kept in its one-use state.
           configId: payload.config_id,
           scopes: [...new Set(login.grantedPermissions)].slice(0, 20),
@@ -995,6 +998,8 @@ export class ChannelConnectionService {
     /** The token's end from the exchange (P355), `null` when it never ends. */
     tokenExpiresAt: Date | null;
     clientBusinessId: string;
+    /** The person `/me` names (fix-dm-engine-hardening CC3); `undefined` with the flag off. */
+    providerUserId: string | null | undefined;
     assignedAccounts: MetaAssignedInstagramAccount[];
     grantedPermissions: string[];
   }> {
@@ -1010,7 +1015,14 @@ export class ChannelConnectionService {
       throw toChannelConnectRouteError({ error, isCodeSpent: false });
     }
     try {
-      const clientBusinessId = await readMetaClientBusinessId({ encryptedAccessToken, requestId });
+      // CC3: with META_CALLBACK_VERIFY_ENABLED the same `/me` read also names the person, whom
+      // Meta's callbacks match first.
+      const { clientBusinessId, providerUserId } = env.META_CALLBACK_VERIFY_ENABLED
+        ? await readMetaLoginIdentity({ encryptedAccessToken, requestId })
+        : {
+            clientBusinessId: await readMetaClientBusinessId({ encryptedAccessToken, requestId }),
+            providerUserId: undefined,
+          };
       const { accounts: assignedAccounts } = await listMetaAssignedInstagramAccounts({
         encryptedAccessToken,
         requestId,
@@ -1023,6 +1035,7 @@ export class ChannelConnectionService {
         encryptedAccessToken,
         tokenExpiresAt,
         clientBusinessId,
+        providerUserId,
         assignedAccounts,
         grantedPermissions,
       };

@@ -62,6 +62,14 @@ async function recordMetaCallbackAuditEvents({
           match: matchKind,
           channel_account_public_ids: change.channelAccountPublicIds,
           revoked_channel_connection_public_ids: change.revokedChannelConnectionPublicIds,
+          // fix-dm-engine-hardening CC1, CC2 (META_CALLBACK_VERIFY_ENABLED): checks queued, and the
+          // connections whose Meta person id the data deletion erased.
+          ...(change.queuedCheckCount === undefined
+            ? {}
+            : { queued_check_count: change.queuedCheckCount }),
+          ...(change.erasedPersonConnectionCount === undefined
+            ? {}
+            : { erased_person_connection_count: change.erasedPersonConnectionCount }),
           ...(confirmationCode === undefined
             ? {}
             : { confirmation_code: confirmationCode, erased_post_count: change.erasedPostCount }),

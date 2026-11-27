@@ -619,7 +619,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
   }),
   // feat-instagram-dm-sending MC10 (WC-34): the channel connection's daily token check — the hourly
   // sweep and one check per due connection ride one queue (it replaced the launch's daily
-  // Instagram account check, IA8), with the 10-minute webhook subscription sweep (WC-25, R40). Never paused (F3): a check that meets
+  // Instagram account check, IA8), with the 10-minute webhook subscription sweep (WC-25, R40) and
+  // the every-minute paced callback checks (fix-dm-engine-hardening CC4). Never paused (F3): a check that meets
   // Meta down returns `deferred` and the next sweep adds it again. Every Meta call runs between two
   // short organization contexts, never inside one. Off until the Meta app is configured.
   retentionDefinition({
@@ -633,6 +634,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         connectionService: workerContainers.appDomain.channelConnectionService,
         accountPort: workerContainers.appDomain.channelAccountService,
         usageService: workerContainers.appDomain.channelConnectionUsageService,
+        // fix-dm-engine-hardening CC4 (WC-21): the paced callback checks revoke through it.
+        metaCallbackService: workerContainers.appDomain.channelConnectionMetaCallbackService,
         // WC-25 (R40): the 10-minute webhook subscription sweep rides this queue since the launch
         // daily check was retired (R40 × R51 merge).
         webhookSubscriptionSweep: () => runInstagramWebhookSubscriptionCheckSweep(),

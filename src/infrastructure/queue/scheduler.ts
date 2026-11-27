@@ -75,6 +75,7 @@ import { STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME } from '@/domains/billing/sub-d
 import { STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-retention.constants.js';
 import { AUDIT_EXPORT_QUEUE_NAME } from '@/domains/audit/workers/audit-export.constants.js';
 import { CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME } from '@/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.js';
+import { CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import {
   CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME,
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
@@ -259,6 +260,11 @@ const DEFAULT_CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_CRON = '0 * * * *';
  * check is handed to the task queue, spread over the window by account.
  */
 const DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON = '*/10 * * * *';
+/**
+ * fix-dm-engine-hardening CC4 (WC-21): every minute, the paced callback-check duty works the token
+ * checks Meta's callbacks queued — at most N a minute, by Meta's app-wide usage. A fixed cadence.
+ */
+const DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON = '* * * * *';
 /**
  * Launch D8 (routes-final § 3.B AU25, WC-13): every hour, cancel the runs that have waited more
  * than 7 days. A fixed cadence, not a setting.
@@ -827,6 +833,16 @@ export function getScheduledJobs(): ScheduledJob[] {
         schedulerId: 'instagram-webhook-subscription-sweep',
         jobName: INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
         cronPattern: DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON,
+      },
+    }),
+    // The paced callback checks ride the same queue (fix-dm-engine-hardening CC4, WC-21).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME,
+        schedulerId: 'channel-connection-callback-checks',
+        jobName: CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON,
       },
     }),
     ...getAutomationCleanupScheduledJobs(timezone),

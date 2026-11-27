@@ -31,8 +31,9 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
  *   `app.fn_create_daily_partitions` (the migration's first parts, then the shared upkeep). Every
  *   key carries the partition key — primary key `(id, created_at)`, unique `(public_id, created_at)`.
  * - The repeat guard lives in `app.instagram_webhook_event_keys` (WH20), not here.
- * - The body (`payload`) is set exactly while the event waits or failed (WH22,
- *   `chk_instagram_webhook_events_body`); `intake_group` is generated from the kind (WH11).
+ * - The body (`payload`) is set while the event waits or failed (WH22); a done event holds none, or
+ *   its masked copy with `payload_expires_at` (fix-dm-engine-hardening WH4) —
+ *   `chk_instagram_webhook_events_body`; `intake_group` is generated from the kind (WH11).
  * - RLS on the parent: the organization policy, plus the retention sweep arm in `USING` only (the
  *   stuck-event pick-up's cross-organization read).
  */
@@ -69,10 +70,16 @@ export const instagram_webhook_events = appSchema
       /** A failed event's next try (WH21); set only while `failed`. */
       next_attempt_at: timestamp('next_attempt_at', { withTimezone: true }),
       /**
-       * The event item as received, kept only while the event waits or failed and cleared when it is
-       * done (WH22) — the masking runs in the serializer only (5.B.10).
+       * The event item as received while the event waits or failed (WH22). When it is done: cleared
+       * — or, with `SCALED_SWEEPS_ENABLED` (fix-dm-engine-hardening WH4, D7), replaced by its masked
+       * copy and kept until {@link payload_expires_at}. Route 62 masks it again on the way out.
        */
       payload: jsonb('payload'),
+      /**
+       * When a done event's masked payload goes (processed + 72 h, fix-dm-engine-hardening WH4,
+       * WC-17): the hourly app clean-up clears both; `NULL` when no masked payload is kept.
+       */
+      payload_expires_at: timestamp('payload_expires_at', { withTimezone: true }),
       /** Meta's own time: the item's `timestamp`, else the entry's `time`. */
       occurred_at: timestamp('occurred_at', { withTimezone: true }),
       /** Set exactly when the status is final (`processed`, `skipped`, `failed`). */
@@ -119,13 +126,25 @@ export const instagram_webhook_events = appSchema
       index('idx_instagram_webhook_events_next_attempt_at')
         .on(table.next_attempt_at)
         .where(sql`${table.status} = 'failed' AND ${table.next_attempt_at} IS NOT NULL`),
+      // The masked payload's clean-up (fix-dm-engine-hardening WH4, WC-17): done events whose
+      // masked payload is kept, by when it goes.
+      index('idx_instagram_webhook_events_payload_expires_at')
+        .on(table.payload_expires_at)
+        .where(
+          sql`${table.payload_expires_at} IS NOT NULL AND ${table.status} IN ('processed', 'skipped')`,
+        ),
+      // Waiting events per conversation (fix-dm-engine-hardening WH10): her oldest waiting event —
+      // the per-conversation head R19 builds on.
+      index('idx_instagram_webhook_events_waiting_conversation')
+        .on(table.channel_account_id, table.contact_instagram_user_id, table.created_at)
+        .where(sql`${table.status} IN ('received', 'queued')`),
       // The inbound flood count (WH16): her message events of the last minute.
       index('idx_instagram_webhook_events_flood')
         .on(table.channel_account_id, table.contact_instagram_user_id, table.created_at)
         .where(sql`${table.intake_group} = 'messages'`),
       check(
         'chk_instagram_webhook_events_kind',
-        sql`${table.event_kind} IN ('comment', 'live_comment', 'message', 'story_reply', 'story_mention', 'shared_post', 'postback', 'ice_breaker', 'referral', 'reaction', 'echo', 'edit', 'unknown')`,
+        sql`${table.event_kind} IN ('comment', 'live_comment', 'message', 'story_reply', 'story_mention', 'shared_post', 'postback', 'ice_breaker', 'referral', 'reaction', 'echo', 'edit', 'unsend', 'unknown')`,
       ),
       check(
         'chk_instagram_webhook_events_status',
@@ -133,7 +152,7 @@ export const instagram_webhook_events = appSchema
       ),
       check(
         'chk_instagram_webhook_events_skip_reason',
-        sql`${table.skip_reason} IS NULL OR ${table.skip_reason} IN ('automation_disabled', 'account_disconnected', 'own_comment', 'edit', 'unsupported', 'flood')`,
+        sql`${table.skip_reason} IS NULL OR ${table.skip_reason} IN ('automation_disabled', 'account_disconnected', 'own_comment', 'edit', 'unsupported', 'flood', 'erased', 'unsent')`,
       ),
       check(
         'chk_instagram_webhook_events_skipped',
@@ -153,7 +172,8 @@ export const instagram_webhook_events = appSchema
       ),
       check(
         'chk_instagram_webhook_events_body',
-        sql`(${table.status} IN ('received', 'queued', 'failed')) = (${table.payload} IS NOT NULL)`,
+        sql`(${table.status} IN ('received', 'queued', 'failed') AND ${table.payload} IS NOT NULL)
+          OR (${table.status} IN ('processed', 'skipped') AND (${table.payload} IS NULL) = (${table.payload_expires_at} IS NULL))`,
       ),
       check(
         'chk_instagram_webhook_events_next_attempt',

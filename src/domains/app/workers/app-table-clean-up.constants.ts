@@ -23,6 +23,11 @@ export const APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN = {
   instagramSendStops: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
   contactTagEvents: 250_000,
   messageMonthCounts: 500_000,
+  /**
+   * Masked webhook payloads cleared 72 h after processing (fix-dm-engine-hardening WC-17): about
+   * 0.5 million events a day at target → 1,000,000.
+   */
+  instagramWebhookPayloads: 1_000_000,
 } as const;
 
 /**

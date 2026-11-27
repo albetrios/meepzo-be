@@ -310,6 +310,39 @@ export class AutomationRunRepository {
   }
 
   /**
+   * The contact's open runs (`running` / `waiting`) the event with this key last moved, locked
+   * `FOR UPDATE` — the runs an unsent message started (fix-dm-engine-hardening WH5). Her contact and
+   * the automations of her open runs are locked first (D47).
+   */
+  async lockOpenRunsMovedByEvent({
+    organizationId,
+    contactId,
+    eventKey,
+    since,
+  }: {
+    organizationId: number;
+    contactId: number;
+    eventKey: string;
+    /** Only runs started since then can carry the key — prunes old parts. */
+    since: Date;
+  }): Promise<AutomationRunRow[]> {
+    return this.db()
+      .select()
+      .from(automation_runs)
+      .where(
+        and(
+          eq(automation_runs.organization_id, organizationId),
+          eq(automation_runs.contact_id, contactId),
+          gte(automation_runs.started_at, since),
+          eq(automation_runs.last_instagram_event_key, eventKey),
+          OPEN_RUN,
+        ),
+      )
+      .orderBy(asc(automation_runs.started_at), asc(automation_runs.id))
+      .for('update');
+  }
+
+  /**
    * Writes `changes` to one run, stamping `updated_at`; returns the run, or `null` when absent. Never
    * ends a run: an ended status throws — a run ends only through {@link writeEnd} (AU1).
    */

@@ -32,6 +32,7 @@ import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
 import { channel_connection_tokens } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.schema.js';
+import { channel_connection_checks } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.schema.js';
 import { channel_connection_usages } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.schema.js';
 import { instagram_account_settings } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.schema.js';
 import { instagram_media } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.schema.js';
@@ -607,6 +608,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const channelConnectionIds = { organizationA: 0, organizationB: 0 };
   const channelConnectionTokenIds = { organizationA: 0, organizationB: 0 };
   const channelConnectionUsageIds = { organizationA: 0, organizationB: 0 };
+  const channelConnectionCheckIds = { organizationA: 0, organizationB: 0 };
   const channelAccountIds = { organizationA: 0, organizationB: 0 };
   const instagramAccountIds = { organizationA: 0, organizationB: 0 };
   const instagramSettingsIds = { organizationA: 0, organizationB: 0 };
@@ -645,6 +647,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
         read_at: new Date(),
       })
       .returning();
+    // One pending callback token check (fix-dm-engine-hardening R20).
+    const [connectionCheck] = await database
+      .insert(channel_connection_checks)
+      .values({
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        reason: 'deauthorize',
+      })
+      .returning();
+    channelConnectionCheckIds[side] = connectionCheck!.id;
     // The channel account (R5) the Instagram account extends, 1:1.
     const [channelAccount] = await database
       .insert(channel_accounts)
@@ -714,6 +726,10 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'channel_connections' }),
     channelConnectionIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connection_checks' }),
+    channelConnectionCheckIds,
   );
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'channel_connection_tokens' }),

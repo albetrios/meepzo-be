@@ -33,6 +33,7 @@ export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   reaction: 'reaction',
   echo: 'owner_message',
   edit: null,
+  unsend: 'unsend',
   unknown: null,
 } as const satisfies Record<InstagramWebhookEventKind, ChannelInboundEventKind | null>;
 
@@ -129,6 +130,13 @@ export type InstagramWebhookEventDispatch =
       echoText: string | null;
       /** The echo's first attachment's type (`image`, …); `null` when none. */
       echoAttachmentType: string | null;
+    }
+  | {
+      /** She took a message back (`is_deleted`, fix-dm-engine-hardening WH5). */
+      inboundKind: 'unsend';
+      contactInstagramUserId: string;
+      /** The `mid` of the message she took back. */
+      instagramMessageId: string;
     };
 
 /** What a message hands on beside its kind: her text, the quick reply's payload, an email. */
@@ -436,8 +444,8 @@ function readOwnerMessage({
  * - **Failure modes:** throws {@link InstagramWebhookEventPermanentError}
  *   (`event_payload_invalid:<reason>`) for an event no retry can handle: no person, a comment
  *   without its digits-only id or post, a message without `message`, a story reply without its
- *   story id, a postback without `postback`, a referral without `referral`, an echo without `mid`,
- *   or a kind that never crosses the seam (`edit`, `unknown`).
+ *   story id, a postback without `postback`, a referral without `referral`, an echo or an unsend
+ *   without `mid`, or a kind that never crosses the seam (`edit`, `unknown`).
  * - **Side effects:** none; pure. Never logs — the payload holds personal data (WH6).
  * - **Notes:** an Instagram id must be digits, as the run and comment-log columns require.
  */
@@ -470,6 +478,11 @@ export function readInstagramWebhookEventDispatch({
       return { inboundKind: 'reaction', contactInstagramUserId: person };
     case 'owner_message':
       return readOwnerMessage(read);
+    case 'unsend': {
+      const instagramMessageId = readOptionalId(asMetaObject(readMessagingItem(item).message)?.mid);
+      if (instagramMessageId === null) throw invalidPayload('unsend_mid_missing');
+      return { inboundKind: 'unsend', contactInstagramUserId: person, instagramMessageId };
+    }
     default:
       throw invalidPayload(`unhandled_kind:${eventKind}`);
   }

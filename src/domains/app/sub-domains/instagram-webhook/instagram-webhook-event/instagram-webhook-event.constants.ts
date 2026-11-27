@@ -1,8 +1,9 @@
 /**
  * Every value of `app.instagram_webhook_events.event_kind` (feat-instagram-dm-sending routes-final
- * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 13 values,
- * `read` gone (read receipts are never saved). Mirrors `chk_instagram_webhook_events_kind` and
- * route 62's `event_kind` filter.
+ * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 14 values,
+ * `read` gone (read receipts are never saved); `unsend` (her message taken back, `is_deleted`) since
+ * fix-dm-engine-hardening WH5, with `SCALED_SWEEPS_ENABLED`. Mirrors
+ * `chk_instagram_webhook_events_kind` and route 62's `event_kind` filter.
  */
 export const INSTAGRAM_WEBHOOK_EVENT_KINDS = [
   'comment',
@@ -17,6 +18,7 @@ export const INSTAGRAM_WEBHOOK_EVENT_KINDS = [
   'reaction',
   'echo',
   'edit',
+  'unsend',
   'unknown',
 ] as const;
 
@@ -40,6 +42,7 @@ export const INSTAGRAM_MESSAGING_EVENT_KINDS: ReadonlySet<InstagramWebhookEventK
   'reaction',
   'echo',
   'edit',
+  'unsend',
 ]);
 
 /**
@@ -79,7 +82,9 @@ export const INSTAGRAM_WEBHOOK_EVENT_WAITING_STATUSES = [
 /**
  * Every value of `app.instagram_webhook_events.skip_reason` (feat-instagram-dm-sending § 5.B.3,
  * WH18): the automation switch off, an account revoked before intake, the account's own comment
- * (P24), an edit, an unsupported item, or the inbound flood guard (WH16). `echo`, `read_receipt` and
+ * (P24), an edit, an unsupported item, the inbound flood guard (WH16), and — fix-dm-engine-hardening,
+ * with `SCALED_SWEEPS_ENABLED` — `erased` (her Meta time is before her contact's erasure, WH6) and
+ * `unsent` (she took the message back before it was taken in, WH5). `echo`, `read_receipt` and
  * `reaction` are gone. `unknown_account` is not one — an unknown or revoked account's events are
  * never stored (WH3). Mirrors `chk_instagram_webhook_events_skip_reason`.
  */
@@ -90,7 +95,22 @@ export const INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS = [
   'edit',
   'unsupported',
   'flood',
+  'erased',
+  'unsent',
 ] as const;
 
 /** One value of {@link INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS}. */
 export type InstagramWebhookEventSkipReason = (typeof INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS)[number];
+
+/**
+ * The prefix of an unsend's key (`unsend:<mid>`, fix-dm-engine-hardening WH5): the key row is also
+ * the marker that keeps her later-arriving message from starting anything.
+ */
+export const INSTAGRAM_WEBHOOK_UNSEND_KEY_PREFIX = 'unsend';
+
+/**
+ * The prefix of a contact erasure's marker key (`erased:<her Instagram id>`, fix-dm-engine-hardening
+ * WH6): written in the erase's commit; its `received_at` is the erasure time intake compares an
+ * event's Meta time with.
+ */
+export const INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX = 'erased';

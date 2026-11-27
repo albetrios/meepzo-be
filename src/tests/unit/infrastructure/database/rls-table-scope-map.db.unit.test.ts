@@ -75,6 +75,12 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // Callback token checks (fix-dm-engine-hardening R20): organization-scoped, plus the paced duty's
+  // and the 90-day clean-up's arm.
+  'app.channel_connection_checks': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
   // Bulk actions (fix-dm-engine-hardening R11): organization-scoped, plus the resume duty's and the
   // 90-day clean-up's arm.
   'app.contact_bulk_actions': [

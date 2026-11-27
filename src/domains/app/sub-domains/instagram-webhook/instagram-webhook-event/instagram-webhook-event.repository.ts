@@ -47,6 +47,7 @@ import {
 } from './instagram-webhook-event.constants.js';
 import type { InstagramWebhookEventListFilters } from './instagram-webhook-event.types.js';
 import type { ChannelInboundBacklogPort } from '@/domains/app/app.channel-ports.js';
+import { INSTAGRAM_WEBHOOK_EVENT_MASKED_PAYLOAD_KEEP_HOURS } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 
 /** One `app.instagram_webhook_events` row as Drizzle reads it. */
 export type InstagramWebhookEventRow = typeof instagram_webhook_events.$inferSelect;
@@ -147,6 +148,26 @@ export const INSTAGRAM_WEBHOOK_EVENT_ATTEMPTS_EXHAUSTED_ERROR = 'processing_atte
 /** The longest `error_message` the column holds. */
 const ERROR_MESSAGE_MAX_LENGTH = 2000;
 
+/**
+ * A done event's masked payload to keep (fix-dm-engine-hardening WH4, D7): `null` (the default)
+ * clears the body as before.
+ */
+interface MaskedPayloadKeep {
+  maskedPayload?: Record<string, unknown> | null;
+}
+
+/**
+ * The body columns of a done event: none, or the masked copy kept until
+ * `payload_expires_at` — the expiry a replayed event already carries is kept (WH4).
+ */
+function donePayloadColumns(maskedPayload: Record<string, unknown> | null) {
+  if (maskedPayload === null) return { payload: null, payload_expires_at: null };
+  return {
+    payload: maskedPayload,
+    payload_expires_at: sql`coalesce(${instagram_webhook_events.payload_expires_at}, now() + make_interval(hours => ${INSTAGRAM_WEBHOOK_EVENT_MASKED_PAYLOAD_KEEP_HOURS}))`,
+  };
+}
+
 /** The sort the list's cursor fingerprint names (route 62 has one order). */
 const LIST_SORT = 'received_at';
 
@@ -157,6 +178,14 @@ const LIST_SORT = 'received_at';
  * then land before `created_at` and break `chk_instagram_webhook_events_updated`.
  */
 const eventUpdatedAtTimestamp = databaseUpdatedAtTimestamp(instagram_webhook_events.created_at);
+
+/** A done event whose masked payload's keep time has passed by the database's clock (WC-17). */
+function expiredMaskedPayload(): SQL {
+  return and(
+    inArray(instagram_webhook_events.status, ['processed', 'skipped']),
+    sql`${instagram_webhook_events.payload_expires_at} <= now()`,
+  ) as SQL;
+}
 
 /** The rows of a raw `execute()` result. */
 function rowsOf<T>(result: unknown): T[] {
@@ -445,9 +474,15 @@ export class InstagramWebhookEventRepository {
     channelAccountId,
     contactInstagramUserId,
     since,
+    before,
   }: InstagramWebhookEventAccountKey & {
     contactInstagramUserId: string;
     since: Date;
+    /**
+     * The window's end, exclusive (fix-dm-engine-hardening WH1): only events received before it
+     * count — a late event never counts the messages saved after it. Absent: no end.
+     */
+    before?: Date | undefined;
   }): Promise<number> {
     const [row] = await this.db()
       .select({ count: sql<number>`count(*)::int` })
@@ -459,6 +494,7 @@ export class InstagramWebhookEventRepository {
           eq(instagram_webhook_events.contact_instagram_user_id, contactInstagramUserId),
           eq(instagram_webhook_events.intake_group, 'messages'),
           gte(instagram_webhook_events.created_at, since),
+          ...(before === undefined ? [] : [lt(instagram_webhook_events.created_at, before)]),
           sql`${instagram_webhook_events.event_kind} <> 'echo'`,
         ),
       );
@@ -563,14 +599,18 @@ export class InstagramWebhookEventRepository {
 
   /**
    * Marks a claimed event `processed` (WH12 step 4) and clears its body in the same statement
-   * (WH22). `false` when the claim no longer holds.
+   * (WH22) — or keeps its masked copy for 72 h (fix-dm-engine-hardening WH4). `false` when the claim
+   * no longer holds.
    */
-  async markProcessed(claim: InstagramWebhookEventClaimKey): Promise<boolean> {
+  async markProcessed({
+    maskedPayload = null,
+    ...claim
+  }: InstagramWebhookEventClaimKey & MaskedPayloadKeep): Promise<boolean> {
     const rows = await this.db()
       .update(instagram_webhook_events)
       .set({
         status: 'processed',
-        payload: null,
+        ...donePayloadColumns(maskedPayload),
         processed_at: databaseNowTimestamp,
         updated_at: eventUpdatedAtTimestamp,
       })
@@ -581,21 +621,23 @@ export class InstagramWebhookEventRepository {
 
   /**
    * Marks a claimed event `skipped` with its reason — the account's switch went off, or it is no
-   * longer `connected`, while the event waited (WH12 step 2) — and clears its body (WH22). `false`
-   * when the claim no longer holds.
+   * longer `connected`, while the event waited (WH12 step 2) — and clears its body (WH22), or keeps
+   * its masked copy for 72 h (fix-dm-engine-hardening WH4). `false` when the claim no longer holds.
    */
   async markSkipped({
     skipReason,
+    maskedPayload = null,
     ...claim
-  }: InstagramWebhookEventClaimKey & {
-    skipReason: InstagramWebhookEventSkipReason;
-  }): Promise<boolean> {
+  }: InstagramWebhookEventClaimKey &
+    MaskedPayloadKeep & {
+      skipReason: InstagramWebhookEventSkipReason;
+    }): Promise<boolean> {
     const rows = await this.db()
       .update(instagram_webhook_events)
       .set({
         status: 'skipped',
         skip_reason: skipReason,
-        payload: null,
+        ...donePayloadColumns(maskedPayload),
         processed_at: databaseNowTimestamp,
         updated_at: eventUpdatedAtTimestamp,
       })
@@ -825,6 +867,292 @@ export class InstagramWebhookEventRepository {
       .where(and(due, sql`${triggerTime} <= ${retryUntilAfter.toISOString()}::timestamptz`))
       .returning({ id: instagram_webhook_events.id });
     return { retried, endedCount: ended.length };
+  }
+
+  /**
+   * The database's clock (fix-dm-engine-hardening WH9, K13): `now()` — the unit's start time — so
+   * the replay guard and a time-less event's day never read a drifting server clock.
+   */
+  async readDatabaseNow(): Promise<Date> {
+    const result = await this.db().execute(sql`SELECT now() AS now`);
+    const [row] = rowsOf<{ now: Date | string }>(result);
+    return row === undefined ? new Date() : new Date(row.now);
+  }
+
+  /**
+   * The stuck-event pick-up's indexed due scan (fix-dm-engine-hardening WH10): each (channel account,
+   * kind group)'s oldest waiting event — one index probe per group through
+   * `idx_instagram_webhook_events_pending` (a skip scan), never an aggregate over every waiting row —
+   * then (1) the oldest waiting event's age per kind group, and (2) the groups of live organizations
+   * whose head arrived more than `stuckAfterMinutes` ago and no run holds (`leaseMinutes`), oldest
+   * first, at most `limit`. Runs only on a retention handle (the sweep arm in `USING`).
+   *
+   * @remarks
+   * Notes: the head is what a strict-order claim takes next; a comment group whose head is leased
+   * has a job working it, whose follow-up takes the rest.
+   */
+  async scanWaitingHeads({
+    stuckAfterMinutes,
+    leaseMinutes,
+    limit,
+  }: {
+    stuckAfterMinutes: number;
+    leaseMinutes: number;
+    limit: number;
+  }): Promise<{
+    stuck: InstagramWebhookStuckAccount[];
+    oldestWaitingSecondsByGroup: Partial<Record<InstagramWebhookEventIntakeGroup, number>>;
+  }> {
+    const result = await this.db().execute(sql`
+      WITH RECURSIVE heads AS (
+        (SELECT organization_id, channel_account_id, intake_group, created_at, last_attempted_at
+           FROM app.instagram_webhook_events
+          WHERE status IN ('received', 'queued')
+          ORDER BY channel_account_id, intake_group, created_at, id
+          LIMIT 1)
+        UNION ALL
+        SELECT next_head.*
+          FROM heads,
+          LATERAL (
+            SELECT organization_id, channel_account_id, intake_group, created_at, last_attempted_at
+              FROM app.instagram_webhook_events AS event
+             WHERE event.status IN ('received', 'queued')
+               AND (event.channel_account_id, event.intake_group)
+                   > (heads.channel_account_id, heads.intake_group)
+             ORDER BY event.channel_account_id, event.intake_group, event.created_at, event.id
+             LIMIT 1
+          ) AS next_head
+      ),
+      live_heads AS MATERIALIZED (
+        SELECT heads.*, organization.public_id AS organization_public_id,
+               account.public_id AS channel_account_public_id
+          FROM heads
+          JOIN tenancy.organizations AS organization
+            ON organization.id = heads.organization_id AND organization.deleted_at IS NULL
+          JOIN app.channel_accounts AS account
+            ON account.organization_id = heads.organization_id
+           AND account.id = heads.channel_account_id
+      )
+      SELECT 'oldest' AS row_kind, intake_group, NULL AS organization_public_id,
+             NULL AS channel_account_public_id,
+             extract(epoch FROM now() - min(created_at))::float8 AS waiting_seconds
+        FROM live_heads
+       GROUP BY intake_group
+      UNION ALL
+      (SELECT 'stuck', intake_group, organization_public_id, channel_account_public_id,
+              extract(epoch FROM now() - created_at)::float8
+         FROM live_heads
+        WHERE created_at <= now() - make_interval(mins => ${stuckAfterMinutes})
+          AND (last_attempted_at IS NULL
+               OR last_attempted_at <= now() - make_interval(mins => ${leaseMinutes}))
+        ORDER BY created_at
+        LIMIT ${limit})
+    `);
+    const stuck: InstagramWebhookStuckAccount[] = [];
+    const oldestWaitingSecondsByGroup: Partial<Record<InstagramWebhookEventIntakeGroup, number>> =
+      {};
+    for (const row of rowsOf<{
+      row_kind: string;
+      intake_group: InstagramWebhookEventIntakeGroup;
+      organization_public_id: string | null;
+      channel_account_public_id: string | null;
+      waiting_seconds: number | string;
+    }>(result)) {
+      if (row.row_kind === 'oldest') {
+        oldestWaitingSecondsByGroup[row.intake_group] = Math.max(0, Number(row.waiting_seconds));
+      } else if (row.organization_public_id !== null && row.channel_account_public_id !== null) {
+        stuck.push({
+          organizationPublicId: row.organization_public_id,
+          channelAccountPublicId: row.channel_account_public_id,
+          intakeGroup: row.intake_group,
+        });
+      }
+    }
+    return { stuck, oldestWaitingSecondsByGroup };
+  }
+
+  /**
+   * The done events whose masked payload expired by the database's clock (fix-dm-engine-hardening
+   * WH4, WC-17), oldest expiry first, at most `limit` — with their organization's public id and row
+   * keys, for the clear in each organization's own scope. Runs only on a retention handle: the sweep
+   * arm is in `USING` only, so it reads and cannot change them. Served by
+   * `idx_instagram_webhook_events_payload_expires_at`.
+   */
+  async listExpiredMaskedPayloads({ limit }: { limit: number }): Promise<
+    {
+      organizationId: number;
+      organizationPublicId: string;
+      eventId: number;
+      createdAt: Date;
+    }[]
+  > {
+    return this.db()
+      .select({
+        organizationId: instagram_webhook_events.organization_id,
+        organizationPublicId: organizations.public_id,
+        eventId: instagram_webhook_events.id,
+        createdAt: instagram_webhook_events.created_at,
+      })
+      .from(instagram_webhook_events)
+      .innerJoin(organizations, eq(organizations.id, instagram_webhook_events.organization_id))
+      .where(expiredMaskedPayload())
+      .orderBy(instagram_webhook_events.payload_expires_at)
+      .limit(limit);
+  }
+
+  /**
+   * How many seconds the oldest expired masked payload is past its `payload_expires_at`
+   * (fix-dm-engine-hardening WC-17) — the clean-up's "oldest row past its keep time" gauge; `0` when
+   * none is due. A retention handle.
+   */
+  async readMaskedPayloadOverdueSeconds(): Promise<number> {
+    const [row] = await this.db()
+      .select({
+        seconds: sql<number>`coalesce(extract(epoch FROM now() - min(${instagram_webhook_events.payload_expires_at})), 0)::float8`,
+      })
+      .from(instagram_webhook_events)
+      .where(expiredMaskedPayload());
+    return Math.max(0, Number(row?.seconds ?? 0));
+  }
+
+  /**
+   * Removes the expired masked payloads of the given events in one organization
+   * (fix-dm-engine-hardening WH4, WC-17): payload and `payload_expires_at` cleared, keyed by
+   * `(id, created_at)` and re-checking the expiry. Answers how many it cleared. An organization
+   * handle (the clear is an update, which the sweep arm cannot do).
+   */
+  async clearExpiredMaskedPayloads({
+    organizationId,
+    events,
+  }: {
+    organizationId: number;
+    events: readonly { eventId: number; createdAt: Date }[];
+  }): Promise<number> {
+    if (events.length === 0) return 0;
+    const rows = await this.db()
+      .update(instagram_webhook_events)
+      .set({ payload: null, payload_expires_at: null, updated_at: eventUpdatedAtTimestamp })
+      .where(
+        and(
+          eq(instagram_webhook_events.organization_id, organizationId),
+          or(
+            ...events.map((event) =>
+              and(
+                eq(instagram_webhook_events.id, event.eventId),
+                eq(instagram_webhook_events.created_at, event.createdAt),
+              ),
+            ),
+          ),
+          expiredMaskedPayload(),
+        ),
+      )
+      .returning({ id: instagram_webhook_events.id });
+    return rows.length;
+  }
+
+  /**
+   * The operator replay's read (fix-dm-engine-hardening WH4): one organization's done events that
+   * still hold their masked payload, received in `[receivedFrom, receivedTo)`, optionally of one
+   * channel account, oldest first, at most `limit` — with their row keys. Runs on a retention handle
+   * (maintenance scope): it reads and cannot change them.
+   */
+  async listReplayableEvents({
+    organizationPublicId,
+    channelAccountPublicId,
+    receivedFrom,
+    receivedTo,
+    limit,
+  }: {
+    organizationPublicId: string;
+    channelAccountPublicId?: string | undefined;
+    receivedFrom: Date;
+    receivedTo: Date;
+    limit: number;
+  }): Promise<
+    {
+      organizationId: number;
+      eventId: number;
+      createdAt: Date;
+      channelAccountPublicId: string;
+    }[]
+  > {
+    return this.db()
+      .select({
+        organizationId: instagram_webhook_events.organization_id,
+        eventId: instagram_webhook_events.id,
+        createdAt: instagram_webhook_events.created_at,
+        channelAccountPublicId: channel_accounts.public_id,
+      })
+      .from(instagram_webhook_events)
+      .innerJoin(organizations, eq(organizations.id, instagram_webhook_events.organization_id))
+      .innerJoin(
+        channel_accounts,
+        and(
+          eq(channel_accounts.organization_id, instagram_webhook_events.organization_id),
+          eq(channel_accounts.id, instagram_webhook_events.channel_account_id),
+        ),
+      )
+      .where(
+        and(
+          eq(organizations.public_id, organizationPublicId),
+          ...(channelAccountPublicId === undefined
+            ? []
+            : [eq(channel_accounts.public_id, channelAccountPublicId)]),
+          gte(instagram_webhook_events.created_at, receivedFrom),
+          lt(instagram_webhook_events.created_at, receivedTo),
+          inArray(instagram_webhook_events.status, ['processed', 'skipped']),
+          sql`${instagram_webhook_events.payload_expires_at} > now()`,
+        ),
+      )
+      .orderBy(instagram_webhook_events.created_at, instagram_webhook_events.id)
+      .limit(limit);
+  }
+
+  /**
+   * The operator replay's write in one organization (fix-dm-engine-hardening WH4): the given done
+   * events that still hold their masked payload go back to `received` — tries from 0, no claim, no
+   * error, no skip reason — keeping the payload and its expiry, so intake takes them in again.
+   * Answers the ids and kind groups it sent back. An organization handle.
+   */
+  async returnEventsForReplay({
+    organizationId,
+    events,
+  }: {
+    organizationId: number;
+    events: readonly { eventId: number; createdAt: Date }[];
+  }): Promise<InstagramWebhookRetriedEvent[]> {
+    if (events.length === 0) return [];
+    return this.db()
+      .update(instagram_webhook_events)
+      .set({
+        status: 'received',
+        skip_reason: null,
+        error_message: null,
+        processed_at: null,
+        attempt_count: 0,
+        last_attempted_at: null,
+        next_attempt_at: null,
+        updated_at: eventUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          eq(instagram_webhook_events.organization_id, organizationId),
+          or(
+            ...events.map((event) =>
+              and(
+                eq(instagram_webhook_events.id, event.eventId),
+                eq(instagram_webhook_events.created_at, event.createdAt),
+              ),
+            ),
+          ),
+          inArray(instagram_webhook_events.status, ['processed', 'skipped']),
+          sql`${instagram_webhook_events.payload_expires_at} > now()`,
+        ),
+      )
+      .returning({
+        eventId: instagram_webhook_events.id,
+        intakeGroup: sql<InstagramWebhookEventIntakeGroup>`${instagram_webhook_events.intake_group}`,
+      });
   }
 
   /**

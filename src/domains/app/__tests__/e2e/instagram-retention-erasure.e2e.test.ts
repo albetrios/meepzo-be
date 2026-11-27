@@ -12,7 +12,7 @@ import {
   getBullMQKeyPrefix,
 } from '@/infrastructure/queue/connection.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
-import { getEnv } from '@/shared/config/env.config.js';
+import { env, getEnv } from '@/shared/config/env.config.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { SENSITIVE_REDACTION_PLACEHOLDER } from '@/shared/utils/security/sensitive-redaction.util.js';
@@ -21,21 +21,23 @@ import { runOrganizationTombstoneRetentionJob } from '@/domains/tenancy/sub-doma
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { AutomationCommentLogRepository } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.repository.js';
 import { RecordingSendingPort } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/recording-sending-port.factory.js';
-import { runAutomationRunWaitExpiryJob } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
 import { runAutomationTombstoneRetentionJob } from '@/domains/app/sub-domains/automation/workers/automation-tombstone-retention.processor.js';
 import { runAppTableCleanUpJob } from '@/domains/app/workers/app-table-clean-up.processor.js';
 import { INSTAGRAM_WEBHOOK_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
 import { runAppPartitionUpkeepJob } from '@/domains/app/workers/app-partition-upkeep.processor.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import {
+  ageRunWait,
   insertAutomationRun,
   readCommentLogRows,
   readRunEventTrail,
   readRunRow,
   readRunRows,
+  runWaitExpiryDutyRound,
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import {
   CONTACTS_PATH,
+  foldPendingTagCountDeltas,
   insertContact,
   insertInstagramAccount,
   readContactRow,
@@ -144,21 +146,38 @@ describe('Instagram retention and erasure flow (e2e)', () => {
   });
 
   /** Makes a waiting run look as if it waited since `days` ago. */
-  async function ageWait({ runId, days }: { runId: number; days: number }): Promise<void> {
-    const since = daysBefore({ from: new Date(), days });
-    await operatorQuery`
-      UPDATE app.automation_runs SET waiting_since_at = ${since} WHERE id = ${runId}`;
+  /** One round of the every-minute wait-expiry duty (fix-dm-engine-hardening R13, AU2). */
+  function runWaitCheck() {
+    return runWaitExpiryDutyRound(app.appDomain.automationRunService);
   }
 
-  function runWaitCheck(now: Date = new Date()) {
-    return runAutomationRunWaitExpiryJob({ runService: app.appDomain.automationRunService, now });
-  }
-
-  /** The organization's `app` rows but the webhook events (a contact erase leaves those, CQ1). */
+  /**
+   * The organization's `app` rows but the webhook events (a contact erase leaves those, CQ1) and
+   * their keys — which also hold her erasure marker `erased:<her id>` as long as her events are
+   * kept (fix-dm-engine-hardening WH6).
+   */
   async function readRowsWithoutWebhookEvents(organizationId: number) {
-    const { instagram_webhook_events: _events, ...rows } =
-      await readAppRowsOfOrganization(organizationId);
+    const {
+      instagram_webhook_events: _events,
+      instagram_webhook_event_keys: _keys,
+      ...rows
+    } = await readAppRowsOfOrganization(organizationId);
     return rows;
+  }
+
+  /** Whether she has a live contact on the team's account (none after her erase, WH6). */
+  async function hasLiveContact({
+    team,
+    person,
+  }: {
+    team: ConnectedInstagramTeam;
+    person: { instagramUserId: string };
+  }): Promise<boolean> {
+    const rows = await operatorQuery<Array<{ id: string }>>`
+      SELECT id FROM app.contacts
+       WHERE organization_id = ${team.organization.id}
+         AND instagram_user_id = ${person.instagramUserId}`;
+    return rows.length > 0;
   }
 
   describe('the 7-day wait (AC-12.1, AC-12.2)', () => {
@@ -182,13 +201,9 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       // Since R14 nothing is queued behind her email: the giveaway comment is logged
       // `waiting_for_other_email` (P132).
       expect(waiting).toMatchObject({ status: 'waiting', waiting_for: 'email' });
-      await ageWait({ runId: waiting.id, days: 8 });
+      await ageRunWait({ runId: waiting.id, days: 8 });
 
-      expect(await runWaitCheck()).toEqual({
-        scanned: 1,
-        cancelled: 1,
-        failedOrganizationCount: 0,
-      });
+      expect(await runWaitCheck()).toEqual({ done: 1, backlog: 0 });
 
       expect(await readRunRow(waiting.id)).toMatchObject({
         status: 'cancelled',
@@ -242,16 +257,18 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       const [silent, answering] = await readRunRows(team.organization.id);
       for (const run of [silent, answering]) {
         expect(run).toMatchObject({ status: 'waiting', waiting_for: 'email' });
-        await ageWait({ runId: run?.id ?? 0, days: 8 });
       }
-      // Morgan answers minutes before the hourly check.
+      // Morgan answers minutes before her 7 days end; Jordan stays silent past them. An answer
+      // after the 7 days answers nothing — intake ends that run first (fix-dm-engine-hardening R13).
+      await ageRunWait({ runId: answering?.id ?? 0, days: 7 - 5 / (24 * 60) });
       await say({
         app,
         team,
         messaging: [directMessageItem({ person: MORGAN, text: MORGAN.email })],
       });
+      await ageRunWait({ runId: silent?.id ?? 0, days: 8 });
 
-      expect(await runWaitCheck()).toMatchObject({ scanned: 1, cancelled: 1 });
+      expect(await runWaitCheck()).toEqual({ done: 1, backlog: 0 });
 
       expect(await readRunRow(silent?.id ?? 0)).toMatchObject({ cancel_reason: 'wait_expired' });
       expect(await readRunRow(answering?.id ?? 0)).toMatchObject({
@@ -266,7 +283,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         'status_changed:completed',
       ]);
       const before = await readAppRowsOfOrganization(team.organization.id);
-      expect(await runWaitCheck()).toMatchObject({ scanned: 0, cancelled: 0 });
+      expect(await runWaitCheck()).toEqual({ done: 0, backlog: 0 });
       expect(await readAppRowsOfOrganization(team.organization.id)).toEqual(before);
     });
 
@@ -293,7 +310,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       await operatorQuery`
         UPDATE tenancy.organizations SET deleted_at = now() WHERE id = ${team.organization.id}`;
 
-      expect(await runWaitCheck()).toMatchObject({ scanned: 0 });
+      expect(await runWaitCheck()).toEqual({ done: 0, backlog: 0 });
       expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting' });
     });
   });
@@ -356,7 +373,9 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       ).toEqual(
         logsBefore.map((log) => [log.id, log.instagram_media_id, log.instagram_comment_id]),
       );
-      // Nothing personal is left anywhere in the schema but the webhook events (AC-12.10).
+      // Nothing personal is left anywhere in the schema but the webhook events (AC-12.10), once the
+      // every-minute tag-count fold has applied the delete's deltas (fix-dm-engine-hardening R5).
+      await foldPendingTagCountDeltas(team.organization.id);
       const left = JSON.stringify(await readRowsWithoutWebhookEvents(team.organization.id));
       for (const value of [
         ...personalValuesOf(JORDAN),
@@ -413,7 +432,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       expect(await readWebhookEventRows(team)).toEqual([]);
     });
 
-    it('starts the person afresh: an event still waiting makes a new contact and never touches the erased one (CT9)', async () => {
+    it('never recreates her: an event still waiting from before her erasure is skipped `erased` and never touches the erased one (CT9; fix-dm-engine-hardening WH6)', async () => {
       const team = await connectInstagramTeam(app);
       mockInstagramConversation({ instagramAppUserId: team.profile.id, people: [JORDAN] });
       const automations = await historyAutomations({ team });
@@ -424,14 +443,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       await processInstagramEvents({ app, team });
 
       expect(await readRowsOfContact({ team, contact: jordan.contact })).toEqual(erasedBefore);
-      const fresh = await contactOf({ team, person: JORDAN });
-      expect(fresh.id).not.toBe(jordan.contact.id);
-      expect(fresh).toMatchObject({
-        username: JORDAN.username,
-        email: null,
-        phone: null,
-        tags: [],
-      });
+      expect(await hasLiveContact({ team, person: JORDAN })).toBe(false);
     });
 
     it.each([
@@ -507,7 +519,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     /** Long enough for a statement to reach the lock it waits for. */
     const waitForTheLock = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
 
-    it('the erase first: the event waits on her contact, then starts her afresh and never touches the erased one (CT9; R38)', async () => {
+    it('the erase first: the event waits on her contact, then is skipped `erased` — never recreating her — and never touches the erased one (CT9; R38; fix-dm-engine-hardening WH6)', async () => {
       const team = await connectInstagramTeam(app);
       await liveAutomation({ team, name: 'Every comment' });
       const isErasing = createGate();
@@ -551,12 +563,10 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       mayCommit.open();
 
       expect((await erase)?.statusCode).toBe(204);
-      expect(await processed).toMatchObject({ processedEventCount: 1 });
-      // The event waited for the erase, then — like any event still waiting — started her afresh.
-      const fresh = await contactOf({ team, person: JORDAN });
-      expect(fresh.id).not.toBe(erasedContactId);
-      const runs = await readRunRows(team.organization.id);
-      expect(runs.every((run) => run.contact_id === fresh.id)).toBe(true);
+      expect(await processed).toMatchObject({ processedEventCount: 0, skippedEventCount: 1 });
+      // The event waited for the erase, then found her erasure marker under the lock: it happened
+      // before the erase, so it is skipped and starts nothing (WH6).
+      expect(await hasLiveContact({ team, person: JORDAN })).toBe(false);
       const rows = await readRowsWithoutWebhookEvents(team.organization.id);
       const erased = rows.contacts?.find((contact) => contact.id === erasedContactId);
       expect(erased?.deleted_at).not.toBeNull();
@@ -634,6 +644,18 @@ describe('Instagram retention and erasure flow (e2e)', () => {
   }
 
   describe("Meta's data deletion (AC-12.7; D22, D24)", () => {
+    // The launch's direct revoke: pinned to META_CALLBACK_VERIFY_ENABLED off — verify before revoke
+    // (fix-dm-engine-hardening R20) is covered by channel-connection-meta-callback-verify.
+    const savedCallbackVerify = env.META_CALLBACK_VERIFY_ENABLED;
+
+    beforeAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = false;
+    });
+
+    afterAll(() => {
+      env.META_CALLBACK_VERIFY_ENABLED = savedCallbackVerify;
+    });
+
     it("erases the account's token, profile and posts, and touches no contact, run, log or event", async () => {
       const team = await connectInstagramTeam(app);
       mockInstagramConversation({ instagramAppUserId: team.profile.id, people: [JORDAN] });
@@ -692,6 +714,20 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     });
   });
 
+  /**
+   * The tables the organization-delete fixture writes no row to: Meta's usage (only answers carrying
+   * the usage headers write it — the mocks send none) and the fix-dm-engine-hardening tables whose
+   * rows only a flag-driven path writes (tag-count deltas, held echoes, bulk actions, callback
+   * checks).
+   */
+  const TABLES_THIS_FIXTURE_LEAVES_EMPTY: ReadonlySet<string> = new Set([
+    'channel_connection_usages',
+    'contact_tag_count_deltas',
+    'instagram_unmatched_echoes',
+    'contact_bulk_actions',
+    'channel_connection_checks',
+  ]);
+
   describe('an organization delete (AC-12.12)', () => {
     it('hides the data at once, and the purge removes every row of it and only of it', async () => {
       const teams: ConnectedInstagramTeam[] = [];
@@ -715,7 +751,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       expect(Object.keys(counts).length).toBeGreaterThanOrEqual(10);
       expect(
         Object.entries(counts).filter(
-          ([table, count]) => count === 0 && table !== 'channel_connection_usages',
+          ([table, count]) => count === 0 && !TABLES_THIS_FIXTURE_LEAVES_EMPTY.has(table),
         ),
       ).toEqual([]);
       const otherBefore = await readAppRowsOfOrganization(otherTeam.organization.id);
@@ -833,7 +869,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     }
 
     async function runEveryTimer(now: Date): Promise<void> {
-      await runWaitCheck(now);
+      await runWaitCheck();
       await runAppPartitionUpkeepJob({ mode: 'drop' });
       await runAutomationTombstoneRetentionJob({ now });
       await runAppTableCleanUpJob({ now });

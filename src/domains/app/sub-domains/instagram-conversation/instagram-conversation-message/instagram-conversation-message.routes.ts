@@ -1,0 +1,117 @@
+import type { FastifyPluginAsync } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
+import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
+import { instagramConversationIdParamsDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.dto.js';
+import type { InstagramConversationMessageService } from './instagram-conversation-message.service.js';
+import { createInstagramConversationMessageController } from './instagram-conversation-message.controller.js';
+import {
+  emptyInstagramTypingBodyDto,
+  instagramConversationMessageParamsDto,
+  listInstagramConversationMessagesQueryDto,
+  reactToInstagramMessageBodyDto,
+  sendInstagramTeamReplyBodyDto,
+} from './instagram-conversation-message.dto.js';
+
+/** The OpenAPI tag of every conversation route. */
+const TAGS = ['Instagram conversation'];
+
+/** The organization-scoped rate limit and the plan-gate reason every direct call carries. */
+const WRITE_CONFIG = {
+  ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+  planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
+};
+
+/** The errors every direct Meta call answers (2.B.9), for the route descriptions. */
+const DIRECT_CALL_ERRORS =
+  "409 instagram_conversation_window_closed (with window_ends_at) outside the contact's 24-hour window; 409 instagram_account_sending_stopped (with stop_reason login_expired, access_off or account_not_shared) while the account is stopped; 429 meta_usage_wait with Retry-After while Meta's usage is at its limit; 503 instagram_unavailable when Meta is down.";
+
+/**
+ * Returns the Fastify plugin that registers the team inbox's message routes (feat-instagram-inbox
+ * routes-final § 2.B and route 163 of § 2.A — ROUTE row R8), mounted under `/api/v1/app`: the
+ * thread (164), the team reply sent directly (165), a reaction (166) and the typing indicator (163).
+ *
+ * @remarks
+ * Gates (2.4): `contact:read` on 164; `contact:update` on 163, 165, 166 (Owner, Admin, Editor).
+ * Route 165 needs `X-Idempotency-Key` (`idempotencyRequired`); typing and reactions are safe to
+ * repeat. The writes carry the organization-scoped rate limit and no plan gate (team replies are no
+ * automated DMs and never count against the plan's month, I-D10); the read rides the global
+ * limiter.
+ */
+export function instagramConversationMessageRoutes(
+  service: InstagramConversationMessageService,
+): FastifyPluginAsync {
+  const controller = createInstagramConversationMessageController(service);
+
+  return async (app) => {
+    const zodApplication = app.withTypeProvider<ZodTypeProvider>();
+    zodApplication.get<{ Params: { instagram_conversation_id: string } }>(
+      '/social/instagram/conversations/:instagram_conversation_id/messages',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_READ)],
+        schema: {
+          summary: 'List an Instagram conversation’s messages',
+          description:
+            "Lists one conversation's messages both ways, newest first: the contact's, the automations', the broadcasts', the team's replies and the account's own from the Instagram app — each with its sender type, kind, text, files (Meta's link while it lives), the message it answers, its reaction, the automation, broadcast or member who sent it, a team reply's send status and failure reason, whether it was edited or unsent, when it was seen and sent. Filter by kind and sender_type; cursor paging (limit 1–100, after). 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_READ permission.",
+          tags: TAGS,
+          params: instagramConversationIdParamsDto,
+          querystring: listInstagramConversationMessagesQueryDto,
+        },
+      },
+      controller.listInstagramConversationMessages,
+    );
+    zodApplication.post<{ Params: { instagram_conversation_id: string } }>(
+      '/social/instagram/conversations/:instagram_conversation_id/messages',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_UPDATE)],
+        config: { idempotencyRequired: true, ...WRITE_CONFIG },
+        schema: {
+          summary: 'Reply in an Instagram conversation',
+          description: `Sends a team member's reply to the contact directly — no lane, no pacing, not counted against the plan's monthly DM limit. Body: text (1–1,000 UTF-8 bytes) and/or upload_id (a usable message-media upload of this organization: png or jpeg, a voice note or a pdf), optional reply_to_message_id (a message of this conversation). The reply is saved sending, sent to Meta, then saved sent with Meta's id or failed with its reason; the conversation moves to waiting_on_contact and, when nobody holds it, the replier takes it. Requires X-Idempotency-Key. ${DIRECT_CALL_ERRORS} 400 on neither text nor file, a text too long, an unusable upload or an unknown reply_to_message_id. 403 membership_required for an API key. Answers the message. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.`,
+          tags: TAGS,
+          params: instagramConversationIdParamsDto,
+          body: sendInstagramTeamReplyBodyDto,
+        },
+      },
+      controller.sendInstagramTeamReply,
+    );
+    zodApplication.post<{
+      Params: { instagram_conversation_id: string; instagram_conversation_message_id: string };
+    }>(
+      '/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_UPDATE)],
+        config: WRITE_CONFIG,
+        schema: {
+          summary: 'React to an Instagram message',
+          description: `Reacts to one message of the contact with emoji (Meta's reaction set), or takes the reaction back with action unreact — sent to Meta only, nothing is stored. ${DIRECT_CALL_ERRORS} 404 instagram_conversation_message_not_found when the message is not this conversation's, has no Meta id or was unsent. Answers the message. 404 instagram_conversation_not_found when the conversation is not this organization's. Team organizations only. Requires CONTACT_UPDATE permission.`,
+          tags: TAGS,
+          params: instagramConversationMessageParamsDto,
+          body: reactToInstagramMessageBodyDto,
+        },
+      },
+      controller.reactToInstagramMessage,
+    );
+    zodApplication.post<{ Params: { instagram_conversation_id: string } }>(
+      '/social/instagram/conversations/:instagram_conversation_id/typing',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_UPDATE)],
+        config: WRITE_CONFIG,
+        schema: {
+          summary: 'Send the typing indicator in an Instagram conversation',
+          description: `Shows the contact that a team member is typing (Meta's typing_on). The body is empty. ${DIRECT_CALL_ERRORS} Answers { is_sent: true }. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.`,
+          tags: TAGS,
+          params: instagramConversationIdParamsDto,
+          body: emptyInstagramTypingBodyDto,
+        },
+      },
+      controller.sendInstagramTyping,
+    );
+  };
+}

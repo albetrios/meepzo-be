@@ -108,6 +108,11 @@
     "instagramConversationSnooze": "Elige una hora de posposición futura, como mucho {{days}} días más adelante",
     "instagramConversationCursor": "El cursor de conversaciones no es válido. Vuelve a cargar la lista.",
     "instagramConversationMember": "Elige un miembro activo de esta organización",
+    "instagramConversationReplyTo": "Elige un mensaje de esta conversación al que responder",
+    "instagramConversationUpload": "Elige un archivo de mensaje válido de esta organización: png o jpeg, una nota de voz o un pdf",
+    "instagramConversationReplyEmpty": "Envía un texto, un archivo o ambos",
+    "instagramConversationReplyText": "Escribe un texto de como máximo {{bytes}} bytes",
+    "instagramConversationReaction": "Envía una reacción o action unreact, no ambos",
     "segmentCameInValue": "Envía el id de una automatización como value para first_automation, un value opcional para ref y ninguno para las demás vías de entrada",
     "segmentActiveOneWindow": "Envía exactamente uno de last_message_within_hours, last_message_within_days y first_seen_within_days",
     "segmentConditionsTooMany": "Un segmento admite como máximo 20 condiciones",
@@ -387,5 +392,8 @@
   "invalidOrExpiredResetToken": "Token de restablecimiento no válido o caducado",
   "entitlementOverrideConflict": "Otra persona acaba de establecer esta excepción. Inténtalo de nuevo.",
   "instagramConversationTaken": "Otra persona del equipo tiene esta conversación. Pídeselo o reasígnala.",
-  "instagramConversationNotTaken": "Nadie tiene esta conversación."
+  "instagramConversationNotTaken": "Nadie tiene esta conversación.",
+  "instagramConversationWindowClosed": "La ventana de 24 horas del contacto está cerrada. Podrás responder cuando vuelva a escribir.",
+  "instagramAccountSendingStopped": "Esta cuenta de Instagram no puede enviar ahora. Vuelve a conectarla o revisa su acceso.",
+  "metaUsageWait": "Instagram nos pidió ir más despacio. Inténtalo de nuevo en un momento."
 }

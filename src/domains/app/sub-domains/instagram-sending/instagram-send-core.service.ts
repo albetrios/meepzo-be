@@ -1185,11 +1185,13 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       }),
       instagramMessageId = null,
       durationMilliseconds = null,
+      sent,
     }: {
       reading: InstagramSendErrorReading;
       outcome?: InstagramSendOutcome | undefined;
       instagramMessageId?: string | null | undefined;
       durationMilliseconds?: number | null | undefined;
+      sent?: InstagramSendResultInput['sent'];
     }) =>
       this.saveOutcome({
         context,
@@ -1206,6 +1208,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
           reason: outcome.reason,
           resultGroup: reading.group,
           giveBack: outcome.isGivenBack ? { countGroup, claimedAt: attempt.startedAt } : null,
+          sent,
         },
         outcome,
         message,
@@ -1244,6 +1247,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     let reading = readingOf('sent');
     let instagramMessageId: string | null = null;
     let answerReason: InstagramOutgoingMessageReason | null = null;
+    let sentText: string | null = null;
     let callError: unknown = null;
     try {
       const answer = await composition.call({
@@ -1253,6 +1257,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       });
       instagramMessageId = answer.instagramMessageId;
       answerReason = answer.reason ?? null;
+      sentText = answer.sentText ?? null;
     } catch (error) {
       callError = error;
       reading = classifyInstagramSendError({ error, channel });
@@ -1289,7 +1294,13 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       decided.status === 'sent' && answerReason !== null
         ? { ...decided, reason: answerReason }
         : decided;
-    const result = await settle({ reading, outcome, instagramMessageId, durationMilliseconds });
+    const result = await settle({
+      reading,
+      outcome,
+      instagramMessageId,
+      durationMilliseconds,
+      sent: { text: sentText, uploadPublicId },
+    });
     const automationId = message.automation_id;
     await this.applyStops({ target, access, outcome, reading, callError, context, automationId });
     return result;

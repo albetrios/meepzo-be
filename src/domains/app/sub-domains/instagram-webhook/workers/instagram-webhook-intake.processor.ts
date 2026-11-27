@@ -57,6 +57,11 @@ import {
   readInstagramWebhookEventDispatch,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-dispatch.util.js';
 import {
+  readInstagramWebhookConversationMessage,
+  readInstagramWebhookEchoText,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-conversation-message.util.js';
+import type { InstagramConversationMessageRecorder } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
+import {
   INSTAGRAM_COMMENT_INTAKE_JOBS_PER_ACCOUNT,
   INSTAGRAM_ECHO_MATCH_MINUTES,
   INSTAGRAM_INBOUND_FLOOD_PER_MINUTE,
@@ -146,6 +151,17 @@ export interface InstagramWebhookIntakeServices {
     InstagramOutgoingMessageService,
     'findOwnSentMessageIds' | 'matchEchoedMessage' | 'markTappedMessageSent'
   >;
+  /**
+   * The team inbox's writer (feat-instagram-inbox CVC2, ROUTE row R8): her message and an echo the
+   * account sent from the Instagram app, in the event's one transaction; absent (older unit tests)
+   * → no conversation is written.
+   */
+  instagramConversationMessageService?:
+    | Pick<
+        InstagramConversationMessageRecorder,
+        'recordInboundMessage' | 'recordInstagramAppMessage'
+      >
+    | undefined;
 }
 
 /**
@@ -942,7 +958,7 @@ async function runEventTransaction({
         if (dispatch.inboundKind === 'owner_message') {
           // WH10: our own message whose send was not saved with Meta's id yet → `sent`; else the
           // owner typed it — the quiet time reads this processed echo (6 hours).
-          await services.instagramOutgoingMessageService.matchEchoedMessage({
+          const echoMatch = await services.instagramOutgoingMessageService.matchEchoedMessage({
             scope,
             organizationId,
             channelAccountId: account.channelAccountId,
@@ -950,6 +966,18 @@ async function runEventTransaction({
             instagramMessageId: dispatch.instagramMessageId,
             withinMinutes: INSTAGRAM_ECHO_MATCH_MINUTES,
           });
+          if (echoMatch === 'none') {
+            // Typed in the Instagram app (CV4): the inbox keeps it as the account's own message.
+            await services.instagramConversationMessageService?.recordInstagramAppMessage({
+              databaseHandle,
+              organizationId,
+              channelAccountId: account.channelAccountId,
+              contactInstagramUserId: dispatch.contactInstagramUserId,
+              metaMessageId: dispatch.instagramMessageId,
+              text: readInstagramWebhookEchoText(context.event.payload),
+              sentAt: prepared.occurredAt,
+            });
+          }
           return { outcome: decision.status, ...empty, handling: 'owner_message' };
         }
         // Lock order (WH26): her contact first — the upsert locks her row.
@@ -965,6 +993,24 @@ async function runEventTransaction({
           username: isComment ? dispatch.username : null,
         });
         const decided = await decideAfterContact({ context, prepared, databaseHandle, recorded });
+        // Her message into the team inbox — after the engine, so the lock order stays contact →
+        // automation → runs, then her conversation (CVC2, K1).
+        const conversationMessage = isComment
+          ? null
+          : readInstagramWebhookConversationMessage({
+              eventKind: context.event.event_kind,
+              payload: context.event.payload,
+            });
+        if (conversationMessage !== null) {
+          await services.instagramConversationMessageService?.recordInboundMessage({
+            databaseHandle,
+            organizationId,
+            channelAccountId: account.channelAccountId,
+            contactId: recorded.contact.id,
+            message: conversationMessage,
+            sentAt: prepared.occurredAt,
+          });
+        }
         return {
           outcome: decision.status,
           ...decided,

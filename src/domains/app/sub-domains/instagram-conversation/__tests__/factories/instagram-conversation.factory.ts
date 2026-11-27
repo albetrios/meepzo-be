@@ -43,10 +43,13 @@ export async function insertInstagramConversationMessage({
   conversation,
   sentAt,
   senderType = 'contact',
+  metaMessageId = null,
 }: {
   conversation: InstagramConversationFixtureRow;
   sentAt: Date;
   senderType?: 'contact' | 'automation';
+  /** Meta's `mid` (route 166 reacts only to a message that has one). */
+  metaMessageId?: string | null;
 }): Promise<string> {
   const publicId = generatePublicId('instagramConversationMessage');
   await getOperatorDatabase().insert(instagram_conversation_messages).values({
@@ -58,6 +61,7 @@ export async function insertInstagramConversationMessage({
     sender_type: senderType,
     kind: 'text',
     text: 'Hello',
+    meta_message_id: metaMessageId,
     sent_at: sentAt,
   });
   return publicId;

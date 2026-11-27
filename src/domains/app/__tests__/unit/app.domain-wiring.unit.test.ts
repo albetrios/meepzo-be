@@ -72,6 +72,7 @@ describe('app domain wiring', () => {
       'instagramAccountSettingsService',
       'instagramAccountTaskSlots',
       'instagramAttachmentService',
+      'instagramConversationMessageService',
       'instagramConversationService',
       'instagramMediaService',
       'instagramOutgoingMessageService',
@@ -178,6 +179,7 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/stories`,
       `GET ${APP_PREFIX}/social/instagram/conversations`,
       `GET ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id`,
+      `GET ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
       `GET ${APP_PREFIX}/social/instagram/conversations/changes`,
       `GET ${APP_PREFIX}/social/instagram/conversations/counts`,
       `GET ${APP_PREFIX}/social/instagram/webhook-events`,
@@ -213,9 +215,12 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/social/channel-connections/:provider/start`,
       `POST ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
       `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/message-access-checks`,
+      `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
+      `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/read`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/release`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/take`,
+      `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/typing`,
     ]);
     // Runs have no route (D13).
     const response = await application.inject({

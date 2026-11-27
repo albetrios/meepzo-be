@@ -48,3 +48,10 @@ export const INSTAGRAM_CONVERSATION_MESSAGE_FAILURE_REASON_MAX_LENGTH = 50;
  * than 400 days. Last reviewed: 2026-11-27.
  */
 export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = 365;
+
+/**
+ * The reactions a team member may send to her message (route 166) — ⚠️ Meta's set for Instagram
+ * is owner test I1 (feat-instagram-inbox): `love` is the one Meta documents for the Instagram
+ * Messaging API.
+ */
+export const INSTAGRAM_MESSAGE_REACTIONS = ['love'] as const;

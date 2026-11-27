@@ -17,6 +17,8 @@ import {
   readMetaGrantedPermissions,
   replyToInstagramComment,
   sendInstagramMessage,
+  sendInstagramReaction,
+  sendInstagramSenderAction,
   subscribeInstagramWebhookFields,
   unsubscribeInstagramWebhookFields,
   uploadInstagramMessageAttachment,
@@ -775,6 +777,48 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       await expect(sendInstagramMessage({ ...sender, ...privateReply })).resolves.toEqual(
         expectedSentMessage,
       );
+    });
+
+    test('the team inbox posts a sender action, a reaction, an unreact and a reply_to to /messages as JSON (feat-instagram-inbox R8, ⚠️ owner test I1)', async () => {
+      const recipient = { id: messagesSuccessFixture.recipient_id };
+      for (const body of [
+        { recipient, sender_action: 'typing_on' },
+        { recipient, sender_action: 'mark_seen' },
+        { recipient, sender_action: 'react', payload: { message_id: 'mid.her', reaction: 'love' } },
+        { recipient, sender_action: 'unreact', payload: { message_id: 'mid.her' } },
+        { recipient, message: { text: 'Yes!', reply_to: { mid: 'mid.her' } } },
+      ]) {
+        graphWithAccountToken()
+          .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/messages`, body)
+          .query(appSecretProofQuery())
+          .matchHeader('content-type', 'application/json')
+          .reply(200, messagesSuccessFixture);
+      }
+      const sender = {
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        recipientInstagramUserId: recipient.id,
+      };
+      await expect(
+        sendInstagramSenderAction({ ...sender, action: 'typing_on' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        sendInstagramSenderAction({ ...sender, action: 'mark_seen' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        sendInstagramReaction({ ...sender, metaMessageId: 'mid.her', reaction: 'love' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        sendInstagramReaction({ ...sender, metaMessageId: 'mid.her', reaction: null }),
+      ).resolves.toBeUndefined();
+      await expect(
+        sendInstagramMessage({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          recipient,
+          message: { text: 'Yes!', reply_to: { mid: 'mid.her' } },
+        }),
+      ).resolves.toMatchObject({ messageId: messagesSuccessFixture.message_id });
     });
 
     test("a message file is uploaded once to /message_attachments as a reusable URL attachment and Meta's attachment_id is read (SN20)", async () => {

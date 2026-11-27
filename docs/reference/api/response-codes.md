@@ -83,6 +83,8 @@ Fields: `type` is `request_error` or `validation_error` (always present); `code`
 | `expected_client_business_id` | string | `channel_connection_business_mismatch` — the business portfolio the reconnect expected (feat-meta-connect-flow CN3) |
 | `plan_room` | object `{ accounts_max, accounts_used, accounts_free }` | `plan_account_limit` — the same room the successful connect and pick answers carry (feat-meta-connect-flow CN6) |
 | `permission` | string | `permission_not_granted` — the Meta permission the feature needs (`instagram_manage_messages`, `instagram_manage_comments`), beside `feature`, so a reconnect asks for exactly that one (feat-meta-connect-flow AC4) |
+| `window_ends_at` | timestamp or `null` | `instagram_conversation_window_closed` — when her 24-hour messaging window closed, `null` when she never wrote (feat-instagram-inbox 2.A.9, 2.B.9) |
+| `stop_reason` | string | `instagram_account_sending_stopped` — the account stop that refused a team reply: `login_expired`, `access_off` or `account_not_shared` (feat-instagram-inbox 2.B.9) |
 
 `message_month_limit_reached` carries the month's numbers through the one plan refusal builder (change-plan-gates P6, `buildPlanRefusal` in `src/domains/billing/sub-domains/entitlement/entitlement-refusal.util.ts`): `limit`, `used` and `resets_on`, beside its `reason` (superseding oxak P272's reason-only body); `GET /billing/entitlements` and `GET /app/usage` show the same numbers.
 

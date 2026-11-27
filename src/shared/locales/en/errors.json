@@ -108,6 +108,11 @@
     "instagramConversationSnooze": "Set a snooze time in the future, at most {{days}} days ahead",
     "instagramConversationCursor": "The conversations cursor is not valid. Reload the list.",
     "instagramConversationMember": "Choose an active member of this organization",
+    "instagramConversationReplyTo": "Choose a message of this conversation to reply to",
+    "instagramConversationUpload": "Choose a usable message file of this organization: png or jpeg, a voice note or a pdf",
+    "instagramConversationReplyEmpty": "Send a text, a file, or both",
+    "instagramConversationReplyText": "Write a text of at most {{bytes}} bytes",
+    "instagramConversationReaction": "Send either a reaction or action unreact",
     "segmentCameInValue": "Send an automation id as value for first_automation, an optional value for ref, and none for the other ways in",
     "segmentActiveOneWindow": "Send exactly one of last_message_within_hours, last_message_within_days and first_seen_within_days",
     "segmentConditionsTooMany": "A segment holds at most 20 conditions",
@@ -387,5 +392,8 @@
   "invalidOrExpiredResetToken": "Invalid or expired reset token",
   "entitlementOverrideConflict": "This override was just set by someone else. Try again.",
   "instagramConversationTaken": "Another team member holds this conversation. Ask them, or reassign it.",
-  "instagramConversationNotTaken": "Nobody holds this conversation."
+  "instagramConversationNotTaken": "Nobody holds this conversation.",
+  "instagramConversationWindowClosed": "The contact's 24-hour messaging window is closed. You can reply once they write again.",
+  "instagramAccountSendingStopped": "This Instagram account cannot send right now. Reconnect it or check its access.",
+  "metaUsageWait": "Instagram asked us to slow down. Try again in a moment."
 }

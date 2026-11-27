@@ -36,3 +36,13 @@ Proposals under `/api/v1/app`. Gates reuse the contact codes ([I-D4](decisions.m
 | RC-15 | NEW (route 12) | the organization's `mark_seen` setting | `contact:update` | an Instagram account setting `is_mark_seen_on_open_enabled` on route 12, behind the plan feature `mark_seen` (routes-final CV8) | 16 |
 | RC-16 | NEW (route 157) | `GET /social/instagram/conversations/changes?since=` (polling, [I-D8](decisions.md)) | `contact:read` | new messages, unread counts, thread changes without a reload; the first `since` may be an ISO 8601 time (AS-BUILT R7) | 12 |
 | RC-17 | — | team-reply send path | — | folded into RC-6 (direct send, [I-D9](decisions.md)) | 3 |
+
+## As built — ROUTE row R8 (2026-11-27)
+
+| Route | Plan | Built |
+| --- | --- | --- |
+| 163 `POST …/{instagram_conversation_id}/typing` | typing indicator | answers `{ is_sent: true }`; `409 instagram_conversation_window_closed` + `window_ends_at` |
+| 165 `POST …/messages` | team reply, sent directly | as planned; text + file is two Meta sends kept as one message; audit `app.instagram_conversation.reply` |
+| 166 `POST …/messages/{instagram_conversation_message_id}/reactions` | react or unreact | sent to Meta only — our reaction is not stored as a message; reaction set `love` (⚠️ I1) |
+| 162 `POST …/read` | mark read + `mark_seen` when on | `mark_seen` after the commit, best-effort, while `mark_seen` stays in `APP_UNTESTED_META_FEATURES` it is not sent |
+

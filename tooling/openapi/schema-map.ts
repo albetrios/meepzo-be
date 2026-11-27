@@ -27,6 +27,11 @@ import {
   markInstagramConversationReadBodyDto,
   updateInstagramConversationBodyDto,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.dto.js';
+import {
+  emptyInstagramTypingBodyDto,
+  reactToInstagramMessageBodyDto,
+  sendInstagramTeamReplyBodyDto,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
 import type { ZodTypeAny } from 'zod';
 
 // ─── Auth ──────────────────────────────────────────────────────────────
@@ -278,6 +283,12 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
   'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
     updateInstagramConversationBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages':
+    sendInstagramTeamReplyBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages/{instagram_conversation_message_id}/reactions':
+    reactToInstagramMessageBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/typing':
+    emptyInstagramTypingBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take':
     emptyInstagramConversationActionBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release':

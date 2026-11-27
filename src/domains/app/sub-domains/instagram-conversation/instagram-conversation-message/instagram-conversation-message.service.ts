@@ -1,0 +1,1041 @@
+import {
+  type OrganizationPrincipalDatabaseScope,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  RateLimitedError,
+  fieldValidationError,
+} from '@/shared/errors/index.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
+import {
+  assertTeamOrganization,
+  assertTeamOrganizationForRead,
+} from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  type InstagramOutgoingMessage,
+  type InstagramSenderAction,
+  sendInstagramMessage,
+  sendInstagramReaction,
+  sendInstagramSenderAction,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import { describeMetaGraphError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { instagramUnavailableError } from '@/domains/app/sub-domains/instagram-account/instagram-account-error.util.js';
+import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
+import type { InstagramAttachmentService } from '@/domains/app/sub-domains/instagram-sending/instagram-attachment/instagram-attachment.service.js';
+import type { InstagramAttachmentFilePort } from '@/domains/app/sub-domains/instagram-sending/instagram-attachment/instagram-attachment.types.js';
+import { isInstagramChatWindowOpen } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.util.js';
+import type { InstagramSendAccessService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-access.service.js';
+import type { InstagramSendBreakPort } from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
+import { classifyInstagramSendError } from '@/domains/app/sub-domains/instagram-sending/instagram-send-error.util.js';
+import type { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
+import {
+  APP_UNTESTED_META_FEATURES,
+  INSTAGRAM_ATTACHMENT_TYPE_OF_CONTENT_TYPE,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
+import { INSTAGRAM_CONVERSATION_PREVIEW_MAX_CHARACTERS } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
+import {
+  type InstagramConversationChange,
+  InstagramConversationRepository,
+  type InstagramConversationRow,
+  type InstagramConversationViewRow,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.repository.js';
+import type { InstagramConversationCaller } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.types.js';
+import { InstagramConversationMessageRepository } from './instagram-conversation-message.repository.js';
+import { serializeInstagramConversationMessage } from './instagram-conversation-message.serializer.js';
+import { conversationMessagePreview } from './instagram-conversation-message.util.js';
+import type {
+  InstagramConversationMessageListInput,
+  InstagramConversationMessageOutput,
+  InstagramConversationMessagePageOutput,
+  InstagramConversationMessageRecorder,
+  InstagramMessageReactionInput,
+  InstagramTeamReplyInput,
+  RecordInboundConversationMessageInput,
+  RecordInstagramAppConversationMessageInput,
+  RecordSentConversationMessageInput,
+} from './instagram-conversation-message.types.js';
+
+/** The account stops a team reply refuses on (I-D10): the login, the access, the shared account. */
+const TEAM_REPLY_STOP_REASONS: ReadonlySet<string> = new Set([
+  'login_expired',
+  'access_off',
+  'account_not_shared',
+]);
+
+/** Meta's answers that mean "Meta is down or busy": `503 instagram_unavailable`, nothing changed. */
+const UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
+  'never_connected',
+  'no_answer',
+  'try_later',
+  'too_fast',
+  'app_limit',
+]);
+
+/** How long an outbound `sending` team reply counts as ours when its echo comes first (CV5). */
+const TEAM_REPLY_ECHO_GRACE_MILLISECONDS = 2 * 60 * 1000;
+
+/** The request id of every direct inbox call to Meta (tracing only). */
+const INBOX_REQUEST_ID = 'instagram-inbox';
+
+/**
+ * The Meta calls of the team inbox — replaceable in tests.
+ *
+ * @remarks
+ * Notes: the client's own `sendInstagramMessage`, `sendInstagramSenderAction` and
+ * `sendInstagramReaction` by default; every call goes through `metaGraphCircuit` there.
+ */
+export interface InstagramConversationMetaClient {
+  sendMessage: typeof sendInstagramMessage;
+  sendSenderAction: typeof sendInstagramSenderAction;
+  sendReaction: typeof sendInstagramReaction;
+}
+
+/**
+ * The services the message service reads (wired in the app container).
+ *
+ * @remarks
+ * Notes: the send core's own access, lane and break services — a team reply uses their guards but
+ * no lane, no pacing and no month count (I-D10).
+ */
+export interface InstagramConversationMessageServiceDependencies {
+  organizationService: Pick<OrganizationService, 'requireOrganizationByPublicId'>;
+  sendAccessService: Pick<
+    InstagramSendAccessService,
+    'readSendAccess' | 'readSendPace' | 'buildUsageRecorder'
+  >;
+  laneService: Pick<InstagramSendLaneService, 'readActiveStop'>;
+  breakPort: InstagramSendBreakPort;
+  attachmentService: Pick<InstagramAttachmentService, 'findOrUploadAttachment'>;
+  /** The upload domain's usable-file read — the file's type before its Meta upload. */
+  filePort: InstagramAttachmentFilePort;
+  settingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
+  metaClient?: InstagramConversationMetaClient | undefined;
+}
+
+/** `404 instagram_conversation_not_found` (2.9). */
+function conversationNotFoundError(): NotFoundError {
+  return new NotFoundError('Instagram conversation').withReason('instagram_conversation_not_found');
+}
+
+/** `404 instagram_conversation_message_not_found` (2.B.9). */
+function messageNotFoundError(): NotFoundError {
+  return new NotFoundError('Instagram conversation message').withReason(
+    'instagram_conversation_message_not_found',
+  );
+}
+
+/** `409 instagram_conversation_window_closed` with the window's end (2.B.9). */
+function windowClosedError(windowEndsAt: Date | null): ConflictError {
+  return new ConflictError('errors:instagramConversationWindowClosed')
+    .withReason('instagram_conversation_window_closed')
+    .withFields({ window_ends_at: windowEndsAt?.toISOString() ?? null });
+}
+
+/** `409 instagram_account_sending_stopped` with the stop's reason (2.B.9, I-D10). */
+function sendingStoppedError(stopReason: string): ConflictError {
+  return new ConflictError('errors:instagramAccountSendingStopped')
+    .withReason('instagram_account_sending_stopped')
+    .withFields({ stop_reason: stopReason });
+}
+
+/** `429 meta_usage_wait` with `Retry-After` (2.B.9, I-D10). */
+function metaUsageWaitError(waitUntil: Date | null): RateLimitedError {
+  const seconds =
+    waitUntil === null ? 60 : Math.max(1, Math.ceil((waitUntil.getTime() - Date.now()) / 1000));
+  return new RateLimitedError('errors:metaUsageWait')
+    .withReason('meta_usage_wait')
+    .withRetryAfter(seconds);
+}
+
+/** `403 membership_required` — an API key holds no membership, so it cannot reply as a member. */
+function membershipRequiredError(): ForbiddenError {
+  return new ForbiddenError('errors:forbidden').withReason('membership_required');
+}
+
+/** Her window's end at her last DM, story reply or tap (I-D12), or `null` when she never wrote. */
+function windowEndOf(lastReceivedAt: Date | null): Date | null {
+  return lastReceivedAt === null
+    ? null
+    : new Date(lastReceivedAt.getTime() + CONTACT_CHAT_WINDOW_MS);
+}
+
+/**
+ * The team inbox's messages (feat-instagram-inbox routes-final § 2.B, ROUTE row R8): route 164's
+ * thread, route 165's team reply sent directly, route 166's reaction, route 163's typing, route
+ * 162's mark seen on open — and the one writer the webhook intake and the sender's result save call
+ * (K1, {@link InstagramConversationMessageRecorder}).
+ *
+ * @remarks
+ * - **Algorithm:** a direct call (163, 165, 166) reads the guards first — the team check, the
+ *   conversation, her 24-hour window (I-D12), the account's hard stops (`login_expired`,
+ *   `access_off`, `account_not_shared`), Meta's usage (I-D10) — then, for 165, saves the reply
+ *   `sending` with the conversation's change in one unit, calls Meta after the commit and saves
+ *   `sent` / `failed` in a second unit. Meta's id of the sent reply is what its echo is matched by.
+ * - **Failure modes:** `404 instagram_conversation_not_found` /
+ *   `instagram_conversation_message_not_found`; `409 instagram_conversation_window_closed` (+
+ *   `window_ends_at`); `409 instagram_account_sending_stopped` (+ `stop_reason`); `429
+ *   meta_usage_wait` (+ `Retry-After`); `503 instagram_unavailable` (the reply saved `failed`);
+ *   `403 membership_required` for an API key replying; `400 invalid_field` for an unusable upload or
+ *   an unknown `reply_to_message_id`.
+ * - **Side effects:** message and conversation rows; Meta calls; a `190` breaks the connection and
+ *   `account_not_shared` the account (the send core's break port).
+ * - **Notes:** team replies never count against the plan's monthly limit (I-D10); message text never
+ *   reaches a log (K2). The Instagram-app takeover, edits, unsent messages and read receipts are
+ *   ROUTE row R11's.
+ */
+export class InstagramConversationMessageService implements InstagramConversationMessageRecorder {
+  private readonly metaClient: InstagramConversationMetaClient;
+
+  constructor(private readonly dependencies: InstagramConversationMessageServiceDependencies) {
+    this.metaClient = dependencies.metaClient ?? {
+      sendMessage: sendInstagramMessage,
+      sendSenderAction: sendInstagramSenderAction,
+      sendReaction: sendInstagramReaction,
+    };
+  }
+
+  /**
+   * One page of a conversation's messages, newest first (route 164).
+   *
+   * @remarks
+   * Algorithm: one unit — the read check, the conversation (404), the keyset page. Failure modes:
+   * `404 instagram_conversation_not_found`, `404 team_organization_required`. Side effects: none.
+   */
+  async listMessages({
+    scope,
+    conversationPublicId,
+    query,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversationPublicId: string;
+    query: InstagramConversationMessageListInput;
+  }): Promise<InstagramConversationMessagePageOutput> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.requireTeamOrganizationId({ scope, isWrite: false });
+        const conversation = await this.readConversation({ organizationId, conversationPublicId });
+        const page = await new InstagramConversationMessageRepository().list({
+          organizationId,
+          conversationId: conversation.id,
+          query: {
+            kind: query.kind,
+            senderType: query.senderType,
+            limit: query.limit,
+            after: query.after,
+          },
+        });
+        const now = new Date();
+        return {
+          items: page.items.map((row) => serializeInstagramConversationMessage({ row, now })),
+          limit: page.limit,
+          has_more: page.has_more,
+          next_cursor: page.next_cursor,
+        };
+      },
+    });
+  }
+
+  /**
+   * A team member's reply, sent directly (route 165, I-D9, I-D10, CV5, CV6).
+   *
+   * @remarks
+   * Algorithm: the guards (see the class); the file's Meta id (kept or uploaded); one unit saving the
+   * reply `sending` with the conversation's change — `waiting_on_contact`, `last_team_message_at`,
+   * the response times, auto-assigned to the replier when nobody holds it (CV6); Meta's send after
+   * the commit (a file, then the text); a second unit saving `sent` with Meta's id or `failed`.
+   * Failure modes: as the class lists — a failed send after the save answers `503` (Meta down, the
+   * reply `failed`, send it again with a new key) or `409` (a stop it found), else the reply comes
+   * back `failed` with its reason. Side effects: one message row, the conversation row, Meta calls.
+   */
+  async sendTeamReply({
+    caller,
+    conversationPublicId,
+    input,
+  }: {
+    caller: InstagramConversationCaller;
+    conversationPublicId: string;
+    input: InstagramTeamReplyInput;
+  }): Promise<InstagramConversationMessageOutput> {
+    const { scope } = caller;
+    const prepared = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.requireTeamOrganizationId({ scope, isWrite: true });
+        const conversation = await this.readConversation({ organizationId, conversationPublicId });
+        const membershipId = await this.findCallerMembershipId({ organizationId, caller });
+        if (membershipId === null) throw membershipRequiredError();
+        this.assertWindowOpen(conversation);
+        let replyToMetaMessageId: string | null = null;
+        if (input.replyToMessagePublicId !== undefined) {
+          const repliedTo = await new InstagramConversationMessageRepository().findViewByPublicId({
+            organizationId,
+            conversationId: conversation.id,
+            messagePublicId: input.replyToMessagePublicId,
+          });
+          if (repliedTo === null || repliedTo.meta_message_id === null) {
+            throw fieldValidationError({
+              field: 'reply_to_message_id',
+              messageKey: 'errors:validation.instagramConversationReplyTo',
+            });
+          }
+          replyToMetaMessageId = repliedTo.meta_message_id;
+        }
+        return { organizationId, conversation, membershipId, replyToMetaMessageId };
+      },
+    });
+    const access = await this.readGuardedAccess({ scope, conversation: prepared.conversation });
+    const file =
+      input.uploadPublicId === undefined
+        ? null
+        : await this.resolveFile({ scope, access, uploadPublicId: input.uploadPublicId });
+    const sentAt = new Date();
+    const saved = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const conversationRepository = new InstagramConversationRepository();
+        const locked = await conversationRepository.findViewByPublicId({
+          organizationId: prepared.organizationId,
+          conversationPublicId,
+          lock: true,
+        });
+        if (locked === null) throw conversationNotFoundError();
+        const message = await new InstagramConversationMessageRepository().insert({
+          public_id: generatePublicId('instagramConversationMessage'),
+          organization_id: prepared.organizationId,
+          instagram_conversation_id: locked.id,
+          channel_account_id: locked.channel_account_id,
+          contact_id: locked.contact_id,
+          sender_type: 'team_member',
+          kind: file === null ? 'text' : file.kind,
+          text: input.text ?? null,
+          attachments:
+            file === null
+              ? []
+              : [
+                  {
+                    type: file.kind,
+                    upload_id: input.uploadPublicId ?? null,
+                    meta_url: null,
+                    meta_url_expires_at: null,
+                  },
+                ],
+          reply_to_meta_message_id: prepared.replyToMetaMessageId,
+          sent_by_membership_id: prepared.membershipId,
+          send_status: 'sending',
+          sent_at: sentAt,
+        });
+        if (message === null) throw new Error('instagram_team_reply_not_saved');
+        await conversationRepository.update({
+          organizationId: prepared.organizationId,
+          conversationId: locked.id,
+          change: teamReplyChange({
+            conversation: locked,
+            membershipId: prepared.membershipId,
+            text: input.text ?? null,
+            sentAt,
+          }),
+        });
+        return message;
+      },
+    });
+    const outcome = await this.callMeta({
+      scope,
+      access,
+      call: (recordUsage) =>
+        this.sendReplyToMeta({
+          access,
+          recipientInstagramUserId: prepared.conversation.contact_instagram_user_id ?? '',
+          text: input.text ?? null,
+          file,
+          replyToMetaMessageId: prepared.replyToMetaMessageId,
+          recordUsage,
+        }),
+    });
+    await withAppDatabaseContext({
+      scope,
+      callback: () =>
+        new InstagramConversationMessageRepository().finishTeamReply({
+          organizationId: prepared.organizationId,
+          messageId: saved.id,
+          sentAt,
+          sendStatus: outcome.kind === 'sent' ? 'sent' : 'failed',
+          metaMessageId: outcome.kind === 'sent' ? outcome.metaMessageId : null,
+          failureReason: outcome.kind === 'sent' ? null : outcome.group,
+        }),
+    });
+    if (outcome.kind === 'failed' && outcome.error !== null) throw outcome.error;
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const row = await new InstagramConversationMessageRepository().findViewByPublicId({
+          organizationId: prepared.organizationId,
+          conversationId: prepared.conversation.id,
+          messagePublicId: saved.public_id,
+        });
+        if (row === null) throw messageNotFoundError();
+        return serializeInstagramConversationMessage({ row, now: new Date() });
+      },
+    });
+  }
+
+  /**
+   * Reacts to one of her messages, or takes the reaction back (route 166) — sent to Meta only;
+   * nothing is stored.
+   *
+   * @remarks
+   * Algorithm: the write check, the conversation, her message with Meta's id (404 otherwise), the
+   * window, the account guards, Meta's call. Failure modes: as the class lists. Side effects: one
+   * Meta call. Notes: ⚠️ Meta's reaction set is owner test I1.
+   */
+  async reactToMessage({
+    caller,
+    conversationPublicId,
+    messagePublicId,
+    input,
+  }: {
+    caller: InstagramConversationCaller;
+    conversationPublicId: string;
+    messagePublicId: string;
+    input: InstagramMessageReactionInput;
+  }): Promise<InstagramConversationMessageOutput> {
+    const { scope } = caller;
+    const prepared = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.requireTeamOrganizationId({ scope, isWrite: true });
+        const conversation = await this.readConversation({ organizationId, conversationPublicId });
+        const message = await new InstagramConversationMessageRepository().findViewByPublicId({
+          organizationId,
+          conversationId: conversation.id,
+          messagePublicId,
+        });
+        if (message === null || message.meta_message_id === null || message.is_unsent) {
+          throw messageNotFoundError();
+        }
+        this.assertWindowOpen(conversation);
+        return { conversation, message, metaMessageId: message.meta_message_id };
+      },
+    });
+    const access = await this.readGuardedAccess({ scope, conversation: prepared.conversation });
+    const outcome = await this.callMeta({
+      scope,
+      access,
+      call: async (recordUsage) => {
+        await this.metaClient.sendReaction({
+          encryptedAccessToken: access.encryptedAccessToken ?? '',
+          instagramUserId: access.instagramUserId,
+          recipientInstagramUserId: prepared.conversation.contact_instagram_user_id ?? '',
+          metaMessageId: prepared.metaMessageId,
+          reaction: input.reaction,
+          requestId: INBOX_REQUEST_ID,
+          recordUsage,
+        });
+        return null;
+      },
+    });
+    if (outcome.kind === 'failed') throw outcome.error ?? instagramUnavailableError(undefined);
+    return serializeInstagramConversationMessage({ row: prepared.message, now: new Date() });
+  }
+
+  /**
+   * Sends the typing indicator to her (route 163) ⚠️ owner test I1.
+   *
+   * @remarks
+   * Algorithm: the write check, the conversation, the window (`409` + `window_ends_at`), the
+   * account guards, Meta's `typing_on`. Failure modes: as the class lists. Side effects: one Meta
+   * call; nothing is stored.
+   */
+  async sendTyping({
+    caller,
+    conversationPublicId,
+  }: {
+    caller: InstagramConversationCaller;
+    conversationPublicId: string;
+  }): Promise<void> {
+    const { scope } = caller;
+    const conversation = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.requireTeamOrganizationId({ scope, isWrite: true });
+        const row = await this.readConversation({ organizationId, conversationPublicId });
+        this.assertWindowOpen(row);
+        return row;
+      },
+    });
+    await this.sendSenderActionGuarded({ scope, conversation, action: 'typing_on' });
+  }
+
+  /**
+   * Meta's `mark_seen` after route 162 marked a conversation read — only when the account's
+   * `is_mark_seen_on_open_enabled` is on (CV8, a plan-gated setting) and Meta's test of the feature
+   * passed (`APP_UNTESTED_META_FEATURES`, P36) and her window is open. Best-effort: a refusal or a
+   * failed call is logged, never answered (the read is already saved).
+   *
+   * @remarks
+   * Algorithm: the settings read, the gates, the account guards, Meta's `mark_seen`. Failure modes:
+   * none thrown. Side effects: at most one Meta call.
+   */
+  async sendMarkSeenOnOpen({
+    scope,
+    conversation,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+  }): Promise<'sent' | 'off' | 'failed'> {
+    if (APP_UNTESTED_META_FEATURES.includes('mark_seen')) return 'off';
+    try {
+      const settings = await this.dependencies.settingsService.findSettings({
+        scope,
+        channelAccount: {
+          organizationId: conversation.organization_id,
+          channelAccountId: conversation.channel_account_id,
+        },
+      });
+      if (settings?.is_mark_seen_on_open_enabled !== true) return 'off';
+      if (!isWindowOpen(conversation)) return 'off';
+      await this.sendSenderActionGuarded({ scope, conversation, action: 'mark_seen' });
+      return 'sent';
+    } catch (error) {
+      logger.warn(
+        {
+          instagramConversationPublicId: conversation.public_id,
+          failure: describeMetaGraphError(error),
+        },
+        'app.instagram_conversation.mark_seen_failed',
+      );
+      return 'failed';
+    }
+  }
+
+  /**
+   * The intake's write of one inbound message, in its event transaction (CVC2, K1): once per Meta
+   * id; her conversation created lazily (CV2) and moved — unread + 1, `waiting_on_us`, a closed or
+   * snoozed one reopened, the newest message.
+   *
+   * @remarks
+   * Algorithm: the Meta-id look-up (a repeat stores nothing), the conversation lock-or-create, the
+   * insert, the conversation's change. Failure modes: a database error rolls the event back. Side
+   * effects: one message row and the conversation row. Notes: a reaction is stored as a `reaction`
+   * message; it neither counts as unread nor moves the state.
+   */
+  async recordInboundMessage(input: RecordInboundConversationMessageInput): Promise<void> {
+    const messages = new InstagramConversationMessageRepository(input.databaseHandle);
+    if (input.message.metaMessageId !== null) {
+      const existing = await messages.findIdByMetaMessageId({
+        organizationId: input.organizationId,
+        channelAccountId: input.channelAccountId,
+        metaMessageId: input.message.metaMessageId,
+      });
+      if (existing !== null) return;
+    }
+    const conversations = new InstagramConversationRepository(input.databaseHandle);
+    const conversation = await conversations.lockOrCreateForContact({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId: input.contactId,
+      publicId: generatePublicId('instagramConversation'),
+      firstMessageAt: input.sentAt,
+      firstSenderType: 'contact',
+    });
+    const inserted = await messages.insert({
+      public_id: generatePublicId('instagramConversationMessage'),
+      organization_id: input.organizationId,
+      instagram_conversation_id: conversation.id,
+      channel_account_id: input.channelAccountId,
+      contact_id: input.contactId,
+      sender_type: 'contact',
+      kind: input.message.kind,
+      text: input.message.text,
+      attachments: input.message.attachments,
+      reply_to_meta_message_id: input.message.replyToMetaMessageId,
+      reaction: input.message.reaction,
+      meta_message_id: input.message.metaMessageId,
+      sent_at: input.sentAt,
+    });
+    if (inserted === null) return;
+    const isReaction = input.message.kind === 'reaction';
+    const change: InstagramConversationChange = isReaction
+      ? {}
+      : {
+          state: 'waiting_on_us',
+          snoozed_until: null,
+          unread_count: conversation.unread_count + 1,
+        };
+    await conversations.update({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      change: {
+        ...change,
+        ...newestMessageChange({
+          conversation,
+          sentAt: input.sentAt,
+          senderType: 'contact',
+          text: input.message.text,
+        }),
+      },
+    });
+  }
+
+  /**
+   * The intake's write of an echo the account sent from the Instagram app (CV4) — a message of
+   * `sender_type: instagram_app`, unless it is ours (a team reply's echo matched by Meta's id, or one
+   * still `sending` in the last two minutes). The takeover of the conversation is ROUTE row R11's.
+   *
+   * @remarks
+   * Algorithm: the Meta-id look-up, her live contact (none → nothing stored), the lock-or-create,
+   * the in-flight team reply check, the insert, the newest message. Failure modes: a database error rolls the event back. Side effects: one
+   * message row and the conversation row.
+   */
+  async recordInstagramAppMessage(
+    input: RecordInstagramAppConversationMessageInput,
+  ): Promise<void> {
+    const messages = new InstagramConversationMessageRepository(input.databaseHandle);
+    const existing = await messages.findIdByMetaMessageId({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      metaMessageId: input.metaMessageId,
+    });
+    if (existing !== null) return;
+    const conversations = new InstagramConversationRepository(input.databaseHandle);
+    const contactId = await conversations.findLiveContactId({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactInstagramUserId: input.contactInstagramUserId,
+    });
+    if (contactId === null) return;
+    const conversation = await conversations.lockOrCreateForContact({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId,
+      publicId: generatePublicId('instagramConversation'),
+      firstMessageAt: input.sentAt,
+      firstSenderType: 'instagram_app',
+    });
+    const isTeamReplyInFlight = await messages.hasSendingTeamReplySince({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      since: new Date(input.sentAt.getTime() - TEAM_REPLY_ECHO_GRACE_MILLISECONDS),
+    });
+    if (isTeamReplyInFlight) return;
+    const inserted = await messages.insert({
+      public_id: generatePublicId('instagramConversationMessage'),
+      organization_id: input.organizationId,
+      instagram_conversation_id: conversation.id,
+      channel_account_id: input.channelAccountId,
+      contact_id: contactId,
+      sender_type: 'instagram_app',
+      kind: 'text',
+      text: input.text,
+      meta_message_id: input.metaMessageId,
+      sent_at: input.sentAt,
+    });
+    if (inserted === null) return;
+    await conversations.update({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      change: newestMessageChange({
+        conversation,
+        sentAt: input.sentAt,
+        senderType: 'instagram_app',
+        text: input.text,
+      }),
+    });
+  }
+
+  /**
+   * The sender's result save writing what it sent (CVC2, K1): an automation's or a broadcast's DM,
+   * in the save's unit — once per Meta id.
+   *
+   * @remarks
+   * Algorithm: the Meta-id look-up, the lock-or-create, the insert with the copies, the newest
+   * message. Failure modes: a database error rolls the result save back. Side effects: one message
+   * row and the conversation row.
+   */
+  async recordSentMessage(input: RecordSentConversationMessageInput): Promise<void> {
+    const messages = new InstagramConversationMessageRepository(input.databaseHandle);
+    if (input.metaMessageId !== null) {
+      const existing = await messages.findIdByMetaMessageId({
+        organizationId: input.organizationId,
+        channelAccountId: input.channelAccountId,
+        metaMessageId: input.metaMessageId,
+      });
+      if (existing !== null) return;
+    }
+    const conversations = new InstagramConversationRepository(input.databaseHandle);
+    const conversation = await conversations.lockOrCreateForContact({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId: input.contactId,
+      publicId: generatePublicId('instagramConversation'),
+      firstMessageAt: input.sentAt,
+      firstSenderType: input.senderType,
+    });
+    const inserted = await messages.insert({
+      public_id: generatePublicId('instagramConversationMessage'),
+      organization_id: input.organizationId,
+      instagram_conversation_id: conversation.id,
+      channel_account_id: input.channelAccountId,
+      contact_id: input.contactId,
+      sender_type: input.senderType,
+      kind: input.kind,
+      text: input.text,
+      attachments:
+        input.uploadPublicId === null
+          ? []
+          : [
+              {
+                type: input.kind,
+                upload_id: input.uploadPublicId,
+                meta_url: null,
+                meta_url_expires_at: null,
+              },
+            ],
+      meta_message_id: input.metaMessageId,
+      automation_id: input.automationId,
+      automation_run_id: input.automationRunId,
+      broadcast_id: input.broadcastId,
+      instagram_outgoing_message_id: input.instagramOutgoingMessageId,
+      sent_at: input.sentAt,
+    });
+    if (inserted === null) return;
+    await conversations.update({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      change: newestMessageChange({
+        conversation,
+        sentAt: input.sentAt,
+        senderType: input.senderType,
+        text: input.text,
+      }),
+    });
+  }
+
+  /** The account's send access after the guards: stops (`409`), not sendable (`409`), usage (`429`). */
+  private async readGuardedAccess({
+    scope,
+    conversation,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+  }): Promise<InstagramSendAccess> {
+    const access = await this.dependencies.sendAccessService.readSendAccess({
+      scope,
+      channelAccountPublicId: conversation.channel_account_public_id,
+    });
+    const stop = await this.dependencies.laneService.readActiveStop({
+      scope,
+      organizationId: conversation.organization_id,
+      channelAccountId: conversation.channel_account_id,
+    });
+    if (stop !== null && TEAM_REPLY_STOP_REASONS.has(stop.reason)) {
+      throw sendingStoppedError(stop.reason);
+    }
+    if (!access.isSendable || access.encryptedAccessToken === null) {
+      throw sendingStoppedError('login_expired');
+    }
+    const pace = await this.dependencies.sendAccessService.readSendPace({ scope, access });
+    if (pace.pace === 'wait') throw metaUsageWaitError(pace.waitUntil);
+    return access;
+  }
+
+  /** The file's Meta id and kind for a reply (`400` for an unusable upload). */
+  private async resolveFile({
+    scope,
+    access,
+    uploadPublicId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    uploadPublicId: string;
+  }): Promise<{ attachmentId: string; kind: 'image' | 'audio' | 'file' }> {
+    const unusable = () =>
+      fieldValidationError({
+        field: 'upload_id',
+        messageKey: 'errors:validation.instagramConversationUpload',
+      });
+    const usable = await this.dependencies.filePort.findUsableMessageFile({
+      scope,
+      uploadPublicId,
+    });
+    const kind =
+      usable === null ? undefined : INSTAGRAM_ATTACHMENT_TYPE_OF_CONTENT_TYPE[usable.content_type];
+    if (kind === undefined) throw unusable();
+    const outcome = await this.dependencies.attachmentService.findOrUploadAttachment({
+      scope,
+      access,
+      uploadPublicId,
+      requestId: INBOX_REQUEST_ID,
+    });
+    if (outcome.status === 'ready') return { attachmentId: outcome.attachmentId, kind };
+    if (outcome.status === 'unusable') throw unusable();
+    if (outcome.status === 'not_sendable') throw sendingStoppedError('login_expired');
+    if (outcome.status === 'usage_wait') throw metaUsageWaitError(outcome.waitUntil);
+    throw (
+      (await this.readFailure({ scope, access, error: outcome.error })).error ??
+      instagramUnavailableError(undefined)
+    );
+  }
+
+  /** A reply's Meta sends: the file first, then the text, each one message (Meta takes one or the other). */
+  private async sendReplyToMeta({
+    access,
+    recipientInstagramUserId,
+    text,
+    file,
+    replyToMetaMessageId,
+    recordUsage,
+  }: {
+    access: InstagramSendAccess;
+    recipientInstagramUserId: string;
+    text: string | null;
+    file: { attachmentId: string; kind: 'image' | 'audio' | 'file' } | null;
+    replyToMetaMessageId: string | null;
+    recordUsage: ReturnType<InstagramSendAccessService['buildUsageRecorder']>;
+  }): Promise<string | null> {
+    const send = (message: InstagramOutgoingMessage) =>
+      this.metaClient.sendMessage({
+        encryptedAccessToken: access.encryptedAccessToken ?? '',
+        instagramUserId: access.instagramUserId,
+        recipient: { id: recipientInstagramUserId },
+        message,
+        requestId: INBOX_REQUEST_ID,
+        recordUsage,
+      });
+    const replyTo =
+      replyToMetaMessageId === null ? {} : { reply_to: { mid: replyToMetaMessageId } };
+    let lastId: string | null = null;
+    if (file !== null) {
+      const sent = await send({
+        attachment: { type: file.kind, payload: { attachment_id: file.attachmentId } },
+        ...replyTo,
+      });
+      lastId = sent.messageId;
+    }
+    if (text !== null && text.length > 0) {
+      const sent = await send({ text, ...(file === null ? replyTo : {}) });
+      lastId = sent.messageId ?? lastId;
+    }
+    return lastId;
+  }
+
+  /** A sender action through the account guards (163, 162). */
+  private async sendSenderActionGuarded({
+    scope,
+    conversation,
+    action,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+    action: InstagramSenderAction;
+  }): Promise<void> {
+    const access = await this.readGuardedAccess({ scope, conversation });
+    const outcome = await this.callMeta({
+      scope,
+      access,
+      call: async (recordUsage) => {
+        await this.metaClient.sendSenderAction({
+          encryptedAccessToken: access.encryptedAccessToken ?? '',
+          instagramUserId: access.instagramUserId,
+          recipientInstagramUserId: conversation.contact_instagram_user_id ?? '',
+          action,
+          requestId: INBOX_REQUEST_ID,
+          recordUsage,
+        });
+        return null;
+      },
+    });
+    if (outcome.kind === 'failed') throw outcome.error ?? instagramUnavailableError(undefined);
+  }
+
+  /** One Meta call and its reading: `sent` with Meta's id, or `failed` with its group and error. */
+  private async callMeta({
+    scope,
+    access,
+    call,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    call: (
+      recordUsage: ReturnType<InstagramSendAccessService['buildUsageRecorder']>,
+    ) => Promise<string | null>;
+  }): Promise<
+    | { kind: 'sent'; metaMessageId: string | null }
+    | { kind: 'failed'; group: string; error: Error | null }
+  > {
+    try {
+      const metaMessageId = await call(
+        this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
+      );
+      return { kind: 'sent', metaMessageId };
+    } catch (error) {
+      const failure = await this.readFailure({ scope, access, error });
+      return { kind: 'failed', group: failure.group, error: failure.error };
+    }
+  }
+
+  /**
+   * A failed Meta call read once (SN5's groups): a `190` breaks the connection, `account_not_shared`
+   * the account (both `409`); Meta down or busy is `503`; anything else is the reply's own failure
+   * (no error — the route answers the `failed` reply).
+   */
+  private async readFailure({
+    scope,
+    access,
+    error,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    error: unknown;
+  }): Promise<{ group: string; error: Error | null }> {
+    const reading = classifyInstagramSendError({ error, channel: 'direct' });
+    if (reading.group === 'login_expired') {
+      await this.dependencies.breakPort.markConnectionBroken({
+        scope,
+        channelConnection: access.channelConnection,
+        lastCheckError: describeMetaGraphError(error),
+        requestId: INBOX_REQUEST_ID,
+      });
+      return { group: reading.group, error: sendingStoppedError('login_expired') };
+    }
+    if (reading.group === 'account_not_shared') {
+      await this.dependencies.breakPort.markAccountBroken({
+        scope,
+        ...access.channelAccount,
+        requestId: INBOX_REQUEST_ID,
+        stopReason: 'account_not_shared',
+      });
+      return { group: reading.group, error: sendingStoppedError('account_not_shared') };
+    }
+    if (reading.group === 'access_off') {
+      return { group: reading.group, error: sendingStoppedError('access_off') };
+    }
+    if (UNAVAILABLE_GROUPS.has(reading.group)) {
+      const retryAfterSeconds =
+        reading.retryAfterMilliseconds === null
+          ? undefined
+          : Math.max(1, Math.ceil(reading.retryAfterMilliseconds / 1000));
+      return { group: reading.group, error: instagramUnavailableError(retryAfterSeconds) };
+    }
+    return { group: reading.group, error: null };
+  }
+
+  /** `409 instagram_conversation_window_closed` unless her 24-hour window is open. */
+  private assertWindowOpen(conversation: InstagramConversationViewRow): void {
+    if (!isWindowOpen(conversation)) {
+      throw windowClosedError(windowEndOf(conversation.last_direct_message_received_at));
+    }
+  }
+
+  /** The organization's internal id after the team check (a read's `404`, a write's `422`). */
+  private async requireTeamOrganizationId({
+    scope,
+    isWrite,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    isWrite: boolean;
+  }): Promise<number> {
+    const organization = await this.dependencies.organizationService.requireOrganizationByPublicId(
+      scope.organizationPublicId,
+    );
+    if (isWrite) assertTeamOrganization({ organization, capability: 'INSTAGRAM' });
+    else assertTeamOrganizationForRead({ organization });
+    return organization.id;
+  }
+
+  /** The conversation's view row, or `404 instagram_conversation_not_found`. */
+  private async readConversation({
+    organizationId,
+    conversationPublicId,
+  }: {
+    organizationId: number;
+    conversationPublicId: string;
+  }): Promise<InstagramConversationViewRow> {
+    const row = await new InstagramConversationRepository().findViewByPublicId({
+      organizationId,
+      conversationPublicId,
+    });
+    if (row === null) throw conversationNotFoundError();
+    return row;
+  }
+
+  /** The caller's active membership here, or `null` (an API key, or no membership). */
+  private findCallerMembershipId({
+    organizationId,
+    caller,
+  }: {
+    organizationId: number;
+    caller: InstagramConversationCaller;
+  }): Promise<number | null> {
+    if (caller.userPublicId === null) return Promise.resolve(null);
+    return new InstagramConversationRepository().findActiveMembershipIdOfUser({
+      organizationId,
+      userPublicId: caller.userPublicId,
+    });
+  }
+}
+
+/** Whether her 24-hour window is open now (I-D12, 23 h 45 m). */
+function isWindowOpen(conversation: InstagramConversationViewRow): boolean {
+  return isInstagramChatWindowOpen({
+    lastDirectMessageReceivedAt: conversation.last_direct_message_received_at,
+    now: new Date(),
+    windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
+  });
+}
+
+/** The newest-message columns when `sentAt` is at or after the conversation's newest message. */
+function newestMessageChange({
+  conversation,
+  sentAt,
+  senderType,
+  text,
+}: {
+  conversation: InstagramConversationRow;
+  sentAt: Date;
+  senderType: string;
+  text: string | null;
+}): InstagramConversationChange {
+  if (sentAt < conversation.last_message_at) return {};
+  return {
+    last_message_at: sentAt,
+    last_message_sender_type: senderType,
+    last_message_preview: conversationMessagePreview({
+      text,
+      maxCharacters: INSTAGRAM_CONVERSATION_PREVIEW_MAX_CHARACTERS,
+    }),
+  };
+}
+
+/** A team reply's change of its conversation (CV5, CV6): waiting on her, the times, auto-assigned. */
+function teamReplyChange({
+  conversation,
+  membershipId,
+  text,
+  sentAt,
+}: {
+  conversation: InstagramConversationViewRow;
+  membershipId: number;
+  text: string | null;
+  sentAt: Date;
+}): InstagramConversationChange {
+  const isNobodyHolding = conversation.taken_by === null;
+  return {
+    ...newestMessageChange({ conversation, sentAt, senderType: 'team_member', text }),
+    state: 'waiting_on_contact',
+    snoozed_until: null,
+    last_team_message_at: sentAt,
+    last_response_at: sentAt,
+    ...(conversation.first_response_at === null ? { first_response_at: sentAt } : {}),
+    ...(isNobodyHolding
+      ? { taken_by: 'team_member', taken_by_membership_id: membershipId, taken_at: sentAt }
+      : {}),
+  };
+}

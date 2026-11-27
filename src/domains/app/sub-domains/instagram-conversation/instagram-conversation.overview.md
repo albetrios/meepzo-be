@@ -11,8 +11,9 @@ conversation per contact (`app.instagram_conversations`, 2.A.3) with its state, 
 the Instagram app when an echo our app did not send arrives (CV4) — the unread count, the newest message and the
 response times. Created lazily by the contact's first message (CV2). ROUTE row R2 built the table; the
 conversation messages (2.B, R3) and the notes (2.C, R4) followed; ROUTE row R7 built routes 155–162 (the list,
-counts, the changes poll, one conversation, its change, take, release, mark read). Route 163 (typing) and mark
-seen on open's Meta call land with the direct send (R8); the message and note routes 164–169 at R8–R9.
+counts, the changes poll, one conversation, its change, take, release, mark read); ROUTE row R8 the messages' routes
+163–166, mark seen on open's Meta call and the lazy create on every writer's first message
+(`lockOrCreateForContact`); the note routes 167–169 at R9.
 
 ## Layout
 

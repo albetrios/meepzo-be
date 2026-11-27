@@ -150,6 +150,18 @@ const errorResponseSchema = {
           description:
             'The Meta permission a feature needs and the connection lacks — beside `feature` on `permission_not_granted`, so the screen asks for exactly that one (feat-meta-connect-flow AC4). Absent otherwise.',
         },
+        window_ends_at: {
+          type: 'string',
+          format: 'date-time',
+          nullable: true,
+          description:
+            "When the contact's 24-hour messaging window closed (`null` when she never wrote) — on `instagram_conversation_window_closed` (feat-instagram-inbox 2.A.9, 2.B.9). Absent otherwise.",
+        },
+        stop_reason: {
+          type: 'string',
+          description:
+            "The account's stop that refused a team reply — `login_expired`, `access_off` or `account_not_shared` — on `instagram_account_sending_stopped` (feat-instagram-inbox 2.B.9). Absent otherwise.",
+        },
         documentation_url: {
           type: 'string',
           description: 'Link to the documentation page for this error code',

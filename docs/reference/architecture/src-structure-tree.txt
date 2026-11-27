@@ -512,11 +512,24 @@ src/
     │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
     │   │   │   ├── instagram-conversation-message/
     │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-conversation-message.integration.test.ts
     │   │   │   │   │   └── unit/
-    │   │   │   │   │   │   └── instagram-conversation-message.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
+    │   │   │   │   │   │   └── instagram-conversation-message.validator.unit.test.ts
     │   │   │   │   ├── instagram-conversation-message.constants.ts
+    │   │   │   │   ├── instagram-conversation-message.controller.ts
+    │   │   │   │   ├── instagram-conversation-message.dto.ts
     │   │   │   │   ├── instagram-conversation-message.overview.md
-    │   │   │   │   └── instagram-conversation-message.schema.ts
+    │   │   │   │   ├── instagram-conversation-message.repository.ts
+    │   │   │   │   ├── instagram-conversation-message.routes.ts
+    │   │   │   │   ├── instagram-conversation-message.schema.ts
+    │   │   │   │   ├── instagram-conversation-message.serializer.ts
+    │   │   │   │   ├── instagram-conversation-message.service.ts
+    │   │   │   │   ├── instagram-conversation-message.types.ts
+    │   │   │   │   ├── instagram-conversation-message.util.ts
+    │   │   │   │   └── instagram-conversation-message.validator.ts
     │   │   │   ├── instagram-conversation-note/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -708,6 +721,7 @@ src/
     │   │   │   │   │   ├── instagram-next-post-linking.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-past-comment-read.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-tag-event-intake.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-conversation-message.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-classifier.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-dispatch.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-inbound-seam.policy.unit.test.ts
@@ -764,6 +778,7 @@ src/
     │   │   │   │   ├── instagram-webhook-reclaim.constants.ts
     │   │   │   │   ├── instagram-webhook-reclaim.processor.ts
     │   │   │   │   └── instagram-webhook.worker.ts
+    │   │   │   ├── instagram-webhook-conversation-message.util.ts
     │   │   │   ├── instagram-webhook-error.util.ts
     │   │   │   ├── instagram-webhook-event-classifier.util.ts
     │   │   │   ├── instagram-webhook-event-dispatch.util.ts

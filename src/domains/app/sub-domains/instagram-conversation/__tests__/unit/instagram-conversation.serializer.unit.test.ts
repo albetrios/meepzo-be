@@ -43,6 +43,7 @@ function buildRow(
     taken_by_membership_public_id: 'mem_abcdefghij0123456789k',
     last_direct_message_received_at: at,
     last_message_kind: 'text',
+    contact_instagram_user_id: '17841400000000001',
     ...overrides,
   };
 }

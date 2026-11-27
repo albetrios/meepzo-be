@@ -141,6 +141,12 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
   },
   'PATCH /segments/:segment_id': { name: 'Matrix segment renamed' },
+  // The inbox's reply and reaction (feat-instagram-inbox routes 165, 166).
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages': {
+    text: 'Matrix reply',
+  },
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
+    { emoji: 'love' },
   // The inbox's change (feat-instagram-inbox route 159).
   'PATCH /social/instagram/conversations/:instagram_conversation_id': { state: 'closed' },
   // The broadcast writes (feat-instagram-dm-sending R22): a bare draft, a rename, a send now.

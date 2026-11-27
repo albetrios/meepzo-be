@@ -86,6 +86,11 @@ export interface InstagramSendResultInput {
   reason: InstagramOutgoingMessageReason | null;
   /** Meta's `mid` of a sent message. */
   instagramMessageId: string | null;
+  /**
+   * What a sent DM said and the file it carried (feat-instagram-inbox CVC2) — the save writes it to
+   * her conversation; absent for a refusal, a stop, a public reply or hide.
+   */
+  sent?: { text: string | null; uploadPublicId: string | null } | undefined;
   errorCode: number | null;
   errorSubcode: number | null;
   /** `sent` or a group of 6.A.10. */

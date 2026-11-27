@@ -10,6 +10,7 @@ import { automationRoutes } from './sub-domains/automation/automation.routes.js'
 import { broadcastRoutes } from './sub-domains/broadcast/broadcast.routes.js';
 import { broadcastSegmentRoutes } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.routes.js';
 import { instagramConversationRoutes } from './sub-domains/instagram-conversation/instagram-conversation.routes.js';
+import { instagramConversationMessageRoutes } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.routes.js';
 import { automationBackfillRoutes } from './sub-domains/automation/automation-backfill/automation-backfill.routes.js';
 import { instagramSendingRoutes } from './sub-domains/instagram-sending/instagram-sending.routes.js';
 import { instagramAccountRoutes } from '@/domains/app/sub-domains/instagram-account/instagram-account.routes.js';
@@ -51,6 +52,9 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(broadcastRoutes({ broadcastService: appDomain.broadcastService }));
   await app.register(broadcastSegmentRoutes(appDomain.broadcastSegmentService));
   await app.register(instagramConversationRoutes(appDomain.instagramConversationService));
+  await app.register(
+    instagramConversationMessageRoutes(appDomain.instagramConversationMessageService),
+  );
   await app.register(automationBackfillRoutes(appDomain.automationBackfillService));
   await app.register(
     instagramWebhookRoutes({

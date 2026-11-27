@@ -96,6 +96,7 @@ import { BroadcastSegmentRepository } from './sub-domains/broadcast/broadcast-se
 import { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
 import { InstagramConversationRepository } from './sub-domains/instagram-conversation/instagram-conversation.repository.js';
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
+import { InstagramConversationMessageService } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
 import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repository.js';
 import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
@@ -203,6 +204,7 @@ export type AppContainer = {
   broadcastSegmentService: BroadcastSegmentService;
   /** The team inbox's conversations (feat-instagram-inbox § 2.A, ROUTE row R7): routes 155–162. */
   instagramConversationService: InstagramConversationService;
+  instagramConversationMessageService: InstagramConversationMessageService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
   broadcastService: BroadcastService;
   /**
@@ -622,6 +624,12 @@ function createContactServices({
   });
   const contactErasureSteps: ContactErasureStep[] = [
     (input) => contactTagEventService.deleteContactTagEvents(input),
+    // Her team-inbox conversation, its messages and notes (feat-instagram-inbox CV11, R8).
+    (input) =>
+      new InstagramConversationService(
+        new InstagramConversationRepository(),
+        organizationService,
+      ).deleteContactConversation(input),
     // Her waiting messages cancelled in the erase's commit (CT11, AC-5.12) — every channel's.
     async ({ organizationId, contactId }) => {
       for (const port of Object.values(channelSendingPorts)) {
@@ -851,6 +859,8 @@ function createChannelSendingServices(late: {
     ReturnType<typeof createAutomationServices>,
     'automationRunService' | 'contactService'
   >;
+  /** The team inbox's message writer (feat-instagram-inbox R8) — built after the senders. */
+  conversationMessages: () => Pick<InstagramConversationMessageService, 'recordSentMessage'>;
 }): {
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
   channelSendingPorts: ChannelSendingPorts;
@@ -868,6 +878,8 @@ function createChannelSendingServices(late: {
     // WC-42's `retry-failed` task (R46) and the retried runs reopened in its commit.
     retryQueue: instagramOutgoingMessageRetryQueue,
     reopenRetriedRuns: (input) => late.automation().automationRunService.reopenRetriedRuns(input),
+    // A sent automation or broadcast DM into her conversation, in the result's commit (CVC2, K1).
+    recordConversationMessage: (input) => late.conversationMessages().recordSentMessage(input),
   });
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
@@ -1128,14 +1140,44 @@ export interface AppContainerDependencies {
  * The team inbox's services (feat-instagram-inbox § 2): the conversations behind routes 155–162
  * (ROUTE row R7).
  */
-function createInstagramConversationServices(
-  organizationService: OrganizationService,
-): Pick<AppContainer, 'instagramConversationService'> {
+function createInstagramConversationServices({
+  organizationService,
+  sending,
+  sendAccess,
+  channelConnectionService,
+  channelAccountService,
+  instagramAccountSettingsService,
+  messageFilePort,
+}: {
+  organizationService: OrganizationService;
+  sending: ReturnType<typeof createInstagramSendingServices>;
+  sendAccess: ReturnType<typeof createSendAccessServices>;
+  channelConnectionService: ChannelConnectionService;
+  channelAccountService: ChannelAccountService;
+  instagramAccountSettingsService: InstagramAccountSettingsService;
+  messageFilePort: InstagramAttachmentFilePort | undefined;
+}): Pick<AppContainer, 'instagramConversationService' | 'instagramConversationMessageService'> {
+  // The messages (R8): the thread, the direct team reply, reactions, typing and mark seen — the
+  // send core's guards and breaks, no lane.
+  const instagramConversationMessageService = new InstagramConversationMessageService({
+    organizationService,
+    sendAccessService: sendAccess.instagramSendAccessService,
+    laneService: sending.instagramSendLaneService,
+    breakPort: {
+      markConnectionBroken: (input) => channelConnectionService.markConnectionBroken(input),
+      markAccountBroken: (input) => channelAccountService.markAccountBroken(input),
+    },
+    attachmentService: sendAccess.instagramAttachmentService,
+    filePort: messageFilePort ?? { findUsableMessageFile: async () => null },
+    settingsService: instagramAccountSettingsService,
+  });
   return {
     instagramConversationService: new InstagramConversationService(
       new InstagramConversationRepository(),
       organizationService,
+      instagramConversationMessageService,
     ),
+    instagramConversationMessageService,
   };
 }
 
@@ -1158,7 +1200,10 @@ export function createAppContainer({
   messageFilePort,
 }: AppContainerDependencies): AppContainer {
   const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
-    createChannelSendingServices({ automation: () => automation });
+    createChannelSendingServices({
+      automation: () => automation,
+      conversationMessages: () => conversations.instagramConversationMessageService,
+    });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   // The sending sub-domain's root (§ 6.A, ROUTE row R18).
   const sending = createInstagramSendingServices({ entitlementService, organizationService });
@@ -1221,6 +1266,16 @@ export function createAppContainer({
     sending,
     messageFilePort,
   });
+  // The team inbox (feat-instagram-inbox § 2): conversations, their messages and the direct calls.
+  const conversations = createInstagramConversationServices({
+    organizationService,
+    sending,
+    sendAccess,
+    channelConnectionService,
+    channelAccountService,
+    instagramAccountSettingsService,
+    messageFilePort,
+  });
   // The automations, their runs and the contacts (§ 3, § 5).
   const automation = createAutomationServices({
     attachmentUploads: sendAccess.instagramAttachmentService,
@@ -1272,7 +1327,7 @@ export function createAppContainer({
     broadcastRecipientService,
     instagramOutgoingMessageService,
     ...sendAccess,
-    ...createInstagramConversationServices(organizationService),
+    ...conversations,
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();

@@ -60,6 +60,8 @@ export const APP_ERROR_FIELD_KINDS = {
   expected_client_business_id: 'string',
   plan_room: 'plan_room',
   permission: 'string',
+  window_ends_at: 'timestamp_or_null',
+  stop_reason: 'string',
 } as const;
 
 /** The names of {@link APP_ERROR_FIELD_KINDS}, in their order. */

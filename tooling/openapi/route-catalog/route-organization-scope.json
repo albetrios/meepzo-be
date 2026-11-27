@@ -217,5 +217,9 @@
   "PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release": "team",
-  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": "team"
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": "team",
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": "team",
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": "team"
 }

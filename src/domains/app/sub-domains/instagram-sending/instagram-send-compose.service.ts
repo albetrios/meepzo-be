@@ -313,7 +313,8 @@ export class InstagramSendComposeService {
             requestId: SEND_REQUEST_ID,
             recordUsage,
           });
-        const sendComposed = () => send(composed.build(attachmentId));
+        const outgoing = composed.build(attachmentId);
+        const sendComposed = () => send(outgoing);
         const sent =
           commentId === null
             ? await sendComposed()
@@ -323,7 +324,7 @@ export class InstagramSendComposeService {
                 recordUsage,
                 call: sendComposed,
               });
-        return { instagramMessageId: sent.messageId };
+        return { instagramMessageId: sent.messageId, sentText: outgoing.text ?? null };
       },
     };
   }

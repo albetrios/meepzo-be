@@ -39,13 +39,17 @@ import {
   type InstagramSendLane,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
+  INSTAGRAM_DIRECT_MESSAGE_TYPES,
   INSTAGRAM_MESSAGE_KEEP_DAYS,
   INSTAGRAM_MESSAGE_KINDS,
   INSTAGRAM_MESSAGE_NOT_RETRYABLE_REASONS,
   INSTAGRAM_MESSAGE_REASONS,
   INSTAGRAM_MESSAGE_RETRY_PIECE_SIZE,
   type InstagramOutgoingMessageReason,
+  type InstagramOutgoingMessageType,
 } from './instagram-outgoing-message.constants.js';
+import type { InstagramConversationMessageKind } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
+import type { RecordSentConversationMessageInput } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
 import {
   type InstagramOutgoingMessageKey,
   InstagramOutgoingMessageRepository,
@@ -70,6 +74,19 @@ import {
   instagramOutgoingMessageStepOf,
   isInstagramChatWindowOpen,
 } from './instagram-outgoing-message.util.js';
+
+/** The conversation message kind of each ledger `message_kind` (feat-instagram-inbox CVC2). */
+const CONVERSATION_KIND_OF_MESSAGE_KIND: Readonly<
+  Record<string, InstagramConversationMessageKind>
+> = {
+  text: 'text',
+  cards: 'text',
+  quick_replies: 'text',
+  image: 'image',
+  audio: 'audio',
+  file: 'file',
+  post: 'shared_post',
+};
 
 /** A reason the port was passed, checked against the column's list (a programming error otherwise). */
 function messageReasonOf(reason: string): InstagramOutgoingMessageReason {
@@ -148,6 +165,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       recordContactBroadcastSent?: InstagramOutgoingMessageBroadcastSentPort | undefined;
       /** A fast message's ticket after the save's commit (R44); absent → the repair finds it. */
       enqueueFastMessage?: typeof enqueueInstagramSendFastMessage | undefined;
+      /**
+       * The team inbox's writer of a sent DM (feat-instagram-inbox CVC2, K1), in the result's
+       * commit; absent → no conversation message is written.
+       */
+      recordConversationMessage?:
+        | ((input: RecordSentConversationMessageInput) => Promise<void>)
+        | undefined;
     },
   ) {}
 
@@ -914,6 +938,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         await this.giveCountsBack({ input, message, databaseHandle });
         if (input.status === 'waiting') return message;
         await this.recordSettledMessage({ input, status: input.status, message, databaseHandle });
+        if (input.status === 'sent' && input.sent !== undefined) {
+          await this.recordConversationMessage({ message, sent: input.sent, databaseHandle });
+        }
         return message;
       },
     });
@@ -961,6 +988,45 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         }
         return ended;
       },
+    });
+  }
+
+  /**
+   * A sent DM written to her conversation (feat-instagram-inbox CVC2): an automation's or a
+   * broadcast's direct message only — public replies, hides and follow checks are no messages of
+   * the thread.
+   */
+  private async recordConversationMessage({
+    message,
+    sent,
+    databaseHandle,
+  }: {
+    message: InstagramOutgoingMessageRow;
+    sent: NonNullable<InstagramSendResultInput['sent']>;
+    databaseHandle: RequestScopedPostgresDatabase;
+  }): Promise<void> {
+    const record = this.options.recordConversationMessage;
+    if (record === undefined) return;
+    if (
+      !INSTAGRAM_DIRECT_MESSAGE_TYPES.includes(message.message_type as InstagramOutgoingMessageType)
+    ) {
+      return;
+    }
+    await record({
+      databaseHandle: databaseHandle as WorkerDatabaseHandle,
+      organizationId: message.organization_id,
+      channelAccountId: message.channel_account_id,
+      contactId: message.contact_id,
+      senderType: message.message_type === 'broadcast' ? 'broadcast' : 'automation',
+      kind: CONVERSATION_KIND_OF_MESSAGE_KIND[message.message_kind] ?? 'text',
+      text: sent.text,
+      uploadPublicId: sent.uploadPublicId,
+      metaMessageId: message.instagram_message_id,
+      automationId: message.automation_id,
+      automationRunId: message.automation_run_id,
+      broadcastId: message.broadcast_id,
+      instagramOutgoingMessageId: message.id,
+      sentAt: message.sent_at ?? new Date(),
     });
   }
 

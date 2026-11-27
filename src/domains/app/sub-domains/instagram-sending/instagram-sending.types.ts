@@ -319,6 +319,8 @@ export type InstagramSendCall = (input: {
   instagramMessageId: string | null;
   /** A follow check's answer (`following` / `not_following`), saved as its `sent` reason (P130). */
   reason?: 'following' | 'not_following' | undefined;
+  /** The text that went (feat-instagram-inbox CVC2) — the result save writes it to her conversation. */
+  sentText?: string | null | undefined;
 }>;
 
 /**

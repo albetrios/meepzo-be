@@ -232,6 +232,17 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: instagram conversation release',
   'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read':
     'cross-organization-mutation: instagram conversation read',
+  // feat-instagram-inbox R8: instagram-conversation-message.integration.test.ts reads another
+  // organization's messages, replies, reacts and sends typing there → 404
+  // instagram_conversation_not_found, and finds no message written.
+  'GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages':
+    'cross-organization-resource: instagram conversation messages',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages':
+    'cross-organization-mutation: instagram conversation reply',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
+    'cross-organization-mutation: instagram conversation reaction',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing':
+    'cross-organization-mutation: instagram conversation typing',
   // ── model: global-role (admin-only.security.test.ts) ───────────────────────
   'GET /api/v1/users/:user_id': 'admin-only: regular user denied',
   'PATCH /api/v1/users/:user_id': 'admin-only: regular user denied',

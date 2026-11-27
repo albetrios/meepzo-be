@@ -87,6 +87,19 @@ function parseChangesCursor(since: string): ChangesCursor {
 }
 
 /**
+ * Route 162's mark seen on open, sent by the message service's guarded direct call (R8).
+ *
+ * @remarks
+ * Notes: called after the read's commit; it never throws — a refusal or Meta's failure is logged.
+ */
+export interface InstagramConversationMarkSeenSender {
+  sendMarkSeenOnOpen(input: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+  }): Promise<unknown>;
+}
+
+/**
  * The team inbox's conversations (feat-instagram-inbox routes-final § 2.A, routes 155–162): the
  * list, the badge counts, the changes poll, one conversation, its change, take, release and read.
  *
@@ -101,8 +114,8 @@ function parseChangesCursor(since: string): ChangesCursor {
  *   instagram_conversation_message_not_found`; an API key taking a conversation `403
  *   membership_required`.
  * - **Side effects:** the writes change one conversation row and bump its `updated_at` (route
- *   157's poll reads it). Nothing reaches Meta here — mark seen on open and typing are sent by the
- *   direct send of ROUTE row R8.
+ *   157's poll reads it). Route 162's mark seen on open reaches Meta through the message service
+ *   ({@link InstagramConversationMarkSeenSender}); typing is the message routes' (ROUTE row R8).
  * - **Notes:** a conversation held by the Instagram app (CV4) may be taken by a member — it is not
  *   another member's.
  */
@@ -110,6 +123,8 @@ export class InstagramConversationService {
   constructor(
     private readonly conversationRepository: InstagramConversationRepository,
     private readonly organizationService: OrganizationService,
+    /** Route 162's mark seen on open — the message service's direct call (ROUTE row R8). */
+    private readonly markSeenSender?: InstagramConversationMarkSeenSender | undefined,
   ) {}
 
   /**
@@ -122,6 +137,25 @@ export class InstagramConversationService {
    */
   async findContactSummary(input: { organizationId: number; contactId: number }) {
     return this.conversationRepository.findSummaryByContactId(input);
+  }
+
+  /**
+   * The contact erase's step (CV11, `ContactErasureStep`): deletes her conversation — its messages
+   * and notes with it — inside the erase's unit of work, so none of her text stays behind.
+   *
+   * @remarks
+   * Algorithm: one delete by `(organization_id, contact_id)`; the messages' and notes' keys cascade.
+   * Failure modes: a database error rolls the whole erase back. Side effects: her conversation rows.
+   * Notes: Meta's data deletion and the organization delete are ROUTE row R13's.
+   */
+  async deleteContactConversation({
+    organizationId,
+    contactId,
+  }: {
+    organizationId: number;
+    contactId: number;
+  }): Promise<void> {
+    await this.conversationRepository.deleteForContact({ organizationId, contactId });
   }
 
   /**
@@ -503,8 +537,8 @@ export class InstagramConversationService {
    * Algorithm: one unit — the read check (`contact:read`, a team organization), the locked row,
    * the message's `sent_at` (`404 instagram_conversation_message_not_found` when not this
    * conversation's), the unread count and `last_read_at` written. Failure modes: as the class
-   * lists. Side effects: one row. Meta's `mark_seen` when `is_mark_seen_on_open_enabled` is on is
-   * sent from ROUTE row R8 (the direct send), not here.
+   * lists. Side effects: one row; after the commit, Meta's `mark_seen` through the message service
+   * when `is_mark_seen_on_open_enabled` is on (best-effort, never fails the read — ROUTE row R8).
    */
   async markConversationRead({
     caller,
@@ -515,7 +549,7 @@ export class InstagramConversationService {
     conversationPublicId: string;
     upToMessagePublicId: string | undefined;
   }): Promise<InstagramConversationOutput> {
-    return withAppDatabaseContext({
+    const read = await withAppDatabaseContext({
       scope: caller.scope,
       callback: async () => {
         const organizationId = await this.requireTeamOrganizationId({
@@ -543,9 +577,18 @@ export class InstagramConversationService {
           conversationId: locked.id,
           change: { unread_count: unreadCount, last_read_at: now },
         });
-        return this.readConversation({ organizationId, conversationPublicId, now });
+        return {
+          locked,
+          output: await this.readConversation({ organizationId, conversationPublicId, now }),
+        };
       },
     });
+    // Meta's mark seen after the commit, best-effort — it never fails the read (CV8).
+    await this.markSeenSender?.sendMarkSeenOnOpen({
+      scope: caller.scope,
+      conversation: read.locked,
+    });
+    return read.output;
   }
 
   /** The organization's internal id after the team check (a read's `404`, a write's `422`). */

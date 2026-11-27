@@ -409,6 +409,26 @@ describe('Flow — every other way to start (e2e)', () => {
       expect(runs.some((run) => run.contact_id === riyaContact.id)).toBe(false);
       const samContact = await flow.contactOf(sam);
       expect(runs.some((run) => run.contact_id === samContact.id)).toBe(true);
+
+      // The team inbox (feat-instagram-inbox R8, CVC2): her messages are in her conversation once
+      // each, and the owner's hand-typed echo is the Instagram app's own message (CV4).
+      const thread = await operatorQuery<Array<{ sender_type: string; text: string | null }>>`
+        SELECT m.sender_type, m.text FROM app.instagram_conversation_messages m
+        JOIN app.instagram_conversations c ON c.id = m.instagram_conversation_id
+        WHERE c.contact_id = ${riyaContact.id}
+        ORDER BY m.sent_at, m.id`;
+      expect(
+        thread.filter((message) => message.sender_type === 'contact').map((m) => m.text),
+      ).toEqual(['hello', 'thanks']);
+      expect(thread.filter((message) => message.sender_type === 'instagram_app')).toEqual([
+        { sender_type: 'instagram_app', text: 'Hi Riya, it is me' },
+      ]);
+      // The sender's result save wrote the automation's DM to Sam into his conversation.
+      const samAutomationTexts = await operatorQuery<Array<{ text: string | null }>>`
+        SELECT m.text FROM app.instagram_conversation_messages m
+        JOIN app.instagram_conversations c ON c.id = m.instagram_conversation_id
+        WHERE c.contact_id = ${samContact.id} AND m.sender_type = 'automation'`;
+      expect(samAutomationTexts.map((message) => message.text)).toContain('We will answer soon');
     });
 
     it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments — cannot go live, so it never starts a run (AC-20.11)', async () => {

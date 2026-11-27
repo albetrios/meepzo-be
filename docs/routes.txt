@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 219
+  Total routes: 223
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 72
+  Routes: 76
 ================================================================================
 
   — Sub Domains —
@@ -82,9 +82,13 @@ Legend:
   GET    /api/v1/app/social/instagram/conversations               200  -    team  PERM: contact:read
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:read
   PATCH  /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:update
+  GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  -    team  PERM: contact:read
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  req  team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions  200  -    team  PERM: contact:update
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read  200  -    team  PERM: contact:read
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release  200  -    team  PERM: contact:update
   POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take  200  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing  200  -    team  PERM: contact:update
   GET    /api/v1/app/social/instagram/conversations/changes       200  -    team  PERM: contact:read
   GET    /api/v1/app/social/instagram/conversations/counts        200  -    team  PERM: contact:read
   GET    /api/v1/app/social/instagram/webhook-events              200  -    team  PERM: instagram-webhook-event:read
@@ -310,16 +314,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 219
+  Total routes    : 223
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 124
+  Perm-guarded    : 128
   Token-guarded   : 5
-  Team-only (O)   : 80
+  Team-only (O)   : 84
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (33) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (34) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -339,6 +343,7 @@ Legend:
     POST /api/v1/app/social/channel-accounts/:channel_account_id/activate
     POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts
     POST /api/v1/app/social/channel-connections/:provider/callback
+    POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages
     POST /api/v1/billing/payment-methods/:payment_method_id/default
     POST /api/v1/billing/payment-methods/setup
     POST /api/v1/billing/subscriptions

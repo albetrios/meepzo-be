@@ -1657,6 +1657,96 @@ export const instagramConversationExample = {
   updated_at: '2026-11-21T09:06:00.000Z',
 };
 
+// Mirrors serializeInstagramConversationMessage (routes 164–166, feat-instagram-inbox § 2.B.6).
+export const instagramConversationMessageSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    sender_type: {
+      type: 'string',
+      enum: ['contact', 'automation', 'broadcast', 'team_member', 'instagram_app'],
+    },
+    kind: {
+      type: 'string',
+      enum: [
+        'text',
+        'image',
+        'video',
+        'audio',
+        'file',
+        'story_reply',
+        'story_mention',
+        'shared_post',
+        'button_tap',
+        'reaction',
+        'referral',
+      ],
+    },
+    text: { type: 'string', nullable: true },
+    attachments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { type: { type: 'string' }, url: { type: 'string', nullable: true } },
+      },
+    },
+    reply_to_message_id: { type: 'string', nullable: true },
+    reaction: {
+      type: 'object',
+      nullable: true,
+      properties: { emoji: { type: 'string' } },
+    },
+    automation: {
+      type: 'object',
+      nullable: true,
+      properties: { id: { type: 'string' }, name: { type: 'string' } },
+    },
+    broadcast: {
+      type: 'object',
+      nullable: true,
+      properties: { id: { type: 'string' }, name: { type: 'string' } },
+    },
+    sent_by: {
+      type: 'object',
+      nullable: true,
+      properties: { member_id: { type: 'string' }, name: { type: 'string', nullable: true } },
+    },
+    send_status: { type: 'string', enum: ['sending', 'sent', 'failed'], nullable: true },
+    failure_reason: { type: 'string', nullable: true },
+    is_edited: { type: 'boolean' },
+    is_unsent: { type: 'boolean' },
+    seen_at: { type: 'string', format: 'date-time', nullable: true },
+    sent_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const instagramConversationMessageExample = {
+  id: 'igcm_h4j6k8l2m5n7p9q1r3s5t',
+  sender_type: 'team_member',
+  kind: 'text',
+  text: 'Yes, we ship to Pune in 3 days.',
+  attachments: [],
+  reply_to_message_id: null,
+  reaction: null,
+  automation: null,
+  broadcast: null,
+  sent_by: { member_id: 'mem_p3q8r2s7t1u6v4w9x5y0z', name: 'Asha Rao' },
+  send_status: 'sent',
+  failure_reason: null,
+  is_edited: false,
+  is_unsent: false,
+  seen_at: null,
+  sent_at: '2026-11-21T09:07:00.000Z',
+};
+
+// Route 163's answer.
+export const instagramTypingSentSchema = {
+  type: 'object',
+  properties: { is_sent: { type: 'boolean' } },
+};
+
+export const instagramTypingSentExample = { is_sent: true };
+
 // Mirrors serializeInstagramConversationCounts (route 156).
 export const instagramConversationCountsSchema = {
   type: 'object',

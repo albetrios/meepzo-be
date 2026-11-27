@@ -532,6 +532,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       return createInstagramWebhookWorker({
         services: {
           intake: {
+            // The team inbox's one writer of her messages and the Instagram-app echoes (R8, K1).
+            instagramConversationMessageService: appDomain.instagramConversationMessageService,
             instagramAccountService: appDomain.instagramAccountService,
             channelAccountService: appDomain.channelAccountService,
             broadcastRecipientService: appDomain.broadcastRecipientService,

@@ -58,6 +58,8 @@ export type InstagramConversationViewRow = InstagramConversationRow & {
   last_direct_message_received_at: Date | null;
   /** The newest message's kind, or `null` before the message store has it. */
   last_message_kind: string | null;
+  /** Her Instagram-scoped id — the recipient of a direct call (ROUTE row R8). */
+  contact_instagram_user_id: string | null;
 };
 
 /** A list row: the view row and the cursor timestamp. */
@@ -88,6 +90,13 @@ export interface InstagramConversationChange {
   snoozed_until?: Date | null;
   unread_count?: number;
   last_read_at?: Date;
+  /** A message's write (ROUTE row R8): the newest message, her window's replies, the response times. */
+  last_message_at?: Date;
+  last_message_sender_type?: string;
+  last_message_preview?: string | null;
+  last_team_message_at?: Date;
+  first_response_at?: Date;
+  last_response_at?: Date;
 }
 
 /** The conversation's live contact (an erased contact's conversation is gone from every read). */
@@ -138,6 +147,7 @@ const VIEW_COLUMNS = {
   taken_by_membership_public_id: memberships.public_id,
   last_direct_message_received_at: contact_activities.last_direct_message_received_at,
   last_message_kind: LAST_MESSAGE_KIND,
+  contact_instagram_user_id: contacts.instagram_user_id,
 };
 
 /** Route 155's filters (2.A.8) as one condition. */
@@ -476,6 +486,105 @@ export class InstagramConversationRepository {
     }
     const rows = await query;
     return (rows[0] as InstagramConversationViewRow | undefined) ?? null;
+  }
+
+  /**
+   * Deletes her conversation (the contact erase, CV11): its messages and notes go with it by their
+   * `ON DELETE CASCADE` keys. Answers how many conversations were deleted (0 or 1).
+   */
+  async deleteForContact({
+    organizationId,
+    contactId,
+  }: {
+    organizationId: number;
+    contactId: number;
+  }): Promise<number> {
+    const rows = await this.db()
+      .delete(instagram_conversations)
+      .where(
+        and(
+          eq(instagram_conversations.organization_id, organizationId),
+          eq(instagram_conversations.contact_id, contactId),
+        ),
+      )
+      .returning({ id: instagram_conversations.id });
+    return rows.length;
+  }
+
+  /** Her live contact's id on this account by her Instagram-scoped id, or `null` (an echo's look-up). */
+  async findLiveContactId({
+    organizationId,
+    channelAccountId,
+    contactInstagramUserId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactInstagramUserId: string;
+  }): Promise<number | null> {
+    const rows = await this.db()
+      .select({ id: contacts.id })
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.channel_account_id, channelAccountId),
+          eq(contacts.instagram_user_id, contactInstagramUserId),
+          isNull(contacts.deleted_at),
+        ),
+      )
+      .limit(1);
+    return rows[0]?.id ?? null;
+  }
+
+  /**
+   * Her conversation locked for a message's write, created first when she has none (CV2 — the lazy
+   * upsert on `(organization_id, contact_id)`): a new one starts `open`, unread 0, with this message
+   * as its newest. Run inside the writer's unit (the intake's event transaction, the result save,
+   * route 165).
+   */
+  async lockOrCreateForContact({
+    organizationId,
+    channelAccountId,
+    contactId,
+    publicId,
+    firstMessageAt,
+    firstSenderType,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactId: number;
+    /** The `igcv_…` id a new conversation takes. */
+    publicId: string;
+    firstMessageAt: Date;
+    firstSenderType: string;
+  }): Promise<InstagramConversationRow> {
+    await this.db()
+      .insert(instagram_conversations)
+      .values({
+        public_id: publicId,
+        organization_id: organizationId,
+        channel_account_id: channelAccountId,
+        contact_id: contactId,
+        last_message_at: firstMessageAt,
+        last_message_sender_type: firstSenderType,
+      })
+      .onConflictDoNothing({
+        target: [instagram_conversations.organization_id, instagram_conversations.contact_id],
+      });
+    const rows = await this.db()
+      .select()
+      .from(instagram_conversations)
+      .where(
+        and(
+          eq(instagram_conversations.organization_id, organizationId),
+          eq(instagram_conversations.contact_id, contactId),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    const row = rows[0];
+    if (row === undefined) throw new Error('instagram_conversation_upsert_lost');
+    return row;
   }
 
   /** Writes one conversation's change and bumps `updated_at`; `false` when the row is gone. */

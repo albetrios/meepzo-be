@@ -1049,6 +1049,8 @@ export interface InstagramOutgoingMessage {
     type: 'template' | 'image' | 'audio' | 'file' | 'MEDIA_SHARE';
     payload: Readonly<Record<string, unknown>>;
   };
+  /** The message this one answers (Meta's `mid`) — the team inbox's reply ⚠️ owner test I1. */
+  reply_to?: { mid: string };
 }
 
 /** What Instagram answers for a sent message. */
@@ -1096,6 +1098,88 @@ export async function sendInstagramMessage({
     messageId: readAnswerText(answer.message_id),
     recipientId: readAnswerId(answer.recipient_id),
   };
+}
+
+/** A sender action of the team inbox (feat-instagram-inbox R8): typing on, or her messages seen. */
+export type InstagramSenderAction = 'typing_on' | 'mark_seen';
+
+/**
+ * Sends a sender action to a person from the account (`POST /{instagram_user_id}/messages` with
+ * `sender_action`) — route 163's typing indicator and route 162's mark seen on open.
+ *
+ * @remarks
+ * - **Algorithm:** one Graph call with the token in the `Authorization` header; the body names her
+ *   Instagram-scoped id and the action.
+ * - **Failure modes:** `MetaGraphApiError` (the caller classifies it); an open circuit throws before
+ *   any call.
+ * - **Side effects:** one Instagram call; nothing is stored.
+ * - **Notes:** ⚠️ the action names and their 24-hour window are as Meta's Messenger Platform for
+ *   Instagram documents them — owner test I1 (feat-instagram-inbox); not idempotent but harmless to
+ *   repeat.
+ */
+export async function sendInstagramSenderAction({
+  encryptedAccessToken,
+  instagramUserId,
+  recipientInstagramUserId,
+  action,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  recipientInstagramUserId: string;
+  action: InstagramSenderAction;
+} & MetaGraphCallTracing): Promise<void> {
+  await callMetaGraphWithToken<unknown>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramUserId)}/messages`,
+    method: 'POST',
+    jsonBody: { recipient: { id: recipientInstagramUserId }, sender_action: action },
+    requestId,
+    recordUsage,
+  });
+}
+
+/**
+ * Reacts to one of her messages, or takes the reaction back (`POST /{instagram_user_id}/messages`
+ * with `sender_action: react | unreact` and `payload.message_id`) — route 166.
+ *
+ * @remarks
+ * - **Algorithm:** one Graph call; `react` carries the reaction, `unreact` only the message id.
+ * - **Failure modes:** `MetaGraphApiError` (the caller classifies it).
+ * - **Side effects:** one Instagram call; nothing is stored here.
+ * - **Notes:** ⚠️ Meta's reaction set and the unreact body are owner test I1 (feat-instagram-inbox).
+ */
+export async function sendInstagramReaction({
+  encryptedAccessToken,
+  instagramUserId,
+  recipientInstagramUserId,
+  metaMessageId,
+  reaction,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  recipientInstagramUserId: string;
+  /** Meta's id of the message reacted to. */
+  metaMessageId: string;
+  /** The reaction, or `null` to take the reaction back. */
+  reaction: string | null;
+} & MetaGraphCallTracing): Promise<void> {
+  await callMetaGraphWithToken<unknown>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramUserId)}/messages`,
+    method: 'POST',
+    jsonBody: {
+      recipient: { id: recipientInstagramUserId },
+      sender_action: reaction === null ? 'unreact' : 'react',
+      payload:
+        reaction === null ? { message_id: metaMessageId } : { message_id: metaMessageId, reaction },
+    },
+    requestId,
+    recordUsage,
+  });
 }
 
 /** What Instagram answers for a public comment reply. */

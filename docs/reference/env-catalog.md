@@ -5,7 +5,7 @@
 
 Allowed values + description come from the explicit registry; the **default** and **required/optional**
 status are read from each Zod field, so this can never disagree with what boots. Registry coverage:
-**26 / 262** variables migrated to an explicit `{ allowed, description }` entry.
+**33 / 269** variables migrated to an explicit `{ allowed, description }` entry.
 
 | Variable | Allowed values | Default | In registry | Description |
 | --- | --- | --- | :---: | --- |
@@ -26,7 +26,9 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `AUTH_SESSION_CLEANUP_CRON` | — | — *(optional)* |  | — |
 | `AUTH_SESSION_IDLE_TIMEOUT_SECONDS` | — | `1800` |  | — |
 | `AUTH_SESSION_RETENTION_DAYS` | — | `30` |  | — |
+| `BACKLOG_ALERTS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 0 of the DM engine hardening: the backlog alert duties (repair-duty age reporting beyond the metrics, the canary). Off keeps the previous behaviour. |
 | `BILLING_DUNNING_GRACE_DAYS` | — | `14` |  | — |
+| `BILLING_PERIOD_COUNTERS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour. |
 | `BLOCK_DISPOSABLE_EMAIL` | — | `true` |  | — |
 | `CAPTCHA_BYPASS_ALLOWED` | — | `false` |  | — |
 | `CAPTCHA_BYPASS_HEADER` | — | — *(optional)* |  | — |
@@ -80,6 +82,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `ENABLE_QUEUE_DASHBOARD` | — | `false` |  | — |
 | `ENABLE_QUEUE_DASHBOARD_MUTATIONS` | — | `false` |  | — |
 | `ENABLE_RESPONSE_ENCRYPTION` | — | `false` |  | — |
+| `FAIR_SENDING_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 5 of the DM engine hardening: admission before enqueue, jittered backoff, the organization-scoped app-limit stop, per-conversation intake and the fair webhook store. Off keeps the previous behaviour. |
 | `FASTIFY_CONNECTION_TIMEOUT_MS` | integer 0–600000 (optional; unset or 0 disables) | — *(optional)* | ✓ | Socket inactivity timeout in milliseconds; when set, at least DATABASE_POOL_ACQUIRE_TIMEOUT_MS + STRIPE_HTTP_TIMEOUT_MS. |
 | `FASTIFY_HEADERS_TIMEOUT_MS` | integer 1000–600000 (optional) | — *(optional)* | ✓ | Fastify headers timeout in milliseconds. |
 | `FASTIFY_KEEP_ALIVE_TIMEOUT_MS` | integer 1000–600000 (optional) | — *(optional)* | ✓ | Fastify keep-alive timeout in milliseconds. |
@@ -121,6 +124,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `MEMBERSHIP_TOMBSTONE_RETENTION_CRON` | — | — *(optional)* |  | — |
 | `META_APP_ID` | non-empty string (the app ID from the Meta App Dashboard) | — *(optional)* | ✓ | The Meta app id: the client_id of the Unified Login address and its code exchange (public — the login address carries it). Unset, the Instagram routes answer 503 instagram_not_configured. |
 | `META_APP_SECRET` | string of at least 32 characters (the Meta app secret; a GitHub Secret), or unset | — *(optional)* | ✓ | The Meta app's one secret: the client_secret of the code exchange, the key of every call's appsecret_proof, and the HMAC-SHA256 key that checks Meta's signed requests and the webhook's X-Hub-Signature-256. Unset, every route that needs it answers 503. |
+| `META_CALLBACK_VERIFY_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 6 of the DM engine hardening: verifying a Meta deauthorize or data-deletion callback with a token check before revoking anything. Off keeps the previous behaviour. |
 | `META_CONFIG_ID` | non-empty string (the Facebook Login for Business configuration ID), or unset | — *(optional)* | ✓ | The Unified Login configuration id (config_id of the login address): which permissions and assets the login asks for. Not secret. Unset, the Instagram routes answer 503 instagram_not_configured. |
 | `META_PAGE_CONFIG_ID` | non-empty string (a second Facebook Login for Business configuration ID — the one that also requests the linked Facebook Page and pages_show_list), or unset | — *(optional)* | ✓ | The second Unified Login configuration id, for an Instagram account shared without its linked Facebook Page (Meta's temporary limit: such an account may receive no messages webhooks). It asks for the Page and pages_show_list, so the login goes through Facebook. Not secret. Routes 1 and 40 use it only when their body says with_page: true; unset, that answers 400 instagram_page_login_not_configured and the default login (META_CONFIG_ID) is unaffected. |
 | `META_REDIRECT_URI` | absolute URL | — *(optional)* | ✓ | The frontend's return page of the Meta login. It must equal one of the Meta app's valid OAuth redirect URIs exactly — the code exchange sends it again. Unset, the Instagram routes answer 503 instagram_not_configured. |
@@ -186,6 +190,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `RESPONSE_ENCRYPTION_CURRENT_VERSION` | — | `v1` |  | — |
 | `RESPONSE_ENCRYPTION_KEY` | — | — *(optional)* |  | — |
 | `RESPONSE_ENCRYPTION_KEYS` | — | — *(optional)* |  | — |
+| `RESUME_SWEEPS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 3 of the DM engine hardening: resuming broadcasts and bulk contact actions from their row. Off keeps the previous behaviour. |
 | `S3_ACCESS_KEY_ID` | — | — *(optional)* |  | — |
 | `S3_BUCKET` | — | — *(optional)* |  | — |
 | `S3_CONNECTION_TIMEOUT_MS` | — | `5000` |  | — |
@@ -198,12 +203,14 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `SCALAR_API_KEY` | — | — *(optional)* |  | — |
 | `SCALAR_NAMESPACE` | — | — *(optional)* |  | — |
 | `SCALAR_SLUG` | — | — *(optional)* |  | — |
+| `SCALED_SWEEPS_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 4 of the DM engine hardening: the budgeted 7-day expiry, the due-date comment sweep, webhook hygiene and the partition safety changes. Off keeps the previous behaviour. |
 | `SCHEDULER_ENABLED` | — | `true` |  | — |
 | `SCHEDULER_REGISTRY_AUDIT_STRICT` | — | `true` |  | — |
 | `SCHEDULER_TIMEZONE` | — | `UTC` |  | — |
 | `SECRETS_ENCRYPTION_CURRENT_VERSION` | — | `v1` |  | — |
 | `SECRETS_ENCRYPTION_KEY` | — | — *(required)* |  | — |
 | `SECRETS_ENCRYPTION_KEYS` | — | — *(optional)* |  | — |
+| `SEND_FENCE_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain). Off keeps the previous behaviour. |
 | `SENDING_ENABLED` | true \| false (or 1 \| 0) | `false` | ✓ | Whether this deployment may send Instagram messages: off, no send worker, Meta-calling task or repair duty runs (webhooks are still saved). Also needs SENDING_ENVIRONMENT_ID to match the database. |
 | `SENDING_ENVIRONMENT_ID` | string, 1–64 characters (e.g. production, development, local) | — *(optional)* | ✓ | This deployment's sending environment id: must equal the database's app.sending_states.environment_id, which prepareDatabase writes when the row is missing — so a restored or copied database never sends from another server. Required in production while SENDING_ENABLED is on. |
 | `SENTRY_DEBUG` | — | `false` |  | — |

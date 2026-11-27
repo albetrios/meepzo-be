@@ -41,6 +41,11 @@ let bullmqProviderOutageParkedJobsTotal: Counter<'queue' | 'provider' | 'reason'
 let instagramWebhookUnknownAccountEntriesTotal: Counter | null = null;
 let repairDutyRoundSeconds: Histogram<'duty'> | null = null;
 let repairDutyBacklog: Gauge<'duty'> | null = null;
+let repairDutySecondsBehind: Gauge<'duty'> | null = null;
+let duplicateDeliveryTotal: Counter<'net'> | null = null;
+
+/** When each repair duty last ended a round caught up, per process (feeds `repair_duty_seconds_behind`). */
+const repairDutyCaughtUpAtMilliseconds = new Map<string, number>();
 let appPartitionReadyDays: Gauge<'table'> | null = null;
 let appPartitionDefaultRows: Gauge<'table'> | null = null;
 let appPartitionOldestOverdueSeconds: Gauge<'table'> | null = null;
@@ -135,6 +140,20 @@ function registerQueueMetrics(registry: Registry): void {
     name: 'repair_duty_backlog',
     help: 'Rows a scheduled repair duty left due at the end of its last round, by duty (0 = it caught up; otherwise at least this many, its last piece). A backlog that stays above 0 for several minutes is the alert (P94)',
     labelNames: ['duty'],
+    registers: [registry],
+  });
+
+  repairDutySecondsBehind = new Gauge({
+    name: 'repair_duty_seconds_behind',
+    help: 'Seconds since a scheduled repair duty last ended a round caught up (backlog 0), by duty; 0 while it keeps up (fix-dm-engine-hardening R1, D14). The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
+    labelNames: ['duty'],
+    registers: [registry],
+  });
+
+  duplicateDeliveryTotal = new Counter({
+    name: 'duplicate_delivery_total',
+    help: 'Direct messages Meta delivered twice, or a resend prevented, by the net that caught it (save | echo | resend) (fix-dm-engine-hardening D1). Alert above 0.1 % of an hour of sends, or on a spike for one organization in the logs',
+    labelNames: ['net'],
     registers: [registry],
   });
 
@@ -328,6 +347,8 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
     'repair_duty_round_seconds',
   ) as Histogram<'duty'>;
   repairDutyBacklog = registry.getSingleMetric('repair_duty_backlog') as Gauge<'duty'>;
+  repairDutySecondsBehind = registry.getSingleMetric('repair_duty_seconds_behind') as Gauge<'duty'>;
+  duplicateDeliveryTotal = registry.getSingleMetric('duplicate_delivery_total') as Counter<'net'>;
   readCacheRequestsTotal = registry.getSingleMetric('read_cache_requests_total') as Counter<
     'cache' | 'result'
   >;
@@ -627,22 +648,70 @@ export function setAppPartitionUpkeepGauges({
 
 /**
  * Records one round of a scheduled repair duty (feat-instagram-dm-sending P94): its time on
- * `repair_duty_round_seconds{duty}` and what it left due on `repair_duty_backlog{duty}`. No-op when
+ * `repair_duty_round_seconds{duty}`, what it left due on `repair_duty_backlog{duty}`, and how long it
+ * has been behind on `repair_duty_seconds_behind{duty}` (fix-dm-engine-hardening R1). No-op when
  * metrics are disabled; the duty still logs its counts.
+ *
+ * @remarks
+ * Notes: "behind" is measured per process from the last round that ended caught up (backlog 0); a
+ * duty that has never caught up in this process counts from its first round here. `nowMilliseconds`
+ * is injectable for tests.
  */
 export function recordRepairDutyRound({
   duty,
   roundSeconds,
   backlog,
+  nowMilliseconds = Date.now(),
 }: {
   duty: string;
   roundSeconds: number;
   backlog: number;
+  nowMilliseconds?: number;
 }): void {
+  const secondsBehind = trackRepairDutySecondsBehind({ duty, backlog, nowMilliseconds });
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   repairDutyRoundSeconds?.observe({ duty }, roundSeconds);
   repairDutyBacklog?.set({ duty }, backlog);
+  repairDutySecondsBehind?.set({ duty }, secondsBehind);
+}
+
+/**
+ * How many seconds a repair duty has been behind after this round: 0 when it caught up (and the
+ * catch-up time is remembered), else the time since its last catch-up in this process.
+ *
+ * @remarks
+ * Notes: pure apart from the per-process map; exported for its unit test.
+ */
+export function trackRepairDutySecondsBehind({
+  duty,
+  backlog,
+  nowMilliseconds,
+}: {
+  duty: string;
+  backlog: number;
+  nowMilliseconds: number;
+}): number {
+  if (backlog <= 0) {
+    repairDutyCaughtUpAtMilliseconds.set(duty, nowMilliseconds);
+    return 0;
+  }
+  const caughtUpAt = repairDutyCaughtUpAtMilliseconds.get(duty);
+  if (caughtUpAt === undefined) {
+    repairDutyCaughtUpAtMilliseconds.set(duty, nowMilliseconds);
+    return 0;
+  }
+  return Math.max(0, Math.round((nowMilliseconds - caughtUpAt) / 1000));
+}
+
+/**
+ * Counts one duplicate delivery, or one prevented resend, on `duplicate_delivery_total{net}`
+ * (fix-dm-engine-hardening D1: detect and alert, never prevent). No-op when metrics are disabled.
+ */
+export function recordDuplicateDelivery({ net }: { net: 'save' | 'echo' | 'resend' }): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  duplicateDeliveryTotal?.inc({ net });
 }
 
 /**

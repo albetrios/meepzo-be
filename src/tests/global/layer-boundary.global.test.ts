@@ -8,6 +8,9 @@
  * - Repositories own SQL — they never reach back up into services or controllers.
  * - Pure layers (dto / validator / serializer) never touch repositories, services,
  *   or the database infrastructure at runtime.
+ * - Shared infrastructure (`src/infrastructure/**`) never reaches into a domain at runtime, except
+ *   its composition roots — the files that register every domain's queues and workers
+ *   (fix-dm-engine-hardening K1, D15: each fix lives in the lowest correct layer).
  *
  * Type-only imports (`import type { UploadRow } from './upload.repository.js'`)
  * are allowed everywhere: sharing a row TYPE is not a layering violation, only a
@@ -70,6 +73,25 @@ function scanLayer(suffixes: readonly string[], forbidden: RegExp): string[] {
   return violations;
 }
 
+const INFRASTRUCTURE_ROOT = join(PROJECT_ROOT, 'src/infrastructure');
+
+/**
+ * The infrastructure files that compose the domains (they register every domain's queues,
+ * workers and schedules, or replay their jobs). Anything else under `src/infrastructure/` is
+ * shared code and must not runtime-import a domain. Shrink this list, never grow it casually.
+ */
+const INFRASTRUCTURE_COMPOSITION_ROOTS: ReadonlySet<string> = new Set([
+  'src/infrastructure/queue/bootstrap.ts',
+  'src/infrastructure/queue/scheduler.ts',
+  'src/infrastructure/queue/queue-catalog.ts',
+  'src/infrastructure/queue/health.ts',
+  'src/infrastructure/queue/dlq/dlq-auto-retry-circuit.util.ts',
+  'src/infrastructure/queue/dlq/dlq-replay.util.ts',
+  'src/infrastructure/queue/commit-dispatch/commit-dispatch.executor.ts',
+  'src/infrastructure/queue/worker-runtime/worker-registration.registry.ts',
+  'src/infrastructure/queue/worker-runtime/worker-connection-budget.ts',
+]);
+
 const REPOSITORY_SCHEMA_OR_DATABASE =
   /(\.repository(\.js)?$)|(\.schema(\.js)?$)|@\/infrastructure\/database\//;
 
@@ -103,5 +125,29 @@ describe('Global: layer boundary (CLAUDE.md dependency rules)', () => {
   it('pure layers (dto, validator, serializer) never runtime-import repositories, services, or database infrastructure', () => {
     const forbidden = /(\.repository(\.js)?$)|(\.service(\.js)?$)|@\/infrastructure\/database\//;
     expect(scanLayer(['.dto.ts', '.validator.ts', '.serializer.ts'], forbidden)).toEqual([]);
+  });
+
+  it('shared infrastructure never runtime-imports a domain, outside its composition roots', () => {
+    const violations: string[] = [];
+    for (const filePath of collectFilesBySuffix(INFRASTRUCTURE_ROOT, ['.ts'])) {
+      if (INFRASTRUCTURE_COMPOSITION_ROOTS.has(filePath)) continue;
+      const source = readFileSync(join(PROJECT_ROOT, filePath), 'utf8');
+      for (const specifier of findRuntimeImports(source, /^@\/domains\//)) {
+        violations.push(`${filePath} → ${specifier}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('every composition root still exists and still imports a domain (the list stays honest)', () => {
+    const stale = [...INFRASTRUCTURE_COMPOSITION_ROOTS].filter((filePath) => {
+      try {
+        const source = readFileSync(join(PROJECT_ROOT, filePath), 'utf8');
+        return findRuntimeImports(source, /^@\/domains\//).length === 0;
+      } catch {
+        return true;
+      }
+    });
+    expect(stale).toEqual([]);
   });
 });

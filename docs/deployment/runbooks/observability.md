@@ -58,6 +58,8 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `instagram_webhook_unknown_account_entries_total` | Counter | Instagram webhook delivery entries for an Instagram account no organization holds (never connected, or revoked) — answered 200, stored nowhere, one `instagram.webhook.unknown_account` log line each (launch routes-final WH4). A steady trickle after a disconnect is normal while Meta still delivers; a jump means a live account stopped resolving. |
 | `repair_duty_round_seconds` | Histogram (`duty`) | How long one round of a scheduled repair duty took (feat-instagram-dm-sending P94 — `repair-lost-turns`, `repair-stuck-sends`, `repair-expiry`, `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-open-run-keys`). Each round works until its 40 s budget is spent; rounds that keep reaching 40 s mean the duty cannot keep up — read `repair_duty_backlog` beside it. |
 | `repair_duty_backlog` | Gauge (`duty`) | Rows a repair duty left due at the end of its last round (0 = caught up; otherwise at least its last piece of 500). Alert when a duty's backlog stays above 0 for more than ~5 minutes. |
+| `repair_duty_seconds_behind` | Gauge (`duty`) | Seconds since a repair duty last ended a round caught up (0 while it keeps up), per process: alert on the **max across instances**. The tiered alerts below read it (fix-dm-engine-hardening R1, D14) |
+| `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
 | `process_unhandled_rejections_total` | Counter (`process`) | Non-fatal `unhandledRejection` events tolerated by the burst handler (`process="api"` / `"worker"`); alert on a sustained sub-threshold rate — it hides a persistent failing path that never trips the fatal burst exit |
 
 Also exported: `http_requests_total`, default Node metrics (`nodejs_eventloop_lag_*`, heap), and domain gauges (e.g. `stripe_webhook_events_failed`). See [health-checks.md](../../reference/reliability/health-checks.md) and [workers-and-events.md](../../reference/runtime/workers-and-events.md).
@@ -75,6 +77,33 @@ event_loop_lag_ms
 max_over_time(database_rls_active_checkouts[5m])
 histogram_quantile(0.95, sum(rate(database_rls_checkout_hold_seconds_bucket[5m])) by (le, path))
 ```
+
+### Tiered backlog alerts (fix-dm-engine-hardening D14)
+
+Every duty pages by how fast it hurts customers. Use `max by (duty) (repair_duty_seconds_behind)` across instances.
+
+| Tier | Duties | Warn | Page |
+| --- | --- | --- | --- |
+| Sends | `repair-lost-turns`, `repair-stuck-sends` | 2 min | 5 min |
+| Repairs and sweeps | `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-open-run-keys` | 10 min | 30 min |
+| Expiry and clean-ups | `repair-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`) | 1 h | 6 h |
+
+```promql
+# Sends — warn / page
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 120
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 300
+# Repairs and sweeps — warn / page
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|open-run-keys)"}) > 600
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|open-run-keys)"}) > 1800
+# Expiry and clean-ups — warn / page
+max by (duty) (repair_duty_seconds_behind{duty="repair-expiry"}) > 3600
+max by (table) (retention_cleanup_oldest_overdue_seconds) > 21600
+# Duplicates — warn on any delivered twice in the last hour
+sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
+```
+
+A new duty is added to its tier's list when it lands (later rows of fix-dm-engine-hardening add the bulk-action resume,
+the broadcast resume, the fold, the echo match and the paced Meta checks).
 
 ### Local smoke
 

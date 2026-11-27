@@ -428,20 +428,20 @@ export class InstagramSendingRepairRepository {
     limit: number;
   }): Promise<InstagramRepairMonthCheckRow[]> {
     return this.rows<InstagramRepairMonthCheckRow>(sql`
-      SELECT k.organization_id, o.public_id AS organization_public_id, k.month_start::text AS month_start,
+      SELECT k.organization_id, o.public_id AS organization_public_id, k.period_start::text AS month_start,
         k.counted,
         (SELECT count(*)::int FROM app.instagram_messages m
           WHERE m.organization_id = k.organization_id AND m.is_counted_as_direct_message
             AND m.status IN ('sent', 'unknown', 'sending')
             AND coalesce(m.sent_at, m.sending_at, m.updated_at)
-              >= (k.month_start::timestamp AT TIME ZONE o.timezone)) AS tried
+              >= (k.period_start::timestamp AT TIME ZONE o.timezone)) AS tried
       FROM (
-        SELECT organization_id, month_start, sum(count)::int AS counted
+        SELECT organization_id, period_start, sum(count)::int AS counted
         FROM app.message_month_counts
         WHERE organization_id > ${afterOrganizationId}
-          AND month_start = (SELECT max(month_start) FROM app.message_month_counts x
+          AND period_start = (SELECT max(period_start) FROM app.message_month_counts x
                              WHERE x.organization_id = message_month_counts.organization_id)
-        GROUP BY organization_id, month_start) k
+        GROUP BY organization_id, period_start) k
       JOIN tenancy.organizations o ON o.id = k.organization_id
       ORDER BY k.organization_id
       LIMIT ${limit}`);

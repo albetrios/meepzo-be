@@ -659,7 +659,7 @@ export async function writeSendingHistory(organizationId: number): Promise<void>
     SELECT organization_id, id, current_date, 1 FROM app.channel_accounts
     WHERE organization_id = ${organizationId}`;
   await operatorQuery`
-    INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+    INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
     VALUES (${organizationId}, date_trunc('month', now())::date, 0, 1)`;
   // One message file uploaded to Meta per account (feat-instagram-dm-sending R20, § 6.C.3).
   await operatorQuery`

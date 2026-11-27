@@ -18,3 +18,71 @@ export function addMonths({ base, months }: { base: Date; months: number }): Dat
   result.setUTCDate(Math.min(dayOfMonth, lastDayOfTargetMonth));
   return result;
 }
+
+/**
+ * The subscription statuses that still bill in cycles, so their `current_period_start` anchors the
+ * monthly DM quota (fix-dm-engine-hardening BP1). Any other status — or no subscription — anchors on
+ * the organization's creation day (D24).
+ */
+export const QUOTA_PERIOD_ANCHOR_STATUSES: ReadonlySet<string> = new Set([
+  'ACTIVE',
+  'TRIALING',
+  'PAST_DUE',
+  'UNPAID',
+]);
+
+/** One monthly DM-quota window: `start` inclusive, `end` exclusive, and what anchored it. */
+export interface QuotaPeriod {
+  start: Date;
+  end: Date;
+  source: 'subscription' | 'signup';
+}
+
+/**
+ * The monthly window, anchored on `anchor`'s day and time, that contains `now`: the anchor shifted by
+ * whole months with {@link addMonths} (a 31st anchor gives the 30th, the 28th or the 29th in shorter
+ * months, always computed from the anchor, never from the previous window).
+ *
+ * @remarks
+ * Notes: rolling forward needs no webhook — a window past its subscription's stored period end is
+ * still answered, which is the fix-dm-engine-hardening BP2 rule. A yearly subscription gets monthly
+ * windows from its period start, since the DM limit is monthly. `now` before `anchor` (clock skew)
+ * answers the window ending at or before the anchor.
+ */
+export function monthlyQuotaWindow({ anchor, now }: { anchor: Date; now: Date }): {
+  start: Date;
+  end: Date;
+} {
+  let months =
+    (now.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
+    (now.getUTCMonth() - anchor.getUTCMonth());
+  if (addMonths({ base: anchor, months }).getTime() > now.getTime()) months -= 1;
+  if (addMonths({ base: anchor, months: months + 1 }).getTime() <= now.getTime()) months += 1;
+  return {
+    start: addMonths({ base: anchor, months }),
+    end: addMonths({ base: anchor, months: months + 1 }),
+  };
+}
+
+/**
+ * An organization's DM quota period now (fix-dm-engine-hardening BP1, D2, D24): the monthly window
+ * from its billing subscription's period start while that still bills in cycles, else from the
+ * organization's creation day.
+ *
+ * @remarks
+ * Notes: pure — the caller passes the database's clock (K13). A trial converting to paid changes
+ * Stripe's anchor; carrying the used count over is the counter's rule (BP3), not this read's.
+ */
+export function resolveQuotaPeriod({
+  subscription,
+  organizationCreatedAt,
+  now,
+}: {
+  subscription: { status: string; current_period_start: Date } | null;
+  organizationCreatedAt: Date;
+  now: Date;
+}): QuotaPeriod {
+  const isBilling = subscription !== null && QUOTA_PERIOD_ANCHOR_STATUSES.has(subscription.status);
+  const anchor = isBilling ? subscription.current_period_start : organizationCreatedAt;
+  return { ...monthlyQuotaWindow({ anchor, now }), source: isBilling ? 'subscription' : 'signup' };
+}

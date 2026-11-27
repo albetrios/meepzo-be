@@ -15,6 +15,7 @@ import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/query-limits.c
 import { capListWithWarning } from '@/shared/utils/infrastructure/list-cap.util.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { QUOTA_PERIOD_ANCHOR_STATUSES } from './subscription-period.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { planFeaturesSchema } from '@/domains/billing/sub-domains/plan/plan.types.js';
 import type {
@@ -294,6 +295,47 @@ export class SubscriptionRepository {
    *   when the catalog has no Free plan.
    * - **Side effects:** none — read-only, under the caller's organization context.
    */
+  /**
+   * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
+   * creation time, the database clock, and its most recent subscription that still bills in cycles
+   * (`null` when it has none). `null` when the organization does not exist.
+   */
+  async findQuotaPeriodSubject(organization_public_id: string): Promise<{
+    organization_created_at: Date;
+    database_now: Date;
+    subscription: { status: string; current_period_start: Date } | null;
+  } | null> {
+    const [organization] = await this.db()
+      .select({
+        id: organizations.id,
+        created_at: organizations.created_at,
+        database_now: sql<Date>`now()`.mapWith((value: string | Date) => new Date(value)),
+      })
+      .from(organizations)
+      .where(eq(organizations.public_id, organization_public_id))
+      .limit(1);
+    if (organization === undefined) return null;
+    const [subscription] = await this.db()
+      .select({
+        status: subscriptions.status,
+        current_period_start: subscriptions.current_period_start,
+      })
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.organization_id, organization.id),
+          inArray(subscriptions.status, [...QUOTA_PERIOD_ANCHOR_STATUSES]),
+        ),
+      )
+      .orderBy(desc(subscriptions.created_at))
+      .limit(1);
+    return {
+      organization_created_at: organization.created_at,
+      database_now: organization.database_now,
+      subscription: subscription ?? null,
+    };
+  }
+
   /**
    * Whether the organization ever had a trial (BL7): a subscription row of it with `trial_end` set —
    * rows are never deleted (billing ledgers). Served by `idx_subscriptions_org_trialled`.

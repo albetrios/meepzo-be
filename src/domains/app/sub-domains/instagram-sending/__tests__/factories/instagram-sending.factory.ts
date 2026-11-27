@@ -62,8 +62,8 @@ export async function setMonthCount({
   count: number;
 }): Promise<void> {
   await operatorQuery`
-    INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+    INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
     SELECT id, date_trunc('month', now() AT TIME ZONE timezone)::date, 0, ${count}
     FROM tenancy.organizations WHERE id = ${organizationId}
-    ON CONFLICT (organization_id, month_start, slot) DO UPDATE SET count = excluded.count`;
+    ON CONFLICT (organization_id, period_start, slot) DO UPDATE SET count = excluded.count`;
 }

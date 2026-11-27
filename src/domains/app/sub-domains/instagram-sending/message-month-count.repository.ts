@@ -60,7 +60,7 @@ export class MessageMonthCountRepository {
                SELECT sum(${message_month_counts.count})
                FROM ${message_month_counts}
                WHERE ${message_month_counts.organization_id} = ${organizationId}
-                 AND ${message_month_counts.month_start} = month.month_start
+                 AND ${message_month_counts.period_start} = month.month_start
              ), 0)::int AS used
       FROM (SELECT ${monthStart} AS month_start) AS month
       WHERE month.month_start IS NOT NULL
@@ -87,14 +87,14 @@ export class MessageMonthCountRepository {
       .insert(message_month_counts)
       .values({
         organization_id: organizationId,
-        month_start: sql`${organizationMonthStart(organizationId)}`,
+        period_start: sql`${organizationMonthStart(organizationId)}`,
         slot: channelAccountId % MESSAGE_MONTH_COUNT_SLOTS,
         count,
       })
       .onConflictDoUpdate({
         target: [
           message_month_counts.organization_id,
-          message_month_counts.month_start,
+          message_month_counts.period_start,
           message_month_counts.slot,
         ],
         set: {
@@ -126,7 +126,7 @@ export class MessageMonthCountRepository {
       .where(
         and(
           eq(message_month_counts.organization_id, organizationId),
-          eq(message_month_counts.month_start, sql`${organizationMonthStart(organizationId)}`),
+          eq(message_month_counts.period_start, sql`${organizationMonthStart(organizationId)}`),
           eq(message_month_counts.slot, channelAccountId % MESSAGE_MONTH_COUNT_SLOTS),
         ),
       );
@@ -172,7 +172,7 @@ export class MessageMonthCountRepository {
         DELETE FROM app.message_month_counts
         WHERE ctid IN (
           SELECT ctid FROM app.message_month_counts
-          WHERE month_start < ${cutoff.toISOString()}::timestamptz::date
+          WHERE period_start < ${cutoff.toISOString()}::timestamptz::date
           LIMIT ${DEFAULT_BATCH_DELETE_ROW_COUNT}
         )`);
       const deleted = result.rowCount ?? 0;
@@ -189,9 +189,9 @@ export class MessageMonthCountRepository {
     return readOldestOverdueSeconds({
       databaseHandle: this.db(),
       table: message_month_counts,
-      column: message_month_counts.month_start,
+      column: message_month_counts.period_start,
       cutoff,
-      whereCondition: sql`${message_month_counts.month_start} < ${cutoff.toISOString()}::timestamptz::date`,
+      whereCondition: sql`${message_month_counts.period_start} < ${cutoff.toISOString()}::timestamptz::date`,
     });
   }
 }

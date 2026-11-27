@@ -124,8 +124,8 @@ describe('the month count at the Asia/Kolkata month edge (database)', () => {
       }),
     );
     const rows = await operatorQuery<{ month_start: string; count: number }[]>`
-      SELECT month_start::text, sum(count)::int AS count FROM app.message_month_counts
-      WHERE organization_id = ${organization.id} GROUP BY month_start ORDER BY month_start`;
+      SELECT period_start::text AS month_start, sum(count)::int AS count FROM app.message_month_counts
+      WHERE organization_id = ${organization.id} GROUP BY period_start ORDER BY period_start`;
     expect(rows).toEqual([
       { month_start: '2026-11-01', count: MONTH_LIMIT },
       { month_start: '2026-12-01', count: 1 },
@@ -135,7 +135,7 @@ describe('the month count at the Asia/Kolkata month edge (database)', () => {
   it('the month count turns at 18:30 UTC — not at UTC midnight — and the plan-limit stop’s wake comes due only then (AC-22.6)', async () => {
     // November is full: 1,000 of 1,000, the stop began on the 30th in the afternoon (local).
     await operatorQuery`
-      INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+      INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
       VALUES (${organization.id}, '2026-11-01', 0, ${MONTH_LIMIT})`;
     await operatorQuery`
       UPDATE app.channel_accounts

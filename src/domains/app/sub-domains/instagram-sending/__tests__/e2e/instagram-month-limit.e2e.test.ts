@@ -261,7 +261,7 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
     const [row] = await operatorQuery<{ used: number }[]>`
       SELECT COALESCE(sum(count), 0)::int AS used FROM app.message_month_counts
       WHERE organization_id = ${team.organization.id}
-        AND month_start = (SELECT date_trunc('month', now() AT TIME ZONE timezone)::date
+        AND period_start = (SELECT date_trunc('month', now() AT TIME ZONE timezone)::date
                            FROM tenancy.organizations WHERE id = ${team.organization.id})`;
     return Number(row?.used ?? 0);
   }
@@ -508,7 +508,7 @@ describe('Flow: the month limit — 80 %, 100 %, the new month (R57)', () => {
 
     // The month turns in Asia/Kolkata: last month keeps its count, the stop started before 00:00.
     await operatorQuery`
-      UPDATE app.message_month_counts SET month_start = (month_start - interval '1 month')::date
+      UPDATE app.message_month_counts SET period_start = (period_start - interval '1 month')::date
       WHERE organization_id = ${team.organization.id}`;
     await operatorQuery`
       UPDATE app.channel_accounts

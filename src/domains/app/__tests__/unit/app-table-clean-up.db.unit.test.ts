@@ -233,9 +233,9 @@ describe('runAppTableCleanUpJob (database)', () => {
     await getOperatorDatabase()
       .insert(message_month_counts)
       .values([
-        { organization_id: organizationId, month_start: monthStartBefore(14), slot: 0, count: 3 },
-        { organization_id: organizationId, month_start: monthStartBefore(14), slot: 1, count: 4 },
-        { organization_id: organizationId, month_start: monthStartBefore(12), slot: 0, count: 5 },
+        { organization_id: organizationId, period_start: monthStartBefore(14), slot: 0, count: 3 },
+        { organization_id: organizationId, period_start: monthStartBefore(14), slot: 1, count: 4 },
+        { organization_id: organizationId, period_start: monthStartBefore(12), slot: 0, count: 5 },
       ]);
 
     const reports = await runAppTableCleanUpJob({ now });
@@ -298,7 +298,7 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(tagEventIds).toEqual([newTagEvent]);
     expect(tagEventIds).not.toContain(oldTagEvent);
     const months = await database
-      .select({ monthStart: message_month_counts.month_start })
+      .select({ monthStart: message_month_counts.period_start })
       .from(message_month_counts);
     expect(months).toEqual([{ monthStart: monthStartBefore(12) }]);
     // A contact made 400 days ago is never removed by age.

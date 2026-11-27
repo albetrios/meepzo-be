@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import { createTestPlan } from '@/tests/factories/plan.factory.js';
+import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
+import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
+import { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
+import { NotFoundError } from '@/shared/errors/index.js';
+
+/** Only `readQuotaPeriod` is exercised, and it uses the repository alone. */
+function createQuotaPeriodService(): SubscriptionService {
+  const unused = {} as never;
+  return new SubscriptionService(
+    unused,
+    unused,
+    new SubscriptionRepository(),
+    unused,
+    unused,
+    unused,
+  );
+}
+
+async function createOrganizationCreatedAt(createdAt: Date) {
+  const user = await createTestUser();
+  const organization = await createTestOrganization({ ownerUserId: user.id });
+  await getOperatorDatabase()
+    .update(organizations)
+    .set({ created_at: createdAt })
+    .where(eq(organizations.id, organization.id));
+  return organization;
+}
+
+describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)', () => {
+  beforeEach(async () => {
+    await cleanupDatabase();
+  });
+
+  it('anchors on the creation day when the organization has no subscription', async () => {
+    const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
+    const period = await createQuotaPeriodService().readQuotaPeriod({
+      organizationPublicId: organization.public_id,
+    });
+    expect(period.source).toBe('signup');
+    expect(period.start.getUTCDate()).toBe(9);
+    expect(period.end.getTime() - period.start.getTime()).toBeGreaterThan(27 * 86_400_000);
+    expect(period.start.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(period.end.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("anchors on the billing subscription's period start", async () => {
+    const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
+    const plan = await createTestPlan();
+    const subscription = await createTestSubscription({
+      organizationId: organization.id,
+      planId: plan.id,
+      status: 'ACTIVE',
+    });
+    const periodStart = new Date(Date.now() - 3 * 86_400_000);
+    await getOperatorDatabase()
+      .update(subscriptions)
+      .set({ current_period_start: periodStart })
+      .where(eq(subscriptions.id, subscription.id));
+    const period = await createQuotaPeriodService().readQuotaPeriod({
+      organizationPublicId: organization.public_id,
+    });
+    expect(period.source).toBe('subscription');
+    expect(period.start.toISOString()).toBe(periodStart.toISOString());
+  });
+
+  it('ignores a canceled subscription and falls back to the creation day', async () => {
+    const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
+    const plan = await createTestPlan();
+    await createTestSubscription({
+      organizationId: organization.id,
+      planId: plan.id,
+      status: 'CANCELED',
+    });
+    const period = await createQuotaPeriodService().readQuotaPeriod({
+      organizationPublicId: organization.public_id,
+    });
+    expect(period.source).toBe('signup');
+  });
+
+  it('throws NotFoundError for an unknown organization', async () => {
+    await expect(
+      createQuotaPeriodService().readQuotaPeriod({
+        organizationPublicId: 'org_doesnotexist0000000',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});

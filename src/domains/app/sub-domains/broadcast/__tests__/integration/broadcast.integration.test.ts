@@ -469,7 +469,7 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
     it('refuses the send on a broken account and at the month limit with 409', async () => {
       const broadcast = await createCompleteDraft();
       await operatorQuery`
-        INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+        INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
         VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 100000),
                (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 100000)
         ON CONFLICT DO NOTHING`;

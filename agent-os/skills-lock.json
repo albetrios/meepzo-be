@@ -131,13 +131,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-iteration-planning/SKILL.md",
-      "computedHash": "d0d8fcdcfbb34308aef4e747efcad0f103fb9fc389821e397e2244165c162b5a"
+      "computedHash": "b17f235bfa86b584672fc1ff43b9d5244317cf8a56ce00f58ae2a0b14a7a5dcb"
     },
     "be-kickoff-iteration": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-kickoff-iteration/SKILL.md",
-      "computedHash": "cbdaa7211eaf190f3a5aba03fea6fc77753f6595b5324476cddfcf04789f631c"
+      "computedHash": "ffa40f61ddde5db4593421f7b9e103b7fc0ffa924e562502ec896362c8fbd5cc"
     },
     "be-lint-warnings-handler": {
       "source": "local",

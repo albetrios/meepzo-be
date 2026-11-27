@@ -19,6 +19,7 @@ Answer these before running anything. `/be-iteration` asks them for you.
 | 5 | **Are you on the branch it will be built on?** `<type>/<topic>`, per the branch-naming rule | The README records the current branch | `README.md` › Branch |
 | 6 | **What arrived, and where?** The whole drop (`full`), only the changed files (`overlay`), or only a written change, `BRIEF.md` (`brief`) — a folder or a single file | It picks the Intake mode; every mode still leaves a full snapshot | `intake-files/`, `README.md` › Intake mode, Drop source |
 | 7 | **What does it build on?** The Baseline — for a later iteration, normally the latest `done` / `frozen` one, and it must have its own `intake-files/` | The incremental delta is a diff of the two `intake-files/` folders | `README.md` › Baseline (confirmed at planning Step 0) |
+| 8 | **Push during the build, or after the freeze?** The default (and the answer when you decline to push): commit locally after every green row, push once after the freeze | Unpushed work is never mistaken for reviewed work, and the pushed branch is the tested, frozen one; asked once, never again | `plans/decisions.md` (the push policy row) |
 
 ## The steps
 
@@ -165,8 +166,9 @@ pnpm iteration:status <iteration> done
 - PR CI's **Iteration freeze** lane fails while an iteration the PR changes is not `frozen`, and on
   any edit to a merged frozen iteration other than a hash-keeping `--compact`. Run it before raising
   the PR: `pnpm iteration:freeze-check`.
-- Raise the PR yourself — agents never push, open a PR or merge. After the merge the folder is never
-  edited; a correction is a new `fix` iteration.
+- Under push-after-freeze (question 8), the agent asks once and pushes the frozen branch — the only
+  push of the build. Otherwise agents never push. Raise the PR yourself — agents never open a PR or
+  merge. After the merge the folder is never edited; a correction is a new `fix` iteration.
 
 ## Status at each step
 

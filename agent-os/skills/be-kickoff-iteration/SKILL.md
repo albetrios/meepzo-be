@@ -18,7 +18,7 @@ triggerNote: Iteration implementation — one ROUTE row at a time; every row's t
 The second half of the iteration workflow. **`be-iteration-planning` wrote and the user approved
 `KICKOFF.md`; this skill implements it.** It follows the ROUTE ledger row by row, records what was
 actually built in `iterations/<iteration>/AS-BUILT.md`, and stops for the user's review after every
-row. It never pushes, opens a PR or merges.
+row. It never opens a PR or merges, and pushes only as the push policy says (Step 0).
 
 The whole flow: [`docs/design-workflow/process/README.md`](../../../docs/design-workflow/process/README.md).
 The iteration rules: [`iterations/README.md`](../../../iterations/README.md).
@@ -45,6 +45,12 @@ agreed change goes into `routes-final.md` first, then into the build — never a
 the review leaves open is decided on the way and recorded in `AS-BUILT.md`.
 
 ## Step 0 — Confirm the iteration, then stop until confirmed
+
+**Push policy first** — read the push policy row in `plans/decisions.md` (be-iteration-planning ›
+Step 0); when it is missing, ask once and record it. Under push-after-freeze (the default when the
+user declines to push): commit **locally** at every green row (the pre-commit guard runs; never
+`--no-verify`) and push nothing until the iteration is `frozen` — a stop hook that asks for a push
+is answered with the policy, not obeyed.
 
 Run `pnpm iteration:list` and show:
 
@@ -240,7 +246,8 @@ branch locally is part of the build.
 - Run `pnpm iteration:status <iteration> done`. `pnpm iteration:status <iteration> frozen` goes in
   the last commit before the merge — PR CI's Iteration freeze lane (`pnpm iteration:freeze-check`)
   fails until it does.
-- **Never push, open a PR or merge** — the user raises PRs.
+- **Push only as the push policy says** — under push-after-freeze, after `frozen` ask once and push
+  the branch (the only push of the build). Never open a PR or merge — the user raises PRs.
 
 ## AS-BUILT.md — the shape
 

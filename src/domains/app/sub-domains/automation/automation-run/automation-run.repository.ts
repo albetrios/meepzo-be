@@ -16,6 +16,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import type { AutomationTriggerType } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import {
   AUTOMATION_RUN_OPEN_STATUSES,
+  AUTOMATION_RUN_STATUSES,
   type AutomationRunCancelReason,
   type AutomationRunWaitingFor,
 } from './automation-run.constants.js';
@@ -60,6 +61,34 @@ export interface AutomationEndedRun {
   started_at: Date;
   automation_id: number;
   contact_id: number;
+}
+
+/**
+ * One waiting run the 7-day expiry duty lists (fix-dm-engine-hardening AU2, WC-13): its key, its
+ * organization and its wait's start — the due-date queue's order and cursor.
+ */
+export interface AutomationRunWaitExpiryDueRow {
+  id: number;
+  startedAt: Date;
+  /** The wait's start; the run falls due 7 days later. */
+  dueAt: Date;
+  organizationId: number;
+  organizationPublicId: string;
+}
+
+/** The statuses a run ends in — written only by the run service's `endRun` (AU1). */
+const ENDED_STATUSES: ReadonlySet<string> = new Set(
+  AUTOMATION_RUN_STATUSES.filter(
+    (status) => !(AUTOMATION_RUN_OPEN_STATUSES as readonly string[]).includes(status),
+  ),
+);
+
+/** A run still waiting whose wait of `waitLimitMilliseconds` has passed by the database's clock (AU3). */
+function waitPassedByDatabaseClock(waitLimitMilliseconds: number): SQL {
+  return and(
+    eq(automation_runs.status, 'waiting'),
+    sql`${automation_runs.waiting_since_at} + make_interval(secs => ${waitLimitMilliseconds / 1000}) <= now()`,
+  ) as SQL;
 }
 
 /** The open-run guard: `running` or `waiting`. */
@@ -280,8 +309,33 @@ export class AutomationRunRepository {
     return rows.length > 0;
   }
 
-  /** Writes `changes` to one run, stamping `updated_at`; returns the run, or `null` when absent. */
+  /**
+   * Writes `changes` to one run, stamping `updated_at`; returns the run, or `null` when absent. Never
+   * ends a run: an ended status throws — a run ends only through {@link writeEnd} (AU1).
+   */
   async update({
+    changes,
+    ...key
+  }: AutomationRunKey & { changes: AutomationRunChanges }): Promise<AutomationRunRow | null> {
+    if (typeof changes.status === 'string' && ENDED_STATUSES.has(changes.status)) {
+      throw new Error('an automation run ends only through AutomationRunService.endRun');
+    }
+    return this.writeChanges({ ...key, changes });
+  }
+
+  /**
+   * Ends one run (AU1): its ended status and the columns that go with it — called only by the run
+   * service's `endRun`. Returns the run, or `null` when absent.
+   */
+  async writeEnd({
+    changes,
+    ...key
+  }: AutomationRunKey & { changes: AutomationRunChanges }): Promise<AutomationRunRow | null> {
+    return this.writeChanges({ ...key, changes });
+  }
+
+  /** The one `UPDATE` of a run by its key. */
+  private async writeChanges({
     changes,
     ...key
   }: AutomationRunKey & { changes: AutomationRunChanges }): Promise<AutomationRunRow | null> {
@@ -417,6 +471,98 @@ export class AutomationRunRepository {
       .where(and(waitingSince(waitingSinceBefore), sql`${organizations.deleted_at} IS NULL`))
       .orderBy(asc(automation_runs.waiting_since_at), asc(automation_runs.id))
       .limit(limit);
+  }
+
+  /**
+   * Up to `limit` runs of every live organization still waiting whose wait of
+   * `waitLimitMilliseconds` has passed by the database's clock, oldest wait first, after `after` in
+   * `(waiting_since_at, id)` order — the 7-day expiry duty's due-date listing (fix-dm-engine-hardening
+   * AU2, AU3; `idx_automation_runs_waiting_since`). Runs only on a retention handle
+   * ({@link createRetentionAutomationRunRepository}).
+   */
+  async listWaitExpiryDue({
+    after,
+    limit,
+    waitLimitMilliseconds,
+  }: {
+    after: { dueAt: Date; id: number } | null;
+    limit: number;
+    waitLimitMilliseconds: number;
+  }): Promise<AutomationRunWaitExpiryDueRow[]> {
+    const rows = await this.db()
+      .select({
+        id: automation_runs.id,
+        startedAt: automation_runs.started_at,
+        waitingSinceAt: automation_runs.waiting_since_at,
+        organizationId: automation_runs.organization_id,
+        organizationPublicId: organizations.public_id,
+      })
+      .from(automation_runs)
+      .innerJoin(organizations, eq(organizations.id, automation_runs.organization_id))
+      .where(
+        and(
+          waitPassedByDatabaseClock(waitLimitMilliseconds),
+          sql`${organizations.deleted_at} IS NULL`,
+          after === null
+            ? undefined
+            : sql`(${automation_runs.waiting_since_at}, ${automation_runs.id}) > (${after.dueAt.toISOString()}::timestamptz, ${after.id})`,
+        ),
+      )
+      .orderBy(asc(automation_runs.waiting_since_at), asc(automation_runs.id))
+      .limit(limit);
+    return rows.map((row) => ({
+      id: row.id,
+      startedAt: row.startedAt,
+      dueAt: row.waitingSinceAt ?? row.startedAt,
+      organizationId: row.organizationId,
+      organizationPublicId: row.organizationPublicId,
+    }));
+  }
+
+  /**
+   * The run, locked `FOR UPDATE SKIP LOCKED`, when it still waits and its wait of
+   * `waitLimitMilliseconds` has passed by the database's clock (AU3); `null` otherwise — moved on,
+   * answered, or held by another transaction (left due for the next round).
+   */
+  async lockExpiredWaitingRun({
+    waitLimitMilliseconds,
+    ...key
+  }: AutomationRunKey & { waitLimitMilliseconds: number }): Promise<AutomationRunRow | null> {
+    const rows = await this.db()
+      .select()
+      .from(automation_runs)
+      .where(and(byRunKey(key), waitPassedByDatabaseClock(waitLimitMilliseconds)))
+      .limit(1)
+      .for('update', { skipLocked: true });
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The contact's waiting runs whose wait of `waitLimitMilliseconds` has passed by the database's
+   * clock, locked `FOR UPDATE`, oldest wait first — the lazy expiry on read (AU4); her contact and
+   * the automations of her open runs are locked first (D47).
+   */
+  async lockExpiredWaitingRunsOfContact({
+    organizationId,
+    contactId,
+    waitLimitMilliseconds,
+  }: {
+    organizationId: number;
+    contactId: number;
+    waitLimitMilliseconds: number;
+  }): Promise<AutomationRunRow[]> {
+    return this.db()
+      .select()
+      .from(automation_runs)
+      .where(
+        and(
+          eq(automation_runs.organization_id, organizationId),
+          eq(automation_runs.contact_id, contactId),
+          waitPassedByDatabaseClock(waitLimitMilliseconds),
+        ),
+      )
+      .orderBy(asc(automation_runs.waiting_since_at), asc(automation_runs.id))
+      .for('update');
   }
 
   /** The contact's newest runs, newest first — the contact's "What happened" (CT14) and tests. */

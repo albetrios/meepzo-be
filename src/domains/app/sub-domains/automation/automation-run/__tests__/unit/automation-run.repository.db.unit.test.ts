@@ -189,7 +189,7 @@ describe('automation-run repositories (database)', () => {
       }),
     );
     await inJob((databaseHandle) =>
-      createWorkerAutomationRunRepository(databaseHandle).update({
+      createWorkerAutomationRunRepository(databaseHandle).writeEnd({
         organizationId: organization.id,
         runId: ended.id,
         runStartedAt: ended.started_at,

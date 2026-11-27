@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
   pgPolicy,
   text,
@@ -74,6 +75,14 @@ export const instagram_accounts = appSchema
       starter_questions_set_at: timestamp('starter_questions_set_at', { withTimezone: true }),
       profile_synced_at: timestamp('profile_synced_at', { withTimezone: true }),
       profile_erased_at: timestamp('profile_erased_at', { withTimezone: true }),
+      /**
+       * When the missed-comment sweep looks at the account next (fix-dm-engine-hardening R14, IA1):
+       * the due-date queue's time — `now()` at connect, moved on by each look's claim, brought
+       * forward by a webhook gap (IA2). Read only with `SCALED_SWEEPS_ENABLED`.
+       */
+      next_comment_check_at: timestamp('next_comment_check_at', { withTimezone: true })
+        .notNull()
+        .defaultNow(),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
@@ -95,6 +104,8 @@ export const instagram_accounts = appSchema
         table.organization_id,
         table.channel_account_id,
       ),
+      // The missed-comment sweep's due-date read across organizations, oldest due first (IA1).
+      index('idx_instagram_accounts_next_comment_check').on(table.next_comment_check_at, table.id),
       check(
         'chk_instagram_accounts_instagram_user_id',
         sql`${table.instagram_user_id} ~ '^[0-9]{1,64}$'`,

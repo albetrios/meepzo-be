@@ -54,6 +54,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
   const saved = {
     isOn: env.BACKLOG_ALERTS_ENABLED,
     organization: env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID,
+    isScaled: env.SCALED_SWEEPS_ENABLED,
   };
   let organization: { id: number; public_id: string };
   let account: LaneHarnessAccount;
@@ -77,7 +78,8 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       last_direct_message_received_at: null,
     });
     instagramUserId = contact.instagram_user_id as string;
-    // The canary automation: a DM keyword `canary`, one text message, no hello and no button.
+    // The canary automation: a DM keyword `canary`, a hello with a "next" button (its run waits for
+    // the tap — what the run-through-expiry check ends, R13), one text message.
     await insertAutomation({
       organizationId: organization.id,
       channelAccountId: account.channel_account_id,
@@ -85,6 +87,10 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       trigger_type: 'dm_keyword',
       keywords: ['canary'],
       steps: {
+        hello: {
+          on: true,
+          versions: [{ text: 'Canary hello', buttons: [{ title: 'Next', action: 'next' }] }],
+        },
         messages: [{ kind: 'text', wait_minutes: 0, text: 'Canary check' }],
       },
     } as Parameters<typeof insertAutomation>[0]);
@@ -143,11 +149,13 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     });
     env.BACKLOG_ALERTS_ENABLED = true;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = organization.public_id;
+    env.SCALED_SWEEPS_ENABLED = true;
   });
 
   afterEach(() => {
     env.BACKLOG_ALERTS_ENABLED = saved.isOn;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = saved.organization;
+    env.SCALED_SWEEPS_ENABLED = saved.isScaled;
     nock.cleanAll();
   });
 
@@ -159,9 +167,24 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       .reply(200, { recipient_id: instagramUserId, message_id: 'mid.real-meta' });
   }
 
-  /** The pass's one waiting message, due now, worked by its fast ticket. */
+  /** The runs of the organization, oldest first. */
+  function readRuns() {
+    return operatorQuery<
+      Array<{
+        id: number;
+        status: string;
+        cancel_reason: string | null;
+        waiting_for: string | null;
+      }>
+    >`
+      SELECT id, status, cancel_reason, waiting_for FROM app.automation_runs
+      WHERE organization_id = ${organization.id} ORDER BY id`;
+  }
+
+  /** The pass's newest waiting message, due now, worked by its fast ticket. */
   async function sendWaitingMessage() {
-    const [message] = await readInstagramMessages(organization.id);
+    const messages = await readInstagramMessages(organization.id);
+    const message = messages.find((candidate) => candidate.status === 'waiting');
     expect(message).toMatchObject({ status: 'waiting', lane: 'fast', channel: 'direct' });
     // The fast ticket is delayed by the answer's 0.5–2 s; the test does not wait for it.
     await operatorQuery`
@@ -171,18 +194,25 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     return message!;
   }
 
-  it('sends the canary message through claim → send → save with a synthetic id and no Meta call, then passes', async () => {
+  /** The message with this public id, as it stands. */
+  async function readMessage(publicId: string) {
+    const messages = await readInstagramMessages(organization.id);
+    return messages.find((candidate) => candidate.public_id === publicId);
+  }
+
+  it('sends the canary message through claim → send → save with a synthetic id and no Meta call, then passes once its run goes through expiry', async () => {
     const meta = metaSend();
     const first = await canary.runCanaryPass();
     expect(first).toMatchObject({
       outcome: 'not_passed',
       sendCheck: 'none',
+      expiryCheck: 'none',
       nextRun: 'run_started',
     });
     expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
 
     const message = await sendWaitingMessage();
-    const [sent] = await readInstagramMessages(organization.id);
+    const sent = await readMessage(message.public_id);
     expect(sent).toMatchObject({ public_id: message.public_id, status: 'sent' });
     expect(sent!.instagram_message_id).toMatch(/^mid\.canary\./);
     const attempts = await operatorQuery<Array<{ provider_message_id: string | null }>>`
@@ -191,22 +221,60 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     expect(attempts).toHaveLength(1);
     expect(attempts[0]!.provider_message_id).toBe(sent!.instagram_message_id);
     expect(meta.isDone()).toBe(false);
-    // The run ended with its message, so the next synthetic DM starts a new one.
-    const runs = await operatorQuery<Array<{ status: string }>>`
-      SELECT status FROM app.automation_runs WHERE organization_id = ${organization.id}`;
-    expect(runs.map((run) => run.status)).toEqual(['completed']);
+    // The hello went: the run waits for her tap — the run the next pass sends through expiry.
+    const [waiting] = await readRuns();
+    expect(waiting).toMatchObject({ status: 'waiting', waiting_for: 'opening_message_button' });
 
     const later = new Date(Date.now() + 10 * MINUTE);
     const second = await canary.runCanaryPass({ now: later });
     expect(second).toEqual({
       outcome: 'passed',
       sendCheck: 'passed',
-      expiryCheck: 'deferred',
+      expiryCheck: 'passed',
       nextRun: 'run_started',
     });
     expect(mocks.recordInstagramCanaryPass).toHaveBeenCalledWith({
       nowMilliseconds: later.getTime(),
     });
+    // The previous run was ended by the expiry path: `wait_expired`, its open key freed, so the
+    // pass's synthetic DM started a new run.
+    const runs = await readRuns();
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toMatchObject({ status: 'cancelled', cancel_reason: 'wait_expired' });
+    expect(runs[1]).toMatchObject({ status: 'running' });
+    const keys = await operatorQuery<Array<{ automation_run_id: number }>>`
+      SELECT automation_run_id FROM app.automation_run_open_keys
+      WHERE organization_id = ${organization.id}`;
+    expect(keys.map((key) => Number(key.automation_run_id))).toEqual([Number(runs[1]!.id)]);
+  });
+
+  it('sets no gauge when the previous pass left no waiting run to expire', async () => {
+    await operatorQuery`
+      UPDATE app.automations SET steps = ${JSON.stringify({
+        messages: [{ kind: 'text', wait_minutes: 0, text: 'Canary check' }],
+      })}::jsonb
+      WHERE organization_id = ${organization.id}`;
+    await canary.runCanaryPass();
+    await sendWaitingMessage();
+    expect((await readRuns()).map((run) => run.status)).toEqual(['completed']);
+    const second = await canary.runCanaryPass({ now: new Date(Date.now() + 10 * MINUTE) });
+    expect(second).toMatchObject({
+      outcome: 'not_passed',
+      sendCheck: 'passed',
+      expiryCheck: 'failed',
+    });
+    expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
+  });
+
+  it('keeps the send-only pass while SCALED_SWEEPS_ENABLED is off', async () => {
+    env.SCALED_SWEEPS_ENABLED = false;
+    await canary.runCanaryPass();
+    await sendWaitingMessage();
+    const second = await canary.runCanaryPass({ now: new Date(Date.now() + 10 * MINUTE) });
+    expect(second).toMatchObject({ outcome: 'passed', expiryCheck: 'deferred' });
+    // No expiry path: her next synthetic DM answers the waiting hello as typed text instead.
+    expect(second).toMatchObject({ nextRun: 'run_continued' });
+    expect((await readRuns()).map((run) => run.status)).toEqual(['running']);
   });
 
   it('sets no gauge while the previous canary message has not landed', async () => {
@@ -220,8 +288,8 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     const meta = metaSend();
     await canary.runCanaryPass();
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = 'org_aaaaaaaaaaaaaaaaaaaaa';
-    await sendWaitingMessage();
-    const [sent] = await readInstagramMessages(organization.id);
+    const message = await sendWaitingMessage();
+    const sent = await readMessage(message.public_id);
     expect(sent).toMatchObject({ status: 'sent', instagram_message_id: 'mid.real-meta' });
     expect(meta.isDone()).toBe(true);
   });

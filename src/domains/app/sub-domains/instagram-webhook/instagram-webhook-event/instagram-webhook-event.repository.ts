@@ -46,6 +46,7 @@ import {
   type InstagramWebhookEventSkipReason,
 } from './instagram-webhook-event.constants.js';
 import type { InstagramWebhookEventListFilters } from './instagram-webhook-event.types.js';
+import type { ChannelInboundBacklogPort } from '@/domains/app/app.channel-ports.js';
 
 /** One `app.instagram_webhook_events` row as Drizzle reads it. */
 export type InstagramWebhookEventRow = typeof instagram_webhook_events.$inferSelect;
@@ -462,6 +463,41 @@ export class InstagramWebhookEventRepository {
         ),
       );
     return Number(row?.count ?? 0);
+  }
+
+  /**
+   * Whether one of her message-group events (echoes aside) that happened at or before
+   * `occurredBefore` (Meta's time, else when we received it) still waits — `received` / `queued`, or
+   * `failed` with a retry due — the run expiry's late-answer check (fix-dm-engine-hardening AU3). Her
+   * Instagram id is her contact's, in the same statement; served by
+   * `idx_instagram_webhook_events_flood`.
+   */
+  async hasWaitingContactEventBefore({
+    organizationId,
+    contactId,
+    occurredBefore,
+  }: {
+    organizationId: number;
+    contactId: number;
+    occurredBefore: Date;
+  }): Promise<boolean> {
+    const result = await this.db().execute(sql`
+      SELECT 1
+        FROM app.contacts AS contact
+        JOIN app.instagram_webhook_events AS event
+          ON event.organization_id = contact.organization_id
+         AND event.channel_account_id = contact.channel_account_id
+         AND event.contact_instagram_user_id = contact.instagram_user_id
+       WHERE contact.organization_id = ${organizationId}
+         AND contact.id = ${contactId}
+         AND event.intake_group = 'messages'
+         AND event.event_kind <> 'echo'
+         AND (event.status IN ('received', 'queued')
+              OR (event.status = 'failed' AND event.next_attempt_at IS NOT NULL))
+         AND COALESCE(event.occurred_at, event.created_at) <= ${occurredBefore.toISOString()}::timestamptz
+       LIMIT 1
+    `);
+    return rowsOf<{ '?column?': number }>(result).length > 0;
   }
 
   /**
@@ -888,3 +924,17 @@ export function createRetentionInstagramWebhookEventRepository(
   assertWorkerDatabaseContext(['global_retention_cleanup']);
   return new InstagramWebhookEventRepository(databaseHandle);
 }
+
+/**
+ * Instagram's {@link ChannelInboundBacklogPort} (fix-dm-engine-hardening AU3): her stored webhook
+ * events that still wait, read in the run engine's transaction.
+ *
+ * @remarks
+ * Notes: stateless — the app container wires it into the run engine's `inboundBacklogPorts`.
+ */
+export const instagramInboundBacklogPort: ChannelInboundBacklogPort = {
+  hasWaitingContactEventBefore: ({ databaseHandle, organizationId, contactId, occurredBefore }) =>
+    new InstagramWebhookEventRepository(
+      databaseHandle as RequestScopedPostgresDatabase,
+    ).hasWaitingContactEventBefore({ organizationId, contactId, occurredBefore }),
+};

@@ -24,6 +24,8 @@ const { runs, runEvents, commentLogs, openKeys, automations, retentionOpenKeys }
       cancelOpenRunsOfContact: vi.fn(),
       cancelExpiredWaitingRuns: vi.fn(),
       hasRunMovedByEvent: vi.fn(),
+      // fix-dm-engine-hardening AU4: the expiry on read finds no stale run in these units.
+      lockExpiredWaitingRunsOfContact: vi.fn(async () => []),
     },
     runEvents: { insertMany: vi.fn() },
     commentLogs: { markRunsCancelled: vi.fn(), eraseContactCopies: vi.fn() },

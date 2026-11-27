@@ -621,10 +621,15 @@ sequenceDiagram
   participant Purge as organization-tombstone-retention worker
   participant DB as Postgres (schema app)
 
-  Scheduler->>Worker: every hour — automation-run-wait-expiry
+  Scheduler->>Worker: every hour — automation-run-wait-expiry (SCALED_SWEEPS_ENABLED off)
   Worker->>DB: scan (read only, live organizations) — runs waiting more than 7 days, 500 a tick
   loop each organization, its own PRINCIPAL_SCOPE.JOB
-    Worker->>Engine: cancelExpiredWaitingRuns — re-check, cancelled · wait_expired, its open key deleted, one status_changed event, log cancelled, its waiting messages cancelled through the channel's port (WC-45)
+    Worker->>Engine: cancelExpiredWaitingRuns — re-check, cancelled · wait_expired through endRun, its open key deleted, one status_changed event, log cancelled, its waiting messages cancelled through the channel's port (WC-45)
+  end
+  Scheduler->>Worker: every minute — repair-run-wait-expiry (SCALED_SWEEPS_ENABLED on, fix-dm-engine-hardening R13)
+  loop due-date pieces of 500, oldest wait first, until the 40 s budget
+    Worker->>DB: list (read only, live organizations) — waiting_since_at + 7 days passed by now()
+    Worker->>Engine: expireWaitingRuns per organization — her contact, the automation, the run FOR UPDATE SKIP LOCKED; an answer of hers from before the deadline still waiting in intake holds it; else endRun('wait_expired') — key, event, log, end hook — and its waiting messages cancelled
   end
   Scheduler->>Worker: every hour at :37 — app-partition-upkeep (drop-expired-app-partitions)
   Worker->>DB: app.fn_manage_time_partitions per table, maintenance role only — parts made 14 days ahead; expired parts detached and dropped (events and keys 8 days, attempts 8, messages 30 after their week, comment logs 90 and run events then runs 98 after their month; a runs part with an open run kept)
@@ -661,7 +666,7 @@ A contact erase and a running automation meet on the contact's row: both lock it
 ### Failure modes
 
 - **Any part of a contact delete fails** → the whole erase rolls back: no run cancelled, no copy cleared, no audit entry; the team tries again. A repeat after success is `404 contact_not_found`.
-- **The answer arrives just before the 7-day check** → the cancel re-checks the wait in its update, so the run goes on. **One organization's cancel fails** → counted, logged and sent to Sentry; its runs stay due for the next hour.
+- **The answer arrives just before the 7-day check** → the cancel re-checks the wait in its update, so the run goes on. With `SCALED_SWEEPS_ENABLED`, an answer that happened before the deadline but still waits in intake holds the run, and intake taking in her event ends a stale run first (the expiry on read), so the event starts afresh (R13, AU3–AU4). **One organization's cancel fails** → counted, logged and sent to Sentry; its runs stay due for the next hour.
 - **A deleted automation is still pointed at** → skipped (`blockedCount`) and tried again the next day.
 - **A night is skipped, or a clean-up runs twice** → the next one catches up; a repeat removes nothing. A run stopped at its batch cap leaves the rest to the next day.
 - **The unsubscribe of an organization delete fails** → logged (`app.instagram_account.webhook_unsubscription_failed`), never blocks it. **Its erase fails** → the delete stops before the soft delete and `organization-offboarding-reconcile` runs it again, safely.
@@ -776,7 +781,7 @@ sequenceDiagram
 - **An Instagram outage** → intake goes on (WH25): its only Meta calls are fail-open reads (a commented post not stored yet, a late comment's time — `createInstagramLateCommentTimeReader`, 3 s, R39).
 - **A lost job** (a Redis refusal at the receiver, a crash mid-event) → the stuck-event pick-up re-adds the account's job of that kind group every minute once the event waited 1 minute and no lease holds it (R39).
 - **A `failed` event** → the same pick-up sends it back to `received` (its 5 tries again) when `next_attempt_at` is due — an hour after each 5th failure — while its comment or message is under 7 days old; then it stays `failed` (R39, WH21).
-- **A comment Meta never delivered** (webhook off, an outage) → the 30-minute missed-comment sweep hands each account with a due watched post a look on `instagram-tasks` — the full pass at the lowest priority when two rounds were missed — which reads the post's comments back (25 posts, 7 days, stopping at 80 % / 60 % Meta usage) and saves the new ones through the receiver's store function, so a comment also delivered is saved once (R39, WH17, P93).
+- **A comment Meta never delivered** (webhook off, an outage) → the 30-minute missed-comment sweep (with `SCALED_SWEEPS_ENABLED`: the every-minute due-date sweep over every account's `next_comment_check_at`, a webhook gap on a busy account bringing it forward, each look held to 20 % of the connection's calls — R14) hands each account with a due watched post a look on `instagram-tasks` — the full pass at the lowest priority when two rounds were missed — which reads the post's comments back (25 posts, 7 days, stopping at 80 % / 60 % Meta usage) and saves the new ones through the receiver's store function, so a comment also delivered is saved once (R39, WH17, P93).
 - A skipped event is never taken in later, even when the switch is turned back on. Nobody is told about a failed event; it shows in route 62.
 
 ## instagram-comment-automation-flow

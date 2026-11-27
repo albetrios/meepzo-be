@@ -24,7 +24,10 @@ Built: the nested `instagram-webhook-event/` — the day-split events and their 
 (R16) — and, at this folder root, the receiver (routes 60–61, R17; launch R13), intake per kind and
 the tag intake (R38) with the stuck-event pick-up — its 1-minute pass and the hourly retry of a
 `failed` event (R39) — and the missed-comment look: a 30-minute sweep, one look per watched account
-and the full pass after an outage (R39, WH17). The root holds no table of its own and writes the events only through the nested sub-domain's
+and the full pass after an outage (R39, WH17); with `SCALED_SWEEPS_ENABLED` the every-minute due-date
+sweep `repair-missed-comment-sweep` instead (fix-dm-engine-hardening R14, WC-14: every account by its
+`next_comment_check_at`, no 5,000 cap, a webhook gap bringing a busy account forward, the look held to
+20 % of the connection's calls). The root holds no table of its own and writes the events only through the nested sub-domain's
 service.
 
 ## Layout
@@ -72,7 +75,10 @@ service.
   `next_attempt_at` is due → back to `received` with its tries from 0 while its trigger is under
   7 days old, else its retry time emptied — WH17, WH21) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
-  `sweep-instagram-missed-comments`, WC-26)
+  `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
+  `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on
+  `instagram-sending-repair`: the gap pass, then the due-date queue over `app.instagram_accounts`
+  claimed and moved on 30 minutes, each look added at once — fix-dm-engine-hardening R14, IA1–IA2)
 - `workers/instagram-missed-comment-check.processor.ts` — also the `missed-comment-check` task on
   `instagram-tasks` (one account's look: its watched posts — the due ones for the round, every one
   for the full pass after two missed rounds — at most 25, comments of the last 7 days, newest first

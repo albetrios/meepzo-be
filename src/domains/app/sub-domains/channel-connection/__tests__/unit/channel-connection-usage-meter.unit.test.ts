@@ -61,4 +61,27 @@ describe('ChannelConnectionUsageMeter (fix-dm-engine-hardening R6, CC5, CC6)', (
       meter.readCallShare({ organizationPublicId: 'org_new', nowMilliseconds: 10 * 60_000 }),
     ).toBe(1);
   });
+
+  it('spends the sweep’s share at 20 % of a connection’s recent calls, never while it calls alone (fix-dm-engine-hardening IA3)', () => {
+    const meter = new ChannelConnectionUsageMeter();
+    const now = 10 * 60_000;
+    const call = (isSweep: boolean) =>
+      meter.recordConnectionCall({ connectionKey: 'org:chc', isSweep, nowMilliseconds: now });
+    for (let index = 0; index < 5; index += 1) call(true);
+    // Alone on the connection: no send to yield to.
+    expect(meter.isSweepShareSpent({ connectionKey: 'org:chc', nowMilliseconds: now })).toBe(false);
+    for (let index = 0; index < 20; index += 1) call(false);
+    // 5 of 25 calls = 20 %: spent.
+    expect(meter.isSweepShareSpent({ connectionKey: 'org:chc', nowMilliseconds: now })).toBe(true);
+    for (let index = 0; index < 10; index += 1) call(false);
+    // 5 of 35: under the share again.
+    expect(meter.isSweepShareSpent({ connectionKey: 'org:chc', nowMilliseconds: now })).toBe(false);
+    // Another connection is counted apart; old calls leave the window.
+    expect(meter.isSweepShareSpent({ connectionKey: 'org:other', nowMilliseconds: now })).toBe(
+      false,
+    );
+    expect(
+      meter.isSweepShareSpent({ connectionKey: 'org:chc', nowMilliseconds: now + 10 * 60_000 }),
+    ).toBe(false);
+  });
 });

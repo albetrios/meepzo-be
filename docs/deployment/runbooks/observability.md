@@ -56,7 +56,7 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `bullmq_provider_outage_parked_jobs_total` | Counter (`queue`, `provider`, `reason`) | Jobs parked because their third-party provider (`resend`, `stripe`, `s3`) was down (`reason=outage` — each one re-arms the queue's five-minute pause) or throttling us (`reason=throttle` — paused for the provider's `Retry-After`). A steady `throttle` rate means `RESEND_MAX_REQUESTS_PER_SECOND` is above what the Resend team allows (another environment may share it). Alert when it keeps rising for more than ~15 minutes — the provider is still down and that queue's backlog is waiting (not lost). It drains on its own at most five minutes after the provider recovers. See [workers-and-events.md → Provider outage pause](../../reference/runtime/workers-and-events.md#provider-outage-pause) |
 | `read_cache_requests_total` | Counter (`cache`, `result`) | Read-through cache lookups by cache name and result (`hit` \| `miss`). Alert on a **sustained drop**, never an absolute value — the right ratio differs per cache. A ratio near zero means that cache is pure overhead (a Redis round trip to still ask Postgres); a ratio that collapses after a deploy usually means an invalidation became too broad. The label is the cache's name, never its key, so cardinality stays bounded. See [read-caching.md](../../reference/runtime/read-caching.md) |
 | `instagram_webhook_unknown_account_entries_total` | Counter | Instagram webhook delivery entries for an Instagram account no organization holds (never connected, or revoked) — answered 200, stored nowhere, one `instagram.webhook.unknown_account` log line each (launch routes-final WH4). A steady trickle after a disconnect is normal while Meta still delivers; a jump means a live account stopped resolving. |
-| `repair_duty_round_seconds` | Histogram (`duty`) | How long one round of a scheduled repair duty took (feat-instagram-dm-sending P94 — `repair-lost-turns`, `repair-stuck-sends`, `repair-expiry`, `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume`). Each round works until its 40 s budget is spent; rounds that keep reaching 40 s mean the duty cannot keep up — read `repair_duty_backlog` beside it. |
+| `repair_duty_round_seconds` | Histogram (`duty`) | How long one round of a scheduled repair duty took (feat-instagram-dm-sending P94 — `repair-lost-turns`, `repair-stuck-sends`, `repair-expiry`, `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume`, `repair-run-wait-expiry`, `repair-missed-comment-sweep`). Each round works until its 40 s budget is spent; rounds that keep reaching 40 s mean the duty cannot keep up — read `repair_duty_backlog` beside it. |
 | `repair_duty_backlog` | Gauge (`duty`) | Rows a repair duty left due at the end of its last round (0 = caught up; otherwise at least its last piece of 500). Alert when a duty's backlog stays above 0 for more than ~5 minutes. |
 | `repair_duty_seconds_behind` | Gauge (`duty`) | Seconds since a repair duty last ended a round caught up (0 while it keeps up), per process: alert on the **max across instances**. The tiered alerts below read it (fix-dm-engine-hardening R1, D14) |
 | `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Incremented with `SEND_FENCE_ENABLED` on (fix-dm-engine-hardening R8): `save` when Meta's id write finds the message already holding another id; `echo` when an echo's payload fingerprint matches only sends that already hold another id (at intake, or by the held-echo match in `repair-stuck-sends`); `resend` when a reopened message's earlier call is proved by a held echo. Each increment logs `app.instagram_send.duplicate` with the organization and Meta id. Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
@@ -86,18 +86,18 @@ Every duty pages by how fast it hurts customers. Use `max by (duty) (repair_duty
 | Tier | Duties | Warn | Page |
 | --- | --- | --- | --- |
 | Sends | `repair-lost-turns`, `repair-stuck-sends` | 2 min | 5 min |
-| Repairs and sweeps | `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume` | 10 min | 30 min |
-| Expiry and clean-ups | `repair-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`) | 1 h | 6 h |
+| Repairs and sweeps | `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume`, `repair-missed-comment-sweep` | 10 min | 30 min |
+| Expiry and clean-ups | `repair-expiry`, `repair-run-wait-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`) | 1 h | 6 h |
 
 ```promql
 # Sends — warn / page
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 120
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-lost-turns|repair-stuck-sends"}) > 300
 # Repairs and sweeps — warn / page
-max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys)"}) > 600
-max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys)"}) > 1800
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys|bulk-action-resume|broadcast-audience-resume|missed-comment-sweep)"}) > 600
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-trim|paused-cancel|counts|broadcast-start|broadcast-end|tag-event-pickup|tag-count-fold|open-run-keys|bulk-action-resume|broadcast-audience-resume|missed-comment-sweep)"}) > 1800
 # Expiry and clean-ups — warn / page
-max by (duty) (repair_duty_seconds_behind{duty="repair-expiry"}) > 3600
+max by (duty) (repair_duty_seconds_behind{duty=~"repair-(expiry|run-wait-expiry)"}) > 3600
 max by (table) (retention_cleanup_oldest_overdue_seconds) > 21600
 # Duplicates — warn on any delivered twice in the last hour
 sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
@@ -115,8 +115,11 @@ the `canary-pass` duty on `instagram-sending-repair` checks that its previous me
 records a synthetic inbound DM (`canary`) on the canary contact and lets the run engine start the next run — whose
 message goes the normal way: the waiting message, the fast ticket, claim → send → save. The canary organization's
 messages go through the **dry-run sender**: the send core never calls Meta for that organization (no request, no Meta
-usage recorded, no file upload) and saves the synthetic id instead. The "one run through expiry" half waits for
-ROUTE row R13 (`endRun()` and the expiry it would watch); until then the pass checks the send only.
+usage recorded, no file upload) and saves the synthetic id instead. With `SCALED_SWEEPS_ENABLED` (R13) the pass also
+sends a run through expiry: before the next DM, the previous pass's run — which waits for its hello's tap — goes the run
+engine's expiry way (`expireContactWaitingRuns` with a zero wait: the late-answer check, then `endRun('wait_expired')`,
+its open key freed), and the gauge is set only when both the send check and this expiry check pass. With the flag off
+the expiry check reads `deferred` and the pass checks the send only.
 
 **Setup (once per environment):**
 
@@ -126,13 +129,15 @@ ROUTE row R13 (`endRun()` and the expiry it would watch); until then the pass ch
    every pass starts a new run.
 3. Give the account one contact with a provider id (any one person who wrote to it once; the canary only writes her
    synthetic DMs on her activity row and never reaches her).
-4. Create one live automation on that account: a DM keyword automation answering the keyword `canary`, with a text
-   opening message and no button, file or later step — so each run ends once its message is sent.
+4. Create one live automation on that account: a DM keyword automation answering the keyword `canary`, with a hello
+   ("Say hello first") that has one "next" button, and one text message — so each run waits for her tap once its hello
+   is sent, and the next pass sends that waiting run through expiry (R13). Without the waiting hello the expiry check
+   fails and the gauge stays unset.
 5. Set `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID=<org_…>` on the worker service (a GitHub Variable; unset = no canary)
    and turn `BACKLOG_ALERTS_ENABLED` on. A missing organization, account or contact logs
    `app.instagram_canary.not_set_up` every pass and sets nothing; an engine that starts no run logs
-   `app.instagram_canary.not_started` with the outcome; a message that did not land logs
-   `app.instagram_canary.check_failed`.
+   `app.instagram_canary.not_started` with the outcome; a message that did not land, or a pass that left no waiting
+   run to expire, logs `app.instagram_canary.check_failed` (with `expiryCheck`).
 
 **Alert (page tier):** the last full pass is older than 30 minutes (three missed passes) for 5 minutes; and, once the
 canary is set up, the gauge missing on every instance (no pass since the workers started).

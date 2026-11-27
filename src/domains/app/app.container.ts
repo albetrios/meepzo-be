@@ -1,3 +1,4 @@
+import { instagramInboundBacklogPort } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import type { FastifyInstance } from 'fastify';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import {
@@ -780,6 +781,8 @@ function createAutomationServices({
     // Plan §27.15 rule 1 (R56): her run's end makes her "when her chat opens" recipient row.
     runEndedHook: (input) =>
       broadcastRecipientService.handleChatOpened({ ...input, isOwnerChatting: false }),
+    // fix-dm-engine-hardening AU3: her answer still waiting in Instagram's intake holds the 7-day expiry.
+    inboundBacklogPorts: { instagram: instagramInboundBacklogPort },
   });
   automationOpenRunCancelSteps.push((input) =>
     automationRunService.cancelAutomationOpenRuns(input),

@@ -20,7 +20,12 @@ IA17), in two halves:
   stored post (`upsertFromInstagram` — event processing and "next post" linking), the missed-comment
   watch (`updateCommentWatch` — `comments_checked_at`, `comments_next_check_at`, empty = not watched,
   `last_comment_at`; D40) and a Live's end (`recordLiveEnded` — `live_ended_at`); erased per account
-  by `deleteForAccount` on Meta's data deletion and the team delete.
+  by `deleteForAccount` on Meta's data deletion and the team delete. The repository also holds the
+  missed-comment sweep's due-date reads (fix-dm-engine-hardening R14, IA1–IA2): `listCommentChecksDue`
+  (retention scope, `app.instagram_accounts.next_comment_check_at` passed, connected accounts of live
+  organizations), `claimCommentChecks` (`FOR UPDATE SKIP LOCKED`, next check 30 minutes on),
+  `listCommentCheckGaps` and `bringCommentChecksForward` (the webhook gap: the account and its watched
+  posts due now).
 
 Built by ROUTE row R5 of the launch iteration (`iterations/launch-2026-11-20-ujai/`); moved under the
 named account and given the watch and Live columns by ROUTE row R8 of

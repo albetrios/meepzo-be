@@ -29,13 +29,34 @@ import { INSTAGRAM_CANARY_SETTINGS, isInstagramCanaryMessageId } from './instagr
 export type InstagramCanarySendCheck = 'passed' | 'failed' | 'none';
 
 /**
- * The run-through-expiry check: `deferred` until ROUTE row R13 builds `endRun()` and the expiry
- * this check would watch — it never blocks a pass meanwhile.
+ * The run-through-expiry check (fix-dm-engine-hardening R13, D36, D50): `passed` — the previous
+ * pass's waiting run was ended `wait_expired` through the expiry path; `failed` — a previous pass
+ * left no waiting run to end; `none` — no previous pass to check; `deferred` — `SCALED_SWEEPS_ENABLED`
+ * is off (the expiry path is not on), so the check never blocks.
  *
  * @remarks
- * Notes: deferred to ROUTE row R13; the type widens to `passed` / `failed` when R13 lands.
+ * Notes: with the flag on, the gauge needs `passed` here as well as on the send check.
  */
-export type InstagramCanaryExpiryCheck = 'deferred';
+export type InstagramCanaryExpiryCheck = 'passed' | 'failed' | 'none' | 'deferred';
+
+/**
+ * The previous pass's verdict on the expiry (see {@link InstagramCanaryExpiryCheck}).
+ *
+ * @remarks
+ * Pure.
+ */
+export function checkInstagramCanaryExpiry({
+  sendCheck,
+  expiredRunCount,
+}: {
+  sendCheck: InstagramCanarySendCheck;
+  /** The runs the expiry path ended this pass; `null` while `SCALED_SWEEPS_ENABLED` is off. */
+  expiredRunCount: number | null;
+}): InstagramCanaryExpiryCheck {
+  if (expiredRunCount === null) return 'deferred';
+  if (expiredRunCount > 0) return 'passed';
+  return sendCheck === 'none' ? 'none' : 'failed';
+}
 
 /**
  * What one canary pass did (Bull Board, the `app.instagram_canary.completed` log line).
@@ -63,7 +84,10 @@ export type InstagramCanaryPassResult =
 export interface InstagramCanaryDependencies {
   organizationService: Pick<OrganizationService, 'findOrganizationByPublicId'>;
   contactService: Pick<ContactService, 'recordInboundContactEvent'>;
-  automationRunService: Pick<AutomationRunService, 'handleDirectMessage'>;
+  automationRunService: Pick<
+    AutomationRunService,
+    'handleDirectMessage' | 'expireContactWaitingRuns'
+  >;
   /** The canary organization's job scope, minted by the worker wiring (scope minting stays on worker paths). */
   jobScopeFor(organizationPublicId: string): OrganizationPrincipalDatabaseScope;
   /** Each database unit in a slot of the process's `instagram-database` limiter (SN24). */
@@ -101,18 +125,23 @@ export function checkInstagramCanarySend(
  *   oldest connected Instagram account and that account's oldest live contact) and the previous
  *   pass's message — the newest one made and due between 25 and 2 minutes ago. Sent with a
  *   `mid.canary.` id on the message and its attempt → a full pass: the gauge
- *   `instagram_canary_last_pass_timestamp_seconds` is set. The run-through-expiry check is
- *   deferred to ROUTE row R13 (`endRun()` and the expiry do not exist yet) and never blocks. Then
+ *   `instagram_canary_last_pass_timestamp_seconds` is set — with `SCALED_SWEEPS_ENABLED`, only when
+ *   the run-through-expiry check passes too (R13): her waiting runs go through the run engine's
+ *   expiry path (`expireContactWaitingRuns` with a zero wait — the previous pass's run, which waits
+ *   for its hello's tap, is ended `wait_expired` by `endRun`, its key freed); with the flag off the
+ *   check is `deferred` and never blocks. Then
  *   one unit, as intake does for her DM: her synthetic DM recorded on the contact (her window
  *   opens), then the engine's `handleDirectMessage` with a `canary.<uuid>` event and the canary
  *   keyword.
  * - **Failure modes:** an organization, account or contact missing → one warning
  *   (`app.instagram_canary.not_set_up`), nothing else; a failed check → a warning
- *   (`app.instagram_canary.check_failed`), no gauge; the engine starting nothing → a warning
+ *   (`app.instagram_canary.check_failed`), no gauge — also when a previous pass left no waiting run to
+ *   expire (the canary automation must wait for a tap); the engine starting nothing → a warning
  *   (`app.instagram_canary.not_started`) — the next pass then finds no message and the gauge ages
  *   into the page alert. A database error propagates (the run fails; the next one runs).
- * - **Side effects:** the gauge; the contact's activity row; the engine's run, run event and waiting
- *   message, and the fast ticket after its commit. No Meta call anywhere (the dry-run sender).
+ * - **Side effects:** the gauge; the contact's activity row; the previous run ended `wait_expired`
+ *   (its key, event and waiting messages); the engine's run, run event and waiting message, and the
+ *   fast ticket after its commit. No Meta call anywhere (the dry-run sender).
  * - **Notes:** the job carries no payload — the organization is configuration, read at call time;
  *   the ticket it causes carries `organizationPublicId` as every fast ticket does. Safe to run
  *   twice: each pass is its own synthetic event.
@@ -148,16 +177,29 @@ export class InstagramCanaryService {
       return { outcome: 'skipped', reason: 'not_set_up' };
     }
     const sendCheck = checkInstagramCanarySend(read.previous);
-    const expiryCheck: InstagramCanaryExpiryCheck = 'deferred';
-    const isFullPass = sendCheck === 'passed';
+    const expiredRunCount = env.SCALED_SWEEPS_ENABLED
+      ? await this.inSlot(() =>
+          this.dependencies.automationRunService.expireContactWaitingRuns({
+            scope,
+            organizationId: organization.id,
+            contactId: read.target.contactId,
+            // The canary's run waits since its own pass: a zero wait sends it the expiry way now.
+            waitLimitMilliseconds: 0,
+          }),
+        )
+      : null;
+    const expiryCheck = checkInstagramCanaryExpiry({ sendCheck, expiredRunCount });
+    const isFullPass =
+      sendCheck === 'passed' && (expiryCheck === 'passed' || expiryCheck === 'deferred');
     if (isFullPass) {
       recordInstagramCanaryPass({ nowMilliseconds: now.getTime() });
-    } else if (sendCheck === 'failed') {
+    } else if (sendCheck === 'failed' || expiryCheck === 'failed') {
       logger.warn(
         {
           organizationPublicId,
           instagramMessagePublicId: read.previous?.publicId,
           status: read.previous?.status,
+          expiryCheck,
         },
         'app.instagram_canary.check_failed',
       );

@@ -30,9 +30,8 @@ vi.mock('@/infrastructure/observability/metrics/prometheus-metrics.js', async (i
   recordInstagramCanaryPass: mocks.recordInstagramCanaryPass,
 }));
 
-const { InstagramCanaryService, checkInstagramCanarySend } = await import(
-  '@/domains/app/sub-domains/instagram-sending/instagram-canary.service.js'
-);
+const { InstagramCanaryService, checkInstagramCanaryExpiry, checkInstagramCanarySend } =
+  await import('@/domains/app/sub-domains/instagram-sending/instagram-canary.service.js');
 const {
   callInstagramCanaryDryRun,
   isInstagramCanaryMessageId,
@@ -69,16 +68,18 @@ describe('instagram canary', () => {
   const saved = {
     isOn: env.BACKLOG_ALERTS_ENABLED,
     organization: env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID,
+    isScaled: env.SCALED_SWEEPS_ENABLED,
   };
   const recordInboundContactEvent = vi.fn();
   const handleDirectMessage = vi.fn();
+  const expireContactWaitingRuns = vi.fn();
   const findOrganizationByPublicId = vi.fn();
 
   function service() {
     return new InstagramCanaryService({
       organizationService: { findOrganizationByPublicId },
       contactService: { recordInboundContactEvent },
-      automationRunService: { handleDirectMessage },
+      automationRunService: { handleDirectMessage, expireContactWaitingRuns },
       jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
     });
   }
@@ -99,11 +100,14 @@ describe('instagram canary', () => {
       outcome: 'run_started',
       runPublicIds: ['run_ccccccccccccccccccccc'],
     });
+    expireContactWaitingRuns.mockResolvedValue(1);
+    env.SCALED_SWEEPS_ENABLED = true;
   });
 
   afterEach(() => {
     env.BACKLOG_ALERTS_ENABLED = saved.isOn;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = saved.organization;
+    env.SCALED_SWEEPS_ENABLED = saved.isScaled;
   });
 
   describe('the dry-run decision', () => {
@@ -140,6 +144,21 @@ describe('instagram canary', () => {
       );
       expect(checkInstagramCanarySend(sentPrevious({ attemptProviderMessageId: null }))).toBe(
         'failed',
+      );
+    });
+  });
+
+  describe('checkInstagramCanaryExpiry', () => {
+    it('passes an ended run, fails a pass that left none, and defers with the flag off', () => {
+      expect(checkInstagramCanaryExpiry({ sendCheck: 'passed', expiredRunCount: 1 })).toBe(
+        'passed',
+      );
+      expect(checkInstagramCanaryExpiry({ sendCheck: 'passed', expiredRunCount: 0 })).toBe(
+        'failed',
+      );
+      expect(checkInstagramCanaryExpiry({ sendCheck: 'none', expiredRunCount: 0 })).toBe('none');
+      expect(checkInstagramCanaryExpiry({ sendCheck: 'passed', expiredRunCount: null })).toBe(
+        'deferred',
       );
     });
   });
@@ -185,12 +204,22 @@ describe('instagram canary', () => {
       expect(result).toEqual({
         outcome: 'passed',
         sendCheck: 'passed',
-        expiryCheck: 'deferred',
+        expiryCheck: 'passed',
         nextRun: 'run_started',
       });
       expect(mocks.recordInstagramCanaryPass).toHaveBeenCalledWith({
         nowMilliseconds: NOW.getTime(),
       });
+      expect(expireContactWaitingRuns).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 7,
+          contactId: TARGET.contactId,
+          waitLimitMilliseconds: 0,
+        }),
+      );
+      expect(expireContactWaitingRuns.mock.invocationCallOrder[0]).toBeLessThan(
+        handleDirectMessage.mock.invocationCallOrder[0] ?? 0,
+      );
       expect(mocks.findNewestMessageBetween).toHaveBeenCalledWith({
         organizationId: 7,
         channelAccountId: TARGET.channelAccountId,
@@ -232,6 +261,26 @@ describe('instagram canary', () => {
       });
       expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
       expect(handleDirectMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('sets no gauge when the previous pass left no run to expire', async () => {
+      expireContactWaitingRuns.mockResolvedValueOnce(0);
+      await expect(service().runCanaryPass({ now: NOW })).resolves.toMatchObject({
+        outcome: 'not_passed',
+        sendCheck: 'passed',
+        expiryCheck: 'failed',
+      });
+      expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
+    });
+
+    it('keeps the send-only pass while SCALED_SWEEPS_ENABLED is off', async () => {
+      env.SCALED_SWEEPS_ENABLED = false;
+      await expect(service().runCanaryPass({ now: NOW })).resolves.toMatchObject({
+        outcome: 'passed',
+        expiryCheck: 'deferred',
+      });
+      expect(expireContactWaitingRuns).not.toHaveBeenCalled();
+      expect(mocks.recordInstagramCanaryPass).toHaveBeenCalled();
     });
 
     it('reports an engine that starts nothing', async () => {

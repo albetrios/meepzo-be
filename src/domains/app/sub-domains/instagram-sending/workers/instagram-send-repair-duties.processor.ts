@@ -41,6 +41,10 @@ import {
   runAutomationRunOpenKeyRepairDuty,
 } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-open-key-repair.processor.js';
 import {
+  AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
+  runAutomationRunWaitExpiryDuty,
+} from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
+import {
   CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
   runContactTagEventPickupDuty,
 } from '@/domains/app/sub-domains/contact/contact-tag-event/workers/contact-tag-event-pickup.processor.js';
@@ -54,6 +58,10 @@ import {
   runContactBulkActionResumeDuty,
 } from '@/domains/app/sub-domains/contact/workers/contact-bulk-action-resume.processor.js';
 import type { ContactBulkActionQueue } from '@/domains/app/sub-domains/contact/contact.types.js';
+import {
+  INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
+  runInstagramMissedCommentSweepDuty,
+} from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.js';
 
 /**
  * ROUTE row R47's repair duties on the sending repair queue `instagram-sending-repair`
@@ -61,7 +69,9 @@ import type { ContactBulkActionQueue } from '@/domains/app/sub-domains/contact/c
  * turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim,
  * WC-19 the paused cancel, WC-20 the send counts, 7's broadcast start and end (WC-28, WC-29), the
  * tag events' pick-up (WC-27) and the open-run key repair (WC-67); fix-dm-engine-hardening R5's
- * tag-count fold, R11's bulk-action resume (WC-12) and R12's audience resume (WC-11).
+ * tag-count fold, R11's bulk-action resume (WC-12), R12's audience resume (WC-11), R13's 7-day
+ * run expiry (WC-13, moved here from its hourly queue) and R14's due-date missed-comment sweep
+ * (WC-14, moved here from the intake queue's 30-minute job).
  *
  * @remarks
  * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
@@ -83,11 +93,14 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   OPEN_RUN_KEYS: AUTOMATION_RUN_OPEN_KEY_REPAIR_JOB_NAME,
   BULK_ACTION_RESUME: CONTACT_BULK_ACTION_RESUME_JOB_NAME,
   BROADCAST_AUDIENCE_RESUME: BROADCAST_AUDIENCE_RESUME_DUTY_JOB_NAME,
+  RUN_WAIT_EXPIRY: AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
+  MISSED_COMMENT_SWEEP: INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
 } as const;
 
 /**
  * The duties that work no send ticket (the tag pick-up, the tag-count fold, the open-run keys, the
- * bulk-action resume): they run with sending off too, so their round skips the sending gate.
+ * bulk-action resume, the 7-day run expiry, the missed-comment sweep — whose looks ask the gate
+ * themselves): they run with sending off too, so their round skips the sending gate.
  *
  * @remarks
  * Notes: every other duty asks `mayTakeTickets` first (R37).
@@ -97,6 +110,8 @@ const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP,
 ]);
 
 /**
@@ -132,7 +147,8 @@ export interface InstagramSendRepairDutyServices {
   broadcastAudienceResumeQueue?: BroadcastAudienceResumeQueuePort | undefined;
   broadcastEnd: BroadcastEndDutyServices;
   tagIntakeQueue: ContactTagEventIntakeQueue;
-  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  /** The run engine's key repair and the 7-day expiry (fix-dm-engine-hardening R13). */
+  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys' | 'expireWaitingRuns'>;
   /** R46's bulk-action port (`app.tasks.ts`) — the resume duty's re-add (fix-dm-engine-hardening R11). */
   bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
@@ -200,6 +216,19 @@ function dutyWork({
         runAutomationRunOpenKeyRepairDuty({
           context,
           runService: services.openKeyRunService,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY:
+      return (context) =>
+        runAutomationRunWaitExpiryDuty({
+          context,
+          runService: services.openKeyRunService,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP:
+      return (context) =>
+        runInstagramMissedCommentSweepDuty({
+          context,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME:
@@ -282,7 +311,8 @@ export function createInstagramSendRepairDutyServices({
   /** R12's audience resume port (`app.tasks.ts`). */
   broadcastAudienceResumeQueue?: BroadcastAudienceResumeQueuePort | undefined;
   tagIntakeQueue: ContactTagEventIntakeQueue;
-  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  /** The run engine's key repair and the 7-day expiry (fix-dm-engine-hardening R13). */
+  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys' | 'expireWaitingRuns'>;
   /** R46's bulk-action port — the bulk-action resume (fix-dm-engine-hardening R11). */
   bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;

@@ -31,7 +31,7 @@ export class InstagramSendAccessService {
       accountService: Pick<InstagramAccountService, 'findAccountReadAccess'>;
       usageService: Pick<
         ChannelConnectionUsageService,
-        'readConnectionUsage' | 'buildUsageRecorder'
+        'readConnectionUsage' | 'buildUsageRecorder' | 'isSweepShareSpent'
       >;
     },
   ) {}
@@ -160,12 +160,39 @@ export class InstagramSendAccessService {
   buildUsageRecorder({
     scope,
     access,
+    isSweep = false,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     access: InstagramSendAccess;
+    /** The missed-comment sweep's call — counted apart for its usage share (fix-dm-engine-hardening IA3). */
+    isSweep?: boolean | undefined;
   }): MetaGraphUsageRecorder | undefined {
     if (access.channelConnectionPublicId === null) return undefined;
     return this.options.usageService.buildUsageRecorder({
+      scope,
+      channelConnectionPublicId: access.channelConnectionPublicId,
+      isSweep,
+    });
+  }
+
+  /**
+   * Whether the missed-comment sweep has used its share of the account's connection's recent Meta
+   * calls (fix-dm-engine-hardening R14, IA3: at most 20 %, so sends always win).
+   *
+   * @remarks
+   * Algorithm: the connection's per-process call counts (`ChannelConnectionUsageService`). Failure
+   * modes: none. Side effects: none. Notes: `false` without a connection, or while
+   * `SCALED_SWEEPS_ENABLED` is off.
+   */
+  isSweepShareSpent({
+    scope,
+    access,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+  }): boolean {
+    if (access.channelConnectionPublicId === null) return false;
+    return this.options.usageService.isSweepShareSpent({
       scope,
       channelConnectionPublicId: access.channelConnectionPublicId,
     });

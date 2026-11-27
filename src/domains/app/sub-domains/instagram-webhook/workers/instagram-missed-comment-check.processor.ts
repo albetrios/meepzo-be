@@ -4,7 +4,18 @@ import {
   type OrganizationPrincipalDatabaseScope,
   PRINCIPAL_SCOPE,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { runDueDateQueue } from '@/infrastructure/queue/worker-runtime/due-date-queue.util.js';
+import {
+  REPAIR_DUTY_PIECE_SIZE,
+  type RepairDutyContext,
+  type RepairDutyOutcome,
+} from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
+import { groupScanRowsByOrganization } from '@/infrastructure/queue/worker-runtime/worker-organization-group.util.js';
+import {
+  runGlobalRetentionWorkerJob,
+  runOrganizationScopedWorkerJob,
+} from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   MILLISECONDS_PER_DAY,
   MILLISECONDS_PER_HOUR,
@@ -27,6 +38,7 @@ import type { InstagramAccountService } from '@/domains/app/sub-domains/instagra
 import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 import {
   createRetentionInstagramMediaRepository,
+  createWorkerInstagramMediaRepository,
   type InstagramMediaRow,
   type InstagramMediaWatchedAccount,
 } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
@@ -41,10 +53,12 @@ import { classifyInstagramWebhookItem } from '@/domains/app/sub-domains/instagra
 import type { NewInstagramWebhookEvent } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import type { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import {
+  INSTAGRAM_MISSED_COMMENT_BUSY_WINDOW_MINUTES,
   INSTAGRAM_MISSED_COMMENT_CALL_GAP_MILLISECONDS,
   INSTAGRAM_MISSED_COMMENT_FULL_PASS_PRIORITY,
   INSTAGRAM_MISSED_COMMENT_FULL_PASS_SPREAD_MINUTES,
   INSTAGRAM_MISSED_COMMENT_FULL_PASS_USAGE_STOP_PERCENT,
+  INSTAGRAM_MISSED_COMMENT_GAP_MINUTES,
   INSTAGRAM_MISSED_COMMENT_MAX_AGE_DAYS,
   INSTAGRAM_MISSED_COMMENT_MAX_PAGES_PER_POST,
   INSTAGRAM_MISSED_COMMENT_OUTAGE_AFTER_MINUTES,
@@ -87,7 +101,7 @@ export function createInstagramLateCommentTimeReader({
 }: {
   instagramSendAccessService: Pick<
     InstagramSendAccessService,
-    'readSendAccess' | 'readUsagePercent' | 'buildUsageRecorder'
+    'readSendAccess' | 'readUsagePercent' | 'buildUsageRecorder' | 'isSweepShareSpent'
   >;
   readCommentTime?: typeof readInstagramCommentTime;
 }): InstagramLateCommentTimeReader {
@@ -172,6 +186,7 @@ export async function enqueueInstagramMissedCommentCheck({
   mode,
   now = new Date(),
   enqueue = enqueueInstagramTask,
+  isDueDate = false,
 }: {
   organizationPublicId: string;
   channelAccountPublicId: string;
@@ -180,17 +195,24 @@ export async function enqueueInstagramMissedCommentCheck({
   mode: InstagramMissedCommentLookMode;
   now?: Date | undefined;
   enqueue?: typeof enqueueInstagramTask | undefined;
+  /**
+   * The due-date sweep's look (fix-dm-engine-hardening R14): no spread delay — the accounts' due
+   * times already spread them — and one look per account and minute (`…-due-<minute>`).
+   */
+  isDueDate?: boolean | undefined;
 }): Promise<void> {
   const { spreadMinutes, priority } = LOOK_MODE_SETTINGS[mode];
   const spreadSeconds = spreadMinutes * 60;
-  const window = Math.floor(now.getTime() / (spreadMinutes * MILLISECONDS_PER_MINUTE));
+  const window = isDueDate
+    ? `due-${Math.floor(now.getTime() / MILLISECONDS_PER_MINUTE)}`
+    : String(Math.floor(now.getTime() / (spreadMinutes * MILLISECONDS_PER_MINUTE)));
   await enqueue({
     jobName: INSTAGRAM_MISSED_COMMENT_CHECK_JOB_NAME,
     jobId: `missed-comments-${mode}-${channelAccountPublicId}-${window}`,
     organizationPublicId,
     taskInput: { channelAccountPublicId, mode },
     priority,
-    delayMilliseconds: (Math.abs(Math.trunc(spreadKey)) % spreadSeconds) * 1000,
+    delayMilliseconds: isDueDate ? 0 : (Math.abs(Math.trunc(spreadKey)) % spreadSeconds) * 1000,
   });
 }
 
@@ -254,7 +276,9 @@ export function chooseInstagramMissedCommentLookMode({
  * - **Failure modes:** a failed read throws to BullMQ (the next round reads again); a failed add
  *   is logged (`app.instagram_webhook.missed_comment_enqueue_failed`).
  * - **Side effects:** tasks on `instagram-tasks`; nothing is written.
- * - **Notes:** a repeatable job on the intake queue, run by the intake worker (the pick-up's
+ * - **Notes:** with `SCALED_SWEEPS_ENABLED` on it does nothing —
+ *   {@link runInstagramMissedCommentSweepDuty} takes every account by its due time, every minute. A
+ *   repeatable job on the intake queue, run by the intake worker (the pick-up's
  *   pattern). The webhook-off case is the subscription check's — it calls
  *   {@link lookForMissedComments} for its account (WC-25, R40). Postgres holds the outage signal
  *   (the watched posts' read times), so a Redis loss that dropped looks shows as missed rounds too.
@@ -266,6 +290,10 @@ export async function runInstagramMissedCommentSweepJob({
   now?: Date | undefined;
   enqueueLook?: typeof enqueueInstagramMissedCommentCheck | undefined;
 } = {}): Promise<InstagramMissedCommentSweepResult> {
+  // fix-dm-engine-hardening IA1: the every-minute due-date duty owns the sweep once the flag is on.
+  if (env.SCALED_SWEEPS_ENABLED) {
+    return { listedCount: 0, roundCount: 0, fullPassCount: 0, failedAddCount: 0 };
+  }
   const accounts = await runGlobalRetentionWorkerJob((databaseHandle) =>
     createRetentionInstagramMediaRepository(databaseHandle).listAccountsWithCommentWatches({
       limit: INSTAGRAM_MISSED_COMMENT_SWEEP_ACCOUNT_LIMIT,
@@ -311,6 +339,170 @@ export async function runInstagramMissedCommentSweepJob({
 }
 
 /**
+ * The repair duty's job name: the missed-comment sweep by each account's due time, every minute
+ * (fix-dm-engine-hardening R14, IA1, WC-14).
+ *
+ * @remarks
+ * Notes: one of the every-minute repair duties (`INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES`), ungated as
+ * the 30-minute sweep was (each look asks `mayTakeTickets` itself); its backlog alert tier is
+ * "repairs and sweeps" (D14: 10 / 30 min).
+ */
+export const INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME = 'repair-missed-comment-sweep';
+
+/**
+ * What the due-date sweep is handed by the repair worker.
+ *
+ * @remarks
+ * Notes: `enqueueLook` is injectable for tests.
+ */
+export interface InstagramMissedCommentSweepDutyOptions {
+  context: RepairDutyContext;
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  enqueueLook?: typeof enqueueInstagramMissedCommentCheck | undefined;
+}
+
+/**
+ * The missed-comment sweep as a due-date queue (fix-dm-engine-hardening R14, IA1–IA2, IAC2–IAC3,
+ * WC-14, F13): every minute, every connected account whose `next_comment_check_at` has passed —
+ * no 5,000 cap — oldest due first within the repair duty's budget, each claimed and moved on by
+ * 30 minutes, its look handed to `instagram-tasks`.
+ *
+ * @remarks
+ * - **Algorithm:** off (`{ done: 0, backlog: 0 }`) unless `SCALED_SWEEPS_ENABLED` — the 30-minute
+ *   sweep runs instead. (1) The gap pass (IA2): up to 500 normally busy accounts (a watched post saw
+ *   a comment in the last {@link INSTAGRAM_MISSED_COMMENT_BUSY_WINDOW_MINUTES} minutes) with no
+ *   comment webhook for {@link INSTAGRAM_MISSED_COMMENT_GAP_MINUTES} minutes and no check since the
+ *   gap began are brought forward to now, their watched posts too (each organization in its own
+ *   context). (2) {@link runDueDateQueue} over the due accounts (retention read, the database's
+ *   clock, `idx_instagram_accounts_next_comment_check`); per organization one commit claims the
+ *   listed accounts still due `FOR UPDATE SKIP LOCKED` and sets each next check 30 minutes on; then,
+ *   after that commit, each claimed account with a due watched post gets its look —
+ *   the `full_pass` after an outage, else the `round` ({@link chooseInstagramMissedCommentLookMode})
+ *   — added at once (no spread: the due times spread the accounts).
+ * - **Failure modes:** an organization's failure is logged (`app.instagram_webhook.missed_comment_due_failed`
+ *   or `…_gap_failed`) and its accounts stay as they were; a failed look add is logged
+ *   (`app.instagram_webhook.missed_comment_enqueue_failed`) — the account is due again at its next
+ *   time, its posts still due. A listing error ends the round.
+ * - **Side effects:** the accounts' and posts' due times; tasks on `instagram-tasks`.
+ * - **Notes:** the look itself keeps P93's usage stops and, with the flag, the sweep's 20 % share
+ *   of the connection's calls (IA3). The round's backlog feeds `repair_duty_backlog` and the duty's
+ *   seconds-behind gauge (K3, D14).
+ */
+export async function runInstagramMissedCommentSweepDuty({
+  context,
+  runInDatabaseSlot,
+  enqueueLook = enqueueInstagramMissedCommentCheck,
+}: InstagramMissedCommentSweepDutyOptions): Promise<RepairDutyOutcome> {
+  if (!env.SCALED_SWEEPS_ENABLED) return { done: 0, backlog: 0 };
+  await bringGapAccountsForward(runInDatabaseSlot);
+  return runDueDateQueue({
+    context,
+    failureLogEvent: 'app.instagram_webhook.missed_comment_due_failed',
+    listDue: ({ after, limit }) =>
+      runInDatabaseSlot(() =>
+        runGlobalRetentionWorkerJob((databaseHandle) =>
+          createRetentionInstagramMediaRepository(databaseHandle).listCommentChecksDue({
+            after,
+            limit,
+          }),
+        ),
+      ),
+    workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
+      const claimed = new Set(
+        await runInDatabaseSlot(() =>
+          runOrganizationScopedWorkerJob({
+            job: { organizationPublicId },
+            processor: (databaseHandle) =>
+              createWorkerInstagramMediaRepository(databaseHandle).claimCommentChecks({
+                organizationId,
+                accountIds: rows.map((row) => row.id),
+                cadenceMinutes: INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES,
+              }),
+          }),
+        ),
+      );
+      const now = new Date();
+      for (const row of rows) {
+        if (!claimed.has(row.id)) continue;
+        const mode = chooseInstagramMissedCommentLookMode({ account: row, now });
+        if (mode === null) continue;
+        try {
+          await enqueueLook({
+            organizationPublicId,
+            channelAccountPublicId: row.channelAccountPublicId,
+            spreadKey: row.channelAccountId,
+            mode,
+            now,
+            isDueDate: true,
+          });
+        } catch (error) {
+          logger.warn(
+            {
+              organizationPublicId,
+              channelAccountPublicId: row.channelAccountPublicId,
+              mode,
+              errorName: error instanceof Error ? error.name : typeof error,
+            },
+            'app.instagram_webhook.missed_comment_enqueue_failed',
+          );
+        }
+      }
+      return claimed.size;
+    },
+  });
+}
+
+/** The gap pass of {@link runInstagramMissedCommentSweepDuty} (IA2). */
+async function bringGapAccountsForward(
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>,
+): Promise<void> {
+  const gaps = await runInDatabaseSlot(() =>
+    runGlobalRetentionWorkerJob((databaseHandle) =>
+      createRetentionInstagramMediaRepository(databaseHandle).listCommentCheckGaps({
+        gapMinutes: INSTAGRAM_MISSED_COMMENT_GAP_MINUTES,
+        busyWindowMinutes: INSTAGRAM_MISSED_COMMENT_BUSY_WINDOW_MINUTES,
+        cadenceMinutes: INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES,
+        limit: REPAIR_DUTY_PIECE_SIZE,
+      }),
+    ),
+  );
+  const groups = groupScanRowsByOrganization(
+    gaps.map((gap) => ({
+      organizationId: gap.organizationId,
+      organizationPublicId: gap.organizationPublicId,
+      rowId: gap.id,
+    })),
+  );
+  let movedCount = 0;
+  for (const [organizationPublicId, group] of groups) {
+    try {
+      movedCount += await runInDatabaseSlot(() =>
+        runOrganizationScopedWorkerJob({
+          job: { organizationPublicId },
+          processor: (databaseHandle) =>
+            createWorkerInstagramMediaRepository(databaseHandle).bringCommentChecksForward({
+              organizationId: group.organizationId,
+              accountIds: group.rowIds,
+            }),
+        }),
+      );
+    } catch (error) {
+      logger.warn(
+        {
+          organizationPublicId,
+          accountCount: group.rowIds.length,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        'app.instagram_webhook.missed_comment_gap_failed',
+      );
+    }
+  }
+  if (movedCount > 0) {
+    logger.info({ movedCount }, 'app.instagram_webhook.missed_comment_gap_found');
+  }
+}
+
+/**
  * The full pass for one account after its webhook was off (WC-25 → WC-26, plan §34 rule 18) — the
  * function `InstagramMissedCommentPort.lookForMissedComments` (ROUTE row R40's subscription check)
  * is wired to.
@@ -352,7 +544,7 @@ export interface InstagramMissedCommentCheckServices {
   instagramAccountService: Pick<InstagramAccountService, 'findWebhookProcessingAccount'>;
   instagramSendAccessService: Pick<
     InstagramSendAccessService,
-    'readSendAccess' | 'readUsagePercent' | 'buildUsageRecorder'
+    'readSendAccess' | 'readUsagePercent' | 'buildUsageRecorder' | 'isSweepShareSpent'
   >;
   instagramAccountSettingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
   automationService: Pick<AutomationService, 'listLiveCommentAutomations'>;
@@ -471,7 +663,8 @@ interface PostReadContext {
  * Reads one post's comments newest first (WH17): page after page until a top-level comment is older
  * than the cut-off (the last seen comment minus 10 minutes, never before 7 days ago), at most
  * {@link INSTAGRAM_MISSED_COMMENT_MAX_PAGES_PER_POST} pages, one call a second, the usage checked
- * before each call. Replies come with their comment when asked for (D64).
+ * before each call — and, with `SCALED_SWEEPS_ENABLED`, the sweep's share of the connection's calls
+ * (at most 20 %, fix-dm-engine-hardening IA3). Replies come with their comment when asked for (D64).
  */
 async function readPostComments(context: PostReadContext): Promise<PostRead> {
   const { post, now } = context;
@@ -503,9 +696,18 @@ async function readPostComments(context: PostReadContext): Promise<PostRead> {
       access: context.access,
       now,
     });
-    if (usagePercent >= context.usageStopPercent) {
+    // fix-dm-engine-hardening IA3: past its share of the connection's calls the sweep yields to sends.
+    const isShareSpent = context.services.instagramSendAccessService.isSweepShareSpent({
+      scope: context.scope,
+      access: context.access,
+    });
+    if (usagePercent >= context.usageStopPercent || isShareSpent) {
       logger.info(
-        { ...context.logFields, usagePercent },
+        {
+          ...context.logFields,
+          usagePercent,
+          reason: isShareSpent ? 'sweep_share' : 'usage',
+        },
         'app.instagram_webhook.missed_comment_look_paused',
       );
       read.isStopped = true;
@@ -522,6 +724,7 @@ async function readPostComments(context: PostReadContext): Promise<PostRead> {
       recordUsage: context.services.instagramSendAccessService.buildUsageRecorder({
         scope: context.scope,
         access: context.access,
+        isSweep: true,
       }),
     });
     let isPastCutOff = false;
@@ -658,8 +861,9 @@ async function readLookAccount({
  *   {@link INSTAGRAM_MISSED_COMMENT_POSTS_PER_ROUND}. A post no live automation could take, or
  *   whose post and last comment are both older than 7 days, stops being watched without a call.
  *   Before each Meta call the connection's usage is read ({@link InstagramSendAccessService.readUsagePercent},
- *   P51/S13): at 80 % (round) or 60 % (full pass) the look stops and the rest waits for the next
- *   round. Each post's comments are read newest first, one call a second, back to the last seen
+ *   P51/S13): at 80 % (round) or 60 % (full pass) — or, with `SCALED_SWEEPS_ENABLED`, once the
+ *   sweep made 20 % of the connection's recent calls (IA3, sends always win) — the look stops and
+ *   the rest waits for the next round. Its calls are recorded as the sweep's. Each post's comments are read newest first, one call a second, back to the last seen
  *   comment minus 10 minutes and never past 7 days; the new ones are saved through the webhook's own
  *   store function (`recordReceivedEvents`, key `comment:<id>`, so a comment Meta also delivers is
  *   saved once), the post's watch moves on (read now, the newest comment, next read in 30 minutes,

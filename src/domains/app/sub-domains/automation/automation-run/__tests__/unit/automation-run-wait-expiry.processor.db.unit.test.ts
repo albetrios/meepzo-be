@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { eq } from 'drizzle-orm';
 import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
@@ -95,6 +96,11 @@ function createRunService(port: RecordingSendingPort): AutomationRunService {
 }
 
 describe('runAutomationRunWaitExpiryJob (database)', () => {
+  // The hourly path: pinned to `SCALED_SWEEPS_ENABLED` off (R13 moved the expiry to a repair duty).
+  const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+  afterAll(() => {
+    env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+  });
   let now: Date;
   let first: OrganizationFixture;
   let second: OrganizationFixture;
@@ -106,6 +112,7 @@ describe('runAutomationRunWaitExpiryJob (database)', () => {
   }
 
   beforeEach(async () => {
+    env.SCALED_SWEEPS_ENABLED = false;
     await cleanupDatabase();
     now = new Date();
     first = await createOrganizationFixture();

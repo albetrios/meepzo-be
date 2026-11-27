@@ -146,8 +146,23 @@ export const INSTAGRAM_MISSED_COMMENT_ROUND_USAGE_STOP_PERCENT = 80;
 /** The full pass stops while the connection's Meta usage is at this percentage or more (P93). */
 export const INSTAGRAM_MISSED_COMMENT_FULL_PASS_USAGE_STOP_PERCENT = 60;
 
-/** Most accounts one sweep hands a look to (the read is capped; more come next round). */
+/**
+ * Most accounts one sweep hands a look to (the read is capped; more come next round) — the path
+ * while `SCALED_SWEEPS_ENABLED` is off; the due-date sweep has no cap (fix-dm-engine-hardening IA1).
+ */
 export const INSTAGRAM_MISSED_COMMENT_SWEEP_ACCOUNT_LIMIT = 5000;
+
+/**
+ * A webhook gap (fix-dm-engine-hardening R14, IA2): a normally busy account with no comment webhook
+ * for this many minutes gets its missed-comment check brought forward.
+ */
+export const INSTAGRAM_MISSED_COMMENT_GAP_MINUTES = 10;
+
+/**
+ * "Normally busy" for the gap rule (IA2): a watched post of the account saw a comment within this
+ * many minutes.
+ */
+export const INSTAGRAM_MISSED_COMMENT_BUSY_WINDOW_MINUTES = 60;
 
 /** The normal round's job priority on `instagram-tasks` — the low priority of every background read. */
 export const INSTAGRAM_MISSED_COMMENT_ROUND_PRIORITY = INSTAGRAM_INTAKE_LOW_PRIORITY;

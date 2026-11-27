@@ -651,6 +651,7 @@ Table app.instagram_accounts {
   media_count int [not null]
   messages_webhook_missing_at timestamptz
   messages_webhook_seen_at timestamptz
+  next_comment_check_at timestamptz [not null]
   organization_id bigint [not null]
   profile_erased_at timestamptz
   profile_picture_url text

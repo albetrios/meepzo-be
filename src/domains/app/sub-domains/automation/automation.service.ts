@@ -976,7 +976,7 @@ export class AutomationService {
   }: AutomationDeleteInput): Promise<AutomationDeleteResult> {
     return withAppDatabaseContext({
       scope,
-      callback: async () => {
+      callback: async (databaseHandle) => {
         const organization = await this.organizationService.requireOrganizationByPublicId(
           scope.organizationPublicId,
         );
@@ -1001,6 +1001,7 @@ export class AutomationService {
           cancelledRunCount += await cancelOpenRuns({
             organizationId: organization.id,
             automationId: stored.id,
+            databaseHandle,
           });
         }
         const sendingPort = this.ports.sendingPorts?.[stored.channel as keyof ChannelSendingPorts];

@@ -262,6 +262,34 @@ export interface ChannelSendingPort {
 /** One sending port per channel — the caller picks it by the account's `channel`. */
 export type ChannelSendingPorts = Partial<Record<ChannelAccountChannel, ChannelSendingPort>>;
 
+/**
+ * A channel's inbound backlog seen from the run engine (fix-dm-engine-hardening AU3): whether one of
+ * her events is still waiting to be processed — the 7-day expiry honours an answer that reached us in
+ * time but is processed late.
+ *
+ * @remarks
+ * Notes: Instagram's implementation reads its stored webhook events (`instagram-webhook-event`);
+ * a channel without one never holds an expiry.
+ */
+export interface ChannelInboundBacklogPort {
+  /**
+   * Whether an event of hers that could answer a run (a message-kind event, never an echo) and that
+   * happened at or before `occurredBefore` is still waiting to be processed, or failed and is due
+   * to be tried again — in the caller's transaction.
+   */
+  hasWaitingContactEventBefore(input: {
+    databaseHandle: ChannelPortDatabaseHandle;
+    organizationId: number;
+    contactId: number;
+    occurredBefore: Date;
+  }): Promise<boolean>;
+}
+
+/** One inbound backlog port per channel — the run engine picks it by the automation's `channel`. */
+export type ChannelInboundBacklogPorts = Partial<
+  Record<ChannelAccountChannel, ChannelInboundBacklogPort>
+>;
+
 /** A summary with nothing failed — the answer for a channel without a sending port. */
 export function emptyFailedMessagesSummary(): ChannelFailedMessagesSummary {
   return {

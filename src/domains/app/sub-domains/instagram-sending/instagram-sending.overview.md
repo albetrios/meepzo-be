@@ -36,9 +36,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim, WC-19 the paused cancel,
   WC-20 the send counts) over `instagram-sending-repair.repository.ts` (the cross-organization reads under the
   `app.global_retention_cleanup` arm, each organization's writes in its job scope); `workers/instagram-send-repair-duties.processor.ts`
-  routes the fifteen every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
+  routes the sixteen every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
   and end, 3.B's tag-event pick-up and 4.B's open-run key repair; fix-dm-engine-hardening R5's tag-count fold, R11's
-  bulk-action resume and R12's broadcast audience resume — handed over by `runInstagramSendingRepairDuty`) through
+  bulk-action resume, R12's broadcast audience resume, R13's 7-day run expiry `repair-run-wait-expiry` and R14's
+  missed-comment sweep `repair-missed-comment-sweep` — handed over by `runInstagramSendingRepairDuty`) through
   `runRepairDutyRound` (`src/infrastructure/queue/worker-runtime/repair-duty.util.ts`: the `mayTakeTickets` gate, the 40 s
   budget, pieces of 500, `repair_duty_round_seconds` / `repair_duty_backlog`). Lost tickets are re-added in one `addBulk`
   per piece by `addMissingInstagramSendLaneTurns` / `addMissingInstagramSendFastMessages` (a ticket still on its way is

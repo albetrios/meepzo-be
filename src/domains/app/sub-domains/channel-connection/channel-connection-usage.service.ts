@@ -67,8 +67,18 @@ export interface ChannelConnectionUsageService {
    * (`wait` over `slow` over `normal`) — every channel's engine calls it (MC19).
    */
   readConnectionUsage(options: ReadConnectionUsageOptions): Promise<ConnectionUsage>;
-  /** The recorder the Meta client calls with each answer's usage on this connection. */
-  buildUsageRecorder(target: ChannelConnectionUsageTarget): MetaGraphUsageRecorder;
+  /**
+   * The recorder the Meta client calls with each answer's usage on this connection; `isSweep` marks
+   * the missed-comment sweep's calls (its usage share, fix-dm-engine-hardening IA3).
+   */
+  buildUsageRecorder(
+    target: ChannelConnectionUsageTarget & { isSweep?: boolean | undefined },
+  ): MetaGraphUsageRecorder;
+  /**
+   * Whether the missed-comment sweep has used its share of this connection's recent Meta calls in
+   * this process (fix-dm-engine-hardening IA3) — always `false` while `SCALED_SWEEPS_ENABLED` is off.
+   */
+  isSweepShareSpent(target: ChannelConnectionUsageTarget & { now?: Date | undefined }): boolean;
 }
 
 /** The order of strictness of a pace. */
@@ -123,6 +133,33 @@ function entriesOf(reading: MetaGraphUsageReading): ChannelConnectionUsageEntry[
   return reading.businessUseCases.map((entry) => ({ ...entry, readAt: reading.readAt }));
 }
 
+/** The pre-R6 recorder: every reading written, the cache tombstoned. */
+async function recordEveryReading({
+  usageStore,
+  appUsageStore,
+  target,
+  reading,
+}: {
+  usageStore: ChannelConnectionUsageStore;
+  appUsageStore: MetaAppUsageStore | undefined;
+  target: ChannelConnectionUsageTarget;
+  reading: MetaGraphUsageReading;
+}): Promise<void> {
+  if (reading.businessUseCases.length > 0) {
+    await usageStore.writeConnectionUsageEntries({ ...target, entries: entriesOf(reading) });
+    await invalidateCachedChannelConnectionUsage({
+      organizationPublicId: target.scope.organizationPublicId,
+      channelConnectionPublicId: target.channelConnectionPublicId,
+    });
+  }
+  if (reading.appUsagePercent !== null && appUsageStore !== undefined) {
+    await appUsageStore.writeAppUsage({
+      usagePercent: reading.appUsagePercent,
+      readAt: reading.readAt,
+    });
+  }
+}
+
 /**
  * Builds the channel connection's usage service over its Postgres store (P32) and the Redis copy
  * (`channel-connection-usage.cache.ts`, P5).
@@ -131,7 +168,9 @@ function entriesOf(reading: MetaGraphUsageReading): ChannelConnectionUsageEntry[
  * - **Algorithm:** `readConnectionUsage` reads the cache (keyed by the verified organization scope
  *   and the connection), else the store, populates the cache, keeps the entries matching
  *   `assetIds` / `type`, and returns the strictest pace ({@link decideMetaUsagePace} per entry).
- *   `buildUsageRecorder` returns the function the Meta client calls after each answer: it writes
+ *   `buildUsageRecorder` returns the function the Meta client calls after each answer (with
+ *   `SCALED_SWEEPS_ENABLED`, it first counts the call per connection, the sweep's apart, for
+ *   `isSweepShareSpent` — R14, IA3): it writes
  *   the business entries through the store (its own unit, never a send's transaction; the store
  *   keeps the newer reading per asset and type), tombstones the cache after the write, and writes
  *   the app-level usage through `appUsageStore` when one is given.
@@ -201,29 +240,6 @@ export function createChannelConnectionUsageService({
     }
   }
 
-  /** The pre-R6 recorder: every reading written, the cache tombstoned. */
-  async function recordEveryReading({
-    target,
-    reading,
-  }: {
-    target: ChannelConnectionUsageTarget;
-    reading: MetaGraphUsageReading;
-  }): Promise<void> {
-    if (reading.businessUseCases.length > 0) {
-      await usageStore.writeConnectionUsageEntries({ ...target, entries: entriesOf(reading) });
-      await invalidateCachedChannelConnectionUsage({
-        organizationPublicId: target.scope.organizationPublicId,
-        channelConnectionPublicId: target.channelConnectionPublicId,
-      });
-    }
-    if (reading.appUsagePercent !== null && appUsageStore !== undefined) {
-      await appUsageStore.writeAppUsage({
-        usagePercent: reading.appUsagePercent,
-        readAt: reading.readAt,
-      });
-    }
-  }
-
   async function readEntries(
     target: ChannelConnectionUsageTarget,
   ): Promise<ChannelConnectionUsageEntry[]> {
@@ -274,12 +290,29 @@ export function createChannelConnectionUsageService({
       };
     },
 
-    buildUsageRecorder(target) {
+    isSweepShareSpent({ now = new Date(), ...target }) {
+      return (
+        env.SCALED_SWEEPS_ENABLED &&
+        usageMeter.isSweepShareSpent({
+          connectionKey: connectionKeyOf(target),
+          nowMilliseconds: now.getTime(),
+        })
+      );
+    },
+
+    buildUsageRecorder({ isSweep = false, ...target }) {
       return async (reading) => {
+        if (env.SCALED_SWEEPS_ENABLED) {
+          usageMeter.recordConnectionCall({
+            connectionKey: connectionKeyOf(target),
+            isSweep,
+            nowMilliseconds: reading.readAt.getTime(),
+          });
+        }
         try {
           await (env.BILLING_PERIOD_COUNTERS_ENABLED
             ? recordMetered({ target, reading })
-            : recordEveryReading({ target, reading }));
+            : recordEveryReading({ usageStore, appUsageStore, target, reading }));
         } catch (error) {
           logger.warn(
             {

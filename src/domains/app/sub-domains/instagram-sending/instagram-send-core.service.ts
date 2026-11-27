@@ -53,6 +53,10 @@ import {
   ladderStep,
   stopDurationOf,
 } from './instagram-send-error.util.js';
+import {
+  callInstagramCanaryDryRun,
+  isInstagramCanaryOrganization,
+} from './instagram-canary.util.js';
 import type { InstagramSendGateService } from './instagram-send-gate.service.js';
 import {
   InstagramSendLaneRepository,
@@ -360,7 +364,10 @@ interface TurnEnd {
  *   calls outside every unit of work (K10).
  * - **Notes:** the lanes' own rules are R43–R45; the repair duties (WC-13, WC-14) and the outage
  *   watch (WC-22) are R47–R48. The Meta circuit stays the backstop of every call class: an open
- *   circuit reads `never_connected` (S14, P109).
+ *   circuit reads `never_connected` (S14, P109). The synthetic canary's organization
+ *   (fix-dm-engine-hardening R8b, D36 — `isInstagramCanaryOrganization`) sends through the dry-run
+ *   sender: its call answers a `mid.canary.<uuid>` id without Meta or usage, and its files are not
+ *   uploaded (text only).
  */
 export class InstagramSendCoreService implements InstagramLaneTurnWork, InstagramFastMessageWork {
   private readonly producers: InstagramSendTicketProducers;
@@ -1629,11 +1636,16 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }> {
     const startedAt = Date.now();
     try {
-      const answer = await call({
-        access,
-        attachmentId,
-        recordUsage: this.dependencies.accessService.buildUsageRecorder({ scope, access }),
-      });
+      // R8b (D36): the canary organization's dry-run sender — no Meta call, no usage, a synthetic id.
+      const answer: Awaited<ReturnType<typeof call>> = isInstagramCanaryOrganization(
+        scope.organizationPublicId,
+      )
+        ? callInstagramCanaryDryRun()
+        : await call({
+            access,
+            attachmentId,
+            recordUsage: this.dependencies.accessService.buildUsageRecorder({ scope, access }),
+          });
       return {
         reading: readingOf('sent'),
         instagramMessageId: answer.instagramMessageId,
@@ -1762,7 +1774,13 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         error: unknown;
       }
   > {
-    if (uploadPublicId === null) return { kind: 'ready', attachmentId: null };
+    // R8b (D36): the canary's dry-run sender sends text only — no upload reaches Meta.
+    if (
+      uploadPublicId === null ||
+      isInstagramCanaryOrganization(target.scope.organizationPublicId)
+    ) {
+      return { kind: 'ready', attachmentId: null };
+    }
     const found = await this.dependencies.attachmentService.findOrUploadAttachment({
       scope: target.scope,
       access,

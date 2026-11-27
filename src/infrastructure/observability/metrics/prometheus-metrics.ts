@@ -43,6 +43,7 @@ let repairDutyRoundSeconds: Histogram<'duty'> | null = null;
 let repairDutyBacklog: Gauge<'duty'> | null = null;
 let repairDutySecondsBehind: Gauge<'duty'> | null = null;
 let duplicateDeliveryTotal: Counter<'net'> | null = null;
+let instagramCanaryLastPassTimestampSeconds: Gauge | null = null;
 
 /** When each repair duty last ended a round caught up, per process (feeds `repair_duty_seconds_behind`). */
 const repairDutyCaughtUpAtMilliseconds = new Map<string, number>();
@@ -147,6 +148,12 @@ function registerQueueMetrics(registry: Registry): void {
     name: 'repair_duty_seconds_behind',
     help: 'Seconds since a scheduled repair duty last ended a round caught up (backlog 0), by duty; 0 while it keeps up (fix-dm-engine-hardening R1, D14). The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
     labelNames: ['duty'],
+    registers: [registry],
+  });
+
+  instagramCanaryLastPassTimestampSeconds = new Gauge({
+    name: 'instagram_canary_last_pass_timestamp_seconds',
+    help: 'Unix time (seconds) of the last full pass of the synthetic DM canary: the previous canary message went claim → send → save to sent with its synthetic mid.canary. id (fix-dm-engine-hardening R8b, D36). Per process; the page alert fires when time() minus the max across instances exceeds 1800 for 5 minutes',
     registers: [registry],
   });
 
@@ -349,6 +356,9 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
   repairDutyBacklog = registry.getSingleMetric('repair_duty_backlog') as Gauge<'duty'>;
   repairDutySecondsBehind = registry.getSingleMetric('repair_duty_seconds_behind') as Gauge<'duty'>;
   duplicateDeliveryTotal = registry.getSingleMetric('duplicate_delivery_total') as Counter<'net'>;
+  instagramCanaryLastPassTimestampSeconds = registry.getSingleMetric(
+    'instagram_canary_last_pass_timestamp_seconds',
+  ) as Gauge;
   readCacheRequestsTotal = registry.getSingleMetric('read_cache_requests_total') as Counter<
     'cache' | 'result'
   >;
@@ -712,6 +722,25 @@ export function recordDuplicateDelivery({ net }: { net: 'save' | 'echo' | 'resen
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   duplicateDeliveryTotal?.inc({ net });
+}
+
+/**
+ * Records one full pass of the synthetic DM canary on
+ * `instagram_canary_last_pass_timestamp_seconds` (fix-dm-engine-hardening R8b, D36): the Unix time
+ * in seconds of the pass. No-op when metrics are disabled — the canary still logs its pass.
+ *
+ * @remarks
+ * Notes: only a full pass sets it (the canary decides); a failed or skipped pass leaves the last
+ * value, so the alert's age grows. `nowMilliseconds` is injectable for tests.
+ */
+export function recordInstagramCanaryPass({
+  nowMilliseconds = Date.now(),
+}: {
+  nowMilliseconds?: number;
+} = {}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  instagramCanaryLastPassTimestampSeconds?.set(Math.floor(nowMilliseconds / 1000));
 }
 
 /**

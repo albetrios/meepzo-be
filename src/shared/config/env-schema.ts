@@ -403,6 +403,29 @@ const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
 } satisfies Record<string, EnvVarSpec>;
 
 /**
+ * The synthetic canary's organization (fix-dm-engine-hardening D36, ROUTE row R8b): the `org_…`
+ * public id of an ordinary organization whose one Instagram account sends through the dry-run
+ * sender — no Meta call, a synthetic `mid.canary.<uuid>` id — and which the canary duty drives every
+ * 10 minutes while `BACKLOG_ALERTS_ENABLED` is on. Configuration, not a behaviour flag: unset (the
+ * production-safe static default) means no organization is the canary and the duty does nothing.
+ * Category-A: naming an organization loosens no guard — its messages only stop reaching Meta.
+ */
+const INSTAGRAM_CANARY_VARS = {
+  INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID: envVar({
+    schema: z
+      .string()
+      .regex(/^org_[a-z0-9]{21}$/)
+      .optional(),
+    meta: {
+      allowed:
+        'an organization public id (`org_` + 21 lower-case letters or digits); unset by default',
+      description:
+        "The synthetic canary's organization (fix-dm-engine-hardening R8b): its Instagram messages go through the dry-run sender (no Meta call, a `mid.canary.<uuid>` id), and the canary duty sends one message every 10 minutes through it while BACKLOG_ALERTS_ENABLED is on, setting instagram_canary_last_pass_timestamp_seconds on each full pass. Unset, no organization is the canary.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
  * The sending switch and the environment id (feat-instagram-dm-sending routes-final § 6 SN7, D20, P4,
  * P74). `SENDING_ENABLED` is the one flag for "this deployment may send": off, the send workers, the
  * tasks that call Meta and the repair duties are not registered and nothing is sent (the webhook
@@ -985,6 +1008,7 @@ const envSchemaBase = z.object({
   ...toSchemaShape(SENDING_VARS),
   // DM engine hardening — one switch per build step (fix-dm-engine-hardening D22).
   ...toSchemaShape(DIRECT_MESSAGE_ENGINE_STEP_VARS),
+  ...toSchemaShape(INSTAGRAM_CANARY_VARS),
 
   // Test harness lanes — the TEST_HARNESS_VARS registry (database suffix and Redis database).
   ...toSchemaShape(TEST_HARNESS_VARS),
@@ -2460,6 +2484,7 @@ export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...META_VARS,
   ...SENDING_VARS,
   ...DIRECT_MESSAGE_ENGINE_STEP_VARS,
+  ...INSTAGRAM_CANARY_VARS,
   ...TEST_HARNESS_VARS,
 };
 

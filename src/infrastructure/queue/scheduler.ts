@@ -52,6 +52,8 @@ import {
   SUBSCRIPTION_PLAN_STATE_CHECK_SWEEP_JOB_NAME,
 } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.constants.js';
 import {
+  INSTAGRAM_CANARY_PASS_CRON,
+  INSTAGRAM_CANARY_PASS_JOB_NAME,
   INSTAGRAM_REPAIR_MONTH_WAKE_CRON,
   INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME,
   INSTAGRAM_REPAIR_PLAN_STOPS_CRON,
@@ -840,7 +842,9 @@ export function getScheduledJobs(): ScheduledJob[] {
 /**
  * feat-instagram-dm-sending SN6, SNC5 (P94 — ROUTE row R48): the sending watches on the repair
  * queue, one scheduler each — the outage watch every 10 seconds (`everyMilliseconds`, WC-22), the
- * Live check every minute (WC-16) and the waiting estimate every 10 minutes (WC-24).
+ * Live check every minute (WC-16) and the waiting estimate every 10 minutes (WC-24); and the
+ * synthetic DM canary's pass every 10 minutes (fix-dm-engine-hardening WC-2, ROUTE row R8b — a
+ * no-op while `BACKLOG_ALERTS_ENABLED` is off or no canary organization is named).
  */
 function getInstagramSendingWatchScheduledJobs(timezone: string | undefined): ScheduledJob[] {
   return [
@@ -866,6 +870,15 @@ function getInstagramSendingWatchScheduledJobs(timezone: string | undefined): Sc
         schedulerId: 'instagram-watch-waiting-estimate',
         jobName: INSTAGRAM_WATCH_WAITING_ESTIMATE_JOB_NAME,
         cronPattern: INSTAGRAM_WATCH_WAITING_ESTIMATE_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-canary-pass',
+        jobName: INSTAGRAM_CANARY_PASS_JOB_NAME,
+        cronPattern: INSTAGRAM_CANARY_PASS_CRON,
       },
     }),
   ];

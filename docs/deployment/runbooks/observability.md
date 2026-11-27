@@ -60,6 +60,7 @@ Dynamic gauges (pool, BullMQ depth, event loop) refresh on each scrape via [`ref
 | `repair_duty_backlog` | Gauge (`duty`) | Rows a repair duty left due at the end of its last round (0 = caught up; otherwise at least its last piece of 500). Alert when a duty's backlog stays above 0 for more than ~5 minutes. |
 | `repair_duty_seconds_behind` | Gauge (`duty`) | Seconds since a repair duty last ended a round caught up (0 while it keeps up), per process: alert on the **max across instances**. The tiered alerts below read it (fix-dm-engine-hardening R1, D14) |
 | `duplicate_delivery_total` | Counter (`net`: `save` / `echo` / `resend`) | DMs Meta delivered twice (`save`, `echo`), or a resend that was prevented (`resend`). A rare duplicate is detected and alerted, not prevented (D1). Incremented with `SEND_FENCE_ENABLED` on (fix-dm-engine-hardening R8): `save` when Meta's id write finds the message already holding another id; `echo` when an echo's payload fingerprint matches only sends that already hold another id (at intake, or by the held-echo match in `repair-stuck-sends`); `resend` when a reopened message's earlier call is proved by a held echo. Each increment logs `app.instagram_send.duplicate` with the organization and Meta id. Alert on any `save` / `echo` increase in an hour; above 0.1 % of an hour's sends once a send counter exists |
+| `instagram_canary_last_pass_timestamp_seconds` | Gauge | Unix time (seconds) of the synthetic DM canary's last full pass (fix-dm-engine-hardening R8b, D36): the previous canary message went claim → send → save to `sent` with a synthetic `mid.canary.` id. Per process (the worker running `instagram-sending-repair`): alert on the **max across instances**; see [Synthetic DM canary](#synthetic-dm-canary) |
 | `process_unhandled_rejections_total` | Counter (`process`) | Non-fatal `unhandledRejection` events tolerated by the burst handler (`process="api"` / `"worker"`); alert on a sustained sub-threshold rate — it hides a persistent failing path that never trips the fatal burst exit |
 
 Also exported: `http_requests_total`, default Node metrics (`nodejs_eventloop_lag_*`, heap), and domain gauges (e.g. `stripe_webhook_events_failed`). See [health-checks.md](../../reference/reliability/health-checks.md) and [workers-and-events.md](../../reference/runtime/workers-and-events.md).
@@ -105,6 +106,43 @@ sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
 A new duty is added to its tier's list when it lands (later rows of fix-dm-engine-hardening add the bulk-action resume,
 the broadcast resume, the fold and the paced Meta checks). The held-echo match (R8, WC-9) runs inside
 `repair-stuck-sends`, so it is already in the repairs tier.
+
+### Synthetic DM canary
+
+The canary (fix-dm-engine-hardening R8b, D36, WC-2) proves the DM engine end to end without Meta. Every 10 minutes
+the `canary-pass` duty on `instagram-sending-repair` checks that its previous message landed `sent` with a synthetic
+`mid.canary.<uuid>` id (on the message and its attempt), sets `instagram_canary_last_pass_timestamp_seconds`, then
+records a synthetic inbound DM (`canary`) on the canary contact and lets the run engine start the next run — whose
+message goes the normal way: the waiting message, the fast ticket, claim → send → save. The canary organization's
+messages go through the **dry-run sender**: the send core never calls Meta for that organization (no request, no Meta
+usage recorded, no file upload) and saves the synthetic id instead. The "one run through expiry" half waits for
+ROUTE row R13 (`endRun()` and the expiry it would watch); until then the pass checks the send only.
+
+**Setup (once per environment):**
+
+1. Create an ordinary organization for the canary (for example "Canary — do not use"), owned by an ops account.
+2. Connect one Instagram account to it. The account must read `connected`; its token is stored but never used — the
+   dry-run sender makes no Meta call for this organization. Turn the account's "once per person per post" off, so
+   every pass starts a new run.
+3. Give the account one contact with a provider id (any one person who wrote to it once; the canary only writes her
+   synthetic DMs on her activity row and never reaches her).
+4. Create one live automation on that account: a DM keyword automation answering the keyword `canary`, with a text
+   opening message and no button, file or later step — so each run ends once its message is sent.
+5. Set `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID=<org_…>` on the worker service (a GitHub Variable; unset = no canary)
+   and turn `BACKLOG_ALERTS_ENABLED` on. A missing organization, account or contact logs
+   `app.instagram_canary.not_set_up` every pass and sets nothing; an engine that starts no run logs
+   `app.instagram_canary.not_started` with the outcome; a message that did not land logs
+   `app.instagram_canary.check_failed`.
+
+**Alert (page tier):** the last full pass is older than 30 minutes (three missed passes) for 5 minutes; and, once the
+canary is set up, the gauge missing on every instance (no pass since the workers started).
+
+```promql
+# Page — for: 5m
+time() - max(instagram_canary_last_pass_timestamp_seconds) > 1800
+# Page — for: 30m (only where INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID is set)
+absent(instagram_canary_last_pass_timestamp_seconds)
+```
 
 ### Local smoke
 

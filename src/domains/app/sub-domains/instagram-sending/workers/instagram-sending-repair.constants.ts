@@ -1,5 +1,6 @@
 import { REPAIR_DUTY_BUDGET_MILLISECONDS } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import { INSTAGRAM_PLAN_STOP_BACKUP_MINUTES } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import { INSTAGRAM_CANARY_SETTINGS } from '@/domains/app/sub-domains/instagram-sending/instagram-canary.util.js';
 
 /**
  * BullMQ queue of the sending repair duties (routes-final § 6 SN6, P94): one repeat job per duty,
@@ -33,3 +34,14 @@ export const INSTAGRAM_REPAIR_PAGE_SIZE = 500;
 
 /** Each duty works until this budget is spent (SN6, P94: no fixed cap), then the next run goes on. */
 export const INSTAGRAM_REPAIR_BUDGET_MILLISECONDS = REPAIR_DUTY_BUDGET_MILLISECONDS;
+
+/**
+ * Every {@link INSTAGRAM_CANARY_SETTINGS.passEveryMinutes} minutes (fix-dm-engine-hardening WC-2,
+ * D36; ROUTE row R8b): the synthetic DM canary's pass (`InstagramCanaryService.runCanaryPass`) — a
+ * duty on the repair queue, a no-op while `BACKLOG_ALERTS_ENABLED` is off or no canary organization
+ * is named.
+ */
+export const INSTAGRAM_CANARY_PASS_JOB_NAME = 'canary-pass';
+
+/** The canary pass's cron. */
+export const INSTAGRAM_CANARY_PASS_CRON = `*/${INSTAGRAM_CANARY_SETTINGS.passEveryMinutes} * * * *`;

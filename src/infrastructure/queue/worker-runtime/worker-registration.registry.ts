@@ -76,6 +76,7 @@ import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscri
 import { createSubscriptionPlanStateCheckWorker } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.worker.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import { createInstagramSendingRepairWorker } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.worker.js';
+import { InstagramCanaryService } from '@/domains/app/sub-domains/instagram-sending/instagram-canary.service.js';
 import { INSTAGRAM_SENDING_REPAIR_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.constants.js';
 import { rebuildInstagramGateOneFromPostgres } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.processor.js';
 import { registerWorkerRedisRebuildStep } from '@/infrastructure/queue/worker-runtime/worker-redis-watch.js';
@@ -701,6 +702,13 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           watchService: workerContainers.appDomain.instagramSendingWatchService,
           runInDatabaseSlot,
         },
+        // fix-dm-engine-hardening R8b (WC-2): the synthetic canary's pass every 10 minutes.
+        canary: new InstagramCanaryService({
+          organizationService: workerContainers.tenancyDomain.organizationService,
+          contactService: appDomain.contactService,
+          automationRunService: appDomain.automationRunService,
+          runInDatabaseSlot,
+        }),
       });
     },
   },

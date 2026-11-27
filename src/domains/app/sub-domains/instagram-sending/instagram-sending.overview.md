@@ -192,7 +192,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   queue `instagram-sending-repair` (SN6, one repeat job per duty; R47's eleven and R48's watches beside them): `repair-month-wake` every minute
   (organizations holding `plan_limit` since before their month turned, their time zone) and `repair-plan-stops` every
   15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
-  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (17 — one place per duty, so a 40 s round never holds another back) duties
+  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (18 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no
   Postgres demand of its own).
 - **The watches (ROUTE row R48)** — `workers/instagram-sending-watch.*` on the repair queue, over
@@ -213,6 +213,16 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `mayTakeTickets` refuses, WC-23) and the "Redis lost" watch every 10 s (`worker-redis-watch.ts` — schedules
   re-registered and gate 1 rebuilt from the minute counts under one lock, WC-21). Readiness's `sending` part adds the
   clock skew, the repair queue's last round and the late lanes (SNC9).
+- **The synthetic DM canary (fix-dm-engine-hardening R8b, D36, WC-2)** — `instagram-canary.util.ts` holds the one
+  dry-run decision: `isInstagramCanaryOrganization` (the message's organization is
+  `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID`), asked by the send core before every Meta call (`callMeta` answers a
+  synthetic `mid.canary.<uuid>` and records no Meta usage) and every file upload (text only). `InstagramCanaryService`
+  (`instagram-canary.service.ts`, reads in `instagram-canary.repository.ts`) runs as `canary-pass` on the repair queue
+  every 10 minutes while `BACKLOG_ALERTS_ENABLED` is on: the previous pass's message `sent` with a `mid.canary.` id on
+  the message and its attempt → `instagram_canary_last_pass_timestamp_seconds`; then a synthetic DM on the canary
+  contact (`recordInboundContactEvent`, as intake) and the engine's `handleDirectMessage` start the next run, whose
+  message goes the normal way (port → fast ticket → claim → send → save). The run-through-expiry check waits for ROUTE
+  row R13's `endRun()` (deferred; it never blocks a pass). Setup and the alert: the observability runbook.
 - `seed/` — four lanes per seeded account, an ended stop, this minute's and this month's counts.
 
 ## Rules

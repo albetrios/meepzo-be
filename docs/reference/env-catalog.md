@@ -5,7 +5,7 @@
 
 Allowed values + description come from the explicit registry; the **default** and **required/optional**
 status are read from each Zod field, so this can never disagree with what boots. Registry coverage:
-**33 / 269** variables migrated to an explicit `{ allowed, description }` entry.
+**34 / 270** variables migrated to an explicit `{ allowed, description }` entry.
 
 | Variable | Allowed values | Default | In registry | Description |
 | --- | --- | --- | :---: | --- |
@@ -103,6 +103,7 @@ status are read from each Zod field, so this can never disagree with what boots.
 | `IDEMPOTENCY_CARDINALITY_WARN_THRESHOLD` | — | `50000` |  | — |
 | `IDEMPOTENCY_PER_ACTOR_CAP` | — | `1000` |  | — |
 | `IDEMPOTENCY_PER_ACTOR_CAP_WINDOW_SECONDS` | — | `3600` |  | — |
+| `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID` | an organization public id (`org_` + 21 lower-case letters or digits); unset by default | — *(optional)* | ✓ | The synthetic canary's organization (fix-dm-engine-hardening R8b): its Instagram messages go through the dry-run sender (no Meta call, a `mid.canary.<uuid>` id), and the canary duty sends one message every 10 minutes through it while BACKLOG_ALERTS_ENABLED is on, setting instagram_canary_last_pass_timestamp_seconds on each full pass. Unset, no organization is the canary. |
 | `INVITATION_MAX_PENDING_PER_ORG` | — | `100` |  | — |
 | `JWT_PRIVATE_KEY` | — | — *(required)* |  | — |
 | `JWT_PUBLIC_KEY` | — | — *(required)* |  | — |

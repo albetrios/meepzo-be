@@ -519,6 +519,8 @@ src/
     │   │   │   │   │       └── instagram-plan-change.event-handlers.unit.test.ts
     │   │   │   │   │   ├── instagram-attachment-upload.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-broadcast-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.service.unit.test.ts
     │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
     │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
@@ -628,6 +630,9 @@ src/
     │   │   │   │   ├── message-month-notice-check.constants.ts
     │   │   │   │   └── message-month-notice-check.processor.ts
     │   │   │   ├── instagram-broadcast-lane.service.ts
+    │   │   │   ├── instagram-canary.repository.ts
+    │   │   │   ├── instagram-canary.service.ts
+    │   │   │   ├── instagram-canary.util.ts
     │   │   │   ├── instagram-fast-lane.service.ts
     │   │   │   ├── instagram-reply-lane.service.ts
     │   │   │   ├── instagram-send-access.service.ts

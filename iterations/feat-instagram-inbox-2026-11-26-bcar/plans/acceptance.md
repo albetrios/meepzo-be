@@ -6,49 +6,49 @@ Filled at Close: `pass` (test file › test name, or a command), `partial`, `ope
 
 | Item | Source | Result | Evidence |
 | --- | --- | --- | --- |
-| AC-7.1 — `app.instagram_outgoing_messages` exists with every part, key, check and policy; `app.in… | features/automation-messages-rename | open | |
-| AC-7.2 — The sending, broadcast, channel-account and webhook suites pass unchanged in behaviour; `i… | features/automation-messages-rename | open | |
-| AC-1.1 — A contact's first message creates exactly one conversation; a second never creates another… | features/conversation-inbox | open | |
-| AC-1.2 — Route 155 filters by state, holder (`me` · `none` · a member), unread, window closing, acc… | features/conversation-inbox | open | |
-| AC-1.3 — Route 156's counts are right after a new message, a read, a take and a release. | features/conversation-inbox | open | |
-| AC-1.4 — Route 157 returns every conversation changed since the cursor; a cursor older than 24 hour… | features/conversation-inbox | open | |
-| AC-1.5 — Route 159 changes state, holder and snooze; a stale `expected_updated_at` is `409 record_c… | features/conversation-inbox | open | |
-| AC-1.6 — Route 162 marks read and sends `mark_seen` only when the account's `is_mark_seen_on_open_e… | features/conversation-inbox | open | |
-| AC-1.7 — Route 163 sends typing inside the window and answers `409 instagram_conversation_window_cl… | features/conversation-inbox | open | |
-| AC-1.8 — Notes (167–169): added, listed, deleted by the author; another member's note needs `contac… | features/conversation-inbox | open | |
-| AC-2.1 — Every inbound kind the classifier knows appears once, in Meta's order, with `sender_type:… | features/conversation-messages | open | |
-| AC-2.2 — Every automation and broadcast send appears with its text, automation or broadcast and sta… | features/conversation-messages | open | |
-| AC-2.3 — A team reply inside the window is sent directly and stored `sent` with Meta's id; outside… | features/conversation-messages | open | |
-| AC-2.4 — A team reply interrupted before Meta answered is settled by the repair sweep. | features/conversation-messages | open | |
-| AC-2.5 — An edit replaces the text and marks it edited; an unsent message's text and copied files a… | features/conversation-messages | open | |
-| AC-2.6 — A read receipt sets `seen_at` on our messages up to it. | features/conversation-messages | open | |
-| AC-2.7 — An inbound file is copied into uploads and served from the copy; until then Meta's link is… | features/conversation-messages | open | |
-| AC-2.8 — Route 166 reacts and unreacts inside the window. | features/conversation-messages | open | |
-| AC-3.1 — While a conversation is taken, every automation DM to that contact on that account waits (… | features/hand-off | open | |
-| AC-3.2 — Release, close, or 24 hours without a team message ends the hold; 23 hours does not. | features/hand-off | open | |
-| AC-3.3 — An echo our app did not send takes the conversation as `instagram_app`; an echo of a team… | features/hand-off | open | |
-| AC-3.4 — Taking a conversation another member holds is `409 instagram_conversation_taken`; replying… | features/hand-off | open | |
-| AC-4.1 — Routes 170–174 add, list, read, change and delete; a title taken (any case) is `409 saved_… | features/saved-replies | open | |
-| AC-4.2 — Route 165 with `saved_reply_id` fills `{first_name}` / `{username}` and counts the use; an… | features/saved-replies | open | |
-| AC-5.1 — A new DM notifies the holder, else every `contact:update` holder, per their in-app and ema… | features/notifications | open | |
-| AC-5.2 — A conversation waiting on us with under 2 hours of window left notifies its holder once. | features/notifications | open | |
-| AC-6.1 — Erasing a contact, Meta's data deletion for the account and the organization delete remove… | features/privacy | open | |
-| AC-6.2 — Message parts older than 12 months are dropped by the upkeep. | features/privacy | open | |
-| AC-6.3 — No message text appears in any log line of the tested flows; the three new tenant tables p… | features/privacy | open | |
+| AC-7.1 — `app.instagram_outgoing_messages` exists with every part, key, check and policy; `app.in… | features/automation-messages-rename | pass | `migrations/20261127010000…rename.sql` + `…040000…part_key_names.sql`; `src/tests/unit/infrastructure/database` composite-key and FORCE-RLS suites; `pnpm db:migrate:lint` |
+| AC-7.2 — The sending, broadcast, channel-account and webhook suites pass unchanged in behaviour; `i… | features/automation-messages-rename | pass | the sending, broadcast, channel-account and webhook suites in the Close run (`pnpm ci:local`) |
+| AC-1.1 — A contact's first message creates exactly one conversation; a second never creates another… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation.schema.db.unit.test.ts` › keeps one conversation per contact (the lazy upsert target, CV2); `src/domains/app/__tests__/e2e/instagram-other-starts.e2e.test.ts` › AC-20.8 (her messages in one conversation) |
+| AC-1.2 — Route 155 filters by state, holder (`me` · `none` · a member), unread, window closing, acc… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › lists the conversation with its contact, window and newest message, and filters it; › lists the window closing within 2 hours; › pages newest message first with a cursor |
+| AC-1.3 — Route 156's counts are right after a new message, a read, a take and a release. | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › counts unread, mine, unassigned and waiting on us |
+| AC-1.4 — Route 157 returns every conversation changed since the cursor; a cursor older than 24 hour… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › polls changes from a first time, then from next_since, and asks for a reload after 24 hours |
+| AC-1.5 — Route 159 changes state, holder and snooze; a stale `expected_updated_at` is `409 record_c… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › changes state, assigns, snoozes and audits the changed fields; › refuses … a stale expected_updated_at (409) |
+| AC-1.6 — Route 162 marks read and sends `mark_seen` only when the account's `is_mark_seen_on_open_e… | features/conversation-inbox | partial | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › marks read — all, or up to a message; Meta's `mark_seen` is sent only when the setting is on **and** Meta's test passed — `mark_seen` is still in `APP_UNTESTED_META_FEATURES`, so it is never sent today (owner test I1) |
+| AC-1.7 — Route 163 sends typing inside the window and answers `409 instagram_conversation_window_cl… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/integration/instagram-conversation-message.integration.test.ts` › sends typing inside the window and answers 409 once it closed (163) |
+| AC-1.8 — Notes (167–169): added, listed, deleted by the author; another member's note needs `contac… | features/conversation-inbox | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/__tests__/integration/instagram-conversation-note.integration.test.ts` › adds a note…; › removes the author's own note…; › needs contact:delete for another member's note |
+| AC-2.1 — Every inbound kind the classifier knows appears once, in Meta's order, with `sender_type:… | features/conversation-messages | pass | `src/domains/app/__tests__/e2e/instagram-other-starts.e2e.test.ts` › AC-20.8 (her messages once each, in order); `src/domains/app/sub-domains/instagram-webhook/__tests__/unit/instagram-webhook-conversation-message.util.unit.test.ts` (every kind read); the unique `(channel_account_id, meta_message_id, sent_at)` |
+| AC-2.2 — Every automation and broadcast send appears with its text, automation or broadcast and sta… | features/conversation-messages | pass | `src/domains/app/__tests__/e2e/instagram-other-starts.e2e.test.ts` › AC-20.8 — the sender's result save wrote the automation's DM into Sam's conversation |
+| AC-2.3 — A team reply inside the window is sent directly and stored `sent` with Meta's id; outside… | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/integration/instagram-conversation-message.integration.test.ts` › sends a team reply directly: sent with Meta's id…; › answers 409 instagram_conversation_window_closed…; › answers 503 instagram_unavailable… |
+| AC-2.4 — A team reply interrupted before Meta answered is settled by the repair sweep. | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-upkeep.processor.db.unit.test.ts` › settles a team reply stuck `sending` as failed `worker_lost` (WC-12); a fresh one goes on |
+| AC-2.5 — An edit replaces the text and marks it edited; an unsent message's text and copied files a… | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/unit/instagram-conversation-message-change.db.unit.test.ts` › her edit replaces the text and marks it edited; › her unsend erases the text and files… |
+| AC-2.6 — A read receipt sets `seen_at` on our messages up to it. | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/unit/instagram-conversation-message-change.db.unit.test.ts` › her read receipt marks our messages up to the one she read seen, never hers (CV9) |
+| AC-2.7 — An inbound file is copied into uploads and served from the copy; until then Meta's link is… | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/unit/instagram-conversation-message-file-copy.db.unit.test.ts` › copies her file into our storage and points the message at the copy…; › answers partial when Meta refuses the download, and keeps Meta's link (owner test I2 open for Meta's hosts) |
+| AC-2.8 — Route 166 reacts and unreacts inside the window. | features/conversation-messages | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/integration/instagram-conversation-message.integration.test.ts` › reacts to her message and answers 404 for a message without Meta's id (166) |
+| AC-3.1 — While a conversation is taken, every automation DM to that contact on that account waits (… | features/hand-off | pass | `src/domains/app/__tests__/e2e/instagram-other-starts.e2e.test.ts` › while a team member holds her conversation every automation DM to her waits, and on release it goes |
+| AC-3.2 — Release, close, or 24 hours without a team message ends the hold; 23 hours does not. | features/hand-off | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-upkeep.processor.db.unit.test.ts` › releases a conversation taken over 24 hours ago, keeps a recent one (CV4, WC-11); `src/domains/app/__tests__/e2e/instagram-other-starts.e2e.test.ts` (release → the held DM goes) |
+| AC-3.3 — An echo our app did not send takes the conversation as `instagram_app`; an echo of a team… | features/hand-off | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/unit/instagram-conversation-message-change.db.unit.test.ts` › an echo typed in the Instagram app takes the conversation (CV4, WC-4); › a member's hold stays the member's…; `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › takes over a conversation the Instagram app holds |
+| AC-3.4 — Taking a conversation another member holds is `409 instagram_conversation_taken`; replying… | features/hand-off | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/integration/instagram-conversation.integration.test.ts` › takes, keeps a repeat unchanged, refuses another member (409) and releases |
+| AC-4.1 — Routes 170–174 add, list, read, change and delete; a title taken (any case) is `409 saved_… | features/saved-replies | pass | `src/domains/app/sub-domains/saved-reply/__tests__/integration/saved-reply.integration.test.ts` › adds a reply, opens it and lists it; › refuses a title another reply has in any case…; › refuses an add past the cap…; › deletes for good with 204 |
+| AC-4.2 — Route 165 with `saved_reply_id` fills `{first_name}` / `{username}` and counts the use; an… | features/saved-replies | pass | `src/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/__tests__/integration/instagram-conversation-message.integration.test.ts` › sends a saved reply with its placeholders filled and counts its use; › answers 404 saved_reply_not_found for another organization |
+| AC-5.1 — A new DM notifies the holder, else every `contact:update` holder, per their in-app and ema… | features/notifications | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-notice.unit.test.ts` › tells a new message to the holder, keyed by the message, naming the username only; `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-notice.repository.db.unit.test.ts` › reads the new-message subject: the holder while active… |
+| AC-5.2 — A conversation waiting on us with under 2 hours of window left notifies its holder once. | features/notifications | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-notice.repository.db.unit.test.ts` › lists only held conversations waiting on the team with under two hours left (AC-5.2); `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-notice.unit.test.ts` › bounds the closing window |
+| AC-6.1 — Erasing a contact, Meta's data deletion for the account and the organization delete remove… | features/privacy | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-erasure.db.unit.test.ts` › erases a contact; › erases every conversation of an account (Meta's deletion); `src/domains/app/__tests__/e2e/instagram-retention-erasure.e2e.test.ts` (Meta's data deletion and the organization delete) |
+| AC-6.2 — Message parts older than 12 months are dropped by the upkeep. | features/privacy | pass | `src/domains/app/__tests__/unit/app-partition-upkeep.db.unit.test.ts` › drops the day, week and month parts past their keep time — and only those (the conversation messages' part 14 months back) |
+| AC-6.3 — No message text appears in any log line of the tested flows; the three new tenant tables p… | features/privacy | pass | `src/domains/app/sub-domains/instagram-conversation/__tests__/unit/instagram-conversation-log-redaction.policy.unit.test.ts` › finds no logger call carrying a text field; `src/tests/security/rls` + the RLS matrix pairs for the four tables; `pnpm test:rls-role` |
 
 ## Brief acceptance lines
 
 | Item | Source | Proved by | Result |
 | --- | --- | --- | --- |
-| BRIEF-1 — every inbound kind once, in order | brief AC 1 | AC-2.1 | open |
-| BRIEF-2 — our sends with text and result, echo not twice | brief AC 2 | AC-2.2 | open |
-| BRIEF-3 — team reply inside the window, refused outside | brief AC 3 | AC-2.3 | open |
-| BRIEF-4 — taking pauses the automations | brief AC 4 | AC-3.1, AC-3.2 | open |
-| BRIEF-5 — erase removes conversations | brief AC 5 | AC-6.1 | open |
-| BRIEF-6 — no text in logs; FORCE RLS | brief AC 6 | AC-6.3 | open |
-| BRIEF-7 — keyset lists; unread right | brief AC 7 | AC-1.2, AC-1.3 | open |
-| BRIEF-8 — an Instagram-app reply takes the conversation | brief AC 8 | AC-3.3 | open |
-| BRIEF-9 — assign, states, snooze, notes, saved replies audited | brief AC 9 | AC-1.5, AC-1.8, AC-4.1 | open |
-| BRIEF-10 — unsent text gone; edit shows latest | brief AC 10 | AC-2.5 | open |
-| BRIEF-11 — updates without a reload | brief AC 11 | AC-1.4 (polling) | open |
-| BRIEF-12 — notifications respect preferences | brief AC 12 | AC-5.1, AC-5.2 | open |
+| BRIEF-1 — every inbound kind once, in order | brief AC 1 | AC-2.1 | pass |
+| BRIEF-2 — our sends with text and result, echo not twice | brief AC 2 | AC-2.2 | pass |
+| BRIEF-3 — team reply inside the window, refused outside | brief AC 3 | AC-2.3 | pass |
+| BRIEF-4 — taking pauses the automations | brief AC 4 | AC-3.1, AC-3.2 | pass |
+| BRIEF-5 — erase removes conversations | brief AC 5 | AC-6.1 | pass |
+| BRIEF-6 — no text in logs; FORCE RLS | brief AC 6 | AC-6.3 | pass |
+| BRIEF-7 — keyset lists; unread right | brief AC 7 | AC-1.2, AC-1.3 | pass |
+| BRIEF-8 — an Instagram-app reply takes the conversation | brief AC 8 | AC-3.3 | pass |
+| BRIEF-9 — assign, states, snooze, notes, saved replies audited | brief AC 9 | AC-1.5, AC-1.8, AC-4.1 | pass |
+| BRIEF-10 — unsent text gone; edit shows latest | brief AC 10 | AC-2.5 | pass |
+| BRIEF-11 — updates without a reload | brief AC 11 | AC-1.4 (polling) | pass |
+| BRIEF-12 — notifications respect preferences | brief AC 12 | AC-5.1, AC-5.2 | pass |

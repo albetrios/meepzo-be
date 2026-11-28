@@ -54,11 +54,38 @@ Verification (R14): `pnpm vitest run` `src/domains/app/sub-domains/instagram-web
 - #R1: rename `app.instagram_messages` → **`app.instagram_outgoing_messages`** (not `instagram_automation_messages`) with every dependent name, folder `instagram-outgoing-message/`, identifiers `InstagramOutgoingMessage…`; the conversation message links it by `instagram_outgoing_message_id` — [I-D21](plans/decisions.md)
 - #R11: also handles edits and unsent messages (the receiver stores `edit` / `deleted:` events skipped without a payload today — they need a payload and an intake path, beside `messaging_seen`); the Instagram-app takeover reads the `instagram_app` message R8 writes; our file copies give the thread's download links
 
+## Close
+
+Built in lanes under the `/goal` (be-kickoff-iteration › Parallel lanes): R7–R13 in worktrees, merged into lane A with
+their conflicts resolved and the database suites run here. The pre-merge review (`/be-pre-merge-review`, five
+reviewers in two rounds) found **9 major** findings, all fixed before done:
+
+- Round one (`5275902`) — RLS and SQL design: member names read through `auth.resolve_user_summaries_by_ids` (a plain
+  `auth.users` join came back blank for other members under the app role); copied-file S3 deletes after the commit,
+  outside any database context; the changes poll trails a 30 s settle horizon (a late commit was missed); the
+  membership keys of notes, team replies and holders `ON DELETE SET NULL (column)` (a purged user was blocked
+  forever). Plus the notice in a savepoint, deleted organizations out of the upkeep sweeps, true done counts, indexes
+  for the idle-release, snooze and read-receipt paths, route 162's personal-organization answer (422), the service
+  unit tests the domain matrix requires, the hand-off hold e2e, the file-copy test, and four SonarQube issues.
+- Round two (`4cd5d67`) — idempotency and production hardening: route 165 never answers an error once Meta may have
+  taken any part of a reply (a maybe-sent `no_answer`, a database failure after Meta accepted, a file sent with its
+  text failing → `200`, replayed by the same key, never sent twice); the inbound file copy streams with a byte cap
+  inside the outbound call, at most 3 at once per process; the late-copy sweep has its index; route 166 answers
+  without Meta's signed links; redirects are refused; a refused file is never downloaded again.
+
+Close gates: `pnpm ci:local` all steps passed on `d5f0552`; `pnpm sonar:scan` 0 issues / 0 hotspots on `63febbf` (the one later commit inlined route tags); `pnpm test:rls-role` 223 files / 1,956 tests passed on `4cd5d67`; `pnpm iteration:frontend-map --check` (231 routes).
+
+Minor findings reported and left: [`plans/pending-and-deferred.md`](plans/pending-and-deferred.md) § 2.
+
 ## Summary
 
-- Planned, not built (deferred — user OK): —
-- Built, not planned: —
-- Follow-ups for the next iteration: —
+- Planned, not built (deferred — user OK): — (route 162's Meta `mark_seen` is built and gated: it is never sent while
+  `mark_seen` waits for its Meta test, owner test I1)
+- Built, not planned: the inbox with an account's automation switch off ([I-D22](plans/decisions.md), raised at R11,
+  built R14); the `instagram-inbound-media` upload purpose's GIF, MP4/MOV and MP3 signatures (R6); the review fixes
+  above (the user-name resolver on `OrganizationService`, `outboundFetchBytes`, two forward migrations)
+- Follow-ups for the next iteration: owner tests I1 and I2; the minor review findings in
+  [`plans/pending-and-deferred.md`](plans/pending-and-deferred.md) § 2
 
 ## Standing deviations
 
@@ -67,3 +94,12 @@ initial iteration), minus what this iteration resolved, plus its new ones.
 
 | Item | Design says | Built as | Since iteration | Decision |
 | --- | --- | --- | --- | --- |
+| The renamed ledger | `app.instagram_automation_messages` (I-D13) | `app.instagram_outgoing_messages` | feat-instagram-inbox | [I-D21](plans/decisions.md) |
+| Route 157's first `since` | a cursor | an ISO 8601 time for the first poll, then the opaque cursor; the cursor trails a 30 s settle horizon | feat-instagram-inbox | AS-BUILT R7, Close round one |
+| Route 162's `mark_seen` | sent when the account's setting is on | also needs Meta's test (`APP_UNTESTED_META_FEATURES`) — never sent today | feat-instagram-inbox | AS-BUILT R8 (owner test I1) |
+| A file + text team reply | one message | two Meta sends, one row; the text failing after the file went is `sent` with `failure_reason: text_not_sent` | feat-instagram-inbox | AS-BUILT R8, Close round two |
+| A maybe-sent team reply | `503 instagram_unavailable` and send again | `200`, saved `failed` with `no_answer`, never resent (the key replays it) | feat-instagram-inbox | Close round two |
+| The automation switch off | not stated | the inbox still receives her messages; no automation runs | feat-instagram-inbox | [I-D22](plans/decisions.md) |
+| A note's or team reply's author after the user is purged | the member | `null` (`ON DELETE SET NULL`) | feat-instagram-inbox | Close round one |
+| An API key taking or writing as a member (160, 165, 168) | not stated | `403 membership_required` | feat-instagram-inbox | AS-BUILT R7, R9 |
+| Saved replies per organization | a cap | 500 (`resource_limit_reached`) | feat-instagram-inbox | AS-BUILT R10 |

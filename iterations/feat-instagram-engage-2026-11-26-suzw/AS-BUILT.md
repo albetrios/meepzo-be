@@ -38,12 +38,84 @@ Verification (R7–R8): the wide Vitest set (`src/domains`, `src/tests/{global,s
   organization delete of both tables was already proved by the purge e2e; the revoke keeps comments and mentions
   until the purge or the 90-day parts (AMBER, as the comment logs); the comment's `automation_reply` now has its
   database test.
+- R8 (flow and close): built — every routes-final error over HTTP; the Close then added round two (the application
+  role) and the verifier's fixes (below), no row changed in scope.
+
+## Close
+
+Built under the `/goal`: R1–R6 in two lanes (comments, mentions) merged into lane A, R7–R8 in lane A. The
+pre-merge review (`/be-pre-merge-review`: SQL design, RLS, idempotency, production hardening, then the verifier)
+found **5 major** findings, all fixed before done; the application-role gate and the verifier found 2 more
+(rounds two and three), fixed too:
+
+- Round one (`426a73a`) — privacy, SQL design, idempotency and production hardening:
+  - **The contact erase missed her mentions from before she was a contact** (the intake links a mention only to a
+    contact that already exists): the erase also empties the account's unlinked mentions with her username, and the
+    permalink (her post) with the text and name; the contact delete e2e seeds one.
+  - **Route 180's run look-up had no index**: it now bounds the runs by her contact and `started_at`
+    (`idx_automation_runs_contact`, the runs' month parts pruned).
+  - **Route 176 could post a reply twice**: once Meta took the reply, a failed save, read-back or serialize answered
+    `5xx`, which frees the idempotency key. The save is tried twice, then logged (ids only) and answered `200` from
+    the comment as it was with the reply's state — as route 165's team reply; a maybe-sent answer that cannot be read
+    back answers too. HTTP test: a maybe-sent reply answers `200`, the same key replays it, Meta called once.
+  - **A permission refusal of the unverified mention text read broke the whole account**: only Meta's 190 breaks
+    it now; Meta down, busy or the circuit open is tried again while the event has tries left (failing open on the
+    last); the read records the account's usage and is skipped when Meta's usage says wait.
+  - **A mention of an old post landed in the never-dropped DEFAULT part** (Meta's post time was the split key):
+    `mentioned_at` is the event's time; the once rule is a look-up on account, media and comment before the insert,
+    whatever the time (a repeat with another time stores nothing and starts no second run).
+
+  Plus the minors: the comment webhook writer through `createWorkerInstagramCommentRepository` (organization
+  context asserted); the mention contact key RESTRICT (CT7, as the comments and runs; planned `SET NULL`) and the
+  four comment / mention links in the composite-key gate; route 175's post index in its keyset order
+  (`(organization_id, channel_account_id, instagram_media_id, commented_at DESC, id DESC) WHERE deleted_at IS
+  NULL`); the mention text `TEXT` + `chk_instagram_mentions_text` (as the comments); the two partitioned CHECK
+  swaps in migrations of their own (`20261128110100`, `20261128110200`), so neither lock is held across the other's
+  scan; mention ids that are not Meta's digits are `unknown` (never put into the Graph `fields`); every Meta call of
+  176–179 carries the HTTP request id; every write answer leaves out the thumbnail; the frontend map says how to
+  treat 176's maybe-sent answer and 179's repeat (`404` unless the same key, which replays `204`).
+
+- Round two (`6b66567`) — found by `pnpm test:rls-role`: on routes 176–179 the team check
+  (`requireOrganizationByPublicId`) ran outside any database context, so under the RLS-subject application role —
+  production's — every comment write answered `404` (the normal suites connect as a role that bypasses RLS). The
+  organization read now runs in its own `withAppDatabaseContext` unit, as the inbox's team check. Plus the two
+  SonarQube issues (a nested ternary in the serializer, the cognitive complexity of `callMeta`).
+- The verifier (`6df0cf1`, `be-verifier`) — **1 major**, fixed: with an account's automation switch off, webhook
+  comments were skipped `automation_disabled` at receipt and never reached the comment inbox (IC1 stores every
+  comment). Comments and Live comments are now taken in with the switch off, as the team inbox's messages
+  ([I-D22](../feat-instagram-inbox-2026-11-26-bcar/plans/decisions.md) — its "comments keep the switch's skip"
+  predates the comment inbox); no automation runs; the missed-comment look stays automation-only. Its new tests
+  found one more bug, fixed in the same commit: a contact's first run started by a mention saved
+  `came_in_via = 'mention'`, which `chk_contacts_came_in_via` refused (`20261128110300` widens it). Plus the
+  minors: `startMentionRun` on the real engine; the real intake storing a matched comment, a switch-off comment and
+  a comment mention with its run (so `pnpm test:rls-role` runs those writes as the application role); route 175's
+  keyset paging and `answered=team` over HTTP; another organization's comment id under the caller's own account
+  (`404 instagram_comment_not_found`, Meta never called); AC-3.3 amended to E-D10; the upkeep counts say ten.
+
+Gates on the closing tree: `pnpm ci:local`, `pnpm test:rls-role` and `pnpm sonar:scan` (0 issues, 0 hotspots) — rerun
+after the verifier's fixes; the acceptance: [`plans/acceptance.md`](plans/acceptance.md) (15 pass, 3 partial on owner
+test EO1, 0 open).
+
+Decided at Close: routes 28 / 30 have no plan gate for `mention` ([E-D14](plans/decisions.md), routes-final § 2.9
+amended); an account's revoke keeps its comments and mentions hidden until the purge or the 90-day parts
+([E-D15](plans/decisions.md)).
+
+Minor findings reported and left: [`plans/pending-and-deferred.md`](plans/pending-and-deferred.md) § 2.
+
+Note for every machine that ran `pnpm db:migrate` on this branch before round one: `20261128100000` and
+`20261128110000` were edited in place (unreleased), so such a local database needs `pnpm db:migrate --reset`
+(the test database was reset here).
 
 ## Summary
 
-- Planned, not built (deferred — user OK): —
-- Built, not planned: —
-- Follow-ups for the next iteration: —
+- Planned, not built (deferred — user OK): — (the `mention` trigger is built and gated: it cannot go live until owner
+  test EO1 passes, [E-D11](plans/decisions.md))
+- Built, not planned: comments and mentions stored with the automation switch off (Close, the verifier — IC1, IM1);
+  the contacts' `came_in_via` CHECK gains `mention` (`20261128110300`); the review fixes above (the worker comment
+  repository, the mention once look-up, the event-time split key, the reply settle on route 176, the mention read's
+  usage and retries, the partitioned CHECK swaps in migrations of their own)
+- Follow-ups for the next iteration: owner test EO1; the minor review findings in
+  [`plans/pending-and-deferred.md`](plans/pending-and-deferred.md) § 2
 
 ## Standing deviations
 
@@ -61,4 +133,5 @@ initial iteration), minus what this iteration resolved, plus its new ones.
 | A caption mention without an open window | the run ends `no_message_path` | no run; logged `no_message_path`; the trigger gated on owner test EO1 | feat-instagram-engage | [E-D11](plans/decisions.md) |
 | Who a mention starts a run for | the person | an existing contact only, matched by username | feat-instagram-engage | [E-D12](plans/decisions.md) |
 | Routes 28 / 30's plan gate on a `mention` automation | `403 plan_feature_required` when the plan's `story` family is off | no plan gate (as `story_mention`); go-live waits for owner test EO1 | feat-instagram-engage | [E-D14](plans/decisions.md) |
+| The automation switch off | not stated | comments and mentions are still stored for the team's lists; no automation runs; the missed-comment look stays automation-only | feat-instagram-engage | AS-BUILT Close (the verifier — IC1, IM1, as I-D22) |
 | Comments and mentions at an account's revoke | not stated | kept, hidden behind the revoked account, until the organization's purge or the 90-day part drop | feat-instagram-engage | [E-D15](plans/decisions.md) |

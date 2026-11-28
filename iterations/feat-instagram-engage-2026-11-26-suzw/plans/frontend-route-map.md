@@ -28,8 +28,11 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
   answers `204`, also for a comment Meta no longer has ([E-D13](decisions.md)); a repeat delete of a comment
   already deleted here answers `404 instagram_comment_not_found` — unless it carries the same `X-Idempotency-Key`
   (optional on 179), which replays the `204`. Treat that `404` after a timed-out delete as done.
-- **Paging**: routes 175 and 180 page by `limit` (1–50) + `after` (`meta.next_cursor`), as every list; route 181
-  passes Meta's own cursor through and has no total.
+- **Paging**: routes 175 and 180 page by `limit` (1–50) + `after` (`meta.pagination.next`, with
+  `meta.pagination.has_more`), as every list; route 181 passes Meta's own cursor through and has no total.
+- **The automation switch off** (route 12's `is_automation_enabled: false`): comments and mentions still arrive in
+  routes 175 and 180, as the team inbox's messages do ([I-D22](../../feat-instagram-inbox-2026-11-26-bcar/plans/decisions.md));
+  no automation answers them, so `automation_reply` stays `null`.
 
 ## 2. Each design operation → its route
 

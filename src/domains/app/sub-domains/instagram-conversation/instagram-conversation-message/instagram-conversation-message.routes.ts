@@ -15,9 +15,6 @@ import {
   sendInstagramTeamReplyBodyDto,
 } from './instagram-conversation-message.dto.js';
 
-/** The OpenAPI tag of every conversation route. */
-const TAGS = ['Instagram conversation'];
-
 /** The organization-scoped rate limit and the plan-gate reason every direct call carries. */
 const WRITE_CONFIG = {
   ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
@@ -56,7 +53,7 @@ export function instagramConversationMessageRoutes(
           summary: 'List an Instagram conversation’s messages',
           description:
             "Lists one conversation's messages both ways, newest first: the contact's, the automations', the broadcasts', the team's replies and the account's own from the Instagram app — each with its sender type, kind, text, files (Meta's link while it lives), the message it answers, its reaction, the automation, broadcast or member who sent it, a team reply's send status and failure reason, whether it was edited or unsent, when it was seen and sent. Filter by kind and sender_type; cursor paging (limit 1–100, after). 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_READ permission.",
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           querystring: listInstagramConversationMessagesQueryDto,
         },
@@ -72,7 +69,7 @@ export function instagramConversationMessageRoutes(
         schema: {
           summary: 'Reply in an Instagram conversation',
           description: `Sends a team member's reply to the contact directly — no lane, no pacing, not counted against the plan's monthly DM limit. Body: text (1–1,000 UTF-8 bytes) and/or upload_id (a usable message-media upload of this organization: png or jpeg, a voice note or a pdf), optional reply_to_message_id (a message of this conversation), optional saved_reply_id (a saved reply of this organization: its text when text is left out, {first_name} and {username} filled from the contact, its use counted). The reply is saved sending, sent to Meta, then saved sent with Meta's id or failed with its reason. Once any part may have reached Meta the answer is the reply (200), never an error: failed with no_answer when Meta did not answer in time (it may have been delivered — do not send it again), sent with text_not_sent when the file went but the text did not; a repeat with the same key replays that answer and never calls Meta again. The 503 means nothing reached Meta. the conversation moves to waiting_on_contact and, when nobody holds it, the replier takes it. Requires X-Idempotency-Key. ${DIRECT_CALL_ERRORS} 400 on none of text, file and saved reply, a text too long, an unusable upload or an unknown reply_to_message_id; 404 saved_reply_not_found when saved_reply_id is not this organization's (nothing is sent). 403 membership_required for an API key. Answers the message. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.`,
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           body: sendInstagramTeamReplyBodyDto,
         },
@@ -90,7 +87,7 @@ export function instagramConversationMessageRoutes(
         schema: {
           summary: 'React to an Instagram message',
           description: `Reacts to one message of the contact with emoji (Meta's reaction set), or takes the reaction back with action unreact — sent to Meta only, nothing is stored. ${DIRECT_CALL_ERRORS} 404 instagram_conversation_message_not_found when the message is not this conversation's, has no Meta id or was unsent. Answers the message. 404 instagram_conversation_not_found when the conversation is not this organization's. Team organizations only. Requires CONTACT_UPDATE permission.`,
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationMessageParamsDto,
           body: reactToInstagramMessageBodyDto,
         },
@@ -106,7 +103,7 @@ export function instagramConversationMessageRoutes(
         schema: {
           summary: 'Send the typing indicator in an Instagram conversation',
           description: `Shows the contact that a team member is typing (Meta's typing_on). The body is empty. ${DIRECT_CALL_ERRORS} Answers { is_sent: true }. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.`,
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           body: emptyInstagramTypingBodyDto,
         },

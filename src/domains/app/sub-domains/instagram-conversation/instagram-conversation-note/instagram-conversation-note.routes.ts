@@ -13,9 +13,6 @@ import {
   listInstagramConversationNotesQueryDto,
 } from './instagram-conversation-note.dto.js';
 
-/** The OpenAPI tag of every conversation route. */
-const TAGS = ['Instagram conversation'];
-
 /** The organization-scoped rate limit and the plan-gate reason every note write carries. */
 const WRITE_CONFIG = {
   ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
@@ -50,7 +47,7 @@ export function instagramConversationNoteRoutes(
           summary: 'List an Instagram conversation’s notes',
           description:
             "Lists the team's internal notes on one conversation, newest first — each with its text, the member who wrote it (a member who left keeps their notes) and when. Notes are never sent and never shown to the contact. A deleted note is never listed. Cursor paging (limit 1–100, after). 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_READ permission.",
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           querystring: listInstagramConversationNotesQueryDto,
         },
@@ -67,7 +64,7 @@ export function instagramConversationNoteRoutes(
           summary: 'Add a note to an Instagram conversation',
           description:
             "Adds an internal note written by the calling member — never sent, never shown to the contact. Body: text (1–2,000 characters once trimmed). Requires X-Idempotency-Key. 400 on a blank or too-long text. 403 membership_required for an API key (a note has a member as its author). Answers the note. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.",
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           body: addInstagramConversationNoteBodyDto,
         },
@@ -86,7 +83,7 @@ export function instagramConversationNoteRoutes(
           summary: 'Remove a note from an Instagram conversation',
           description:
             "Removes one note (soft — it is no longer listed). A member removes their own note with CONTACT_UPDATE; another member's note also needs CONTACT_DELETE, else 403 instagram_conversation_note_not_author. 404 instagram_conversation_note_not_found when the note is not this conversation's or was already removed; 404 instagram_conversation_not_found when the conversation is not this organization's. Answers 204. Team organizations only. Requires CONTACT_UPDATE permission.",
-          tags: TAGS,
+          tags: ['Instagram conversation'],
           params: instagramConversationNoteParamsDto,
         },
       },

@@ -13,9 +13,6 @@ import {
   updateSavedReplyBodyDto,
 } from './saved-reply.dto.js';
 
-/** The OpenAPI tag of every saved-reply route. */
-const TAGS = ['Saved replies'];
-
 /**
  * Returns the Fastify plugin that registers the saved-reply routes (feat-instagram-inbox
  * routes-final § 3, routes 170–174), mounted under `/api/v1/app`: the list (170), add (171), open
@@ -43,7 +40,7 @@ export function savedReplyRoutes(service: SavedReplyService): FastifyPluginAsync
           summary: 'List saved replies',
           description:
             "Lists the organization's saved replies — reusable reply texts shared across channels — each with its title, text, how often it was used and when last. Search q over the title; sort by title (default, A to Z) or use_count (most used first), order asc or desc. The first page carries an estimated total. Team organizations only. Requires CONTACT_READ permission.",
-          tags: TAGS,
+          tags: ['Saved replies'],
           querystring: listSavedRepliesQueryDto,
         },
       },
@@ -63,7 +60,7 @@ export function savedReplyRoutes(service: SavedReplyService): FastifyPluginAsync
           summary: 'Create a saved reply',
           description:
             'Adds a saved reply: title (1–100 characters after trim, unique in the organization in any case — else 409 saved_reply_title_taken) and text (1–1,000 UTF-8 bytes; may hold {first_name} and {username}, filled from the contact when a reply uses it). An organization holds at most 500 — past that 409 resource_limit_reached. Answers the saved reply. Needs X-Idempotency-Key. Team organizations only. Requires CONTACT_UPDATE permission.',
-          tags: TAGS,
+          tags: ['Saved replies'],
           body: createSavedReplyBodyDto,
         },
       },
@@ -78,7 +75,7 @@ export function savedReplyRoutes(service: SavedReplyService): FastifyPluginAsync
           summary: 'Get a saved reply',
           description:
             "Opens one saved reply. 404 saved_reply_not_found when it is not this organization's or was deleted. Team organizations only. Requires CONTACT_READ permission.",
-          tags: TAGS,
+          tags: ['Saved replies'],
           params: savedReplyIdParamsDto,
         },
       },
@@ -97,7 +94,7 @@ export function savedReplyRoutes(service: SavedReplyService): FastifyPluginAsync
           summary: 'Update a saved reply',
           description:
             "Changes a saved reply's title or text — at least one; messages already sent keep the text they sent. A title another reply has (any case) answers 409 saved_reply_title_taken. Optional expected_updated_at answers 409 record_changed when it changed since it was read. 404 saved_reply_not_found when it is not this organization's. Answers the saved reply. Team organizations only. Requires CONTACT_UPDATE permission.",
-          tags: TAGS,
+          tags: ['Saved replies'],
           params: savedReplyIdParamsDto,
           body: updateSavedReplyBodyDto,
         },
@@ -117,7 +114,7 @@ export function savedReplyRoutes(service: SavedReplyService): FastifyPluginAsync
           summary: 'Delete a saved reply',
           description:
             'Deletes a saved reply for good; messages already sent keep the text they sent. A repeat answers 404 saved_reply_not_found. Team organizations only. Requires CONTACT_UPDATE permission.',
-          tags: TAGS,
+          tags: ['Saved replies'],
           params: savedReplyIdParamsDto,
         },
       },

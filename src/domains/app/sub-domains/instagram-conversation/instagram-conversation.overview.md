@@ -13,7 +13,7 @@ response times. Created lazily by the contact's first message (CV2). ROUTE row R
 conversation messages (2.B, R3) and the notes (2.C, R4) followed; ROUTE row R7 built routes 155–162 (the list,
 counts, the changes poll, one conversation, its change, take, release, mark read); ROUTE row R8 the messages' routes
 163–166, mark seen on open's Meta call and the lazy create on every writer's first message
-(`lockOrCreateForContact`); the note routes 167–169 at R9.
+(`lockOrCreateForContact`); ROUTE row R9 the note routes 167–169.
 
 ## Layout
 
@@ -23,7 +23,7 @@ counts, the changes poll, one conversation, its change, take, release, mark read
 - `instagram-conversation.constants.ts` — states, holders, sender types, the preview cap, the 24-hour idle release
 - `instagram-conversation-message/` — every message both ways, split by month, kept a year (2.B, ROUTE row R3) —
   [overview](instagram-conversation-message/instagram-conversation-message.overview.md)
-- `instagram-conversation-note/` — the team's notes, soft-deleted (2.C, ROUTE row R4) —
+- `instagram-conversation-note/` — the team's notes, soft-deleted (2.C, ROUTE row R4; routes 167–169, R9) —
   [overview](instagram-conversation-note/instagram-conversation-note.overview.md)
 - `instagram-conversation.routes.ts` / `.controller.ts` / `.service.ts` / `.repository.ts` / `.dto.ts` /
   `.validator.ts` / `.serializer.ts` / `.types.ts` — routes 155–162 (R7)

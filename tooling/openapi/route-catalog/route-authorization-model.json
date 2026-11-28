@@ -397,5 +397,16 @@
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": {
+    "model": "organization",
+    "verifyNoMutation": true
   }
 }

@@ -466,6 +466,27 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapSuccess(schemas.instagramTypingSentSchema, schemas.instagramTypingSentExample),
     example: null,
   },
+  'GET /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramConversationNoteSchema, [
+      schemas.instagramConversationNoteExample,
+    ]),
+    example: null,
+  },
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramConversationNoteSchema,
+      schemas.instagramConversationNoteExample,
+    ),
+    example: null,
+  },
+  'DELETE /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes/{instagram_conversation_note_id}':
+    {
+      statusCode: 204,
+      schema: null,
+      example: null,
+    },
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take': {
     statusCode: 200,
     schema: wrapSuccess(schemas.instagramConversationSchema, schemas.instagramConversationExample),

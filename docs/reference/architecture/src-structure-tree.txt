@@ -532,11 +532,23 @@ src/
     │   │   │   │   └── instagram-conversation-message.validator.ts
     │   │   │   ├── instagram-conversation-note/
     │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-conversation-note.integration.test.ts
     │   │   │   │   │   └── unit/
-    │   │   │   │   │   │   └── instagram-conversation-note.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-note.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-note.serializer.unit.test.ts
+    │   │   │   │   │   │   └── instagram-conversation-note.validator.unit.test.ts
     │   │   │   │   ├── instagram-conversation-note.constants.ts
+    │   │   │   │   ├── instagram-conversation-note.controller.ts
+    │   │   │   │   ├── instagram-conversation-note.dto.ts
     │   │   │   │   ├── instagram-conversation-note.overview.md
-    │   │   │   │   └── instagram-conversation-note.schema.ts
+    │   │   │   │   ├── instagram-conversation-note.repository.ts
+    │   │   │   │   ├── instagram-conversation-note.routes.ts
+    │   │   │   │   ├── instagram-conversation-note.schema.ts
+    │   │   │   │   ├── instagram-conversation-note.serializer.ts
+    │   │   │   │   ├── instagram-conversation-note.service.ts
+    │   │   │   │   ├── instagram-conversation-note.types.ts
+    │   │   │   │   └── instagram-conversation-note.validator.ts
     │   │   │   ├── instagram-conversation.constants.ts
     │   │   │   ├── instagram-conversation.controller.ts
     │   │   │   ├── instagram-conversation.dto.ts

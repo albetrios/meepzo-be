@@ -1747,6 +1747,27 @@ export const instagramTypingSentSchema = {
 
 export const instagramTypingSentExample = { is_sent: true };
 
+// Mirrors serializeInstagramConversationNote (routes 167–168, feat-instagram-inbox § 2.C.6).
+export const instagramConversationNoteSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    text: { type: 'string' },
+    author: {
+      type: 'object',
+      properties: { member_id: { type: 'string' }, name: { type: 'string', nullable: true } },
+    },
+    created_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const instagramConversationNoteExample = {
+  id: 'igcn_k2m4n6p8q1r3s5t7v9w2x',
+  text: 'Asked for the Pune price list — send it Monday.',
+  author: { member_id: 'mem_p3q8r2s7t1u6v4w9x5y0z', name: 'Asha Rao' },
+  created_at: '2026-11-21T09:08:00.000Z',
+};
+
 // Mirrors serializeInstagramConversationCounts (route 156).
 export const instagramConversationCountsSchema = {
   type: 'object',

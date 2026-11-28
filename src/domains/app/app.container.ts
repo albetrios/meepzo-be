@@ -97,6 +97,7 @@ import { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segme
 import { InstagramConversationRepository } from './sub-domains/instagram-conversation/instagram-conversation.repository.js';
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { InstagramConversationMessageService } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
+import { InstagramConversationNoteService } from './sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.service.js';
 import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repository.js';
 import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
@@ -205,6 +206,8 @@ export type AppContainer = {
   /** The team inbox's conversations (feat-instagram-inbox § 2.A, ROUTE row R7): routes 155–162. */
   instagramConversationService: InstagramConversationService;
   instagramConversationMessageService: InstagramConversationMessageService;
+  /** The team's notes on a conversation (feat-instagram-inbox § 2.C, ROUTE row R9): routes 167–169. */
+  instagramConversationNoteService: InstagramConversationNoteService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
   broadcastService: BroadcastService;
   /**
@@ -1156,7 +1159,12 @@ function createInstagramConversationServices({
   channelAccountService: ChannelAccountService;
   instagramAccountSettingsService: InstagramAccountSettingsService;
   messageFilePort: InstagramAttachmentFilePort | undefined;
-}): Pick<AppContainer, 'instagramConversationService' | 'instagramConversationMessageService'> {
+}): Pick<
+  AppContainer,
+  | 'instagramConversationService'
+  | 'instagramConversationMessageService'
+  | 'instagramConversationNoteService'
+> {
   // The messages (R8): the thread, the direct team reply, reactions, typing and mark seen — the
   // send core's guards and breaks, no lane.
   const instagramConversationMessageService = new InstagramConversationMessageService({
@@ -1178,6 +1186,8 @@ function createInstagramConversationServices({
       instagramConversationMessageService,
     ),
     instagramConversationMessageService,
+    // The notes (R9): routes 167–169.
+    instagramConversationNoteService: new InstagramConversationNoteService(organizationService),
   };
 }
 

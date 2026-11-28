@@ -60,7 +60,7 @@ team reads, takes, replies and notes from our app, while a bot never answers ove
 | R6 | `instagram_account_settings.is_mark_seen_on_open_enabled`; the upload purpose — CV8, CVC8 | table | — | `/be-build-requirement` (CHANGE table) | AC-1.6 | — | done |
 | R7 | 2.A Conversation routes 155–163, route 19's summary, route 12's field — § 2.A (CVC1, CVC5, CVC6) | sub-domain | R2, R6 | `/be-build-requirement` | AC-1.1–AC-1.7 | — | done |
 | R8 | 2.B Messages: the intake write, the result save's text, routes 164–166, the direct team send — § 2.B (CVC2, CVC4) | sub-domain | R1, R3, R7 | `/be-build-requirement` | AC-2.1–AC-2.8 | — | done |
-| R9 | 2.C Notes, routes 167–169 — § 2.C | sub-domain | R4, R7 | `/be-build-requirement` | AC-1.8 | — | open |
+| R9 | 2.C Notes, routes 167–169 — § 2.C | sub-domain | R4, R7 | `/be-build-requirement` | AC-1.8 | — | done |
 | R10 | 3 Saved replies, routes 170–174, and route 165's `saved_reply_id` — § 3 (SRC1–SRC3) | sub-domain | R5, R8 | `/be-build-requirement` | AC-4.1, AC-4.2 | — | open |
 | R11 | Background — the hand-off hold (`conversation_taken`), the 24 h idle release, the Instagram-app takeover, snooze wake-up, `messaging_seen`, the file copy job, the stuck-`sending` repair — CV4, CV9, CVC3, CVC8 | background | R7, R8 | `/be-worker-complete` | AC-2.4, AC-2.6, AC-2.7, AC-3.1–AC-3.4 | — | open |
 | R12 | Notifications — two kinds and the window-closing sweep — CV10, CVC7 | background | R7, R8 | `/be-worker-complete` | AC-5.1, AC-5.2 | — | open |

@@ -32,6 +32,7 @@ import {
   reactToInstagramMessageBodyDto,
   sendInstagramTeamReplyBodyDto,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
+import { addInstagramConversationNoteBodyDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.dto.js';
 import type { ZodTypeAny } from 'zod';
 
 // ─── Auth ──────────────────────────────────────────────────────────────
@@ -289,6 +290,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     reactToInstagramMessageBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/typing':
     emptyInstagramTypingBodyDto,
+  'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes':
+    addInstagramConversationNoteBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take':
     emptyInstagramConversationActionBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release':

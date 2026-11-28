@@ -221,5 +221,8 @@
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": 200,
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": 200,
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": 200,
-  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": 200
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": 200,
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": 200,
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": 200,
+  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": 204
 }

@@ -113,6 +113,7 @@
     "instagramConversationReplyEmpty": "Envía un texto, un archivo o ambos",
     "instagramConversationReplyText": "Escribe un texto de como máximo {{bytes}} bytes",
     "instagramConversationReaction": "Envía una reacción o action unreact, no ambos",
+    "instagramConversationNoteText": "Escribe una nota de 1 a {{characters}} caracteres",
     "segmentCameInValue": "Envía el id de una automatización como value para first_automation, un value opcional para ref y ninguno para las demás vías de entrada",
     "segmentActiveOneWindow": "Envía exactamente uno de last_message_within_hours, last_message_within_days y first_seen_within_days",
     "segmentConditionsTooMany": "Un segmento admite como máximo 20 condiciones",
@@ -394,6 +395,7 @@
   "instagramConversationTaken": "Otra persona del equipo tiene esta conversación. Pídeselo o reasígnala.",
   "instagramConversationNotTaken": "Nadie tiene esta conversación.",
   "instagramConversationWindowClosed": "La ventana de 24 horas del contacto está cerrada. Podrás responder cuando vuelva a escribir.",
+  "instagramConversationNoteNotAuthor": "Solo el autor de la nota, o un miembro que puede eliminar contactos, puede quitar esta nota.",
   "instagramAccountSendingStopped": "Esta cuenta de Instagram no puede enviar ahora. Vuelve a conectarla o revisa su acceso.",
   "metaUsageWait": "Instagram nos pidió ir más despacio. Inténtalo de nuevo en un momento."
 }

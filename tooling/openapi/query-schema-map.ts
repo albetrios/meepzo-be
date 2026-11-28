@@ -8,6 +8,7 @@
 import type { ZodTypeAny } from 'zod';
 import { ListAuditLogsQueryDto } from '@/domains/audit/audit.dto.js';
 import { listInstagramConversationMessagesQueryDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
+import { listInstagramConversationNotesQueryDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.dto.js';
 import {
   instagramConversationChangesQueryDto,
   listInstagramConversationsQueryDto,
@@ -100,6 +101,8 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   'GET /api/v1/app/social/instagram/conversations/changes': instagramConversationChangesQueryDto,
   'GET /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/messages':
     listInstagramConversationMessagesQueryDto,
+  'GET /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes':
+    listInstagramConversationNotesQueryDto,
   // App: segments (feat-instagram-dm-sending routes-final § 7.B.8, route 77).
   'GET /api/v1/app/segments': listSegmentsQueryDto,
   // App: broadcasts (feat-instagram-dm-sending routes-final § 7.A.8, route 70).

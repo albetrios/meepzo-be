@@ -113,6 +113,7 @@
     "instagramConversationReplyEmpty": "Send a text, a file, or both",
     "instagramConversationReplyText": "Write a text of at most {{bytes}} bytes",
     "instagramConversationReaction": "Send either a reaction or action unreact",
+    "instagramConversationNoteText": "Write a note of 1 to {{characters}} characters",
     "segmentCameInValue": "Send an automation id as value for first_automation, an optional value for ref, and none for the other ways in",
     "segmentActiveOneWindow": "Send exactly one of last_message_within_hours, last_message_within_days and first_seen_within_days",
     "segmentConditionsTooMany": "A segment holds at most 20 conditions",
@@ -394,6 +395,7 @@
   "instagramConversationTaken": "Another team member holds this conversation. Ask them, or reassign it.",
   "instagramConversationNotTaken": "Nobody holds this conversation.",
   "instagramConversationWindowClosed": "The contact's 24-hour messaging window is closed. You can reply once they write again.",
+  "instagramConversationNoteNotAuthor": "Only the note's author, or a member who may delete contacts, can remove this note.",
   "instagramAccountSendingStopped": "This Instagram account cannot send right now. Reconnect it or check its access.",
   "metaUsageWait": "Instagram asked us to slow down. Try again in a moment."
 }

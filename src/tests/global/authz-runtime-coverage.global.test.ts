@@ -243,6 +243,15 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: instagram conversation reaction',
   'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing':
     'cross-organization-mutation: instagram conversation typing',
+  // feat-instagram-inbox R9: instagram-conversation-note.integration.test.ts lists, adds and
+  // removes notes on another organization's conversation → 404 instagram_conversation_not_found,
+  // and finds no note written or removed.
+  'GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes':
+    'cross-organization-resource: instagram conversation notes',
+  'POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes':
+    'cross-organization-mutation: instagram conversation note add',
+  'DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id':
+    'cross-organization-mutation: instagram conversation note delete',
   // ── model: global-role (admin-only.security.test.ts) ───────────────────────
   'GET /api/v1/users/:user_id': 'admin-only: regular user denied',
   'PATCH /api/v1/users/:user_id': 'admin-only: regular user denied',

@@ -272,6 +272,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
   }
 
   it('a comment (comment group): the contact, one run started and its hello saved — in one commit, no Meta read, the profile read handed to a task', async () => {
+    wireEngageStores();
     const automation = await liveAutomation({ keywords: ['link'], name: 'Spring link' });
     const stored = await storeComment({ text: 'Link please', postId: nextInstagramObjectId() });
 
@@ -300,6 +301,12 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       current_step: 'comment_reply',
     });
     expect(await readCommentLogRows(organization.id)).toHaveLength(1);
+    // The matched comment is in the comment inbox too, in the same commit (WC-1).
+    expect(
+      await operatorQuery`
+        SELECT 1 FROM app.instagram_comments
+        WHERE organization_id = ${organization.id} AND contact_id = ${contact?.id}`,
+    ).toHaveLength(1);
     // Intake sends nothing: the hello waits for sub-domain 6 (AC-16.7).
     expect(port.steps()).toEqual(['hello']);
   });

@@ -1,6 +1,6 @@
 # Pending and deferred — feat-instagram-inbox-2026-11-26-bcar
 
-Written at the freeze, 2026-11-28 (IST). This lists everything the iteration left open: questions only the owner can
+Written at Close, 2026-11-28 (IST). This lists everything the iteration left open: questions only the owner can
 answer (Meta tests), review findings reported but not fixed, deploy steps, and the sibling work in meepzo-fe. The rows
 and their decisions are in [`../AS-BUILT.md`](../AS-BUILT.md) and [`decisions.md`](decisions.md).
 
@@ -20,6 +20,7 @@ Gates on the closing tree's code (AS-BUILT › Close): `pnpm ci:local` all steps
 | The message table has no `updated_at` (rows change: send status, edit, unsend, seen, files) | `instagram-conversation-message.schema.ts` | a new column on a split table; the conversation's `updated_at` already drives the poll |
 | Deleted notes are kept until her conversation is erased (no tombstone purge) | `instagram-conversation-note.repository.ts` | a purge job of its own; erase and retention already remove them with the conversation |
 | Route 162 awaits its best-effort `mark_seen` (SonarQube refuses `void`; Biome refuses a floating promise) | `instagram-conversation.service.ts` | never sent while `mark_seen` waits for its Meta test |
+| Two functions over Biome's 100-line warning: `createAppContainer` (115) and `sendClaimed` (110) | `app.container.ts`, `instagram-send-core.service.ts` | warnings only (`pnpm validate` exits 0); a split of the container needs its own change |
 | `reply_to_public_id` and public-id reads without the month key (no partition pruning) | `instagram-conversation-message.repository.ts` | 12–16 parts; correct, slower than it could be |
 | The Meta-id look-up runs before the conversation lock on the result save and route 165 | `instagram-conversation-message.service.ts` | the intake's contact lock covers inbound; our own sends carry a fresh id |
 | The webhook kind CHECK is dropped and re-added validated on the hot day parts | `migrations/20261127090000_…message_changes.sql` | to confirm `NOT VALID` on a partitioned CHECK before the next such change |

@@ -75,6 +75,18 @@ reviewers in two rounds) found **9 major** findings, all fixed before done:
 
 Close gates: `pnpm ci:local` all steps passed on `d5f0552`; `pnpm sonar:scan` 0 issues / 0 hotspots on `63febbf` (the one later commit inlined route tags); `pnpm test:rls-role` 223 files / 1,956 tests passed on `4cd5d67`; `pnpm iteration:frontend-map --check` (231 routes).
 
+- Verifier (`be-verifier`, last) — one major, fixed: closing a conversation did not end the hand-off hold (I-D3, CV4,
+  AC-3.2) — route 159 with `state: closed` now clears the holder unless the same change names one; tests for the close
+  (integration and the hold e2e), the 23-hour hold, a member's answered hold, and the counts after a read and a
+  release. Its minors are recorded (acceptance evidence, the two Biome warnings in pending-and-deferred § 2).
+
+**The `/goal` criteria** («complete this on going iterations one by one and keep committing on local and once all are
+freezed - please push it»), for this iteration:
+
+- One by one — the inbox is closed before engage starts: engage and insights are `approved`, untouched since.
+- Committing on local — every row and Close fix is a local commit on `feat/instagram-automation` (`git log 3c923c9..HEAD`).
+- Push only once all are frozen — no push since `3c923c9` (`git ls-remote origin feat/instagram-automation`).
+
 Minor findings reported and left: [`plans/pending-and-deferred.md`](plans/pending-and-deferred.md) § 2.
 
 ## Summary
@@ -103,3 +115,4 @@ initial iteration), minus what this iteration resolved, plus its new ones.
 | A note's or team reply's author after the user is purged | the member | `null` (`ON DELETE SET NULL`) | feat-instagram-inbox | Close round one |
 | An API key taking or writing as a member (160, 165, 168) | not stated | `403 membership_required` | feat-instagram-inbox | AS-BUILT R7, R9 |
 | Saved replies per organization | a cap | 500 (`resource_limit_reached`) | feat-instagram-inbox | AS-BUILT R10 |
+| Customer token in a URL (`/debug_token`) | in a header | the `input_token` query parameter Meta requires — kept, untouched here | fix-meta-unified-login-2026-11-26-ceuy | F-D4 |

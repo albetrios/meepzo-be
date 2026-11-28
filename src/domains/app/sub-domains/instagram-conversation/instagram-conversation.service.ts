@@ -415,10 +415,17 @@ export class InstagramConversationService {
           change.state = input.state;
           changedFields.push('state');
         }
-        if (input.takenByMemberPublicId === null && locked.taken_by !== null) {
+        // Closing ends the hand-off hold (I-D3, CV4): the automations resume for her — unless the same
+        // change names a holder, which then wins.
+        const isClosing =
+          input.state === 'closed' &&
+          locked.state !== 'closed' &&
+          input.takenByMemberPublicId === undefined;
+        if ((input.takenByMemberPublicId === null || isClosing) && locked.taken_by !== null) {
           Object.assign(change, { taken_by: null, taken_by_membership_id: null, taken_at: null });
           changedFields.push('taken_by_member_id');
         } else if (
+          !isClosing &&
           typeof input.takenByMemberPublicId === 'string' &&
           input.takenByMemberPublicId !== locked.taken_by_membership_public_id
         ) {

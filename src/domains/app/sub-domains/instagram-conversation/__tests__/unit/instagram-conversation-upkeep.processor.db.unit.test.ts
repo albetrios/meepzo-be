@@ -132,6 +132,20 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
     expect((await conversation(recent))?.taken_by).toBe('instagram_app');
   });
 
+  it("keeps a hold of 23 hours, and a member's hold whose last team message is recent (AC-3.2)", async () => {
+    const nearly = await insertConversation({ takenBy: 'instagram_app', takenAgo: '23 hours' });
+    const answered = await insertConversation({ takenBy: 'team_member', takenAgo: '30 hours' });
+    await operatorQuery`
+      UPDATE app.instagram_conversations
+      SET taken_by_membership_id = ${membershipId}, last_team_message_at = now() - interval '1 hour'
+      WHERE id = ${answered}`;
+
+    await runInstagramConversationUpkeepDuty({ context: context(), copyQueue, runInDatabaseSlot });
+
+    expect((await conversation(nearly))?.taken_by).toBe('instagram_app');
+    expect((await conversation(answered))?.taken_by).toBe('team_member');
+  });
+
   it('wakes a snooze whose time came and reopens a closed one (WC-10); a future snooze stays', async () => {
     const due = await insertConversation({ snoozedAgo: '1 minute', state: 'closed' });
     const later = await insertConversation({ snoozedAgo: '-1 hour' });

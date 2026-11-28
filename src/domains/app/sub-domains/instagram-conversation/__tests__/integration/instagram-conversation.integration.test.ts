@@ -231,6 +231,20 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
           waiting_on_us: 1,
         },
       );
+      // After a read and a release (AC-1.3): nothing unread, nothing mine, one unassigned.
+      await request({
+        method: 'POST',
+        url: conversationPath(conversation.public_id, 'read'),
+        payload: {},
+      });
+      await request({
+        method: 'POST',
+        url: conversationPath(conversation.public_id, 'release'),
+        payload: {},
+      });
+      expect(
+        dataOf(await request({ method: 'GET', url: `${CONVERSATIONS_PATH}/counts` })),
+      ).toMatchObject({ unread: 0, mine: 0, unassigned: 1 });
     });
 
     it('polls changes from a first time, then from next_since — trailing the newest change by the settle horizon — and asks for a reload after 24 hours', async () => {
@@ -367,6 +381,23 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
         expect(response.statusCode, JSON.stringify(payload)).toBe(status);
       }
       expect((await readInstagramConversationRow(conversation.id))?.state).toBe('waiting_on_us');
+    });
+
+    it('closing a taken conversation ends the hold — the automations resume (I-D3, CV4, AC-3.2)', async () => {
+      await request({ method: 'POST', url: conversationPath(conversation.public_id, 'take') });
+
+      const closed = await request({
+        method: 'PATCH',
+        url: conversationPath(conversation.public_id),
+        payload: { state: 'closed' },
+      });
+
+      expect(closed.statusCode, closed.body).toBe(200);
+      expect(dataOf<ConversationAnswer>(closed)).toMatchObject({
+        state: 'closed',
+        taken_by: null,
+        taken_by_member_id: null,
+      });
     });
 
     it('takes, keeps a repeat unchanged, refuses another member (409) and releases', async () => {

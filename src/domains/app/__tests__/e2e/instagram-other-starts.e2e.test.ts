@@ -500,6 +500,40 @@ describe('Flow — every other way to start (e2e)', () => {
       expect(hellosSent()).toEqual(['Automatic answer', 'Automatic answer']);
     });
 
+    it('closing her held conversation ends the hold too: the waiting automation DM goes (I-D3, AC-3.2)', async () => {
+      await flow.createAutomation({
+        name: 'HELD',
+        trigger_type: 'default_reply',
+        default_reply_mode: 'every_time',
+        steps: { messages: [{ kind: 'text', wait_minutes: 0, text: 'Automatic answer' }] },
+      });
+      await riyaWrites('hello');
+      const riyaContact = await flow.contactOf(riya);
+      const conversations = await operatorQuery<Array<{ public_id: string }>>`
+        SELECT public_id FROM app.instagram_conversations WHERE contact_id = ${riyaContact.id}`;
+      const path = testApiPath(
+        `/app/social/instagram/conversations/${conversations[0]?.public_id ?? ''}`,
+      );
+      await injectAuthenticated(app, {
+        method: 'POST',
+        url: `${path}/take`,
+        token: flow.team.ownerToken,
+        payload: {},
+      });
+      await riyaWrites('anyone there?');
+      expect(hellosSent()).toEqual(['Automatic answer']);
+
+      const closed = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: path,
+        token: flow.team.ownerToken,
+        payload: { state: 'closed' },
+      });
+      expect(closed.statusCode, closed.body).toBe(200);
+      await driver.drain({ passTime: true });
+      expect(hellosSent()).toEqual(['Automatic answer', 'Automatic answer']);
+    });
+
     it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments — cannot go live, so it never starts a run (AC-20.11)', async () => {
       for (const triggerType of ['story_repost', 'ad_comment', 'live_comment'] as const) {
         const draft = await insertAutomation({

@@ -448,6 +448,26 @@ src/
     │   │   │   │   ├── instagram-account-settings.service.ts
     │   │   │   │   ├── instagram-account-settings.types.ts
     │   │   │   │   └── instagram-account-settings.validator.ts
+    │   │   │   ├── instagram-comment/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-comment.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-comment.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-comment.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-comment.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-comment.validator.unit.test.ts
+    │   │   │   │   ├── instagram-comment.constants.ts
+    │   │   │   │   ├── instagram-comment.controller.ts
+    │   │   │   │   ├── instagram-comment.dto.ts
+    │   │   │   │   ├── instagram-comment.overview.md
+    │   │   │   │   ├── instagram-comment.repository.ts
+    │   │   │   │   ├── instagram-comment.routes.ts
+    │   │   │   │   ├── instagram-comment.schema.ts
+    │   │   │   │   ├── instagram-comment.serializer.ts
+    │   │   │   │   ├── instagram-comment.service.ts
+    │   │   │   │   ├── instagram-comment.types.ts
+    │   │   │   │   └── instagram-comment.validator.ts
     │   │   │   ├── instagram-media/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
@@ -474,6 +494,24 @@ src/
     │   │   │   │   ├── instagram-media.service.ts
     │   │   │   │   ├── instagram-media.types.ts
     │   │   │   │   └── instagram-media.validator.ts
+    │   │   │   ├── instagram-mention/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-mention.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-mention.schema.db.unit.test.ts
+    │   │   │   │   │   │   └── instagram-mention.service.unit.test.ts
+    │   │   │   │   ├── instagram-mention.constants.ts
+    │   │   │   │   ├── instagram-mention.controller.ts
+    │   │   │   │   ├── instagram-mention.dto.ts
+    │   │   │   │   ├── instagram-mention.overview.md
+    │   │   │   │   ├── instagram-mention.repository.ts
+    │   │   │   │   ├── instagram-mention.routes.ts
+    │   │   │   │   ├── instagram-mention.schema.ts
+    │   │   │   │   ├── instagram-mention.serializer.ts
+    │   │   │   │   ├── instagram-mention.service.ts
+    │   │   │   │   ├── instagram-mention.types.ts
+    │   │   │   │   └── instagram-mention.validator.ts
     │   │   │   ├── queues/
     │   │   │   │   ├── instagram-account-tasks.queue.ts
     │   │   │   │   ├── instagram-reconnect-notice.job.schema.ts

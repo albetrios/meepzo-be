@@ -443,6 +443,8 @@ describe('the missed-comment look (WC-26)', () => {
       connectionStatus: 'connected',
       isAutomationEnabled: false,
       encryptedAccessToken: encryptFieldSecret(ACCOUNT_TOKEN),
+      instagramUserId: '17841400000000001',
+      username: 'acme.shop',
     });
 
     await runLook(testHarness, 'round');

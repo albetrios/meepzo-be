@@ -97,6 +97,8 @@ describe('InstagramAccountService.findWebhookProcessingAccount (database)', () =
       connectionStatus: 'connected',
       isAutomationEnabled: false,
       encryptedAccessToken: 'v1:fake-ciphertext',
+      instagramUserId: expect.any(String),
+      username: expect.any(String),
     });
   });
 

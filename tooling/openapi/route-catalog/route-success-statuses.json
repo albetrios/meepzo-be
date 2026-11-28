@@ -45,8 +45,10 @@
   "GET /api/v1/app/social/channel-connections/:provider/connect-options": 200,
   "GET /api/v1/app/social/channel-connections/meta/webhooks/instagram": 200,
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/media": 200,
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": 200,
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/sending-status": 200,
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": 200,
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": 200,
   "GET /api/v1/app/social/instagram/webhook-events": 200,
   "GET /api/v1/app/usage": 200,
   "GET /api/v1/audit/logs": 200,
@@ -229,5 +231,10 @@
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": 200,
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": 200,
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": 200,
-  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": 204
+  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": 204,
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments": 200,
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies": 200,
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": 200,
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide": 200,
+  "DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id": 204
 }

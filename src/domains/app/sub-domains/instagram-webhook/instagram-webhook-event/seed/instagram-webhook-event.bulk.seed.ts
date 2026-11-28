@@ -264,11 +264,25 @@ const SEEDED_EVENT_TEMPLATES: readonly SeededEventTemplate[] = [
   },
   {
     eventKind: 'unknown',
-    eventKey: 'change:mentions:seed',
+    eventKey: 'change:story_insights:seed',
     status: 'skipped',
     skipReason: 'unsupported',
     errorMessage: null,
     attemptCount: 0,
+    namesContact: false,
+    buildPayload: () => ({
+      field: 'story_insights',
+      value: { media_id: '17900000000000001', impressions: 12 },
+    }),
+  },
+  {
+    // A comment @mentioning the account (feat-instagram-engage R6): stored as a mention, no contact named.
+    eventKind: 'mention',
+    eventKey: 'mention:17900000000000001:18000000000000009',
+    status: 'processed',
+    skipReason: null,
+    errorMessage: null,
+    attemptCount: 1,
     namesContact: false,
     buildPayload: () => ({
       field: 'mentions',

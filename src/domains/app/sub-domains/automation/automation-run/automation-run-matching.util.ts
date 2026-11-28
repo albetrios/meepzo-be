@@ -18,6 +18,8 @@ export interface AutomationMatchCandidate {
   ref_code: string | null;
   starter_questions: readonly string[];
   trigger_tag: string | null;
+  /** A `mention` automation's sources (feat-instagram-engage IM3); absent on rows read before it. */
+  mention_sources?: readonly string[];
 }
 
 /** A chosen automation and the way to start the run takes from it (the "also start from" one's). */
@@ -510,6 +512,32 @@ export function chooseTagAutomation<T extends AutomationMatchCandidate>({
     )
     .sort((left, right) => byAge({ left, right }));
   return chosen === undefined ? null : { automation: chosen, triggerType };
+}
+
+/**
+ * The one automation a stored @mention starts (feat-instagram-engage IM3, E-D4): the oldest live
+ * `mention` automation of the account whose sources hold the mention's — a caption or a comment.
+ * `null` when none.
+ *
+ * @remarks
+ * Pure. An automation with no sources stored (`mention_sources` absent) takes both — the column's
+ * default.
+ */
+export function chooseMentionAutomation<T extends AutomationMatchCandidate>({
+  candidates,
+  source,
+}: {
+  candidates: readonly T[];
+  source: 'caption' | 'comment';
+}): AutomationMatch<T> | null {
+  const [chosen] = candidates
+    .filter(
+      (candidate) =>
+        candidate.trigger_type === 'mention' &&
+        (candidate.mention_sources === undefined || candidate.mention_sources.includes(source)),
+    )
+    .sort((left, right) => byAge({ left, right }));
+  return chosen === undefined ? null : { automation: chosen, triggerType: 'mention' };
 }
 
 /** A non-blank string, trimmed; `null` otherwise. */

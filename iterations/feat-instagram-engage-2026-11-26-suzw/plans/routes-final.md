@@ -122,7 +122,7 @@ is our `igco_` id.
 
 ### 1.8 Request details
 
-- 175: query `media_id` (an `igm…` media id of ours), `answered` (`none · automation · team · any`, default `any`), `limit` (≤ 50), `cursor` (keyset).
+- 175: query `media_id` (Meta's media id — stored media has no public id), `answered` (`none · automation · team · any`, default `any`), `limit` (≤ 50), `after` (keyset, as every list) ([E-D13](decisions.md)).
 - 176: body `{ text* }` (1–2,200 characters, Meta's comment limit ⚠️ unverified — owner check with EO1).
 - 177, 178, 179: no body.
 
@@ -135,7 +135,7 @@ is our `igco_` id.
 | 176–179 | `409` · `instagram_not_connected` | the account or its connection is not connected (a `190` breaks it first) |
 | 176–179 | `503` · `instagram_unavailable` | Meta down, throttling, circuit open — nothing changed |
 | 176 | `400` · `text` | empty or too long |
-| 177–179 | `200` | already in that state (a repeat changes nothing) |
+| 177–178 | `200` | already in that state (a repeat changes nothing); 179 answers `204` every time (the method-status policy, [E-D13](decisions.md)) |
 
 ### 1.10 Rules worth knowing
 

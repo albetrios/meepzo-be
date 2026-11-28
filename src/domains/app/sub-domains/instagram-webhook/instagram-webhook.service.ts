@@ -17,7 +17,7 @@ import type { InstagramAccountService } from '@/domains/app/sub-domains/instagra
 import type { InstagramWebhookAccountState } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
 import { shouldRecordInstagramMessagesWebhookSeen } from '@/domains/app/sub-domains/instagram-account/instagram-messages-webhook-watch.util.js';
 import {
-  INSTAGRAM_INBOX_EVENT_KINDS,
+  INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS,
   INSTAGRAM_MESSAGING_EVENT_KINDS,
   INSTAGRAM_WEBHOOK_EVENT_INTAKE_GROUPS,
   type InstagramWebhookEventIntakeGroup,
@@ -81,8 +81,8 @@ function isVerifyTokenEqual({
 
 /**
  * The status an event is born with (WH3): the kind's own skip reason first (WH8), then the
- * automation switch off (`automation_disabled`) — except a kind the team inbox reads, taken in with
- * automations off (I-D22); `null` saves it `received` — an `error` account's events too, so its
+ * automation switch off (`automation_disabled`) — except a kind the team inbox reads or a mention,
+ * taken in with automations off (I-D22, feat-instagram-engage IM1); `null` saves it `received` — an `error` account's events too, so its
  * messages wait in its stopped lanes until the owner reconnects (WH3).
  */
 function storedSkipReason({
@@ -93,7 +93,9 @@ function storedSkipReason({
   account: InstagramWebhookAccountState;
 }): InstagramWebhookEventSkipReason | null {
   if (event.kindSkipReason !== null) return event.kindSkipReason;
-  if (!(account.isAutomationEnabled || INSTAGRAM_INBOX_EVENT_KINDS.has(event.eventKind))) {
+  if (
+    !(account.isAutomationEnabled || INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS.has(event.eventKind))
+  ) {
     return 'automation_disabled';
   }
   return null;

@@ -6,6 +6,7 @@ import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/c
 import type {
   AutomationAlsoStartFrom,
   AutomationDefaultReplyMode,
+  AutomationMentionSource,
   AutomationKeywordTestSource,
   AutomationNextPostStatus,
   AutomationPauseMode,
@@ -36,6 +37,7 @@ export interface AutomationWritableFields {
   starter_questions: string[];
   ad_id: string | null;
   trigger_tag: string | null;
+  mention_sources: AutomationMentionSource[];
   default_reply_mode: AutomationDefaultReplyMode | null;
   is_public_reply_enabled: boolean;
   public_reply_texts: string[];
@@ -111,6 +113,7 @@ export interface AutomationOutput {
   starter_questions: string[];
   ad_id: string | null;
   trigger_tag: string | null;
+  mention_sources: AutomationMentionSource[];
   default_reply_mode: AutomationDefaultReplyMode | null;
   is_public_reply_enabled: boolean;
   public_reply_texts: string[];

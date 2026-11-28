@@ -1,7 +1,7 @@
 /**
  * Automation bulk seeder — gives every demo team organization's connected Instagram account a set
  * of automations (`app.automations`, feat-instagram-dm-sending routes-final § 4.A.3, AUC8): one of
- * each of the 15 ways to start, the comment ones on any post (public replies and "Reply like a
+ * each of the 16 ways to start, the comment ones on any post (public replies and "Reply like a
  * person" on), a specific post, a waiting and a linked "next post"; live, draft and paused ones;
  * all-time counts (`app.automation_counts`, slot 0) on the busy ones — so the list's filters, sorts
  * and totals have rows at both ends.
@@ -78,7 +78,7 @@ function seededSteps({
 }
 
 /**
- * The demo automations of one account (feat-instagram-dm-sending AUC8): one of each of the 15 ways
+ * The demo automations of one account (feat-instagram-dm-sending AUC8): one of each of the 16 ways
  * to start — live ones that pass the go-live checks, the untested and PRO-heavy ones as drafts — a
  * paused one, and counts on the live ones.
  */
@@ -168,6 +168,15 @@ function buildOtherWaysToStart({
       status: 'live',
       trigger_type: 'story_mention',
       keywords: [],
+    },
+    // An @mention in a comment (feat-instagram-engage IM3): its first DM answers the comment.
+    {
+      ...flow(),
+      name: 'Comment mentions',
+      status: 'live',
+      trigger_type: 'mention',
+      keywords: [],
+      mention_sources: ['comment'],
     },
     {
       ...flow(),

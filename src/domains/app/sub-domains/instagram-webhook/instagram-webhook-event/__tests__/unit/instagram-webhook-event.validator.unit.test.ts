@@ -52,7 +52,7 @@ describe('validateListInstagramWebhookEventsQuery', () => {
   it.each([
     ['status', { status: 'done' }],
     ['status', { status: 'unknown_account' }],
-    ['event_kind', { event_kind: 'mention' }],
+    ['event_kind', { event_kind: 'not_a_kind' }],
     ['received_from', { received_from: '2026-11-20' }],
     ['received_from', { received_from: '2026-11-20T00:00:00' }],
     ['received_to', { received_to: 'yesterday' }],

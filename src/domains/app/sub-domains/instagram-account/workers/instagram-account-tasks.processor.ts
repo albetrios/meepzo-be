@@ -159,7 +159,7 @@ type AccountTaskFailure =
  * What one set-up did (WC-30) — the job's return value in Bull Board.
  *
  * @remarks
- * Algorithm: `set_up` — the seven fields subscribed and stamped, `starterQuestions` `set` · `none`
+ * Algorithm: `set_up` — the eight fields subscribed and stamped, `starterQuestions` `set` · `none`
  * (no live starter automation) · `retrying` (their own sync chain took over), `messageAccess` the
  * probe's answer. Failure modes: none — a value. Side effects: none.
  */
@@ -657,7 +657,7 @@ async function writeStarterQuestions({
 }
 
 /**
- * The account set-up (WC-30, IA6): subscribe the seven webhook fields and stamp the account, write its
+ * The account set-up (WC-30, IA6): subscribe the eight webhook fields and stamp the account, write its
  * starter questions when it has live ones, probe message access once.
  *
  * @remarks
@@ -841,13 +841,13 @@ export async function processInstagramStarterQuestionSyncTask({
 }
 
 /**
- * One account's webhook subscription check (WC-25, AC-16.22): are all seven fields on for our app?
+ * One account's webhook subscription check (WC-25, AC-16.22): are all eight fields on for our app?
  *
  * @remarks
  * - **The app dashboard:** Meta lets fields differ per app, never per account — every account gets
  *   the fields selected under the app's "Configure webhooks" (Unified Login tab). Select exactly the
- *   six of `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, with "Include values" on; a field selected there
- *   but not in the seven is logged here (`…webhook_subscription_check.extra_fields`, a warning).
+ *   eight of `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, with "Include values" on; a field selected there
+ *   but not in the eight is logged here (`…webhook_subscription_check.extra_fields`, a warning).
  * - **Algorithm:** the account and token; `GET subscribed_apps`. All on → `subscribed` (an account
  *   not stamped yet is stamped — the set-up's chain lost). A field off
  *   on a **stamped** account → the stamp emptied (shown not subscribed), the team told (the
@@ -910,7 +910,7 @@ export async function processInstagramWebhookSubscriptionCheckTask({
     (field) => !(INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS as readonly string[]).includes(field),
   );
   if (extraFields.length > 0) {
-    // More fields on than the seven: selected in the app dashboard (Meta subscribes every account
+    // More fields on than the eight: selected in the app dashboard (Meta subscribes every account
     // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
     logger.warn(
       { organizationPublicId, channelAccountPublicId, extraFields },

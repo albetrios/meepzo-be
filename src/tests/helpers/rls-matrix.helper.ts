@@ -40,7 +40,9 @@ import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
 import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
+import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
 import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.schema.js';
+import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
@@ -316,6 +318,39 @@ export async function deleteRowAsTenant(
     const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
     return rows.length;
   });
+}
+
+/** One `app.instagram_comments` row per organization's account (feat-instagram-engage R1). */
+async function seedInstagramCommentPair({
+  organizationIds,
+  channelAccountIds,
+  contactIds,
+}: {
+  organizationIds: { organizationA: number; organizationB: number };
+  channelAccountIds: { organizationA: number; organizationB: number };
+  contactIds: { organizationA: number; organizationB: number };
+}): Promise<{ organizationA: number; organizationB: number }> {
+  const commentIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, metaSuffix] of [
+    ['organizationA', '1'],
+    ['organizationB', '2'],
+  ] as const) {
+    const [comment] = await database
+      .insert(instagram_comments)
+      .values({
+        public_id: generatePublicId('instagramComment'),
+        organization_id: organizationIds[side],
+        channel_account_id: channelAccountIds[side],
+        instagram_media_id: `1790000000000000${metaSuffix}`,
+        instagram_comment_id: `1780000000000000${metaSuffix}`,
+        contact_id: contactIds[side],
+        text: 'rls matrix comment',
+        commented_at: new Date(),
+      })
+      .returning();
+    commentIds[side] = comment!.id;
+  }
+  return commentIds;
 }
 
 export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
@@ -917,6 +952,30 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     conversationMessageIds,
   );
 
+  // Mentions (feat-instagram-engage R2): one caption mention per channel account.
+  const mentionIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [mention] = await database
+      .insert(instagram_mentions)
+      .values({
+        public_id: generatePublicId('instagramMention'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        source: 'caption',
+        instagram_media_id: '17900000000000001',
+        mentioned_by_username: 'rls_matrix',
+        text: 'rls matrix',
+        is_text_read: true,
+        mentioned_at: new Date(),
+      })
+      .returning();
+    mentionIds[side] = mention!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'instagram_mentions' }), mentionIds);
+
   // Conversation notes (feat-instagram-inbox R4): one note per conversation, by the organization's owner.
   const conversationNoteIds = { organizationA: 0, organizationB: 0 };
   for (const [side, organization] of [
@@ -943,6 +1002,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'instagram_conversation_notes' }),
     conversationNoteIds,
+  );
+
+  // The comment inbox (feat-instagram-engage R1): one comment per organization's account.
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_comments' }),
+    await seedInstagramCommentPair({
+      organizationIds: { organizationA: organizationA.id, organizationB: organizationB.id },
+      channelAccountIds,
+      contactIds,
+    }),
   );
 
   // Saved replies (feat-instagram-inbox R5): one per organization.

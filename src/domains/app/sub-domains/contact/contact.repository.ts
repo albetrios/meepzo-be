@@ -703,6 +703,36 @@ export class ContactRepository {
   }
 
   /** The organization's live contact with this internal id, or `null` once erased (`findLiveContact`). */
+  /**
+   * The account's live contact with this Instagram username (feat-instagram-engage IM1 — a mention
+   * names its writer by username only), the oldest when two share it; `null` when none.
+   */
+  async findLiveByUsername({
+    organizationId,
+    channelAccountId,
+    username,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    username: string;
+  }): Promise<ContactRow | null> {
+    const rows = await this.db()
+      .select(CONTACT_ROW_COLUMNS)
+      .from(contacts)
+      .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
+      .where(
+        and(
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.channel_account_id, channelAccountId),
+          eq(contacts.username, username),
+          LIVE_CONTACT,
+        ),
+      )
+      .orderBy(contacts.id)
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
   async findLiveById({ organizationId, contactId }: ContactKey): Promise<ContactRow | null> {
     const rows = await this.db()
       .select(CONTACT_ROW_COLUMNS)

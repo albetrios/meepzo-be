@@ -146,6 +146,19 @@ export interface AutomationTagRunInput extends AutomationRunTriggerInput {
 }
 
 /**
+ * Input of `startMentionRun` — an @mention of the account in another account's caption or comment,
+ * as stored (feat-instagram-engage IM3, IM4). `event.eventId` is the mention's `igmn_` id — the once
+ * key `mention:<igmn_…>`.
+ */
+export interface AutomationMentionRunInput extends AutomationRunTriggerInput {
+  source: 'caption' | 'comment';
+  /** Meta's id of the media the mention is on (the other account's). */
+  mediaId: string;
+  /** Meta's id of the comment — a `comment` mention only; the first DM answers it privately. */
+  commentId: string | null;
+}
+
+/**
  * What one entry point did, for the intake's event status and logs:
  * - `run_started` — a run started;
  * - `run_continued` — a waiting run took the event (an answer, a tap) and moved on;

@@ -1,3 +1,4 @@
+import { INSTAGRAM_TEXT_MAX_CHARACTERS } from '@/shared/constants/instagram.constants.js';
 import { UPLOAD_PURPOSE_CONFIG, UPLOAD_PURPOSES } from '@/domains/upload/upload.constants.js';
 import { DAYS_PER_YEAR } from '@/shared/constants/ttl.constants.js';
 /**
@@ -32,7 +33,7 @@ export type InstagramConversationMessageSendStatus =
   (typeof INSTAGRAM_CONVERSATION_MESSAGE_SEND_STATUSES)[number];
 
 /** A message's text: at most this many characters (Meta's DM limit, 2.B.3). */
-export const INSTAGRAM_CONVERSATION_MESSAGE_TEXT_MAX_CHARACTERS = 2200;
+export const INSTAGRAM_CONVERSATION_MESSAGE_TEXT_MAX_CHARACTERS = INSTAGRAM_TEXT_MAX_CHARACTERS;
 
 /** A message's files: at most this many (2.B.3). */
 export const INSTAGRAM_CONVERSATION_MESSAGE_ATTACHMENTS_MAX = 10;

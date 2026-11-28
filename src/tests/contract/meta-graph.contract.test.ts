@@ -6,16 +6,22 @@ import {
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   listInstagramMedia,
   listInstagramStories,
+  listInstagramTaggedMedia,
   listMetaAdAccountAds,
   listMetaAdAccounts,
   listMetaAssignedInstagramAccounts,
   readInstagramAccountProfile,
   readInstagramLatestConversationTime,
   readInstagramMediaItem,
+  readInstagramMentionedComment,
+  readInstagramMentionedMedia,
   readInstagramUserProfile,
   readMetaBusinessIdentity,
   readMetaGrantedPermissions,
   replyToInstagramComment,
+  hideInstagramComment,
+  unhideInstagramComment,
+  deleteInstagramComment,
   sendInstagramMessage,
   sendInstagramReaction,
   sendInstagramSenderAction,
@@ -602,6 +608,116 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(storiesPage).toEqual({ items: storiesSuccessFixture.data, nextCursor: null });
     });
 
+    test('tagged media lists with the tagged fields and passes the bare after cursor (feat-instagram-engage IM6)', async () => {
+      const taggedPage = {
+        data: [
+          {
+            id: '17900000000000004',
+            username: 'maria.makes',
+            caption: 'My new mug',
+            media_type: 'IMAGE',
+            media_url: 'https://scontent.cdninstagram.com/v/maria-mug.jpg',
+            permalink: 'https://www.instagram.com/p/MariaMug/',
+            timestamp: '2026-11-27T18:20:00+0000',
+          },
+        ],
+        paging: { cursors: { before: 'QVFIUa', after: 'QVFIUb' } },
+      };
+      GraphListPageContractSchema.parse(taggedPage);
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/tags`)
+        .query({
+          fields: 'id,username,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
+          limit: '25',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, taggedPage);
+
+      const page = await listInstagramTaggedMedia({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        limit: 25,
+      });
+
+      expect(page).toEqual({ items: taggedPage.data, nextCursor: null });
+    });
+
+    test("the mentioned caption is read through the account's mentioned_media field (EO1, unverified)", async () => {
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({
+          fields:
+            'mentioned_media.media_id(17900000000000005){caption,username,timestamp,permalink,media_type}',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, {
+          id: APP_USER_ID,
+          mentioned_media: {
+            id: '17900000000000005',
+            caption: 'Love this @acme.shop',
+            username: 'maria.makes',
+            timestamp: '2026-11-28T09:00:00+0000',
+            permalink: 'https://www.instagram.com/p/MariaPost/',
+            media_type: 'IMAGE',
+          },
+        });
+
+      const mention = await readInstagramMentionedMedia({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        instagramMediaId: '17900000000000005',
+      });
+
+      expect(mention).toEqual({
+        text: 'Love this @acme.shop',
+        username: 'maria.makes',
+        timestamp: new Date('2026-11-28T09:00:00.000Z'),
+        permalink: 'https://www.instagram.com/p/MariaPost/',
+        mediaType: 'image',
+      });
+    });
+
+    test("the mentioned comment is read through the account's mentioned_comment field; no field → all null", async () => {
+      const fields = 'mentioned_comment.comment_id(17800000000000005){text,username,timestamp}';
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, {
+          id: APP_USER_ID,
+          mentioned_comment: {
+            id: '17800000000000005',
+            text: 'cc @acme.shop',
+            username: 'maria.makes',
+            timestamp: '2026-11-28T09:05:00+0000',
+          },
+        });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, { id: APP_USER_ID });
+      const read = () =>
+        readInstagramMentionedComment({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          instagramCommentId: '17800000000000005',
+        });
+
+      expect(await read()).toEqual({
+        text: 'cc @acme.shop',
+        username: 'maria.makes',
+        timestamp: new Date('2026-11-28T09:05:00.000Z'),
+        permalink: null,
+        mediaType: null,
+      });
+      expect(await read()).toEqual({
+        text: null,
+        username: null,
+        timestamp: null,
+        permalink: null,
+        mediaType: null,
+      });
+    });
+
     test('the single media read asks for the media fields and keeps the carousel children as sent', async () => {
       MediaNodeContractSchema.parse(mediaItemSuccessFixture);
       graphWithAccountToken()
@@ -704,13 +820,13 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
   });
 
   describe('the writes', () => {
-    test('subscribed_apps: subscribe posts the seven webhook fields (WC-30), unsubscribe deletes, both read success: true', async () => {
+    test('subscribed_apps: subscribe posts the eight webhook fields (WC-30), unsubscribe deletes, both read success: true', async () => {
       z.object({ success: z.literal(true) }).parse(subscribedAppsSuccessFixture);
       graphWithAccountToken()
         .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
         .query({
           subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen',
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
           ...appSecretProofQuery(),
         })
         .reply(200, subscribedAppsSuccessFixture);
@@ -731,6 +847,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         'messaging_referral',
         'message_reactions',
         'messaging_seen',
+        'mentions',
       ]);
       await expect(subscribeInstagramWebhookFields(subscriptionOptions)).resolves.toBeUndefined();
       await expect(unsubscribeInstagramWebhookFields(subscriptionOptions)).resolves.toBeUndefined();
@@ -894,6 +1011,44 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       });
 
       expect(commentReply).toEqual({ instagramCommentReplyId: commentRepliesSuccessFixture.id });
+    });
+
+    test('the comment inbox hides, unhides and deletes a comment (feat-instagram-engage IC3)', async () => {
+      graphWithAccountToken()
+        .post(`${GRAPH_VERSION_PATH}/17865800000000002`)
+        .query({ ...appSecretProofQuery(), hide: 'true' })
+        .reply(200, { success: true });
+      graphWithAccountToken()
+        .post(`${GRAPH_VERSION_PATH}/17865800000000002`)
+        .query({ ...appSecretProofQuery(), hide: 'false' })
+        .reply(200, { success: true });
+      graphWithAccountToken()
+        .delete(`${GRAPH_VERSION_PATH}/17865800000000002`)
+        .query(appSecretProofQuery())
+        .reply(200, { success: true });
+      const target = {
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramCommentId: '17865800000000002',
+      };
+
+      await expect(hideInstagramComment(target)).resolves.toBeUndefined();
+      await expect(unhideInstagramComment(target)).resolves.toBeUndefined();
+      await expect(deleteInstagramComment(target)).resolves.toBeUndefined();
+    });
+
+    test('a comment delete answered without success: true is a malformed answer (outage)', async () => {
+      graphWithAccountToken()
+        .delete(`${GRAPH_VERSION_PATH}/17865800000000003`)
+        .query(appSecretProofQuery())
+        .reply(200, { ok: 1 });
+
+      const rejection = await deleteInstagramComment({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramCommentId: '17865800000000003',
+      }).catch((error: unknown) => error);
+
+      expect(rejection).toBeInstanceOf(MetaGraphApiError);
+      expect((rejection as MetaGraphApiError).errorClass).toBe('outage');
     });
   });
 

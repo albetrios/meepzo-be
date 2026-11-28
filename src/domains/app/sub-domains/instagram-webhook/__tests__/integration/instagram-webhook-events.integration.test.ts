@@ -351,7 +351,7 @@ describe('GET /app/social/instagram/webhook-events (route 62)', () => {
 
     it.each([
       ['status', '?status=done'],
-      ['event_kind', '?event_kind=mention'],
+      ['event_kind', '?event_kind=not_a_kind'],
       ['received_from', '?received_from=2026-11-21'],
       ['limit', '?limit=101'],
       ['include_total', '?include_total=yes'],

@@ -40,6 +40,7 @@ describe('permission catalog (policy)', () => {
       ['channel-account:manage', 'instagram'],
       ['instagram-account:read', 'instagram'],
       ['instagram-account:manage', 'instagram'],
+      ['instagram-comment:manage', 'instagram'],
       ['instagram-webhook-event:read', 'instagram'],
       ['automation:read', 'automations'],
       ['automation:create', 'automations'],

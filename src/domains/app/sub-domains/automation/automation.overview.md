@@ -8,7 +8,7 @@ Parent: [App](../../app.overview.md)
 
 What an organization builds to answer people on its channel accounts, shared by every channel
 (feat-instagram-dm-sending routes-final § 4, ROUTE row R13, P48): one automation of one channel
-account — how it starts (one of 15 ways, "also start from", where it listens, keywords, the link code,
+account — how it starts (one of 16 ways — `mention` with its `mention_sources` since feat-instagram-engage, "also start from", where it listens, keywords, the link code,
 starter questions, the ad, the trigger tag), its public reply and "Reply like a person" pacing, and
 one `steps` object for what it sends (hello, follow, email, phone, 1–10 messages of 7 kinds, tags)
 (`app.automations`). `draft` → `live` ⇄ `paused`, by actions only. The team lists one account's
@@ -56,7 +56,7 @@ the read job at R41); the automation object shows the open one as `open_backfill
   `ChannelSendingPort` and reads automations through this folder's repository
 - `automation-backfill/` — the nested past-comments sub-domain: routes 38–39 and the open read the
   automation object shows (`openBackfills` port)
-- `seed/` — bulk: one automation of each of the 15 ways per seeded account, drafts, a paused one,
+- `seed/` — bulk: one automation of each of the 16 ways per seeded account, drafts, a paused one,
   counts; then the runs and the past-comments reads
 
 ## Key invariants
@@ -115,7 +115,7 @@ once ROUTE row R40 wires it.
 
 ## Policy constants
 
-`automation.constants.ts` — the 15 ways with their groups, the scopes and "also start from" each
+`automation.constants.ts` — the 16 ways with their groups, the scopes and "also start from" each
 allows, statuses, the limits of 4.A.3 (`AUTOMATION_*_MAX_*`, full names — P6), `AUTOMATION_COUNT_SLOTS`
 (16), `AUTOMATION_LAST_TRIGGERED_UPDATE_SECONDS` (60), the sorts; the shared matcher's
 `AUTOMATION_KEYWORD_CLOSE_MATCH_MIN_LETTERS` (5) in `automation-run/automation-run-matching.util.ts`;

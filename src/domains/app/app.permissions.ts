@@ -23,6 +23,7 @@ export const APP_PERMISSIONS = {
   CHANNEL_ACCOUNT_MANAGE: 'channel-account:manage',
   INSTAGRAM_ACCOUNT_READ: 'instagram-account:read',
   INSTAGRAM_ACCOUNT_MANAGE: 'instagram-account:manage',
+  INSTAGRAM_COMMENT_MANAGE: 'instagram-comment:manage',
   INSTAGRAM_WEBHOOK_EVENT_READ: 'instagram-webhook-event:read',
   AUTOMATION_READ: 'automation:read',
   AUTOMATION_CREATE: 'automation:create',

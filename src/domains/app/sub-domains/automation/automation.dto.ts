@@ -14,6 +14,7 @@ import {
 } from '@/shared/constants/record-fields.constants.js';
 import {
   AUTOMATION_ALSO_START_FROM_VALUES,
+  AUTOMATION_MENTION_SOURCES,
   AUTOMATION_DEFAULT_REPLY_MODES,
   AUTOMATION_KEYWORD_MAX_LENGTH,
   AUTOMATION_KEYWORD_TEST_SOURCES,
@@ -75,6 +76,14 @@ const automationWritableShape = {
     .max(AUTOMATION_STARTER_QUESTIONS_MAX_COUNT),
   ad_id: instagramIdSchema.nullable(),
   trigger_tag: trimmedStringMinMax({ min: 1, max: AUTOMATION_TAG_MAX_LENGTH }).nullable(),
+  // A `mention` automation's sources (feat-instagram-engage IM3): 1–2, no repeat.
+  mention_sources: z
+    .array(z.enum(AUTOMATION_MENTION_SOURCES))
+    .min(1)
+    .max(AUTOMATION_MENTION_SOURCES.length)
+    .refine((sources) => new Set(sources).size === sources.length, {
+      message: 'errors:validation.automationMentionSourcesRepeated',
+    }),
   default_reply_mode: z.enum(AUTOMATION_DEFAULT_REPLY_MODES).nullable(),
   is_public_reply_enabled: z.boolean(),
   public_reply_texts: z

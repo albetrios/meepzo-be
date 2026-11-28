@@ -189,7 +189,9 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'instagram_send_attempts',
       'instagram_outgoing_messages',
       'automation_comment_logs',
+      'instagram_comments',
       'instagram_conversation_messages',
+      'instagram_mentions',
       'automation_run_events',
       'automation_runs',
     ]);
@@ -220,6 +222,10 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     }
     await operatorQuery`SELECT app.fn_create_weekly_partitions('app.instagram_outgoing_messages'::regclass, ${oldWeekDay}::date, ${oldWeekDay}::date)`;
     await operatorQuery`SELECT app.fn_create_monthly_partitions('app.automation_comment_logs'::regclass, ${oldMonthDay}::date, ${oldMonthDay}::date)`;
+    // The comments and mentions keep 90 days after their month (E-D3), as the comment log.
+    for (const table of ['app.instagram_comments', 'app.instagram_mentions']) {
+      await operatorQuery`SELECT app.fn_create_monthly_partitions(${table}::regclass, ${oldMonthDay}::date, ${oldMonthDay}::date)`;
+    }
     // The conversation messages keep a year (I-D5): their old part is 14 months back.
     const oldConversationMonth = monthStart(-14);
     const oldConversationMonthDay = oldConversationMonth.toISOString().slice(0, 10);
@@ -234,6 +240,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       ...oldDayParts,
       await weekPart('instagram_outgoing_messages', oldWeekDay),
       monthPart('automation_comment_logs', oldMonth),
+      monthPart('instagram_comments', oldMonth),
+      monthPart('instagram_mentions', oldMonth),
       monthPart('instagram_conversation_messages', oldConversationMonth),
       monthPart('automation_run_events', oldMonth),
       monthPart('automation_runs', oldMonth),
@@ -417,7 +425,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     expect(await partExists(monthPart('automation_runs', farMonth))).toBe(false);
   });
 
-  it('runs for the maintenance role only, on the eight tables only, with the S17 floors', async () => {
+  it('runs for the maintenance role only, on the ten tables only, with the S17 floors', async () => {
     await withOperatorTransaction(async (transaction) => {
       await transaction`SET LOCAL ROLE meepzo_be_app`;
       await expect(

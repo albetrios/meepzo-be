@@ -178,6 +178,7 @@ function toWrittenColumns(fields: AutomationWritableFields) {
     starter_questions: [...fields.starter_questions],
     ad_id: fields.ad_id,
     trigger_tag: fields.trigger_tag,
+    mention_sources: [...fields.mention_sources],
     default_reply_mode: fields.default_reply_mode,
     is_public_reply_enabled: fields.is_public_reply_enabled,
     public_reply_texts: [...fields.public_reply_texts],

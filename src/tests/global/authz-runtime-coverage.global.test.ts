@@ -192,6 +192,10 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-resource: Instagram posts of a channel account',
   'GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories':
     'cross-organization-resource: Instagram stories of a channel account',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions':
+    'cross-organization-resource: Instagram mentions of a channel account',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media':
+    'cross-organization-resource: Instagram tagged media of a channel account',
   'PATCH /api/v1/tenancy/organization/notification-policies/:notification_policy_id':
     'cross-organization-mutation: notification policy PATCH',
   'DELETE /api/v1/tenancy/organization/notification-policies/:notification_policy_id':
@@ -259,6 +263,19 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: instagram conversation note add',
   'DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id':
     'cross-organization-mutation: instagram conversation note delete',
+  // feat-instagram-engage R3: instagram-comment.integration.test.ts lists another organization's
+  // account's comments and replies to, hides, unhides and deletes its comment →
+  // 404 channel_account_not_found, and finds the comment unchanged and no Meta call made.
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments':
+    'cross-organization-resource: instagram comments',
+  'POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies':
+    'cross-organization-mutation: instagram comment reply',
+  'POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide':
+    'cross-organization-mutation: instagram comment hide',
+  'POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide':
+    'cross-organization-mutation: instagram comment unhide',
+  'DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id':
+    'cross-organization-mutation: instagram comment delete',
   // ── model: global-role (admin-only.security.test.ts) ───────────────────────
   'GET /api/v1/users/:user_id': 'admin-only: regular user denied',
   'PATCH /api/v1/users/:user_id': 'admin-only: regular user denied',

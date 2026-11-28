@@ -45,7 +45,7 @@ const automationRunColumns = {
     .references(() => organizations.id, { onDelete: 'cascade' }),
   automation_id: bigint('automation_id', { mode: 'number' }).notNull(),
   contact_id: bigint('contact_id', { mode: 'number' }).notNull(),
-  /** How this run started — one of the 15 ways (AU21; may differ through "also start from"). */
+  /** How this run started — one of the 16 ways (AU21; may differ through "also start from"). */
   trigger_type: varchar('trigger_type', { length: 20 }).notNull(),
   /** The commented, shared or ad post. */
   trigger_instagram_media_id: varchar('trigger_instagram_media_id', {

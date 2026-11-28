@@ -1750,6 +1750,32 @@ export class ContactService {
   }
 
   /**
+   * The account's live contact with this Instagram username on a job's handle (feat-instagram-engage
+   * IM1 — the mention intake links a mention to her when she is already a contact), or `null`.
+   *
+   * @remarks
+   * Algorithm: one read on the job's handle (the oldest of a shared username). Failure modes: none of
+   * its own. Side effects: none.
+   */
+  async findLiveContactByUsername({
+    databaseHandle,
+    organizationId,
+    channelAccountId,
+    username,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    organizationId: number;
+    channelAccountId: number;
+    username: string;
+  }): Promise<ContactRow | null> {
+    return createWorkerContactRepository(databaseHandle).findLiveByUsername({
+      organizationId,
+      channelAccountId,
+      username,
+    });
+  }
+
+  /**
    * The organization's live contact with this public id on a job's handle (the profile-read task,
    * S11), or `null` when absent, another organization's or erased.
    *

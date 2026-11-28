@@ -119,6 +119,12 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": {
     "model": "organization"
   },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": {
+    "model": "organization"
+  },
   "DELETE /api/v1/auth/me/auth-methods/:auth_method_id": {
     "model": "user",
     "verifyNoMutation": true
@@ -417,6 +423,25 @@
     "verifyNoMutation": true
   },
   "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id": {
     "model": "organization",
     "verifyNoMutation": true
   }

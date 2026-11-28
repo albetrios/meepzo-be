@@ -55,6 +55,7 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'channel-account:manage', name: 'Manage Channel Accounts', category: 'instagram' },
   { code: 'instagram-account:read', name: 'View Instagram Account', category: 'instagram' },
   { code: 'instagram-account:manage', name: 'Manage Instagram Account', category: 'instagram' },
+  { code: 'instagram-comment:manage', name: 'Manage Instagram Comments', category: 'instagram' },
   {
     code: 'instagram-webhook-event:read',
     name: 'View Instagram Webhook Events',

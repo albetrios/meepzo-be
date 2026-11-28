@@ -446,9 +446,64 @@ const COMMENT_CHANGE_KINDS: Readonly<Record<string, InstagramWebhookEventKind>> 
   live_comments: 'live_comment',
 };
 
+/** What a saved `mention` event names (feat-instagram-engage IM2): its source, media and comment. */
+export interface InstagramWebhookMention {
+  source: 'caption' | 'comment';
+  instagramMediaId: string;
+  /** Exactly for a `comment` mention. */
+  instagramCommentId: string | null;
+}
+
 /**
- * A `changes[]` item: a comment or a Live comment, a `messages` change (a DM, D18), or any other
- * field.
+ * Reads a saved `mention` event's payload (the `mentions` change item, WC-3): `null` without a media
+ * id. Pure; never reads text — Meta sends none.
+ */
+export function readInstagramWebhookMention(payload: unknown): InstagramWebhookMention | null {
+  const value = asMetaObject(asMetaObject(payload)?.value);
+  const instagramMediaId = readIdentifier(value?.media_id);
+  if (instagramMediaId === null) return null;
+  const instagramCommentId = readIdentifier(value?.comment_id);
+  return {
+    source: instagramCommentId === null ? 'caption' : 'comment',
+    instagramMediaId,
+    instagramCommentId,
+  };
+}
+
+/**
+ * A `mentions` change (feat-instagram-engage IM1, IM2): the account @mentioned in another account's
+ * caption (`value.media_id`) or comment (`value.media_id` + `value.comment_id`) —
+ * `mention:<media_id>[:<comment_id>]`; `null` without a media id. Meta names nobody: the writer comes
+ * from the text read at intake, so the event carries no contact.
+ */
+function classifyMentionChange({
+  value,
+  item,
+  occurredAt,
+}: {
+  value: MetaObject | null;
+  item: MetaObject;
+  occurredAt: Date | null;
+}): ClassifiedInstagramWebhookEvent | null {
+  const mediaId = readIdentifier(value?.media_id);
+  if (mediaId === null) return null;
+  const commentId = readIdentifier(value?.comment_id);
+  return {
+    eventKind: 'mention',
+    eventKey: buildInstagramWebhookEventKey({
+      prefix: 'mention',
+      parts: commentId === null ? [mediaId] : [mediaId, commentId],
+    }),
+    kindSkipReason: null,
+    contactInstagramUserId: null,
+    occurredAt,
+    payload: item,
+  };
+}
+
+/**
+ * A `changes[]` item: a comment or a Live comment, a `messages` change (a DM, D18), a `mentions`
+ * change, or any other field.
  */
 function classifyChangeItem({
   item,
@@ -462,6 +517,10 @@ function classifyChangeItem({
   }
   const occurredAt =
     readInstagramWebhookTime(value?.timestamp) ?? readInstagramWebhookTime(entryTime);
+  if (field === 'mentions') {
+    const mention = classifyMentionChange({ value, item, occurredAt });
+    if (mention !== null) return mention;
+  }
   const commentKind = Object.hasOwn(COMMENT_CHANGE_KINDS, field)
     ? COMMENT_CHANGE_KINDS[field]
     : undefined;
@@ -500,7 +559,9 @@ function classifyChangeItem({
  * @remarks
  * - **Algorithm:** a `changes[]` item — `comments` → `comment:<value.id>` (`value.comment_id` under
  *   Unified Login), `live_comments` → `live_comment:<value.id>` (either skipped `own_comment` when `from.id` is the account itself,
- *   P24), `messages` → read as a `messaging[]` item (D18), any other field →
+ *   P24), `messages` → read as a `messaging[]` item (D18), `mentions` → `mention:<media_id>` or
+ *   `mention:<media_id>:<comment_id>` `received`, no contact (feat-instagram-engage IM1; without a
+ *   media id it falls to the next rule), any other field →
  *   `change:<field>:<SHA-256 of value>`, skipped `unsupported`. A `messaging[]` item — a read
  *   receipt → `seen:<read.mid>` `received` (feat-instagram-inbox R11; without `read.mid` → `null`); a message (a handoff notice — `admin_text` / `handoff_reason` →
  *   `handoff:<mid>` skipped `unsupported`; `is_echo`, `is_self` or sent by the account → `echo:<mid>`

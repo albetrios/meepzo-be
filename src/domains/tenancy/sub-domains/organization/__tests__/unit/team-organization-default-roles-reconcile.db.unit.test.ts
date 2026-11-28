@@ -58,7 +58,7 @@ async function addPerson({ organizationId, roleId }: { organizationId: number; r
 
 /**
  * A TEAM organization as the launch left it (launch IA2): Owner, Admin and the locked Member role
- * with its six codes, no Viewer, no `contact:update` and no `channel-account:*` anywhere — and one
+ * with its six codes, no Viewer, no `contact:update`, no `channel-account:*` and no `instagram-comment:manage` anywhere — and one
  * person holding Member.
  */
 async function provisionLaunchTeam(slug: string) {
@@ -98,18 +98,18 @@ async function provisionLaunchTeam(slug: string) {
       .from(roles)
       .where(eq(roles.organization_id, organizationId))
   ).map((role) => role.id);
-  await database
-    .delete(role_permissions)
-    .where(
-      and(
-        inArray(role_permissions.role_id, organizationRoleIds),
-        inArray(role_permissions.permission_code, [
-          APP_PERMISSIONS.CONTACT_UPDATE,
-          APP_PERMISSIONS.CHANNEL_ACCOUNT_READ,
-          APP_PERMISSIONS.CHANNEL_ACCOUNT_MANAGE,
-        ]),
-      ),
-    );
+  await database.delete(role_permissions).where(
+    and(
+      inArray(role_permissions.role_id, organizationRoleIds),
+      inArray(role_permissions.permission_code, [
+        APP_PERMISSIONS.CONTACT_UPDATE,
+        APP_PERMISSIONS.CHANNEL_ACCOUNT_READ,
+        APP_PERMISSIONS.CHANNEL_ACCOUNT_MANAGE,
+        // Added after the launch (feat-instagram-engage R3).
+        APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE,
+      ]),
+    ),
+  );
   const person = await addPerson({ organizationId, roleId: member!.id });
   return { owner, team, member: member!, person };
 }
@@ -173,6 +173,7 @@ async function applyRolesMigrations(): Promise<void> {
     '20261124072815_tenancy_permission_contact_update.sql',
     '20261124072816_tenancy_roles_editor_viewer.sql',
     '20261124101530_tenancy_permission_channel_account.sql',
+    '20261128100100_tenancy_permission_instagram_comment.sql',
   ]) {
     const statements = readFileSync(resolve(process.cwd(), 'migrations', file), 'utf8')
       .split('--> statement-breakpoint')
@@ -318,7 +319,7 @@ describe('default team roles: Member → Editor, Viewer added (database)', () =>
     });
   });
 
-  describe('the migrations tenancy_permission_contact_update, tenancy_roles_editor_viewer and tenancy_permission_channel_account', () => {
+  describe('the migrations tenancy_permission_contact_update, tenancy_roles_editor_viewer, tenancy_permission_channel_account and tenancy_permission_instagram_comment', () => {
     it('grant each channel-account code to every role holding its instagram-account twin, custom roles included (TN12, P115)', async () => {
       const { team } = await provisionLaunchTeam('migration-channel-account');
       const [custom] = await database

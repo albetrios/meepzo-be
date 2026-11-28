@@ -396,6 +396,8 @@ export class InstagramAccountService {
           connectionStatus: account.connection_status as InstagramAccountConnectionStatus,
           isAutomationEnabled: account.is_automation_enabled,
           encryptedAccessToken: token?.encryptedAccessToken ?? null,
+          instagramUserId: account.instagram_user_id,
+          username: account.username,
         };
       },
     });

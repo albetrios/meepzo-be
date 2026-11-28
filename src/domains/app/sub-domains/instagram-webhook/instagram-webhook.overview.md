@@ -7,7 +7,7 @@ Parent: [App](../../app.overview.md)
 ## Purpose
 
 Meta's Instagram webhook for the app domain (feat-instagram-dm-sending routes-final § 5, WH1): Meta
-checks the subscription (route 60) and delivers the seven subscribed fields — comments, Live comments,
+checks the subscription (route 60) and delivers the eight subscribed fields — comments, Live comments,
 messages, postbacks, referrals, reactions (route 61) — at the Instagram object's own Meta webhook
 path, `/social/channel-connections/meta/webhooks/instagram` (P53); the receiver **saves only**: each
 event once, before Meta gets its answer (keys first, then the events of only the new keys, the 8-day

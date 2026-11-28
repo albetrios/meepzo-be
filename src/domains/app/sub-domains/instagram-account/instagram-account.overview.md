@@ -88,6 +88,12 @@ stays here (`InstagramAccountErasureService`).
 - `instagram-media/` — nested: the post and story pickers of one named account (routes 13–14, read
   live through the connection's token) and the stored posts with their missed-comment watch and a
   Live's end, which sub-domains 4–6 write through its service ([overview](instagram-media/instagram-media.overview.md))
+- `instagram-comment/` — nested: the comment inbox `app.instagram_comments` (feat-instagram-engage § 1) — every
+  comment on the account's posts, the webhook's write and routes 175–179 (list, reply, hide, unhide, delete), each
+  write calling Meta directly, gated ([overview](instagram-comment/instagram-comment.overview.md))
+- `instagram-mention/` — nested: @mentions `app.instagram_mentions` (feat-instagram-engage § 2) — stored from Meta's
+  `mentions` webhook, routes 180 (the list) and 181 (tagged media, read live), the `mention` trigger
+  ([overview](instagram-mention/instagram-mention.overview.md))
 - `instagram-account-error.util.ts` — the shared route errors (`instagram_not_connected`,
   `instagram_reconnect_required`, `instagram_unavailable` with `Retry-After`), built once for the account routes, route 3, the pickers and
   Meta's callbacks
@@ -187,7 +193,7 @@ Three handlers on `instagram-tasks`, each one try per job (the queue has one att
 the sending gate first:
 
 - **Set-up** (`instagram-account-setup`, WC-30) — after a pick's or a reconnect's commit, and when the
-  subscription check finds a field off: the seven webhook fields → `webhook_subscribed_at`; the live
+  subscription check finds a field off: the eight webhook fields → `webhook_subscribed_at`; the live
   starter questions → `starter_questions_set_at`; one read-only message-access probe (`off` logged; its answer is stored in `message_access` + `message_access_checked_at` from connect-flow R5 — the columns land in R1).
   A failed try books the next after 1, 5, 15, 60 minutes, then hourly; after the 60-minute try the
   `instagram-account:manage` holders get one notification and email (type

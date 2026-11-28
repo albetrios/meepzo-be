@@ -1,0 +1,123 @@
+import type { FastifyPluginAsync } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
+import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
+import { createInstagramCommentController } from './instagram-comment.controller.js';
+import {
+  emptyInstagramCommentActionBodyDto,
+  instagramCommentAccountParamsDto,
+  instagramCommentParamsDto,
+  listInstagramCommentsQueryDto,
+  replyToInstagramCommentBodyDto,
+} from './instagram-comment.dto.js';
+import type { InstagramCommentService } from './instagram-comment.service.js';
+
+/** The organization-scoped rate limit and the plan-gate reason every comment write carries. */
+const WRITE_CONFIG = {
+  ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+  planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
+};
+
+/**
+ * Returns the Fastify plugin that registers the comment inbox routes (feat-instagram-engage
+ * routes-final § 1 — ROUTE row R3), mounted under `/api/v1/app`: the list (175), reply (176), hide
+ * (177), unhide (178) and delete (179).
+ *
+ * @remarks
+ * Gates (§ 1.4): `instagram-account:read` on 175; `instagram-comment:manage` on 176–179. Route 176
+ * needs `X-Idempotency-Key` (`idempotencyRequired`); 177–179 are safe to repeat (a repeat changes
+ * nothing). The writes carry the organization-scoped rate limit and the open plan gate (the team's
+ * answers never count against the plan, as the inbox's); the read rides the global limiter.
+ */
+export function instagramCommentRoutes(service: InstagramCommentService): FastifyPluginAsync {
+  const controller = createInstagramCommentController(service);
+
+  return async (app) => {
+    const zodApplication = app.withTypeProvider<ZodTypeProvider>();
+    zodApplication.get<{ Params: { channel_account_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        schema: {
+          summary: 'List an Instagram account’s comments',
+          description:
+            "The comment inbox: every comment on the account's posts and reels, matched by an automation or not, newest first — its text, commenter, post, whether it is hidden, and who answered it (reply_state none, automation or team; the automation's latest public reply beside it). Hidden comments stay listed; deleted ones are gone. Filters: media_id (Meta's id of one post or reel, as the media routes show it), answered (none, automation, team or any — default any). Cursor paging (limit 1–50, after). Never calls Instagram. 404 channel_account_not_found when it is not this organization's Instagram account or was removed. Team organizations only (a personal one: 404 team_organization_required). Requires INSTAGRAM_ACCOUNT_READ permission.",
+          tags: ['Instagram comment'],
+          params: instagramCommentAccountParamsDto,
+          querystring: listInstagramCommentsQueryDto,
+        },
+      },
+      controller.listInstagramComments,
+    );
+    zodApplication.post<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
+        config: { idempotencyRequired: true, ...WRITE_CONFIG },
+        schema: {
+          summary: 'Reply to an Instagram comment',
+          description:
+            'Replies publicly under the comment on Instagram, then marks it answered by the team (reply_state team). Body: text (1–2,200 characters once trimmed). Requires X-Idempotency-Key. 400 on a blank or too-long text, or a text Instagram refuses. Answers the comment. When Instagram may have taken the reply but did not answer, answers the comment unchanged — the key replays it and the reply is never sent twice. 404 instagram_comment_not_found when it is not this account’s comment or was deleted; 409 instagram_not_connected when the account or its connection is not connected; 503 instagram_unavailable when Instagram is down or busy — nothing changed. Team organizations only (a personal one: 422). Requires INSTAGRAM_COMMENT_MANAGE permission.',
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+          body: replyToInstagramCommentBodyDto,
+        },
+      },
+      controller.replyToInstagramComment,
+    );
+    zodApplication.post<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
+        config: WRITE_CONFIG,
+        schema: {
+          summary: 'Hide an Instagram comment',
+          description:
+            'Hides the comment on Instagram (only its writer and their followers still see it), then marks it hidden. No body. A hidden comment answers 200 unchanged, with no Instagram call. Answers the comment. 404 instagram_comment_not_found when it is not this account’s comment, was deleted, or Instagram no longer has it (then it is marked deleted); 409 instagram_not_connected; 503 instagram_unavailable — nothing changed. Team organizations only (a personal one: 422). Requires INSTAGRAM_COMMENT_MANAGE permission.',
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+          body: emptyInstagramCommentActionBodyDto,
+        },
+      },
+      controller.hideInstagramComment,
+    );
+    zodApplication.post<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
+        config: WRITE_CONFIG,
+        schema: {
+          summary: 'Unhide an Instagram comment',
+          description:
+            'Shows the hidden comment on Instagram again, then marks it shown. No body. A shown comment answers 200 unchanged, with no Instagram call. Answers the comment. 404 instagram_comment_not_found when it is not this account’s comment, was deleted, or Instagram no longer has it (then it is marked deleted); 409 instagram_not_connected; 503 instagram_unavailable — nothing changed. Team organizations only (a personal one: 422). Requires INSTAGRAM_COMMENT_MANAGE permission.',
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+          body: emptyInstagramCommentActionBodyDto,
+        },
+      },
+      controller.unhideInstagramComment,
+    );
+    zodApplication.delete<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
+        config: WRITE_CONFIG,
+        schema: {
+          summary: 'Delete an Instagram comment',
+          description:
+            'Deletes the comment on Instagram, then removes it from the comment inbox (kept 90 days, never listed). A comment Instagram already deleted is removed too. Answers 204. 404 instagram_comment_not_found when it is not this account’s comment or was already deleted; 409 instagram_not_connected when the account or its connection is not connected; 503 instagram_unavailable when Instagram is down or busy — nothing changed. Team organizations only (a personal one: 422). Requires INSTAGRAM_COMMENT_MANAGE permission.',
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+        },
+      },
+      controller.deleteInstagramComment,
+    );
+  };
+}

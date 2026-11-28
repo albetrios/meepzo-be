@@ -101,6 +101,8 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       connectionStatus: 'connected',
       isAutomationEnabled: true,
       encryptedAccessToken: 'v1:fake-ciphertext',
+      instagramUserId: '17841400000000001',
+      username: 'acme.shop',
     };
     const runAccount: AutomationRunChannelAccount = {
       organizationId: organization.id,

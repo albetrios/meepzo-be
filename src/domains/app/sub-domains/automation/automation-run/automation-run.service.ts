@@ -88,6 +88,7 @@ import {
   chooseCommentAutomation,
   chooseExactSourceAutomation,
   chooseMessageAutomation,
+  chooseMentionAutomation,
   chooseTagAutomation,
   matchesAutomationKeywords,
   pickEmailAnswer,
@@ -118,6 +119,7 @@ import type {
   AutomationRunHandlingResult,
   AutomationRunTriggerInput,
   AutomationRunVersionNumbers,
+  AutomationMentionRunInput,
   AutomationTagRunInput,
 } from './automation-run.types.js';
 
@@ -477,6 +479,46 @@ export class AutomationRunService {
           eventId: String(input.tagEventId),
           targets: { tag: input.tag },
           versionExtras: { tag_chain: input.chainNumber },
+        });
+      },
+    });
+  }
+
+  /**
+   * A stored @mention of the account (feat-instagram-engage IM3, IM4): the oldest live `mention`
+   * automation of its source starts, once per mention. A comment mention's first DM answers her
+   * comment privately; a caption mention needs her open chat window — without it nothing starts and
+   * nothing is sent (`no_message_path`, logged).
+   *
+   * @remarks
+   * Algorithm: one unit — the handled check, the choice ({@link chooseMentionAutomation}), the window
+   * for a caption, then the start with the once key `mention:<igmn_…>`. Called by the webhook's
+   * mention intake (WC-3). Failure modes and side effects: as the class. ⚠️ The private reply to a
+   * comment mention is unverified against Meta (owner test EO1).
+   */
+  async startMentionRun(input: AutomationMentionRunInput): Promise<AutomationRunHandlingResult> {
+    return this.withEventUnit({
+      input,
+      work: async (unit) => {
+        if (await this.isEventHandled(unit)) return handlingResult({ outcome: 'already_handled' });
+        const candidates = await unit.automations.listRunCandidates({
+          organizationId: unit.organizationId,
+          channelAccountId: unit.channelAccountId,
+        });
+        const match = chooseMentionAutomation({ candidates, source: input.source });
+        if (match === null) return handlingResult({ outcome: 'nothing_matched' });
+        if (input.source === 'caption' && !isChatOpen({ contact: unit.contact, now: unit.now })) {
+          logger.info(
+            { organizationPublicId: unit.scope.organizationPublicId, reason: 'no_message_path' },
+            'app.automation_run.mention_start_skipped',
+          );
+          return handlingResult({ outcome: 'ignored' });
+        }
+        return this.startFromMatch({
+          unit,
+          match,
+          eventId: input.event.eventId,
+          targets: { mediaId: input.mediaId, commentId: input.commentId },
         });
       },
     });
@@ -1508,6 +1550,7 @@ export class AutomationRunService {
     eventId: string;
     targets: {
       mediaId?: string | null;
+      commentId?: string | null;
       storyId?: string | null;
       adId?: string | null;
       refCode?: string | null;
@@ -1929,7 +1972,8 @@ export class AutomationRunService {
         ...message,
         // A comment's first DM answers her comment — the channel picks a private reply or a DM.
         answersEventId:
-          isFirstDirectMessage && isCommentTrigger(run.trigger_type)
+          isFirstDirectMessage &&
+          (isCommentTrigger(run.trigger_type) || run.trigger_type === 'mention')
             ? run.trigger_instagram_comment_id
             : null,
       },

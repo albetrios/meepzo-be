@@ -534,8 +534,13 @@ describe('Flow — every other way to start (e2e)', () => {
       expect(hellosSent()).toEqual(['Automatic answer', 'Automatic answer']);
     });
 
-    it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments — cannot go live, so it never starts a run (AC-20.11)', async () => {
-      for (const triggerType of ['story_repost', 'ad_comment', 'live_comment'] as const) {
+    it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments, mentions — cannot go live, so it never starts a run (AC-20.11, E-D11)', async () => {
+      for (const triggerType of [
+        'story_repost',
+        'ad_comment',
+        'live_comment',
+        'mention',
+      ] as const) {
         const draft = await insertAutomation({
           organizationId: flow.team.organization.id,
           channelAccountId: flow.account.channelAccountId,

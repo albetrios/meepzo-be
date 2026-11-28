@@ -9,6 +9,7 @@ import type { ZodTypeAny } from 'zod';
 import { ListAuditLogsQueryDto } from '@/domains/audit/audit.dto.js';
 import { listInstagramConversationMessagesQueryDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
 import { listInstagramConversationNotesQueryDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.dto.js';
+import { listInstagramCommentsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.dto.js';
 import {
   instagramConversationChangesQueryDto,
   listInstagramConversationsQueryDto,
@@ -51,6 +52,7 @@ import { listOrganizationChooserQueryDto } from '@/domains/tenancy/sub-domains/o
 import { ListUsersDto } from '@/domains/user/user.dto.js';
 import { listMyMembershipInvitationsQueryDto } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.dto.js';
 import { ListInstagramMediaQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.dto.js';
+import { listInstagramMentionsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.dto.js';
 import { listLimitQuerySchema } from '@/shared/utils/http/pagination.util.js';
 
 export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
@@ -78,6 +80,11 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
     ListInstagramMediaQueryDto,
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/stories':
     ListInstagramMediaQueryDto,
+  // The mention list and the tagged media (feat-instagram-engage routes 180–181).
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/mentions':
+    listInstagramMentionsQueryDto,
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media':
+    ListInstagramMediaQueryDto,
   'GET /api/v1/app/social/instagram/webhook-events': ListInstagramWebhookEventsQueryDto,
   'GET /api/v1/app/social/channel-connections/meta/webhooks/instagram':
     InstagramWebhookSubscriptionQueryDto,
@@ -104,6 +111,9 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
     listInstagramConversationMessagesQueryDto,
   'GET /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes':
     listInstagramConversationNotesQueryDto,
+  // App: the comment inbox (feat-instagram-engage routes-final § 1.8, route 175).
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments':
+    listInstagramCommentsQueryDto,
   // App: segments (feat-instagram-dm-sending routes-final § 7.B.8, route 77).
   'GET /api/v1/app/segments': listSegmentsQueryDto,
   // App: saved replies (feat-instagram-inbox routes-final § 3.8, route 170).

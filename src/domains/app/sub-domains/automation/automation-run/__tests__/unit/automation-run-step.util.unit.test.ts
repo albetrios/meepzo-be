@@ -51,6 +51,8 @@ describe('buildOnceKey (AU22, D13, D65)', () => {
     ['live_comment', 'live:111'],
     ['story_reply', 'story:222'],
     ['story_mention', 'mention:222'],
+    // Once per stored mention, its `igmn_` id the event (feat-instagram-engage IM3).
+    ['mention', 'mention:E1'],
     ['dm_keyword', `dm:${DAY}`],
     ['first_message', 'first'],
     ['shared_post', 'share:111'],

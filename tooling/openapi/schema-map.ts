@@ -37,6 +37,10 @@ import {
   sendInstagramTeamReplyBodyDto,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.dto.js';
 import { addInstagramConversationNoteBodyDto } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.dto.js';
+import {
+  emptyInstagramCommentActionBodyDto,
+  replyToInstagramCommentBodyDto,
+} from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.dto.js';
 import type { ZodTypeAny } from 'zod';
 
 // ─── Auth ──────────────────────────────────────────────────────────────
@@ -299,6 +303,13 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
     emptyInstagramTypingBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes':
     addInstagramConversationNoteBodyDto,
+  // The comment inbox (feat-instagram-engage routes-final § 1.8, routes 176–178).
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies':
+    replyToInstagramCommentBodyDto,
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/hide':
+    emptyInstagramCommentActionBodyDto,
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide':
+    emptyInstagramCommentActionBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/take':
     emptyInstagramConversationActionBodyDto,
   'POST /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release':

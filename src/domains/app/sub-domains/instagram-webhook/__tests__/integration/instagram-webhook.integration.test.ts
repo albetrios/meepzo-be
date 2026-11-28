@@ -539,7 +539,7 @@ describe('Instagram webhook — routes 16–17', () => {
       ]);
     });
 
-    it('saves each kind as 5.A.10 says: own comment skipped, a hand-typed echo, a reaction, a read receipt and an edit received (WH8, WHC5; the inbox R11)', async () => {
+    it('saves each kind as 5.A.10 says: own comment skipped, a mention, a hand-typed echo, a reaction, a read receipt and an edit received (WH8, WHC5; the inbox R11)', async () => {
       const rawBody = deliveryBody({
         changes: [
           {
@@ -574,7 +574,8 @@ describe('Instagram webhook — routes 16–17', () => {
         events.map(({ event_kind, skip_reason, status }) => ({ event_kind, skip_reason, status })),
       ).toEqual([
         { event_kind: 'comment', skip_reason: 'own_comment', status: 'skipped' },
-        { event_kind: 'unknown', skip_reason: 'unsupported', status: 'skipped' },
+        // A `mentions` change is a mention (feat-instagram-engage R6, WC-3) — received for intake.
+        { event_kind: 'mention', skip_reason: null, status: 'received' },
         // Not one of our sent messages (the own-message lookup, R19) — the owner's quiet time.
         { event_kind: 'echo', skip_reason: null, status: 'received' },
         // Her read receipt and her edit go to the team inbox (CV9, WC-2 — R11).

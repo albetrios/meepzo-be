@@ -11,6 +11,7 @@ import { InstagramAccountErasureService } from '@/domains/app/sub-domains/instag
 import { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 import { InstagramMediaService } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.service.js';
+import { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
 import { ChannelConnectionMetaCallbackService } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta-callback.service.js';
 import { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import { InstagramWebhookService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.service.js';
@@ -72,10 +73,12 @@ describe('app domain wiring', () => {
       'instagramAccountSettingsService',
       'instagramAccountTaskSlots',
       'instagramAttachmentService',
+      'instagramCommentService',
       'instagramConversationMessageService',
       'instagramConversationNoteService',
       'instagramConversationService',
       'instagramMediaService',
+      'instagramMentionService',
       'instagramOutgoingMessageService',
       'instagramSendAccessService',
       'instagramSendGateService',
@@ -119,6 +122,7 @@ describe('app domain wiring', () => {
         .instagramAccountSettingsService,
     ).toBeInstanceOf(InstagramAccountSettingsService);
     expect(application.appDomain.instagramMediaService).toBeInstanceOf(InstagramMediaService);
+    expect(application.appDomain.instagramMentionService).toBeInstanceOf(InstagramMentionService);
     // Tenancy's organization delete calls it through its offboarding port (D54).
     expect(application.appDomain.instagramAccountErasureService).toBeInstanceOf(
       InstagramAccountErasureService,
@@ -154,6 +158,7 @@ describe('app domain wiring', () => {
       `DELETE ${APP_PREFIX}/segments/:segment_id`,
       `DELETE ${APP_PREFIX}/social/channel-accounts/:channel_account_id`,
       `DELETE ${APP_PREFIX}/social/channel-connections/:channel_connection_id`,
+      `DELETE ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id`,
       `DELETE ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id`,
       `GET ${APP_PREFIX}/automations`,
       `GET ${APP_PREFIX}/automations/:automation_id`,
@@ -180,9 +185,12 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id/shared-assets`,
       `GET ${APP_PREFIX}/social/channel-connections/:provider/connect-options`,
       `GET ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/media`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/mentions`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/sending-status`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/stories`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/tagged-media`,
       `GET ${APP_PREFIX}/social/instagram/conversations`,
       `GET ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id`,
       `GET ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
@@ -223,6 +231,9 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/social/channel-connections/:provider/deauthorize`,
       `POST ${APP_PREFIX}/social/channel-connections/:provider/start`,
       `POST ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
+      `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide`,
+      `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies`,
+      `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide`,
       `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/message-access-checks`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages`,
       `POST ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions`,

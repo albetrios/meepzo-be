@@ -47,12 +47,12 @@ by webhook, are listed beside the posts the account is tagged in, and can start 
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | `app.instagram_comments` (monthly, 90 days, upkeep entry) — routes-final § 1.3 (ICC1 table part) | table | — | staged-build prompt (NEW table) | AC-1.3 | — | open |
-| R2 | `app.instagram_mentions` (monthly, 90 days, upkeep entry) — § 2.3 (IMC1 table part) | table | — | staged-build prompt (NEW table) | AC-3.1 | — | open |
-| R3 | 1 Instagram comment: routes 175–179, permission `instagram-comment:manage`, Meta unhide / delete — § 1 (ICC2, ICC3) | sub-domain | R1 | `/be-build-requirement` | AC-1.2, AC-2.1–AC-2.5 | — | open |
-| R4 | 2 Instagram mention: routes 180–181, Meta tagged media, trigger `mention` on routes 28 / 30 — § 2 (IMC3 routes part, IMC4) | sub-domain | R2 | `/be-build-requirement` | AC-3.2, AC-3.3 | — | open |
-| R5 | Background — the webhook comment processing stores every comment once (WC-1) — IC1 | background | R1 | `/be-worker-complete` | AC-1.1 | — | open |
-| R6 | Background — `mentions` subscribed (WC-2), the mention event kind, store and text read, the run start per mention with its message path (WC-3) — IM1–IM4 (IMC2, IMC3) | background | R2, R4 | `/be-worker-complete` | AC-3.1, AC-3.4 | — | open |
+| R1 | `app.instagram_comments` (monthly, 90 days, upkeep entry) — routes-final § 1.3 (ICC1 table part) | table | — | staged-build prompt (NEW table) | AC-1.3 | — | done |
+| R2 | `app.instagram_mentions` (monthly, 90 days, upkeep entry) — § 2.3 (IMC1 table part) | table | — | staged-build prompt (NEW table) | AC-3.1 | — | done |
+| R3 | 1 Instagram comment: routes 175–179, permission `instagram-comment:manage`, Meta unhide / delete — § 1 (ICC2, ICC3) | sub-domain | R1 | `/be-build-requirement` | AC-1.2, AC-2.1–AC-2.5 | — | done |
+| R4 | 2 Instagram mention: routes 180–181, Meta tagged media, trigger `mention` on routes 28 / 30 — § 2 (IMC3 routes part, IMC4) | sub-domain | R2 | `/be-build-requirement` | AC-3.2, AC-3.3 | — | done |
+| R5 | Background — the webhook comment processing stores every comment once (WC-1) — IC1 | background | R1 | `/be-worker-complete` | AC-1.1 | — | done |
+| R6 | Background — `mentions` subscribed (WC-2), the mention event kind, store and text read, the run start per mention with its message path (WC-3) — IM1–IM4 (IMC2, IMC3) | background | R2, R4 | `/be-worker-complete` | AC-3.1, AC-3.4 | — | done |
 | R7 | Privacy — the contact erase empties both tables' text and names; the organization delete; no text in logs — IC5, IM5, K2 | flow | R1, R2, R5, R6 | `/be-build-requirement` | AC-3.5 | — | open |
 | R8 | Flow and close — every route's errors end to end; `docs/routes.txt`, OpenAPI, i18n, `plans/frontend-route-map.md` | flow | R1–R7 | `/be-build-requirement` | BRIEF-1–BRIEF-5 | — | open |
 

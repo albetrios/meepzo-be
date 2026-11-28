@@ -1,12 +1,14 @@
 /**
  * Every value of `app.instagram_webhook_events.event_kind` (feat-instagram-dm-sending routes-final
- * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 15 values,
+ * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 16 values,
  * `read` gone (a read receipt is saved as `seen` since feat-instagram-inbox R11). Mirrors `chk_instagram_webhook_events_kind` and
  * route 62's `event_kind` filter.
  */
 export const INSTAGRAM_WEBHOOK_EVENT_KINDS = [
   'comment',
   'live_comment',
+  /** An @mention of the account in another account's caption or comment (feat-instagram-engage IM1, R6). */
+  'mention',
   'message',
   'story_reply',
   'story_mention',
@@ -60,6 +62,19 @@ export const INSTAGRAM_MESSAGING_EVENT_KINDS: ReadonlySet<InstagramWebhookEventK
  */
 export const INSTAGRAM_INBOX_EVENT_KINDS: ReadonlySet<InstagramWebhookEventKind> =
   INSTAGRAM_MESSAGING_EVENT_KINDS;
+
+/**
+ * The kinds taken in with an account's automation switch off: the inbox's
+ * ({@link INSTAGRAM_INBOX_EVENT_KINDS}) and a `mention` — every mention is stored for the team's list
+ * (feat-instagram-engage IM1); with the switch off no automation runs.
+ *
+ * @remarks
+ * Rationale: the switch stops automations, not what the team reads (I-D22, IM1). Consequences of
+ * change: a kind added here is stored with automations off; one removed is skipped
+ * `automation_disabled`. Last reviewed: 2026-11-28.
+ */
+export const INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS: ReadonlySet<InstagramWebhookEventKind> =
+  new Set([...INSTAGRAM_INBOX_EVENT_KINDS, 'mention']);
 
 /**
  * Every value of the generated `app.instagram_webhook_events.intake_group` (WH11): `comments` for a

@@ -535,8 +535,12 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           intake: {
             // The team inbox's one writer of her messages and the Instagram-app echoes (R8, K1).
             instagramConversationMessageService: appDomain.instagramConversationMessageService,
+            // The comment inbox's writer: every comment once (feat-instagram-engage WC-1, R5).
+            instagramCommentRecorder: appDomain.instagramCommentService,
             // Her message's files copied after the commit (WC-6, R11).
             inboundFileCopyQueue: instagramInboundFileCopyQueue,
+            // The account's @mentions stored once each (feat-instagram-engage WC-3, R6).
+            instagramMentionService: appDomain.instagramMentionService,
             instagramAccountService: appDomain.instagramAccountService,
             channelAccountService: appDomain.channelAccountService,
             broadcastRecipientService: appDomain.broadcastRecipientService,
@@ -930,7 +934,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     create: () => createAutomationTombstoneRetentionWorker(),
   }),
   // feat-instagram-dm-sending WC-55 (WHC13, P96, P410 — ROUTE row R49): the shared upkeep of the
-  // eight time-split app tables — parts made 14 days ahead daily and at worker start, expired parts
+  // ten time-split app tables — parts made 14 days ahead daily and at worker start, expired parts
   // dropped hourly (webhook events and keys, send attempts, messages, comment logs, run events,
   // runs: WC-48–WC-52). Replaces the launch's daily webhook-event batch delete (WHC15). A pure
   // database pass under its own maintenance scope; no `isEnabled` — the parts must keep coming

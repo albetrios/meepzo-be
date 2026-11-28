@@ -166,6 +166,7 @@ function toWritableFields(row: AutomationRow): AutomationWritableFields {
     starter_questions: [...row.starter_questions],
     ad_id: row.ad_id,
     trigger_tag: row.trigger_tag,
+    mention_sources: [...row.mention_sources] as AutomationWritableFields['mention_sources'],
     default_reply_mode: row.default_reply_mode as AutomationWritableFields['default_reply_mode'],
     is_public_reply_enabled: row.is_public_reply_enabled,
     public_reply_texts: [...row.public_reply_texts],

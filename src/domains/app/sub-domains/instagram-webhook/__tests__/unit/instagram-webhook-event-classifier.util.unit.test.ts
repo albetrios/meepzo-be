@@ -6,6 +6,7 @@ import {
   buildInstagramWebhookEventKey,
   classifyInstagramWebhookItem,
   listInstagramWebhookEntryItems,
+  readInstagramWebhookMention,
   readInstagramWebhookTime,
   readInstagramWebhookUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
@@ -131,16 +132,17 @@ describe('classifyInstagramWebhookItem — changes[] (5.A.10)', () => {
   });
 
   it('any other field is `change:<field>:<SHA-256 of value>`, skipped `unsupported`', () => {
-    const value = { media_id: '18000000000000009', comment_id: '18000000000000010' };
-    const event = classifyChange({ field: 'mentions', value });
+    // `mentions` is a kind of its own since feat-instagram-engage R6; `story_insights` is not.
+    const value = { media_id: '18000000000000009', impressions: 12 };
+    const event = classifyChange({ field: 'story_insights', value });
 
     expect(event).toEqual({
       eventKind: 'unknown',
-      eventKey: `change:mentions:${sha256(JSON.stringify(value))}`,
+      eventKey: `change:story_insights:${sha256(JSON.stringify(value))}`,
       kindSkipReason: 'unsupported',
       contactInstagramUserId: null,
       occurredAt: new Date(ENTRY_TIME_SECONDS * 1000),
-      payload: { field: 'mentions', value },
+      payload: { field: 'story_insights', value },
     });
   });
 
@@ -688,4 +690,49 @@ describe('readInstagramWebhookUserId and readInstagramWebhookTime', () => {
       expect(readInstagramWebhookTime(value)).toBeNull();
     },
   );
+});
+
+describe('the mentions change (feat-instagram-engage IM1, IM2 — ROUTE row R6)', () => {
+  it('a caption mention is `mention:<media_id>`, received, with no contact', () => {
+    const item = { field: 'mentions', value: { media_id: '17900000000000005' } };
+    expect(classifyChange(item)).toEqual({
+      eventKind: 'mention',
+      eventKey: 'mention:17900000000000005',
+      kindSkipReason: null,
+      contactInstagramUserId: null,
+      occurredAt: new Date(ENTRY_TIME_SECONDS * 1000),
+      payload: item,
+    });
+    expect(readInstagramWebhookMention(item)).toEqual({
+      source: 'caption',
+      instagramMediaId: '17900000000000005',
+      instagramCommentId: null,
+    });
+  });
+
+  it('a comment mention keys on the media and the comment', () => {
+    const item = {
+      field: 'mentions',
+      value: { media_id: '17900000000000005', comment_id: '17800000000000005' },
+    };
+    expect(classifyChange(item)).toMatchObject({
+      eventKind: 'mention',
+      eventKey: 'mention:17900000000000005:17800000000000005',
+      kindSkipReason: null,
+    });
+    expect(readInstagramWebhookMention(item)).toEqual({
+      source: 'comment',
+      instagramMediaId: '17900000000000005',
+      instagramCommentId: '17800000000000005',
+    });
+  });
+
+  it('a mentions change without a media id is unknown, skipped unsupported', () => {
+    const item = { field: 'mentions', value: { comment_id: '17800000000000005' } };
+    expect(classifyChange(item)).toMatchObject({
+      eventKind: 'unknown',
+      kindSkipReason: 'unsupported',
+    });
+    expect(readInstagramWebhookMention(item)).toBeNull();
+  });
 });

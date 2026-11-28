@@ -21,6 +21,7 @@ import {
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
+import type { InstagramCommentRecorder } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.types.js';
 import type { ChannelAccountService } from '@/domains/app/sub-domains/channel-account/channel-account.service.js';
 import type { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { InstagramWebhookProcessingAccount } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
@@ -29,8 +30,16 @@ import type { InstagramMediaService } from '@/domains/app/sub-domains/instagram-
 import type { InstagramMediaRow } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
 import {
   type InstagramMediaGraphItem,
+  type InstagramMentionGraphText,
   readInstagramMediaItem,
+  readInstagramMentionedComment,
+  readInstagramMentionedMedia,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import type { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import {
+  type InstagramWebhookMention,
+  readInstagramWebhookMention,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import type { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
 import type { AutomationService } from '@/domains/app/sub-domains/automation/automation.service.js';
@@ -44,7 +53,7 @@ import type {
 import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { STOP_WORDS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
-  INSTAGRAM_INBOX_EVENT_KINDS,
+  INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS,
   type InstagramWebhookEventIntakeGroup,
   type InstagramWebhookEventKind,
   type InstagramWebhookEventSkipReason,
@@ -143,7 +152,10 @@ export interface InstagramWebhookIntakeServices {
   >;
   contactService: Pick<
     ContactService,
-    'lockInboundContact' | 'recordInboundContactEvent' | 'recordContactOptOut'
+    | 'lockInboundContact'
+    | 'recordInboundContactEvent'
+    | 'recordContactOptOut'
+    | 'findLiveContactByUsername'
   >;
   instagramMediaService: Pick<
     InstagramMediaService,
@@ -152,8 +164,13 @@ export interface InstagramWebhookIntakeServices {
   automationService: Pick<AutomationService, 'linkNextPostAutomations'>;
   automationRunService: Pick<
     AutomationRunService,
-    'startCommentRun' | 'handleDirectMessage' | 'handleButtonClick'
+    'startCommentRun' | 'handleDirectMessage' | 'handleButtonClick' | 'startMentionRun'
   >;
+  /**
+   * The mention store (feat-instagram-engage WC-3 — ROUTE row R6): one row per mention, in the
+   * event's unit; absent (older unit tests) → a mention is skipped `unsupported`.
+   */
+  instagramMentionService?: Pick<InstagramMentionService, 'recordMention'> | undefined;
   instagramOutgoingMessageService: Pick<
     InstagramOutgoingMessageService,
     'findOwnSentMessageIds' | 'matchEchoedMessage' | 'markTappedMessageSent'
@@ -172,6 +189,12 @@ export interface InstagramWebhookIntakeServices {
         | 'deleteCopiedFiles'
       >
     | undefined;
+  /**
+   * The comment inbox's writer (feat-instagram-engage WC-1, ROUTE row R5): every comment, matched
+   * or not, once per Meta comment id, in the event's one transaction; absent (older unit tests) → no
+   * comment row is written.
+   */
+  instagramCommentRecorder?: InstagramCommentRecorder | undefined;
   /**
    * The inbox's file copy (WC-6 — ROUTE row R11): her message's files, added after the event's
    * commit; absent → the inbox upkeep adds them later.
@@ -238,10 +261,18 @@ export const NO_LATE_COMMENT_TIME_READ: InstagramLateCommentTimeReader = async (
  */
 export interface InstagramWebhookIntakeInstagramClient {
   readInstagramMediaItem: typeof readInstagramMediaItem;
+  /** A caption mention's one text read (feat-instagram-engage IM2); absent → no text read. */
+  readInstagramMentionedMedia?: typeof readInstagramMentionedMedia;
+  /** A comment mention's one text read (IM2); absent → no text read. */
+  readInstagramMentionedComment?: typeof readInstagramMentionedComment;
 }
 
-/** The real Instagram client's post read. */
-const INSTAGRAM_CLIENT: InstagramWebhookIntakeInstagramClient = { readInstagramMediaItem };
+/** The real Instagram client's post read and mention reads. */
+const INSTAGRAM_CLIENT: InstagramWebhookIntakeInstagramClient = {
+  readInstagramMediaItem,
+  readInstagramMentionedMedia,
+  readInstagramMentionedComment,
+};
 
 /**
  * What one intake job did (WH12), returned as the job's result (Bull Board).
@@ -358,9 +389,9 @@ function accountSkipReason({
   return null;
 }
 
-/** Whether the team inbox reads this kind (`INSTAGRAM_INBOX_EVENT_KINDS`, I-D22). */
+/** Whether this kind is taken in with the switch off — the inbox's and a mention (I-D22, IM1). */
 function isInboxEventKind(eventKind: string): boolean {
-  return INSTAGRAM_INBOX_EVENT_KINDS.has(eventKind as InstagramWebhookEventKind);
+  return INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS.has(eventKind as InstagramWebhookEventKind);
 }
 
 /**
@@ -964,6 +995,39 @@ async function readTapBeforeEngine({
  * still waits (0 rows → another run did it: stop), then contact → run engine (automation → runs) →
  * the message rows (6, through the engine's sending port), in the one lock order (WH26).
  */
+/**
+ * The comment inbox's row for a comment event (feat-instagram-engage WC-1): once per Meta comment
+ * id, matched by an automation or not, in the event's own transaction after her contact. Any other
+ * kind writes nothing.
+ */
+async function recordCommentRow({
+  context,
+  prepared,
+  databaseHandle,
+  contactId,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  databaseHandle: WorkerDatabaseHandle;
+  contactId: number;
+}): Promise<void> {
+  const { dispatch, account } = prepared;
+  if (dispatch.inboundKind !== 'comment' && dispatch.inboundKind !== 'live_comment') return;
+  await context.services.instagramCommentRecorder?.recordWebhookComment({
+    databaseHandle,
+    organizationId: account.instagramAccount.organizationId,
+    channelAccountId: account.channelAccountId,
+    contactId,
+    instagramCommentId: dispatch.instagramCommentId,
+    instagramMediaId: dispatch.instagramMediaId,
+    parentInstagramCommentId: dispatch.parentCommentId,
+    username: dispatch.username,
+    commenterInstagramUserId: dispatch.contactInstagramUserId,
+    text: dispatch.text,
+    commentedAt: prepared.occurredAt,
+  });
+}
+
 async function runEventTransaction({
   context,
   prepared,
@@ -1028,6 +1092,13 @@ async function runEventTransaction({
           username: isComment ? dispatch.username : null,
         });
         const decided = await decideAfterContact({ context, prepared, databaseHandle, recorded });
+        // Her comment into the comment inbox (WC-1) — matched or not, after the engine.
+        await recordCommentRow({
+          context,
+          prepared,
+          databaseHandle,
+          contactId: recorded.contact.id,
+        });
         // Her message into the team inbox — after the engine, so the lock order stays contact →
         // automation → runs, then her conversation (CVC2, K1).
         const conversationMessage = isComment
@@ -1235,6 +1306,160 @@ async function takeInMessageChange({
   return 'processed';
 }
 
+/**
+ * A mention's text, read once from Meta outside any unit (feat-instagram-engage IM2), failing open:
+ * `null` when the read failed, the client has no reader or the account no token. A refused token
+ * breaks the account and fails the event, as the post read does (D44).
+ */
+async function readMentionText({
+  context,
+  account,
+  mention,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  mention: InstagramWebhookMention;
+}): Promise<InstagramMentionGraphText | null> {
+  const { instagramClient } = context;
+  if (account.encryptedAccessToken === null) return null;
+  const base = {
+    encryptedAccessToken: account.encryptedAccessToken,
+    instagramUserId: account.instagramUserId,
+    requestId: context.requestId,
+  };
+  try {
+    if (mention.instagramCommentId !== null) {
+      return (
+        (await instagramClient.readInstagramMentionedComment?.({
+          ...base,
+          instagramCommentId: mention.instagramCommentId,
+        })) ?? null
+      );
+    }
+    return (
+      (await instagramClient.readInstagramMentionedMedia?.({
+        ...base,
+        instagramMediaId: mention.instagramMediaId,
+      })) ?? null
+    );
+  } catch (error) {
+    await failOnTokenRefusal({ context, account, error });
+    // The code only — never the text (K2).
+    logger.warn(
+      { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
+      'app.instagram_webhook.mention_text_read_failed',
+    );
+    return null;
+  }
+}
+
+/**
+ * The mention path (feat-instagram-engage WC-3 — ROUTE row R6, IM1–IM4): the text read once outside
+ * any unit; a mention by the account itself is skipped (`own_comment`) and never stored; else one
+ * unit marks the event `processed`, links her contact when she is already one (by username), stores
+ * the mention once and — the switch on, the row new and her contact known — starts the account's
+ * `mention` automation once (the engine's window rule for a caption).
+ *
+ * @remarks
+ * Failure modes: a database error propagates to {@link settleFailedEvent} (the caller's catch) — the
+ * unit rolls back whole, so the retry stores and starts once. Side effects: the event's status, one
+ * mention row, at most one run. Text and username never reach a log (K2).
+ */
+async function takeInMention({
+  context,
+  account,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+}): Promise<EventOutcome> {
+  const { scope, services, claim, event } = context;
+  const mention = readInstagramWebhookMention(event.payload);
+  const mentionService = services.instagramMentionService;
+  if (mention === null || mentionService === undefined) {
+    return skipClaimedEvent({ context, skipReason: 'unsupported' });
+  }
+  const read = await readMentionText({ context, account, mention });
+  if (read?.username != null && read.username === account.username) {
+    return skipClaimedEvent({ context, skipReason: 'own_comment' });
+  }
+  const organizationId = account.instagramAccount.organizationId;
+  const mentionedAt = read?.timestamp ?? event.occurred_at ?? event.created_at;
+  const taken = await context.runInDatabaseSlot(() =>
+    withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle: WorkerDatabaseHandle) => {
+        const isMarked = await services.instagramWebhookEventService.markEventProcessed({
+          scope,
+          claim,
+        });
+        if (!isMarked) return null;
+        const username = read?.username ?? null;
+        const contact =
+          username === null
+            ? null
+            : ((await services.contactService.findLiveContactByUsername({
+                databaseHandle,
+                organizationId,
+                channelAccountId: account.channelAccountId,
+                username,
+              })) ?? null);
+        const stored = await mentionService.recordMention({
+          databaseHandle,
+          mention: {
+            organizationId,
+            channelAccountId: account.channelAccountId,
+            source: mention.source,
+            instagramMediaId: mention.instagramMediaId,
+            instagramCommentId: mention.instagramCommentId,
+            contactId: contact?.id ?? null,
+            mentionedByUsername: username,
+            mentionedByInstagramUserId: null,
+            text: read?.text ?? null,
+            isTextRead: read !== null,
+            permalink: read?.permalink ?? null,
+            mediaType: read?.mediaType ?? null,
+            mentionedAt,
+          },
+        });
+        if (stored === null || contact === null || !account.isAutomationEnabled) {
+          return { isStored: stored !== null, hasContact: contact !== null, handling: null };
+        }
+        const handled = await services.automationRunService.startMentionRun({
+          scope,
+          channelAccountPublicId: context.channelAccountPublicId,
+          contact,
+          event: {
+            eventKey: event.event_key,
+            eventId: stored.public_id,
+            occurredAt: mentionedAt,
+            isLastAttempt: context.isLastAttempt,
+            requestId: context.requestId,
+          },
+          source: mention.source,
+          mediaId: mention.instagramMediaId,
+          commentId: mention.instagramCommentId,
+        });
+        return { isStored: true, hasContact: true, handling: handled };
+      },
+    }),
+  );
+  if (taken === null) return 'claim_lost';
+  logger.info(
+    {
+      ...eventLogFields(context),
+      outcome: 'processed',
+      source: mention.source,
+      isTextRead: read !== null,
+      isStored: taken.isStored,
+      hasContact: taken.hasContact,
+      handling: taken.handling?.outcome ?? null,
+      runPublicIds: taken.handling?.runPublicIds ?? [],
+    },
+    'app.instagram_webhook.mention_taken_in',
+  );
+  return 'processed';
+}
+
 /** WH12 for one claimed event: the account check, the reads, the one transaction, the after-commit. */
 async function takeInClaimedEvent({
   context,
@@ -1257,6 +1482,9 @@ async function takeInClaimedEvent({
     }
     if (isMessageChangeKind(context.event.event_kind)) {
       return await takeInMessageChange({ context, account });
+    }
+    if (context.event.event_kind === 'mention') {
+      return await takeInMention({ context, account });
     }
     const preparedForAutomations = await context.runInDatabaseSlot(() =>
       prepareEvent({ context, account }),

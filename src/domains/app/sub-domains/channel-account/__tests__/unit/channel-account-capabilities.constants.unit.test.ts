@@ -28,7 +28,7 @@ describe('the capability list and the plan switches (CA11, P83, P103)', () => {
   it('describes every feature and gives every channel an entry', () => {
     expect(Object.keys(CHANNEL_FEATURES).sort()).toEqual([...CHANNEL_FEATURE_KEYS].sort());
     expect(Object.keys(CHANNEL_CAPABILITIES).sort()).toEqual([...CHANNEL_ACCOUNT_CHANNELS].sort());
-    expect(CHANNEL_CAPABILITIES.instagram.triggerTypes).toHaveLength(15);
+    expect(CHANNEL_CAPABILITIES.instagram.triggerTypes).toHaveLength(16);
   });
 
   it('lists as untested only features that wait for Meta’s test (P36)', () => {

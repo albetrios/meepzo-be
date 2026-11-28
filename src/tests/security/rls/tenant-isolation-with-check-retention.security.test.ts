@@ -66,6 +66,9 @@ const ORG_SCOPED_TABLES = [
   // The team inbox (feat-instagram-inbox R2, R3): the sweep arm in USING only.
   { schemaName: 'app', tableName: 'instagram_conversations' },
   { schemaName: 'app', tableName: 'instagram_conversation_messages' },
+  // The comment inbox (feat-instagram-engage R1): the sweep arm in USING only (K3).
+  { schemaName: 'app', tableName: 'instagram_comments' },
+  { schemaName: 'app', tableName: 'instagram_mentions' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

@@ -197,6 +197,7 @@ const ALL_FIELDS = [
   'messaging_referral',
   'message_reactions',
   'messaging_seen',
+  'mentions',
 ];
 
 beforeEach(() => {
@@ -216,7 +217,7 @@ beforeEach(() => {
 });
 
 describe('the account set-up (WC-30, AC-1.7)', () => {
-  it('subscribes the seven fields, stamps the account, writes its starter questions and probes once', async () => {
+  it('subscribes the eight fields, stamps the account, writes its starter questions and probes once', async () => {
     listLiveStarterQuestions.mockResolvedValue([
       { automationPublicId: 'aut_one', questions: ['Price?', 'Shipping?'] },
     ]);

@@ -32,7 +32,9 @@
   "GET /api/v1/app/social/channel-connections": "team",
   "GET /api/v1/app/social/channel-connections/:channel_connection_id": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/media": "team",
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": "team",
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": "team",
   "GET /api/v1/app/social/instagram/webhook-events": "team",
   "GET /api/v1/audit/logs": "both",
   "GET /api/v1/auth/me/auth-methods": "both",
@@ -229,5 +231,10 @@
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": "team",
   "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",
   "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": "team",
-  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": "team"
+  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": "team",
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments": "team",
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies": "team",
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": "team",
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide": "team",
+  "DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id": "team"
 }

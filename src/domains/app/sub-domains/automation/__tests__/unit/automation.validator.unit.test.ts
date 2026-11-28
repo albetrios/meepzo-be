@@ -47,6 +47,44 @@ function problemsOf(fields: AutomationWritableFields): string[] {
 }
 
 describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
+  describe('the mention trigger (feat-instagram-engage IM3)', () => {
+    it('saves a mention draft with both sources by default, or the ones it names', () => {
+      const changes = validateCreateAutomation({
+        name: 'Mentions',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        trigger_type: 'mention',
+      });
+      expect(
+        mergeAutomationForCreate({ changes, isReplyLikePersonDefault: false }).mention_sources,
+      ).toEqual(['caption', 'comment']);
+      expect(
+        validateCreateAutomation({
+          name: 'Mentions',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'mention',
+          mention_sources: ['comment'],
+        }).mention_sources,
+      ).toEqual(['comment']);
+    });
+
+    it('names the repeated source by its own message', () => {
+      try {
+        validateCreateAutomation({
+          name: 'Mentions',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'mention',
+          mention_sources: ['comment', 'comment'],
+        });
+        expect.unreachable('a repeated source must be refused');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(JSON.stringify((error as ValidationError).errors)).toContain(
+          'automationMentionSourcesRepeated',
+        );
+      }
+    });
+  });
+
   describe('route 28 body — a draft needs a name, an account and a way to start (AU11, P70)', () => {
     it('accepts the three required fields and lowercases and deduplicates keywords', () => {
       const changes = validateCreateAutomation({
@@ -113,6 +151,34 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
           channel_account_id: CHANNEL_ACCOUNT_ID,
           trigger_type: 'comment',
           public_reply_hour_limit: 50,
+        },
+      ],
+      // A `mention` automation's sources (feat-instagram-engage IM3): 1–2, known, no repeat.
+      [
+        'empty mention sources',
+        {
+          name: 'G',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'mention',
+          mention_sources: [],
+        },
+      ],
+      [
+        'an unknown mention source',
+        {
+          name: 'G',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'mention',
+          mention_sources: ['story'],
+        },
+      ],
+      [
+        'a repeated mention source',
+        {
+          name: 'G',
+          channel_account_id: CHANNEL_ACCOUNT_ID,
+          trigger_type: 'mention',
+          mention_sources: ['caption', 'caption'],
         },
       ],
     ])('refuses %s with a 400', (_label, body) => {

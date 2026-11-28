@@ -152,6 +152,10 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     { emoji: 'love' },
   // The inbox's note (feat-instagram-inbox route 168).
   'POST /social/instagram/conversations/:instagram_conversation_id/notes': { text: 'Matrix note' },
+  // The comment inbox's reply (feat-instagram-engage route 176).
+  'POST /social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies': {
+    text: 'Matrix comment reply',
+  },
   // The inbox's change (feat-instagram-inbox route 159).
   'PATCH /social/instagram/conversations/:instagram_conversation_id': { state: 'closed' },
   // The broadcast writes (feat-instagram-dm-sending R22): a bare draft, a rename, a send now.

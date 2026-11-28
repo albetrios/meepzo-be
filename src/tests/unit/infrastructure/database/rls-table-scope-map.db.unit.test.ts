@@ -61,6 +61,10 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // The comment inbox (feat-instagram-engage R1): organization-scoped, plus the retention sweep arm in USING (K3).
+  'app.instagram_comments': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Mentions (feat-instagram-engage R2): the part upkeep reads across organizations.
+  'app.instagram_mentions': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // Notes (R4): organization-scoped only — nothing reads them across organizations.
   'app.instagram_conversation_notes': ['app.current_organization_public_id'],
   // Saved replies (R5): organization-scoped only.

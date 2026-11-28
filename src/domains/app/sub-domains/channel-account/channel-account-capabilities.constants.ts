@@ -51,6 +51,7 @@ export const CHANNEL_CAPABILITIES: Readonly<Record<ChannelAccountChannel, Channe
       'story_reply',
       'story_mention',
       'story_repost',
+      'mention',
       'dm_keyword',
       'first_message',
       'shared_post',

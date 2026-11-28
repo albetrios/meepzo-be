@@ -42,6 +42,7 @@ import {
   AUTOMATION_STOPPED_REASONS,
   AUTOMATION_TAG_MAX_LENGTH,
   AUTOMATION_TARGET_SCOPES,
+  AUTOMATION_MENTION_SOURCES,
   AUTOMATION_TRIGGER_TYPES,
 } from './automation.constants.js';
 import type { AutomationSteps } from './automation-steps.dto.js';
@@ -86,6 +87,11 @@ const automationColumns = {
   starter_questions: text('starter_questions').array().notNull().default([]),
   ad_id: varchar('ad_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
   trigger_tag: varchar('trigger_tag', { length: 50 }),
+  /** A `mention` automation's sources — `caption` · `comment`, default both (feat-instagram-engage IM3). */
+  mention_sources: text('mention_sources')
+    .array()
+    .notNull()
+    .default(sql`ARRAY['caption', 'comment']::text[]`),
   default_reply_mode: varchar('default_reply_mode', { length: 12 }),
   is_public_reply_enabled: boolean('is_public_reply_enabled').notNull().default(false),
   public_reply_texts: text('public_reply_texts').array().notNull().default([]),
@@ -244,6 +250,10 @@ function automationEverySaveChecks(table: AutomationTableColumns) {
     check(
       'chk_automations_also_start_from',
       sql`${table.also_start_from} <@ ARRAY[${sqlLiteralList(AUTOMATION_ALSO_START_FROM_VALUES)}]::text[] AND cardinality(${table.also_start_from}) <= 2 AND array_position(${table.also_start_from}, NULL) IS NULL`,
+    ),
+    check(
+      'chk_automations_mention_sources',
+      sql`${table.mention_sources} <@ ARRAY[${sqlLiteralList(AUTOMATION_MENTION_SOURCES)}]::text[] AND cardinality(${table.mention_sources}) BETWEEN 1 AND 2 AND array_position(${table.mention_sources}, NULL) IS NULL`,
     ),
     check('chk_automations_target_dates', sql`${table.target_ends_at} > ${table.target_starts_at}`),
     check(

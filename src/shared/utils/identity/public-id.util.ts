@@ -60,8 +60,12 @@ export const PUBLIC_ID_PREFIXES = {
   instagramConversationMessage: 'igcm',
   /** One team note on a conversation (`app.instagram_conversation_notes`, feat-instagram-inbox CV1). */
   instagramConversationNote: 'igcn',
+  /** One comment on the account's posts and reels (`app.instagram_comments`, feat-instagram-engage IC1). */
+  instagramComment: 'igco',
   /** One reusable reply text of the organization (`app.saved_replies`, feat-instagram-inbox SR1). */
   savedReply: 'svr',
+  /** One @mention of a connected account (`app.instagram_mentions`, feat-instagram-engage IM1). */
+  instagramMention: 'igmn',
   /**
    * One past-comments read of an automation (`app.automation_backfills`, feat-instagram-dm-sending
    * AU1; prefix chosen at kickoff, P22).
@@ -181,6 +185,7 @@ export const PARAM_NAME_TO_ENTITY = {
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',
   instagram_conversation_note_id: 'instagramConversationNote',
+  instagram_comment_id: 'instagramComment',
   entitlement_override_id: 'organizationEntitlementOverride',
 } as const satisfies Record<string, PublicIdEntity>;
 

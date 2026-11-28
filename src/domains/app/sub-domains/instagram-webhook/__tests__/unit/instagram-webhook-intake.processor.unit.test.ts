@@ -61,6 +61,7 @@ let engine: {
   startCommentRun: ReturnType<typeof vi.fn>;
   handleDirectMessage: ReturnType<typeof vi.fn>;
   handleButtonClick: ReturnType<typeof vi.fn>;
+  startMentionRun?: ReturnType<typeof vi.fn>;
 };
 let messages: {
   findOwnSentMessageIds: ReturnType<typeof vi.fn>;
@@ -285,6 +286,50 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
     );
   });
 
+  it('a comment, matched by an automation or not, is stored once for the comment inbox (WC-1); a DM is not', async () => {
+    const recordWebhookComment = vi.fn(async () => true);
+    services = { ...services, instagramCommentRecorder: { recordWebhookComment } };
+    engine.startCommentRun.mockResolvedValueOnce({ outcome: 'not_matched', runPublicIds: [] });
+    const occurredAt = new Date('2026-11-27T10:00:00.000Z');
+    queue.push({
+      event_kind: 'comment',
+      occurred_at: occurredAt,
+      created_at: occurredAt,
+      payload: {
+        field: 'comments',
+        value: {
+          id: '18000003',
+          parent_id: '18000001',
+          text: 'Price?',
+          media: { id: '17900003' },
+          from: { id: SENDER, username: 'pune.bakes' },
+        },
+      },
+    });
+    await run({ intakeKind: 'comments' });
+    queue.push({
+      event_kind: 'message',
+      payload: messaging({ message: { mid: 'm1', text: 'hi' } }),
+    });
+    await run();
+
+    expect(recordWebhookComment).toHaveBeenCalledTimes(1);
+    expect(recordWebhookComment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 7,
+        channelAccountId: 13,
+        contactId: CONTACT.id,
+        instagramCommentId: '18000003',
+        instagramMediaId: '17900003',
+        parentInstagramCommentId: '18000001',
+        username: 'pune.bakes',
+        commenterInstagramUserId: SENDER,
+        text: 'Price?',
+        commentedAt: occurredAt,
+      }),
+    );
+  });
+
   it('a reaction refreshes her window only — no engine call', async () => {
     queue.push({ event_kind: 'reaction', payload: messaging({ reaction: { mid: 'm_3' } }) });
 
@@ -465,5 +510,198 @@ describe('processInstagramWebhookIntakeJob — around the transaction (WH12, S11
 
     expect(engine.handleDirectMessage).toHaveBeenCalledTimes(2);
     expect(events.releaseEventClaim).not.toHaveBeenCalled();
+  });
+});
+
+describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage WC-3, ROUTE row R6)', () => {
+  const MEDIA = '17900000000000005';
+  const COMMENT = '17800000000000005';
+  const MENTION_ROW = { id: 9, public_id: 'igmn_aaaaaaaaaaaaaaaaaaaaa' };
+  let mentions: { recordMention: ReturnType<typeof vi.fn> };
+  let readComment: ReturnType<typeof vi.fn>;
+  let readCaption: ReturnType<typeof vi.fn>;
+
+  function account(overrides: Record<string, unknown> = {}) {
+    return {
+      instagramAccount: { organizationId: 7, instagramAccountId: 3 },
+      channelAccountId: 13,
+      instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
+      connectionStatus: 'connected',
+      isAutomationEnabled: true,
+      encryptedAccessToken: 'v1:fake-ciphertext',
+      instagramUserId: '17841400000000001',
+      username: 'acme.shop',
+      ...overrides,
+    };
+  }
+
+  function mentionEvent(value: Record<string, unknown>): FakeEvent {
+    return {
+      event_kind: 'mention',
+      payload: { field: 'mentions', value },
+      occurred_at: new Date('2026-11-28T08:00:00.000Z'),
+    };
+  }
+
+  function runMention() {
+    return run({
+      instagramClient: {
+        readInstagramMediaItem: vi.fn(),
+        readInstagramMentionedComment: readComment,
+        readInstagramMentionedMedia: readCaption,
+      } as never,
+    });
+  }
+
+  beforeEach(() => {
+    mentions = { recordMention: vi.fn(async () => MENTION_ROW) };
+    readComment = vi.fn(async () => ({
+      text: 'cc @acme.shop',
+      username: 'maria.makes',
+      timestamp: new Date('2026-11-28T09:05:00.000Z'),
+      permalink: null,
+      mediaType: null,
+    }));
+    readCaption = vi.fn(async () => ({
+      text: 'Love it @acme.shop',
+      username: 'maria.makes',
+      timestamp: new Date('2026-11-28T09:00:00.000Z'),
+      permalink: 'https://www.instagram.com/p/MariaPost/',
+      mediaType: 'image',
+    }));
+    Object.assign(engine, {
+      startMentionRun: vi.fn(async () => ({ outcome: 'run_started', runPublicIds: ['run_9'] })),
+    });
+    Object.assign(services, { instagramMentionService: mentions });
+    Object.assign(services.contactService, {
+      findLiveContactByUsername: vi.fn(async () => CONTACT),
+    });
+    vi.mocked(services.instagramAccountService.findWebhookProcessingAccount).mockResolvedValue(
+      account() as never,
+    );
+  });
+
+  it('a comment mention: its text read once, stored with her contact, and its run started once', async () => {
+    queue.push(mentionEvent({ media_id: MEDIA, comment_id: COMMENT }));
+
+    await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
+
+    expect(readComment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instagramUserId: '17841400000000001',
+        instagramCommentId: COMMENT,
+      }),
+    );
+    expect(readCaption).not.toHaveBeenCalled();
+    expect(mentions.recordMention).toHaveBeenCalledWith({
+      databaseHandle: { fake: 'handle' },
+      mention: {
+        organizationId: 7,
+        channelAccountId: 13,
+        source: 'comment',
+        instagramMediaId: MEDIA,
+        instagramCommentId: COMMENT,
+        contactId: CONTACT.id,
+        mentionedByUsername: 'maria.makes',
+        mentionedByInstagramUserId: null,
+        text: 'cc @acme.shop',
+        isTextRead: true,
+        permalink: null,
+        mediaType: null,
+        mentionedAt: new Date('2026-11-28T09:05:00.000Z'),
+      },
+    });
+    expect(engine.startMentionRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelAccountPublicId: ACCOUNT_PUBLIC_ID,
+        contact: CONTACT,
+        source: 'comment',
+        mediaId: MEDIA,
+        commentId: COMMENT,
+        event: expect.objectContaining({ eventId: MENTION_ROW.public_id }),
+      }),
+    );
+    expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+    // Never the contact or the run engine's general seams.
+    expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
+  });
+
+  it('a caption mention of someone not yet a contact is stored without a run', async () => {
+    vi.mocked(
+      (services.contactService as unknown as { findLiveContactByUsername: () => unknown })
+        .findLiveContactByUsername,
+    ).mockResolvedValueOnce(null);
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await runMention();
+
+    expect(readCaption).toHaveBeenCalledWith(expect.objectContaining({ instagramMediaId: MEDIA }));
+    expect(mentions.recordMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mention: expect.objectContaining({
+          source: 'caption',
+          contactId: null,
+          permalink: 'https://www.instagram.com/p/MariaPost/',
+          mediaType: 'image',
+        }),
+      }),
+    );
+    expect(engine.startMentionRun).not.toHaveBeenCalled();
+  });
+
+  it("a failed text read stores the mention with no text and the event's time", async () => {
+    readCaption.mockRejectedValueOnce(new Error('socket hang up'));
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await runMention();
+
+    expect(mentions.recordMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mention: expect.objectContaining({
+          text: null,
+          isTextRead: false,
+          mentionedByUsername: null,
+          contactId: null,
+          mentionedAt: new Date('2026-11-28T08:00:00.000Z'),
+        }),
+      }),
+    );
+    expect(engine.startMentionRun).not.toHaveBeenCalled();
+  });
+
+  it('a mention by the account itself is skipped own_comment and never stored', async () => {
+    readCaption.mockResolvedValueOnce({
+      text: 'Our new drop @acme.shop',
+      username: 'acme.shop',
+      timestamp: null,
+      permalink: null,
+      mediaType: null,
+    });
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await expect(runMention()).resolves.toMatchObject({ skippedEventCount: 1 });
+
+    expect(events.markEventSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ skipReason: 'own_comment' }),
+    );
+    expect(mentions.recordMention).not.toHaveBeenCalled();
+  });
+
+  it('with the automation switch off the mention is stored and nothing starts', async () => {
+    vi.mocked(services.instagramAccountService.findWebhookProcessingAccount).mockResolvedValue(
+      account({ isAutomationEnabled: false }) as never,
+    );
+    queue.push(mentionEvent({ media_id: MEDIA, comment_id: COMMENT }));
+    await runMention();
+    expect(mentions.recordMention).toHaveBeenCalledTimes(1);
+    expect(engine.startMentionRun).not.toHaveBeenCalled();
+  });
+
+  it('a repeat delivery (the mention already stored) starts nothing', async () => {
+    mentions.recordMention.mockResolvedValueOnce(null);
+    queue.push(mentionEvent({ media_id: MEDIA, comment_id: COMMENT }));
+    await runMention();
+    expect(mentions.recordMention).toHaveBeenCalledTimes(1);
+    expect(engine.startMentionRun).not.toHaveBeenCalled();
   });
 });

@@ -1095,6 +1095,13 @@ export const automationSchema = {
     starter_questions: { type: 'array', items: { type: 'string' } },
     ad_id: { type: 'string', nullable: true },
     trigger_tag: { type: 'string', nullable: true },
+    // A `mention` automation's sources (feat-instagram-engage IM3).
+    mention_sources: {
+      type: 'array',
+      items: { type: 'string', enum: ['caption', 'comment'] },
+      minItems: 1,
+      maxItems: 2,
+    },
     default_reply_mode: {
       type: 'string',
       enum: [...AUTOMATION_DEFAULT_REPLY_MODES],
@@ -1142,6 +1149,7 @@ export const automationExample = {
   starter_questions: [],
   ad_id: null,
   trigger_tag: null,
+  mention_sources: ['caption', 'comment'],
   default_reply_mode: null,
   is_public_reply_enabled: true,
   public_reply_texts: ['Check your DMs!', 'Sent it to you', 'Look in your inbox'],
@@ -1794,6 +1802,66 @@ export const instagramConversationNoteExample = {
   created_at: '2026-11-21T09:08:00.000Z',
 };
 
+// Mirrors serializeInstagramComment (routes 175–178, feat-instagram-engage § 1.6).
+export const instagramCommentSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    channel_account_id: { type: 'string' },
+    media: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        id: { type: 'string' },
+        permalink: { type: 'string', nullable: true },
+        thumbnail_url: { type: 'string', nullable: true },
+      },
+    },
+    parent_id: { type: 'string', nullable: true },
+    commenter: {
+      type: 'object',
+      properties: {
+        username: { type: 'string', nullable: true },
+        contact_id: { type: 'string', nullable: true },
+      },
+    },
+    text: { type: 'string', nullable: true },
+    commented_at: { type: 'string', format: 'date-time' },
+    is_hidden: { type: 'boolean' },
+    reply_state: { type: 'string', enum: ['none', 'automation', 'team'] },
+    replied_at: { type: 'string', format: 'date-time', nullable: true },
+    replied_by_user_id: { type: 'string', nullable: true },
+    automation_reply: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        status: { type: 'string', enum: ['sent'] },
+        text: { type: 'string', nullable: true },
+        at: { type: 'string', format: 'date-time', nullable: true },
+      },
+    },
+  },
+};
+
+export const instagramCommentExample = {
+  id: 'igco_m3n5p7q9r2s4t6v8w1x3y',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  media: {
+    id: '17900000000000001',
+    permalink: 'https://www.instagram.com/p/C1a2B3c4D5e/',
+    thumbnail_url: null,
+  },
+  parent_id: null,
+  commenter: { username: 'pune.bakes', contact_id: 'con_q2w4e6r8t1y3u5i7o9p2a' },
+  text: 'Price for the large box?',
+  commented_at: '2026-11-21T09:08:00.000Z',
+  is_hidden: false,
+  reply_state: 'team',
+  replied_at: '2026-11-21T09:15:00.000Z',
+  replied_by_user_id: 'usr_p3q8r2s7t1u6v4w9x5y0z',
+  automation_reply: null,
+};
+
 // Mirrors serializeInstagramConversationCounts (route 156).
 export const instagramConversationCountsSchema = {
   type: 'object',
@@ -1816,4 +1884,83 @@ export const instagramConversationCountsExample = {
 export const instagramConversationChangesMetaProperties = {
   next_since: { type: 'string' },
   is_full_reload_needed: { type: 'boolean' },
+};
+
+// ── Instagram mention (feat-instagram-engage route 180) ──
+// Mirrors serializeInstagramMention key for key.
+export const instagramMentionSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', example: 'igmn_k3m9x2p7q4r8s1t5v6w0y' },
+    channel_account_id: { type: 'string' },
+    source: { type: 'string', enum: ['caption', 'comment'] },
+    media: {
+      type: 'object',
+      properties: {
+        instagram_media_id: { type: 'string' },
+        permalink: { type: 'string', nullable: true },
+        media_type: { type: 'string', nullable: true },
+      },
+    },
+    comment_id: { type: 'string', nullable: true },
+    mentioned_by: {
+      type: 'object',
+      properties: {
+        username: { type: 'string', nullable: true },
+        contact_id: { type: 'string', nullable: true },
+      },
+    },
+    text: { type: 'string', nullable: true },
+    is_text_read: { type: 'boolean' },
+    mentioned_at: { type: 'string', format: 'date-time' },
+    automation_run: {
+      type: 'object',
+      nullable: true,
+      properties: { id: { type: 'string' }, status: { type: 'string' } },
+    },
+  },
+};
+
+export const instagramMentionExample = {
+  id: 'igmn_k3m9x2p7q4r8s1t5v6w0y',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  source: 'comment',
+  media: {
+    instagram_media_id: '17900000000000003',
+    permalink: 'https://www.instagram.com/p/Cxyz123/',
+    media_type: 'image',
+  },
+  comment_id: '17800000000000003',
+  mentioned_by: { username: 'maria.makes', contact_id: 'con_m1n2o3p4q5r6s7t8u9v0w' },
+  text: 'Look at this @handmade.shop',
+  is_text_read: true,
+  mentioned_at: '2026-11-28T09:00:00.000Z',
+  automation_run: { id: 'run_z9y8x7w6v5u4t3s2r1q0p', status: 'completed' },
+};
+
+// ── Instagram tagged media (feat-instagram-engage route 181) ──
+// Mirrors serializeInstagramTaggedMedia key for key.
+export const instagramTaggedMediaSchema = {
+  type: 'object',
+  properties: {
+    instagram_media_id: { type: 'string' },
+    owner_username: { type: 'string', nullable: true },
+    caption: { type: 'string', nullable: true },
+    media_type: { type: 'string', nullable: true },
+    media_url: { type: 'string', nullable: true },
+    thumbnail_url: { type: 'string', nullable: true },
+    permalink: { type: 'string', nullable: true },
+    timestamp: { type: 'string', format: 'date-time', nullable: true },
+  },
+};
+
+export const instagramTaggedMediaExample = {
+  instagram_media_id: '17900000000000004',
+  owner_username: 'maria.makes',
+  caption: 'My new mug from @handmade.shop',
+  media_type: 'image',
+  media_url: 'https://scontent.cdninstagram.com/v/maria-makes-mug.jpg',
+  thumbnail_url: null,
+  permalink: 'https://www.instagram.com/p/Cabc456/',
+  timestamp: '2026-11-27T18:20:00.000Z',
 };

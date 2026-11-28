@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 231
+  Total routes: 238
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 84
+  Routes: 91
 ================================================================================
 
   — Sub Domains —
@@ -79,11 +79,18 @@ Legend:
   POST   /api/v1/app/social/channel-connections/:provider/start   200  -    team  PERM: channel-account:manage
   GET    /api/v1/app/social/channel-connections/meta/webhooks/instagram  200  -    both  PUBLIC
   POST   /api/v1/app/social/channel-connections/meta/webhooks/instagram  200  -    both  PUBLIC
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments  200  -    team  PERM: instagram-account:read
+  DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id  204  -    team  PERM: instagram-comment:manage
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide  200  -    team  PERM: instagram-comment:manage
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies  200  req  team  PERM: instagram-comment:manage
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide  200  -    team  PERM: instagram-comment:manage
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/media  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/mentions  200  -    team  PERM: instagram-account:read
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/message-access-checks  200  -    team  PERM: instagram-account:manage
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/sending-status  200  -    team  PERM: instagram-account:read
   PATCH  /api/v1/app/social/instagram/accounts/:channel_account_id/settings  200  -    team  PERM: instagram-account:manage
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/stories  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/conversations               200  -    team  PERM: contact:read
   GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:read
   PATCH  /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:update
@@ -322,16 +329,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 231
+  Total routes    : 238
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 136
+  Perm-guarded    : 143
   Token-guarded   : 5
-  Team-only (O)   : 92
+  Team-only (O)   : 99
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (36) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -352,6 +359,7 @@ Legend:
     POST /api/v1/app/social/channel-accounts/:channel_account_id/activate
     POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts
     POST /api/v1/app/social/channel-connections/:provider/callback
+    POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages
     POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes
     POST /api/v1/billing/payment-methods/:payment_method_id/default
@@ -403,7 +411,8 @@ Legend:
     automation:create             automation:delete             automation:read
     automation:update             channel-account:manage        channel-account:read
     contact:delete                contact:read                  contact:update
-    instagram-account:manage      instagram-account:read        instagram-webhook-event:read
+    instagram-account:manage      instagram-account:read        instagram-comment:manage
+    instagram-webhook-event:read
 
   Global Roles:
     super_admin                   user

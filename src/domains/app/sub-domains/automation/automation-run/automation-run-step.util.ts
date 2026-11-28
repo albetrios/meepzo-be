@@ -197,6 +197,10 @@ export function buildOnceKey(input: AutomationOnceKeyInput): string {
     case 'story_repost':
       key = withEvent(`repost:${input.storyId ?? 'any'}`);
       break;
+    case 'mention':
+      // Once per stored mention, every time (feat-instagram-engage IM3): its event is the `igmn_` row.
+      key = `mention:${input.eventId}`;
+      break;
     case 'dm_keyword':
       key = everyTime ? `dm:${input.eventId}` : `dm:${input.day}`;
       break;

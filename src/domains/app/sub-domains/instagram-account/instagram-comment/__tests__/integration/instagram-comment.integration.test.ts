@@ -1,0 +1,483 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import nock from 'nock';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import {
+  META_GRAPH_BASE_URL,
+  META_GRAPH_VERSION,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
+import { createTestApp } from '@/tests/helpers/test-app.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import {
+  type InjectHttpResult,
+  injectAuthenticated,
+} from '@/tests/helpers/test-http-inject.helper.js';
+import {
+  createInstagramTeam,
+  createPersonalOrganizationWithInstagramCodes,
+  type InstagramTeamFixture,
+  readStagedAuditRows,
+  TEST_INSTAGRAM_LONG_LIVED_TOKEN,
+} from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
+import { connectInstagramAccountsThroughRoutes } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
+import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+
+/** The comment object as the routes answer it (routes-final § 1.6). */
+interface CommentAnswer {
+  id: string;
+  channel_account_id: string;
+  media: { id: string } | null;
+  text: string | null;
+  is_hidden: boolean;
+  reply_state: string;
+  replied_by_user_id: string | null;
+  automation_reply: { status: string; text: string | null } | null;
+}
+
+/** Meta's error body. */
+function graphError({ code, subcode }: { code: number; subcode?: number }) {
+  return {
+    error: {
+      message: 'Instagram error',
+      type: 'OAuthException',
+      code,
+      ...(subcode === undefined ? {} : { error_subcode: subcode }),
+      fbtrace_id: 't',
+    },
+  };
+}
+
+let sequence = 0;
+
+/** A fresh Meta id of 17 digits. */
+function metaId(prefix: string): string {
+  sequence += 1;
+  return `${prefix}${`${Date.now()}${sequence}`.slice(-12).padStart(12, '0')}`;
+}
+
+/**
+ * Routes 175–179 of the comment inbox (feat-instagram-engage routes-final § 1, ROUTE row R3) over
+ * HTTP with Meta mocked by nock: the list with its filters; the reply
+ * (its key replayed, its 400s), hide, unhide and delete calling Meta and saving the state; a repeat
+ * changing nothing; Meta's gone comment, its 190 and its outage; the Viewer's refused writes; the
+ * audit entries; team-only; another organization's account (404, nothing changed).
+ */
+describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
+  let app: FastifyInstance;
+  let team: InstagramTeamFixture;
+  let channelAccountPublicId: string;
+  let channelAccountId: number;
+  let contactId: number;
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp());
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await cleanupDatabase();
+    await seedAllPermissions();
+    team = await createInstagramTeam();
+    const instagramUserId = metaId('17845');
+    const { pick } = await connectInstagramAccountsThroughRoutes({
+      app,
+      token: team.ownerToken,
+      accounts: [{ id: instagramUserId, username: `shop.${instagramUserId.slice(-6)}` }],
+    });
+    const [result] = pick.results as Array<{ channel_account: { id: string } | null }>;
+    channelAccountPublicId = result?.channel_account?.id ?? '';
+    const [account] = await operatorQuery<Array<{ id: string; channel_account_id: string }>>`
+      SELECT ia.id::text, ia.channel_account_id::text FROM app.instagram_accounts ia
+      JOIN app.channel_accounts ca ON ca.id = ia.channel_account_id
+      WHERE ca.public_id = ${channelAccountPublicId}`;
+    channelAccountId = Number(account?.channel_account_id);
+    const contact = await insertContact({
+      organizationId: team.organization.id,
+      instagramAccountId: Number(account?.id),
+      username: 'pune.bakes',
+    });
+    contactId = contact.id;
+  });
+
+  afterEach(async () => {
+    nock.cleanAll();
+    await metaGraphCircuit.reset();
+  });
+
+  /** One stored comment of this account; answers its public and Meta ids. */
+  async function insertComment({
+    organizationId = team.organization.id,
+    accountId = channelAccountId,
+    commentContactId = contactId,
+    mediaId = '17900000000000001',
+    isHidden = false,
+    commentedAt = new Date(),
+  }: {
+    organizationId?: number;
+    accountId?: number;
+    commentContactId?: number;
+    mediaId?: string;
+    isHidden?: boolean;
+    commentedAt?: Date;
+  } = {}): Promise<{ publicId: string; instagramCommentId: string }> {
+    const publicId = generatePublicId('instagramComment');
+    const instagramCommentId = metaId('17800');
+    await operatorQuery`
+      INSERT INTO app.instagram_comments
+        (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+         contact_id, commenter_username, text, commented_at, is_hidden, hidden_at)
+      VALUES (${publicId}, ${organizationId}, ${accountId}, ${mediaId}, ${instagramCommentId},
+              ${commentContactId}, 'pune.bakes', 'Price?', ${commentedAt}, ${isHidden},
+              ${isHidden ? new Date() : null})`;
+    return { publicId, instagramCommentId };
+  }
+
+  /** The comment row's state. */
+  async function readComment(publicId: string) {
+    const [row] = await operatorQuery<
+      Array<{ is_hidden: boolean; reply_state: string; deleted_at: Date | null }>
+    >`SELECT is_hidden, reply_state, deleted_at FROM app.instagram_comments WHERE public_id = ${publicId}`;
+    return row;
+  }
+
+  function commentsPath(commentPublicId?: string, action?: string): string {
+    const base = testApiPath(`/app/social/instagram/accounts/${channelAccountPublicId}/comments`);
+    if (commentPublicId === undefined) return base;
+    return action === undefined
+      ? `${base}/${commentPublicId}`
+      : `${base}/${commentPublicId}/${action}`;
+  }
+
+  function dataOf<T>(response: InjectHttpResult): T {
+    return (response.json() as { data: T }).data;
+  }
+
+  function errorOf(response: InjectHttpResult): { reason?: string; errors?: { field: string }[] } {
+    return (response.json() as { error: { reason?: string; errors?: { field: string }[] } }).error;
+  }
+
+  function request({
+    method,
+    url,
+    token = team.editorToken,
+    payload,
+    idempotencyKey,
+  }: {
+    method: 'GET' | 'POST' | 'DELETE';
+    url: string;
+    token?: string;
+    payload?: unknown;
+    idempotencyKey?: string;
+  }): Promise<InjectHttpResult> {
+    return injectAuthenticated(app, {
+      method,
+      url,
+      token,
+      ...(payload === undefined ? {} : { payload }),
+      ...(idempotencyKey === undefined ? {} : { headers: { 'x-idempotency-key': idempotencyKey } }),
+    });
+  }
+
+  /** Meta's comment endpoint for this token, answered once. */
+  function meta() {
+    return nock(META_GRAPH_BASE_URL).matchHeader(
+      'authorization',
+      `Bearer ${TEST_INSTAGRAM_LONG_LIVED_TOKEN}`,
+    );
+  }
+
+  it('lists the live comments newest first, hidden ones too, with the filters (175)', async () => {
+    const older = await insertComment({ commentedAt: new Date(Date.now() - 60_000) });
+    const hidden = await insertComment({ isHidden: true, mediaId: '17900000000000002' });
+    const deleted = await insertComment();
+    await operatorQuery`UPDATE app.instagram_comments SET deleted_at = now() WHERE public_id = ${deleted.publicId}`;
+    const all = await request({ method: 'GET', url: commentsPath(), token: team.viewerToken });
+    expect(all.statusCode).toBe(200);
+    expect(dataOf<CommentAnswer[]>(all).map((comment) => comment.id)).toEqual([
+      hidden.publicId,
+      older.publicId,
+    ]);
+    expect(dataOf<CommentAnswer[]>(all)[0]).toMatchObject({ is_hidden: true });
+
+    const onePost = await request({
+      method: 'GET',
+      url: `${commentsPath()}?media_id=17900000000000002`,
+    });
+    expect(dataOf<CommentAnswer[]>(onePost).map((comment) => comment.id)).toEqual([
+      hidden.publicId,
+    ]);
+    const unanswered = await request({ method: 'GET', url: `${commentsPath()}?answered=none` });
+    expect(
+      dataOf<CommentAnswer[]>(unanswered).every((comment) => comment.reply_state === 'none'),
+    ).toBe(true);
+    const bad = await request({ method: 'GET', url: `${commentsPath()}?limit=51` });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('replies through Meta, saves the team’s reply, audits it and replays the same key (176)', async () => {
+    const comment = await insertComment();
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}/replies`)
+      .query(true)
+      .reply(200, { id: '17800000000000999' });
+    const key = randomUUID();
+
+    const first = await request({
+      method: 'POST',
+      url: commentsPath(comment.publicId, 'replies'),
+      payload: { text: '  Sent you a DM!  ' },
+      idempotencyKey: key,
+    });
+    const again = await request({
+      method: 'POST',
+      url: commentsPath(comment.publicId, 'replies'),
+      payload: { text: '  Sent you a DM!  ' },
+      idempotencyKey: key,
+    });
+
+    expect(first.statusCode).toBe(200);
+    expect(dataOf<CommentAnswer>(first)).toMatchObject({
+      id: comment.publicId,
+      reply_state: 'team',
+      replied_by_user_id: expect.stringMatching(/^usr_/),
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toEqual(first.json());
+    expect(sent.isDone()).toBe(true);
+    expect(await readComment(comment.publicId)).toMatchObject({ reply_state: 'team' });
+    const audit = await readStagedAuditRows({
+      organizationPublicId: team.organization.public_id,
+      action: 'app.instagram_comment.reply',
+    });
+    expect(audit).toEqual([
+      expect.objectContaining({
+        severity: 'INFO',
+        resource_type: 'instagram_comment',
+        metadata: {
+          channel_account_public_id: channelAccountPublicId,
+          instagram_comment_public_id: comment.publicId,
+        },
+      }),
+    ]);
+    expect(JSON.stringify(audit)).not.toContain('Sent you a DM');
+  });
+
+  it('refuses a blank or too-long reply (400 text) and a reply without its key (422)', async () => {
+    const comment = await insertComment();
+    for (const text of ['   ', 'x'.repeat(2201)]) {
+      const response = await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'replies'),
+        payload: { text },
+        idempotencyKey: randomUUID(),
+      });
+      expect(response.statusCode).toBe(400);
+      expect(errorOf(response).errors?.[0]?.field).toBe('text');
+    }
+    const keyless = await request({
+      method: 'POST',
+      url: commentsPath(comment.publicId, 'replies'),
+      payload: { text: 'Hi' },
+    });
+    expect(keyless.statusCode).toBe(422);
+  });
+
+  it('hides and unhides through Meta; a repeat answers 200 with no Meta call (177, 178)', async () => {
+    const comment = await insertComment();
+    const hide = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query((query) => query.hide === 'true')
+      .reply(200, { success: true });
+
+    const hidden = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(hidden.statusCode).toBe(200);
+    expect(dataOf<CommentAnswer>(hidden).is_hidden).toBe(true);
+    expect(hide.isDone()).toBe(true);
+    const repeat = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(repeat.statusCode).toBe(200);
+    expect(dataOf<CommentAnswer>(repeat).is_hidden).toBe(true);
+
+    const unhide = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query((query) => query.hide === 'false')
+      .reply(200, { success: true });
+    const shown = await request({ method: 'POST', url: commentsPath(comment.publicId, 'unhide') });
+    expect(dataOf<CommentAnswer>(shown).is_hidden).toBe(false);
+    expect(unhide.isDone()).toBe(true);
+    expect(
+      await readStagedAuditRows({
+        organizationPublicId: team.organization.public_id,
+        action: 'app.instagram_comment.hide',
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('deletes through Meta, leaves the list, and answers 404 after (179)', async () => {
+    const comment = await insertComment();
+    meta()
+      .delete(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query(true)
+      .reply(200, { success: true });
+
+    const deleted = await request({ method: 'DELETE', url: commentsPath(comment.publicId) });
+    expect(deleted.statusCode).toBe(204);
+    expect((await readComment(comment.publicId))?.deleted_at).not.toBeNull();
+    const list = await request({ method: 'GET', url: commentsPath() });
+    expect(dataOf<CommentAnswer[]>(list)).toEqual([]);
+    const again = await request({ method: 'DELETE', url: commentsPath(comment.publicId) });
+    expect(again.statusCode).toBe(404);
+    expect(errorOf(again).reason).toBe('instagram_comment_not_found');
+  });
+
+  it('marks a comment Meta no longer has deleted: 404 on a hide, 204 on a delete', async () => {
+    const gone = await insertComment();
+    meta()
+      .post(`/${META_GRAPH_VERSION}/${gone.instagramCommentId}`)
+      .query(true)
+      .reply(400, graphError({ code: 100, subcode: 33 }));
+    const hide = await request({ method: 'POST', url: commentsPath(gone.publicId, 'hide') });
+    expect(hide.statusCode).toBe(404);
+    expect(errorOf(hide).reason).toBe('instagram_comment_not_found');
+    expect((await readComment(gone.publicId))?.deleted_at).not.toBeNull();
+
+    const alsoGone = await insertComment();
+    meta()
+      .delete(`/${META_GRAPH_VERSION}/${alsoGone.instagramCommentId}`)
+      .query(true)
+      .reply(400, graphError({ code: 100, subcode: 33 }));
+    const deleted = await request({ method: 'DELETE', url: commentsPath(alsoGone.publicId) });
+    expect(deleted.statusCode).toBe(204);
+  });
+
+  it('answers 503 when Meta is down and 409 after its 190 — nothing changed', async () => {
+    const comment = await insertComment();
+    meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query(true)
+      .reply(500, graphError({ code: 2 }));
+    const down = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(down.statusCode).toBe(503);
+    expect(errorOf(down).reason).toBe('instagram_unavailable');
+    expect(await readComment(comment.publicId)).toMatchObject({ is_hidden: false });
+
+    meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query(true)
+      .reply(400, graphError({ code: 190 }));
+    const expired = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(expired.statusCode).toBe(409);
+    expect(errorOf(expired).reason).toBe('instagram_not_connected');
+    expect(await readComment(comment.publicId)).toMatchObject({ is_hidden: false });
+    // The connection is broken now: the next write is refused before any Meta call.
+    const after = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(after.statusCode).toBe(409);
+  });
+
+  it('lets the Viewer read and refuses every write (403)', async () => {
+    const comment = await insertComment();
+    const attempts = [
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'replies'),
+        token: team.viewerToken,
+        payload: { text: 'Hi' },
+        idempotencyKey: randomUUID(),
+      }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'hide'),
+        token: team.viewerToken,
+      }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'unhide'),
+        token: team.viewerToken,
+      }),
+      await request({
+        method: 'DELETE',
+        url: commentsPath(comment.publicId),
+        token: team.viewerToken,
+      }),
+    ];
+    for (const attempt of attempts) expect(attempt.statusCode, attempt.body).toBe(403);
+    expect(await readComment(comment.publicId)).toMatchObject({
+      is_hidden: false,
+      deleted_at: null,
+    });
+  });
+
+  it("answers 404 for another organization's account on every route and changes nothing", async () => {
+    const comment = await insertComment();
+    const other = await createInstagramTeam();
+    const attempts = [
+      await request({ method: 'GET', url: commentsPath(), token: other.ownerToken }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'replies'),
+        token: other.ownerToken,
+        payload: { text: 'Not mine' },
+        idempotencyKey: randomUUID(),
+      }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'hide'),
+        token: other.ownerToken,
+      }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'unhide'),
+        token: other.ownerToken,
+      }),
+      await request({
+        method: 'DELETE',
+        url: commentsPath(comment.publicId),
+        token: other.ownerToken,
+      }),
+    ];
+    for (const attempt of attempts) {
+      expect(attempt.statusCode).toBe(404);
+      expect(errorOf(attempt).reason).toBe('channel_account_not_found');
+    }
+    expect(await readComment(comment.publicId)).toMatchObject({
+      is_hidden: false,
+      reply_state: 'none',
+      deleted_at: null,
+    });
+  });
+
+  it('answers 404 instagram_comment_not_found for a comment id this account does not have', async () => {
+    const response = await request({
+      method: 'POST',
+      url: commentsPath(generatePublicId('instagramComment'), 'hide'),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(errorOf(response).reason).toBe('instagram_comment_not_found');
+  });
+
+  it('is team-only: a personal organization reads 404 team_organization_required and writes 422', async () => {
+    const personal = await createPersonalOrganizationWithInstagramCodes({
+      permissionCodes: [
+        APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ,
+        APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE,
+      ],
+    });
+    const read = await request({ method: 'GET', url: commentsPath(), token: personal.token });
+    expect(read.statusCode).toBe(404);
+    expect(errorOf(read).reason).toBe('team_organization_required');
+    const write = await request({
+      method: 'POST',
+      url: commentsPath(generatePublicId('instagramComment'), 'hide'),
+      token: personal.token,
+    });
+    expect(write.statusCode).toBe(422);
+  });
+});

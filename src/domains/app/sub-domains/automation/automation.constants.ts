@@ -11,7 +11,7 @@ export const AUTOMATION_STATUSES = ['draft', 'live', 'paused'] as const;
 export type AutomationStatus = (typeof AUTOMATION_STATUSES)[number];
 
 /**
- * The 15 ways to start an automation (AU8, D37), each with its Flowdm group (plan §4.1 — a saved
+ * The 16 ways to start an automation (AU8, D37; `mention`, feat-instagram-engage IM3), each with its Flowdm group (plan §4.1 — a saved
  * automation's way to start changes only inside its group, AU12). Mirrors
  * `chk_automations_trigger_type`.
  */
@@ -21,6 +21,9 @@ export const AUTOMATION_TRIGGER_TYPE_GROUPS = {
   story_reply: 'story',
   story_mention: 'story',
   story_repost: 'story',
+  // An @mention in another account's caption or comment (feat-instagram-engage IM3): the plan's
+  // `story` family, as `story_mention`.
+  mention: 'story',
   dm_keyword: 'message',
   first_message: 'message',
   shared_post: 'message',
@@ -165,6 +168,15 @@ export const AUTOMATION_TAGS_MAX_COUNT = 20;
 
 /** The longest tag (also `trigger_tag`, `varchar(50)`). */
 export const AUTOMATION_TAG_MAX_LENGTH = 50;
+
+/**
+ * Where a `mention` automation starts from (feat-instagram-engage IM3, E-D4): `caption` · `comment`,
+ * 1–2, default both. Mirrors `chk_automations_mention_sources`.
+ */
+export const AUTOMATION_MENTION_SOURCES = ['caption', 'comment'] as const;
+
+/** One value of {@link AUTOMATION_MENTION_SOURCES}. */
+export type AutomationMentionSource = (typeof AUTOMATION_MENTION_SOURCES)[number];
 
 /** The most public reply lines (`PUBLIC_REPLY_TEXTS_MAX`, `chk_automations_public_reply_texts`). */
 export const AUTOMATION_PUBLIC_REPLY_TEXTS_MAX_COUNT = 20;

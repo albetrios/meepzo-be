@@ -186,6 +186,12 @@ export const INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME = 'instagram-webhook-stor
 export const INSTAGRAM_OPAQUE_ID_MAX_LENGTH = 1024;
 
 /**
+ * The longest text Instagram carries in a caption, a comment or a DM — 2,200 characters (Meta's limit):
+ * the bound of every stored Instagram text (a conversation message, a comment and its reply, a mention).
+ */
+export const INSTAGRAM_TEXT_MAX_CHARACTERS = 2200;
+
+/**
  * The longest numeric Meta id the database stores — Instagram user, account and Instagram-scoped
  * ids, media, comment, story and ad ids, a business id (feat-instagram-dm-sending 6.B.3).
  *

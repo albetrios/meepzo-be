@@ -134,7 +134,7 @@ export const instagram_webhook_events = appSchema
         .where(sql`${table.intake_group} = 'messages'`),
       check(
         'chk_instagram_webhook_events_kind',
-        sql`${table.event_kind} IN ('comment', 'live_comment', 'message', 'story_reply', 'story_mention', 'shared_post', 'postback', 'ice_breaker', 'referral', 'reaction', 'echo', 'edit', 'unsent', 'seen', 'unknown')`,
+        sql`${table.event_kind} IN ('comment', 'live_comment', 'mention', 'message', 'story_reply', 'story_mention', 'shared_post', 'postback', 'ice_breaker', 'referral', 'reaction', 'echo', 'edit', 'unsent', 'seen', 'unknown')`,
       ),
       check(
         'chk_instagram_webhook_events_status',

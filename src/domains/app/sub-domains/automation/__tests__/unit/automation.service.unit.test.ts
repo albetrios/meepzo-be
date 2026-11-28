@@ -103,6 +103,7 @@ function automationRow(
     starter_questions: [],
     ad_id: null,
     trigger_tag: null,
+    mention_sources: ['caption', 'comment'],
     default_reply_mode: null,
     is_public_reply_enabled: false,
     public_reply_texts: [],

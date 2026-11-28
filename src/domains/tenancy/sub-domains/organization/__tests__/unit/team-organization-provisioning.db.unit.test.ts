@@ -206,7 +206,7 @@ describe('team organization provisioning (database)', () => {
     expect(await appGrantsOf('Owner')).toEqual([...appCodes].sort());
     expect(await appGrantsOf(ADMIN_ROLE_NAME)).toEqual([...appCodes].sort());
     // The plan's table (plan:L7867–L7877): Editor makes, runs and deletes automations, tags and
-    // notes contacts and uploads message files; Viewer only reads.
+    // notes contacts, uploads message files and answers comments; Viewer only reads.
     expect(await grantsOf(EDITOR_ROLE_NAME)).toEqual(
       [
         TENANCY_PERMISSIONS.ORGANIZATION_READ,
@@ -219,6 +219,7 @@ describe('team organization provisioning (database)', () => {
         APP_PERMISSIONS.AUTOMATION_DELETE,
         APP_PERMISSIONS.CONTACT_READ,
         APP_PERMISSIONS.CONTACT_UPDATE,
+        APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE,
       ].sort(),
     );
     expect(await grantsOf(VIEWER_ROLE_NAME)).toEqual(

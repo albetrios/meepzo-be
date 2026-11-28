@@ -74,13 +74,15 @@ export const APP_UNTESTED_META_FEATURES: readonly ChannelFeature[] = ['mark_seen
 
 /**
  * The ways to start an automation whose Meta test has not passed yet (P36): a story repost, an ad
- * comment, a Live comment and the 7-day ad window. Go-live refuses them (4.A AU4, a later row).
+ * comment, a Live comment, the 7-day ad window and a mention (feat-instagram-engage E-D11 — Meta's
+ * `mentions` payload, owner test EO1). Go-live refuses them (4.A AU4, a later row).
  */
 export const APP_UNTESTED_META_TRIGGER_TYPES: readonly string[] = [
   'story_repost',
   'ad_comment',
   'live_comment',
   'ad_message',
+  'mention',
 ];
 
 /** The message kinds whose Meta test on Unified Login has not passed yet (P36): quick replies, cards. */

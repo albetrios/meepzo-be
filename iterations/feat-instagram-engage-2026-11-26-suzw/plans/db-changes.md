@@ -13,7 +13,7 @@ erDiagram
   instagram_comment["instagram_comment · NEW · app.instagram_comments"]
   instagram_mention["instagram_mention · NEW · app.instagram_mentions"]
   instagram_account ||--o{ instagram_comment : "ADDED: receives"
-  instagram_media ||--o{ instagram_comment : "ADDED: is commented on"
+  instagram_media ||--o{ instagram_comment : "ADDED: is commented on (by Meta's media id, no key — AS-BUILT R1)"
   instagram_comment |o--o{ automation_comment_log : "ADDED: answered by"
   contact |o--o{ instagram_comment : "ADDED: wrote"
   instagram_account ||--o{ instagram_mention : "ADDED: is mentioned in"
@@ -29,6 +29,9 @@ erDiagram
 - **Sources** — B:5-8, B:23, B:32-33, B:38, B:42.
 - **Added / Replaced** — new; the per-automation comment log stays (E1).
 - **Open** — none: every comment ([E-D2](decisions.md)), kept 90 days ([E-D3](decisions.md)).
+- **As built (R1)** — `instagram_media_id`: our media row, nullable → **Meta's media id, NOT NULL, no key** (a comment
+  can arrive before its post is stored; stored media has no public id, [E-D13](decisions.md)); `reply_state`:
+  `none · automation · team` → **`none · team` stored, `automation` derived at read** from the comment log (K1).
 
 ```mermaid
 erDiagram
@@ -36,7 +39,7 @@ erDiagram
     id id PK
     id organization_id FK
     id channel_account_id FK
-    id instagram_media_id FK
+    text instagram_media_id "Meta's media id (was FK — AS-BUILT R1)"
     text instagram_comment_id
     text parent_comment_id "a reply's parent"
     id contact_id FK
@@ -47,7 +50,7 @@ erDiagram
     boolean is_hidden
     datetime hidden_at
     datetime deleted_at "soft delete (B:32)"
-    choice reply_state "none · automation · team"
+    choice reply_state "none · team stored; automation derived (AS-BUILT R1)"
     datetime replied_at
     id replied_by_user_id FK
     datetime created_at
@@ -62,6 +65,10 @@ erDiagram
 - **Table** — `app.instagram_mentions` ([E-D5](decisions.md)).
 - **Sources** — B:9-10, B:23-24, B:36-37, B:45.
 - **Added / Replaced** — new.
+- **As built (R2, R4)** — `mentioned_by_username` ≤ 64 (`CONTACT_USERNAME_MAX_LENGTH`); the text cap 2,200 is the
+  shared `INSTAGRAM_TEXT_MAX_CHARACTERS`. CHANGED `app.automations`: + `mention_sources TEXT[] NOT NULL DEFAULT
+  {caption,comment}` ([E-D9](decisions.md)); the trigger-type CHECKs on automations and runs + `mention`; the webhook
+  event-kind CHECK + `mention`.
 - **Open** — Meta's payload and text reads under Unified Login (E7, owner test EO1). Settled: kept 90 days ([E-D3](decisions.md)); both sources start the `mention` trigger ([E-D4](decisions.md)); columns as the route review § 2.3 ([E-D7](decisions.md)).
 
 ```mermaid

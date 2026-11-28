@@ -4,6 +4,7 @@ import {
   chooseCommentAutomation,
   chooseExactSourceAutomation,
   chooseMessageAutomation,
+  chooseMentionAutomation,
   chooseTagAutomation,
   matchAutomationKeyword,
   matchesAutomationKeywords,
@@ -285,5 +286,38 @@ describe('the answer a DM carries (D18)', () => {
   it('the phone: the quick reply, then the typed text', () => {
     expect(pickPhoneAnswer({ quickReplyPayload: '+15550100123', text: 'x' })).toBe('+15550100123');
     expect(pickPhoneAnswer({ quickReplyPayload: null, text: '555 010 0123' })).toBe('555 010 0123');
+  });
+});
+
+describe('chooseMentionAutomation (feat-instagram-engage IM3)', () => {
+  it('the oldest live mention automation whose sources hold the mention’s, never another way to start', () => {
+    const captionOnly = candidate({
+      trigger_type: 'mention',
+      mention_sources: ['caption'],
+      ageInMinutes: 30,
+    });
+    const both = candidate({
+      trigger_type: 'mention',
+      mention_sources: ['caption', 'comment'],
+      ageInMinutes: 10,
+    });
+    const storyMention = candidate({ trigger_type: 'story_mention', ageInMinutes: 60 });
+    const candidates = [both, storyMention, captionOnly];
+
+    expect(chooseMentionAutomation({ candidates, source: 'caption' })).toEqual({
+      automation: captionOnly,
+      triggerType: 'mention',
+    });
+    expect(chooseMentionAutomation({ candidates, source: 'comment' })?.automation).toBe(both);
+  });
+
+  it('a row without stored sources takes both; none of the source → null', () => {
+    const legacy = candidate({ trigger_type: 'mention' });
+    expect(chooseMentionAutomation({ candidates: [legacy], source: 'comment' })?.automation).toBe(
+      legacy,
+    );
+    const captionOnly = candidate({ trigger_type: 'mention', mention_sources: ['caption'] });
+    expect(chooseMentionAutomation({ candidates: [captionOnly], source: 'comment' })).toBeNull();
+    expect(chooseMentionAutomation({ candidates: [], source: 'caption' })).toBeNull();
   });
 });

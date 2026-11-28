@@ -173,6 +173,21 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapUncountedPaginated(schemas.instagramStorySchema, [schemas.instagramStoryExample]),
     example: null,
   },
+  // ── Mentions and tagged media (feat-instagram-engage routes 180–181) ──
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/mentions': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramMentionSchema, [
+      schemas.instagramMentionExample,
+    ]),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramTaggedMediaSchema, [
+      schemas.instagramTaggedMediaExample,
+    ]),
+    example: null,
+  },
   // ── Meta callbacks (PUBLIC, signed_request; route 17 outside the envelope, MC16) ──
   'POST /api/v1/app/social/channel-connections/{provider}/deauthorize': {
     statusCode: 200,
@@ -509,6 +524,38 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
   'DELETE /api/v1/app/social/instagram/conversations/{instagram_conversation_id}/notes/{instagram_conversation_note_id}':
+    {
+      statusCode: 204,
+      schema: null,
+      example: null,
+    },
+  // The comment inbox (feat-instagram-engage routes-final § 1, routes 175–179).
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(schemas.instagramCommentSchema, [
+      schemas.instagramCommentExample,
+    ]),
+    example: null,
+  },
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(schemas.instagramCommentSchema, schemas.instagramCommentExample),
+      example: null,
+    },
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/hide':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(schemas.instagramCommentSchema, schemas.instagramCommentExample),
+      example: null,
+    },
+  'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(schemas.instagramCommentSchema, schemas.instagramCommentExample),
+      example: null,
+    },
+  'DELETE /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}':
     {
       statusCode: 204,
       schema: null,

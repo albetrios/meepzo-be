@@ -1,0 +1,394 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import type { MetaUsageDecision } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
+import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import type { InstagramCommentViewRow } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
+import {
+  type InstagramCommentMetaClient,
+  InstagramCommentService,
+} from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
+import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
+
+// Hoisted with the mocks below: the service builds its repository inside each unit.
+const { commentRepository } = vi.hoisted(() => ({
+  commentRepository: {
+    list: vi.fn(),
+    findLiveViewByPublicId: vi.fn(),
+    insertOnce: vi.fn(),
+    update: vi.fn(),
+  },
+}));
+
+vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    // The unit lane has no Postgres: the unit of work runs the callback directly.
+    withAppDatabaseContext: vi.fn(
+      async ({ callback }: { callback: (databaseHandle: unknown) => Promise<unknown> }) =>
+        callback({}),
+    ),
+  };
+});
+vi.mock(
+  '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js',
+  () => ({
+    InstagramCommentRepository: vi.fn(function commentRepositoryStandIn() {
+      return commentRepository;
+    }),
+  }),
+);
+
+const ORGANIZATION_PUBLIC_ID = 'org_a1b2c3d4e5f6g7h8i9j0k';
+const ACCOUNT_PUBLIC_ID = 'cha_k7x9m2pqr4w8n1v3a1b2c';
+const COMMENT_PUBLIC_ID = 'igco_m3n5p7q9r2s4t6v8w1x3y';
+const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: ORGANIZATION_PUBLIC_ID });
+const caller = { scope, userPublicId: 'usr_a1b2c3d4e5f6g7h8i9j0k' };
+const target = { channelAccountPublicId: ACCOUNT_PUBLIC_ID, commentPublicId: COMMENT_PUBLIC_ID };
+
+/** A comment view row as the repository reads it, any column overridden. */
+function commentRow(overrides: Partial<InstagramCommentViewRow> = {}): InstagramCommentViewRow {
+  const at = new Date('2026-11-27T10:00:00.000Z');
+  return {
+    id: 1,
+    public_id: COMMENT_PUBLIC_ID,
+    organization_id: 7,
+    channel_account_id: 3,
+    instagram_media_id: '17900000000000001',
+    instagram_comment_id: '17800000000000001',
+    parent_instagram_comment_id: null,
+    contact_id: 9,
+    commenter_username: 'pune.bakes',
+    commenter_instagram_user_id: '17841400000000001',
+    text: 'Price for the large box?',
+    commented_at: at,
+    is_hidden: false,
+    hidden_at: null,
+    reply_state: 'none',
+    replied_at: null,
+    replied_by_user_id: null,
+    deleted_at: null,
+    created_at: at,
+    updated_at: at,
+    channel_account_public_id: ACCOUNT_PUBLIC_ID,
+    media_permalink: null,
+    media_thumbnail_url: null,
+    contact_public_id: 'con_q2w4e6r8t1y3u5i7o9p2a',
+    automation_reply: null,
+    ...overrides,
+  };
+}
+
+/** The account's send access, sendable unless told otherwise. */
+function sendAccess(overrides: Partial<InstagramSendAccess> = {}): InstagramSendAccess {
+  return {
+    channelAccount: { organizationId: 7, channelAccountId: 3 },
+    channelAccountPublicId: ACCOUNT_PUBLIC_ID,
+    channelConnection: { organizationId: 7, channelConnectionId: 5 },
+    channelConnectionPublicId: 'chc_a1b2c3d4e5f6g7h8i9j0k',
+    clientBusinessId: null,
+    instagramUserId: '17841400000000099',
+    encryptedAccessToken: 'ciphertext',
+    isSendable: true,
+    ...overrides,
+  };
+}
+
+/** A Meta refusal with a code (and subcode), as the client throws it. */
+function metaError({
+  code,
+  subcode = null,
+  category = 'http_4xx',
+}: {
+  code: number | null;
+  subcode?: number | null;
+  category?: 'http_4xx' | 'http_5xx' | 'timeout';
+}): MetaGraphApiError {
+  return new MetaGraphApiError({
+    errorClass: code === 190 ? 'auth' : category === 'http_4xx' ? 'refused' : 'outage',
+    category,
+    ...(category === 'timeout' ? {} : { httpStatus: category === 'http_5xx' ? 500 : 400 }),
+    details: { code, subcode, type: 'OAuthException', fbtraceId: null },
+    fallbackMessage: 'Instagram failed',
+  });
+}
+
+/** The reason and status a refused call answered. */
+async function refusalOf(
+  promise: Promise<unknown>,
+): Promise<{ status: number | undefined; reason: string | undefined; field?: string }> {
+  try {
+    await promise;
+  } catch (error) {
+    const typed = error as {
+      statusCode?: number;
+      reason?: string;
+      errors?: { field: string }[];
+    };
+    return {
+      status: typed.statusCode,
+      reason: typed.reason,
+      ...(typed.errors?.[0] ? { field: typed.errors[0].field } : {}),
+    };
+  }
+  throw new Error('expected a refusal');
+}
+
+function setup({
+  organizationType = 'TEAM',
+  access = sendAccess(),
+  pace = { pace: 'normal', waitUntil: null },
+}: {
+  organizationType?: string;
+  access?: InstagramSendAccess;
+  pace?: MetaUsageDecision;
+} = {}) {
+  const metaClient = {
+    reply: vi.fn(async () => ({ instagramCommentReplyId: '17800000000000777' })),
+    hide: vi.fn(async () => undefined),
+    unhide: vi.fn(async () => undefined),
+    delete: vi.fn(async () => undefined),
+  };
+  const breakPort = {
+    markConnectionBroken: vi.fn(async () => true),
+    markAccountBroken: vi.fn(async () => true),
+  };
+  const organizationService = {
+    requireOrganizationByPublicId: vi.fn(async () => ({
+      id: 7,
+      public_id: ORGANIZATION_PUBLIC_ID,
+      name: 'Acme',
+      slug: 'acme',
+      type: organizationType,
+      stripe_customer_id: null,
+    })),
+    resolveUserInternalIdByPublicId: vi.fn(async () => 21),
+    resolveUserPublicIdsByInternalIds: vi.fn(
+      async () => new Map([[21, 'usr_a1b2c3d4e5f6g7h8i9j0k']]),
+    ),
+  };
+  const sendAccessService = {
+    readSendAccess: vi.fn(async () => access),
+    readSendPace: vi.fn(async () => pace),
+    buildUsageRecorder: vi.fn(() => vi.fn()),
+  };
+  const service = new InstagramCommentService({
+    organizationService,
+    sendAccessService,
+    breakPort,
+    metaClient: metaClient as unknown as InstagramCommentMetaClient,
+  });
+  return { service, metaClient, breakPort, organizationService, sendAccessService };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  commentRepository.findLiveViewByPublicId.mockResolvedValue(commentRow());
+  commentRepository.update.mockResolvedValue(undefined);
+});
+
+describe('InstagramCommentService — the list (route 175)', () => {
+  it('reads one page of the account with the filters and names the repliers by public id', async () => {
+    const { service } = setup();
+    commentRepository.list.mockResolvedValue({
+      items: [commentRow({ reply_state: 'team', replied_at: new Date(), replied_by_user_id: 21 })],
+      limit: 25,
+      has_more: false,
+      next_cursor: null,
+    });
+
+    const page = await service.listComments({
+      scope,
+      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
+      query: { mediaId: '17900000000000001', answered: 'team', limit: 25, after: undefined },
+    });
+
+    expect(commentRepository.list).toHaveBeenCalledWith({
+      organizationId: 7,
+      channelAccountId: 3,
+      instagramMediaId: '17900000000000001',
+      answered: 'team',
+      limit: 25,
+      after: undefined,
+    });
+    expect(page.items[0]).toMatchObject({
+      id: COMMENT_PUBLIC_ID,
+      reply_state: 'team',
+      replied_by_user_id: 'usr_a1b2c3d4e5f6g7h8i9j0k',
+    });
+  });
+});
+
+describe('InstagramCommentService — the writes (routes 176–179)', () => {
+  it('replies through Meta with the comment’s Meta id, then saves the team’s reply', async () => {
+    const { service, metaClient } = setup();
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'DM sent!' } });
+
+    expect(metaClient.reply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        encryptedAccessToken: 'ciphertext',
+        instagramCommentId: '17800000000000001',
+        text: 'DM sent!',
+      }),
+    );
+    expect(commentRepository.update).toHaveBeenCalledWith({
+      organizationId: 7,
+      comment: expect.objectContaining({ id: 1 }),
+      change: { reply_state: 'team', replied_at: expect.any(Date), replied_by_user_id: 21 },
+    });
+    expect(result.changed).toBe(true);
+  });
+
+  it('answers a hidden comment’s hide, and a shown comment’s unhide, unchanged with no Meta call', async () => {
+    const { service, metaClient } = setup();
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(
+      commentRow({ is_hidden: true, hidden_at: new Date() }),
+    );
+    expect((await service.hideComment({ caller, target })).changed).toBe(false);
+
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(commentRow());
+    expect((await service.unhideComment({ caller, target })).changed).toBe(false);
+
+    expect(metaClient.hide).not.toHaveBeenCalled();
+    expect(metaClient.unhide).not.toHaveBeenCalled();
+    expect(commentRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('hides, unhides and deletes through Meta, then saves the state', async () => {
+    const { service, metaClient } = setup();
+    await service.hideComment({ caller, target });
+    expect(commentRepository.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ change: { is_hidden: true, hidden_at: expect.any(Date) } }),
+    );
+
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(
+      commentRow({ is_hidden: true, hidden_at: new Date() }),
+    );
+    await service.unhideComment({ caller, target });
+    expect(commentRepository.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ change: { is_hidden: false, hidden_at: null } }),
+    );
+
+    commentRepository.findLiveViewByPublicId
+      .mockResolvedValueOnce(commentRow())
+      .mockResolvedValueOnce(null);
+    await service.deleteComment({ caller, target });
+    expect(commentRepository.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+    );
+    expect(metaClient.hide).toHaveBeenCalledTimes(1);
+    expect(metaClient.unhide).toHaveBeenCalledTimes(1);
+    expect(metaClient.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a personal organization (422), another account’s or a deleted comment (404)', async () => {
+    expect(
+      await refusalOf(
+        setup({ organizationType: 'PERSONAL' }).service.hideComment({ caller, target }),
+      ),
+    ).toMatchObject({ status: 422 });
+
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(null);
+    const { service, metaClient } = setup();
+    expect(await refusalOf(service.hideComment({ caller, target }))).toEqual({
+      status: 404,
+      reason: 'instagram_comment_not_found',
+    });
+    expect(metaClient.hide).not.toHaveBeenCalled();
+  });
+
+  it('refuses an account that is not connected (409) and Meta’s usage wait (503) before any call', async () => {
+    const notConnected = setup({ access: sendAccess({ isSendable: false }) });
+    expect(await refusalOf(notConnected.service.hideComment({ caller, target }))).toEqual({
+      status: 409,
+      reason: 'instagram_not_connected',
+    });
+    const waiting = setup({ pace: { pace: 'wait', waitUntil: new Date(Date.now() + 90_000) } });
+    expect(await refusalOf(waiting.service.hideComment({ caller, target }))).toEqual({
+      status: 503,
+      reason: 'instagram_unavailable',
+    });
+    expect(notConnected.metaClient.hide).not.toHaveBeenCalled();
+    expect(waiting.metaClient.hide).not.toHaveBeenCalled();
+  });
+
+  it('breaks the connection on Meta’s 190 and answers 409 with nothing saved', async () => {
+    const { service, metaClient, breakPort } = setup();
+    metaClient.hide.mockRejectedValue(metaError({ code: 190 }));
+
+    expect(await refusalOf(service.hideComment({ caller, target }))).toEqual({
+      status: 409,
+      reason: 'instagram_not_connected',
+    });
+    expect(breakPort.markConnectionBroken).toHaveBeenCalledTimes(1);
+    expect(commentRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when Meta is down, with nothing saved', async () => {
+    const { service, metaClient } = setup();
+    metaClient.delete.mockRejectedValue(metaError({ code: null, category: 'http_5xx' }));
+
+    expect(await refusalOf(service.deleteComment({ caller, target }))).toEqual({
+      status: 503,
+      reason: 'instagram_unavailable',
+    });
+    expect(commentRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('marks a comment Meta no longer has deleted: 404 on a hide, done on a delete', async () => {
+    const { service, metaClient } = setup();
+    metaClient.hide.mockRejectedValue(metaError({ code: 100, subcode: 33 }));
+    expect(await refusalOf(service.hideComment({ caller, target }))).toEqual({
+      status: 404,
+      reason: 'instagram_comment_not_found',
+    });
+    expect(commentRepository.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+    );
+
+    metaClient.delete.mockRejectedValue(metaError({ code: 100, subcode: 33 }));
+    await expect(service.deleteComment({ caller, target })).resolves.toBeUndefined();
+  });
+
+  it('answers a reply Meta may have taken unchanged (never sent twice), and its refused text 400', async () => {
+    const { service, metaClient } = setup();
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    const maybe = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+    expect(maybe).toMatchObject({ changed: false, comment: { reply_state: 'none' } });
+    expect(commentRepository.update).not.toHaveBeenCalled();
+
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: 100 }));
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi' } })),
+    ).toMatchObject({ status: 400, field: 'text' });
+  });
+
+  it('stores a webhook comment once with its text cut to 2,200 characters', async () => {
+    const { service } = setup();
+    commentRepository.insertOnce.mockResolvedValue(true);
+
+    await service.recordWebhookComment({
+      databaseHandle: {} as never,
+      organizationId: 7,
+      channelAccountId: 3,
+      contactId: 9,
+      instagramCommentId: '17800000000000001',
+      instagramMediaId: '17900000000000001',
+      parentInstagramCommentId: '17800000000000000',
+      username: 'pune.bakes',
+      commenterInstagramUserId: '17841400000000001',
+      text: 'x'.repeat(2300),
+      commentedAt: new Date('2026-11-27T10:00:00.000Z'),
+    });
+
+    const [values] = commentRepository.insertOnce.mock.calls[0] as [Record<string, unknown>];
+    expect(values).toMatchObject({
+      organization_id: 7,
+      channel_account_id: 3,
+      parent_instagram_comment_id: '17800000000000000',
+      public_id: expect.stringMatching(/^igco_[a-z0-9]{21}$/),
+    });
+    expect((values.text as string).length).toBe(2200);
+  });
+});

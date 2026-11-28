@@ -2,6 +2,7 @@ import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/c
 import type {
   AutomationAlsoStartFrom,
   AutomationDefaultReplyMode,
+  AutomationMentionSource,
   AutomationNextPostStatus,
   AutomationStatus,
   AutomationTargetScope,
@@ -35,6 +36,7 @@ interface AutomationSerializableRow {
   starter_questions: string[];
   ad_id: string | null;
   trigger_tag: string | null;
+  mention_sources: readonly string[];
   default_reply_mode: string | null;
   is_public_reply_enabled: boolean;
   public_reply_texts: string[];
@@ -137,6 +139,7 @@ export function serializeAutomation({
     starter_questions: [...automation.starter_questions],
     ad_id: automation.ad_id,
     trigger_tag: automation.trigger_tag,
+    mention_sources: [...automation.mention_sources] as AutomationMentionSource[],
     default_reply_mode: automation.default_reply_mode as AutomationDefaultReplyMode | null,
     is_public_reply_enabled: automation.is_public_reply_enabled,
     public_reply_texts: [...automation.public_reply_texts],

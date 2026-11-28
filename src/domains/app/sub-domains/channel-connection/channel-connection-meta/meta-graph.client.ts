@@ -34,7 +34,7 @@ export const META_GRAPH_VERSION = 'v27.0';
 /** The host of every Graph call: Unified Login's code exchange and every call with a stored token. */
 export const META_GRAPH_BASE_URL = 'https://graph.facebook.com';
 /**
- * The seven webhook fields every connected account is subscribed to (feat-instagram-dm-sending WC-30,
+ * The eight webhook fields every connected account is subscribed to (feat-instagram-dm-sending WC-30,
  * plan §25.7): Meta lets them differ per app, never per account.
  */
 export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
@@ -46,6 +46,9 @@ export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
   'message_reactions',
   // Her read receipts — the team inbox's `seen` (feat-instagram-inbox CV9, WC-15 — ROUTE row R11).
   'messaging_seen',
+  // The account's @mentions in other accounts' captions and comments (feat-instagram-engage IM1,
+  // WC-2 — ROUTE row R6).
+  'mentions',
 ] as const;
 
 /** An Instagram professional account's profile fields (the pick's read, the profile refresh). */
@@ -488,7 +491,7 @@ async function listInstagramEdge<TItem extends { id: string }>({
   fields,
 }: {
   options: ListInstagramItemsOptions;
-  edge: 'media' | 'stories' | 'live_media';
+  edge: 'media' | 'stories' | 'live_media' | 'tags';
   fields: string;
 }): Promise<InstagramGraphPage<TItem>> {
   const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
@@ -566,6 +569,147 @@ export async function listInstagramLiveMedia(
   options: ListInstagramItemsOptions,
 ): Promise<InstagramGraphPage<{ id: string }>> {
   return listInstagramEdge<{ id: string }>({ options, edge: 'live_media', fields: 'id' });
+}
+
+/** A post or reel the account is tagged in, as Meta lists it (`/{ig-user-id}/tags`, feat-instagram-engage IM6). */
+export interface InstagramTaggedMediaGraphItem {
+  id: string;
+  /** The tagging account's username — the media's owner. */
+  username?: string;
+  caption?: string;
+  media_type?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+  permalink?: string;
+  timestamp?: string;
+}
+
+/** The fields of a tagged post (IM6) ⚠️ unverified against Meta — owner test EO1. */
+const INSTAGRAM_TAGGED_MEDIA_FIELDS =
+  'id,username,caption,media_type,media_url,thumbnail_url,permalink,timestamp';
+
+/**
+ * Lists one page of the posts the account is tagged in, live (`/{instagram_user_id}/tags`,
+ * feat-instagram-engage route 181, IM6).
+ *
+ * @remarks
+ * - **Algorithm:** `GET /v27.0/{id}/tags?fields=…&limit=…&after=…` with the token in the
+ *   `Authorization` header; items without an id are dropped.
+ * - **Failure modes:** as {@link listInstagramMedia}.
+ * - **Side effects:** one Instagram call; nothing is stored.
+ * - **Notes:** the fields are unverified against Meta (owner test EO1).
+ */
+export async function listInstagramTaggedMedia(
+  options: ListInstagramItemsOptions,
+): Promise<InstagramGraphPage<InstagramTaggedMediaGraphItem>> {
+  return listInstagramEdge<InstagramTaggedMediaGraphItem>({
+    options,
+    edge: 'tags',
+    fields: INSTAGRAM_TAGGED_MEDIA_FIELDS,
+  });
+}
+
+/** What Meta answers for a mention's caption or comment (feat-instagram-engage IM2). */
+export interface InstagramMentionGraphText {
+  /** The caption's or comment's text; `null` when Meta sent none. */
+  text: string | null;
+  /** The writer's username; `null` when Meta sent none. */
+  username: string | null;
+  /** Meta's time of the caption or comment; `null` when Meta sent none or an unreadable one. */
+  timestamp: Date | null;
+  /** The media's permalink (a caption mention only). */
+  permalink: string | null;
+  /** The media's type, lower case (a caption mention only). */
+  mediaType: string | null;
+}
+
+/** A Graph time as a `Date`, or `null` when absent or unreadable. */
+function readAnswerTime(value: unknown): Date | null {
+  const text = readAnswerText(value);
+  if (text === null) return null;
+  const time = new Date(text);
+  return Number.isNaN(time.getTime()) ? null : time;
+}
+
+/**
+ * Reads the caption the account was @mentioned in (`GET /{ig-user-id}?fields=mentioned_media.media_id(…)`,
+ * feat-instagram-engage IM2) — once, at intake.
+ *
+ * @remarks
+ * - **Algorithm:** one call asking `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type}`.
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_media` → all `null`.
+ * - **Side effects:** one Instagram call.
+ * - **Notes:** ⚠️ the field shape is unverified against Meta under Unified Login (owner test EO1);
+ *   the caller fails open — a failed read stores the mention without its text.
+ */
+export async function readInstagramMentionedMedia({
+  encryptedAccessToken,
+  instagramUserId,
+  instagramMediaId,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  instagramMediaId: string;
+} & MetaGraphCallTracing): Promise<InstagramMentionGraphText> {
+  const answer = await callMetaGraphWithToken<{ mentioned_media?: Record<string, unknown> }>({
+    encryptedAccessToken,
+    path: encodeURIComponent(instagramUserId),
+    query: {
+      fields: `mentioned_media.media_id(${instagramMediaId}){caption,username,timestamp,permalink,media_type}`,
+    },
+    requestId,
+    recordUsage,
+  });
+  const media = answer.mentioned_media ?? {};
+  return {
+    text: readAnswerText(media.caption),
+    username: readAnswerText(media.username),
+    timestamp: readAnswerTime(media.timestamp),
+    permalink: readAnswerText(media.permalink),
+    mediaType: readAnswerText(media.media_type)?.toLowerCase() ?? null,
+  };
+}
+
+/**
+ * Reads the comment the account was @mentioned in (`GET /{ig-user-id}?fields=mentioned_comment.comment_id(…)`,
+ * feat-instagram-engage IM2) — once, at intake.
+ *
+ * @remarks
+ * - **Algorithm:** one call asking `mentioned_comment.comment_id({comment_id}){text,username,timestamp}`.
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → all `null`.
+ * - **Side effects:** one Instagram call.
+ * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open.
+ */
+export async function readInstagramMentionedComment({
+  encryptedAccessToken,
+  instagramUserId,
+  instagramCommentId,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  instagramCommentId: string;
+} & MetaGraphCallTracing): Promise<InstagramMentionGraphText> {
+  const answer = await callMetaGraphWithToken<{ mentioned_comment?: Record<string, unknown> }>({
+    encryptedAccessToken,
+    path: encodeURIComponent(instagramUserId),
+    query: {
+      fields: `mentioned_comment.comment_id(${instagramCommentId}){text,username,timestamp}`,
+    },
+    requestId,
+    recordUsage,
+  });
+  const comment = answer.mentioned_comment ?? {};
+  return {
+    text: readAnswerText(comment.text),
+    username: readAnswerText(comment.username),
+    timestamp: readAnswerTime(comment.timestamp),
+    permalink: null,
+    mediaType: null,
+  };
 }
 
 /**
@@ -728,12 +872,12 @@ function assertInstagramSuccessAnswer({
 }
 
 /**
- * Subscribes the account to the seven webhook fields of {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}
+ * Subscribes the account to the eight webhook fields of {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}
  * (`POST /{instagram_user_id}/subscribed_apps`, WC-30, IA8).
  *
  * @remarks
  * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps?subscribed_fields=comments,live_comments,
- *   messages,messaging_postbacks,messaging_referral,message_reactions` with the token in the
+ *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions` with the token in the
  *   `Authorization` header; Instagram answers `{ success: true }`.
  * - **Failure modes:** `MetaGraphApiError`; any answer but `success: true` → `outage`.
  * - **Side effects:** one Instagram call — Meta starts sending this account's events.
@@ -1234,7 +1378,67 @@ export async function replyToInstagramComment({
  * - **Side effects:** one Instagram call — the comment is hidden from everyone but its writer.
  * - **Notes:** safe to repeat; the reply lane's claim keeps it single.
  */
-export async function hideInstagramComment({
+export async function hideInstagramComment(
+  options: { encryptedAccessToken: string; instagramCommentId: string } & MetaGraphCallTracing,
+): Promise<void> {
+  await setInstagramCommentHidden({ ...options, isHidden: true });
+}
+
+/**
+ * Shows a hidden comment again (`POST /{comment_id}?hide=false`) — the comment inbox's unhide
+ * (feat-instagram-engage routes-final IC3, route 178).
+ *
+ * @remarks
+ * - **Algorithm:** as {@link hideInstagramComment}, with `hide=false`.
+ * - **Failure modes:** as {@link hideInstagramComment}.
+ * - **Side effects:** one Instagram call — the comment is visible to everyone again.
+ * - **Notes:** safe to repeat.
+ */
+export async function unhideInstagramComment(
+  options: { encryptedAccessToken: string; instagramCommentId: string } & MetaGraphCallTracing,
+): Promise<void> {
+  await setInstagramCommentHidden({ ...options, isHidden: false });
+}
+
+/** The one hide call behind {@link hideInstagramComment} and {@link unhideInstagramComment}. */
+async function setInstagramCommentHidden({
+  encryptedAccessToken,
+  instagramCommentId,
+  isHidden,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramCommentId: string;
+  isHidden: boolean;
+} & MetaGraphCallTracing): Promise<void> {
+  const answer = await callMetaGraphWithToken<{ success?: unknown }>({
+    encryptedAccessToken,
+    path: encodeURIComponent(instagramCommentId),
+    query: { hide: isHidden ? 'true' : 'false' },
+    method: 'POST',
+    requestId,
+    recordUsage,
+  });
+  assertInstagramSuccessAnswer({
+    answer,
+    operation: isHidden ? 'the comment hide' : 'the comment unhide',
+  });
+}
+
+/**
+ * Deletes a comment under the account's post (`DELETE /{comment_id}`) — the comment inbox's
+ * delete (feat-instagram-engage routes-final IC3, IC4, route 179).
+ *
+ * @remarks
+ * - **Algorithm:** `DELETE /v27.0/{comment_id}` with the token in the `Authorization` header;
+ *   Instagram answers `{ success: true }`.
+ * - **Failure modes:** `MetaGraphApiError` (code 100 when the comment is already gone — the caller
+ *   reads it as deleted); any answer but `success: true` → `outage` (malformed answer).
+ * - **Side effects:** one Instagram call — the comment is removed for everyone.
+ * - **Notes:** safe to repeat (a second call answers the gone comment's error).
+ */
+export async function deleteInstagramComment({
   encryptedAccessToken,
   instagramCommentId,
   requestId,
@@ -1246,12 +1450,11 @@ export async function hideInstagramComment({
   const answer = await callMetaGraphWithToken<{ success?: unknown }>({
     encryptedAccessToken,
     path: encodeURIComponent(instagramCommentId),
-    query: { hide: 'true' },
-    method: 'POST',
+    method: 'DELETE',
     requestId,
     recordUsage,
   });
-  assertInstagramSuccessAnswer({ answer, operation: 'the comment hide' });
+  assertInstagramSuccessAnswer({ answer, operation: 'the comment delete' });
 }
 
 /** What a comment read answers: whether it is still there to answer, and whether it is hidden. */

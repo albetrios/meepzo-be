@@ -16,6 +16,7 @@ Add-only; a changed mind is a new row that supersedes an old one.
 | E-D10 | Kickoff R4 — route 181's answer for a broken connection | `404 instagram_reconnect_required` (as the media pickers) · `409 instagram_not_connected` | **`404 instagram_reconnect_required`** — one rule for every live Meta read | 2026-11-28 | user | RED |
 | E-D11 | Kickoff R6 — a caption mention without an open window; going live before EO1 | no run + gate · no run, no gate · run row + gate | **no run, logged `no_message_path`; the `mention` trigger cannot go live until owner test EO1 passes** (as the other untested ways to start) | 2026-11-28 | user | RED |
 | E-D12 | Kickoff R6 — who a mention can start a run for (Meta's payload has a username, no user id) | existing contacts only · a contact by username | **existing contacts only**, matched by username; every mention is still stored and listed | 2026-11-28 | user | RED |
+| E-D13 | Kickoff R3 — route 175's paging and post filter | `after` + Meta's media id · `cursor` + a new media public id | **`after`** (every list route) **and Meta's media id** (stored media has no public id); DELETE answers `204` (the method-status policy) | 2026-11-28 | user | RED |
 
 ## Owner items (need the Meta dev app — not code)
 

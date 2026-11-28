@@ -40,6 +40,10 @@ import type {
 import { InstagramAccountErasureService } from './sub-domains/instagram-account/instagram-account-erasure.service.js';
 import { InstagramMediaRepository } from './sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
 import { InstagramMediaService } from './sub-domains/instagram-account/instagram-media/instagram-media.service.js';
+import { InstagramCommentService } from './sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
+import { InstagramCommentRepository } from './sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
+import { InstagramMentionRepository } from './sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
+import { InstagramMentionService } from './sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
 import {
   ChannelConnectionMetaCallbackService,
   channelConnectionMetaCallbackTeamAlert,
@@ -192,6 +196,8 @@ export type AppContainer = {
   instagramAccountService: InstagramAccountService;
   instagramAccountSettingsService: InstagramAccountSettingsService;
   instagramMediaService: InstagramMediaService;
+  /** Routes 180–181 — the mention list and the tagged media (feat-instagram-engage § 2). */
+  instagramMentionService: InstagramMentionService;
   /** Route 154 — the owner's message-access re-check (feat-meta-connect-flow IG2). */
   instagramAccountMessageAccessService: InstagramAccountMessageAccessService;
   instagramAccountErasureService: InstagramAccountErasureService;
@@ -215,6 +221,8 @@ export type AppContainer = {
   instagramConversationMessageService: InstagramConversationMessageService;
   /** The team's notes on a conversation (feat-instagram-inbox § 2.C, ROUTE row R9): routes 167–169. */
   instagramConversationNoteService: InstagramConversationNoteService;
+  /** The comment inbox (feat-instagram-engage § 1, ROUTE row R3): routes 175–179. */
+  instagramCommentService: InstagramCommentService;
   /** The organization's saved replies (feat-instagram-inbox § 3, ROUTE row R10): routes 170–174. */
   savedReplyService: SavedReplyService;
   /** Broadcasts (§ 7.A, ROUTE row R22): routes 70–76, the send, the segment delete's draft step. */
@@ -543,6 +551,12 @@ function createInstagramMediaAndErasureServices(options: {
     options.instagramAccountService,
     options.channelConnectionService,
   );
+  // Routes 180–181 (feat-instagram-engage § 2): the stored mentions and the live tagged media.
+  const instagramMentionService = new InstagramMentionService(
+    new InstagramMentionRepository(),
+    options.instagramAccountService,
+    instagramMediaService,
+  );
   const instagramAccountErasureService = new InstagramAccountErasureService(
     options.instagramAccountService,
     instagramMediaService,
@@ -563,6 +577,7 @@ function createInstagramMediaAndErasureServices(options: {
   );
   return {
     instagramMediaService,
+    instagramMentionService,
     instagramAccountErasureService,
     channelConnectionMetaCallbackService,
   };
@@ -646,6 +661,10 @@ function createContactServices({
     (input) => contactTagEventService.deleteContactTagEvents(input),
     // Her team-inbox conversation, its messages, notes and copied files (feat-instagram-inbox CV11).
     (input) => conversationErasureService.eraseContactConversation(input),
+    // Her comments keep their place but lose her text and name (feat-instagram-engage IC5).
+    async ({ organizationId, contactId }) => {
+      await new InstagramCommentRepository().eraseContactComments({ organizationId, contactId });
+    },
     // Her waiting messages cancelled in the erase's commit (CT11, AC-5.12) — every channel's.
     async ({ organizationId, contactId }) => {
       for (const port of Object.values(channelSendingPorts)) {
@@ -1192,17 +1211,22 @@ function createInstagramConversationServices({
   | 'instagramConversationMessageService'
   | 'instagramConversationNoteService'
   | 'savedReplyService'
+  | 'instagramCommentService'
 > {
   // The messages (R8): the thread, the direct team reply, reactions, typing and mark seen — the
   // send core's guards and breaks, no lane.
+  const breakPort = {
+    markConnectionBroken: (
+      input: Parameters<ChannelConnectionService['markConnectionBroken']>[0],
+    ) => channelConnectionService.markConnectionBroken(input),
+    markAccountBroken: (input: Parameters<ChannelAccountService['markAccountBroken']>[0]) =>
+      channelAccountService.markAccountBroken(input),
+  };
   const instagramConversationMessageService = new InstagramConversationMessageService({
     organizationService,
     sendAccessService: sendAccess.instagramSendAccessService,
     laneService: sending.instagramSendLaneService,
-    breakPort: {
-      markConnectionBroken: (input) => channelConnectionService.markConnectionBroken(input),
-      markAccountBroken: (input) => channelAccountService.markAccountBroken(input),
-    },
+    breakPort,
     attachmentService: sendAccess.instagramAttachmentService,
     filePort: messageFilePort ?? { findUsableMessageFile: async () => null },
     settingsService: instagramAccountSettingsService,
@@ -1219,6 +1243,13 @@ function createInstagramConversationServices({
     instagramConversationNoteService: new InstagramConversationNoteService(organizationService),
     // The saved replies (§ 3, ROUTE row R10): routes 170–174.
     savedReplyService: new SavedReplyService(new SavedReplyRepository(), organizationService),
+    // The comment inbox (feat-instagram-engage § 1, R3): routes 175–179 — the send core's guards
+    // and breaks, no lane (IC3).
+    instagramCommentService: new InstagramCommentService({
+      organizationService,
+      sendAccessService: sendAccess.instagramSendAccessService,
+      breakPort,
+    }),
   };
 }
 

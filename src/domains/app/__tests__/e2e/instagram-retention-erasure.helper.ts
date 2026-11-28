@@ -798,6 +798,19 @@ export async function writeConversationHistory(organizationId: number): Promise<
 }
 
 /**
+ * One comment per live contact on the account's posts (feat-instagram-engage R1) — so the organization
+ * delete is seen erasing `app.instagram_comments` too, before the intake writes them (R5).
+ */
+export async function writeInstagramCommentHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.instagram_comments
+      (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id, contact_id, text, commented_at)
+    SELECT 'igco_' || lpad(id::text, 21, '0'), organization_id, channel_account_id, '17900000000000001',
+           (17800000000000000 + id)::text, id, 'Price?', now()
+      FROM app.contacts WHERE organization_id = ${organizationId} AND deleted_at IS NULL`;
+}
+
+/**
  * One saved reply per organization (feat-instagram-inbox R5) — so the organization delete is seen erasing
  * `app.saved_replies` too, before its routes write them (R10).
  */
@@ -805,4 +818,17 @@ export async function writeSavedReplyHistory(organizationId: number): Promise<vo
   await operatorQuery`
     INSERT INTO app.saved_replies (public_id, organization_id, title, text)
     VALUES ('svr_' || lpad(${organizationId}::text, 21, '0'), ${organizationId}, 'Thanks', 'Thanks for writing!')`;
+}
+
+/**
+ * One caption mention per channel account (feat-instagram-engage R2) — so the organization delete is
+ * seen erasing `app.instagram_mentions` too, before the mention intake writes them (R6).
+ */
+export async function writeMentionHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.instagram_mentions (public_id, organization_id, channel_account_id, source,
+      instagram_media_id, mentioned_by_username, text, is_text_read, mentioned_at)
+    SELECT 'igmn_' || lpad(id::text, 21, '0'), organization_id, id, 'caption', '17900000000000001',
+           'a_fan', 'Love this @brand', true, now()
+      FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
 }

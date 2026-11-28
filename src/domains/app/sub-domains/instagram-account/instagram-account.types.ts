@@ -246,6 +246,10 @@ export interface InstagramWebhookProcessingAccount {
   isAutomationEnabled: boolean;
   /** The encrypted long-lived token — `null` unless the account is `connected` and has one. */
   encryptedAccessToken: string | null;
+  /** Its Instagram user id — the mention reads' path (feat-instagram-engage IM2). */
+  instagramUserId: string;
+  /** Its username — a mention by the account itself is not stored (IM1); `null` when unknown. */
+  username: string | null;
 }
 
 /**

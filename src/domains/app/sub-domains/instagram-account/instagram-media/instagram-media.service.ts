@@ -9,6 +9,8 @@ import {
   assertInstagramConfigured,
   listInstagramMedia,
   listInstagramStories,
+  listInstagramTaggedMedia,
+  type InstagramTaggedMediaGraphItem,
   readAnswerCount,
   readAnswerId,
   readAnswerText,
@@ -193,6 +195,31 @@ export class InstagramMediaService {
       limit: input.limit,
       nextCursor: page.nextCursor,
     };
+  }
+
+  /**
+   * One page of the posts the named account is tagged in, live from Meta (feat-instagram-engage
+   * route 181, IM6) — Meta's items as read; the mention sub-domain shapes them.
+   *
+   * @remarks
+   * Algorithm: {@link InstagramMediaService.readLivePage} over `listInstagramTaggedMedia`. Failure
+   * modes: as the class lists. Side effects: one Meta call; a refused token breaks the connection;
+   * nothing is stored.
+   */
+  async listTaggedMedia(
+    input: InstagramMediaListInput,
+  ): Promise<InstagramMediaPage<InstagramTaggedMediaGraphItem>> {
+    const page = await this.readLivePage({
+      input,
+      read: (target) =>
+        listInstagramTaggedMedia({
+          ...target,
+          limit: input.limit,
+          after: input.after,
+          requestId: input.requestId,
+        }),
+    });
+    return { items: page.items, limit: input.limit, nextCursor: page.nextCursor };
   }
 
   /**

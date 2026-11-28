@@ -59,7 +59,7 @@ describe('Instagram webhook event bulk seed (database)', () => {
     await appSeedModule.seedBulk?.(seedContext([organization]));
 
     const events = await eventsOf(organization.id);
-    expect(events).toHaveLength(21);
+    expect(events).toHaveLength(22);
     expect(new Set(events.map((event) => event.event_kind))).toEqual(
       new Set(INSTAGRAM_WEBHOOK_EVENT_KINDS),
     );
@@ -89,7 +89,7 @@ describe('Instagram webhook event bulk seed (database)', () => {
     await appSeedModule.seedBulk?.(context);
     await appSeedModule.seedBulk?.(context);
 
-    expect(await eventsOf(organization.id)).toHaveLength(21);
+    expect(await eventsOf(organization.id)).toHaveLength(22);
   });
 
   it('warns and writes nothing when the registry has no organizations', async () => {

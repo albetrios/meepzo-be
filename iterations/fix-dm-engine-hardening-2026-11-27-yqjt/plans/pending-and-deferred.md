@@ -3,9 +3,8 @@
 Written at Close (R22), 2026-11-28 (IST). Everything this iteration leaves open: follow-up work for the next iteration,
 questions only the owner can answer, deploy steps, and the sibling work in meepzo-fe. The detail of each item is in
 its [`AS-BUILT.md`](../AS-BUILT.md) row or [`decisions.md`](decisions.md) row; this file only lists them. Rows R1–R21 are
-committed locally on `feat/instagram-automation`, and the Close's first fixes in `e98aadcb` (16 commits ahead of
-`origin/feat/instagram-automation`); the rest of the Close fixes (D65–D72) were uncommitted when this was updated;
-nothing is pushed until the iteration is frozen ([D43](decisions.md), [D44](decisions.md)). Updated after the pre-merge
+committed locally on `feat/instagram-automation`, with the Close's fixes in `e98aadcb` and `5cdb46d8` and the last
+review fixes (D73) after them — the exact commits are in `git log origin/feat/instagram-automation..HEAD`; nothing is pushed until the iteration is frozen ([D43](decisions.md), [D44](decisions.md)). Updated after the pre-merge
 reviews (D63–D72).
 
 ## 1. Follow-ups for the next iteration

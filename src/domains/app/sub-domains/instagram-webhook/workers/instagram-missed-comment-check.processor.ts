@@ -408,6 +408,7 @@ export async function runInstagramMissedCommentSweepDuty({
         ),
       ),
     workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
+      const accountIds = rows.map((row) => row.id);
       const claimed = new Set(
         await runInDatabaseSlot(() =>
           runOrganizationScopedWorkerJob({
@@ -415,7 +416,7 @@ export async function runInstagramMissedCommentSweepDuty({
             processor: (databaseHandle) =>
               createWorkerInstagramMediaRepository(databaseHandle).claimCommentChecks({
                 organizationId,
-                accountIds: rows.map((row) => row.id),
+                accountIds,
                 cadenceMinutes: INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES,
               }),
           }),
@@ -660,6 +661,55 @@ interface PostReadContext {
 }
 
 /**
+ * Whether a post's read stops before its next page: Meta's usage at the stop, or — with
+ * `SCALED_SWEEPS_ENABLED` — the sweep's share of the connection's calls spent (fix-dm-engine-hardening
+ * IA3: past it the sweep yields to sends). Logs the pause.
+ */
+async function isPostReadPaused(context: PostReadContext): Promise<boolean> {
+  const { instagramSendAccessService } = context.services;
+  const usagePercent = await instagramSendAccessService.readUsagePercent({
+    scope: context.scope,
+    access: context.access,
+    now: context.now,
+  });
+  const isShareSpent = instagramSendAccessService.isSweepShareSpent({
+    scope: context.scope,
+    access: context.access,
+  });
+  if (usagePercent < context.usageStopPercent && !isShareSpent) return false;
+  logger.info(
+    { ...context.logFields, usagePercent, reason: isShareSpent ? 'sweep_share' : 'usage' },
+    'app.instagram_webhook.missed_comment_look_paused',
+  );
+  return true;
+}
+
+/**
+ * Keeps one page's comments and their replies (a reply's parent filled in from its comment), and
+ * answers whether a top-level comment on it is older than the cut-off — the read's last page.
+ */
+function keepPageComments({
+  items,
+  keep,
+  cutOff,
+}: {
+  items: readonly InstagramCommentGraphItem[];
+  keep: (comment: InstagramCommentGraphItem) => void;
+  cutOff: number;
+}): boolean {
+  let isPastCutOff = false;
+  for (const comment of items) {
+    keep(comment);
+    for (const reply of comment.replies?.data ?? []) {
+      keep({ ...reply, parent_id: reply.parent_id ?? comment.id });
+    }
+    const time = commentTimeOf(comment);
+    if (time !== null && time.getTime() < cutOff) isPastCutOff = true;
+  }
+  return isPastCutOff;
+}
+
+/**
  * Reads one post's comments newest first (WH17): page after page until a top-level comment is older
  * than the cut-off (the last seen comment minus 10 minutes, never before 7 days ago), at most
  * {@link INSTAGRAM_MISSED_COMMENT_MAX_PAGES_PER_POST} pages, one call a second, the usage checked
@@ -691,25 +741,7 @@ async function readPostComments(context: PostReadContext): Promise<PostRead> {
   };
   let after: string | undefined;
   for (let page = 0; page < INSTAGRAM_MISSED_COMMENT_MAX_PAGES_PER_POST; page += 1) {
-    const usagePercent = await context.services.instagramSendAccessService.readUsagePercent({
-      scope: context.scope,
-      access: context.access,
-      now,
-    });
-    // fix-dm-engine-hardening IA3: past its share of the connection's calls the sweep yields to sends.
-    const isShareSpent = context.services.instagramSendAccessService.isSweepShareSpent({
-      scope: context.scope,
-      access: context.access,
-    });
-    if (usagePercent >= context.usageStopPercent || isShareSpent) {
-      logger.info(
-        {
-          ...context.logFields,
-          usagePercent,
-          reason: isShareSpent ? 'sweep_share' : 'usage',
-        },
-        'app.instagram_webhook.missed_comment_look_paused',
-      );
+    if (await isPostReadPaused(context)) {
       read.isStopped = true;
       return read;
     }
@@ -727,15 +759,7 @@ async function readPostComments(context: PostReadContext): Promise<PostRead> {
         isSweep: true,
       }),
     });
-    let isPastCutOff = false;
-    for (const comment of answer.items) {
-      keep(comment);
-      for (const reply of comment.replies?.data ?? []) {
-        keep({ ...reply, parent_id: reply.parent_id ?? comment.id });
-      }
-      const time = commentTimeOf(comment);
-      if (time !== null && time.getTime() < cutOff) isPastCutOff = true;
-    }
+    const isPastCutOff = keepPageComments({ items: answer.items, keep, cutOff });
     if (isPastCutOff || answer.nextCursor === null) return { ...read, isComplete: true };
     after = answer.nextCursor;
   }

@@ -70,12 +70,15 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   or add carries in once what its key's `carry` names (`carryPreviousPeriodInto`; the service picks it from billing's
   `source` and `hadSubscription`, the repository decides nothing about billing):
   - **`previous_period`** — a **subscription** period (the cutover, a trial converting to paid, Free → subscribing, an
-    anchor change) takes the previous stored period's slots (BP3, D24), unless a full period (one month from its start)
+    anchor change) takes the slots of the stored period in force just before — the one counted into last (latest
+    `updated_at`), not the latest-starting one, so a re-subscribe after a cancel at once takes the Free window's count,
+    never the cancelled paid one (BP3, D24) — unless a full period (one month from its start)
     has passed since that previous period began — then it starts at 0.
-  - **`calendar_month`** — the Free signup window of an organization that **never subscribed** takes only the
+  - **`calendar_month`** — the Free signup window of an organization that **never subscribed** (a checkout that
+    expired unpaid, `INCOMPLETE_EXPIRED`, never subscribed — D70) takes only the
     pre-switch calendar-month row (the 1st of the month the window starts in), once: the switch-on cutover (D8). It stops
     for good once any period row off the 1st exists, so a later window never takes a calendar row.
-  - **`none`** — the Free window an **ended** subscription (`CANCELED`, `PAUSED`, `INCOMPLETE_EXPIRED`) falls back to
+  - **`none`** — the Free window an **ended** subscription (`CANCELED`, `PAUSED`) falls back to
     takes nothing (D68): cancelled at period end it starts at 0, cancelled at once it keeps the Free rows it had before
     subscribing, never the paid count.
 

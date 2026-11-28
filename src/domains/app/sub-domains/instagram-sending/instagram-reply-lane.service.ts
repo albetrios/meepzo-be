@@ -100,6 +100,27 @@ function replyCallOf({
   };
 }
 
+/**
+ * Why a reply's composition is skipped, in order: its automation gone (or its run), its contact
+ * erased, its comment gone — `null` when it can be sent.
+ */
+function replySkipReasonOf({
+  automation,
+  run,
+  contact,
+}: {
+  automation: { deleted_at: Date | null } | null;
+  run: { trigger_instagram_comment_id: string | null } | null;
+  contact: unknown;
+}): 'automation_deleted' | 'contact_deleted' | 'deleted_comment' | null {
+  if (automation === null || automation.deleted_at !== null || run === null) {
+    return 'automation_deleted';
+  }
+  if (contact === null) return 'contact_deleted';
+  if (run.trigger_instagram_comment_id === null) return 'deleted_comment';
+  return null;
+}
+
 /** A reply candidate and whether its send is paced ("Reply like a person" ON). */
 interface ReplyChoice {
   candidate: InstagramMessagePickCandidate;
@@ -508,14 +529,7 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
         random: this.random,
       });
     };
-    const skipReason =
-      automation === null || automation.deleted_at !== null || run === null
-        ? ('automation_deleted' as const)
-        : contact === null
-          ? ('contact_deleted' as const)
-          : run.trigger_instagram_comment_id === null
-            ? ('deleted_comment' as const)
-            : null;
+    const skipReason = replySkipReasonOf({ automation, run, contact });
     if (skipReason !== null) {
       if (isReply && automation !== null) {
         // Counted out as the reply ends: her erasure keeps the line, any other end uses one.

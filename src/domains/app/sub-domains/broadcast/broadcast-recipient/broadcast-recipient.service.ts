@@ -222,7 +222,7 @@ export class BroadcastRecipientService {
           broadcastId: broadcast.id,
         })
       : null;
-    if (progress !== null && progress.audience_built_at !== null) {
+    if (progress?.audience_built_at != null) {
       return {
         createdCount: 0,
         skippedCount: 0,
@@ -232,9 +232,7 @@ export class BroadcastRecipientService {
       };
     }
     const startAfterContactPublicId =
-      progress !== null && progress.audience_piece_at !== null
-        ? progress.audience_cursor
-        : afterContactPublicId;
+      progress?.audience_piece_at != null ? progress.audience_cursor : afterContactPublicId;
     const afterContactId =
       startAfterContactPublicId === null
         ? 0

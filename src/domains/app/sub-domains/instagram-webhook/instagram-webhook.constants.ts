@@ -176,8 +176,8 @@ export const INSTAGRAM_MISSED_COMMENT_FULL_PASS_PRIORITY = 2 * INSTAGRAM_INTAKE_
 /**
  * How long a processed event keeps its masked payload (fix-dm-engine-hardening WH4, D7, WC-17):
  * `payload_expires_at` = processed + this many hours; the hourly app clean-up then removes it, and
- * the operator replay (`pnpm ops:instagram-webhook:replay`) sends a **skipped** event back to intake
- * inside the window (a failed one keeps its body and is replayable too; a processed one never is).
+ * the operator replay (`pnpm ops:instagram-webhook:replay`) sends a **skipped** event (except
+ * `erased` / `unsent`) back to intake inside the window (a failed one keeps its body and is replayable too; a processed one never is).
  */
 export const INSTAGRAM_WEBHOOK_EVENT_MASKED_PAYLOAD_KEEP_HOURS = 72;
 

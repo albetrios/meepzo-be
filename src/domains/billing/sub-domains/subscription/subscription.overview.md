@@ -65,13 +65,15 @@ stateDiagram-v2
   `BILLING_PERIOD_COUNTERS_ENABLED`.
 - **A trial converting to paid** (BP3) moves the anchor to Stripe's new period start. This read just answers the new
   window; the count's carry is the app's (`MessageMonthCountRepository.carryPreviousPeriodInto`): a new `subscription`
-  period starts with the previous stored period's `used` unless a full period has passed since that one began. An
-  upgrade keeps the anchor.
-- **`hadSubscription`** — whether the organization has any subscription row past a checkout still `INCOMPLETE` (live or
-  ended; an `EXISTS` in the read's own organization statement). The app's month count uses it with `source` to pick its
-  carry: a `signup` window of an organization that never subscribed takes its pre-switch calendar month once (the
-  switch-on cutover, D8); a subscription that ends (`CANCELED`, `PAUSED`, `INCOMPLETE_EXPIRED`) falls back to the
-  `signup` Free window, which takes nothing (D68): it counts only its own Free messages, never the paid usage.
+  period starts with the `used` of the stored period in force just before (the one counted into last) unless a full
+  period has passed since that one began. An upgrade keeps the anchor.
+- **`hadSubscription`** — whether the organization has any subscription row that billed a cycle: any status outside
+  `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED` — a checkout whose first payment is pending
+  or never landed, D70), live or ended; an `EXISTS` in the read's own organization statement. The app's month count
+  uses it with `source` to pick its carry: a `signup` window of an organization that never subscribed takes its
+  pre-switch calendar month once (the switch-on cutover, D8); a subscription that ends (`CANCELED`, `PAUSED`) falls
+  back to the `signup` Free window, which takes nothing (D68): it counts only its own Free messages, never the paid
+  usage.
 
 ## The trial and the move down (feat-instagram-dm-sending § 8.B, ROUTE row R24)
 

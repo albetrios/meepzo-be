@@ -7,10 +7,12 @@
  * contacts it reads. No reference data.
  */
 import { composeContributions, type SeedContribution } from '@/scripts/seed/seed-contract.js';
-import { automationRunSeedContribution } from '@/domains/app/sub-domains/automation/automation-run/seed/index.js';
+import {
+  automationRunSeedContribution,
+  automationRunSweepLoadSeedContribution,
+} from '@/domains/app/sub-domains/automation/automation-run/seed/index.js';
 import { automationBackfillSeedContribution } from '@/domains/app/sub-domains/automation/automation-backfill/seed/index.js';
 import { seedAutomationsBulk, seedSweepLoadAutomations } from './automation.bulk.seed.js';
-import { automationRunSweepLoadSeedContribution } from '@/domains/app/sub-domains/automation/automation-run/seed/index.js';
 
 /** Bulk-only contribution: each live account's automations, then their runs and past-comments reads. */
 export const automationSeedContribution: SeedContribution = composeContributions(

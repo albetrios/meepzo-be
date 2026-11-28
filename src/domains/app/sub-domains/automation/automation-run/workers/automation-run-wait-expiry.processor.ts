@@ -103,18 +103,16 @@ export async function runAutomationRunWaitExpiryDuty({
           }),
         ),
       ),
-    workOrganization: ({ organizationId, organizationPublicId, rows }) =>
-      runInDatabaseSlot(() =>
+    workOrganization: ({ organizationId, organizationPublicId, rows }) => {
+      const runs = rows.map((row) => ({ id: row.id, startedAt: row.startedAt }));
+      return runInDatabaseSlot(() =>
         runOrganizationScopedWorkerJob({
           job: { organizationPublicId },
           processor: (databaseHandle) =>
-            runService.expireWaitingRuns({
-              databaseHandle,
-              organizationId,
-              runs: rows.map((row) => ({ id: row.id, startedAt: row.startedAt })),
-            }),
+            runService.expireWaitingRuns({ databaseHandle, organizationId, runs }),
         }),
-      ),
+      );
+    },
   });
 }
 

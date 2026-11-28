@@ -42,8 +42,8 @@ export interface InstagramWebhookEventReplayInput {
  */
 export interface InstagramWebhookEventReplayResult {
   /**
-   * Replayable events in the window: `skipped` ones still holding their masked payload and `failed`
-   * ones — never `processed` (owner decision).
+   * Replayable events in the window: `skipped` ones (except `erased` / `unsent`) still holding their
+   * masked payload and `failed` ones — never `processed` (owner decision).
    */
   listedCount: number;
   /** Events sent back to `received` (another run may have taken one in between). */
@@ -54,8 +54,9 @@ export interface InstagramWebhookEventReplayResult {
 
 /**
  * The operator replay of webhook events (fix-dm-engine-hardening WH4, D7, AC-4): one organization's
- * **skipped** events (still holding their masked payload, 72 h) and **failed** events received in a
- * window go back to `received`, so intake takes them in again — the way to retry what was not acted
+ * **skipped** events (except `erased` / `unsent` — those skips are final: the unsend marker is looked
+ * back on for 24 h only, and the erasure check runs only with `SCALED_SWEEPS_ENABLED`; still holding
+ * their masked payload, 72 h) and **failed** events received in a window go back to `received`, so intake takes them in again — the way to retry what was not acted
  * on. **Processed events are never replayed** (owner decision): the run engine's "already handled"
  * check (`hasRunMovedByEvent`) matches only a run's last event key, so a second pass over a
  * processed event could send a DM twice; its masked payload stays readable through route 62 for
@@ -65,7 +66,7 @@ export interface InstagramWebhookEventReplayResult {
  * - **Algorithm:** the events read under `runGlobalRetentionWorkerJob` (maintenance scope — the
  *   sweep arm reads, never changes), oldest first, at most `limit`; then sent back in the
  *   organization's own job scope, 500 per statement, keyed by `(id, created_at)` with the rule
- *   re-checked (`skipped` with an unexpired masked payload, or `failed`): tries from 0, no claim, no
+ *   re-checked (`skipped` (except `erased` / `unsent`) with an unexpired masked payload, or `failed`): tries from 0, no claim, no
  *   error, skip reason or retry time, the payload and its expiry kept. The stuck-event pick-up
  *   (every minute) then hands each account's kind group to intake — no queue is touched here.
  * - **Failure modes:** a database error propagates; the pieces already sent back stay (a second

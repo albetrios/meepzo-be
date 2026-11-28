@@ -103,6 +103,18 @@ export const INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS = [
 export type InstagramWebhookEventSkipReason = (typeof INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS)[number];
 
 /**
+ * The skip reasons that are final (fix-dm-engine-hardening WH4, WH5, WH6): the operator replay never
+ * sends an event skipped for one of them back to intake. A second pass could not decide them again —
+ * the unsend marker is looked back on for 24 h only while the payload lives 72 h, and with
+ * `SCALED_SWEEPS_ENABLED` off the erasure check is skipped — so a replay could start a run for a
+ * message she took back or a contact that was erased.
+ */
+export const INSTAGRAM_WEBHOOK_EVENT_FINAL_SKIP_REASONS = [
+  'erased',
+  'unsent',
+] as const satisfies readonly InstagramWebhookEventSkipReason[];
+
+/**
  * The prefix of an unsend's key (`unsend:<mid>`, fix-dm-engine-hardening WH5): the key row is also
  * the marker that keeps her later-arriving message from starting anything.
  */

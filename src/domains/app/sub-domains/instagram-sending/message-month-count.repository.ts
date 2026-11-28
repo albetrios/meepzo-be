@@ -28,8 +28,8 @@ export interface MessageMonthCountRead {
  * What a new quota period, while it has no rows yet, takes in once
  * ({@link MessageMonthCountRepository.carryPreviousPeriodInto}; fix-dm-engine-hardening BP3, D8,
  * D68). The caller picks it from billing's period read; the repository decides nothing about billing:
- * - `previous_period` — the previous stored period's count (a subscription period: trial → paid,
- *   Free → paid, an anchor change).
+ * - `previous_period` — the count of the stored period in force just before (the one counted into
+ *   last; a subscription period: trial → paid, Free → paid, an anchor change).
  * - `calendar_month` — only the pre-switch calendar-month row, the 1st of the month the period
  *   starts in (the switch-on cutover, D8: the Free window of an organization that never subscribed).
  * - `none` — nothing (the Free window an ended subscription falls back to, D68: it counts only its
@@ -121,10 +121,14 @@ export class MessageMonthCountRepository {
    * The one carry of `used` into a new quota period (fix-dm-engine-hardening D8 the cutover, BP3 the
    * trial → paid carry, D24 Free → subscribing, D65, D68), once per period, as `period.carry` names
    * it ({@link MessageQuotaPeriodCarry}) — and only while the period has no rows yet:
-   * - `previous_period`: the slots of the **previous period** — the organization's latest stored
-   *   period that starts before it — unless a full period has passed since that previous period
-   *   started (its start + 1 month, the month end clamped as `addMonths` does, is on or before the
-   *   new start); then it starts at 0.
+   * - `previous_period`: the slots of the **previous period** — the one in force just before the
+   *   anchor change: of the organization's stored periods that start before it, the one counted
+   *   into last (its latest `updated_at`, the latest start on a tie) — unless a full period has
+   *   passed since that previous period started (its start + 1 month, the month end clamped as
+   *   `addMonths` does, is on or before the new start); then it starts at 0. Not the latest START:
+   *   paid from Nov 5, cancelled at once on Nov 10 (back on the Free window of Oct 20, its sends
+   *   Nov 10–15), re-subscribed on Nov 15 — the new period takes the Free window's count, never the
+   *   cancelled subscription's paid one.
    * - `calendar_month`: the slots of the calendar-month row of the month the period starts in (its
    *   1st, before the start), and only while the organization has no period row off the 1st yet —
    *   the switch-on cutover, once per organization.
@@ -134,7 +138,9 @@ export class MessageMonthCountRepository {
    * - **Algorithm:** nothing for `none`; else one guarded `INSERT … SELECT … ON CONFLICT DO
    *   NOTHING`. The previous period is read from the stored rows, never from the subscription
    *   (Stripe overwrites its anchor): a calendar month's row (the cutover, D8), a trial's period
-   *   (BP3) or a signup-day period (D24). A plain roll-forward never carries: the next window of the
+   *   (BP3) or a signup-day period (D24) — the one last written (every add, give-back and carry
+   *   sets `updated_at`, never backwards), so a period the organization moved back to after a
+   *   cancel wins over a later-starting one it left. A plain roll-forward never carries: the next window of the
    *   same anchor starts on or after the previous start + 1 month (31st → 28th → 31st included). The
    *   calendar carry stops for good once any period row off the 1st exists (a quota period has
    *   started counting), so a later window never takes a calendar row written before the switch.
@@ -168,9 +174,11 @@ export class MessageMonthCountRepository {
           WHERE counted_period.organization_id = ${organizationId}
             AND counted_period.period_start <> date_trunc('month', counted_period.period_start)::date)`
         : sql`source.period_start = (
-          SELECT max(earlier.period_start) FROM ${message_month_counts} AS earlier
+          SELECT earlier.period_start FROM ${message_month_counts} AS earlier
           WHERE earlier.organization_id = ${organizationId}
-            AND earlier.period_start < ${period.startDate}::date)
+            AND earlier.period_start < ${period.startDate}::date
+          ORDER BY earlier.updated_at DESC, earlier.period_start DESC
+          LIMIT 1)
         AND (source.period_start + interval '1 month')::date > ${period.startDate}::date`;
     await this.db().execute(sql`
       INSERT INTO ${message_month_counts} (organization_id, period_start, slot, count, updated_at)

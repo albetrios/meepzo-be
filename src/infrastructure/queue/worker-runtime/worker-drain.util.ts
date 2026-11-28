@@ -32,14 +32,17 @@ export function startWorkUnlessDraining<T>(work: () => Promise<T>): Promise<T> |
   void settled.then(() => {
     startedWork.delete(settled);
   });
-  let running: Promise<T>;
-  try {
-    running = work();
-  } catch (error) {
-    running = Promise.reject(error);
-  }
+  const running = runAsPromise(work);
   running.then(finish, finish);
   return running;
+}
+
+/**
+ * Calls `work` now and answers its promise — a synchronous throw comes back as that promise's
+ * rejection, the thrown value as it is, so the registry entry always settles.
+ */
+async function runAsPromise<T>(work: () => Promise<T>): Promise<T> {
+  return await work();
 }
 
 /**

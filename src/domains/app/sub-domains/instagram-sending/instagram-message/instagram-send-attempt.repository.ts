@@ -325,7 +325,7 @@ export class InstagramSendAttemptRepository {
       )
       .orderBy(desc(instagram_send_attempts.started_at), desc(instagram_send_attempts.id))
       .limit(1);
-    if (row === undefined || row.payload_fingerprint === null || row.call_started_at === null) {
+    if (row?.payload_fingerprint == null || row.call_started_at === null) {
       return null;
     }
     return {

@@ -169,8 +169,8 @@ service.
   count's window is closed — only her events received up to this one count (WH1); a done event
   keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),
   and `pnpm ops:instagram-webhook:replay` (`workers/instagram-webhook-event-replay.processor.ts`,
-  audited) sends the window's **skipped** events still holding it, and its **failed** events (their
-  body is kept, WH22), back to intake (WH4) — never a **processed** one (owner decision: the run
+  audited) sends the window's **skipped** events (except `erased` / `unsent` — those skips are final)
+  still holding it, and its **failed** events (their body is kept, WH22), back to intake (WH4) — never a **processed** one (owner decision: the run
   engine's "already handled" check matches only a run's last event key, so a second pass could send
   a DM twice; its masked payload stays readable through route 62 for the 72 h); her unsend (`is_deleted`, kind
   `unsend`, key `unsend:<mid>`) ends the open runs her message last moved (`cancelled · unsent`,

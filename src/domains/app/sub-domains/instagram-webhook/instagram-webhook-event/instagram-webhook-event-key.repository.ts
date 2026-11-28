@@ -98,7 +98,10 @@ export class InstagramWebhookEventKeyRepository {
     channelAccountId: number;
     eventKeys: readonly string[];
   }): Promise<void> {
-    for (const eventKey of [...new Set(eventKeys)].sort()) {
+    const sortedEventKeys = [...new Set(eventKeys)].sort((left, right) =>
+      left.localeCompare(right),
+    );
+    for (const eventKey of sortedEventKeys) {
       await acquireResourceQuotaLock({
         namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.INSTAGRAM_WEBHOOK_EVENT_KEY,
         key: `${organizationId}:${channelAccountId}:${eventKey}`,

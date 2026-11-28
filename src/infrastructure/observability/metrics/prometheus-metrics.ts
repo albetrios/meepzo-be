@@ -160,21 +160,24 @@ function registerQueueMetrics(registry: Registry): void {
     registers: [registry],
   });
 
-  // Read at each scrape through `collect` — no handle is kept (fix-dm-engine-hardening R1).
-  new Gauge({
-    name: 'repair_duty_seconds_behind',
-    help: 'Seconds a scheduled repair duty has been behind, by duty, computed at each scrape (fix-dm-engine-hardening R1, D14): since the start of the first round of its current behind streak (a round that left a backlog or failed); a round still running keeps it growing, so a hung round is seen; 0 while it keeps up. The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
-    labelNames: ['duty'],
-    registers: [registry],
-    collect() {
-      this.reset();
-      for (const [duty, secondsBehind] of readRepairDutySecondsBehind({
-        nowMilliseconds: Date.now(),
-      })) {
-        this.set({ duty }, secondsBehind);
-      }
-    },
-  });
+  // Read at each scrape through `collect` — no handle is kept (fix-dm-engine-hardening R1): the
+  // registry holds the gauge (registered here, not through `registers`, which would add it again).
+  registry.registerMetric(
+    new Gauge({
+      name: 'repair_duty_seconds_behind',
+      help: 'Seconds a scheduled repair duty has been behind, by duty, computed at each scrape (fix-dm-engine-hardening R1, D14): since the start of the first round of its current behind streak (a round that left a backlog or failed); a round still running keeps it growing, so a hung round is seen; 0 while it keeps up. The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
+      labelNames: ['duty'],
+      registers: [],
+      collect() {
+        this.reset();
+        for (const [duty, secondsBehind] of readRepairDutySecondsBehind({
+          nowMilliseconds: Date.now(),
+        })) {
+          this.set({ duty }, secondsBehind);
+        }
+      },
+    }),
+  );
 
   instagramCanaryLastPassTimestampSeconds = new Gauge({
     name: 'instagram_canary_last_pass_timestamp_seconds',

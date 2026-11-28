@@ -2,6 +2,7 @@ import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-ac
 import { sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { env } from '@/shared/config/env.config.js';
+import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
@@ -120,9 +121,7 @@ function accountFree(): ReturnType<typeof sql> {
 }
 
 /** The testable stop groups as a Postgres text array (constants, never input). */
-const TESTABLE_STOP_REASONS_ARRAY = sql.raw(
-  `ARRAY[${INSTAGRAM_TESTABLE_STOP_REASONS.map((reason) => `'${reason}'`).join(', ')}]::varchar[]`,
-);
+const TESTABLE_STOP_REASONS_ARRAY = sql`ARRAY[${sqlLiteralList(INSTAGRAM_TESTABLE_STOP_REASONS)}]::varchar[]`;
 const MESSAGE_COLUMNS = sql`
   m.id, m.public_id, m.organization_id, o.public_id AS organization_public_id, m.channel_account_id,
   a.public_id AS channel_account_public_id, m.automation_run_started_at, m.message_type, m.tries,

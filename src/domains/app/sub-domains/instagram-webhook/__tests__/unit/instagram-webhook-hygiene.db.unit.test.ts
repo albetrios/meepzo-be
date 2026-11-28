@@ -62,7 +62,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * Webhook hygiene end to end against the database (fix-dm-engine-hardening R15, routes-final § 8
  * WH1, WH4–WH7, WH10, WHC8; AC-4), with `SCALED_SWEEPS_ENABLED` on (the test harness): a late event
  * is not a flood; a processed event keeps its masked payload 72 h, is never replayed and loses it
- * after; the operator replay sends back skipped and failed events only; an unsend in both orders; no recreated contact after an erasure; the midnight
+ * after; the operator replay sends back skipped (never `erased` / `unsent`) and failed events only; an unsend in both orders; no recreated contact after an erasure; the midnight
  * dedupe race; the pick-up's indexed scan and the backlog age. Every unit runs in the
  * organization's own scope, so the suite also holds under `pnpm test:rls-role`.
  */
@@ -415,6 +415,41 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
       status: 'skipped',
       payload: null,
     });
+  });
+
+  it('WH4: the operator replay never sends back an event skipped `erased` or `unsent` — those skips are final', async () => {
+    const finalSkips: { stored: { id: number }; skipReason: string }[] = [];
+    for (const skipReason of ['erased', 'unsent']) {
+      const messageId = `m_${nextInstagramObjectId()}`;
+      const stored = await storeEvent({
+        eventKind: 'message',
+        eventKey: `message:${messageId}`,
+        payload: {},
+        status: 'skipped',
+        skipReason,
+      });
+      // Still holding its masked payload: only the skip reason keeps it out of the replay.
+      await operatorQuery`
+        UPDATE app.instagram_webhook_events
+           SET payload = ${JSON.stringify({ message: { mid: messageId, text: 'catalog' } })}::jsonb,
+               payload_expires_at = now() + interval '72 hours'
+         WHERE id = ${stored.id}`;
+      finalSkips.push({ stored, skipReason });
+    }
+
+    const replay = await runInstagramWebhookEventReplay({
+      organizationPublicId: organization.public_id,
+      receivedFrom: new Date(Date.now() - 60 * 60_000),
+      receivedTo: new Date(Date.now() + 60_000),
+    });
+
+    expect(replay).toMatchObject({ listedCount: 0, replayedCount: 0, intakeGroups: [] });
+    for (const { stored, skipReason } of finalSkips) {
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+        status: 'skipped',
+        skip_reason: skipReason,
+      });
+    }
   });
 
   it('WH5: an unsend after her message ends the run it started (`unsent`) and cancels its waiting reply', async () => {

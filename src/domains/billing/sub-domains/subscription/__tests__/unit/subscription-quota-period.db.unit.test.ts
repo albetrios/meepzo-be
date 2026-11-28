@@ -110,6 +110,21 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
     expect(period).toMatchObject({ source: 'signup', hadSubscription: false });
   });
 
+  it('does not count an expired unpaid checkout (INCOMPLETE_EXPIRED) as having subscribed (D70)', async () => {
+    const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
+    const plan = await createTestPlan();
+    await createTestSubscription({
+      organizationId: organization.id,
+      planId: plan.id,
+      status: 'INCOMPLETE_EXPIRED',
+    });
+    const period = await createQuotaPeriodService().readQuotaPeriod(
+      scopeFor(organization.public_id),
+    );
+    // Never billed a cycle: the Free window keeps its switch-on calendar carry (D8).
+    expect(period).toMatchObject({ source: 'signup', hadSubscription: false });
+  });
+
   it('throws NotFoundError for an unknown organization', async () => {
     await expect(
       createQuotaPeriodService().readQuotaPeriod(scopeFor('org_doesnotexist0000000')),

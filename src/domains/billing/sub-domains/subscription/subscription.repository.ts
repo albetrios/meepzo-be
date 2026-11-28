@@ -15,7 +15,10 @@ import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/query-limits.c
 import { capListWithWarning } from '@/shared/utils/infrastructure/list-cap.util.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
-import { QUOTA_PERIOD_ANCHOR_STATUSES } from './subscription-period.util.js';
+import {
+  NEVER_BILLED_SUBSCRIPTION_STATUSES,
+  QUOTA_PERIOD_ANCHOR_STATUSES,
+} from './subscription-period.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { planFeaturesSchema } from '@/domains/billing/sub-domains/plan/plan.types.js';
 import type {
@@ -279,27 +282,11 @@ export class SubscriptionRepository {
   }
 
   /**
-   * What an organization's plan entitlement is decided from (owner decision D3, routes-final BL2): the
-   * organization's type, its current subscription — the live (non-terminal) row when it has one, else
-   * its most recent — with that subscription's plan, and the catalog's Free plan.
-   *
-   * @remarks
-   * - **Algorithm:** one query: the organization row LEFT JOIN its subscriptions (served by
-   *   `idx_subscriptions_org_status`) LEFT JOIN the subscription's plan LEFT JOIN the Free plan (the
-   *   active plan priced zero on both cycles, lowest id — a scalar subquery over the small catalog),
-   *   ordered live-first then newest, `LIMIT 1`. An organization has one live row at most
-   *   (`idx_subscriptions_org`) and a short history. Both plans' features are parsed with
-   *   `planFeaturesSchema` (BL12) — a malformed row throws.
-   * - **Failure modes:** returns `null` when the organization is not visible in the current context
-   *   (RLS) or does not exist; `subscription` is `null` when it never had one; `freePlan` is `null`
-   *   when the catalog has no Free plan.
-   * - **Side effects:** none — read-only, under the caller's organization context.
-   */
-  /**
    * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
-   * creation time, the database clock, whether it has any subscription row past an `INCOMPLETE`
-   * checkout (live or ended — the month count's carry, D8, D68; an `EXISTS` in the organization's
-   * own statement, `idx_subscriptions_org_status`), and its most recent subscription that still
+   * creation time, the database clock, whether it has any subscription row that billed a cycle — any
+   * status outside `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED`), live or
+   * ended (the month count's carry, D8, D68, D70; an `EXISTS` in the organization's own statement,
+   * `idx_subscriptions_org_status`), and its most recent subscription that still
    * bills in cycles (`null` when it has none). `null` when the organization does not exist.
    */
   async findQuotaPeriodSubject(organization_public_id: string): Promise<{
@@ -316,7 +303,7 @@ export class SubscriptionRepository {
         had_subscription: sql<boolean>`EXISTS (
           SELECT 1 FROM ${subscriptions}
           WHERE ${subscriptions.organization_id} = ${organizations.id}
-            AND ${subscriptions.status} <> 'INCOMPLETE')`.mapWith(
+            AND ${notInArray(subscriptions.status, [...NEVER_BILLED_SUBSCRIPTION_STATUSES])})`.mapWith(
           (value: boolean | string) => value === true || value === 't',
         ),
       })
@@ -364,6 +351,23 @@ export class SubscriptionRepository {
     return rows.length > 0;
   }
 
+  /**
+   * What an organization's plan entitlement is decided from (owner decision D3, routes-final BL2): the
+   * organization's type, its current subscription — the live (non-terminal) row when it has one, else
+   * its most recent — with that subscription's plan, and the catalog's Free plan.
+   *
+   * @remarks
+   * - **Algorithm:** one query: the organization row LEFT JOIN its subscriptions (served by
+   *   `idx_subscriptions_org_status`) LEFT JOIN the subscription's plan LEFT JOIN the Free plan (the
+   *   active plan priced zero on both cycles, lowest id — a scalar subquery over the small catalog),
+   *   ordered live-first then newest, `LIMIT 1`. An organization has one live row at most
+   *   (`idx_subscriptions_org`) and a short history. Both plans' features are parsed with
+   *   `planFeaturesSchema` (BL12) — a malformed row throws.
+   * - **Failure modes:** returns `null` when the organization is not visible in the current context
+   *   (RLS) or does not exist; `subscription` is `null` when it never had one; `freePlan` is `null`
+   *   when the catalog has no Free plan.
+   * - **Side effects:** none — read-only, under the caller's organization context.
+   */
   async findPlanAccessSubject(organization_public_id: string): Promise<PlanAccessSubject | null> {
     const freePlan = alias(plans, 'free_plan');
     const rows = await this.db()

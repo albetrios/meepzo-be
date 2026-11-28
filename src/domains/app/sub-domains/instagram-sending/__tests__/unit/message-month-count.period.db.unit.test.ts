@@ -400,6 +400,37 @@ describe('the Free window never takes a carried count (fix-dm-engine-hardening B
     expect(await used(freeWindowBeforeSubscribing)).toBe(200);
   });
 
+  it('re-subscribed after a cancel at once: the new paid period carries the Free window it left, not the cancelled paid one', async () => {
+    /** The signup-anchor Free window (signed up on Oct 20). */
+    const freeWindow: MessageQuotaPeriodKey = {
+      startDate: '2026-10-20',
+      endDate: '2026-11-20',
+      carry: 'none',
+    };
+    /** Paid from Nov 5, cancelled at once on Nov 10. */
+    const cancelledPaidPeriod: MessageQuotaPeriodKey = {
+      startDate: '2026-11-05',
+      endDate: '2026-12-05',
+      carry: 'previous_period',
+    };
+    /** Re-subscribed on Nov 15. */
+    const resubscribedPeriod: MessageQuotaPeriodKey = {
+      startDate: '2026-11-15',
+      endDate: '2026-12-15',
+      carry: 'previous_period',
+    };
+    await send({ period: freeWindow, count: 100 });
+    // Free → paid carries the Free window's 100, then the paid sends land.
+    expect(await used(cancelledPaidPeriod)).toBe(100);
+    await send({ period: cancelledPaidPeriod, count: 4000 });
+    // Cancelled at once: back on the Free window, its sends Nov 10–15.
+    await send({ period: freeWindow, count: 7 });
+    expect(await used(freeWindow)).toBe(107);
+    // Re-subscribed: the period in force just before is the Free window (counted into last), not
+    // the cancelled paid period that starts later.
+    expect(await used(resubscribedPeriod)).toBe(107);
+  });
+
   it('a Free window with no rows of its own takes nothing from an earlier paid period', async () => {
     await send({ period: paidPeriod, count: 4000 });
     await inTransaction((repository) =>

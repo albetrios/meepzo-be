@@ -1,7 +1,8 @@
 /**
  * The operator replay of Instagram webhook events (fix-dm-engine-hardening WH4, D7, AC-4): sends one
- * organization's events received in a window that were **skipped** (still holding their masked
- * payload, kept 72 h after processing) or **failed** back to intake. Processed events are never
+ * organization's events received in a window that were **skipped** (except `erased` / `unsent`,
+ * whose skips are final; still holding their masked payload, kept 72 h after processing) or
+ * **failed** back to intake. Processed events are never
  * replayed — a second pass could send a DM twice; read them through route 62 instead. The
  * stuck-event pick-up hands them to intake within about two minutes. Every run is audited in the
  * organization's log (`app.instagram_webhook_event.replayed`).
@@ -106,7 +107,7 @@ export async function runInstagramWebhookReplayCommand(options: {
         },
       },
     });
-    return `replayed ${result.replayedCount} of ${result.listedCount} skipped or failed events (${result.intakeGroups.join(', ') || 'none'}); the pick-up hands them to intake within about two minutes`;
+    return `replayed ${result.replayedCount} of ${result.listedCount} skipped (except erased / unsent) or failed events (${result.intakeGroups.join(', ') || 'none'}); the pick-up hands them to intake within about two minutes`;
   } finally {
     await closeDatabase();
   }

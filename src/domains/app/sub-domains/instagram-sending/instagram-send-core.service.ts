@@ -932,14 +932,14 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     if (ready.kind === 'later') await context.returnTicket(ready.delayMilliseconds);
     if (ready.kind !== 'go') return;
     const allTest = ready.allTest ?? null;
-    const pace = await context.runInDatabaseSlot(() =>
-      this.dependencies.accessService.readSendPace({ scope, access, now }),
-    );
-    if (pace.pace === 'wait' && pace.waitUntil !== null) {
-      if (ready.isTest) await this.endTest({ target, access, lane: 'fast', context });
-      await this.finishAllTest({ allTest, outcome: 'none', context });
-      await context.returnTicket(Math.max(pace.waitUntil.getTime() - now.getTime(), 0));
-    }
+    await this.holdFastTicketForPace({
+      target,
+      access,
+      isTest: ready.isTest,
+      allTest,
+      now,
+      context,
+    });
     if (await this.isAllDownTestUnclear({ target, access, allTest })) {
       // §33.5 rule 2 for every account: no clear answer — the message waits, no person tested.
       await this.finishAllTest({ allTest, outcome: 'unclear', context });
@@ -970,6 +970,34 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       // SN6, WC-20: this message's fast place came free — the oldest parked ones go now.
       await this.wakeParkedFastMessages({ target, context });
     }
+  }
+
+  /**
+   * The fast ticket's pace hold (plan §30): when the connection's usage says wait, the test and the
+   * all-accounts test end and the ticket goes back until the pace allows a send.
+   */
+  private async holdFastTicketForPace({
+    target,
+    access,
+    isTest,
+    allTest,
+    now,
+    context,
+  }: {
+    target: InstagramSendLaneTarget;
+    access: InstagramSendAccess;
+    isTest: boolean;
+    allTest: { reason: string } | null;
+    now: Date;
+    context: InstagramSendTicketContext;
+  }): Promise<void> {
+    const pace = await context.runInDatabaseSlot(() =>
+      this.dependencies.accessService.readSendPace({ scope: target.scope, access, now }),
+    );
+    if (pace.pace !== 'wait' || pace.waitUntil === null) return;
+    if (isTest) await this.endTest({ target, access, lane: 'fast', context });
+    await this.finishAllTest({ allTest, outcome: 'none', context });
+    await context.returnTicket(Math.max(pace.waitUntil.getTime() - now.getTime(), 0));
   }
 
   /**

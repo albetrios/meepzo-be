@@ -17,6 +17,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError } from '@/shared/errors/index.js';
+import { env } from '@/shared/config/env.config.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { InstagramWebhookEventRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import type { InstagramWebhookEventKeyRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event-key.repository.js';
@@ -273,11 +274,12 @@ describe('InstagramWebhookEventService', () => {
           retryAfterMinutes: 60,
         }),
       ).resolves.toBeNull();
-      // Comments claim SKIP LOCKED (S11); the other groups keep strict order.
+      // Comments claim SKIP LOCKED (S11); Live keeps the account's strict order.
       expect(repository.claimOldestWaitingEvent).toHaveBeenCalledWith({
         ...channelAccount,
         intakeGroup: 'comments',
-        isSkipLocked: true,
+        claimOrder: 'oldest_free',
+        heldBackContactInstagramUserIds: [],
         maxProcessingAttempts: 5,
         claimLeaseMinutes: 5,
         retryAfterMinutes: 60,
@@ -285,13 +287,46 @@ describe('InstagramWebhookEventService', () => {
       await service.claimNextEvent({
         scope,
         channelAccount,
-        intakeGroup: 'messages',
+        intakeGroup: 'live',
         maxProcessingAttempts: 5,
         claimLeaseMinutes: 5,
         retryAfterMinutes: 60,
       });
       expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
-        expect.objectContaining({ intakeGroup: 'messages', isSkipLocked: false }),
+        expect.objectContaining({ intakeGroup: 'live', claimOrder: 'account_head' }),
+      );
+    });
+
+    it('messages claim a conversation’s head with FAIR_SENDING_ENABLED (WH2), the account’s head without it', async () => {
+      repository.claimOldestWaitingEvent.mockResolvedValue(null);
+      const claimMessages = () =>
+        service.claimNextEvent({
+          scope,
+          channelAccount,
+          intakeGroup: 'messages',
+          heldBackContactInstagramUserIds: ['17841400000000101'],
+          maxProcessingAttempts: 5,
+          claimLeaseMinutes: 5,
+          retryAfterMinutes: 60,
+        });
+
+      await claimMessages();
+      expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          intakeGroup: 'messages',
+          claimOrder: 'conversation_head',
+          heldBackContactInstagramUserIds: ['17841400000000101'],
+        }),
+      );
+      const saved = env.FAIR_SENDING_ENABLED;
+      env.FAIR_SENDING_ENABLED = false;
+      try {
+        await claimMessages();
+      } finally {
+        env.FAIR_SENDING_ENABLED = saved;
+      }
+      expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ intakeGroup: 'messages', claimOrder: 'account_head' }),
       );
     });
 

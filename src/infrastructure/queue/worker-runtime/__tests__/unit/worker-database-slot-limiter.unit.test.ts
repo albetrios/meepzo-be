@@ -156,6 +156,136 @@ describe('WorkerDatabaseSlotLimiter priority classes (K5)', () => {
   });
 });
 
+/**
+ * fix-dm-engine-hardening WH3, D20 (`FAIR_SENDING_ENABLED`, on in the harness): a limiter built
+ * with an `organizationLimit` never lets one organization hold more slots at once; the others go
+ * past its waiting units.
+ */
+describe('WorkerDatabaseSlotLimiter organization limit (WH3)', () => {
+  it('one organization holds at most its limit; another organization takes the free slots at once', async () => {
+    const limiter = new WorkerDatabaseSlotLimiter('test-organization-limit', 4, {
+      organizationLimit: 2,
+    });
+    const viral = deferred();
+    let viralHolding = 0;
+    let viralPeak = 0;
+    const viralUnit = () =>
+      limiter.runInSlot({
+        priority: 'result',
+        organizationKey: 'viral',
+        waitMilliseconds: 1_000,
+        callback: async () => {
+          viralHolding += 1;
+          viralPeak = Math.max(viralPeak, viralHolding);
+          await viral.promise;
+          viralHolding -= 1;
+        },
+      });
+    const viralUnits = Array.from({ length: 6 }, viralUnit);
+    expect(limiter.inUse).toBe(2);
+    expect(limiter.waiting).toBe(4);
+    // Two slots stay free for everyone else, past the viral organization's line.
+    const quiet = await Promise.all([
+      limiter.runInSlot({
+        priority: 'result',
+        organizationKey: 'quiet',
+        callback: async () => 'a',
+      }),
+      limiter.runInSlot({
+        priority: 'result',
+        organizationKey: 'other',
+        callback: async () => 'b',
+      }),
+    ]);
+    expect(quiet).toEqual(['a', 'b']);
+    viral.finish();
+    await Promise.all(viralUnits);
+    expect(viralPeak).toBe(2);
+    expect(limiter.inUse).toBe(0);
+    expect(limiter.waiting).toBe(0);
+  });
+
+  it("a unit over its organization's limit waits out its time and fails — never takes another's slot", async () => {
+    vi.useFakeTimers();
+    const limiter = new WorkerDatabaseSlotLimiter('test-organization-limit-wait', 8, {
+      organizationLimit: 2,
+    });
+    const held = deferred();
+    const holders = [0, 1].map(() =>
+      limiter.runInSlot({
+        priority: 'result',
+        organizationKey: 'viral',
+        callback: () => held.promise,
+      }),
+    );
+    const third = limiter.runInSlot({
+      priority: 'result',
+      organizationKey: 'viral',
+      waitMilliseconds: 2_000,
+      callback: async () => 'third',
+    });
+    const outcome = expect(third).rejects.toBeInstanceOf(WorkerDatabaseSlotUnavailableError);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await outcome;
+    expect(limiter.inUse).toBe(2);
+    held.finish();
+    await Promise.all(holders);
+    expect(limiter.inUse).toBe(0);
+  });
+
+  it('a slot of the organization coming free goes to its own oldest waiter', async () => {
+    const limiter = new WorkerDatabaseSlotLimiter('test-organization-limit-handover', 3, {
+      organizationLimit: 1,
+    });
+    const first = deferred();
+    const order: string[] = [];
+    const holder = limiter.runInSlot({
+      priority: 'result',
+      organizationKey: 'a',
+      callback: () => first.promise,
+    });
+    const run = (label: string) =>
+      limiter.runInSlot({
+        priority: 'result',
+        organizationKey: 'a',
+        callback: async () => void order.push(label),
+      });
+    const units = [run('second'), run('third')];
+    expect(limiter.waiting).toBe(2);
+    first.finish();
+    await Promise.all([holder, ...units]);
+    expect(order).toEqual(['second', 'third']);
+  });
+
+  it('without the flag there is no organization limit (today: first come)', async () => {
+    const { getEnv } = await import('@/shared/config/env.config.js');
+    const environment = getEnv();
+    const saved = environment.FAIR_SENDING_ENABLED;
+    environment.FAIR_SENDING_ENABLED = false;
+    try {
+      const limiter = new WorkerDatabaseSlotLimiter('test-organization-limit-off', 3, {
+        organizationLimit: 1,
+      });
+      const held = deferred();
+      const units = [0, 1, 2].map(() =>
+        limiter.runInSlot({ organizationKey: 'viral', callback: () => held.promise }),
+      );
+      expect(limiter.inUse).toBe(3);
+      held.finish();
+      await Promise.all(units);
+    } finally {
+      environment.FAIR_SENDING_ENABLED = saved;
+    }
+  });
+
+  it('refuses an organization limit below 1', () => {
+    expect(
+      () =>
+        new WorkerDatabaseSlotLimiter('test-organization-limit-zero', 2, { organizationLimit: 0 }),
+    ).toThrow();
+  });
+});
+
 describe('runWithDatabaseSlotTicketReturn (AC-17.20)', () => {
   function fakeJob(): Job & { moveToDelayed: ReturnType<typeof vi.fn> } {
     return { id: 'ticket-1', moveToDelayed: vi.fn(async () => {}) } as unknown as Job & {

@@ -49,6 +49,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -195,6 +196,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     skipReason,
     attemptCount,
     receivedAt,
+    contactInstagramUserId,
   }: {
     eventKind: string;
     eventKey: string;
@@ -203,6 +205,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     skipReason?: string;
     attemptCount?: number;
     receivedAt?: Date;
+    contactInstagramUserId?: string;
   }) {
     return insertTestInstagramWebhookEvent({
       organizationId: organization.id,
@@ -214,6 +217,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       ...(skipReason === undefined ? {} : { skipReason }),
       ...(attemptCount === undefined ? {} : { attemptCount }),
       ...(receivedAt === undefined ? {} : { receivedAt }),
+      ...(contactInstagramUserId === undefined ? {} : { contactInstagramUserId }),
     });
   }
 
@@ -591,6 +595,108 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       status: 'received',
       attempt_count: 2,
       last_attempted_at: null,
+    });
+  });
+
+  /**
+   * fix-dm-engine-hardening WH2, WC-22, WHC8 (`FAIR_SENDING_ENABLED`, on in the harness): DM intake
+   * runs one head per conversation (account, contact) — a stuck head holds back only its own
+   * conversation, and a conversation keeps its order.
+   */
+  describe('per conversation (WH2)', () => {
+    const OTHER_SENDER = '17841400000000888';
+
+    function storeMessageFrom({
+      sender,
+      text,
+      secondsAgo,
+    }: {
+      sender: string;
+      text: string;
+      secondsAgo: number;
+    }) {
+      const messageId = `m_${nextInstagramObjectId()}`;
+      return storeEvent({
+        eventKind: 'message',
+        eventKey: `message:${messageId}`,
+        payload: {
+          sender: { id: sender },
+          timestamp: Date.now(),
+          message: { mid: messageId, text },
+        },
+        receivedAt: new Date(Date.now() - secondsAgo * 1_000),
+        contactInstagramUserId: sender,
+      });
+    }
+
+    /** Her head claimed by a run that stalled: its lease is still running. */
+    async function leaseAsStuck(eventId: number): Promise<void> {
+      await operatorQuery`
+        UPDATE app.instagram_webhook_events
+           SET attempt_count = 1, last_attempted_at = now()
+         WHERE id = ${eventId}`;
+    }
+
+    it('a stuck head holds back only her conversation: his DM of the same account is taken in', async () => {
+      const herHead = await storeMessageFrom({ sender: SENDER, text: 'hi', secondsAgo: 30 });
+      const herNext = await storeMessageFrom({ sender: SENDER, text: 'hello?', secondsAgo: 20 });
+      const his = await storeMessageFrom({ sender: OTHER_SENDER, text: 'hey', secondsAgo: 10 });
+      await leaseAsStuck(herHead.id);
+
+      const result = await runJob();
+
+      expect(result).toMatchObject({ outcome: 'drained', processedEventCount: 1 });
+      expect((await readTestInstagramWebhookEvent(his.id))?.status).toBe('processed');
+      // Her order is kept: her next message never runs before her stuck head.
+      expect(await readTestInstagramWebhookEvent(herNext.id)).toMatchObject({
+        status: 'received',
+        attempt_count: 0,
+      });
+      expect((await readTestInstagramWebhookEvent(herHead.id))?.status).toBe('received');
+    });
+
+    it('her temporary failure holds back her conversation for the retry; his DM goes on; the job then fails for its backoff retry', async () => {
+      const herHead = await storeMessageFrom({ sender: SENDER, text: 'hi', secondsAgo: 30 });
+      const herNext = await storeMessageFrom({ sender: SENDER, text: 'hello?', secondsAgo: 20 });
+      const his = await storeMessageFrom({ sender: OTHER_SENDER, text: 'hey', secondsAgo: 10 });
+      runAccountRead.mockRejectedValueOnce(new TypeError('boom'));
+
+      await expect(runJob()).rejects.toThrow('boom');
+
+      expect((await readTestInstagramWebhookEvent(his.id))?.status).toBe('processed');
+      expect(await readTestInstagramWebhookEvent(herHead.id)).toMatchObject({
+        status: 'received',
+        attempt_count: 1,
+        last_attempted_at: null,
+      });
+      expect(await readTestInstagramWebhookEvent(herNext.id)).toMatchObject({ attempt_count: 0 });
+
+      // The retry takes her head first, then her next — in order.
+      await runJob();
+      const herHeadAfter = await readTestInstagramWebhookEvent(herHead.id);
+      const herNextAfter = await readTestInstagramWebhookEvent(herNext.id);
+      expect(herHeadAfter?.status).toBe('processed');
+      expect(herNextAfter?.status).toBe('processed');
+      expect(herHeadAfter?.processed_at?.getTime() ?? 0).toBeLessThanOrEqual(
+        herNextAfter?.processed_at?.getTime() ?? 0,
+      );
+    });
+
+    it('flag off — today: a stuck head holds back every DM of the account', async () => {
+      const herHead = await storeMessageFrom({ sender: SENDER, text: 'hi', secondsAgo: 30 });
+      const his = await storeMessageFrom({ sender: OTHER_SENDER, text: 'hey', secondsAgo: 10 });
+      await leaseAsStuck(herHead.id);
+      const saved = env.FAIR_SENDING_ENABLED;
+      env.FAIR_SENDING_ENABLED = false;
+      try {
+        expect(await runJob()).toMatchObject({ outcome: 'drained', processedEventCount: 0 });
+      } finally {
+        env.FAIR_SENDING_ENABLED = saved;
+      }
+      expect(await readTestInstagramWebhookEvent(his.id)).toMatchObject({
+        status: 'received',
+        attempt_count: 0,
+      });
     });
   });
 

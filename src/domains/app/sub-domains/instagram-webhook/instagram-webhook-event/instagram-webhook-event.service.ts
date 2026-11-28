@@ -23,6 +23,7 @@ import { InstagramWebhookEventKeyRepository } from './instagram-webhook-event-ke
 import type {
   InstagramWebhookEventAccountKey,
   InstagramWebhookEventClaimKey,
+  InstagramWebhookEventClaimOrder,
   InstagramWebhookEventClaimResult,
   InstagramWebhookEventRepository,
   InstagramWebhookEventRow,
@@ -99,6 +100,23 @@ interface DoneEventPayload {
 }
 
 /** The masked copy to keep (WH4, D7), or `null` to clear the body. */
+/**
+ * The claim order of a kind group (WH11, S11; fix-dm-engine-hardening WH2): comments the oldest free
+ * row; messages a conversation's head with `FAIR_SENDING_ENABLED` (read at each call), else — and
+ * Live always — the account's head.
+ *
+ * @remarks
+ * Algorithm: the group, then the flag — the one place the message claim order is decided (intake's
+ * claim and the stuck-event pick-up both read it). Failure modes: none. Side effects: none.
+ */
+export function instagramWebhookEventClaimOrder(
+  intakeGroup: InstagramWebhookEventIntakeGroup,
+): InstagramWebhookEventClaimOrder {
+  if (intakeGroup === 'comments') return 'oldest_free';
+  if (intakeGroup === 'messages' && env.FAIR_SENDING_ENABLED) return 'conversation_head';
+  return 'account_head';
+}
+
 function maskedPayloadOf(payload: unknown): Record<string, unknown> | null {
   if (!env.SCALED_SWEEPS_ENABLED || payload === null || payload === undefined) return null;
   return maskInstagramWebhookEventPayload(payload);
@@ -322,19 +340,25 @@ export class InstagramWebhookEventService {
    * (strict order) another run holds its head.
    *
    * @remarks
-   * Algorithm: the repository's `MATERIALIZED` CTE claim — the head for `messages` and `live`, the
-   * oldest free row `SKIP LOCKED` for `comments` (S11) — in one short unit. Failure modes: none of
-   * its own. Side effects: updates at most one row.
+   * Algorithm: the repository's `MATERIALIZED` CTE claim — the head for `live` (and `messages` with
+   * `FAIR_SENDING_ENABLED` off), the head of a conversation for `messages` with it on
+   * (fix-dm-engine-hardening WH2, read at each claim: one head per (account, contact), the
+   * conversations in `heldBackContactInstagramUserIds` left out), the oldest free row `SKIP LOCKED`
+   * for `comments` (S11) — in one short unit. Failure modes: none of its own. Side effects: updates
+   * at most one row.
    */
   async claimNextEvent({
     scope,
     channelAccount,
     intakeGroup,
+    heldBackContactInstagramUserIds,
     maxProcessingAttempts,
     claimLeaseMinutes,
     retryAfterMinutes,
   }: InstagramWebhookEventAccountTarget & {
     intakeGroup: InstagramWebhookEventIntakeGroup;
+    /** The conversations (by contact) the job leaves for its retry (WH2; per-conversation only). */
+    heldBackContactInstagramUserIds?: readonly (string | null)[] | undefined;
     maxProcessingAttempts: number;
     claimLeaseMinutes: number;
     retryAfterMinutes: number;
@@ -345,7 +369,8 @@ export class InstagramWebhookEventService {
         this.eventRepository.claimOldestWaitingEvent({
           ...channelAccount,
           intakeGroup,
-          isSkipLocked: intakeGroup === 'comments',
+          claimOrder: instagramWebhookEventClaimOrder(intakeGroup),
+          heldBackContactInstagramUserIds: heldBackContactInstagramUserIds ?? [],
           maxProcessingAttempts,
           claimLeaseMinutes,
           retryAfterMinutes,

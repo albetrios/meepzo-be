@@ -102,6 +102,40 @@ export interface InstagramWebhookEventClaimKey extends InstagramWebhookEventAcco
   claimedAttemptCount: number;
 }
 
+/**
+ * Which waiting event {@link InstagramWebhookEventRepository.claimOldestWaitingEvent} takes:
+ * `account_head` — the group's oldest, never skipping ahead (strict order per account, WH11);
+ * `conversation_head` — the oldest event that heads its own conversation (account, contact) and no
+ * run holds, so a stuck conversation holds back only itself (fix-dm-engine-hardening WH2);
+ * `oldest_free` — the oldest row no run holds, `SKIP LOCKED` (comments, S11).
+ */
+export type InstagramWebhookEventClaimOrder = 'account_head' | 'conversation_head' | 'oldest_free';
+
+/** No older waiting row of `event`'s account and kind group whose contact matches `contactMatch`. */
+function noOlderWaitingRow(contactMatch: SQL): SQL {
+  return sql`NOT EXISTS (
+            SELECT 1
+              FROM app.instagram_webhook_events AS older
+             WHERE older.organization_id = event.organization_id
+               AND older.channel_account_id = event.channel_account_id
+               AND ${contactMatch}
+               AND older.intake_group = event.intake_group
+               AND older.status IN ('received', 'queued')
+               AND (older.created_at, older.id) < (event.created_at, event.id))`;
+}
+
+/**
+ * A waiting event with no older waiting event of the same conversation — the same account and
+ * kind group, the same contact (no contact is one conversation of its own) — `event` being the
+ * outer row's alias (fix-dm-engine-hardening WH2). Probed through
+ * `idx_instagram_webhook_events_waiting_conversation` (account, contact, created_at) — one plain
+ * equality or `IS NULL` arm each, so the probe stays an index scan.
+ */
+const CONVERSATION_HEAD_CONDITION = sql`(CASE WHEN event.contact_instagram_user_id IS NULL
+            THEN ${noOlderWaitingRow(sql`older.contact_instagram_user_id IS NULL`)}
+            ELSE ${noOlderWaitingRow(sql`older.contact_instagram_user_id = event.contact_instagram_user_id`)}
+          END)`;
+
 /** What {@link InstagramWebhookEventRepository.claimOldestWaitingEvent} did to the account's head. */
 export type InstagramWebhookEventClaimResult =
   /** The head is claimed: one more attempt, the lease started. */
@@ -363,32 +397,44 @@ export class InstagramWebhookEventRepository {
    * other run holds its lease (no claim in the last `claimLeaseMinutes`), adds one to its try count
    * and starts the lease — or, when it already used `maxProcessingAttempts`, marks it `failed`
    * (`processing_attempts_exhausted`, `next_attempt_at` = `retryAfterMinutes` later) instead.
-   * Returns `null` when nothing of the group waits, or (strict order) its head is leased.
+   * Returns `null` when nothing of the group waits, or (strict order) its head is leased — per
+   * conversation, when every conversation's head is leased or held back.
    *
    * @remarks
    * - **Algorithm:** a `MATERIALIZED` CTE reads the row once (`created_at`, `id`; served by
    *   `idx_instagram_webhook_events_pending`, which leads with `(channel_account_id, intake_group)`);
    *   the `UPDATE … FROM` re-checks status and lease on the row it locks, so two runs racing for one
-   *   row claim it once. **Strict order** (`messages`, `live` — WH11): the group's head only, never
-   *   skipping ahead. **`skipLocked`** (`comments`, scale review S11): the oldest row whose lease is
-   *   free, `FOR UPDATE SKIP LOCKED`, so several comment-intake jobs of one account work side by
-   *   side (her contact's lock keeps one person's events in order). The claimed row is read back
-   *   through Drizzle (typed columns).
+   *   row claim it once. **`account_head`** (`live`, and `messages` flag off — WH11): the group's
+   *   head only, never skipping ahead. **`conversation_head`** (`messages` with
+   *   `FAIR_SENDING_ENABLED`, fix-dm-engine-hardening WH2): walks the group's waiting rows oldest
+   *   first and takes the first whose lease is free, that no older waiting row of the same contact
+   *   precedes ({@link CONVERSATION_HEAD_CONDITION}, one index probe per row) and whose contact the
+   *   job did not hold back — so a leased (stuck) head holds back only its own conversation, and a
+   *   conversation never runs out of order; `FOR UPDATE SKIP LOCKED`. **`oldest_free`**
+   *   (`comments`, scale review S11): the oldest row whose lease is free, `FOR UPDATE SKIP LOCKED`,
+   *   so several comment-intake jobs of one account work side by side (her contact's lock keeps
+   *   one person's events in order). The claimed row is read back through Drizzle (typed columns).
    * - **Notes:** the caller passes the intake constants — this method owns no policy number.
    */
   async claimOldestWaitingEvent({
     organizationId,
     channelAccountId,
     intakeGroup,
-    isSkipLocked,
+    claimOrder,
+    heldBackContactInstagramUserIds = [],
     maxProcessingAttempts,
     claimLeaseMinutes,
     retryAfterMinutes,
   }: InstagramWebhookEventAccountKey & {
     /** The kind group the job claims (WH11). */
     intakeGroup: InstagramWebhookEventIntakeGroup;
-    /** `true` for the comment group (S11): the oldest free row, `SKIP LOCKED`; else the head. */
-    isSkipLocked: boolean;
+    /** Which waiting event to take ({@link InstagramWebhookEventClaimOrder}). */
+    claimOrder: InstagramWebhookEventClaimOrder;
+    /**
+     * `conversation_head` only: the conversations (by contact; `null` — the one without) this job
+     * leaves for its retry after a temporary failure (WH2).
+     */
+    heldBackContactInstagramUserIds?: readonly (string | null)[];
     /** A row that already used this many tries is failed instead of claimed. */
     maxProcessingAttempts: number;
     /** How long a claim holds the event (the "stuck" lease). */
@@ -398,8 +444,31 @@ export class InstagramWebhookEventRepository {
   }): Promise<InstagramWebhookEventClaimResult | null> {
     const leaseFree = sql`(last_attempted_at IS NULL
               OR last_attempted_at <= now() - make_interval(mins => ${claimLeaseMinutes}))`;
-    const pick = isSkipLocked
-      ? sql`SELECT id, created_at
+    const heldBack =
+      heldBackContactInstagramUserIds.length === 0
+        ? sql``
+        : sql`AND coalesce(event.contact_instagram_user_id, '') NOT IN (${sql.join(
+            heldBackContactInstagramUserIds.map((contact) => sql`${contact ?? ''}`),
+            sql`, `,
+          )})`;
+    const conversationPick = sql`SELECT event.id, event.created_at
+          FROM app.instagram_webhook_events AS event
+         WHERE event.organization_id = ${organizationId}
+           AND event.channel_account_id = ${channelAccountId}
+           AND event.intake_group = ${intakeGroup}
+           AND event.status IN ('received', 'queued')
+           AND (event.last_attempted_at IS NULL
+                OR event.last_attempted_at <= now() - make_interval(mins => ${claimLeaseMinutes}))
+           ${heldBack}
+           AND ${CONVERSATION_HEAD_CONDITION}
+         ORDER BY event.created_at ASC, event.id ASC
+         LIMIT 1
+         FOR UPDATE OF event SKIP LOCKED`;
+    const pick =
+      claimOrder === 'conversation_head'
+        ? conversationPick
+        : claimOrder === 'oldest_free'
+          ? sql`SELECT id, created_at
           FROM app.instagram_webhook_events
          WHERE organization_id = ${organizationId}
            AND channel_account_id = ${channelAccountId}
@@ -409,7 +478,7 @@ export class InstagramWebhookEventRepository {
          ORDER BY created_at ASC, id ASC
          LIMIT 1
          FOR UPDATE SKIP LOCKED`
-      : sql`SELECT id, created_at
+          : sql`SELECT id, created_at
           FROM app.instagram_webhook_events
          WHERE organization_id = ${organizationId}
            AND channel_account_id = ${channelAccountId}
@@ -889,16 +958,23 @@ export class InstagramWebhookEventRepository {
    *
    * @remarks
    * Notes: the head is what a strict-order claim takes next; a comment group whose head is leased
-   * has a job working it, whose follow-up takes the rest.
+   * has a job working it, whose follow-up takes the rest. With `isMessagesPerConversation`
+   * (fix-dm-engine-hardening WH2) a message group whose head is leased is still handed back when
+   * another conversation's head ({@link CONVERSATION_HEAD_CONDITION}) waits past
+   * `stuckAfterMinutes` with no run on it — a stuck conversation never hides another one from the
+   * pick-up; that look runs only for leased message heads, through the pending index.
    */
   async scanWaitingHeads({
     stuckAfterMinutes,
     leaseMinutes,
     limit,
+    isMessagesPerConversation = false,
   }: {
     stuckAfterMinutes: number;
     leaseMinutes: number;
     limit: number;
+    /** Messages are claimed per conversation (WH2): look past a leased head. */
+    isMessagesPerConversation?: boolean;
   }): Promise<{
     stuck: InstagramWebhookStuckAccount[];
     oldestWaitingSecondsByGroup: Partial<Record<InstagramWebhookEventIntakeGroup, number>>;
@@ -944,7 +1020,18 @@ export class InstagramWebhookEventRepository {
          FROM live_heads
         WHERE created_at <= now() - make_interval(mins => ${stuckAfterMinutes})
           AND (last_attempted_at IS NULL
-               OR last_attempted_at <= now() - make_interval(mins => ${leaseMinutes}))
+               OR last_attempted_at <= now() - make_interval(mins => ${leaseMinutes})
+               OR (${isMessagesPerConversation} AND intake_group = 'messages' AND EXISTS (
+                    SELECT 1
+                      FROM app.instagram_webhook_events AS event
+                     WHERE event.organization_id = live_heads.organization_id
+                       AND event.channel_account_id = live_heads.channel_account_id
+                       AND event.intake_group = 'messages'
+                       AND event.status IN ('received', 'queued')
+                       AND event.created_at <= now() - make_interval(mins => ${stuckAfterMinutes})
+                       AND (event.last_attempted_at IS NULL
+                            OR event.last_attempted_at <= now() - make_interval(mins => ${leaseMinutes}))
+                       AND ${CONVERSATION_HEAD_CONDITION})))
         ORDER BY created_at
         LIMIT ${limit})
     `);

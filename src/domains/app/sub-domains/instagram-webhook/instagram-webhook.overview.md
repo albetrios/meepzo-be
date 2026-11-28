@@ -178,11 +178,25 @@ service.
   key before its nearby-day look (WH7) and reads the received time from the database (WH9); the
   pick-up reads each group's oldest waiting event by an index skip scan and exports its age,
   `instagram_webhook_intake_oldest_waiting_seconds` (WH10).
+- **Per conversation, and a fair store** (fix-dm-engine-hardening R19, behind `FAIR_SENDING_ENABLED`,
+  read at each claim and each delivery): DM intake claims one head per **conversation** (account,
+  contact; events without a contact are one conversation) instead of one per account — the oldest
+  waiting message that no older waiting message of hers precedes and no run holds
+  (`conversation_head`, probed through `idx_instagram_webhook_events_waiting_conversation`), so a
+  stuck head holds back only her conversation and hers stay in order (WH2, WC-22). Her temporary
+  failure releases her head as before, the job holds her conversation back for the rest of its run,
+  takes the account's other conversations, then fails for its backoff retry (no follow-up beside
+  it); the pick-up looks past a leased message head to another conversation waiting over a minute.
+  Comments and Live are as before. The store (WH3, D20) resolves the organization first, then each
+  store unit takes a slot of the process's store limiter — 8, at most a quarter of the HTTP pool
+  (`DATABASE_POOL_MAX / 4`), **at most 2 per organization** (`INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS`),
+  organizations in turn; a unit still without one after 2 s is a `503` (Meta delivers again).
 - **One lock order in every intake path** (WH26, P47 F5): her contact (`recordInboundContactEvent`'s
   upsert) → the automation → the runs — the comment, message, Live and tag paths alike; two groups'
   jobs racing on one contact never deadlock (the DB test races them).
 - **Per kind group** (WH11): a failing comment holds back only the comment group; messages and Live
-  keep strict order (the head, never skipped); comments claim the oldest free row `SKIP LOCKED`, up to
+  keep strict order (the head, never skipped — messages per conversation with `FAIR_SENDING_ENABLED`,
+  WH2); comments claim the oldest free row `SKIP LOCKED`, up to
   four jobs per account (S11). After 25 events a follow-up job.
 - **Before the transaction, no lock held** (WH12 step 2): the account again (gone or `revoked` →
   `skipped account_disconnected`, the switch off → `skipped automation_disabled`; an `error` account
@@ -225,8 +239,9 @@ stateDiagram-v2
   missing, malformed or wrong → `400 invalid_webhook_signature` (missing: before the body is read),
   or `429` once that address sent over 1,200 such requests a minute (validly signed ones are never
   counted); over 5 MB → `413`; not `application/json` → `415`; an entry whose store unit ran past
-  3 s → `503`; Postgres down → `503`; any other store failure → `500` — each after the other entries
-  are saved (Meta delivers again).
+  3 s → `503`; an entry that found no store slot within 2 s (the store full, or with
+  `FAIR_SENDING_ENABLED` its organization holding its 2) → `503`; Postgres down → `503`; any other
+  store failure → `500` — each after the other entries are saved (Meta delivers again).
 - Route 62's are in the nested overview.
 - Intake: a deadlock or lock timeout retries the transaction (3 times); Postgres unreachable gives
   the claim back without a try; any other failure is retried by the group's job (5 attempts, from

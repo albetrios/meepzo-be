@@ -528,4 +528,43 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
     expect(scan.oldestWaitingSecondsByGroup.messages).toBeGreaterThanOrEqual(170);
     expect(scan.oldestWaitingSecondsByGroup.comments).toBeUndefined();
   });
+
+  it('WH2: a leased message head does not hide another conversation waiting past a minute from the pick-up', async () => {
+    const message = (contactInstagramUserId: string, index: number, minutesAgo: number) =>
+      insertTestInstagramWebhookEvent({
+        organizationId: organization.id,
+        account: { id: account.id, instagramUserId: ACCOUNT_INSTAGRAM_USER_ID },
+        eventKind: 'message',
+        eventKey: `message:m_pick_up_${index}`,
+        payload: { message: { mid: `m_pick_up_${index}` } },
+        contactInstagramUserId,
+        receivedAt: new Date(Date.now() - minutesAgo * 60_000),
+      });
+    const herHead = await message('17841400000000101', 1, 3);
+    await message('17841400000000101', 2, 2.5);
+    await operatorQuery`
+      UPDATE app.instagram_webhook_events SET attempt_count = 1, last_attempted_at = now()
+       WHERE id = ${herHead.id}`;
+    const scan = (isMessagesPerConversation: boolean) =>
+      runGlobalRetentionWorkerJob((databaseHandle) =>
+        createRetentionInstagramWebhookEventRepository(databaseHandle).scanWaitingHeads({
+          stuckAfterMinutes: 1,
+          leaseMinutes: 5,
+          limit: 10,
+          isMessagesPerConversation,
+        }),
+      );
+
+    // Only her conversation waits — behind her own leased head: nothing to hand back.
+    expect((await scan(true)).stuck).toEqual([]);
+    await message('17841400000000202', 3, 2);
+    // His conversation waits too: handed back per conversation; the account head order hides it.
+    expect((await scan(true)).stuck).toEqual([
+      expect.objectContaining({
+        organizationPublicId: organization.public_id,
+        intakeGroup: 'messages',
+      }),
+    ]);
+    expect((await scan(false)).stuck).toEqual([]);
+  });
 });

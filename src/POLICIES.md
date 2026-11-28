@@ -343,6 +343,26 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → one delivery holds more connections of the HTTP pool (`DATABASE_POOL_MAX`) at once, less headroom for the UI and other deliveries.
 - **Last reviewed**: 2026-11-25
 
+## INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS
+
+- **Value**: 2 slots
+- **Source**: [src/shared/constants/instagram.constants.ts](src/shared/constants/instagram.constants.ts)
+- **Rationale**: With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening WH3, D20, F23) one organization's store units hold at most 2 of the webhook store's slots at once, so a viral tenant's burst of Meta deliveries never takes every slot from the other tenants. Its further entries wait for one of its own slots (the limiter's 2 s), then answer `503` — Meta delivers them again.
+- **Consequences of change**:
+  - Decreasing → at 1 a busy tenant's entries are stored one at a time and more of them come back as Meta retries.
+  - Increasing → one tenant can take more of the 8; at 8 the store is first come again.
+- **Last reviewed**: 2026-11-28
+
+## INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR
+
+- **Value**: 4 (a quarter of the HTTP pool)
+- **Source**: [src/shared/constants/instagram.constants.ts](src/shared/constants/instagram.constants.ts)
+- **Rationale**: With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening WH3, D20) the webhook store's slots are `min(8, floor(DATABASE_POOL_MAX / 4))`, at least 1, so the store never holds more than a quarter of the connections the UI and the other requests share; the default pool of 80 keeps 8.
+- **Consequences of change**:
+  - Decreasing → the store may take a larger share of a small pool.
+  - Increasing → a small pool leaves the store fewer slots, and more deliveries answer `503` under load.
+- **Last reviewed**: 2026-11-28
+
 ## INSTAGRAM_WEBHOOK_EVENT_KEY_NEARBY_DAYS
 
 - **Value**: 2 days

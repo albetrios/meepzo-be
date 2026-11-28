@@ -23,6 +23,7 @@ import {
   INSTAGRAM_WEBHOOK_EVENT_RETRY_MAX_AGE_DAYS,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 import type { InstagramWebhookIntakeEnqueue } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
+import { instagramWebhookEventClaimOrder } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import { enqueueInstagramWebhookIntake } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
 import {
   INSTAGRAM_WEBHOOK_RECLAIM_BATCH_SIZE,
@@ -111,7 +112,9 @@ async function retryDueFailedEvents(
  * The (account, kind group) pairs whose events are stuck. With `SCALED_SWEEPS_ENABLED`
  * (fix-dm-engine-hardening WH10, F22): the indexed due scan of each group's oldest waiting event,
  * which also sets the oldest waiting event's age per kind group
- * (`instagram_webhook_intake_oldest_waiting_seconds`); else the launch's aggregate read.
+ * (`instagram_webhook_intake_oldest_waiting_seconds`) — and, with `FAIR_SENDING_ENABLED` (WH2), looks
+ * past a leased message head to the account's other conversations; else the launch's aggregate
+ * read.
  */
 async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
   const read = {
@@ -126,9 +129,15 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
       ),
     );
   }
+  // WH2: with messages claimed per conversation, a leased head does not hide another conversation.
+  const isMessagesPerConversation =
+    instagramWebhookEventClaimOrder('messages') === 'conversation_head';
   const { stuck, oldestWaitingSecondsByGroup } = await runGlobalRetentionWorkerJob(
     (databaseHandle) =>
-      createRetentionInstagramWebhookEventRepository(databaseHandle).scanWaitingHeads(read),
+      createRetentionInstagramWebhookEventRepository(databaseHandle).scanWaitingHeads({
+        ...read,
+        isMessagesPerConversation,
+      }),
   );
   setInstagramWebhookIntakeOldestWaitingSeconds(
     Object.fromEntries(

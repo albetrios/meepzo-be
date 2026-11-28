@@ -35,7 +35,8 @@ daily 30-day clean-up is retired (WHC15).
 - `instagram-webhook-event.constants.ts` — the 13 kinds, the statuses, the 6 skip reasons, the 3
   intake groups, the launch's 30 days
 - `instagram-webhook-event.repository.ts` — the insert of new events, the claim of a kind group (a
-  `MATERIALIZED` CTE; `SKIP LOCKED` for comments, S11), the claim-guarded marks (which clear the
+  `MATERIALIZED` CTE; `SKIP LOCKED` for comments, S11; a conversation's head for messages with
+  `FAIR_SENDING_ENABLED`, fix-dm-engine-hardening WH2), the claim-guarded marks (which clear the
   body; a failure's `next_attempt_at`) and release, intake's reads (the flood count, the owner's
   echoes, the capped waiting count), route 62's keyset page, the stuck-event read, the launch
   clean-up; a worker factory and a retention factory. Nothing writes `queued` since R38 (S25): the
@@ -88,7 +89,12 @@ daily 30-day clean-up is retired (WHC15).
   `(channel_account_id, intake_group)`.
 - **Strict order per account** (launch WQ3, until R41's per-group claim): the claim takes the account's
   oldest waiting event and never skips a head another run holds (a 5-minute lease); its attempt count
-  is the claim's token.
+  is the claim's token. With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening WH2, R19) the message
+  group's claim is **per conversation** (`claimOrder` `conversation_head`): the oldest waiting
+  message no older waiting message of the same contact precedes (the head probe runs on
+  `idx_instagram_webhook_events_waiting_conversation`, `(channel_account_id,
+  contact_instagram_user_id, created_at)`) whose lease is free — a leased head holds back only its
+  own conversation; Live stays per account, comments `SKIP LOCKED`.
 - **Route 62 changes nothing** (5.B.10): the masking runs in the serializer only.
 - **RLS on both parents**: the organization policy in `USING` and `WITH CHECK`, plus the retention
   sweep arm (maintenance role) in `USING` only. The parts carry **no grant** for the application

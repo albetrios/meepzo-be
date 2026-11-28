@@ -8,6 +8,9 @@ import type { InstagramWebhookIntakeEnqueue } from '@/domains/app/sub-domains/in
 
 const mockEnvironment = vi.hoisted(() => ({
   META_WEBHOOK_VERIFY_TOKEN: 'unit-test-verify-token-of-thirty-two-chars' as string | undefined,
+  // Off here — today's first-come store; the fair store's tests turn it on (WH3).
+  FAIR_SENDING_ENABLED: false,
+  DATABASE_POOL_MAX: 80,
 }));
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 const recordUnknownAccountEntry = vi.hoisted(() => vi.fn());
@@ -84,7 +87,9 @@ function setup({
 } = {}) {
   let nextEventId = 100;
   const accountService = {
-    resolveOrganizationPublicIdForInstagramUser: vi.fn(async () => organizationPublicId),
+    resolveOrganizationPublicIdForInstagramUser: vi.fn(
+      async (_instagramUserId: string): Promise<string | null> => organizationPublicId,
+    ),
     findWebhookAccountState: vi.fn(async () => account),
     recordMessagesWebhookSeen: vi.fn(async () => true),
   };
@@ -136,6 +141,7 @@ async function reasonOf(action: () => unknown): Promise<string | undefined> {
 
 beforeEach(() => {
   mockEnvironment.META_WEBHOOK_VERIFY_TOKEN = 'unit-test-verify-token-of-thirty-two-chars';
+  mockEnvironment.FAIR_SENDING_ENABLED = false;
   for (const log of Object.values(logger)) log.mockReset();
   recordUnknownAccountEntry.mockReset();
   openedScopes.length = 0;
@@ -784,6 +790,135 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
         },
       },
     ]);
+  });
+});
+
+/**
+ * fix-dm-engine-hardening WH3, D20, WHC8 (`FAIR_SENDING_ENABLED`): the fair store — 8 slots per
+ * process, at most 2 per organization, organizations in turn; an entry that waits past 2 s is a
+ * 503, so Meta delivers it again.
+ */
+describe('receiveDelivery — the fair store (WH3, D20)', () => {
+  beforeEach(() => {
+    mockEnvironment.FAIR_SENDING_ENABLED = true;
+  });
+
+  /** A store that records how many units of each organization run at once. */
+  function trackingStore({
+    eventService,
+    holdMilliseconds = 5,
+  }: {
+    eventService: { recordReceivedEvents: ReturnType<typeof vi.fn> };
+    holdMilliseconds?: number;
+  }) {
+    const runningByOrganization = new Map<string, number>();
+    const peakByOrganization = new Map<string, number>();
+    let running = 0;
+    let peak = 0;
+    eventService.recordReceivedEvents.mockImplementation(
+      async ({
+        scope,
+        events,
+      }: {
+        scope: { organizationPublicId: string };
+        events: readonly NewInstagramWebhookEvent[];
+      }) => {
+        const organization = scope.organizationPublicId;
+        running += 1;
+        peak = Math.max(peak, running);
+        const now = (runningByOrganization.get(organization) ?? 0) + 1;
+        runningByOrganization.set(organization, now);
+        peakByOrganization.set(
+          organization,
+          Math.max(peakByOrganization.get(organization) ?? 0, now),
+        );
+        await new Promise((resolve) => setTimeout(resolve, holdMilliseconds));
+        running -= 1;
+        runningByOrganization.set(organization, (runningByOrganization.get(organization) ?? 1) - 1);
+        return events.map((event, index) => ({
+          id: index,
+          status: 'received',
+          event_key: event.eventKey,
+          intake_group: 'comments',
+        }));
+      },
+    );
+    return { peakByOrganization, peakOf: () => peak };
+  }
+
+  it('a viral organization never holds more than 2 store slots; the other organizations still store beside it', async () => {
+    const { service, accountService, eventService } = setup();
+    const viralAccount = (index: number) => `1784160000000${String(index).padStart(4, '0')}`;
+    const quietAccount = (index: number) => `1784170000000${String(index).padStart(4, '0')}`;
+    accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
+      async (instagramUserId: string) =>
+        instagramUserId.startsWith('178416')
+          ? 'org_viralviralviralviral1'
+          : `org_quiet${instagramUserId.slice(-4)}aaaaaaaaaaaa`,
+    );
+    const { peakByOrganization, peakOf } = trackingStore({ eventService });
+    // Three deliveries in flight, each with the viral tenant's accounts and one quiet tenant.
+    const deliveryOf = (first: number) => [
+      ...Array.from({ length: 6 }, (_, index) => ({
+        id: viralAccount(first + index),
+        changes: [comment(`v${first + index}`)],
+      })),
+      { id: quietAccount(first), changes: [comment(`q${first}`)] },
+    ];
+
+    const results = await Promise.all(
+      [0, 10, 20].map((first) =>
+        service.receiveDelivery({ body: delivery(deliveryOf(first)), requestId: REQUEST_ID }),
+      ),
+    );
+
+    expect(peakByOrganization.get('org_viralviralviralviral1')).toBe(2);
+    expect(peakOf()).toBeLessThanOrEqual(8);
+    for (const first of [0, 10, 20]) {
+      expect(peakByOrganization.get(`org_quiet${quietAccount(first).slice(-4)}aaaaaaaaaaaa`)).toBe(
+        1,
+      );
+    }
+    expect(results.every((result) => result.failedEntryCount === 0)).toBe(true);
+  });
+
+  it('the organization is resolved before its store slot is taken; the store unit runs in its scope', async () => {
+    const { service, accountService, eventService } = setup();
+    await service.receiveDelivery({
+      body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1')] }]),
+      requestId: REQUEST_ID,
+    });
+    expect(accountService.resolveOrganizationPublicIdForInstagramUser).toHaveBeenCalledWith(
+      INSTAGRAM_USER_ID,
+    );
+    expect(storedEvents(eventService).map((event) => event.eventKey)).toEqual(['comment:1']);
+  });
+
+  it('an entry still without a slot after 2 s is a 503 — Meta delivers it again; the others are stored', async () => {
+    const { service, accountService, eventService } = setup();
+    accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
+      async () => 'org_viralviralviralviral1',
+    );
+    trackingStore({ eventService, holdMilliseconds: 2_300 });
+    const accountOf = (index: number) => `1784180000000${String(index).padStart(4, '0')}`;
+    const entries = Array.from({ length: 3 }, (_, index) => ({
+      id: accountOf(index),
+      changes: [comment(`w${index}`)],
+    }));
+
+    const failure = await service
+      .receiveDelivery({ body: delivery(entries), requestId: REQUEST_ID })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(ServiceUnavailableError);
+    expect((failure as ServiceUnavailableError).logReason).toBe('instagram_webhook_store_full');
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ entryCount: 3, failedEntryCount: 1, storedEventCount: 2 }),
+      'instagram.webhook.delivery_received',
+    );
   });
 });
 

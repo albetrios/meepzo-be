@@ -242,6 +242,8 @@ describe('runInstagramWebhookReclaimJob', () => {
       stuckAfterMinutes: 1,
       leaseMinutes: 5,
       limit: 100,
+      // FAIR_SENDING_ENABLED (on in the harness): messages are claimed per conversation (WH2).
+      isMessagesPerConversation: true,
     });
     expect(retentionRepository.listAccountsWithStuckEvents).not.toHaveBeenCalled();
     expect(result).toMatchObject({ listedCount: 1, addedCount: 1 });

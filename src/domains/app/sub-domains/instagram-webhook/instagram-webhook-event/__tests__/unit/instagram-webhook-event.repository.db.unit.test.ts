@@ -12,6 +12,7 @@ import {
   INSTAGRAM_WEBHOOK_EVENT_ATTEMPTS_EXHAUSTED_ERROR,
   InstagramWebhookEventRepository,
   type InstagramWebhookEventClaimKey,
+  type InstagramWebhookEventClaimOrder,
   type NewInstagramWebhookEvent,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import {
@@ -79,7 +80,7 @@ describe('InstagramWebhookEventRepository (database)', () => {
         organizationId: organizationScope.id,
         channelAccountId: accountId,
         intakeGroup: 'comments',
-        isSkipLocked: false,
+        claimOrder: 'account_head',
         maxProcessingAttempts: MAX_ATTEMPTS,
         claimLeaseMinutes: LEASE_MINUTES,
         retryAfterMinutes: 60,
@@ -394,13 +395,16 @@ describe('InstagramWebhookEventRepository (database)', () => {
   });
 
   describe('intake per kind group (WH11, S11) and intake reads (WH10, WH16)', () => {
-    function claimGroup(intakeGroup: 'messages' | 'comments', isSkipLocked = false) {
+    function claimGroup(
+      intakeGroup: 'messages' | 'comments',
+      claimOrder: InstagramWebhookEventClaimOrder = 'account_head',
+    ) {
       return inOrganization(organization, () =>
         repository.claimOldestWaitingEvent({
           organizationId: organization.id,
           channelAccountId: account.channelAccountId,
           intakeGroup,
-          isSkipLocked,
+          claimOrder,
           maxProcessingAttempts: MAX_ATTEMPTS,
           claimLeaseMinutes: LEASE_MINUTES,
           retryAfterMinutes: 60,
@@ -437,10 +441,132 @@ describe('InstagramWebhookEventRepository (database)', () => {
         account,
       });
 
-      expect((await claimGroup('comments', true))?.event.id).toBe(first.id);
+      expect((await claimGroup('comments', 'oldest_free'))?.event.id).toBe(first.id);
       // The head is leased now: strict order waits, SKIP LOCKED goes on with the next one.
-      expect(await claimGroup('comments', false)).toBeNull();
-      expect((await claimGroup('comments', true))?.event.id).toBe(second.id);
+      expect(await claimGroup('comments', 'account_head')).toBeNull();
+      expect((await claimGroup('comments', 'oldest_free'))?.event.id).toBe(second.id);
+    });
+
+    /** fix-dm-engine-hardening WH2, F12, WHC8: one head per (account, contact). */
+    describe('conversation_head (WH2)', () => {
+      const her = '17841400000000101';
+      const him = '17841400000000202';
+
+      async function insertMessage({
+        contactInstagramUserId,
+        index,
+        secondsAgo,
+      }: {
+        contactInstagramUserId: string | null;
+        index: number;
+        secondsAgo: number;
+      }) {
+        return insertTestInstagramWebhookEvent({
+          organizationId: organization.id,
+          account,
+          eventKind: 'message',
+          eventKey: `message:m_conversation_${index}`,
+          payload: { message: { mid: `m_conversation_${index}` } },
+          contactInstagramUserId,
+          receivedAt: new Date(Date.now() - secondsAgo * 1_000),
+        });
+      }
+
+      function claimConversation(heldBackContactInstagramUserIds: (string | null)[] = []) {
+        return inOrganization(organization, () =>
+          repository.claimOldestWaitingEvent({
+            organizationId: organization.id,
+            channelAccountId: account.channelAccountId,
+            intakeGroup: 'messages',
+            claimOrder: 'conversation_head',
+            heldBackContactInstagramUserIds,
+            maxProcessingAttempts: MAX_ATTEMPTS,
+            claimLeaseMinutes: LEASE_MINUTES,
+            retryAfterMinutes: 60,
+          }),
+        );
+      }
+
+      it('a stuck head holds back only its own conversation; the next conversation of the account goes on', async () => {
+        const herFirst = await insertMessage({
+          contactInstagramUserId: her,
+          index: 1,
+          secondsAgo: 50,
+        });
+        const herSecond = await insertMessage({
+          contactInstagramUserId: her,
+          index: 2,
+          secondsAgo: 40,
+        });
+        const hisFirst = await insertMessage({
+          contactInstagramUserId: him,
+          index: 3,
+          secondsAgo: 30,
+        });
+
+        expect((await claimConversation())?.event.id).toBe(herFirst.id);
+        // Her head is leased (stuck): the account's head order would wait; his conversation goes on.
+        expect(await claimGroup('messages', 'account_head')).toBeNull();
+        expect((await claimConversation())?.event.id).toBe(hisFirst.id);
+        // Her second message never runs before her first: nothing else is claimable now.
+        expect(await claimConversation()).toBeNull();
+        expect((await readTestInstagramWebhookEvent(herSecond.id))?.attempt_count).toBe(0);
+      });
+
+      it('keeps the order inside a conversation: her next message only once her head is done', async () => {
+        const herFirst = await insertMessage({
+          contactInstagramUserId: her,
+          index: 1,
+          secondsAgo: 50,
+        });
+        const herSecond = await insertMessage({
+          contactInstagramUserId: her,
+          index: 2,
+          secondsAgo: 40,
+        });
+        await claimConversation();
+        await operatorQuery`
+          UPDATE app.instagram_webhook_events
+             SET status = 'processed', processed_at = now(), payload = NULL
+           WHERE id = ${herFirst.id}`;
+
+        expect((await claimConversation())?.event.id).toBe(herSecond.id);
+      });
+
+      it('a conversation the job held back is passed over; events without a contact are one conversation', async () => {
+        const herFirst = await insertMessage({
+          contactInstagramUserId: her,
+          index: 1,
+          secondsAgo: 50,
+        });
+        const noContactFirst = await insertMessage({
+          contactInstagramUserId: null,
+          index: 2,
+          secondsAgo: 40,
+        });
+        await insertMessage({ contactInstagramUserId: null, index: 3, secondsAgo: 30 });
+
+        expect((await claimConversation([her]))?.event.id).toBe(noContactFirst.id);
+        // The second contact-less event waits behind the first (leased now); her head was held back.
+        expect(await claimConversation([her])).toBeNull();
+        expect((await claimConversation())?.event.id).toBe(herFirst.id);
+      });
+
+      it('her waiting comment (another kind group) never holds her messages back', async () => {
+        await insertTestInstagramWebhookEvent({
+          organizationId: organization.id,
+          account,
+          contactInstagramUserId: her,
+          receivedAt: new Date(Date.now() - 90_000),
+        });
+        const herMessage = await insertMessage({
+          contactInstagramUserId: her,
+          index: 1,
+          secondsAgo: 10,
+        });
+
+        expect((await claimConversation())?.event.id).toBe(herMessage.id);
+      });
     });
 
     it('an exhausted head is failed with its next try an hour later', async () => {

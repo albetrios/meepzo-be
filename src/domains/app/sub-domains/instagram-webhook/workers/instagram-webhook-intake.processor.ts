@@ -6,6 +6,7 @@ import {
 import { withSavepoint } from '@/infrastructure/database/transaction.js';
 import {
   type WorkerDatabaseSlotLimiter,
+  WorkerDatabaseSlotUnavailableError,
   toDatabaseSlotRunner,
 } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import {
@@ -52,7 +53,10 @@ import type {
   InstagramWebhookEventClaimKey,
   InstagramWebhookEventRow,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
-import type { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
+import {
+  type InstagramWebhookEventService,
+  instagramWebhookEventClaimOrder,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import {
   type InstagramWebhookEventDispatch,
   readInstagramWebhookEventDispatch,
@@ -1351,6 +1355,18 @@ function logExhaustedEvent({
   );
 }
 
+/**
+ * Whether a claimed event's failure may wait for the job's retry while the job goes on with the
+ * account's other conversations (fix-dm-engine-hardening WH2): its temporary failure, already
+ * released with its try kept — never Postgres unreachable or no database slot, which every
+ * conversation would meet alike (those end the job as before).
+ */
+function isConversationFailure(error: unknown): boolean {
+  return !(
+    isDatabaseUnavailableError(error) || error instanceof WorkerDatabaseSlotUnavailableError
+  );
+}
+
 /** One claimed event's outcome added to the job's counts. */
 function countEventOutcome({
   result,
@@ -1384,7 +1400,13 @@ function countEventOutcome({
  *   through the engine's sending port); an echo instead matches our own unconfirmed message (6) or
  *   starts the quiet time; (4) after the commit, a new contact's profile read as a low-priority
  *   task (S11). After the batch, one follow-up job (comments: every slot, the lowest priority while
- *   over 500 wait).
+ *   over 500 wait). **Per conversation** (`messages` with `FAIR_SENDING_ENABLED`,
+ *   fix-dm-engine-hardening WH2, WC-22, read at each claim): step (1) takes the oldest head of a
+ *   conversation (account, contact) no run holds, so a stuck head (leased by a run that stalled)
+ *   holds back only her conversation; an event's temporary failure releases it as before, but the
+ *   job holds her conversation back for the rest of its run and goes on with the others, then
+ *   throws that first failure at the end (no follow-up), so the job's backoff retry takes her
+ *   head again — her events stay in order, the account's other conversations do not wait.
  * - **Failure modes:** a deadlock or lock timeout retries the transaction 3 times; Postgres
  *   unreachable gives the claim back without a try and rethrows (the job's backoff); a permanent
  *   refusal (an unreadable payload) fails the event at once; the 5th failed try fails it with
@@ -1454,20 +1476,27 @@ export async function processInstagramWebhookIntakeJob({
     channelAccountId: account.channelAccountId,
   };
 
+  // WH2: the conversations this run leaves for its retry, and the first failure that made it so.
+  const isPerConversation = instagramWebhookEventClaimOrder(intakeKind) === 'conversation_head';
+  const heldBackContactInstagramUserIds: (string | null)[] = [];
+  let conversationFailure: { error: unknown } | null = null;
+  let isDrained = false;
+
   for (let handledCount = 0; handledCount < INSTAGRAM_WEBHOOK_EVENTS_PER_JOB; handledCount += 1) {
     const claimed = await runInDatabaseSlot(() =>
       services.instagramWebhookEventService.claimNextEvent({
         scope,
         channelAccount,
         intakeGroup: intakeKind,
+        ...(isPerConversation ? { heldBackContactInstagramUserIds } : {}),
         maxProcessingAttempts: INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS,
         claimLeaseMinutes: INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES,
         retryAfterMinutes: INSTAGRAM_WEBHOOK_EVENT_RETRY_AFTER_MINUTES,
       }),
     );
     if (claimed === null) {
-      logger.info({ ...logFields, ...result }, 'app.instagram_webhook.intake_job_completed');
-      return result;
+      isDrained = true;
+      break;
     }
     if (claimed.outcome === 'exhausted') {
       result.failedEventCount += 1;
@@ -1475,7 +1504,7 @@ export async function processInstagramWebhookIntakeJob({
       continue;
     }
     const { event } = claimed;
-    const outcome = await takeInClaimedEvent({
+    const takeIn = takeInClaimedEvent({
       context: {
         scope,
         organizationPublicId,
@@ -1491,7 +1520,34 @@ export async function processInstagramWebhookIntakeJob({
       },
       enqueueProfileRead,
     });
+    let outcome: EventOutcome;
+    try {
+      outcome = await takeIn;
+    } catch (error) {
+      if (!(isPerConversation && isConversationFailure(error))) throw error;
+      // WH2: her conversation waits for the job's retry; the account's others go on now.
+      heldBackContactInstagramUserIds.push(event.contact_instagram_user_id);
+      conversationFailure ??= { error };
+      continue;
+    }
     countEventOutcome({ result, outcome });
+  }
+
+  if (conversationFailure !== null) {
+    // The retry (the job's backoff) is the continuation — no follow-up job beside it.
+    logger.warn(
+      {
+        ...logFields,
+        ...result,
+        heldBackConversationCount: heldBackContactInstagramUserIds.length,
+      },
+      'app.instagram_webhook.intake_job_conversations_held_back',
+    );
+    throw conversationFailure.error;
+  }
+  if (isDrained) {
+    logger.info({ ...logFields, ...result }, 'app.instagram_webhook.intake_job_completed');
+    return result;
   }
 
   // WH12: the batch is done — yield the slot, and let a follow-up job go on with the group.

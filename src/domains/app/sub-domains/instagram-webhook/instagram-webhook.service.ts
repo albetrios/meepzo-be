@@ -5,9 +5,15 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { recordInstagramWebhookUnknownAccountEntry } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
-import { getWorkerDatabaseSlotLimiter } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
+import {
+  type WorkerDatabaseSlotLimiter,
+  getWorkerDatabaseSlotLimiter,
+} from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
+import { getEnv } from '@/shared/config/env.config.js';
 import {
   INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY,
+  INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS,
+  INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR,
   INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME,
   INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS,
 } from '@/shared/constants/instagram.constants.js';
@@ -95,6 +101,42 @@ function storedSkipReason({
   return null;
 }
 
+/**
+ * Runs one entry's store unit (the organization's) in a slot of the process's store limiter — or,
+ * flag off, as it is (the whole entry already holds its slot).
+ */
+type StoreSlotRunner = <T>(input: {
+  organizationPublicId: string;
+  callback: () => Promise<T>;
+}) => Promise<T>;
+
+/** Flag off: the entry took its slot before anything else (today's first-come store). */
+const RUN_IN_HELD_SLOT: StoreSlotRunner = ({ callback }) => callback();
+
+/**
+ * The process's one webhook-store limiter (P262; fix-dm-engine-hardening WH3, D20): 8 slots — with
+ * `FAIR_SENDING_ENABLED` at most a quarter of the HTTP pool (`DATABASE_POOL_MAX / 4`, at least 1)
+ * and at most {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS} per organization. The size is
+ * fixed when the process first stores an entry.
+ */
+function webhookStoreSlotLimiter(): WorkerDatabaseSlotLimiter {
+  const environment = getEnv();
+  const size = environment.FAIR_SENDING_ENABLED
+    ? Math.max(
+        1,
+        Math.min(
+          INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY,
+          Math.floor(environment.DATABASE_POOL_MAX / INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR),
+        ),
+      )
+    : INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY;
+  return getWorkerDatabaseSlotLimiter({
+    name: INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME,
+    size,
+    organizationLimit: INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS,
+  });
+}
+
 /** Keeps the first event of each key — an item Meta repeats inside one entry is stored once. */
 function firstEventPerKey(
   events: readonly ClassifiedInstagramWebhookEvent[],
@@ -172,7 +214,11 @@ async function storeEntriesByAccount({
  *   entry is dropped with a log line), instagram-account's resolver for the organization (step 4 —
  *   `null`: an account no organization holds or a revoked one, logged and counted, never saved,
  *   WH3) — up to {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY} accounts at once, one account's
- *   entries in delivery order — then **one unit of work** in that organization's `PRINCIPAL_SCOPE.VERIFIED` scope whose
+ *   entries in delivery order, each in a slot of the process's store limiter (P262; with
+ *   `FAIR_SENDING_ENABLED`, fix-dm-engine-hardening WH3 / D20: the organization is resolved first,
+ *   then its store unit takes a slot of a store capped at a quarter of the HTTP pool, at most
+ *   {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS} per organization, organizations in turn) —
+ *   then **one unit of work** in that organization's `PRINCIPAL_SCOPE.VERIFIED` scope whose
  *   first statement caps every statement at {@link INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS} (WH2): the
  *   account's state, every item classified (step 2 — a read receipt is dropped), the echoes of our
  *   own sent messages dropped through the {@link InstagramOwnSentMessageLookup} (step 3, WHQ1), the
@@ -189,8 +235,9 @@ async function storeEntriesByAccount({
  * - A store failure never stops the delivery's other entries (other organizations'): each is
  *   handled, then the first failure is thrown — the answer is `500` / `503`, never `200`, so Meta
  *   delivers again and the part already saved is a repeat (D53). A unit over its time — a statement
- *   or lock wait cancelled — is a `503` (WH2, {@link toInstagramWebhookStoreFailure}); Postgres
- *   down is the error handler's `503`. Nothing is kept anywhere else meanwhile — no Redis buffer
+ *   or lock wait cancelled — is a `503` (WH2, {@link toInstagramWebhookStoreFailure}), as is an
+ *   entry that found no store slot within 2 s (the store full, or its organization at its 2 —
+ *   WH3); Postgres down is the error handler's `503`. Nothing is kept anywhere else meanwhile — no Redis buffer
  *   (P32). A failed intake add is only logged.
  *
  * Side effects:
@@ -242,7 +289,9 @@ export class InstagramWebhookService {
    * @remarks
    * Algorithm: as the class describes for route 61; each entry is stored in its own unit of work,
    * whatever happened to the others — up to {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY}
-   * accounts at once, one account's entries one after another in delivery order. Failure modes:
+   * accounts at once, one account's entries one after another in delivery order; with
+   * `FAIR_SENDING_ENABLED` (read per delivery, WH3) each store unit waits for a slot of its own
+   * organization (at most {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS}). Failure modes:
    * after every entry, the failure of the first failed entry (in delivery order) is thrown (the answer is not `200`); each is one error log line — the
    * request id, the entry's place and the error's name. Side effects: inserts events; log lines; the
    * unknown-account metric; the intake enqueue per kind group.
@@ -273,6 +322,19 @@ export class InstagramWebhookService {
 
     result.entryCount = delivery.data.entry.length;
     const failures: Array<{ entryIndex: number; failure: unknown }> = [];
+    // WH3 (read at each delivery): fair — each store unit takes its slot by its organization once
+    // resolved; else the whole entry takes a first-come slot, as before.
+    const isFairStore = getEnv().FAIR_SENDING_ENABLED === true;
+    const limiter = webhookStoreSlotLimiter();
+    const runInStoreSlot: StoreSlotRunner = isFairStore
+      ? ({ organizationPublicId, callback }) =>
+          limiter.runInSlot({
+            callback,
+            // K5: the store is a save — the class that may use every slot of its limiter.
+            priority: 'result',
+            organizationKey: organizationPublicId,
+          })
+      : RUN_IN_HELD_SLOT;
     const storeOne = async ({
       entryIndex,
       rawEntry,
@@ -283,17 +345,16 @@ export class InstagramWebhookService {
       try {
         // One process-wide cap across every delivery in flight, not only this one (P262): each
         // unit holds one connection of the HTTP pool, so a burst of deliveries cannot take it all.
-        const entryOutcome = await getWorkerDatabaseSlotLimiter({
-          name: INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME,
-          size: INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY,
-        }).runInSlot({
-          callback: () =>
-            this.storeEntry({
-              rawEntry: cleanStorableJson(rawEntry),
-              entryIndex,
-              requestId,
-            }),
-        });
+        const storeThisEntry = () =>
+          this.storeEntry({
+            rawEntry: cleanStorableJson(rawEntry),
+            entryIndex,
+            requestId,
+            runInStoreSlot,
+          });
+        const entryOutcome = isFairStore
+          ? await storeThisEntry()
+          : await limiter.runInSlot({ callback: storeThisEntry });
         if (entryOutcome.outcome === 'dropped') result.droppedEntryCount += 1;
         else if (entryOutcome.outcome === 'unknown_account') result.unknownAccountEntryCount += 1;
         else {
@@ -325,16 +386,18 @@ export class InstagramWebhookService {
 
   /**
    * One `entry[]` item (its text already cleaned): resolve its organization, then store its events in
-   * that organization's unit.
+   * that organization's unit — through `runInStoreSlot` (WH3: the organization's store slot).
    */
   private async storeEntry({
     rawEntry,
     entryIndex,
     requestId,
+    runInStoreSlot,
   }: {
     rawEntry: unknown;
     entryIndex: number;
     requestId: string;
+    runInStoreSlot: StoreSlotRunner;
   }): Promise<EntryOutcome> {
     const entry = InstagramWebhookEntryDto.safeParse(rawEntry);
     const instagramUserId = entry.success ? readInstagramWebhookUserId(entry.data.id) : null;
@@ -371,12 +434,16 @@ export class InstagramWebhookService {
 
     // WH9: a signed Meta delivery is a flow-proved id — the resolver named the organization.
     const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId });
-    const stored = await this.storeEntryEvents({
-      scope,
-      instagramUserId,
-      items,
-      entryTime: entry.data.time,
-      requestId,
+    const stored = await runInStoreSlot({
+      organizationPublicId,
+      callback: () =>
+        this.storeEntryEvents({
+          scope,
+          instagramUserId,
+          items,
+          entryTime: entry.data.time,
+          requestId,
+        }),
     });
     if (stored === null) {
       return this.recordUnknownAccount({ requestId, instagramUserId, eventCount: items.length });

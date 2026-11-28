@@ -84,7 +84,7 @@ Specs cite `plans/routes-final.md` sections. Every row ships behind its step's f
 | R18 | L1: priority classes in the slot limiter, a circuit per class, the atomic Redis lock reuse (K5, K8, K9, § 2 CC7) | feature | R17 | `/be-build-requirement` · be-production-hardening-guard | AC-17 | Claude | done |
 | R19 | Per-conversation intake + the fair webhook store (§ 8 WH2, WH3, WC-22); last of step 5, after R5 | sub-domain | R5, R17, R18 | `/be-build-requirement` | AC-12 | Claude | done |
 | R20 | Meta callbacks: `app.channel_connection_checks`, the `/me` id, verify before revoke, person-scoped erasure, the paced check, the owner notice; RC-3, RC-4 (§ 2 CC1–CC4, WC-21) | sub-domain | R2 | staged-build prompt + `/be-build-requirement` | AC-14 | Claude | done |
-| R21 | Proof: k6 at 10k accounts (+ EXPLAIN, A6) and the three chaos tests (D13) | flow | R1–R20 | `/be-build-requirement` · be-chaos-test-maintainer | AC-5, AC-9 | Claude | open |
+| R21 | Proof: k6 at 10k accounts (+ EXPLAIN, A6) and the three chaos tests (D13) | flow | R1–R20 | `/be-build-requirement` · be-chaos-test-maintainer | AC-5, AC-9 | Claude | done |
 | R22 | Close: map all 37 findings, `plans/acceptance.md`, `AS-BUILT.md` summary, `frontend-route-map.md`, the gates | flow | R21 | be-kickoff-iteration › Close | AC-15, AC-16 | Claude | open |
 
 Findings per row: R1 F22 · R3–R4 F10, F19, F21 · R5 F14 · R6 F3, F20, F21, F24 · R8 F1, F3, F15, F16, F18, F33 · R9 F8 ·

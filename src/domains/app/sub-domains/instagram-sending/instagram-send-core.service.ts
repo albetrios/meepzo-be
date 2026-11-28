@@ -13,7 +13,7 @@ import { hasShutdownStarted } from '@/infrastructure/queue/worker-runtime/shutdo
 import { startWorkUnlessDraining } from '@/infrastructure/queue/worker-runtime/worker-drain.util.js';
 import { computeBackoffDelayMilliseconds } from '@/infrastructure/resilience/retry-with-backoff.util.js';
 import { env } from '@/shared/config/env.config.js';
-import { NotFoundError } from '@/shared/errors/auth.error.js';
+import { NotFoundError, ServiceUnavailableError } from '@/shared/errors/auth.error.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   getPostgresErrorCode,
@@ -384,9 +384,10 @@ interface TurnEnd {
  *   of the account (job ids dedupe). A fast message — the same send under its own ticket; a hold, a
  *   wait or a refusal puts the ticket back or leaves the message `waiting` for its wake.
  * - **Failure modes:** a slot miss before the claim puts the ticket back (no try); after Meta answered
- *   the save waits for a slot and retries (deadlock / lock timeout 3 times, a lost connection after
- *   1, 2, 4, 8 s) — when it still fails the message stays `sending`, its lease ends and the repair
- *   settles it `unknown` (D17: never sent again by itself). A lane without rules sends nothing.
+ *   Meta's id commit and the save wait for a slot and retry (the save: deadlock / lock timeout 3
+ *   times; both: a lost database after 1, 2, 4, 8 s) — when it still fails the message stays
+ *   `sending`, its lease ends and the repair settles it `unknown` (D17: never sent again by
+ *   itself). A lane without rules sends nothing.
  * - **Side effects:** the rows of the claim and the save, the stops, the breaks, the tickets; Meta
  *   calls outside every unit of work (K10).
  * - **Notes:** the lanes' own rules are R43–R45; the repair duties (WC-13, WC-14) and the outage
@@ -1903,7 +1904,11 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     }
   }
 
-  /** SNM2: Meta's id first, in its own commit and unfenced — a failed save never loses it. */
+  /**
+   * SNM2: Meta's id first, in its own commit and unfenced — a failed save never loses it. A lost
+   * database (a failover) waits the save's own ladder (1, 2, 4, 8 s) — the id is the one fact that
+   * proves the DM went (fix-dm-engine-hardening R21, the Postgres-failover chaos test).
+   */
   private async recordMetaIdFirst({
     scope,
     message,
@@ -1917,18 +1922,29 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     instagramMessageId: string;
     context: InstagramSendTicketContext;
   }): Promise<void> {
-    await this.untilSaved({
-      context,
-      what: 'meta id',
-      callback: () =>
-        this.dependencies.messageService.recordProviderMessageId({
-          scope,
-          key: keyOf(message),
-          attempt,
-          channelAccountId: message.channel_account_id,
-          providerMessageId: instagramMessageId,
-        }),
-    });
+    try {
+      await this.retryLostDatabase({
+        context,
+        what: 'meta id',
+        callback: () =>
+          this.dependencies.messageService.recordProviderMessageId({
+            scope,
+            key: keyOf(message),
+            attempt,
+            channelAccountId: message.channel_account_id,
+            providerMessageId: instagramMessageId,
+          }),
+      });
+    } catch (error) {
+      logger.error(
+        {
+          what: 'meta id',
+          error_name: (error as Error | null)?.name,
+          error_code: getPostgresErrorCode(error),
+        },
+        'app.instagram_send.step_failed',
+      );
+    }
   }
 
   /**
@@ -2069,7 +2085,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
 
   /**
    * The one result save, retried inside the send (SN4): a slot miss waits again; a deadlock or a
-   * lock timeout is tried 3 more times; a lost connection after 1, 2, 4, 8 s. Still failing → logged
+   * lock timeout is tried 3 more times; a lost database after 1, 2, 4, 8 s. Still failing → logged
    * and `null` — the message stays `sending` until its lease ends and the repair settles it
    * `unknown` (D17).
    */
@@ -2080,40 +2096,70 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context: InstagramSendTicketContext;
     input: InstagramSendResultInput;
   }): Promise<InstagramMessageRow | null> {
+    try {
+      return await this.retryLostDatabase({
+        context,
+        what: 'result save',
+        callback: () => this.dependencies.messageService.saveSendResult(input),
+        lockConflictRetries: SETTINGS.saveLockRetries,
+      });
+    } catch (error) {
+      logger.error(
+        {
+          instagramMessagePublicId: input.key.publicId,
+          metaMessageId: input.instagramMessageId,
+          resultGroup: input.resultGroup,
+          error_name: (error as Error | null)?.name,
+        },
+        'app.instagram_send.result_save_failed',
+      );
+      return null;
+    }
+  }
+
+  /**
+   * A step after the call that must get through (Meta's id, the result save): a slot miss waits
+   * again (`untilSaved`); a deadlock or a lock timeout is tried `lockConflictRetries` more times; a
+   * lost database waits 1, 2, 4, 8 s (`saveConnectionRetrySeconds`) between tries. A lost database
+   * is a dropped connection ({@link isTransientConnectionError}) or the database context's
+   * `ServiceUnavailableError` — its answer when no connection could be had (unreachable, refused,
+   * the acquire deadline), which carries no driver error to recognise. Anything else, or the
+   * ladder's end, throws the last error.
+   */
+  private async retryLostDatabase<T>({
+    context,
+    what,
+    callback,
+    lockConflictRetries = 0,
+  }: {
+    context: InstagramSendTicketContext;
+    what: string;
+    callback: () => Promise<T>;
+    lockConflictRetries?: number;
+  }): Promise<T> {
     let lockRetries = 0;
     let connectionRetries = 0;
     for (;;) {
       try {
-        return await this.untilSaved({
-          context,
-          what: 'result save',
-          callback: () => this.dependencies.messageService.saveSendResult(input),
-          isThrowing: true,
-        });
+        // `isThrowing`: a step error reaches the ladder below; a slot miss never does.
+        return (await this.untilSaved({ context, what, callback, isThrowing: true })) as T;
       } catch (error) {
         const isLockConflict =
           getPostgresErrorCode(error) === POSTGRES_DEADLOCK_DETECTED ||
           isPostgresLockTimeout(error);
-        if (isLockConflict && lockRetries < SETTINGS.saveLockRetries) {
+        if (isLockConflict && lockRetries < lockConflictRetries) {
           lockRetries += 1;
           continue;
         }
+        const isLostDatabase =
+          isTransientConnectionError(error) || error instanceof ServiceUnavailableError;
         const wait = SETTINGS.saveConnectionRetrySeconds[connectionRetries];
-        if (!isLockConflict && isTransientConnectionError(error) && wait !== undefined) {
+        if (!isLockConflict && isLostDatabase && wait !== undefined) {
           connectionRetries += 1;
           await this.sleep(wait * MILLISECONDS_PER_SECOND);
           continue;
         }
-        logger.error(
-          {
-            instagramMessagePublicId: input.key.publicId,
-            metaMessageId: input.instagramMessageId,
-            resultGroup: input.resultGroup,
-            error_name: (error as Error | null)?.name,
-          },
-          'app.instagram_send.result_save_failed',
-        );
-        return null;
+        throw error;
       }
     }
   }

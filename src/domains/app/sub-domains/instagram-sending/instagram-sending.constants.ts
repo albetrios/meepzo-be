@@ -410,7 +410,7 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   gateOneSkipMilliseconds: 30_000,
   /** A result save that met a deadlock or a lock timeout is tried this many more times (SN4). */
   saveLockRetries: 3,
-  /** A result save that lost its connection waits these seconds before each next try (SN4). */
+  /** Meta's id commit or a result save that lost its database waits these seconds before each next try (SN4, SNM2). */
   saveConnectionRetrySeconds: [1, 2, 4, 8],
   /** `too_fast` stops its lane this many minutes when Meta names no longer time (plan §33.1). */
   tooFastStopMinutes: [15, 30, 60, 120, 240, 360],

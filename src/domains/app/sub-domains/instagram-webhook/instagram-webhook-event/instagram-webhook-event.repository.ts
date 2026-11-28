@@ -407,10 +407,12 @@ export class InstagramWebhookEventRepository {
    *   row claim it once. **`account_head`** (`live`, and `messages` flag off — WH11): the group's
    *   head only, never skipping ahead. **`conversation_head`** (`messages` with
    *   `FAIR_SENDING_ENABLED`, fix-dm-engine-hardening WH2): walks the group's waiting rows oldest
-   *   first and takes the first whose lease is free, that no older waiting row of the same contact
-   *   precedes ({@link CONVERSATION_HEAD_CONDITION}, one index probe per row) and whose contact the
-   *   job did not hold back — so a leased (stuck) head holds back only its own conversation, and a
-   *   conversation never runs out of order; `FOR UPDATE SKIP LOCKED`. **`oldest_free`**
+   *   first, one day window at a time from the oldest (the first window holding a match wins — the
+   *   walk never merges every day part, R21 / D61), and takes the first whose lease is free, that no
+   *   older waiting row of the same contact precedes ({@link CONVERSATION_HEAD_CONDITION}, one index
+   *   probe per row) and whose contact the job did not hold back — so a leased (stuck) head holds
+   *   back only its own conversation, and a conversation never runs out of order; `FOR UPDATE SKIP
+   *   LOCKED`. **`oldest_free`**
    *   (`comments`, scale review S11): the oldest row whose lease is free, `FOR UPDATE SKIP LOCKED`,
    *   so several comment-intake jobs of one account work side by side (her contact's lock keeps
    *   one person's events in order). The claimed row is read back through Drizzle (typed columns).
@@ -451,19 +453,40 @@ export class InstagramWebhookEventRepository {
             heldBackContactInstagramUserIds.map((contact) => sql`${contact ?? ''}`),
             sql`, `,
           )})`;
-    const conversationPick = sql`SELECT event.id, event.created_at
-          FROM app.instagram_webhook_events AS event
-         WHERE event.organization_id = ${organizationId}
-           AND event.channel_account_id = ${channelAccountId}
-           AND event.intake_group = ${intakeGroup}
-           AND event.status IN ('received', 'queued')
-           AND (event.last_attempted_at IS NULL
-                OR event.last_attempted_at <= now() - make_interval(mins => ${claimLeaseMinutes}))
-           ${heldBack}
-           AND ${CONVERSATION_HEAD_CONDITION}
-         ORDER BY event.created_at ASC, event.id ASC
-         LIMIT 1
-         FOR UPDATE OF event SKIP LOCKED`;
+    // One day of the backlog at a time, oldest first, the first day holding a free head wins (the
+    // outer LIMIT stops the lateral loop there). A single walk across the day parts merges one
+    // ordered scan per part, and every later part — whose rows all have an older row of their
+    // person in an earlier part — is walked to its end: about N² probes to drain an account (R21,
+    // D61). The windows bound each walk to its own day; they need not match the parts. No outer
+    // ORDER BY: the series comes oldest first and the nested loop keeps that order, so the LIMIT
+    // stops at the first day with a match — a sort would run (and lock) every day first.
+    const conversationPick = sql`SELECT pick.id, pick.created_at
+          FROM generate_series(
+                 date_trunc('day', (SELECT min(oldest.created_at)
+                                      FROM app.instagram_webhook_events AS oldest
+                                     WHERE oldest.organization_id = ${organizationId}
+                                       AND oldest.channel_account_id = ${channelAccountId}
+                                       AND oldest.intake_group = ${intakeGroup}
+                                       AND oldest.status IN ('received', 'queued'))),
+                 now(),
+                 interval '1 day') AS backlog_day(day_start)
+          CROSS JOIN LATERAL (
+            SELECT event.id, event.created_at
+              FROM app.instagram_webhook_events AS event
+             WHERE event.organization_id = ${organizationId}
+               AND event.channel_account_id = ${channelAccountId}
+               AND event.intake_group = ${intakeGroup}
+               AND event.status IN ('received', 'queued')
+               AND event.created_at >= backlog_day.day_start
+               AND event.created_at < backlog_day.day_start + interval '1 day'
+               AND (event.last_attempted_at IS NULL
+                    OR event.last_attempted_at <= now() - make_interval(mins => ${claimLeaseMinutes}))
+               ${heldBack}
+               AND ${CONVERSATION_HEAD_CONDITION}
+             ORDER BY event.created_at ASC, event.id ASC
+             LIMIT 1
+             FOR UPDATE OF event SKIP LOCKED) AS pick
+         LIMIT 1`;
     const pick =
       claimOrder === 'conversation_head'
         ? conversationPick

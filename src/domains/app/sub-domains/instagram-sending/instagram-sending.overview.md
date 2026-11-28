@@ -120,8 +120,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-core.service.ts` — `InstagramSendCoreService` (R42, SNC3, SNC4, SNC7): the work behind the
   lane-turn and fast tickets — the turn's claim (or, with its stop over, a test turn under the account's one test
   claim), the account's holds and the all-accounts stop, the pace (95 % → no call, 80 % → boxes doubled), gate 1, the
-  claim, the file, the Meta call outside any unit, the group, the one result save retried inside the send (a deadlock
-  or lock timeout 3 times, a lost connection after 1, 2, 4, 8 s; then the message stays `sending` for the repair, D17),
+  claim, the file, the Meta call outside any unit, the group, Meta's id commit and the one result save retried inside
+  the send (a deadlock or lock timeout 3 times for the save; a lost database — a dropped connection or the database
+  context's cause-less `ServiceUnavailableError` — after 1, 2, 4, 8 s for both, R21; then the message stays `sending`
+  for the repair, D17),
   the stops (lanes by ladder, the connection's break on 190, the account's break, the app limit, "in a row" from the
   attempts — and an automation's 5 refused texts in a row, `bad_text`, stop it through `automationStopPort` and tell
   its owners, R54), the test's end and half speed, the next tickets. Each lane's own rules plug in through

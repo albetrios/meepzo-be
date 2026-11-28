@@ -83,11 +83,16 @@ const ENDED_STATUSES: ReadonlySet<string> = new Set(
   ),
 );
 
-/** A run still waiting whose wait of `waitLimitMilliseconds` has passed by the database's clock (AU3). */
+/**
+ * A run still waiting whose wait of `waitLimitMilliseconds` has passed by the database's clock (AU3).
+ * The column stands alone on the left (`waiting_since_at <= now() - limit`) so the bound is an index
+ * condition on `idx_automation_runs_waiting_since`, not a filter over every waiting run (A6,
+ * fix-dm-engine-hardening R21).
+ */
 function waitPassedByDatabaseClock(waitLimitMilliseconds: number): SQL {
   return and(
     eq(automation_runs.status, 'waiting'),
-    sql`${automation_runs.waiting_since_at} + make_interval(secs => ${waitLimitMilliseconds / 1000}) <= now()`,
+    sql`${automation_runs.waiting_since_at} <= now() - make_interval(secs => ${waitLimitMilliseconds / 1000})`,
   ) as SQL;
 }
 

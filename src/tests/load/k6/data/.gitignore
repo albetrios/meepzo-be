@@ -4,3 +4,5 @@ credential-pool.json
 # Written by setup-loadtest.sh: the load-test settings (removed by --teardown) and the cluster log.
 loadtest-overrides.env
 loadtest-server.log
+# Written by run-sweep-load.sh (pnpm load:sweeps): the k6 summary (the logs match *.log).
+sweep-load-summary.json

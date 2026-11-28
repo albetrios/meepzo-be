@@ -34,4 +34,18 @@ describe('resolveCounts', () => {
   it('throws when organizations exceed the hard cap', () => {
     expect(() => resolveCounts({ BULK_ORGS: String(HARD_CAP.organizations + 1) })).toThrow(/cap/);
   });
+
+  it('seeds no sweep load accounts unless BULK_SWEEP_LOAD_ACCOUNTS asks (fix-dm-engine-hardening D13)', () => {
+    expect(resolveCounts({}).counts.sweepLoadAccounts).toBe(0);
+    expect(resolveCounts({ BULK_PROFILE: 'demo', SCALE: '5' }).counts.sweepLoadAccounts).toBe(0);
+    expect(resolveCounts({ BULK_SWEEP_LOAD_ACCOUNTS: '10000' }).counts.sweepLoadAccounts).toBe(
+      10_000,
+    );
+  });
+
+  it('throws when the sweep load accounts exceed the hard cap', () => {
+    expect(() =>
+      resolveCounts({ BULK_SWEEP_LOAD_ACCOUNTS: String(HARD_CAP.sweepLoadAccounts + 1) }),
+    ).toThrow(/sweep load accounts/);
+  });
 });

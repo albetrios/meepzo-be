@@ -31,6 +31,13 @@ export interface ResolvedCounts {
   auditPerOrgPerMonth: number;
   /** When true, seeders also create deliberate boundary rows (soft-deleted, expired, revoked, every status). */
   edgeCases: boolean;
+  /**
+   * Extra connected Instagram accounts for the sweep load proof (fix-dm-engine-hardening D13, the
+   * `pnpm load:sweeps` k6 run): spread over the registry organizations, each with a watched post, a
+   * live comment automation and contacts whose runs wait for the 7-day expiry. 0 (every profile)
+   * seeds none; `BULK_SWEEP_LOAD_ACCOUNTS` sets it.
+   */
+  sweepLoadAccounts: number;
 }
 
 /** A created organization that downstream domains attach their rows to. */

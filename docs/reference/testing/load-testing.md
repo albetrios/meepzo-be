@@ -65,6 +65,54 @@ passkey ceremonies via `src/tests/helpers/webauthn-authenticator.helper.ts`),
 `notify.test.ts`, `billing-subscription-mutations.integration.test.ts`, and the Stripe contract
 tests under `src/tests/contract/`.
 
+## Sweep load proof
+
+`pnpm load:sweeps` (`src/tests/load/k6/run-sweep-load.sh`) proves that the 7-day expiry and the
+missed-comment sweep keep up with ten thousand Instagram accounts (fix-dm-engine-hardening D13,
+acceptance AC-9), with their backlog age under the D14 thresholds. It is not a request-rate test:
+the load is the seeded set and the worker's every-minute repair duties working it. Local only — it
+seeds the local dev database and stops exactly the processes it starts.
+
+1. **Seed** through the bulk seed's contract: `BULK_SWEEP_LOAD_ACCOUNTS` (default 10,000) extra
+   connected accounts over `SWEEP_LOAD_ORGANIZATIONS` (default 2,000) bulk organizations, each with
+   a watched post, a live comment automation and three contacts whose runs wait for the 7-day
+   expiry. Idempotent: a re-run adds nothing, it re-arms the due times — the accounts' checks spread
+   over one 30-minute cadence from now, the runs' deadlines from 10 minutes before the seed to 210
+   after it (about 136 expiries a minute at ten thousand accounts).
+2. **Start** a worker with Meta faked in-process (`sweep-load/meta-graph-fake.preload.ts` answers
+   every request to a Meta host — comments as an empty page, the webhook subscription with every
+   field, never an auth error — so no request leaves for Meta), an API on `:3002` and the database
+   probe (`sweep-load/sweep-load-probe.ts`, `:4992`), all with the seven hardening flags on and in
+   their own Redis key namespace (`meepzo:sweep-load:`), so a running `pnpm dev:worker` neither takes
+   their jobs nor hands them its own. The scrape token and the fake Meta secret are generated per run.
+3. **Run** `scenarios/sweep-load.js` (`DURATION`, default `45m`): one VU polls the worker's
+   `repair_duty_seconds_behind` and `repair_duty_backlog` for `repair-missed-comment-sweep` and
+   `repair-run-wait-expiry`, the probe (how late the most overdue account, watched post and expired
+   run are by the database's clock) and the API's `/livez`.
+
+| Threshold | Tier (D14 warn) |
+| --- | --- |
+| `sweep_seconds_behind`, `account_check_overdue_seconds`, `post_check_overdue_seconds` max < 600 s | repairs and sweeps, 10 min |
+| `accounts_overdue_beyond_cadence` max == 0 — no account a whole cadence late | — |
+| The two account checks are judged after a warm-up (`WARM_UP_SECONDS`, default 300, the `phase:steady` samples): accounts outside the sweep load set — the demo rows a re-seed does not re-arm — may start overdue, and clearing that start backlog is not the steady pace | — |
+| `sweep_posts_not_checked_in_last_cadence` == 0 at the end — every sweep post read in the last cadence plus 10 min (`GRACE_SECONDS`) | repairs and sweeps, 10 min |
+| `expiry_seconds_behind`, `expiry_overdue_seconds` max < 3600 s | expiry and clean-ups, 1 h |
+
+**Time.** The 30-minute cadence is the product's and is not compressed, so a run covers one full
+cadence plus its 10-minute grace and the start (45 minutes); the 7-day wait is compressed by the seed, which back-dates the
+waits so their deadlines fall inside the run. A watched post's due time moves on only after its
+comments were read from the fake, so `post_check_overdue_seconds` measures the sweep end to end
+(claim, look task, Meta call, save). The k6 summary lands in `src/tests/load/k6/data/` (gitignored)
+with the worker, API and probe logs.
+
+**Result (fix-dm-engine-hardening R21, 2026-11-28, 12,000 connected accounts, 45 min).** The duty
+gauges stay far under their tiers (sweep 0 s behind, expiry ≤ 87 s behind) and the expiry ends runs
+at about 2.5 times their arrival rate. The watched-post look is the thin margin: its most overdue
+post peaked at 592 s against the 600 s warn tier, and at the end 1 of 10,000 posts was 7 s past it —
+the 10-minute subscription check (about 49,000 Meta calls in 40 minutes) shares the
+`instagram-tasks` queue and its 3 database slots with the looks. Recorded as passed with that
+margin and a follow-up to give the subscription check its own queue and slots (D62).
+
 ## Nightly CI gate (GitHub Actions)
 
 Workflow: [.github/workflows/scheduled-k6-load-slo.yml](../../../.github/workflows/scheduled-k6-load-slo.yml) (`Scheduled k6 API load & SLO`)

@@ -12,6 +12,7 @@ import {
   resetStartedWorkForTests,
 } from '@/infrastructure/queue/worker-runtime/worker-drain.util.js';
 import { env } from '@/shared/config/env.config.js';
+import { ServiceUnavailableError } from '@/shared/errors/auth.error.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import {
   META_GRAPH_BASE_URL,
@@ -141,16 +142,22 @@ describe('the fenced send (database)', () => {
   function buildCore({
     laneRules = rules(),
     gateService = new InstagramSendGateService({ laneService, redis: null }),
+    messages = messageService,
   }: {
     laneRules?: InstagramSendLaneRules;
     gateService?: Pick<
       InstagramSendGateService,
       'passGateOne' | 'recordGateOne' | 'claimGateOne' | 'giveBackGateOne' | 'claimSend'
     >;
+    /** The message service the core writes through (a test makes its database unreachable). */
+    messages?: Pick<
+      InstagramMessageService,
+      'saveSendResult' | 'settleWaitingMessages' | 'recordProviderMessageId' | 'settleProvenResend'
+    >;
   } = {}): InstagramSendCoreService {
     return new InstagramSendCoreService({
       laneService,
-      messageService,
+      messageService: messages,
       gateService,
       accessService: {
         readSendAccess: async () => ({
@@ -485,6 +492,44 @@ describe('the fenced send (database)', () => {
       public_id: message.public_id,
       status: 'sent',
       instagram_message_id: 'mid.finished',
+    });
+  });
+
+  it('a database the context cannot reach right after the call (its cause-less ServiceUnavailableError) is waited out: Meta’s id and the save get through (SNM2, SN4; R21 failover chaos)', async () => {
+    const message = await waitingDirectMessage();
+    const unreachableTries = { idCommit: 2, save: 2 };
+    const core = buildCore({
+      messages: {
+        recordProviderMessageId: async (input) => {
+          if (unreachableTries.idCommit > 0) {
+            unreachableTries.idCommit -= 1;
+            throw new ServiceUnavailableError();
+          }
+          return messageService.recordProviderMessageId(input);
+        },
+        saveSendResult: async (input) => {
+          if (unreachableTries.save > 0) {
+            unreachableTries.save -= 1;
+            throw new ServiceUnavailableError();
+          }
+          return messageService.saveSendResult(input);
+        },
+        settleWaitingMessages: (input) => messageService.settleWaitingMessages(input),
+        settleProvenResend: (input) => messageService.settleProvenResend(input),
+      },
+    });
+    const meta = metaAnswers('mid.after-failover');
+    await turn(core);
+    expect(meta.isDone()).toBe(true);
+    expect(unreachableTries).toEqual({ idCommit: 0, save: 0 });
+    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+      public_id: message.public_id,
+      status: 'sent',
+      instagram_message_id: 'mid.after-failover',
+    });
+    expect((await readInstagramSendAttempts(organization.id))[0]).toMatchObject({
+      provider_message_id: 'mid.after-failover',
+      result_group: 'sent',
     });
   });
 

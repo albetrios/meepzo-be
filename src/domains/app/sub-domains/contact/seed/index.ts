@@ -6,10 +6,15 @@
  */
 import { type SeedContribution, composeContributions } from '@/scripts/seed/seed-contract.js';
 import { contactTagEventSeedContribution } from '@/domains/app/sub-domains/contact/contact-tag-event/seed/index.js';
-import { seedContactsBulk } from './contact.bulk.seed.js';
+import { seedContactsBulk, seedSweepLoadContacts } from './contact.bulk.seed.js';
 
 /** Bulk-only contribution: each live account's contacts, then their tag events. */
 export const contactSeedContribution: SeedContribution = composeContributions(
   { seedBulk: seedContactsBulk },
   contactTagEventSeedContribution,
 );
+
+/** The sweep load proof's contacts (fix-dm-engine-hardening D13): a no-op unless asked for. */
+export const contactSweepLoadSeedContribution: SeedContribution = {
+  seedBulk: seedSweepLoadContacts,
+};

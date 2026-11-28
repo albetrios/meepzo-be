@@ -7,7 +7,10 @@ import type { ChannelMessageResultInput } from '@/domains/app/app.channel-ports.
 import type { MetaUsageDecision } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import type { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
-import { InstagramSendCoreService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
+import {
+  type InstagramSendCoreDependencies,
+  InstagramSendCoreService,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
@@ -80,6 +83,7 @@ export function buildLaneHarness({
   account,
   laneRules,
   messageServiceOptions = {},
+  coreDependencies = {},
 }: {
   organization: { id: number; public_id: string };
   account: LaneHarnessAccount;
@@ -88,6 +92,11 @@ export function buildLaneHarness({
   ) => Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
   /** The message service's other ports (a broadcast test passes the real recipients, R45). */
   messageServiceOptions?: Partial<ConstructorParameters<typeof InstagramMessageService>[0]>;
+  /**
+   * The core's dependencies to replace (the chaos suite passes gate 1 on the real Redis, the real
+   * BullMQ producers or a timed wait between save tries — fix-dm-engine-hardening R21).
+   */
+  coreDependencies?: Partial<InstagramSendCoreDependencies>;
 }): LaneHarness {
   const recorded: ChannelMessageResultInput[] = [];
   const enqueued: LaneHarness['enqueued'] = [];
@@ -156,6 +165,7 @@ export function buildLaneHarness({
       },
     },
     sleep: async () => {},
+    ...coreDependencies,
   });
   const context: InstagramSendTicketContext = {
     jobId: 'lane-test-ticket',

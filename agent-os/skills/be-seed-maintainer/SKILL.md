@@ -64,7 +64,7 @@ Canonical examples to copy: `src/domains/user/seed/` and `src/domains/tenancy/se
 ## Orchestrator and config
 
 - **`src/scripts/seed/bulk.ts`** — `orderModules` (topological by `dependsOn`), `runBulkSeed` (guard → resolve → all `seedReference`, then all `seedBulk`), `closeDatabase()` in `finally`. Domain modules are registered in **`src/scripts/seed/modules.ts`** (`SEED_MODULES` — one `DomainSeedModule` per domain).
-- **`src/scripts/seed/bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`), `resolveCounts` (`BULK_PROFILE`, `SCALE`, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`), `HARD_CAP` (fatal if exceeded; COPY path out of scope).
+- **`src/scripts/seed/bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`), `resolveCounts` (`BULK_PROFILE`, `SCALE`, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`, and `BULK_SWEEP_LOAD_ACCOUNTS` — 0 in every profile, never scaled, the sweep load proof's accounts for `pnpm load:sweeps`), `HARD_CAP` (fatal if exceeded; COPY path out of scope).
 - **`src/scripts/seed/production-guard.ts`** — `assertBulkSeedAllowed`: refuses on a non-local `DATABASE_URL` unless `ALLOW_BULK_SEED=1` (no `NODE_ENV` check).
 - **`src/scripts/seed/seed-registry.ts`** — in-memory `createSeedRegistry()`.
 - **`minimal.ts` / `full.ts`** — orchestration entry points for the reference-only and fixed-demo tiers; call domain seeds + cross-domain flows. No entity lists or insert helpers here.

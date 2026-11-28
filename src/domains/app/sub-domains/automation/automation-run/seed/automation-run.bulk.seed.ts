@@ -9,7 +9,7 @@
  * Idempotency: count-and-resume — an organization that already has a run is skipped, so a re-run
  * writes nothing twice. No reference data: runs are tenant rows only.
  */
-import { and, asc, count, eq, isNull, ne } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
@@ -19,8 +19,19 @@ import { automation_run_events } from '@/domains/app/sub-domains/automation/auto
 import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
 import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
-import { MILLISECONDS_PER_DAY, MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import {
+  MILLISECONDS_PER_DAY,
+  MILLISECONDS_PER_HOUR,
+  MILLISECONDS_PER_MINUTE,
+} from '@/shared/constants/ttl.constants.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
+import { splitIntoSeedBatches } from '@/scripts/seed/helpers.js';
+import { SWEEP_LOAD_AUTOMATION_NAME } from '@/domains/app/sub-domains/automation/seed/automation.bulk.seed.js';
+import {
+  listSweepLoadContacts,
+  SWEEP_LOAD_CONTACTS_PER_ACCOUNT,
+} from '@/domains/app/sub-domains/contact/seed/contact.bulk.seed.js';
+import { AUTOMATION_RUN_WAIT_MAX_MILLISECONDS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 
 /** A seeded run before the ids every row shares. */
 type SeededRunShape = Omit<
@@ -331,4 +342,171 @@ export async function seedAutomationRunsBulk(context: SeedContext): Promise<void
     { organizations: organizations.length, created },
     'seed.bulk.automation_run: automation runs seeded',
   );
+}
+
+/**
+ * How long before the seed the earliest sweep load run's 7-day wait ran out, in minutes: the first
+ * expiry rounds start with a backlog to clear (D14's "keeps up" from a standing start).
+ */
+const SWEEP_LOAD_RUN_DEADLINE_MINUTES_BEFORE = 10;
+
+/**
+ * How long after the seed the last sweep load run's wait runs out, in minutes: three runs per
+ * account over 220 minutes is about 136 expiries a minute at ten thousand accounts — some 200,000
+ * a day, about 20 per account a day.
+ */
+const SWEEP_LOAD_RUN_DEADLINE_MINUTES_AFTER = 210;
+
+/** The `once_key` every sweep load run carries — how the re-arm finds them. */
+const SWEEP_LOAD_RUN_ONCE_KEY = 'dm:sweep-load';
+
+/**
+ * Seeds one waiting run on the sweep load automation for every sweep load contact that has no open
+ * run there (fix-dm-engine-hardening D13), then re-arms every open sweep load run: its 7-day wait
+ * runs out between 10 minutes before and 210 minutes after the seed, spread evenly by the contact's
+ * place — so the every-minute expiry starts with a backlog to clear and a steady stream after it.
+ *
+ * @remarks
+ * Parents read: the sweep load contacts and automations (composed after both). Algorithm:
+ * count-and-resume on the open-run key — a contact whose sweep load run is still open keeps it; one
+ * whose run the expiry ended gets a fresh one (a waiting `dm_keyword` run on the email step, its
+ * `running` → `waiting` status events and its open-run key, in batched inserts). Then one update
+ * sets every open sweep load run's `waiting_since_at` from its contact's place (the one spread
+ * formula), so a repeat right away re-arms to the same shape and a repeat after a k6 run tops the
+ * set up. Side effects: inserts into `app.automation_runs`, `app.automation_run_events`,
+ * `app.automation_run_open_keys`; updates the sweep load runs' wait start. Failure modes:
+ * propagates database errors.
+ */
+export async function seedSweepLoadAutomationRuns(context: SeedContext): Promise<void> {
+  const contactRows = await listSweepLoadContacts(context);
+  if (contactRows.length === 0) return;
+  const database = getRequestDatabase();
+  const organizationIds = context.registry.organizations.map((organization) => organization.id);
+  const sweepAutomations = await database
+    .select({ id: automations.id, channelAccountId: automations.channel_account_id })
+    .from(automations)
+    .where(
+      and(
+        inArray(automations.organization_id, organizationIds),
+        eq(automations.name, SWEEP_LOAD_AUTOMATION_NAME),
+        isNull(automations.deleted_at),
+      ),
+    );
+  const automationByAccount = new Map(
+    sweepAutomations.map((automation) => [automation.channelAccountId, automation.id]),
+  );
+  const openKeys = await database
+    .select({
+      automationId: automation_run_open_keys.automation_id,
+      contactId: automation_run_open_keys.contact_id,
+    })
+    .from(automation_run_open_keys)
+    .where(
+      and(
+        inArray(automation_run_open_keys.organization_id, organizationIds),
+        inArray(
+          automation_run_open_keys.automation_id,
+          sweepAutomations.map((automation) => automation.id),
+        ),
+      ),
+    );
+  const open = new Set(openKeys.map((key) => `${key.automationId}:${key.contactId}`));
+  // Every run starts at the earliest wait start of the spread; the re-arm below sets each wait.
+  const startedAt = new Date(
+    Date.now() -
+      AUTOMATION_RUN_WAIT_MAX_MILLISECONDS -
+      SWEEP_LOAD_RUN_DEADLINE_MINUTES_BEFORE * MILLISECONDS_PER_MINUTE,
+  );
+  const rows = contactRows.flatMap((contact) => {
+    const automationId = automationByAccount.get(contact.channelAccountId);
+    if (automationId === undefined || open.has(`${automationId}:${contact.contactId}`)) return [];
+    return [
+      {
+        public_id: generatePublicId('automationRun'),
+        organization_id: contact.organizationId,
+        automation_id: automationId,
+        contact_id: contact.contactId,
+        trigger_type: 'dm_keyword',
+        once_key: SWEEP_LOAD_RUN_ONCE_KEY,
+        version_numbers: { email: 1, email_asks: 1 },
+        last_instagram_event_key: `message:sweep-load-${contact.contactId}-${startedAt.getTime()}`,
+        status: 'waiting',
+        current_step: 'email_collect',
+        waiting_for: 'email',
+        trigger_occurred_at: startedAt,
+        direct_message_sent_at: startedAt,
+        started_at: startedAt,
+        last_step_at: startedAt,
+        waiting_since_at: startedAt,
+        created_at: startedAt,
+        updated_at: startedAt,
+      },
+    ];
+  });
+  let created = 0;
+  for (const batch of splitIntoSeedBatches({ rows })) {
+    const runs = await database.insert(automation_runs).values(batch).returning();
+    await database.insert(automation_run_events).values(
+      runs.flatMap((run) =>
+        statusHistory(run.status).map((status) => ({
+          organization_id: run.organization_id,
+          automation_run_id: run.id,
+          automation_run_started_at: run.started_at,
+          event_type: 'status_changed',
+          status,
+          created_at: run.started_at,
+        })),
+      ),
+    );
+    await database.insert(automation_run_open_keys).values(
+      runs.map((run) => ({
+        organization_id: run.organization_id,
+        automation_id: run.automation_id,
+        contact_id: run.contact_id,
+        automation_run_id: run.id,
+        automation_run_started_at: run.started_at,
+      })),
+    );
+    created += runs.length;
+  }
+  const rearmed = await rearmSweepLoadRuns({
+    organizationIds,
+    total: context.counts.sweepLoadAccounts * SWEEP_LOAD_CONTACTS_PER_ACCOUNT,
+  });
+  context.logger.info(
+    { contacts: contactRows.length, created, rearmed },
+    'seed.bulk.automation_run: sweep load waiting runs seeded and armed',
+  );
+}
+
+/** Sets every open sweep load run's wait start from its contact's place in the set (the spread). */
+async function rearmSweepLoadRuns({
+  organizationIds,
+  total,
+}: {
+  organizationIds: number[];
+  total: number;
+}): Promise<number> {
+  const result = await getRequestDatabase().execute(sql`
+    UPDATE ${automation_runs} AS run
+       SET waiting_since_at = now()
+             - make_interval(secs => ${AUTOMATION_RUN_WAIT_MAX_MILLISECONDS / 1000})
+             - make_interval(mins => ${SWEEP_LOAD_RUN_DEADLINE_MINUTES_BEFORE})
+             + make_interval(secs => (
+                 (substring(contact.instagram_user_id from 2 for 13)::bigint - 1)
+                   * ${SWEEP_LOAD_CONTACTS_PER_ACCOUNT}
+                 + substring(contact.instagram_user_id from 15)::bigint
+               ) * ${(SWEEP_LOAD_RUN_DEADLINE_MINUTES_BEFORE + SWEEP_LOAD_RUN_DEADLINE_MINUTES_AFTER) * 60}::double precision
+                 / ${total}),
+           updated_at = now()
+      FROM ${contacts} AS contact
+     WHERE contact.organization_id = run.organization_id
+       AND contact.id = run.contact_id
+       AND run.status = 'waiting'
+       AND run.once_key = ${SWEEP_LOAD_RUN_ONCE_KEY}
+       AND run.organization_id IN (${sql.join(
+         organizationIds.map((organizationId) => sql`${organizationId}`),
+         sql`, `,
+       )})`);
+  return result.rowCount ?? 0;
 }

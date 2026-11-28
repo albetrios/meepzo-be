@@ -37,6 +37,8 @@ src/
     │   │   │       │   └── app-partition-upkeep.worker.unit.test.ts
     │   │   │   ├── app-partition-upkeep.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.processor.unit.test.ts
+    │   │   │   ├── app-query-plans.db.unit.test.ts
+    │   │   │   ├── app-sweep-load-seed.db.unit.test.ts
     │   │   │   ├── app-table-clean-up.db.unit.test.ts
     │   │   │   ├── app-updated-at.db.unit.test.ts
     │   │   │   └── app.domain-wiring.unit.test.ts
@@ -2687,6 +2689,7 @@ src/
     ├── chaos/
     │   ├── helpers/
     │   │   ├── chaos-app.ts
+    │   │   ├── instagram-send-chaos.ts
     │   │   └── toxiproxy.client.ts
     │   ├── bootstrap-env.ts
     │   ├── chaos.constants.ts
@@ -2695,6 +2698,9 @@ src/
     │   ├── combined-postgres-redis-degradation.chaos.test.ts
     │   ├── database-pool-exhaustion.chaos.test.ts
     │   ├── global-setup.ts
+    │   ├── instagram-send-deploy-drain.chaos.test.ts
+    │   ├── instagram-send-postgres-failover.chaos.test.ts
+    │   ├── instagram-send-redis-loss.chaos.test.ts
     │   ├── mail-outbox-sweeper-recovery.chaos.test.ts
     │   ├── postgres-cold-pool-acquire-deadline.chaos.test.ts
     │   ├── postgres-health.chaos.test.ts
@@ -3005,6 +3011,10 @@ src/
     ├── load/
     │   ├── k6/
     │   │   ├── data/
+    │   │   │   ├── sweep-load-api.log
+    │   │   │   ├── sweep-load-probe.log
+    │   │   │   ├── sweep-load-summary.json
+    │   │   │   └── sweep-load-worker.log
     │   │   ├── helpers/
     │   │   │   ├── auth.js
     │   │   │   ├── checks.js
@@ -3046,16 +3056,21 @@ src/
     │   │   │   ├── rls-concurrency-beyond-pool.js
     │   │   │   ├── session-refresh-journey.js
     │   │   │   ├── stripe-webhook-ingest.js
+    │   │   │   ├── sweep-load.js
     │   │   │   ├── tenancy-role-write.js
     │   │   │   ├── upload-list.js
     │   │   │   ├── user-data-export.js
     │   │   │   ├── user-journey.js
     │   │   │   └── webhooks.js
+    │   │   ├── sweep-load/
+    │   │   │   ├── meta-graph-fake.preload.ts
+    │   │   │   └── sweep-load-probe.ts
     │   │   ├── COMPREHENSIVE-JOURNEY.md
     │   │   ├── README.md
     │   │   ├── check-prereqs.mjs
     │   │   ├── export-load-test-credentials.sh
     │   │   ├── run-journey.sh
+    │   │   ├── run-sweep-load.sh
     │   │   └── setup-loadtest.sh
     │   └── load.overview.md
     ├── performance/

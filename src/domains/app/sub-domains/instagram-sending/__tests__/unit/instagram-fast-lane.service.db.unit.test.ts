@@ -300,60 +300,113 @@ describe('InstagramFastLaneRules (database)', () => {
     });
   });
 
-  it('sends one message of hers at a time: another of hers `sending` puts the ticket back 1 s (plan §30.2 step 5, AC-17.15)', async () => {
+  /** Runs `body` with `FAIR_SENDING_ENABLED` off — today's behaviour (the harness turns it on). */
+  async function withFairSendingOff(body: () => Promise<void>): Promise<void> {
+    const saved = env.FAIR_SENDING_ENABLED;
+    env.FAIR_SENDING_ENABLED = false;
+    try {
+      await body();
+    } finally {
+      env.FAIR_SENDING_ENABLED = saved;
+    }
+  }
+
+  it('sends one message of hers at a time: another of hers `sending` puts the ticket back 1 s (plan §30.2 step 5, AC-17.15)', () =>
+    withFairSendingOff(async () => {
+      const contact = await contactWith();
+      await waitingFast({
+        contactId: contact.id,
+        message: { status: 'sending', sending_at: new Date() },
+      });
+      const second = await waitingFast({ contactId: contact.id });
+      expect(await returnedDelay(second)).toBe(1_000);
+      expect(await messageOf(second.public_id)).toMatchObject({ status: 'waiting', tries: 0 });
+    }));
+
+  it("holds at the account's 20 `sending`, its 5 audio and the organization's 25 places: back in 500 ms (plan §30.2 step 8, S21)", () =>
+    withFairSendingOff(async () => {
+      const contact = await contactWith();
+      const message = await waitingFast({ contactId: contact.id });
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = 20
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
+      expect(await returnedDelay(message)).toBe(500);
+
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = 0
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
+      const others = await Promise.all(
+        [0, 1].map(() => insertInstagramAccount({ organizationId: organization.id })),
+      );
+      for (const other of others) {
+        await insertLanes({
+          organizationId: organization.id,
+          channelAccountId: other.channel_account_id,
+        });
+      }
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = CASE
+        WHEN channel_account_id = ${others[0]!.channel_account_id} THEN 15 ELSE 10 END
+      WHERE organization_id = ${organization.id} AND lane = 'fast'
+        AND channel_account_id <> ${account.channel_account_id}`;
+      expect(await returnedDelay(message)).toBe(500);
+
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = 0 WHERE organization_id = ${organization.id}`;
+      const audio = await waitingFast({
+        contactId: contact.id,
+        message: { message_kind: 'audio' },
+      });
+      await operatorQuery`
+      UPDATE app.instagram_messages SET status = 'waiting' WHERE public_id = ${message.public_id}`;
+      for (let index = 0; index < 5; index += 1) {
+        const someone = await contactWith({ username: `listener.${index}` });
+        await waitingFast({
+          contactId: someone.id,
+          message: { message_kind: 'audio', status: 'sending', sending_at: new Date() },
+        });
+      }
+      expect(await returnedDelay(audio)).toBe(500);
+    }));
+
+  /** fix-dm-engine-hardening SN6, WC-20, AC-13 (`FAIR_SENDING_ENABLED` on in the harness). */
+  it('a refused fast ticket parks — no 500 ms poll — and a fast place coming free wakes it (SN6, AC-13)', async () => {
+    const contact = await contactWith();
+    const parked = await waitingFast({ contactId: contact.id });
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = 20
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
+    // The ticket finishes: no return, no re-queue; the message stays waiting, no try used.
+    expect(await returnedDelay(parked)).toBeNull();
+    expect(await messageOf(parked.public_id)).toMatchObject({ status: 'waiting', tries: 0 });
+    expect(harness.fastTickets).toEqual([]);
+
+    // A place comes free: someone else's message sends, and its settle wakes the oldest parked one.
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET sending_count = 0
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
+    const someone = await contactWith({ username: 'someone.else' });
+    const sent = await waitingFast({ contactId: someone.id });
+    metaSends([{ status: 200, body: { recipient_id: 'x', message_id: 'mid.place' } }]);
+    await harness.fast(sent);
+    expect(await messageOf(sent.public_id)).toMatchObject({ status: 'sent' });
+    expect(harness.woken.fastMessages.map((ticket) => ticket.instagramMessagePublicId)).toContain(
+      parked.public_id,
+    );
+  });
+
+  it('her other message or the month lock: a short full-jitter wait, never 500 ms in step (SN6)', async () => {
     const contact = await contactWith();
     await waitingFast({
       contactId: contact.id,
       message: { status: 'sending', sending_at: new Date() },
     });
     const second = await waitingFast({ contactId: contact.id });
-    expect(await returnedDelay(second)).toBe(1_000);
+    const delay = await returnedDelay(second);
+    expect(delay).not.toBeNull();
+    expect(delay!).toBeGreaterThanOrEqual(0);
+    expect(delay!).toBeLessThanOrEqual(2_000);
     expect(await messageOf(second.public_id)).toMatchObject({ status: 'waiting', tries: 0 });
-  });
-
-  it("holds at the account's 20 `sending`, its 5 audio and the organization's 25 places: back in 500 ms (plan §30.2 step 8, S21)", async () => {
-    const contact = await contactWith();
-    const message = await waitingFast({ contactId: contact.id });
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET sending_count = 20
-      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
-    expect(await returnedDelay(message)).toBe(500);
-
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET sending_count = 0
-      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'fast'`;
-    const others = await Promise.all(
-      [0, 1].map(() => insertInstagramAccount({ organizationId: organization.id })),
-    );
-    for (const other of others) {
-      await insertLanes({
-        organizationId: organization.id,
-        channelAccountId: other.channel_account_id,
-      });
-    }
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET sending_count = CASE
-        WHEN channel_account_id = ${others[0]!.channel_account_id} THEN 15 ELSE 10 END
-      WHERE organization_id = ${organization.id} AND lane = 'fast'
-        AND channel_account_id <> ${account.channel_account_id}`;
-    expect(await returnedDelay(message)).toBe(500);
-
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET sending_count = 0 WHERE organization_id = ${organization.id}`;
-    const audio = await waitingFast({
-      contactId: contact.id,
-      message: { message_kind: 'audio' },
-    });
-    await operatorQuery`
-      UPDATE app.instagram_messages SET status = 'waiting' WHERE public_id = ${message.public_id}`;
-    for (let index = 0; index < 5; index += 1) {
-      const someone = await contactWith({ username: `listener.${index}` });
-      await waitingFast({
-        contactId: someone.id,
-        message: { message_kind: 'audio', status: 'sending', sending_at: new Date() },
-      });
-    }
-    expect(await returnedDelay(audio)).toBe(500);
   });
 
   it('cancels a nudge she answered after the hello `answered`; an unanswered one goes (AC-17.6)', async () => {

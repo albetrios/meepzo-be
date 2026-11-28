@@ -429,9 +429,10 @@ describe('Flow — recovery after an outage (R62)', () => {
       });
     expect(await gateCount()).toBe(2);
 
-    // Redis dies and comes back empty: the gate keys, the tickets and the marker are gone.
+    // Redis dies and comes back empty: the gate keys, the tickets and the marker are gone (both
+    // gate-1 key families: the sorted set, and the semaphore of FAIR_SENDING_ENABLED — SN7).
     const prefix = redisConnection.options.keyPrefix ?? '';
-    for (const key of await redisConnection.keys(`${prefix}app:instagram_send_gate:*`)) {
+    for (const key of await redisConnection.keys(`${prefix}app:instagram_send_gate*`)) {
       await redisConnection.del(key.slice(prefix.length));
     }
     await redisConnection.del(WORKER_REDIS_MARKER_KEY);

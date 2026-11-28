@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "bde08644972765af947db7351c0028eb05bcaeb632473e19561009c3cf267e4f"
+      "computedHash": "64734c21182a1c42e8bda5cd2a657f7d2e7f3c79e8ecab61a50fde4b93782bdd"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

@@ -231,6 +231,45 @@ describe('InstagramSendingRepairService (database)', () => {
     expect(await laneOf('reply')).toMatchObject({ turn_number: 1 });
   });
 
+  /** fix-dm-engine-hardening SN10, SN13, WC-15 (`FAIR_SENDING_ENABLED` on in the harness). */
+  it('wakes a held lane with work once the account test is free — never an idle one, a held test or an inactive organization (WC-15, SN13)', async () => {
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET state = 'stopped', stop_reason = 'too_fast',
+        stop_until = now() - interval '5 minutes', stop_count = 1, wait_reason = 'stop'
+      WHERE channel_account_id = ${account.channel_account_id} AND lane IN ('slow', 'reply')`;
+    // The reply lane has work; the slow lane is idle.
+    await insertInstagramMessage({
+      run,
+      channelAccountId: account.channel_account_id,
+      message_type: 'public_reply',
+      message_number: null,
+      lane: 'reply',
+      channel: 'comment_reply',
+      is_counted_as_direct_message: false,
+      status: 'waiting',
+      reason: null,
+    });
+    // Another lane holds the account's test: nothing wakes (and the late-lane step leaves the
+    // stopped lanes to the wake).
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET testing_lane = 'fast', testing_until = now() + interval '1 minute'
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+    await service.repairLostTurns(context());
+    expect(laneTickets).toEqual([]);
+
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET testing_lane = NULL, testing_until = NULL
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+    await service.repairLostTurns(context());
+    expect(laneTickets).toEqual([expect.objectContaining({ lane: 'reply', turnNumber: 0 })]);
+
+    // K12: a suspended organization's held lanes are left stopped.
+    laneTickets = [];
+    await operatorQuery`UPDATE tenancy.organizations SET status = 'SUSPENDED' WHERE id = ${organization.id}`;
+    await service.repairLostTurns(context());
+    expect(laneTickets).toEqual([]);
+  });
+
   it('expires a waiting opening DM 7 days minus 30 minutes after its comment, plan_limit behind the month limit, plan_downgrade behind a move down, never twice (WC-15, AC-17.13)', async () => {
     const old = new Date(Date.now() - 7 * DAY);
     const opening = await insertInstagramMessage({

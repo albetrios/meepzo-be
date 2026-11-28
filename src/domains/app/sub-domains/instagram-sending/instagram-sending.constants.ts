@@ -162,6 +162,20 @@ export const INSTAGRAM_SEND_STOP_REASONS = [
 export type InstagramSendStopReason = (typeof INSTAGRAM_SEND_STOP_REASONS)[number];
 
 /**
+ * The error stops an account test may end (plan §33.4 rule 5: never the owner's or the team's) —
+ * the send core's test turns and the held-lane wake (fix-dm-engine-hardening SN10, WC-15) read the
+ * one list.
+ */
+export const INSTAGRAM_TESTABLE_STOP_REASONS: readonly InstagramSendStopReason[] = [
+  'too_fast',
+  'instagram_down',
+  'access_off',
+  'app_not_approved',
+  'account_flagged',
+  'blocked',
+];
+
+/**
  * Each stop group's strength: its place in {@link INSTAGRAM_SEND_STOP_REASONS}. A stop the owner
  * must end (a reconnect: `login_expired`, `account_not_shared`, `wrong_permission`) outranks every
  * stop that ends by itself; among those, the longer-lasting group outranks the shorter.
@@ -441,10 +455,36 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   tryLaterMinutes: [1, 5, 15],
   /** A surely-not-sent call ("never connected") comes back after these seconds (plan §33.1). */
   neverConnectedRetrySeconds: [5, 15, 60],
+  /**
+   * With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening SN8, K4): "never connected" backs off from
+   * this base, doubling by the message's `connection_failures`, full jitter, at most the maximum —
+   * and never past her window's margin.
+   */
+  neverConnectedBackoff: { baseMilliseconds: 5_000, maximumMilliseconds: 10 * 60_000 },
   /** A follow check that could not read the follow tries once more, then counts as following (§30.9). */
   followCheckTries: 1,
   /** A lane turn with nothing to send looks again after this many seconds. */
   idleTurnSeconds: 60,
+} as const;
+
+/**
+ * Sending fairness's numbers (fix-dm-engine-hardening § 6 SN6–SN10, `FAIR_SENDING_ENABLED`), one
+ * place.
+ *
+ * @remarks
+ * Consequences of change: none for older servers — the flag gates every reader.
+ */
+export const FAIR_SENDING_SETTINGS = {
+  /**
+   * Parked fast messages woken each time a fast place comes free (SN6, WC-20): the organization's
+   * oldest due ones; a ticket still on its way is skipped, so two cover one place.
+   */
+  parkedWakeBatch: 2,
+  /**
+   * A refused fast ticket that waits for her other message or a near-limit month lock (SN6) comes
+   * back after a full-jitter wait of at most this long — never a fixed 500 ms loop.
+   */
+  busyRetryMaximumMilliseconds: 2_000,
 } as const;
 
 /**

@@ -14,6 +14,12 @@ import {
   buildOutboundFetchOptions,
   outboundFetchJsonWithHeaders,
 } from '@/infrastructure/outbound/index.js';
+import {
+  type CircuitBreaker,
+  metaGraphCircuit,
+  metaGraphSendCircuit,
+  metaGraphTokenCircuit,
+} from '@/infrastructure/resilience/circuit-breaker.js';
 import { getEnv } from '@/shared/config/env.config.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -65,6 +71,32 @@ interface MetaGraphCallTracing {
   requestId?: string | undefined;
   /** Where the usage headers of this call's answer go (MC19); omitted, they are not kept. */
   recordUsage?: MetaGraphUsageRecorder | undefined;
+  /** The call's endpoint class — its circuit with `FAIR_SENDING_ENABLED` (K8); `read` by default. */
+  callClass?: MetaGraphCallClass | undefined;
+}
+
+/**
+ * Meta's endpoint classes (fix-dm-engine-hardening K8, F27): `send` (a message, a comment reply or
+ * hide, a message attachment upload), `token` (the login exchange, `debug_token`, `/me`, the granted
+ * permissions) and `read` (everything else).
+ */
+export type MetaGraphCallClass = 'send' | 'read' | 'token';
+
+/**
+ * The circuit a Meta call of `callClass` checks (fix-dm-engine-hardening K8, F27): with
+ * `FAIR_SENDING_ENABLED` one per class — `metaGraphSendCircuit`, `metaGraphTokenCircuit`, and
+ * `metaGraphCircuit` for reads — so a failing class opens only its own; flag off, the one
+ * `metaGraphCircuit` for every call (read at call time).
+ *
+ * @remarks
+ * Pure but for the flag. An open circuit still reads as `outage` to every caller (the sending core's
+ * `never_connected`, S14, P109).
+ */
+export function metaGraphCircuitOf(callClass: MetaGraphCallClass): CircuitBreaker {
+  if (!getEnv().FAIR_SENDING_ENABLED) return metaGraphCircuit;
+  if (callClass === 'send') return metaGraphSendCircuit;
+  if (callClass === 'token') return metaGraphTokenCircuit;
+  return metaGraphCircuit;
 }
 
 /** The four Meta app settings of MC3. */
@@ -170,7 +202,8 @@ async function reportMetaGraphUsage({
 }
 
 /**
- * One Meta call through the outbound layer: the `meta-graph` timeout (10 s) and `metaGraphCircuit`,
+ * One Meta call through the outbound layer: the `meta-graph` timeout (10 s) and its class's circuit
+ * ({@link metaGraphCircuitOf}),
  * the error answer read once ({@link readMetaGraphErrorResponse}), every failure a
  * `MetaGraphApiError`, and the usage headers of the answer — a success or an error — handed to
  * `recordUsage` (MC19).
@@ -191,6 +224,7 @@ export async function callMetaGraph<TAnswer>({
   init,
   requestId,
   recordUsage,
+  callClass = 'read',
 }: {
   url: string;
   init?: RequestInit;
@@ -203,6 +237,7 @@ export async function callMetaGraph<TAnswer>({
         url,
         init,
         requestId,
+        circuit: metaGraphCircuitOf(callClass),
         expectedStatus: 200,
         classifyResponseError: (response, body) => {
           answered.headers = response.headers;
@@ -302,6 +337,7 @@ async function callMetaGraphWithToken<TAnswer>({
   jsonBody,
   requestId,
   recordUsage,
+  callClass,
 }: {
   encryptedAccessToken: string;
   path: string;
@@ -316,7 +352,7 @@ async function callMetaGraphWithToken<TAnswer>({
     ...(method !== undefined ? { method } : {}),
     ...(jsonBody !== undefined ? { jsonBody } : {}),
   });
-  return callMetaGraph<TAnswer>({ url, init, requestId, recordUsage });
+  return callMetaGraph<TAnswer>({ url, init, requestId, recordUsage, callClass });
 }
 
 /** A non-empty string field of an Instagram answer, else `null`. */
@@ -1069,6 +1105,7 @@ export async function sendInstagramMessage({
   message: InstagramOutgoingMessage;
 } & MetaGraphCallTracing): Promise<InstagramSentMessage> {
   const answer = await callMetaGraphWithToken<{ message_id?: unknown; recipient_id?: unknown }>({
+    callClass: 'send',
     encryptedAccessToken,
     path: `${encodeURIComponent(instagramUserId)}/messages`,
     method: 'POST',
@@ -1110,6 +1147,7 @@ export async function replyToInstagramComment({
   text: string;
 } & MetaGraphCallTracing): Promise<InstagramCommentReply> {
   const answer = await callMetaGraphWithToken<{ id?: unknown }>({
+    callClass: 'send',
     encryptedAccessToken,
     path: `${encodeURIComponent(instagramCommentId)}/replies`,
     method: 'POST',
@@ -1142,6 +1180,7 @@ export async function hideInstagramComment({
   instagramCommentId: string;
 } & MetaGraphCallTracing): Promise<void> {
   const answer = await callMetaGraphWithToken<{ success?: unknown }>({
+    callClass: 'send',
     encryptedAccessToken,
     path: encodeURIComponent(instagramCommentId),
     query: { hide: 'true' },
@@ -1229,6 +1268,7 @@ export async function uploadInstagramMessageAttachment({
   url: string;
 } & MetaGraphCallTracing): Promise<InstagramUploadedAttachment> {
   const answer = await callMetaGraphWithToken<{ attachment_id?: unknown }>({
+    callClass: 'send',
     encryptedAccessToken,
     path: `${encodeURIComponent(instagramUserId)}/message_attachments`,
     method: 'POST',
@@ -1321,6 +1361,7 @@ export async function readMetaClientBusinessId({
 }: MetaConnectionReadOptions): Promise<string> {
   const answer = readInstagramAnswerRecord(
     await callMetaGraphWithToken<unknown>({
+      callClass: 'token',
       encryptedAccessToken,
       path: 'me',
       query: { fields: 'client_business_id' },
@@ -1366,6 +1407,7 @@ export async function readMetaLoginIdentity({
 }: MetaConnectionReadOptions): Promise<MetaLoginIdentity> {
   const answer = readInstagramAnswerRecord(
     await callMetaGraphWithToken<unknown>({
+      callClass: 'token',
       encryptedAccessToken,
       path: 'me',
       query: { fields: 'id,client_business_id' },
@@ -1416,6 +1458,7 @@ export async function debugMetaToken({
     query: { input_token: decryptFieldSecret(encryptedAccessToken) },
   });
   const answer = await callMetaGraph<{ data?: { is_valid?: unknown } }>({
+    callClass: 'token',
     url,
     init: { method: 'GET', headers: { Authorization: `Bearer ${appId}|${appSecret}` } },
     requestId,
@@ -1546,6 +1589,7 @@ export async function readMetaGrantedPermissions({
   recordUsage,
 }: MetaConnectionReadOptions): Promise<string[]> {
   const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    callClass: 'token',
     encryptedAccessToken,
     path: 'me/permissions',
     requestId,

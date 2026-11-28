@@ -174,6 +174,12 @@ takes a slot first; one that waits **2 s** for a slot puts its ticket back (`del
 The budget above counts the limiter **once per process** at its size (`databaseSlotLimiterName` in
 the registry), so 50 slow-lane + 100 fast + 20 task places cost the slots, not 170 connections
 ([`worker-database-slot-limiter.ts`](../../../src/infrastructure/queue/worker-runtime/worker-database-slot-limiter.ts)).
+With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening K5) the slots are handed out by **priority
+class** — a result save after Meta answered, then the repair duties and sweeps, then claims, then
+intake reads — round-robin by organization inside a class, and claims and intake never take the
+last free slot (it stays for a repair duty or a save). With the default 3 slots, claims and intake
+share 2 at a time; raise `WORKER_INSTAGRAM_DATABASE_SLOTS` (and `DATABASE_POOL_MAX`) if their
+tickets go back for want of a slot.
 
 **Every queue runs in the existing `worker` service** (owner, P140 — superseding P91's send service
 and P408's split layout): the send queues and `instagram-tasks` are family `instagram`, so the one

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Redis } from 'ioredis';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
@@ -31,6 +32,11 @@ export interface RedisLockOptions {
   waitTimeoutMs?: number;
   /** Poll interval (ms) while waiting for a contended lock. */
   pollIntervalMs?: number;
+  /**
+   * The Redis the lock lives on — the shared client by default; a caller that watches its own
+   * connection (the worker's "Redis lost" watch, fix-dm-engine-hardening K9) passes it.
+   */
+  client?: Pick<Redis, 'set' | 'eval'>;
 }
 
 /**
@@ -57,13 +63,19 @@ export async function withRedisLock<T>({
   options: RedisLockOptions;
   fn: () => Promise<T>;
 }): Promise<T> {
-  const { key, ttlSeconds, waitTimeoutMs = 0, pollIntervalMs = 50 } = options;
+  const {
+    key,
+    ttlSeconds,
+    waitTimeoutMs = 0,
+    pollIntervalMs = 50,
+    client = redisConnection,
+  } = options;
   const nonce = randomUUID();
   const deadline = Date.now() + waitTimeoutMs;
   let acquired = false;
 
   do {
-    const result = await redisConnection.set(key, nonce, 'EX', ttlSeconds, 'NX');
+    const result = await client.set(key, nonce, 'EX', ttlSeconds, 'NX');
     if (result === 'OK') {
       acquired = true;
       break;
@@ -82,7 +94,7 @@ export async function withRedisLock<T>({
     return await fn();
   } finally {
     try {
-      await redisConnection.eval(REDIS_LOCK_RELEASE_IF_HELD_LUA, 1, key, nonce);
+      await client.eval(REDIS_LOCK_RELEASE_IF_HELD_LUA, 1, key, nonce);
     } catch (error) {
       logger.warn({ error, key }, 'redis-lock.release.failed');
     }

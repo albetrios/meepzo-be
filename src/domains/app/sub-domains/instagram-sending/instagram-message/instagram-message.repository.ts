@@ -44,6 +44,15 @@ function sendingFenceCondition(fence: Date | null): SQL | undefined {
 /** One `app.instagram_messages` row as Drizzle reads it. */
 export type InstagramMessageRow = typeof instagram_messages.$inferSelect;
 
+/** One parked fast message to wake (fix-dm-engine-hardening SN6): what its ticket names. */
+export interface InstagramParkedFastMessageRow {
+  public_id: string;
+  channel_account_public_id: string;
+  automation_run_started_at: Date;
+  tries: number;
+  asks: number;
+}
+
 /** A message's key: its public id and its split key (tickets carry both, SN17). */
 export interface InstagramMessageKey {
   organizationId: number;
@@ -539,6 +548,7 @@ export class InstagramMessageRepository {
     errorCode,
     errorSubcode,
     fence = null,
+    isConnectionFailure = false,
   }: {
     key: InstagramMessageKey;
     isTryUsed: boolean;
@@ -547,6 +557,8 @@ export class InstagramMessageRepository {
     errorSubcode: number | null;
     /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
     fence?: Date | null | undefined;
+    /** A sure "not sent" (fix-dm-engine-hardening SN8): `connection_failures` + 1, the backoff's count. */
+    isConnectionFailure?: boolean | undefined;
   }): Promise<InstagramMessageRow | null> {
     const [row] = await this.db()
       .update(instagram_messages)
@@ -556,6 +568,9 @@ export class InstagramMessageRepository {
         sending_at: null,
         not_before: notBefore,
         tries: isTryUsed ? sql`${instagram_messages.tries} + 1` : instagram_messages.tries,
+        connection_failures: isConnectionFailure
+          ? sql`least(${instagram_messages.connection_failures} + 1, 32767)`
+          : instagram_messages.connection_failures,
         error_code: errorCode,
         error_subcode: errorSubcode,
         updated_at: sql`now()`,
@@ -1473,6 +1488,83 @@ export class InstagramMessageRepository {
       contactId: Number(row.contact_id),
       messageNumber: Number(row.message_number ?? 1),
       broadcastStatus: String(row.broadcast_status),
+    }));
+  }
+
+  /**
+   * Which of these lanes of the account have a waiting message that may go now
+   * (fix-dm-engine-hardening SN10: only a held lane with work is woken, so two idle lanes never
+   * hand the test to each other in a loop). One probe per lane on `idx_instagram_messages_pick`.
+   */
+  async listLanesWithDueWork({
+    organizationId,
+    channelAccountId,
+    lanes,
+    now,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    lanes: readonly InstagramSendLane[];
+    now: Date;
+  }): Promise<InstagramSendLane[]> {
+    if (lanes.length === 0) return [];
+    const rows = await this.db()
+      .selectDistinct({ lane: instagram_messages.lane })
+      .from(instagram_messages)
+      .where(
+        and(
+          eq(instagram_messages.organization_id, organizationId),
+          eq(instagram_messages.channel_account_id, channelAccountId),
+          inArray(instagram_messages.lane, [...lanes]),
+          eq(instagram_messages.status, 'waiting'),
+          sql`(${instagram_messages.not_before} IS NULL OR ${instagram_messages.not_before} <= ${now.toISOString()}::timestamptz)`,
+        ),
+      );
+    return rows.map((row) => row.lane as InstagramSendLane);
+  }
+
+  /**
+   * The organization's oldest fast messages that wait and may go now, across its free accounts whose
+   * fast lane holds no stop or a stop already over (fix-dm-engine-hardening SN6, WC-20) — the ones a refused fast ticket
+   * left parked, woken when a fast place comes free. At most `limit`, oldest `not_before` first.
+   *
+   * @remarks
+   * One lateral read per fast lane over `idx_instagram_messages_pick` (account, lane, `not_before`,
+   * waiting rows only), so the cost is the organization's accounts, never its message history.
+   */
+  async listParkedFastMessages({
+    organizationId,
+    now,
+    limit,
+  }: {
+    organizationId: number;
+    now: Date;
+    limit: number;
+  }): Promise<InstagramParkedFastMessageRow[]> {
+    const result = await this.db().execute(sql`
+      SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
+        m.tries, m.asks
+      FROM app.instagram_send_lanes l
+      JOIN app.channel_accounts a
+        ON a.organization_id = l.organization_id AND a.id = l.channel_account_id
+      CROSS JOIN LATERAL (
+        SELECT w.public_id, w.automation_run_started_at, w.tries, w.asks, w.not_before
+        FROM ${instagram_messages} AS w
+        WHERE w.organization_id = l.organization_id AND w.channel_account_id = l.channel_account_id
+          AND w.lane = 'fast' AND w.status = 'waiting'
+          AND (w.not_before IS NULL OR w.not_before <= ${now.toISOString()}::timestamptz)
+        ORDER BY w.not_before
+        LIMIT ${limit}) m
+      WHERE l.organization_id = ${organizationId} AND l.lane = 'fast'
+        AND (l.stop_reason IS NULL OR l.stop_until <= ${now.toISOString()}::timestamptz)
+        AND a.paused_at IS NULL AND a.suspended_at IS NULL AND a.plan_stop_reason IS NULL
+      ORDER BY m.not_before
+      LIMIT ${limit}`);
+    return rowsOf<InstagramParkedFastMessageRow>(result).map((row) => ({
+      ...row,
+      automation_run_started_at: new Date(row.automation_run_started_at),
+      tries: Number(row.tries),
+      asks: Number(row.asks),
     }));
   }
 

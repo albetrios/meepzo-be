@@ -1,11 +1,14 @@
+import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import { sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   INSTAGRAM_SENDING_REPAIR_SETTINGS,
+  INSTAGRAM_TESTABLE_STOP_REASONS,
   type InstagramSendLane,
 } from './instagram-sending.constants.js';
 import type { InstagramMessageType } from './instagram-message/instagram-message.constants.js';
@@ -103,7 +106,23 @@ const ACCOUNT_JOIN = sql`
 const LANE_COLUMNS = sql`
   l.id AS lane_id, l.organization_id, o.public_id AS organization_public_id, l.channel_account_id,
   a.public_id AS channel_account_public_id, l.lane, l.turn_number, l.working_turn`;
-const ACCOUNT_FREE = sql`a.paused_at IS NULL AND a.suspended_at IS NULL AND o.deleted_at IS NULL`;
+const ACCOUNT_FREE_TODAY = sql`a.paused_at IS NULL AND a.suspended_at IS NULL AND o.deleted_at IS NULL`;
+
+/**
+ * A free account of a workable organization — with `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening
+ * SN13, K12, read at call time) the organization must also be active and not being erased, so the
+ * duties never wake or re-ticket a suspended, deleted or erased organization's lanes.
+ */
+function accountFree(): ReturnType<typeof sql> {
+  return env.FAIR_SENDING_ENABLED
+    ? sql`${ACCOUNT_FREE_TODAY} AND ${ORGANIZATION_ACTIVE_CONDITION}`
+    : ACCOUNT_FREE_TODAY;
+}
+
+/** The testable stop groups as a Postgres text array (constants, never input). */
+const TESTABLE_STOP_REASONS_ARRAY = sql.raw(
+  `ARRAY[${INSTAGRAM_TESTABLE_STOP_REASONS.map((reason) => `'${reason}'`).join(', ')}]::varchar[]`,
+);
 const MESSAGE_COLUMNS = sql`
   m.id, m.public_id, m.organization_id, o.public_id AS organization_public_id, m.channel_account_id,
   a.public_id AS channel_account_public_id, m.automation_run_started_at, m.message_type, m.tries,
@@ -139,7 +158,10 @@ export class InstagramSendingRepairRepository {
 
   /**
    * Slow, reply and broadcast lanes whose turn is over a minute late (WC-13): free and due, or
-   * stopped with a stop that ended — of an account neither paused nor suspended.
+   * stopped with a stop that ended — of an account neither paused nor suspended. With
+   * `FAIR_SENDING_ENABLED` a stopped lane is left to {@link listHeldLanesToWake} (only with work and
+   * the account's test free, fix-dm-engine-hardening SN10), so an idle held lane is never re-ticketed
+   * every minute.
    */
   async listLateLanes({
     lateBefore,
@@ -153,11 +175,47 @@ export class InstagramSendingRepairRepository {
     return this.rows<InstagramRepairLaneRow>(sql`
       SELECT ${LANE_COLUMNS}
       FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
-      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${ACCOUNT_FREE}
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND ((l.state IN ('ready', 'sleeping') AND l.stop_reason IS NULL
               AND l.next_run_at <= ${lateBefore.toISOString()}::timestamptz)
-          OR (l.state = 'stopped' AND l.stop_reason IS NOT NULL
+          OR (${env.FAIR_SENDING_ENABLED ? sql`false` : sql`true`}
+              AND l.state = 'stopped' AND l.stop_reason IS NOT NULL
               AND l.stop_until <= ${lateBefore.toISOString()}::timestamptz))
+      ORDER BY l.id
+      LIMIT ${limit}`);
+  }
+
+  /**
+   * Held lanes to wake (fix-dm-engine-hardening SN10, WC-15, D18): slow, reply and broadcast lanes
+   * stopped by a testable stop whose time is over, of a free account of a workable organization
+   * whose one test is free (no claim, or its time ran out), with a waiting message that may go now —
+   * the account's test is then taken by a lane that has something to send.
+   */
+  async listHeldLanesToWake({
+    now,
+    afterLaneId,
+    limit,
+  }: {
+    now: Date;
+    afterLaneId: number;
+    limit: number;
+  }): Promise<InstagramRepairLaneRow[]> {
+    const at = sql`${now.toISOString()}::timestamptz`;
+    return this.rows<InstagramRepairLaneRow>(sql`
+      SELECT ${LANE_COLUMNS}
+      FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
+      JOIN app.instagram_send_lanes t
+        ON t.organization_id = l.organization_id AND t.channel_account_id = l.channel_account_id
+       AND t.lane = 'slow'
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
+        AND l.state = 'stopped' AND l.stop_reason = ANY(${TESTABLE_STOP_REASONS_ARRAY})
+        AND l.stop_until <= ${at}
+        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND (t.testing_until IS NULL OR t.testing_until <= ${at})
+        AND EXISTS (
+          SELECT 1 FROM app.instagram_messages m
+          WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane
+            AND m.status = 'waiting' AND (m.not_before IS NULL OR m.not_before <= ${at}))
       ORDER BY l.id
       LIMIT ${limit}`);
   }
@@ -178,7 +236,7 @@ export class InstagramSendingRepairRepository {
     return this.rows<InstagramRepairLaneRow>(sql`
       SELECT ${LANE_COLUMNS}
       FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
-      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${ACCOUNT_FREE}
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND l.state IN ('ready', 'sleeping') AND l.next_run_at IS NULL AND l.stop_reason IS NULL
         AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
         AND EXISTS (
@@ -222,7 +280,7 @@ export class InstagramSendingRepairRepository {
       ${ACCOUNT_JOIN}
       WHERE m.status = 'waiting' AND m.lane = 'fast' AND m.id > ${afterId}
         AND coalesce(m.not_before, m.created_at) <= ${lateBefore.toISOString()}::timestamptz
-        AND ${ACCOUNT_FREE} AND a.plan_stop_reason IS NULL
+        AND ${accountFree()} AND a.plan_stop_reason IS NULL
         AND (l.stop_reason IS NULL OR l.stop_until <= ${now.toISOString()}::timestamptz)
       ORDER BY m.id
       LIMIT ${limit}`);

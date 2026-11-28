@@ -1,3 +1,4 @@
+import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import { and, eq, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -183,7 +184,7 @@ export class ContactBulkActionRepository {
     const rows = rowsOf<ContactBulkActionStalledRow>(
       await this.db().execute(sql`
         SELECT b.id, b.organization_id, o.public_id AS organization_public_id,
-          (o.status = 'ACTIVE' AND o.deletion_started_at IS NULL) AS organization_is_active,
+          ${ORGANIZATION_ACTIVE_CONDITION} AS organization_is_active,
           a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.selection,
           b.actor_user_public_id, b.cursor
         FROM app.contact_bulk_actions b

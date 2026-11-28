@@ -1,7 +1,10 @@
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
-import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import type { ChannelMessageResultInput } from '@/domains/app/app.channel-ports.js';
 import {
@@ -581,33 +584,19 @@ describe('InstagramSendCoreService (database)', () => {
     });
   });
 
-  it('too fast stops only that lane; code 4 with a subcode only that lane; code 4 alone from 2 accounts stops every account (AC-17.11)', async () => {
-    await waitingOpeningMessage();
-    metaAnswers(400, { error: { code: 613 } });
-    await turn('slow');
-    expect((await laneRow(account, 'slow')).stop_reason).toBe('too_fast');
-    expect((await laneRow(account, 'fast')).stop_reason).toBeNull();
+  /** Runs `body` with `FAIR_SENDING_ENABLED` off — today's behaviour (the harness turns it on). */
+  async function withFairSendingOff(body: () => Promise<void>): Promise<void> {
+    const saved = env.FAIR_SENDING_ENABLED;
+    env.FAIR_SENDING_ENABLED = false;
+    try {
+      await body();
+    } finally {
+      env.FAIR_SENDING_ENABLED = saved;
+    }
+  }
 
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0, stop_error_code = NULL,
-        stop_error_subcode = NULL, state = 'ready'
-      WHERE channel_account_id = ${account.channel_account_id}`;
-    metaAnswers(400, { error: { code: 4, error_subcode: 1_390_008 } });
-    await turn('slow');
-    expect((await laneRow(account, 'slow')).stop_reason).toBe('account_flagged');
-    expect((await laneRow(account, 'reply')).stop_reason).toBeNull();
-
-    await sendingState.ensureSendingState({ environmentId: 'test' });
-    await operatorQuery`
-      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0, stop_error_code = NULL,
-        stop_error_subcode = NULL, state = 'ready'
-      WHERE channel_account_id = ${account.channel_account_id}`;
-    metaAnswers(400, { error: { code: 4 } });
-    await turn('slow');
-    // One account alone: that lane, as too fast.
-    expect((await laneRow(account, 'slow')).stop_reason).toBe('too_fast');
-    expect(await sendingState.readAllAccountsStop()).toBeNull();
-    // A second account within 5 minutes: every account.
+  /** A waiting opening DM on the sister account (her own contact, automation and run). */
+  async function sisterWaitingOpeningMessage() {
     const sisterContact = await insertContact({
       organizationId: organization.id,
       instagramAccountId: sisterAccount.id,
@@ -623,9 +612,94 @@ describe('InstagramSendCoreService (database)', () => {
       automationId: sisterAutomation.id,
       contactId: sisterContact.id,
     });
-    await waitingOpeningMessage(sisterAccount, sisterRun);
+    return waitingOpeningMessage(sisterAccount, sisterRun);
+  }
+
+  it('too fast stops only that lane; code 4 with a subcode only that lane; code 4 alone from 2 accounts stops every account (AC-17.11)', () =>
+    withFairSendingOff(async () => {
+      await waitingOpeningMessage();
+      metaAnswers(400, { error: { code: 613 } });
+      await turn('slow');
+      expect((await laneRow(account, 'slow')).stop_reason).toBe('too_fast');
+      expect((await laneRow(account, 'fast')).stop_reason).toBeNull();
+
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0, stop_error_code = NULL,
+        stop_error_subcode = NULL, state = 'ready'
+      WHERE channel_account_id = ${account.channel_account_id}`;
+      metaAnswers(400, { error: { code: 4, error_subcode: 1_390_008 } });
+      await turn('slow');
+      expect((await laneRow(account, 'slow')).stop_reason).toBe('account_flagged');
+      expect((await laneRow(account, 'reply')).stop_reason).toBeNull();
+
+      await sendingState.ensureSendingState({ environmentId: 'test' });
+      await operatorQuery`
+      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0, stop_error_code = NULL,
+        stop_error_subcode = NULL, state = 'ready'
+      WHERE channel_account_id = ${account.channel_account_id}`;
+      metaAnswers(400, { error: { code: 4 } });
+      await turn('slow');
+      // One account alone: that lane, as too fast.
+      expect((await laneRow(account, 'slow')).stop_reason).toBe('too_fast');
+      expect(await sendingState.readAllAccountsStop()).toBeNull();
+      // A second account within 5 minutes: every account.
+      const sisterContact = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: sisterAccount.id,
+        last_direct_message_received_at: new Date(),
+      });
+      const sisterAutomation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: sisterAccount.channel_account_id,
+        status: 'live',
+      });
+      const sisterRun = await insertAutomationRun({
+        organizationId: organization.id,
+        automationId: sisterAutomation.id,
+        contactId: sisterContact.id,
+      });
+      await waitingOpeningMessage(sisterAccount, sisterRun);
+      metaAnswers(400, { error: { code: 4 } }, `1784${sisterAccount.channel_account_id}`);
+      await turn('slow', sisterAccount);
+      expect(await sendingState.readAllAccountsStop()).toMatchObject({ reason: 'app_limit' });
+    }));
+
+  /** fix-dm-engine-hardening SN9, K7, WC-19, AC-12 (`FAIR_SENDING_ENABLED` on in the harness). */
+  it('code 4 from two accounts of one organization stops only that organization; a second organization starts the platform stop (SN9, AC-12)', async () => {
+    await sendingState.ensureSendingState({ environmentId: 'test' });
+    await waitingOpeningMessage();
+    metaAnswers(400, { error: { code: 4 } });
+    await turn('slow');
+    // The organization's every lane, on both its accounts, stops as too fast; the platform goes on.
+    for (const target of [account, sisterAccount]) {
+      for (const lane of ['slow', 'reply', 'fast', 'broadcast'] as const) {
+        expect((await laneRow(target, lane)).stop_reason).toBe('too_fast');
+      }
+    }
+    expect(await sendingState.readAllAccountsStop()).toBeNull();
+
+    // Its second account meets the limit too, within the window: still only that organization.
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0,
+        stop_error_code = NULL, stop_error_subcode = NULL, state = 'ready'
+      WHERE channel_account_id = ${sisterAccount.channel_account_id}`;
+    await sisterWaitingOpeningMessage();
     metaAnswers(400, { error: { code: 4 } }, `1784${sisterAccount.channel_account_id}`);
     await turn('slow', sisterAccount);
+    expect(await sendingState.readAllAccountsStop()).toBeNull();
+    const [state] = await operatorQuery<{ app_limit_organization_id: number | null }[]>`
+      SELECT app_limit_organization_id FROM app.sending_states`;
+    expect(Number(state?.app_limit_organization_id)).toBe(organization.id);
+
+    // Another organization within the window: two tenants — the platform stop starts.
+    const other = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    const otherAccount = await insertInstagramAccount({ organizationId: other.id });
+    expect(
+      await sendingState.recordAppLimit({
+        channelAccountId: otherAccount.channel_account_id,
+        organizationId: other.id,
+      }),
+    ).toBe('all');
     expect(await sendingState.readAllAccountsStop()).toMatchObject({ reason: 'app_limit' });
   });
 
@@ -754,5 +828,128 @@ describe('InstagramSendCoreService (database)', () => {
     await turn('slow');
     expect(await laneRow(account, 'slow')).toMatchObject({ state: 'ready', turn_number: 0 });
     expect((await readInstagramMessages(organization.id))[0]?.status).toBe('waiting');
+  });
+
+  /**
+   * fix-dm-engine-hardening R17 § 6 SN10, SN13, D18, D19 (`FAIR_SENDING_ENABLED` on in the
+   * harness): one owned account test, a test never extends a stop, a held lane parks and is woken
+   * by the test's end, and a suspended organization's lanes stop.
+   */
+  describe('sending fairness (SN10, SN13)', () => {
+    let woken: Array<{ lane: string; turnNumber: number }>;
+
+    /** A stop of `reason` on these lanes of the account whose time is already over. */
+    async function endedStop(
+      lanes: readonly InstagramSendLane[],
+      reason: 'too_fast' | 'instagram_down',
+    ) {
+      await laneService.startLaneStop({
+        scope: scope(),
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        lanes,
+        reason,
+        stopUntil: new Date(Date.now() + 60_000),
+      });
+      await operatorQuery`
+        UPDATE app.instagram_send_lanes SET stop_until = now() - interval '1 minute'
+        WHERE channel_account_id = ${account.channel_account_id} AND lane = ANY(${[...lanes]})`;
+    }
+
+    /** The account's test claim as the lane repository ends it, in the job's scope. */
+    function endTestAs(holderLane: InstagramSendLane): Promise<boolean> {
+      return withAppDatabaseContext({
+        scope: scope(),
+        callback: () =>
+          new InstagramSendLaneRepository().endAccountTest({
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            holderLane,
+          }),
+      });
+    }
+
+    beforeEach(() => {
+      woken = [];
+      core = buildCore({
+        producers: {
+          enqueueLaneTurn: async (input) => {
+            enqueued.push(input);
+          },
+          enqueueFastMessage: async () => {},
+          addLaneTurns: async (tickets) => {
+            woken.push(...tickets);
+            return { added: tickets.length, present: 0 };
+          },
+          addFastMessages: async (tickets) => ({ added: tickets.length, present: 0 }),
+        },
+      });
+    });
+
+    it('an idle lane taking the test never pushes the stop back, and is not re-ticketed (D19)', async () => {
+      await endedStop(['slow'], 'too_fast');
+      const before = (await laneRow(account, 'slow')).stop_until!;
+      await turn('slow');
+      const after = await laneRow(account, 'slow');
+      expect(after.stop_until!.getTime()).toBe(before.getTime());
+      expect(after).toMatchObject({ state: 'stopped', testing_lane: null });
+      expect(enqueued.filter((ticket) => ticket.lane === 'slow')).toEqual([]);
+    });
+
+    it('only the lane holding the test ends it; a lane meeting it parks — no 30 s poll (D18)', async () => {
+      await endedStop(['slow'], 'too_fast');
+      await withAppDatabaseContext({
+        scope: scope(),
+        callback: () =>
+          new InstagramSendLaneRepository().claimAccountTest({
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            testingLane: 'reply',
+            leaseSeconds: 120,
+          }),
+      });
+      await waitingOpeningMessage();
+      // The slow lane meets the reply lane's test: the ticket finishes (no TicketReturned).
+      await turn('slow');
+      expect((await laneRow(account, 'slow')).testing_lane).toBe('reply');
+      expect(await endTestAs('slow')).toBe(false);
+      expect((await laneRow(account, 'slow')).testing_lane).toBe('reply');
+      expect(await endTestAs('reply')).toBe(true);
+      expect((await laneRow(account, 'slow')).testing_lane).toBeNull();
+    });
+
+    it('a test that ends wakes every held lane with work, and only those (SN10, WC-15)', async () => {
+      await endedStop(['slow'], 'too_fast');
+      await endedStop(['reply'], 'instagram_down');
+      await endedStop(['broadcast'], 'instagram_down');
+      await waitingOpeningMessage();
+      await insertInstagramMessage({
+        run,
+        channelAccountId: account.channel_account_id,
+        message_type: 'public_reply',
+        message_number: null,
+        lane: 'reply',
+        channel: 'comment_reply',
+        is_counted_as_direct_message: false,
+        status: 'waiting',
+        reason: null,
+      });
+      metaAnswers(200, { message_id: 'mid.test-passed' });
+      await turn('slow');
+      expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
+      // The reply lane (work waiting) is woken at its turn; the idle broadcast lane is not.
+      const reply = await laneRow(account, 'reply');
+      expect(woken).toEqual([
+        expect.objectContaining({ lane: 'reply', turnNumber: reply.turn_number }),
+      ]);
+    });
+
+    it("a suspended organization's lane stops, not worked (SN13, K12)", async () => {
+      await waitingOpeningMessage();
+      await operatorQuery`UPDATE tenancy.organizations SET status = 'SUSPENDED' WHERE id = ${organization.id}`;
+      await turn('slow');
+      expect(await laneRow(account, 'slow')).toMatchObject({ state: 'stopped', next_run_at: null });
+      expect((await readInstagramMessages(organization.id))[0]?.status).toBe('waiting');
+    });
   });
 });

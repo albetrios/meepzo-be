@@ -192,7 +192,11 @@ function sumOutcomes(outcomes: readonly RepairDutyOutcome[]): RepairDutyOutcome 
  *   the reply states, the minute counts; tickets on the send queues; warning logs for count
  *   mismatches (WC-20's alert).
  * - **Notes:** safe to run twice — every write is guarded on the state it repairs. Counters are never
- *   rebuilt from messages or runs (WC-20).
+ *   rebuilt from messages or runs (WC-20). With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening
+ *   R17): `repair-lost-turns` also wakes held lanes (SN10, WC-15) instead of re-ticketing every
+ *   stopped lane, the expired-test end only ends a claim whose time ran out, and every read that
+ *   wakes or re-tickets resolves the organization first — a suspended, deleted or erased
+ *   organization's lanes are left stopped (SN13, K12).
  */
 export class InstagramSendingRepairService {
   constructor(private readonly dependencies: InstagramSendingRepairDependencies) {}
@@ -267,7 +271,37 @@ export class InstagramSendingRepairService {
       context,
       runPiece: (cursor) => this.fixFastCounts(cursor ?? 0),
     });
-    return sumOutcomes([lateLanes, idleLanes, lateFast, fastCounts]);
+    if (!env.FAIR_SENDING_ENABLED) return sumOutcomes([lateLanes, idleLanes, lateFast, fastCounts]);
+    const heldLanes = await runRepairDutyPieces<number>({
+      context,
+      runPiece: (cursor) => this.wakeHeldLanes({ now: context.now, afterLaneId: cursor ?? 0 }),
+    });
+    return sumOutcomes([lateLanes, idleLanes, lateFast, fastCounts, heldLanes]);
+  }
+
+  /**
+   * WC-15's held lanes (fix-dm-engine-hardening SN10, D18; `FAIR_SENDING_ENABLED`): a lane whose
+   * testable stop is over, with work, on an account whose one test is free gets its turn's ticket
+   * back (a parked one is re-added) — so it takes the test at once, and an idle lane is never woken.
+   */
+  private async wakeHeldLanes({
+    now,
+    afterLaneId,
+  }: {
+    now: Date;
+    afterLaneId: number;
+  }): Promise<RepairPiece<number>> {
+    const lanes = await this.read((databaseHandle) =>
+      createRetentionInstagramSendingRepairRepository(databaseHandle).listHeldLanesToWake({
+        now,
+        afterLaneId,
+        limit: REPAIR_DUTY_PIECE_SIZE,
+      }),
+    );
+    const { added } = await this.dependencies.addLaneTurns(
+      lanes.map((lane) => laneTicketOf({ row: lane, turnNumber: Number(lane.turn_number) })),
+    );
+    return pieceOf({ rows: lanes, done: added, idOf: (lane) => Number(lane.lane_id) });
   }
 
   /** WC-13's idle lanes: each woken with a new turn, its ticket added. */
@@ -634,6 +668,8 @@ export class InstagramSendingRepairService {
             await repository.endAccountTest({
               organizationId: Number(lane.organization_id),
               channelAccountId: Number(lane.channel_account_id),
+              // SN10: only a claim whose time ran out — never one another lane took meanwhile.
+              isExpiredOnly: env.FAIR_SENDING_ENABLED,
             });
           }
           return group.length;

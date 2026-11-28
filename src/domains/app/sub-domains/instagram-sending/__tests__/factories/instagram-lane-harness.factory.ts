@@ -54,6 +54,14 @@ export interface LaneHarness {
     tries: number;
     delayMilliseconds?: number | undefined;
   }>;
+  /**
+   * The tickets the core woke (fix-dm-engine-hardening SN6, SN10): held lane turns and parked fast
+   * messages re-added.
+   */
+  woken: {
+    laneTurns: Array<{ lane: string; turnNumber: number }>;
+    fastMessages: Array<{ instagramMessagePublicId: string; tries: number }>;
+  };
   /** Works one fast message's ticket (its current tries); a returned ticket throws {@link LaneHarnessTicketReturned}. */
   fast(message: {
     public_id: string;
@@ -84,6 +92,7 @@ export function buildLaneHarness({
   const recorded: ChannelMessageResultInput[] = [];
   const enqueued: LaneHarness['enqueued'] = [];
   const fastTickets: LaneHarness['fastTickets'] = [];
+  const woken: LaneHarness['woken'] = { laneTurns: [], fastMessages: [] };
   const pace = { value: { pace: 'normal', waitUntil: null } as MetaUsageDecision };
   const beforeCompose: LaneHarness['beforeCompose'] = { value: null };
   const laneService = new InstagramSendLaneService(
@@ -137,6 +146,14 @@ export function buildLaneHarness({
       enqueueFastMessage: async (input) => {
         fastTickets.push(input);
       },
+      addLaneTurns: async (tickets) => {
+        woken.laneTurns.push(...tickets);
+        return { added: tickets.length, present: 0 };
+      },
+      addFastMessages: async (tickets) => {
+        woken.fastMessages.push(...tickets);
+        return { added: tickets.length, present: 0 };
+      },
     },
     sleep: async () => {},
   });
@@ -156,6 +173,7 @@ export function buildLaneHarness({
     messageService,
     beforeCompose,
     fastTickets,
+    woken,
     fast: async (message) => {
       await core.sendFastMessage({
         ticket: {

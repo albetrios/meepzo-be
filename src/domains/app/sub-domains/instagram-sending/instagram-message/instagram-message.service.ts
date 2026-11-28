@@ -1298,6 +1298,7 @@ export class InstagramMessageService implements ChannelSendingPort {
                 errorCode: input.errorCode,
                 errorSubcode: input.errorSubcode,
                 fence,
+                isConnectionFailure: input.isConnectionFailure ?? false,
               })
             : await repository.finishSending({
                 key: input.key,

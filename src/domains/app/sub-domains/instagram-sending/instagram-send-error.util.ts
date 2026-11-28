@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { computeBackoffDelayMilliseconds } from '@/infrastructure/resilience/retry-with-backoff.util.js';
 import { env } from '@/shared/config/env.config.js';
 import {
   MILLISECONDS_PER_HOUR,
@@ -193,6 +194,12 @@ export interface InstagramSendOutcome {
   /** The claim's minute and month counts given back — exactly when the message goes back. */
   isGivenBack: boolean;
   stop: InstagramSendStopAction | null;
+  /**
+   * A sure "not sent" decided from Meta's answer or its absence (`never_connected`) — the save adds
+   * one to `connection_failures`, the count the jittered backoff grows by (fix-dm-engine-hardening
+   * SN8, `FAIR_SENDING_ENABLED`). Absent = not one.
+   */
+  isConnectionFailure?: boolean | undefined;
 }
 
 /** The ladder's step for a stop count (the last step repeats). */
@@ -359,7 +366,11 @@ function stopOf({
  *   core's, read from the attempts (`automationBadTextInARow`, R54). With `SEND_FENCE_ENABLED`
  *   (fix-dm-engine-hardening SNM7) an opening private reply's `try_later` that is a 5xx is
  *   `unknown`, never tried again: Meta may have delivered it ("already replied" is unmapped) — its
- *   echo (duplicate net 2) settles it.
+ *   echo (duplicate net 2) settles it. With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening SN8,
+ *   K4, F9) `never_connected` backs off exponentially from 5 s by the message's
+ *   `connection_failures` with full jitter (`computeBackoffDelayMilliseconds`), at most 10 minutes
+ *   and never past `retryDeadlineAt` (her chat window or the private reply's 7 days, less their
+ *   margin) — a deadline already passed answers 0, so the lane's fallback applies at once.
  */
 export function decideInstagramSendOutcome({
   reading,
@@ -367,6 +378,9 @@ export function decideInstagramSendOutcome({
   messageType,
   channel,
   tries,
+  connectionFailures = 0,
+  retryDeadlineAt = null,
+  now = Date.now(),
 }: {
   reading: InstagramSendErrorReading;
   lane: InstagramSendLane;
@@ -374,6 +388,11 @@ export function decideInstagramSendOutcome({
   channel: InstagramMessageChannel | null;
   /** The message's tries before this call. */
   tries: number;
+  /** The message's sure "not sent" answers before this one (SN8). */
+  connectionFailures?: number | undefined;
+  /** When waiting longer would pass her window's margin (SN8); `null` = no window caps it. */
+  retryDeadlineAt?: Date | null | undefined;
+  now?: number | undefined;
 }): InstagramSendOutcome {
   const { group } = reading;
   const stop = stopOf({ group, lane, retryAfterMilliseconds: reading.retryAfterMilliseconds });
@@ -382,6 +401,22 @@ export function decideInstagramSendOutcome({
     case 'sent':
       return settle({ status: 'sent', reason: null });
     case 'never_connected':
+      if (env.FAIR_SENDING_ENABLED) {
+        return {
+          ...putBack({
+            isTryUsed: false,
+            delayMilliseconds: computeBackoffDelayMilliseconds({
+              attempt: connectionFailures + 1,
+              baseDelayMs: SETTINGS.neverConnectedBackoff.baseMilliseconds,
+              maxDelayMs: SETTINGS.neverConnectedBackoff.maximumMilliseconds,
+              jitter: 'full',
+              deadlineAt: retryDeadlineAt?.getTime(),
+              now,
+            }),
+          }),
+          isConnectionFailure: true,
+        };
+      }
       return putBack({
         isTryUsed: false,
         delayMilliseconds:

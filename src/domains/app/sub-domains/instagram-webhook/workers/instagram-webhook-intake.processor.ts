@@ -1425,7 +1425,12 @@ export async function processInstagramWebhookIntakeJob({
 }): Promise<InstagramWebhookIntakeJobResult> {
   const { organizationPublicId, channelAccountPublicId, intakeKind } = jobData;
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId });
-  const runInDatabaseSlot = toDatabaseSlotRunner(limiter);
+  // K5: intake reads are the lowest class, taken in turn by organization.
+  const runInDatabaseSlot = toDatabaseSlotRunner({
+    limiter,
+    priority: 'intake',
+    organizationKey: organizationPublicId,
+  });
   const result: InstagramWebhookIntakeJobResult = {
     outcome: 'drained',
     processedEventCount: 0,

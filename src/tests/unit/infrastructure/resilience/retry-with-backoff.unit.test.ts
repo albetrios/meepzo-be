@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  computeBackoffDelayMilliseconds,
   isTransientNetworkError,
   retryWithBackoff,
 } from '@/infrastructure/resilience/retry-with-backoff.util.js';
@@ -48,5 +49,63 @@ describe('isTransientNetworkError', () => {
     timeoutError.name = 'TimeoutError';
     expect(isTransientNetworkError(timeoutError)).toBe(true);
     expect(isTransientNetworkError(new Error('invalid email'))).toBe(false);
+  });
+});
+
+/** fix-dm-engine-hardening K4, SN8: the one backoff formula, with full jitter and a deadline. */
+describe('computeBackoffDelayMilliseconds', () => {
+  it('full jitter draws between 0 and the capped exponential step', () => {
+    for (let attempt = 1; attempt <= 12; attempt += 1) {
+      const delay = computeBackoffDelayMilliseconds({
+        attempt,
+        baseDelayMs: 5_000,
+        maxDelayMs: 600_000,
+        jitter: 'full',
+      });
+      expect(delay).toBeGreaterThanOrEqual(0);
+      expect(delay).toBeLessThanOrEqual(Math.min(5_000 * 2 ** (attempt - 1), 600_000));
+    }
+  });
+
+  it('full jitter spreads callers that failed together', () => {
+    const delays = new Set(
+      Array.from({ length: 50 }, () =>
+        computeBackoffDelayMilliseconds({ attempt: 6, baseDelayMs: 5_000, jitter: 'full' }),
+      ),
+    );
+    expect(delays.size).toBeGreaterThan(10);
+  });
+
+  it('the deadline caps the delay, and a passed deadline answers 0', () => {
+    const now = 1_000_000;
+    expect(
+      computeBackoffDelayMilliseconds({
+        attempt: 10,
+        baseDelayMs: 5_000,
+        maxDelayMs: 600_000,
+        jitter: { ratio: 0 },
+        deadlineAt: now + 1_234,
+        now,
+      }),
+    ).toBeLessThanOrEqual(1_234);
+    expect(
+      computeBackoffDelayMilliseconds({
+        attempt: 1,
+        baseDelayMs: 5_000,
+        deadlineAt: now - 1,
+        now,
+      }),
+    ).toBe(0);
+  });
+
+  it('retryWithBackoff stops at a passed deadline', async () => {
+    const operation = vi.fn().mockRejectedValue(new Error('fetch failed'));
+    await expect(
+      retryWithBackoff({
+        operation,
+        options: { maxAttempts: 5, baseDelayMs: 1, deadlineAt: Date.now() - 1 },
+      }),
+    ).rejects.toThrow('fetch failed');
+    expect(operation).toHaveBeenCalledTimes(1);
   });
 });

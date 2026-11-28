@@ -418,15 +418,40 @@ export const turnstileCircuit = new CircuitBreaker({
   resetTimeoutMs: TURNSTILE_CIRCUIT_RESET_TIMEOUT_MS,
 });
 /**
- * The one circuit breaker of the Meta provider (routes-final § 1 MC2 — one per provider): every
- * Graph call of the Meta adapter (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/`)
- * — trips after 5 failures, half-opens after 30s. Meta refusing one request (a bad code, a dead
- * token, a throttle) is not a failure: `MetaGraphApiError` carries `countsAsCircuitFailure: false`.
- * Only provider calls check it, never a whole queue (P47 F3); the per-call-class backstop of the
- * scale review (S14) is ROUTE row R42's.
+ * The circuit breaker of the Meta provider (routes-final § 1 MC2): every Graph call of the Meta
+ * adapter (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/`) — trips after 5
+ * failures, half-opens after 30s. Meta refusing one request (a bad code, a dead token, a throttle) is
+ * not a failure: `MetaGraphApiError` carries `countsAsCircuitFailure: false`. Only provider calls
+ * check it, never a whole queue (P47 F3). With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening K8,
+ * F27) it guards the **read** class only, and {@link metaGraphSendCircuit} and
+ * {@link metaGraphTokenCircuit} guard the other two, so failing reads never stop sends.
  */
 export const metaGraphCircuit = new CircuitBreaker({
   name: 'meta',
+  redis: redisConnection,
+  failureThreshold: 5,
+  resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
+});
+
+/**
+ * The Meta **send** class's circuit (fix-dm-engine-hardening K8, `FAIR_SENDING_ENABLED`): messages,
+ * comment replies and hides, message attachment uploads — the same thresholds as
+ * {@link metaGraphCircuit}, its own state.
+ */
+export const metaGraphSendCircuit = new CircuitBreaker({
+  name: 'meta_send',
+  redis: redisConnection,
+  failureThreshold: 5,
+  resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
+});
+
+/**
+ * The Meta **token** class's circuit (fix-dm-engine-hardening K8, `FAIR_SENDING_ENABLED`): the login
+ * exchange, `debug_token`, `/me` and the granted permissions — the same thresholds as
+ * {@link metaGraphCircuit}, its own state.
+ */
+export const metaGraphTokenCircuit = new CircuitBreaker({
+  name: 'meta_token',
   redis: redisConnection,
   failureThreshold: 5,
   resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
@@ -439,6 +464,8 @@ export const MANAGED_CIRCUIT_BREAKERS = {
   resend: resendCircuit,
   turnstile: turnstileCircuit,
   meta: metaGraphCircuit,
+  meta_send: metaGraphSendCircuit,
+  meta_token: metaGraphTokenCircuit,
 } as const;
 
 /** Union of circuit breaker names exposed on ops admin endpoints. */
@@ -452,7 +479,7 @@ export type ManagedCircuitBreakerSnapshot = {
 
 /**
  * Reads the current state of every managed external circuit breaker (Stripe, S3, Resend,
- * Turnstile, Meta) in parallel.
+ * Turnstile, Meta and its send and token classes) in parallel.
  *
  * @remarks
  * Surfaces external-dependency health without issuing any outbound call — state is read from the

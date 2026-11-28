@@ -1,3 +1,4 @@
+import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import {
   and,
   asc,
@@ -98,13 +99,6 @@ function dutyRowsOf<Row>(result: unknown): Row[] {
  * so the end duty never ends a broadcast whose audience is still being built (P319).
  */
 const BROADCAST_AUDIENCE_BUILT_CONDITION = sql`b.audience_built_at IS NOT NULL`;
-
-/**
- * Whether a broadcast's organization is active (fix-dm-engine-hardening R12, K12): not suspended,
- * archived or being erased. A soft-deleted one is left out of the duties' new reads — its own scope
- * no longer sees its rows, which go with its hard delete.
- */
-const ORGANIZATION_ACTIVE_CONDITION = sql`(o.status = 'ACTIVE' AND o.deletion_started_at IS NULL)`;
 
 /** The duties' reads across organizations (`app.global_retention_cleanup` arm). */
 const BROADCAST_DUTY_COLUMNS = sql`

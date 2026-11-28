@@ -33,6 +33,8 @@ describe('WorkerDatabaseSlotLimiter (SN24, P91)', () => {
     const unit = () =>
       limiter.runInSlot({
         waitMilliseconds: 1_000,
+        // A repair unit may use every slot; claims keep the last one free (K5, below).
+        priority: 'repair',
         callback: async () => {
           holding += 1;
           peak = Math.max(peak, holding);
@@ -94,6 +96,63 @@ describe('WorkerDatabaseSlotLimiter (SN24, P91)', () => {
     expect(getWorkerDatabaseSlotLimiter({ name: 'test-shared', size: 4 })).toBe(first);
     expect(getWorkerDatabaseSlotLimiter({ name: 'test-shared', size: 9 }).size).toBe(4);
     expect(() => new WorkerDatabaseSlotLimiter('test-zero', 0)).toThrow();
+  });
+});
+
+/**
+ * fix-dm-engine-hardening K5 (`FAIR_SENDING_ENABLED`, on in the harness): strict priority classes
+ * (result › repair › claim › intake), round-robin by organization inside a class, and the last
+ * slot kept for repair.
+ */
+describe('WorkerDatabaseSlotLimiter priority classes (K5)', () => {
+  it('a released slot goes to the highest class waiting, whatever came first', async () => {
+    const limiter = new WorkerDatabaseSlotLimiter('test-priority', 1);
+    const first = deferred();
+    const order: string[] = [];
+    const holder = limiter.runInSlot({ priority: 'result', callback: () => first.promise });
+    const run = (priority: 'result' | 'repair' | 'claim' | 'intake') =>
+      limiter.runInSlot({ priority, callback: async () => void order.push(priority) });
+    const units = [run('intake'), run('claim'), run('repair'), run('result')];
+    first.finish();
+    await Promise.all([holder, ...units]);
+    expect(order).toEqual(['result', 'repair', 'claim', 'intake']);
+  });
+
+  it('inside a class, organizations take turns — one burst never holds another back', async () => {
+    const limiter = new WorkerDatabaseSlotLimiter('test-round-robin', 1);
+    const first = deferred();
+    const order: string[] = [];
+    const holder = limiter.runInSlot({ priority: 'result', callback: () => first.promise });
+    const run = (organizationKey: string) =>
+      limiter.runInSlot({
+        priority: 'claim',
+        organizationKey,
+        callback: async () => void order.push(organizationKey),
+      });
+    const units = [run('a'), run('a'), run('a'), run('b'), run('c')];
+    first.finish();
+    await Promise.all([holder, ...units]);
+    expect(order).toEqual(['a', 'b', 'c', 'a', 'a']);
+  });
+
+  it('claims and intake never take the last free slot; a repair unit does', async () => {
+    const limiter = new WorkerDatabaseSlotLimiter('test-reserve', 2);
+    const first = deferred();
+    const holder = limiter.runInSlot({ priority: 'claim', callback: () => first.promise });
+    const claim = limiter.runInSlot({
+      priority: 'claim',
+      waitMilliseconds: 1_000,
+      callback: async () => 'claim',
+    });
+    expect(limiter.waiting).toBe(1);
+    expect(await limiter.runInSlot({ priority: 'repair', callback: async () => 'repair' })).toBe(
+      'repair',
+    );
+    expect(limiter.waiting).toBe(1);
+    first.finish();
+    expect(await claim).toBe('claim');
+    await holder;
+    expect(limiter.inUse).toBe(0);
   });
 });
 

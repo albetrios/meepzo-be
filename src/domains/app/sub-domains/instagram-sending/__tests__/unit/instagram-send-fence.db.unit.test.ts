@@ -143,7 +143,10 @@ describe('the fenced send (database)', () => {
     gateService = new InstagramSendGateService({ laneService, redis: null }),
   }: {
     laneRules?: InstagramSendLaneRules;
-    gateService?: Pick<InstagramSendGateService, 'passGateOne' | 'recordGateOne' | 'claimSend'>;
+    gateService?: Pick<
+      InstagramSendGateService,
+      'passGateOne' | 'recordGateOne' | 'claimGateOne' | 'giveBackGateOne' | 'claimSend'
+    >;
   } = {}): InstagramSendCoreService {
     return new InstagramSendCoreService({
       laneService,
@@ -354,6 +357,8 @@ describe('the fenced send (database)', () => {
       gateService: {
         passGateOne: (input) => realGate.passGateOne(input),
         recordGateOne: (input) => realGate.recordGateOne(input),
+        claimGateOne: (input) => realGate.claimGateOne(input),
+        giveBackGateOne: (slot) => realGate.giveBackGateOne(slot),
         claimSend: async (input) => {
           const claimed = await realGate.claimSend(input);
           clock += INSTAGRAM_SEND_CORE_SETTINGS.leaseSeconds * 1000 + 1;
@@ -376,6 +381,8 @@ describe('the fenced send (database)', () => {
       gateService: {
         passGateOne: (input) => realGate.passGateOne(input),
         recordGateOne: (input) => realGate.recordGateOne(input),
+        claimGateOne: (input) => realGate.claimGateOne(input),
+        giveBackGateOne: (slot) => realGate.giveBackGateOne(slot),
         claimSend: async (input) => {
           const claimed = await realGate.claimSend(input);
           // The worker's shutdown begins between the claim's commit and the Meta call.
@@ -397,6 +404,51 @@ describe('the fenced send (database)', () => {
     });
     const [afterRepair] = await readInstagramMessages(organization.id);
     expect(afterRepair?.status).toBe('waiting');
+  });
+
+  /** fix-dm-engine-hardening SN7, SN8, AC-13 (`FAIR_SENDING_ENABLED` on in the harness). */
+  function gateOneCore(gateAnswer: Awaited<ReturnType<InstagramSendGateService['claimGateOne']>>) {
+    const realGate = new InstagramSendGateService({ laneService, redis: null });
+    const givenBack: unknown[] = [];
+    const core = buildCore({
+      gateService: {
+        passGateOne: async () => false,
+        recordGateOne: (input) => realGate.recordGateOne(input),
+        claimGateOne: async () => gateAnswer,
+        giveBackGateOne: async (given) => {
+          givenBack.push(given);
+        },
+        claimSend: (input) => realGate.claimSend(input),
+      },
+    });
+    return { core, givenBack };
+  }
+
+  it('a full gate 1 is a hint: Postgres decides and the DM goes (SN7)', async () => {
+    const { core, givenBack } = gateOneCore({ kind: 'refused' });
+    await waitingDirectMessage();
+    const meta = metaAnswers('mid.gate-one-hint');
+    await turn(core);
+    expect(meta.isDone()).toBe(true);
+    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({ status: 'sent' });
+    expect(givenBack).toEqual([]);
+  });
+
+  it('a sure "not sent" gives its gate-1 place back and backs off inside her window (SN7, SN8, AC-13)', async () => {
+    const slot = { key: 'gate-one-key', nonce: 'nonce-1' };
+    const { core, givenBack } = gateOneCore({ kind: 'passed', slot });
+    await waitingDirectMessage();
+    const startedAt = Date.now();
+    // Our own failure before the call left: surely not sent (`never_connected`).
+    beforeCall = async () => {
+      throw new Error('the call never left');
+    };
+    await turn(core);
+    const [waiting] = await readInstagramMessages(organization.id);
+    expect(givenBack).toEqual([slot]);
+    expect(waiting).toMatchObject({ status: 'waiting', connection_failures: 1, tries: 0 });
+    // Full jitter on a 5 s first step: somewhere in [now, now + 5 s].
+    expect(waiting!.not_before!.getTime()).toBeLessThanOrEqual(startedAt + 6_000);
   });
 
   it('a deploy that begins before the claim claims nothing: the message keeps waiting, no attempt (K6, SNM8)', async () => {

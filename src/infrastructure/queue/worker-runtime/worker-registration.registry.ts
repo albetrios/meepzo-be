@@ -679,6 +679,9 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         limiter.runInSlot({
           callback,
           waitMilliseconds: INSTAGRAM_REPAIR_DATABASE_SLOT_WAIT_MILLISECONDS,
+          // fix-dm-engine-hardening K5: the duties' class — above claims and intake, and the one
+          // slot those never take is theirs.
+          priority: 'repair',
         });
       // WC-21: after Redis was lost, gate 1's counts come back from Postgres (the watch's step).
       registerWorkerRedisRebuildStep({

@@ -11,6 +11,12 @@ import {
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import {
+  claimRedisSemaphoreSlot,
+  countRedisSemaphoreSlots,
+  releaseRedisSemaphoreSlot,
+} from '@/infrastructure/cache/redis-semaphore.util.js';
+import { env } from '@/shared/config/env.config.js';
+import {
   RESOURCE_QUOTA_LOCK_NAMESPACE,
   acquireResourceQuotaLock,
 } from '@/infrastructure/database/resource-quota-lock.util.js';
@@ -60,17 +66,41 @@ import {
 /** Logical key prefix of gate 1's per-account, per-group sorted set (SN3). */
 const GATE_ONE_KEY_PREFIX = 'app:instagram_send_gate';
 
+/**
+ * Logical key prefix of gate 1 as a counting semaphore (fix-dm-engine-hardening SN7, K9,
+ * `FAIR_SENDING_ENABLED`): each member scored with when its claim lapses (an hour on), not when it
+ * was made — a key of its own, so the two scorings never mix in one set when the flag changes.
+ */
+const GATE_ONE_SLOT_KEY_PREFIX = 'app:instagram_send_gate_slot';
+
 /** Gate 1's key, built from the verified job scope and the account's public id (SN3). */
 function gateOneKey({
   organizationPublicId,
   channelAccountPublicId,
   countGroup,
+  isSlotSet = env.FAIR_SENDING_ENABLED,
 }: {
   organizationPublicId: string;
   channelAccountPublicId: string;
   countGroup: InstagramSendAttemptCountGroup;
+  /** The semaphore's key (the flag on) — read at call time by default. */
+  isSlotSet?: boolean;
 }): string {
-  return `${GATE_ONE_KEY_PREFIX}:${organizationPublicId}:${channelAccountPublicId}:${countGroup}`;
+  const prefix = isSlotSet ? GATE_ONE_SLOT_KEY_PREFIX : GATE_ONE_KEY_PREFIX;
+  return `${prefix}:${organizationPublicId}:${channelAccountPublicId}:${countGroup}`;
+}
+
+/**
+ * One send's place in gate 1 (fix-dm-engine-hardening SN7): the semaphore key and the claim's
+ * nonce, given back when the send's counts are.
+ *
+ * @remarks
+ * Notes: `null` from {@link InstagramSendGateService.claimGateOne} means no place was taken (gate 1
+ * refused, skipped or failed open) — nothing to give back.
+ */
+export interface InstagramGateOneSlot {
+  key: string;
+  nonce: string;
 }
 
 /**
@@ -285,13 +315,74 @@ export class InstagramSendGateService {
   }
 
   /**
+   * Gate 1 as an atomic semaphore (fix-dm-engine-hardening SN7, K9, F17; `FAIR_SENDING_ENABLED`):
+   * one Lua call prunes the lapsed claims, counts and adds this send's place — two sends never pass
+   * on the last place together. Answers `passed` with the place taken (`slot`, `null` when Redis
+   * timed out or failed — fail open), or `refused` when the hour is full in Redis — then Postgres's
+   * gate 2 decides in the claim (SN7: a refusal here is a hint, never the answer).
+   *
+   * @remarks
+   * Algorithm: `claimRedisSemaphoreSlot` (`redis-semaphore.util.ts`), limit = the hour limit, each
+   * place lapsing an hour on; within gate 1's 100 ms timeout and its skip after 3 timeouts. Failure
+   * modes: none (fails open, logged). Side effects: the Redis key.
+   */
+  async claimGateOne({
+    scope,
+    channelAccountPublicId,
+    countGroup,
+    hourLimit,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    channelAccountPublicId: string;
+    countGroup: InstagramSendAttemptCountGroup;
+    hourLimit: number;
+  }): Promise<{ kind: 'passed'; slot: InstagramGateOneSlot | null } | { kind: 'refused' }> {
+    if (countGroup === 'none') return { kind: 'passed', slot: null };
+    const key = gateOneKey({
+      organizationPublicId: scope.organizationPublicId,
+      channelAccountPublicId,
+      countGroup,
+      isSlotSet: true,
+    });
+    const claimed = await this.withGateOneTimeout(async (redis) => ({
+      nonce: await claimRedisSemaphoreSlot({
+        key,
+        limit: hourLimit,
+        ttlMilliseconds: MILLISECONDS_PER_HOUR,
+        client: redis,
+      }),
+    }));
+    if (claimed === null) return { kind: 'passed', slot: null };
+    return claimed.nonce === null
+      ? { kind: 'refused' }
+      : { kind: 'passed', slot: { key, nonce: claimed.nonce } };
+  }
+
+  /**
+   * Gives a send's gate-1 place back (fix-dm-engine-hardening SN7): its claim was refused, or its
+   * counts were given back (a sure "not sent", a stop). `null` does nothing.
+   *
+   * @remarks
+   * Algorithm: `releaseRedisSemaphoreSlot` (one `ZREM`) within gate 1's timeout. Failure modes: none
+   * (logged; the place lapses within the hour). Side effects: the Redis key.
+   */
+  async giveBackGateOne(slot: InstagramGateOneSlot | null): Promise<void> {
+    if (slot === null) return;
+    await this.withGateOneTimeout((redis) =>
+      releaseRedisSemaphoreSlot({ key: slot.key, nonce: slot.nonce, client: redis }),
+    );
+  }
+
+  /**
    * Rebuilds gate 1 from Postgres's minute counts after Redis was lost (WC-21, SN10 — ROUTE row
    * R48): each minute row becomes that many members at its minute, the key kept an hour. Answers
    * how many keys it wrote.
    *
    * @remarks
    * Algorithm: one `ZADD` per row with members `rebuild-<minute>-<n>` (a second rebuild of the same
-   * minute writes the same members, so twice changes nothing), `PEXPIRE` an hour. Failure modes: a
+   * minute writes the same members, so twice changes nothing), `PEXPIRE` an hour. With
+   * `FAIR_SENDING_ENABLED` the semaphore's key, each member scored with when it lapses (its minute
+   * plus an hour, SN7). Failure modes: a
    * Redis error propagates (the rebuild is tried again; gate 1 fails open meanwhile). Side effects:
    * the Redis keys. Notes: the keys are built from the stored public ids — a maintenance rebuild,
    * not a request.
@@ -307,6 +398,7 @@ export class InstagramSendGateService {
   ): Promise<number> {
     const redis = this.redis();
     if (redis === null) return 0;
+    const isSlotSet = env.FAIR_SENDING_ENABLED;
     const keys = new Set<string>();
     for (const row of rows) {
       if (row.countGroup === 'none' || row.count <= 0) continue;
@@ -314,8 +406,9 @@ export class InstagramSendGateService {
         organizationPublicId: row.organizationPublicId,
         channelAccountPublicId: row.channelAccountPublicId,
         countGroup: row.countGroup as InstagramSendAttemptCountGroup,
+        isSlotSet,
       });
-      const score = row.minuteStart.getTime();
+      const score = row.minuteStart.getTime() + (isSlotSet ? MILLISECONDS_PER_HOUR : 0);
       const members: (string | number)[] = [];
       for (let index = 0; index < row.count; index += 1) {
         members.push(score, `rebuild-${String(score)}-${String(index)}`);
@@ -351,6 +444,10 @@ export class InstagramSendGateService {
       channelAccountPublicId,
       countGroup,
     });
+    if (env.FAIR_SENDING_ENABLED) {
+      // SN7: the semaphore's places not yet lapsed.
+      return this.withGateOneTimeout((redis) => countRedisSemaphoreSlots({ key, client: redis }));
+    }
     return this.withGateOneTimeout((redis) =>
       redis.zcount(key, Date.now() - MILLISECONDS_PER_HOUR, '+inf'),
     );

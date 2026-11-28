@@ -81,7 +81,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-day-count.schema.ts` / `.repository.ts` — one account's results of its organization's day (S8):
   route 63's "today" line.
 - `sending-state.schema.ts` / `.repository.ts` / `.service.ts` — `app.sending_states`, the one tenantless row (P16):
-  the environment id, the settings versions, the all-accounts stop and Meta's app-level usage (S13). Readable and
+  the environment id, the settings versions, the all-accounts stop and Meta's app-level usage (S13); the app-limit
+  sighting keeps its organization (`app_limit_organization_id`, fix-dm-engine-hardening R17, SN9). Readable and
   writable only under `MAINTENANCE_SCOPE.SENDING_STATE`. `checkSending` / `mayTakeTickets` answer whether this server
   may send; `prepareDatabase` creates the row through `pnpm ops:sending-state`.
 - `instagram-sending.{service,controller,routes,serializer,types}.ts` — routes 63–64. Route 63's later parts (waiting
@@ -142,6 +143,25 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   and a claim whose call had not started when the shutdown began goes back to `waiting`, its counts given back — so a
   deploy leaves no `unknown` for a call that never started (AC-7). With the flag
   off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save).
+- **Sending fairness** (fix-dm-engine-hardening R17 § 6 SN6–SN10, SN13, R18 K5, K8; all behind
+  `FAIR_SENDING_ENABLED`, read at call time; numbers in `FAIR_SENDING_SETTINGS`): **admission before enqueue** — a fast
+  ticket refused for want of a place (`fast_busy`) finishes and leaves its message `waiting` (parked, no 500 ms loop);
+  each fast send that settles wakes the organization's 2 oldest parked messages (`listParkedFastMessages`,
+  `addMissingInstagramSendFastMessages`); her other message or the month lock (`person_busy`, `month_busy`) waits a
+  full-jitter ≤ 2 s. **Gate 1** is the atomic semaphore: its refusal is a hint, so the claim goes on and Postgres's
+  gate 2 decides; a refused claim or a give-back removes its place. **A sure "not sent"** (`never_connected`) adds to
+  `connection_failures` and waits `computeBackoffDelayMilliseconds` (5 s doubling, full jitter, ≤ 10 min), never past her
+  chat window less 15 minutes (a private reply: its comment's 7 days less 30 minutes) — past it, the lane's fallback
+  applies at once. **The app limit is the organization's** (K7): Meta's code 4 stops every lane of that organization's
+  accounts as `too_fast` for the 15 · 30 · 60-minute ladder (`startOrganizationLaneStop`); a second, different
+  organization within 5 minutes starts the all-accounts stop. **One owned account test** (D18, D19): only the lane
+  holding `testing_lane` ends it; an idle lane taking it hands it on at once (no 60 s push back); a lane meeting
+  another's test parks (no 30 s poll); every test end wakes the account's held lanes that have work, and
+  `repair-lost-turns` wakes them too once the test is free (WC-15) — a stopped lane is no longer re-ticketed just
+  because its stop ended. **Organization first** (K12): a deleted, suspended or erased organization's lanes are held
+  stopped and no duty wakes them. **Database slots by class** (K5): a step after the claim takes the `result` class,
+  the repair duties `repair`, claims `claim`, intake `intake`. **A Meta circuit per class** (K8): sends, reads and
+  token calls trip apart.
 - `instagram-slow-lane.service.ts` — `InstagramSlowLaneRules` (R43, WC-5): opening DMs as private replies, one per
   box (3600 ÷ the opening hour limit — 600, ≤ 700, 150 for a new account's 7 days; doubled at half speed or Meta's
   80 %) at a random millisecond, at least 1.5 s apart (`box_start`, `last_sent_at`, `pick_count` written in the
@@ -180,7 +200,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag).
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
-  30 s after 3 timeouts) and the claim's **one commit**: the lane row locked, gate 2 over the 61 minute rows, her hour,
+  30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`
+  through `redis-semaphore.util.ts` — `claimGateOne` / `giveBackGateOne`, fix-dm-engine-hardening SN7) and the claim's
+  **one commit**: the lane row locked, gate 2 over the 61 minute rows, her hour,
   the month's 16 slots against the plan's limit, the adds, `sending`, the attempt; the DM that fills the month starts
   `plan_limit` on every account of the organization (the reply lane goes on).
 - `instagram-send-error.util.ts` — Meta's answer → its one group (the code table `INSTAGRAM_SEND_ERROR_CODE_GROUPS` in

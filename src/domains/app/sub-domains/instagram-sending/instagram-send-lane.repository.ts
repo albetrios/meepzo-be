@@ -1,3 +1,5 @@
+import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
+import { alias } from 'drizzle-orm/pg-core';
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
@@ -5,6 +7,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { instagram_send_lanes } from './instagram-send-lane.schema.js';
 import type { InstagramSendLanePaceUpdate } from './instagram-sending.types.js';
 import {
@@ -15,6 +18,9 @@ import {
   type InstagramSendStopReason,
   type InstagramSendWaitReason,
 } from './instagram-sending.constants.js';
+
+/** `tenancy.organizations` as `o`, the alias {@link ORGANIZATION_ACTIVE_CONDITION} is written against. */
+const organizationAlias = alias(organizations, 'o');
 
 /** One `app.instagram_send_lanes` row as Drizzle reads it. */
 export type InstagramSendLaneRow = typeof instagram_send_lanes.$inferSelect;
@@ -493,12 +499,63 @@ export class InstagramSendLaneRepository {
     return rows.length > 0;
   }
 
-  /** Ends the account's test claim (plan §33.4): the test answered. */
-  async endAccountTest(key: ChannelAccountKey): Promise<void> {
-    await this.db()
+  /**
+   * Ends the account's test claim (plan §33.4): the test answered. With `holderLane`
+   * (fix-dm-engine-hardening SN10, D18) only the lane that holds the test may end it; with
+   * `isExpiredOnly` only a claim whose time ran out ends (the repair's, WC-14). Answers whether a
+   * claim ended.
+   */
+  async endAccountTest({
+    holderLane,
+    isExpiredOnly = false,
+    ...key
+  }: ChannelAccountKey & {
+    holderLane?: InstagramSendLane | undefined;
+    isExpiredOnly?: boolean | undefined;
+  }): Promise<boolean> {
+    const rows = await this.db()
       .update(instagram_send_lanes)
       .set({ testing_lane: null, testing_until: null, updated_at: laneUpdatedAtTimestamp })
-      .where(and(this.keyOf(key), eq(instagram_send_lanes.lane, 'slow')));
+      .where(
+        and(
+          this.keyOf(key),
+          eq(instagram_send_lanes.lane, 'slow'),
+          isNotNull(instagram_send_lanes.testing_until),
+          holderLane === undefined ? undefined : eq(instagram_send_lanes.testing_lane, holderLane),
+          isExpiredOnly ? sql`${instagram_send_lanes.testing_until} <= now()` : undefined,
+        ),
+      )
+      .returning({ id: instagram_send_lanes.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * The channel accounts with send lanes in this organization (fix-dm-engine-hardening SN9: the
+   * organization-scoped app-limit stop reaches every one of them), in id order.
+   */
+  async listOrganizationChannelAccountIds(organizationId: number): Promise<number[]> {
+    const rows = await this.db()
+      .selectDistinct({ channelAccountId: instagram_send_lanes.channel_account_id })
+      .from(instagram_send_lanes)
+      .where(eq(instagram_send_lanes.organization_id, organizationId))
+      .orderBy(asc(instagram_send_lanes.channel_account_id));
+    return rows.map((row) => row.channelAccountId);
+  }
+
+  /**
+   * Whether the account's organization may be worked (fix-dm-engine-hardening SN13, K12): active
+   * and not being erased. `false` when the account has no lanes or the organization is gone.
+   */
+  async isOrganizationWorkable(key: ChannelAccountKey): Promise<boolean> {
+    const rows = await this.db()
+      .select({
+        isWorkable: sql<boolean>`(${ORGANIZATION_ACTIVE_CONDITION} AND ${organizationAlias.deleted_at} IS NULL)`,
+      })
+      .from(instagram_send_lanes)
+      .innerJoin(organizationAlias, eq(organizationAlias.id, instagram_send_lanes.organization_id))
+      .where(and(this.keyOf(key), eq(instagram_send_lanes.lane, 'slow')))
+      .limit(1);
+    return rows[0]?.isWorkable === true;
   }
 
   /**

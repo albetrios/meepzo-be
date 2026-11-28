@@ -168,7 +168,16 @@ export interface InstagramSendingCaller {
  */
 export interface InstagramSendTicketContext {
   jobId: string;
+  /**
+   * Runs one unit of work in a slot of the process's Instagram database limiter, for the ticket's
+   * organization, in the `claim` class (fix-dm-engine-hardening K5).
+   */
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
+  /**
+   * The same in the `result` class — a step after the claim, once Meta may have answered
+   * (fix-dm-engine-hardening K5); absent = {@link InstagramSendTicketContext.runInDatabaseSlot}.
+   */
+  runInResultSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
   /**
    * Puts this ticket back `delayMilliseconds` later with no try used (BullMQ's `DelayedError`) — a
    * fast message whose connection waits on Meta's usage, or a surely-unsent call (R42). Only before

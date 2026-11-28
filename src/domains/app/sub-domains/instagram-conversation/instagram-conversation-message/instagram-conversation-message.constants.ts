@@ -104,3 +104,18 @@ export const INSTAGRAM_INBOUND_FILE_COPY_LATE_MINUTES = 10;
  * on dead links. Last reviewed: 2026-11-27.
  */
 export const INSTAGRAM_INBOUND_FILE_COPY_GIVE_UP_HOURS = 24;
+
+/**
+ * At most this many DM file copies run at once in one worker process (feat-instagram-inbox WC-6):
+ * each holds its file (up to {@link INSTAGRAM_INBOUND_FILE_MAX_BYTES}) in memory until it is stored.
+ *
+ * @remarks
+ * Rationale: 3 × 25 MB stays far below the worker's 512 MB memory warning, while the shared
+ * `instagram-tasks` worker runs up to 20 tasks. Consequences of change: increasing → more memory per
+ * burst of video DMs; decreasing → copies wait longer (Meta's link stays shown meanwhile). Last
+ * reviewed: 2026-11-28.
+ */
+export const INSTAGRAM_INBOUND_FILE_COPY_CONCURRENCY = 3;
+
+/** How long a copy that found no free place waits before it is tried again (no try spent). */
+export const INSTAGRAM_INBOUND_FILE_COPY_RETURN_DELAY_MILLISECONDS = 15_000;

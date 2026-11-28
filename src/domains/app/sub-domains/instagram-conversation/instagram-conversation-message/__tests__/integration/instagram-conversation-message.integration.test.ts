@@ -288,6 +288,38 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
     expect(stored?.send_status).toBe('failed');
   });
 
+  it('replays a repeat with the same key: one Meta call, one reply (165, idempotency)', async () => {
+    const sent = metaSend().once().reply(200, { recipient_id: 'r', message_id: 'm_once' });
+    const idempotencyKey = randomUUID();
+    const url = conversationPath(conversation.public_id, 'messages');
+    const first = await request({ method: 'POST', url, payload: { text: 'Hi' }, idempotencyKey });
+    const repeat = await request({ method: 'POST', url, payload: { text: 'Hi' }, idempotencyKey });
+
+    expect(first.statusCode).toBe(200);
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.headers['x-idempotency-replay']).toBe('true');
+    expect(sent.isDone()).toBe(true);
+    expect(await countMessages()).toBe(1);
+  });
+
+  it('answers a reply Meta may have taken (no answer) as a 200 saved failed no_answer, which the same key replays — never sent twice (165)', async () => {
+    const sent = metaSend().once().reply(200, 'not json at all');
+    const idempotencyKey = randomUUID();
+    const url = conversationPath(conversation.public_id, 'messages');
+    const first = await request({ method: 'POST', url, payload: { text: 'Hi' }, idempotencyKey });
+
+    expect(first.statusCode).toBe(200);
+    expect(dataOf<{ send_status: string; failure_reason: string | null }>(first)).toMatchObject({
+      send_status: 'failed',
+      failure_reason: 'no_answer',
+    });
+    const repeat = await request({ method: 'POST', url, payload: { text: 'Hi' }, idempotencyKey });
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.headers['x-idempotency-replay']).toBe('true');
+    expect(sent.isDone()).toBe(true);
+    expect(await countMessages()).toBe(1);
+  });
+
   it('refuses an empty body, a too-long text, a missing key and a Viewer (165)', async () => {
     const url = conversationPath(conversation.public_id, 'messages');
     const empty = await request({ method: 'POST', url, payload: {}, idempotencyKey: randomUUID() });

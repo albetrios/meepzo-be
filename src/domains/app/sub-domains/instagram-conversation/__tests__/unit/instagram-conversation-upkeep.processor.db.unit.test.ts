@@ -171,7 +171,7 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
     expect(rows.find((row) => Number(row.id) === fresh.id)?.send_status).toBe('sending');
   });
 
-  it('re-adds a late file copy once, never one already copied or given up (WC-6)', async () => {
+  it('re-adds a late file copy once, never one already copied, given up, refused or expired (WC-6)', async () => {
     const conversationId = await insertConversation({});
     const metaFile = {
       type: 'image',
@@ -206,6 +206,23 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
       sendStatus: null,
       createdAgo: '1 minute',
       attachments: [metaFile],
+    });
+    // Refused for good, or Meta's link already expired: never re-added (no download every minute).
+    await insertMessage({
+      conversationId,
+      senderType: 'contact',
+      sendStatus: null,
+      createdAgo: '20 minutes',
+      attachments: [{ ...metaFile, copy_refused_at: new Date().toISOString() }],
+    });
+    await insertMessage({
+      conversationId,
+      senderType: 'contact',
+      sendStatus: null,
+      createdAgo: '20 minutes',
+      attachments: [
+        { ...metaFile, meta_url_expires_at: new Date(Date.now() - 60_000).toISOString() },
+      ],
     });
 
     await runInstagramConversationUpkeepDuty({ context: context(), copyQueue, runInDatabaseSlot });

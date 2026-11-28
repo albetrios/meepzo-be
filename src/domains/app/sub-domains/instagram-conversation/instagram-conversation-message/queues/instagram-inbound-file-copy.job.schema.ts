@@ -28,6 +28,12 @@ export type InstagramInboundFileCopyTaskInput = z.infer<
  */
 export function instagramInboundFileCopyJobId({
   messagePublicId,
-}: Pick<InstagramInboundFileCopyTaskInput, 'messagePublicId'>): string {
-  return `inbound-file-copy-${messagePublicId}`;
+  readdedAt,
+}: Pick<InstagramInboundFileCopyTaskInput, 'messagePublicId'> & {
+  /** A re-add by the inbox upkeep: its own id per minute, so a long-finished copy never swallows it. */
+  readdedAt?: Date | undefined;
+}): string {
+  if (readdedAt === undefined) return `inbound-file-copy-${messagePublicId}`;
+  const minute = Math.floor(readdedAt.getTime() / 60_000);
+  return `inbound-file-copy-${messagePublicId}-readd-${minute}`;
 }

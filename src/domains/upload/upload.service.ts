@@ -523,6 +523,8 @@ export class UploadService {
     scope: OrganizationPrincipalDatabaseScope;
     contentType: string;
     body: Buffer;
+    /** The worker's database slot for the row insert; the S3 PUT runs outside it. */
+    runInDatabaseSlot?: <T>(callback: () => Promise<T>) => Promise<T>;
   }): Promise<
     | { kind: 'stored'; uploadPublicId: string }
     | { kind: 'refused'; reason: 'type' | 'size' | 'content' }
@@ -542,25 +544,29 @@ export class UploadService {
     const fileName = `instagram-${randomUUID()}${getCanonicalExtensionForContentType(contentType)}`;
     const fileKey = `${config.keyPrefix}/${options.scope.organizationPublicId}/${fileName}`;
     await this.objectStorage.putObject({ key: fileKey, body: options.body, contentType });
-    const row = await withAppDatabaseContext({
-      scope: options.scope,
-      callback: async () => {
-        const organization = await this.organizationService.requireOrganizationByPublicId(
-          options.scope.organizationPublicId,
-        );
-        return this.repository.create({
-          user_id: null,
-          organization_id: organization.id,
-          file_name: fileName,
-          file_key: fileKey,
-          mime_type: contentType,
-          file_size: options.body.length,
-          storage_provider: 's3',
-          bucket,
-          status: UPLOAD_STATUS.UPLOADED,
-        });
-      },
-    });
+    const runInDatabaseSlot =
+      options.runInDatabaseSlot ?? (<T>(callback: () => Promise<T>) => callback());
+    const row = await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope: options.scope,
+        callback: async () => {
+          const organization = await this.organizationService.requireOrganizationByPublicId(
+            options.scope.organizationPublicId,
+          );
+          return this.repository.create({
+            user_id: null,
+            organization_id: organization.id,
+            file_name: fileName,
+            file_key: fileKey,
+            mime_type: contentType,
+            file_size: options.body.length,
+            storage_provider: 's3',
+            bucket,
+            status: UPLOAD_STATUS.UPLOADED,
+          });
+        },
+      }),
+    );
     return { kind: 'stored', uploadPublicId: row.public_id };
   }
 

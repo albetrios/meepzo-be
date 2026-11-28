@@ -392,6 +392,41 @@ describe('InstagramConversationMessageService', () => {
       );
     });
 
+    it('answers a file + text reply whose file went and whose text did not as sent text_not_sent — never a 503 that would let a retry send the file twice', async () => {
+      dependencies.filePort.findUsableMessageFile.mockResolvedValue({ content_type: 'image/png' });
+      dependencies.attachmentService.findOrUploadAttachment.mockResolvedValue({
+        status: 'ready',
+        attachmentId: 'att_1',
+      });
+      dependencies.metaClient.sendMessage
+        .mockResolvedValueOnce({ messageId: 'm_file' })
+        .mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+      const answer = await sendReply(replyInput({ uploadPublicId: 'upl_a1b2c3d4e5f6g7h8i9j0k' }));
+
+      expect(dependencies.metaClient.sendMessage).toHaveBeenCalledTimes(2);
+      expect(mocks.messages.finishTeamReply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sendStatus: 'sent',
+          metaMessageId: 'm_file',
+          failureReason: 'text_not_sent',
+        }),
+      );
+      expect(answer).toMatchObject({ id: MESSAGE_PUBLIC_ID });
+    });
+
+    it('never answers an error once Meta took the reply: a failing save is tried twice, then the reply is answered from memory', async () => {
+      mocks.messages.insert.mockResolvedValue(
+        messageRow({ id: 51, public_id: MESSAGE_PUBLIC_ID, send_status: 'sending' }),
+      );
+      mocks.messages.finishTeamReply.mockRejectedValue(new Error('connection reset'));
+
+      const answer = await sendReply();
+
+      expect(mocks.messages.finishTeamReply).toHaveBeenCalledTimes(2);
+      expect(answer).toMatchObject({ id: MESSAGE_PUBLIC_ID, send_status: 'sent' });
+    });
+
     it('answers 403 membership_required for a caller without a membership (an API key)', async () => {
       await expect(
         service().sendTeamReply({

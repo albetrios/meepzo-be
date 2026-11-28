@@ -138,7 +138,7 @@ describe('InstagramConversationMessageService.copyInboundFiles (database)', () =
     expect(kept?.upload_id).toBe('upl_kept');
   });
 
-  it('answers partial when Meta refuses the download, and keeps Meta’s link', async () => {
+  it('answers partial when the download is refused, keeps Meta’s link and records the refusal', async () => {
     download.mockResolvedValue({ kind: 'refused', reason: 'host' });
     const message = await insertMessage({
       attachments: [metaFile('https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=3')],
@@ -147,7 +147,12 @@ describe('InstagramConversationMessageService.copyInboundFiles (database)', () =
     await expect(copy(message)).resolves.toBe('partial');
 
     expect(stored).toEqual([]);
-    expect((await attachmentsOf(message.publicId))[0]?.upload_id).toBeNull();
+    const [refused] = await attachmentsOf(message.publicId);
+    expect(refused?.upload_id).toBeNull();
+    // Refused for good: recorded, so the upkeep's late-copy sweep never downloads it again.
+    expect((refused as { copy_refused_at?: string | null } | undefined)?.copy_refused_at).toEqual(
+      expect.any(String),
+    );
   });
 
   it('copies nothing of an unsent message', async () => {

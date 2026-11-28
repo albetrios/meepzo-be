@@ -44,6 +44,8 @@ export interface InstagramConversationUpkeepCopyQueue {
     organizationPublicId: string;
     messagePublicId: string;
     sentAt: Date;
+    /** The re-add's time — its own job id (see `instagramInboundFileCopyJobId`). */
+    readdedAt?: Date | undefined;
   }): Promise<void>;
 }
 
@@ -222,6 +224,7 @@ export async function runInstagramConversationUpkeepDuty({
             organizationPublicId: row.organization_public_id,
             messagePublicId: row.public_id,
             sentAt: new Date(row.sent_at),
+            readdedAt: now,
           });
           added += 1;
         } catch (error) {

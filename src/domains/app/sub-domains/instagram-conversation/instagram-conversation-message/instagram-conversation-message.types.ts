@@ -192,6 +192,8 @@ export interface InstagramInboundFilePort {
     scope: OrganizationPrincipalDatabaseScope;
     contentType: string;
     body: Buffer;
+    /** The task's database slot for the row insert (the S3 PUT runs outside it). */
+    runInDatabaseSlot?: <T>(callback: () => Promise<T>) => Promise<T>;
   }): Promise<
     | { kind: 'stored'; uploadPublicId: string }
     | { kind: 'refused'; reason: 'type' | 'size' | 'content' }

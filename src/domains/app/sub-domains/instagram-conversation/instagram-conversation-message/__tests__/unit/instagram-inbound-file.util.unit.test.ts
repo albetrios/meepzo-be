@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import nock from 'nock';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ExternalServiceError } from '@/infrastructure/outbound/outbound-error.js';
 import {
   downloadInstagramInboundFile,
   isInstagramInboundFileUrl,
@@ -25,5 +27,38 @@ describe('instagram-inbound-file.util', () => {
     await expect(
       downloadInstagramInboundFile({ url: 'https://169.254.169.254/latest/meta-data' }),
     ).resolves.toEqual({ kind: 'refused', reason: 'host' });
+  });
+
+  describe('the download (WC-6, production hardening)', () => {
+    afterEach(() => {
+      nock.cleanAll();
+    });
+
+    it('downloads her file from Meta’s link', async () => {
+      nock('https://lookaside.fbsbx.com')
+        .get('/ig_messaging_cdn/')
+        .query(true)
+        .reply(200, Buffer.from([0x89, 0x50]), { 'content-type': 'image/png' });
+
+      const file = await downloadInstagramInboundFile({
+        url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=1',
+      });
+
+      expect(file).toMatchObject({ kind: 'downloaded', contentType: 'image/png' });
+    });
+
+    it('never follows a redirect — a 3xx to another host is a final refusal, nothing fetched there', async () => {
+      nock('https://lookaside.fbsbx.com')
+        .get('/ig_messaging_cdn/')
+        .query(true)
+        .reply(302, '', { location: 'http://169.254.169.254/latest/meta-data' });
+
+      const failure = await downloadInstagramInboundFile({
+        url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=2',
+      }).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ExternalServiceError);
+      expect((failure as ExternalServiceError).status).toBe(302);
+    });
   });
 });

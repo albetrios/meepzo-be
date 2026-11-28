@@ -1,6 +1,6 @@
 import {
   buildOutboundFetchOptions,
-  outboundFetch,
+  outboundFetchBytes,
 } from '@/infrastructure/outbound/outbound-fetch.js';
 import {
   INSTAGRAM_INBOUND_FILE_HOST_SUFFIXES,
@@ -31,8 +31,9 @@ export function isInstagramInboundFileUrl(url: string): boolean {
  *
  * @remarks
  * - **Algorithm:** refuses a link off Meta's file hosts (`host`); one GET through the outbound
- *   layer (`meta-cdn`: 30 s, no circuit); refuses a declared or read length over
- *   {@link INSTAGRAM_INBOUND_FILE_MAX_BYTES} (`size`); answers the type Meta declared and the bytes.
+ *   layer (`meta-cdn`: 30 s, no circuit, redirects never followed) with the body streamed under a
+ *   byte cap ({@link INSTAGRAM_INBOUND_FILE_MAX_BYTES}, `size` — cancelled the moment it is passed,
+ *   never buffered whole); answers the type Meta declared and the bytes.
  * - **Failure modes:** a non-200 answer, a timeout or a network error is an `ExternalServiceError`
  *   (`http_4xx` — the link expired — or `http_5xx` / a timeout, retried by the copy job).
  * - **Side effects:** one HTTPS request; nothing stored. Never logs the link (it carries a token).
@@ -43,20 +44,21 @@ export async function downloadInstagramInboundFile({
   url: string;
 }): Promise<InstagramInboundFileDownload> {
   if (!isInstagramInboundFileUrl(url)) return { kind: 'refused', reason: 'host' };
-  const response = await outboundFetch(
-    buildOutboundFetchOptions({
+  const answer = await outboundFetchBytes({
+    ...buildOutboundFetchOptions({
       name: 'meta-cdn',
       url,
-      init: { method: 'GET' },
+      // A redirect is never followed: a 3xx answers outside the expected 200 (a final 4xx), so a
+      // Meta link can never lead the copy to another host.
+      init: { method: 'GET', redirect: 'manual' },
       expectedStatus: 200,
     }),
-  );
-  const declaredLength = Number(response.headers.get('content-length') ?? '0');
-  if (declaredLength > INSTAGRAM_INBOUND_FILE_MAX_BYTES) {
-    await response.body?.cancel();
-    return { kind: 'refused', reason: 'size' };
-  }
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.length > INSTAGRAM_INBOUND_FILE_MAX_BYTES) return { kind: 'refused', reason: 'size' };
-  return { kind: 'downloaded', contentType: response.headers.get('content-type') ?? '', body };
+    maxBytes: INSTAGRAM_INBOUND_FILE_MAX_BYTES,
+  });
+  if (answer.kind === 'too_large') return { kind: 'refused', reason: 'size' };
+  return {
+    kind: 'downloaded',
+    contentType: answer.headers.get('content-type') ?? '',
+    body: answer.body,
+  };
 }

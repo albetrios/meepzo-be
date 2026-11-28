@@ -26,6 +26,11 @@ function sentAtKeyMatches(sentAt: Date): SQL {
 /** One `app.instagram_conversation_messages` row as Drizzle reads it. */
 export type InstagramConversationMessageRow = typeof instagram_conversation_messages.$inferSelect;
 
+/** The rows of a raw `execute` answer (an array, or `{ rows }`). */
+function rowsOf(result: unknown): unknown[] {
+  return Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+}
+
 /** A new message row (the public id and every copy already resolved). */
 export type NewInstagramConversationMessage = typeof instagram_conversation_messages.$inferInsert;
 
@@ -251,30 +256,48 @@ export class InstagramConversationMessageRepository {
     return (rows[0] as InstagramConversationMessageViewRow | undefined) ?? null;
   }
 
-  /** Whether a team reply of this conversation is still `sending` since `since` (an echo of ours). */
-  async hasSendingTeamReplySince({
+  /**
+   * Our team reply's echo (CV5): the oldest reply of this conversation still `sending` since `since`
+   * takes the echo's Meta id and becomes `sent` — so the inbox upkeep never settles a delivered reply
+   * `failed` (WC-12). A file reply already `sent` since `since` with another Meta id also matches: a
+   * file + text reply echoes twice. `true` when the echo is ours.
+   */
+  async matchTeamReplyEcho({
     organizationId,
     conversationId,
     since,
+    metaMessageId,
   }: {
     organizationId: number;
     conversationId: number;
     since: Date;
+    metaMessageId: string;
   }): Promise<boolean> {
-    const rows = await this.db()
-      .select({ id: instagram_conversation_messages.id })
-      .from(instagram_conversation_messages)
-      .where(
-        and(
-          eq(instagram_conversation_messages.organization_id, organizationId),
-          eq(instagram_conversation_messages.instagram_conversation_id, conversationId),
-          eq(instagram_conversation_messages.sender_type, 'team_member'),
-          sql`${instagram_conversation_messages.send_status} = 'sending'`,
-          sql`${instagram_conversation_messages.sent_at} >= ${since}`,
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
+    const settled = await this.db().execute(sql`
+      UPDATE app.instagram_conversation_messages AS message
+      SET send_status = 'sent', meta_message_id = COALESCE(message.meta_message_id, ${metaMessageId})
+      WHERE (message.id, message.sent_at) IN (
+        SELECT candidate.id, candidate.sent_at FROM app.instagram_conversation_messages AS candidate
+        WHERE candidate.organization_id = ${organizationId}
+          AND candidate.instagram_conversation_id = ${conversationId}
+          AND candidate.sender_type = 'team_member'
+          AND candidate.send_status = 'sending'
+          AND candidate.sent_at >= ${since.toISOString()}::timestamptz
+        ORDER BY candidate.sent_at, candidate.id
+        LIMIT 1)
+      RETURNING message.id`);
+    if (rowsOf(settled).length > 0) return true;
+    const fileReplies = await this.db().execute(sql`
+      SELECT 1 FROM app.instagram_conversation_messages AS reply
+      WHERE reply.organization_id = ${organizationId}
+        AND reply.instagram_conversation_id = ${conversationId}
+        AND reply.sender_type = 'team_member'
+        AND reply.send_status = 'sent'
+        AND reply.kind <> 'text'
+        AND reply.meta_message_id IS DISTINCT FROM ${metaMessageId}
+        AND reply.sent_at >= ${since.toISOString()}::timestamptz
+      LIMIT 1`);
+    return rowsOf(fileReplies).length > 0;
   }
 
   /**

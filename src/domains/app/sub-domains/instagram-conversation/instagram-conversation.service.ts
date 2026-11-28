@@ -1,3 +1,4 @@
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -606,11 +607,19 @@ export class InstagramConversationService {
         };
       },
     });
-    // Meta's mark seen after the commit, best-effort — it never fails the read (CV8).
-    await this.markSeenSender?.sendMarkSeenOnOpen({
-      scope: caller.scope,
-      conversation: read.locked,
-    });
+    // Meta's mark seen after the commit, best-effort and not awaited: the read never waits on Meta
+    // (up to 10 s) nor fails on it (CV8); the sender logs its own outcome.
+    void this.markSeenSender
+      ?.sendMarkSeenOnOpen({ scope: caller.scope, conversation: read.locked })
+      .catch((error: unknown) => {
+        logger.warn(
+          {
+            organizationPublicId: caller.scope.organizationPublicId,
+            errorName: (error as Error | null)?.name,
+          },
+          'app.instagram_conversation.mark_seen_failed',
+        );
+      });
     return read.output;
   }
 

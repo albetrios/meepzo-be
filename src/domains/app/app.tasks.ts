@@ -276,14 +276,16 @@ export const instagramInboundFileCopyQueue = {
     organizationPublicId,
     messagePublicId,
     sentAt,
+    readdedAt,
   }: {
     organizationPublicId: string;
     messagePublicId: string;
     sentAt: Date;
+    readdedAt?: Date | undefined;
   }): Promise<void> =>
     enqueueInstagramTask({
       jobName: INSTAGRAM_INBOUND_FILE_COPY_JOB_NAME,
-      jobId: instagramInboundFileCopyJobId({ messagePublicId }),
+      jobId: instagramInboundFileCopyJobId({ messagePublicId, readdedAt }),
       organizationPublicId,
       taskInput: { messagePublicId, sentAt: sentAt.toISOString() },
     }),

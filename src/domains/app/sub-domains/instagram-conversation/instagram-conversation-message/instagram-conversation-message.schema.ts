@@ -34,6 +34,8 @@ export interface InstagramConversationMessageAttachment {
   upload_id: string | null;
   meta_url: string | null;
   meta_url_expires_at: string | null;
+  /** When its copy was refused for good (host, size, type, content) — the upkeep never re-adds it. */
+  copy_refused_at?: string | null;
 }
 
 /** A reaction message's emoji and the Meta message it reacts to (2.B.3). */
@@ -145,6 +147,10 @@ function instagramConversationMessageKeysAndIndexes(
     index('idx_instagram_conversation_messages_unseen')
       .on(table.instagram_conversation_id, table.sent_at)
       .where(sql`${table.seen_at} IS NULL AND ${table.sender_type} <> 'contact'`),
+    // The inbox upkeep's late-copy sweep (WC-6): her messages with files, by time.
+    index('idx_instagram_conversation_messages_files_to_copy')
+      .on(table.sent_at, table.id)
+      .where(sql`${table.sender_type} = 'contact' AND ${table.attachments} <> '[]'::jsonb`),
     index('idx_instagram_conversation_messages_sent_by_membership')
       .on(table.organization_id, table.sent_by_membership_id)
       .where(sql`${table.sent_by_membership_id} IS NOT NULL`),

@@ -169,7 +169,9 @@ export class InstagramConversationUpkeepRepository {
 
   /**
    * Her messages with a file still on Meta's link and no copy (WC-6's lost-enqueue sweep): arrived
-   * between `giveUpBefore` and `lateBefore`, not unsent.
+   * between `giveUpBefore` and `lateBefore`, not unsent — never a file whose copy was refused for good
+   * or whose link already expired (re-adding those would download them again every minute). Served
+   * by `idx_instagram_conversation_messages_files_to_copy`.
    */
   async listLateFileCopies({
     lateBefore,
@@ -188,13 +190,16 @@ export class InstagramConversationUpkeepRepository {
                m.public_id, m.sent_at
         FROM app.instagram_conversation_messages m
         JOIN tenancy.organizations o ON o.id = m.organization_id
-        WHERE m.sender_type = 'contact' AND m.is_unsent = false
+        WHERE m.sender_type = 'contact' AND m.attachments <> '[]'::jsonb AND m.is_unsent = false
           AND m.sent_at >= ${giveUpBefore.toISOString()}::timestamptz
           AND m.created_at < ${lateBefore.toISOString()}::timestamptz
           AND m.id > ${afterId} AND o.deleted_at IS NULL
           AND EXISTS (
             SELECT 1 FROM jsonb_array_elements(m.attachments) AS file
-            WHERE file->>'meta_url' IS NOT NULL AND file->>'upload_id' IS NULL)
+            WHERE file->>'meta_url' IS NOT NULL AND file->>'upload_id' IS NULL
+              AND file->>'copy_refused_at' IS NULL
+              AND (file->>'meta_url_expires_at' IS NULL
+                OR (file->>'meta_url_expires_at')::timestamptz > now()))
         ORDER BY m.id
         LIMIT ${limit}`),
     );

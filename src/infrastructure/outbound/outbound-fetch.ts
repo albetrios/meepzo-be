@@ -184,6 +184,56 @@ export async function outboundFetchJson<T>(options: OutboundFetchOptions): Promi
   });
 }
 
+/** What {@link outboundFetchBytes} read: the body and its headers, or `too_large` past the cap. */
+export type OutboundBytesAnswer =
+  | { kind: 'read'; body: Buffer; headers: Headers }
+  | { kind: 'too_large'; headers: Headers };
+
+/**
+ * {@link outboundFetch} that reads the body as bytes inside the outbound call, at most `maxBytes`.
+ *
+ * @remarks
+ * - **Algorithm:** the same fetch, then the body streamed through a byte counter under the same
+ *   timeout: a declared `content-length` over `maxBytes`, or a stream that grows past it, is
+ *   cancelled at once and answers `too_large` — the whole body is never held when it is too big.
+ * - **Failure modes:** a body that times out or breaks mid-stream is an `ExternalServiceError` of
+ *   the integration (never a raw `TimeoutError`).
+ * - **Side effects:** one HTTP request.
+ * - **Notes:** for downloads from a third party (feat-instagram-inbox WC-6, the inbound DM file
+ *   copy), where an unbounded body could exhaust the worker's memory.
+ */
+export async function outboundFetchBytes({
+  maxBytes,
+  ...options
+}: OutboundFetchOptions & { maxBytes: number }): Promise<OutboundBytesAnswer> {
+  return runOutboundFetch({
+    fetchOptions: options,
+    readResponse: async (response): Promise<OutboundBytesAnswer> => {
+      const headers = response.headers;
+      const declaredLength = Number(headers.get('content-length') ?? '0');
+      if (declaredLength > maxBytes) {
+        await response.body?.cancel();
+        return { kind: 'too_large', headers };
+      }
+      const reader = response.body?.getReader();
+      if (reader === undefined) return { kind: 'read', body: Buffer.alloc(0), headers };
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          return { kind: 'too_large', headers };
+        }
+        chunks.push(value);
+      }
+      return { kind: 'read', body: Buffer.concat(chunks, total), headers };
+    },
+  });
+}
+
 /** A JSON answer and its response headers — for a client that reads headers on success too. */
 export interface OutboundJsonAnswer<T> {
   body: T;

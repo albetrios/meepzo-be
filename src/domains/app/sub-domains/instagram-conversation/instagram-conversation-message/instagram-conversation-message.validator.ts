@@ -37,8 +37,9 @@ export function validateListInstagramConversationMessagesQuery(
  * (Instagram's DM text limit, `AUTOMATION_MESSAGE_TEXT_MAX_BYTES`).
  *
  * @remarks
- * Failure modes: `ValidationError` (`400`) on neither text nor file, a blank or too-long text, a
- * malformed `upload_id` or `reply_to_message_id`, or an unknown field.
+ * Failure modes: `ValidationError` (`400`) on none of text, file and saved reply, a blank or
+ * too-long text, a malformed `upload_id`, `reply_to_message_id` or `saved_reply_id`, or an unknown
+ * field.
  */
 export function validateSendInstagramTeamReplyBody(data: unknown): InstagramTeamReplyInput {
   const parsed = parseWithSchema({ schema: sendInstagramTeamReplyBodyDto, data });
@@ -57,6 +58,7 @@ export function validateSendInstagramTeamReplyBody(data: unknown): InstagramTeam
     text: parsed.text,
     uploadPublicId: parsed.upload_id,
     replyToMessagePublicId: parsed.reply_to_message_id,
+    savedReplyPublicId: parsed.saved_reply_id,
   };
 }
 

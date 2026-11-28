@@ -31,6 +31,10 @@ import {
   insertInstagramConversationMessage,
   readInstagramConversationRow,
 } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
+import {
+  insertSavedReply,
+  readSavedReplyRow,
+} from '@/domains/app/sub-domains/saved-reply/__tests__/factories/saved-reply.factory.js';
 
 const CONVERSATIONS_PATH = testApiPath('/app/social/instagram/conversations');
 
@@ -336,6 +340,54 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
     });
     expect(closed.statusCode).toBe(409);
     expect(errorOf(closed).reason).toBe('instagram_conversation_window_closed');
+  });
+
+  it('sends a saved reply with its placeholders filled and counts its use (165, routes-final § 3 SR4, SR6)', async () => {
+    const savedReply = await insertSavedReply({
+      organizationId: team.organization.id,
+      title: 'Thanks',
+      text: 'Thanks {first_name}! (@{username})',
+    });
+    const sent = nock(META_GRAPH_BASE_URL)
+      .post(
+        `/${META_GRAPH_VERSION}/${instagramUserId}/messages`,
+        (body: { message?: { text?: string } }) =>
+          body.message?.text === 'Thanks jane.doe! (@jane.doe)',
+      )
+      .query(true)
+      .reply(200, { message_id: 'mid.saved.1', recipient_id: contactInstagramUserId });
+    const response = await request({
+      method: 'POST',
+      url: conversationPath(conversation.public_id, 'messages'),
+      payload: { saved_reply_id: savedReply.public_id },
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(sent.isDone()).toBe(true);
+    expect(dataOf<MessageAnswer>(response)).toMatchObject({
+      text: 'Thanks jane.doe! (@jane.doe)',
+      send_status: 'sent',
+    });
+    const used = await readSavedReplyRow(savedReply.public_id);
+    expect(used?.use_count).toBe(1);
+    expect(used?.last_used_at).not.toBeNull();
+    expect(used?.updated_at.toISOString()).toBe(savedReply.updated_at.toISOString());
+  });
+
+  it("answers 404 saved_reply_not_found for another organization's saved reply and sends nothing (165)", async () => {
+    const other = await createInstagramTeam();
+    const foreign = await insertSavedReply({ organizationId: other.organization.id });
+    const before = await countMessages();
+    const response = await request({
+      method: 'POST',
+      url: conversationPath(conversation.public_id, 'messages'),
+      payload: { saved_reply_id: foreign.public_id },
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(errorOf(response).reason).toBe('saved_reply_not_found');
+    expect(await countMessages()).toBe(before);
+    expect((await readSavedReplyRow(foreign.public_id))?.use_count).toBe(0);
   });
 
   it("answers 404 for another organization's conversation on every route and writes nothing", async () => {

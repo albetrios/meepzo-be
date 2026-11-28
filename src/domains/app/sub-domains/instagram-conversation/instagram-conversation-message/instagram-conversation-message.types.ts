@@ -21,6 +21,11 @@ export interface InstagramTeamReplyInput {
   uploadPublicId: string | undefined;
   /** `igcm_…` of the message this one answers ⚠️ (owner test I1). */
   replyToMessagePublicId: string | undefined;
+  /**
+   * `svr_…` of the saved reply this one uses (routes-final § 3 SR4, SR6): its text when `text` is
+   * left out, its placeholders filled from the contact, its use counted in the reply's commit.
+   */
+  savedReplyPublicId: string | undefined;
 }
 
 /** Route 166's parsed body: a reaction, or `null` to take ours back. */

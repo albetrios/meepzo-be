@@ -40,8 +40,10 @@ export type ListInstagramConversationMessagesQueryInput = z.infer<
 /**
  * Body of `POST …/conversations/{instagram_conversation_id}/messages` (route 165, 2.B.8): `text`
  * (1–1,000 UTF-8 bytes — checked in the validator) and/or `upload_id` (a usable `message-media`
- * upload), optional `reply_to_message_id` (an `igcm_…` of this conversation). Needs
- * `X-Idempotency-Key`. Strict.
+ * upload), optional `reply_to_message_id` (an `igcm_…` of this conversation), optional
+ * `saved_reply_id` (an `svr_…` of this organization — its text when `text` is left out, its
+ * placeholders filled, its use counted; routes-final § 3 SR4, SR6). Needs `X-Idempotency-Key`.
+ * Strict.
  */
 export const sendInstagramTeamReplyBodyDto = z
   .object({
@@ -51,11 +53,21 @@ export const sendInstagramTeamReplyBodyDto = z
       .regex(publicIdPatternFor('upload'), 'errors:validation.invalidPublicId')
       .optional(),
     reply_to_message_id: messageIdSchema.optional(),
+    saved_reply_id: z
+      .string()
+      .regex(publicIdPatternFor('savedReply'), 'errors:validation.invalidPublicId')
+      .optional(),
   })
   .strict()
-  .refine((value) => value.text !== undefined || value.upload_id !== undefined, {
-    message: 'errors:validation.instagramConversationReplyEmpty',
-  });
+  .refine(
+    (value) =>
+      value.text !== undefined ||
+      value.upload_id !== undefined ||
+      value.saved_reply_id !== undefined,
+    {
+      message: 'errors:validation.instagramConversationReplyEmpty',
+    },
+  );
 
 /** The parsed body of {@link sendInstagramTeamReplyBodyDto}. */
 export type SendInstagramTeamReplyBodyInput = z.infer<typeof sendInstagramTeamReplyBodyDto>;

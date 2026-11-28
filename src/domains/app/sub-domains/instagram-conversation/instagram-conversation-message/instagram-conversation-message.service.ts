@@ -62,6 +62,11 @@ import type {
   RecordSentConversationMessageInput,
 } from './instagram-conversation-message.types.js';
 
+import { AUTOMATION_MESSAGE_TEXT_MAX_BYTES } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import { SavedReplyRepository } from '@/domains/app/sub-domains/saved-reply/saved-reply.repository.js';
+import { savedReplyNotFoundError } from '@/domains/app/sub-domains/saved-reply/saved-reply.service.js';
+import { fillSavedReplyPlaceholders } from '@/domains/app/sub-domains/saved-reply/saved-reply-placeholder.util.js';
+
 /** The account stops a team reply refuses on (I-D10): the login, the access, the shared account. */
 const TEAM_REPLY_STOP_REASONS: ReadonlySet<string> = new Set([
   'login_expired',
@@ -273,22 +278,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
         const membershipId = await this.findCallerMembershipId({ organizationId, caller });
         if (membershipId === null) throw membershipRequiredError();
         this.assertWindowOpen(conversation);
-        let replyToMetaMessageId: string | null = null;
-        if (input.replyToMessagePublicId !== undefined) {
-          const repliedTo = await new InstagramConversationMessageRepository().findViewByPublicId({
-            organizationId,
-            conversationId: conversation.id,
-            messagePublicId: input.replyToMessagePublicId,
-          });
-          if (repliedTo === null || repliedTo.meta_message_id === null) {
-            throw fieldValidationError({
-              field: 'reply_to_message_id',
-              messageKey: 'errors:validation.instagramConversationReplyTo',
-            });
-          }
-          replyToMetaMessageId = repliedTo.meta_message_id;
-        }
-        return { organizationId, conversation, membershipId, replyToMetaMessageId };
+        const reply = await this.resolveReplyParts({ organizationId, conversation, input });
+        return { organizationId, conversation, membershipId, ...reply };
       },
     });
     const access = await this.readGuardedAccess({ scope, conversation: prepared.conversation });
@@ -315,7 +306,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
           contact_id: locked.contact_id,
           sender_type: 'team_member',
           kind: file === null ? 'text' : file.kind,
-          text: input.text ?? null,
+          text: prepared.text,
           attachments:
             file === null
               ? []
@@ -333,13 +324,14 @@ export class InstagramConversationMessageService implements InstagramConversatio
           sent_at: sentAt,
         });
         if (message === null) throw new Error('instagram_team_reply_not_saved');
+        await this.recordSavedReplyUse({ ...prepared, usedAt: sentAt });
         await conversationRepository.update({
           organizationId: prepared.organizationId,
           conversationId: locked.id,
           change: teamReplyChange({
             conversation: locked,
             membershipId: prepared.membershipId,
-            text: input.text ?? null,
+            text: prepared.text,
             sentAt,
           }),
         });
@@ -353,7 +345,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         this.sendReplyToMeta({
           access,
           recipientInstagramUserId: prepared.conversation.contact_instagram_user_id ?? '',
-          text: input.text ?? null,
+          text: prepared.text,
           file,
           replyToMetaMessageId: prepared.replyToMetaMessageId,
           recordUsage,
@@ -824,6 +816,78 @@ export class InstagramConversationMessageService implements InstagramConversatio
       lastId = sent.messageId ?? lastId;
     }
     return lastId;
+  }
+
+  /**
+   * The reply's parts read from the body: Meta's id of the message it answers (`reply_to_message_id`,
+   * one of this conversation's with Meta's id, else `400`); its text — the typed one, or with
+   * `saved_reply_id` the saved reply's when none is typed, `{first_name}` and `{username}` filled from
+   * her (routes-final § 3 SR4, SR6); and the saved reply's internal id, whose use the commit counts.
+   */
+  private async resolveReplyParts({
+    organizationId,
+    conversation,
+    input,
+  }: {
+    organizationId: number;
+    conversation: InstagramConversationViewRow;
+    input: InstagramTeamReplyInput;
+  }): Promise<{
+    replyToMetaMessageId: string | null;
+    text: string | null;
+    savedReplyId: number | null;
+  }> {
+    let replyToMetaMessageId: string | null = null;
+    if (input.replyToMessagePublicId !== undefined) {
+      const repliedTo = await new InstagramConversationMessageRepository().findViewByPublicId({
+        organizationId,
+        conversationId: conversation.id,
+        messagePublicId: input.replyToMessagePublicId,
+      });
+      if (repliedTo === null || repliedTo.meta_message_id === null) {
+        throw fieldValidationError({
+          field: 'reply_to_message_id',
+          messageKey: 'errors:validation.instagramConversationReplyTo',
+        });
+      }
+      replyToMetaMessageId = repliedTo.meta_message_id;
+    }
+    if (input.savedReplyPublicId === undefined) {
+      return { replyToMetaMessageId, text: input.text ?? null, savedReplyId: null };
+    }
+    const savedReply = await new SavedReplyRepository().findByPublicId({
+      organizationId,
+      savedReplyPublicId: input.savedReplyPublicId,
+    });
+    if (savedReply === null) throw savedReplyNotFoundError();
+    const text = fillSavedReplyPlaceholders({
+      text: input.text ?? savedReply.text,
+      fullName: conversation.contact_full_name,
+      username: conversation.contact_username,
+      maxBytes: AUTOMATION_MESSAGE_TEXT_MAX_BYTES,
+    });
+    if (text.trim().length === 0) {
+      throw fieldValidationError({
+        field: 'text',
+        messageKey: 'errors:validation.instagramConversationReplyText',
+        messageParams: { bytes: AUTOMATION_MESSAGE_TEXT_MAX_BYTES },
+      });
+    }
+    return { replyToMetaMessageId, text, savedReplyId: savedReply.id };
+  }
+
+  /** Counts a saved reply's use in the reply's commit (SR4) — nothing when the reply used none. */
+  private async recordSavedReplyUse({
+    organizationId,
+    savedReplyId,
+    usedAt,
+  }: {
+    organizationId: number;
+    savedReplyId: number | null;
+    usedAt: Date;
+  }): Promise<void> {
+    if (savedReplyId === null) return;
+    await new SavedReplyRepository().recordUse({ organizationId, savedReplyId, usedAt });
   }
 
   /** A sender action through the account guards (163, 162). */

@@ -176,6 +176,7 @@ export const PARAM_NAME_TO_ENTITY = {
   channel_connection_id: 'channelConnection',
   channel_account_id: 'channelAccount',
   segment_id: 'segment',
+  saved_reply_id: 'savedReply',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

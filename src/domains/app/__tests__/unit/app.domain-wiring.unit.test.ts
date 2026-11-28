@@ -87,6 +87,7 @@ describe('app domain wiring', () => {
       'instagramWebhookService',
       'messageMonthCountService',
       'messageMonthNoticeService',
+      'savedReplyService',
       'sendingStateService',
     ]);
     expect(application.appDomain.instagramAccountService).toBeInstanceOf(InstagramAccountService);
@@ -149,6 +150,7 @@ describe('app domain wiring', () => {
       `DELETE ${APP_PREFIX}/automations/:automation_id`,
       `DELETE ${APP_PREFIX}/broadcasts/:broadcast_id`,
       `DELETE ${APP_PREFIX}/contacts/:contact_id`,
+      `DELETE ${APP_PREFIX}/saved-replies/:saved_reply_id`,
       `DELETE ${APP_PREFIX}/segments/:segment_id`,
       `DELETE ${APP_PREFIX}/social/channel-accounts/:channel_account_id`,
       `DELETE ${APP_PREFIX}/social/channel-connections/:channel_connection_id`,
@@ -164,6 +166,8 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/contacts/:contact_id`,
       `GET ${APP_PREFIX}/contacts/:contact_id/activity`,
       `GET ${APP_PREFIX}/contacts/:contact_id/failed-messages/summary`,
+      `GET ${APP_PREFIX}/saved-replies`,
+      `GET ${APP_PREFIX}/saved-replies/:saved_reply_id`,
       `GET ${APP_PREFIX}/segments`,
       `GET ${APP_PREFIX}/segments/:segment_id`,
       `GET ${APP_PREFIX}/social/channel-accounts`,
@@ -190,6 +194,7 @@ describe('app domain wiring', () => {
       `PATCH ${APP_PREFIX}/automations/:automation_id`,
       `PATCH ${APP_PREFIX}/broadcasts/:broadcast_id`,
       `PATCH ${APP_PREFIX}/contacts/:contact_id`,
+      `PATCH ${APP_PREFIX}/saved-replies/:saved_reply_id`,
       `PATCH ${APP_PREFIX}/segments/:segment_id`,
       `PATCH ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/settings`,
       `PATCH ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id`,
@@ -205,6 +210,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/send`,
       `POST ${APP_PREFIX}/contacts/:contact_id/failed-messages/retry`,
       `POST ${APP_PREFIX}/contacts/bulk-actions`,
+      `POST ${APP_PREFIX}/saved-replies`,
       `POST ${APP_PREFIX}/segments`,
       `POST ${APP_PREFIX}/segments/audience-count`,
       `POST ${APP_PREFIX}/social/channel-accounts/:channel_account_id/activate`,
@@ -248,6 +254,6 @@ describe('app domain wiring', () => {
       logger: { warn, info: vi.fn() },
     } as unknown as SeedContext;
     await expect(appSeedModule.seedBulk(context)).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledTimes(14);
+    expect(warn).toHaveBeenCalledTimes(15);
   });
 });

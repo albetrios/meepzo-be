@@ -402,6 +402,33 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
 
+  // ── Saved replies (feat-instagram-inbox routes-final § 3, routes 170–174) ──
+  'GET /api/v1/app/saved-replies': {
+    statusCode: 200,
+    schema: wrapPaginated(schemas.savedReplySchema, [schemas.savedReplyExample]),
+    example: null,
+  },
+  'POST /api/v1/app/saved-replies': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.savedReplySchema, schemas.savedReplyExample),
+    example: null,
+  },
+  'GET /api/v1/app/saved-replies/{saved_reply_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.savedReplySchema, schemas.savedReplyExample),
+    example: null,
+  },
+  'PATCH /api/v1/app/saved-replies/{saved_reply_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.savedReplySchema, schemas.savedReplyExample),
+    example: null,
+  },
+  'DELETE /api/v1/app/saved-replies/{saved_reply_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
+
   // ── Instagram conversations (feat-instagram-inbox routes-final § 2.A, routes 155–162) ──
   'GET /api/v1/app/social/instagram/conversations': {
     statusCode: 200,

@@ -85,6 +85,13 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   'GET /api/v1/app/segments/:segment_id': 'cross-organization-resource: segment',
   'PATCH /api/v1/app/segments/:segment_id': 'cross-organization-mutation: segment PATCH',
   'DELETE /api/v1/app/segments/:segment_id': 'cross-organization-mutation: segment DELETE',
+  // feat-instagram-inbox R10: saved-reply.integration.test.ts reads, changes and deletes another
+  // organization's saved reply → 404 saved_reply_not_found, and reads the row back unchanged.
+  'GET /api/v1/app/saved-replies/:saved_reply_id': 'cross-organization-resource: saved reply',
+  'PATCH /api/v1/app/saved-replies/:saved_reply_id':
+    'cross-organization-mutation: saved reply PATCH',
+  'DELETE /api/v1/app/saved-replies/:saved_reply_id':
+    'cross-organization-mutation: saved reply DELETE',
   // feat-instagram-dm-sending R22: broadcast.integration.test.ts reads, edits, sends, cancels and
   // deletes another organization's broadcast → 404 broadcast_not_found, and reads the row back
   // unchanged.

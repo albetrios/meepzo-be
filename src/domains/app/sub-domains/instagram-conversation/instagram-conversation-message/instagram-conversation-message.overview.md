@@ -32,6 +32,9 @@ account's Instagram-app echoes, the sender's result save writing what an automat
 
 ## Key invariants
 
+- **A saved reply** (route 165's `saved_reply_id`, R10): its text when none is typed, `{first_name}` /
+  `{username}` filled from her, its use counted in the reply's commit; another organization's is `404
+  saved_reply_not_found` and nothing is sent.
 - **Split by month, kept a year** (I-D5): the shared partition upkeep (`app.fn_manage_time_partitions`, the eighth
   time-split table) makes the parts ahead and drops one 365 days after its month.
 - **One writer per source** (K1); Meta's ids are opaque and bounded, with no format check (C-D16); text never reaches

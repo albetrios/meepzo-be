@@ -1494,6 +1494,31 @@ export const segmentExample = {
   updated_at: '2026-11-24T10:00:00.000Z',
 };
 
+// ── Saved reply (feat-instagram-inbox routes-final § 3.6) ──
+// Mirrors serializeSavedReply key for key.
+export const savedReplySchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    title: { type: 'string' },
+    text: { type: 'string' },
+    use_count: { type: 'integer', minimum: 0 },
+    last_used_at: { type: 'string', format: 'date-time', nullable: true },
+    created_at: { type: 'string', format: 'date-time' },
+    updated_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const savedReplyExample = {
+  id: 'svr_q4w8e2r6t1y5u9i3o7p0a',
+  title: 'Shipping times',
+  text: 'Hi {first_name}! Orders ship within 2 working days.',
+  use_count: 12,
+  last_used_at: '2026-11-27T09:15:00.000Z',
+  created_at: '2026-11-20T10:00:00.000Z',
+  updated_at: '2026-11-24T10:00:00.000Z',
+};
+
 // Mirrors serializeSegmentAudienceCount (route 82, BC14): null numbers while counting.
 export const segmentAudienceCountSchema = {
   type: 'object',

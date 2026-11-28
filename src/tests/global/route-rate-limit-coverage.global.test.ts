@@ -72,6 +72,8 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations',
   'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/counts',
   'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/changes',
+  // The saved-reply list (feat-instagram-inbox R10, route 170): a plain authenticated read.
+  'src/domains/app/sub-domains/saved-reply/saved-reply.routes.ts → GET /saved-replies',
   // The broadcast list (feat-instagram-dm-sending R22, route 70): a plain authenticated read.
   'src/domains/app/sub-domains/broadcast/broadcast.routes.ts → GET /broadcasts',
   // The channel connections list (feat-instagram-dm-sending R3): a plain authenticated read.

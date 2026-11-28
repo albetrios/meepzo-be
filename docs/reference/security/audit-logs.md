@@ -145,6 +145,9 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 | `app.instagram_conversation.note_add` | `instagram_conversation` | A member added an internal note to a conversation (route 168, `INFO`, `metadata.instagram_conversation_public_id` and `instagram_conversation_note_public_id` — never the text) (feat-instagram-inbox R9) |
 | `app.instagram_conversation.note_delete` | `instagram_conversation` | A note was removed — the author's own, or another member's with `contact:delete` (route 169, `INFO`, the conversation's and the note's public ids) |
 | `app.segment.delete` | `segment` | A segment deleted (soft, `WARNING`, `metadata.segment_public_id`) |
+| `app.saved_reply.create` | `saved_reply` | A saved reply added (route 171, `INFO`, `metadata.saved_reply_public_id` — never the title or text) (feat-instagram-inbox R10) |
+| `app.saved_reply.update` | `saved_reply` | A saved reply's title or text changed (route 173, `INFO`, `metadata.saved_reply_public_id` and `changed_fields` — names only); none when nothing changed |
+| `app.saved_reply.delete` | `saved_reply` | A saved reply deleted for good (route 174, `WARNING`, `metadata.saved_reply_public_id`) |
 | `app.broadcast.create` | `broadcast` | A broadcast draft made on one channel account (`INFO`, `metadata.broadcast_public_id`, `channel_account_public_id`) — after the create commits, best-effort (feat-instagram-dm-sending BC6, ROUTE R22) |
 | `app.broadcast.update` | `broadcast` | A draft's name, audience, messages or button automation changed (`INFO`, `metadata.broadcast_public_id`, `changed_fields` — names only); none when nothing changed |
 | `app.broadcast.send` | `broadcast` | A draft sent — now, at a time or when her chat opens (`INFO`, `metadata.broadcast_public_id`, `mode`) |

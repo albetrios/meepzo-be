@@ -804,11 +804,31 @@ src/
     │   │   │   └── instagram-webhook.types.ts
     │   │   └── saved-reply/
     │   │   │   ├── __tests__/
+    │   │   │       ├── factories/
+    │   │   │       │   └── saved-reply.factory.ts
+    │   │   │       ├── integration/
+    │   │   │       │   └── saved-reply.integration.test.ts
     │   │   │       └── unit/
-    │   │   │       │   └── saved-reply.schema.db.unit.test.ts
+    │   │   │       │   ├── saved-reply-placeholder.util.unit.test.ts
+    │   │   │       │   ├── saved-reply.schema.db.unit.test.ts
+    │   │   │       │   ├── saved-reply.serializer.unit.test.ts
+    │   │   │       │   ├── saved-reply.service.unit.test.ts
+    │   │   │       │   └── saved-reply.validator.unit.test.ts
+    │   │   │   ├── seed/
+    │   │   │       ├── index.ts
+    │   │   │       └── saved-reply.bulk.seed.ts
+    │   │   │   ├── saved-reply-placeholder.util.ts
     │   │   │   ├── saved-reply.constants.ts
+    │   │   │   ├── saved-reply.controller.ts
+    │   │   │   ├── saved-reply.dto.ts
     │   │   │   ├── saved-reply.overview.md
-    │   │   │   └── saved-reply.schema.ts
+    │   │   │   ├── saved-reply.repository.ts
+    │   │   │   ├── saved-reply.routes.ts
+    │   │   │   ├── saved-reply.schema.ts
+    │   │   │   ├── saved-reply.serializer.ts
+    │   │   │   ├── saved-reply.service.ts
+    │   │   │   ├── saved-reply.types.ts
+    │   │   │   └── saved-reply.validator.ts
     │   ├── workers/
     │   │   ├── app-partition-upkeep.constants.ts
     │   │   ├── app-partition-upkeep.processor.ts

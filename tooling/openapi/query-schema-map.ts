@@ -32,6 +32,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation.dto.js';
 import { listBroadcastsQueryDto } from '@/domains/app/sub-domains/broadcast/broadcast.dto.js';
 import { listSegmentsQueryDto } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { listSavedRepliesQueryDto } from '@/domains/app/sub-domains/saved-reply/saved-reply.dto.js';
 import { OauthCallbackQueryDto, OauthStartQueryDto } from '@/domains/auth/auth.dto.js';
 import { listInvoicesQueryDto } from '@/domains/billing/sub-domains/subscription/subscription.dto.js';
 import { listEntitlementOverridesQueryDto } from '@/domains/billing/sub-domains/entitlement/entitlement.dto.js';
@@ -105,6 +106,8 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
     listInstagramConversationNotesQueryDto,
   // App: segments (feat-instagram-dm-sending routes-final § 7.B.8, route 77).
   'GET /api/v1/app/segments': listSegmentsQueryDto,
+  // App: saved replies (feat-instagram-inbox routes-final § 3.8, route 170).
+  'GET /api/v1/app/saved-replies': listSavedRepliesQueryDto,
   // App: broadcasts (feat-instagram-dm-sending routes-final § 7.A.8, route 70).
   'GET /api/v1/app/broadcasts': listBroadcastsQueryDto,
 };

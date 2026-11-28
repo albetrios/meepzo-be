@@ -141,6 +141,9 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
   },
   'PATCH /segments/:segment_id': { name: 'Matrix segment renamed' },
+  // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
+  'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
+  'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },
   // The inbox's reply and reaction (feat-instagram-inbox routes 165, 166).
   'POST /social/instagram/conversations/:instagram_conversation_id/messages': {
     text: 'Matrix reply',

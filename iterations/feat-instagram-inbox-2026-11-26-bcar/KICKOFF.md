@@ -65,7 +65,7 @@ team reads, takes, replies and notes from our app, while a bot never answers ove
 | R11 | Background — the hand-off hold (`conversation_taken`), the 24 h idle release, the Instagram-app takeover, snooze wake-up, `messaging_seen`, the file copy job, the stuck-`sending` repair — CV4, CV9, CVC3, CVC8 | background | R7, R8 | `/be-worker-complete` | AC-2.4, AC-2.6, AC-2.7, AC-3.1–AC-3.4 | — | done |
 | R12 | Notifications — two kinds and the window-closing sweep — CV10, CVC7 | background | R7, R8 | `/be-worker-complete` | AC-5.1, AC-5.2 | — | done |
 | R13 | Privacy — the contact erasure step, Meta's data deletion, the organization delete; no text in logs — CV11, K2, K3 | flow | R2–R4, R8 | `/be-build-requirement` | AC-6.1, AC-6.3 | — | done |
-| R14 | Flow and close — every route's errors end to end; `docs/routes.txt`, OpenAPI, i18n, `plans/frontend-route-map.md` | flow | R1–R13 | `/be-build-requirement` | BRIEF-1–BRIEF-12 | — | open |
+| R14 | Flow and close — every route's errors end to end; `docs/routes.txt`, OpenAPI, i18n, `plans/frontend-route-map.md` | flow | R1–R13 | `/be-build-requirement` | BRIEF-1–BRIEF-12 | — | done |
 
 ## 6. Requirements index
 

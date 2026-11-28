@@ -25,6 +25,7 @@ Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open)
 | I-D19 | Step 7 — approve the plan (KICKOFF.md, ROUTE R1–R14, routes-final, requirements, stories, acceptance) | approve · not yet | **approve** | 2026-11-26 | user | RED |
 | I-D20 | R1 — apply the ledger rename (~103 files; dry run `2026-11-26_inbox-R1-rename-dry-run_v1.md`) | apply · pause | **pause the inbox** — nothing applied; R1 stays open until the user resumes | 2026-11-26 | user | SCOPE |
 | I-D21 | R1 — the renamed ledger's name (supersedes I-D13's name) | `instagram_automation_messages` · `instagram_outgoing_messages` | **`app.instagram_outgoing_messages`** — it holds automation and broadcast sends; code `instagram-outgoing-message/`, `InstagramOutgoingMessage…`, the conversation message's link `instagram_outgoing_message_id`. routes-final § 1 updated (rev 2); KICKOFF.md stays frozen — R1 revised in AS-BUILT | 2026-11-27 | user | SCOPE |
+| I-D22 | Close review — the team inbox when an account's automation switch is off (raised by R11) | inbox always receives · keep as built (paused entirely) | **inbox always receives**: her messages, edits, unsends and read receipts reach her contact and the inbox; no automation runs (the event is saved `skipped` `automation_disabled` after the inbox write); comments keep the switch's skip — built R14 | 2026-11-28 | user | RED |
 
 ## Owner items (need the Meta dev app)
 

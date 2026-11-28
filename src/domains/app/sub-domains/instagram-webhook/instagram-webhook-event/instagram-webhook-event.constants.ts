@@ -49,6 +49,19 @@ export const INSTAGRAM_MESSAGING_EVENT_KINDS: ReadonlySet<InstagramWebhookEventK
 ]);
 
 /**
+ * The kinds the team inbox reads (feat-instagram-inbox I-D22): with an account's automation switch
+ * off they are still taken in — her contact and the inbox get them — while no automation runs. The
+ * messaging kinds; comments, Live comments and `unknown` items keep the switch's skip.
+ *
+ * @remarks
+ * Rationale: the switch stops automations, not the team's inbox (the user's decision, I-D22).
+ * Consequences of change: a kind added here reaches the inbox with automations off; one removed is
+ * skipped `automation_disabled` again. Last reviewed: 2026-11-28.
+ */
+export const INSTAGRAM_INBOX_EVENT_KINDS: ReadonlySet<InstagramWebhookEventKind> =
+  INSTAGRAM_MESSAGING_EVENT_KINDS;
+
+/**
  * Every value of the generated `app.instagram_webhook_events.intake_group` (WH11): `comments` for a
  * `comment`, `live` for a `live_comment`, `messages` for every other kind — each intake job claims
  * only its own group.

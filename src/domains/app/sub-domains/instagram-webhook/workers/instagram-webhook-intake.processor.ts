@@ -43,9 +43,11 @@ import type {
 } from '@/domains/app/sub-domains/automation/automation-run/automation-run.types.js';
 import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { STOP_WORDS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
-import type {
-  InstagramWebhookEventIntakeGroup,
-  InstagramWebhookEventSkipReason,
+import {
+  INSTAGRAM_INBOX_EVENT_KINDS,
+  type InstagramWebhookEventIntakeGroup,
+  type InstagramWebhookEventKind,
+  type InstagramWebhookEventSkipReason,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
 import type {
   InstagramWebhookEventClaimKey,
@@ -340,15 +342,25 @@ function isRetriedLockError(error: unknown): boolean {
 
 /**
  * Why a claimed event is skipped before its transaction (WH3): the account gone or `revoked` →
- * `account_disconnected`; its switch off → `automation_disabled`. An `error`, paused or stopped
- * account is taken in — its messages wait in its stopped lanes.
+ * `account_disconnected`; its switch off → `automation_disabled`, except a kind the team inbox
+ * reads (I-D22) — taken in, its decision then skipped so no automation runs. An `error`, paused or
+ * stopped account is taken in — its messages wait in its stopped lanes.
  */
-function accountSkipReason(
-  account: InstagramWebhookProcessingAccount | null,
-): InstagramWebhookEventSkipReason | null {
+function accountSkipReason({
+  account,
+  eventKind,
+}: {
+  account: InstagramWebhookProcessingAccount | null;
+  eventKind: string;
+}): InstagramWebhookEventSkipReason | null {
   if (account === null || account.connectionStatus === 'revoked') return 'account_disconnected';
-  if (!account.isAutomationEnabled) return 'automation_disabled';
+  if (!(account.isAutomationEnabled || isInboxEventKind(eventKind))) return 'automation_disabled';
   return null;
+}
+
+/** Whether the team inbox reads this kind (`INSTAGRAM_INBOX_EVENT_KINDS`, I-D22). */
+function isInboxEventKind(eventKind: string): boolean {
+  return INSTAGRAM_INBOX_EVENT_KINDS.has(eventKind as InstagramWebhookEventKind);
 }
 
 /**
@@ -1238,14 +1250,24 @@ async function takeInClaimedEvent({
         instagramAccountPublicId: context.channelAccountPublicId,
       }),
     );
-    const skipReason = accountSkipReason(account);
+    const skipReason = accountSkipReason({ account, eventKind: context.event.event_kind });
     if (account === null || skipReason !== null) {
       return skipClaimedEvent({ context, skipReason: skipReason ?? 'account_disconnected' });
     }
     if (isMessageChangeKind(context.event.event_kind)) {
       return await takeInMessageChange({ context, account });
     }
-    const prepared = await context.runInDatabaseSlot(() => prepareEvent({ context, account }));
+    const preparedForAutomations = await context.runInDatabaseSlot(() =>
+      prepareEvent({ context, account }),
+    );
+    // The switch off (I-D22): her contact and the inbox take the event in; no automation runs.
+    const prepared: PreparedEvent =
+      account.isAutomationEnabled || preparedForAutomations.decision.status === 'skipped'
+        ? preparedForAutomations
+        : {
+            ...preparedForAutomations,
+            decision: { status: 'skipped', skipReason: 'automation_disabled' },
+          };
     let transaction: TransactionResult;
     try {
       transaction = await runEventTransactionWithLockRetries({ context, prepared });

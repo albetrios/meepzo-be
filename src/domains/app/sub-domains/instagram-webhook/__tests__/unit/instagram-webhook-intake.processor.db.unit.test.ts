@@ -505,7 +505,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     });
   });
 
-  it('skips an event whose account was switched off while it waited, and records no contact', async () => {
+  it('with the switch off a DM still records her contact and starts no run (I-D22)', async () => {
     processingAccount = { ...processingAccount, isAutomationEnabled: false };
     const stored = await storeDirectMessage('catalog');
 
@@ -520,7 +520,9 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
         organizationId: organization.id,
         instagramAccountId: account.id,
       }),
-    ).toEqual([]);
+    ).toHaveLength(1);
+    // The inbox's write itself is asserted end to end (the inbox e2e), where the service is wired.
+    expect(await readRunRows(organization.id)).toEqual([]);
   });
 
   it('an account in error is still taken in — its messages wait in its stopped lanes (WH3)', async () => {

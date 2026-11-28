@@ -785,13 +785,35 @@ describe('Instagram webhook — routes 16–17', () => {
       expect(await storedEvents(team.organization.id)).toHaveLength(1);
     }, 20_000);
 
-    it('with the automation switch off, events to handle are born skipped automation_disabled', async () => {
+    it('with the automation switch off, a comment is born skipped automation_disabled', async () => {
       await setAutomationEnabled(false);
 
       await deliver({ rawBody: deliveryBody() });
 
       expect(await storedEvents(team.organization.id)).toMatchObject([
         { status: 'skipped', skip_reason: 'automation_disabled' },
+      ]);
+    });
+
+    it('with the automation switch off, a DM is still saved received for the team inbox (I-D22)', async () => {
+      await setAutomationEnabled(false);
+
+      await deliver({
+        rawBody: deliveryBody({
+          changes: [],
+          messaging: [
+            {
+              sender: { id: TEST_CONTACT_INSTAGRAM_USER_ID },
+              recipient: { id: account.instagramUserId },
+              timestamp: Date.now(),
+              message: { mid: 'm_switch_off', text: 'Hello?' },
+            },
+          ],
+        }),
+      });
+
+      expect(await storedEvents(team.organization.id)).toMatchObject([
+        { status: 'received', skip_reason: null },
       ]);
     });
 

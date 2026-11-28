@@ -927,6 +927,49 @@ As [instagram-comment-automation-flow](#instagram-comment-automation-flow), with
 - **A tag start whose chain number reaches 3, or while her window is closed** → nothing starts (D45).
 - **A database error** → the event is retried; nothing of it was written.
 
+## instagram-team-inbox-flow
+
+### Trigger
+
+A person writes to the connected account, an automation or a broadcast DMs her, or a team member works her
+conversation in the team inbox (feat-instagram-inbox, ROUTE rows R7–R14): routes 155–169 under
+`/social/instagram/conversations`, the saved replies (170–174), the webhook intake and the send core's result save.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+  participant Meta
+  participant Intake as webhook intake (worker)
+  participant Inbox as InstagramConversationMessageService
+  participant Team as team member (routes 155–169)
+  participant DB as Postgres
+
+  Meta->>Intake: her DM / edit / unsend / read receipt / an echo
+  Intake->>DB: her contact (the 24-hour window), the automation engine (skipped while the switch is off, I-D22)
+  Intake->>Inbox: recordInboundMessage — the conversation created once (upsert on her contact), the message once per Meta id
+  Inbox->>DB: unread +1, waiting_on_us, a closed or snoozed one reopened; the new-message notice (R12)
+  Team->>DB: list / counts / changes poll, take (the automations wait) or release, notes, mark read
+  Team->>Inbox: route 165 — the reply saved `sending`, sent to Meta after the commit (window, stops, Meta usage guards), then `sent` or `failed`
+  Intake->>DB: our reply's echo matched by Meta's id (never stored twice); an echo we did not send → the Instagram app takes the conversation
+```
+
+### Side effects
+
+- An automation or broadcast DM is written into her conversation by the send core's one result save.
+- A taken conversation holds every automation DM to her; the every-minute upkeep releases one idle for 24 hours,
+  wakes a snoozed one, settles a stuck team reply `failed` and re-adds a late file copy; her DM files are copied
+  from Meta into `instagram-inbound-media` uploads.
+- Two notices (a new message, a window closing within two hours) to the holder, else the `contact:update` holders.
+
+### Failure modes
+
+- **Outside her 24-hour window** → route 165 / 163 / 166 answer `409 instagram_conversation_window_closed`.
+- **The account stopped, or Meta's usage at the wait percent** → `409 instagram_account_sending_stopped` /
+  `429 meta_usage_wait`; Meta down → `503 instagram_unavailable` and the reply kept `failed`.
+- **A contact erase, Meta's data deletion or the organization delete** → her conversations, messages, notes and
+  copied files go (R13); message and note text never reaches a log (K2).
+
 ## notification-notices-flow
 
 Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-56–WC-58, WC-63; ROUTE row R53). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).

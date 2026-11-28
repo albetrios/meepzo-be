@@ -428,7 +428,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
       'automation_disabled',
     ],
   ])(
-    'with %s, events to handle are born with skip reason %s; kind skips keep their own reason (an edit has none since R11)',
+    'with %s, a comment is born with skip reason %s; an edit (a kind the team inbox reads, I-D22) is born received; kind skips keep their own reason',
     async (_label, overrides, reason) => {
       const { service, eventService } = setup({ account: accountState(overrides) });
 
@@ -448,7 +448,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
 
       expect(storedEvents(eventService).map((event) => event.skipReason)).toEqual([
         reason,
-        reason,
+        null,
         'unsupported',
       ]);
     },
@@ -847,7 +847,11 @@ describe('receiveDelivery — the intake enqueue per kind group (WH5, WH9 step 8
     const enqueue = vi.fn(async () => undefined);
     const { service } = setup({ enqueue, account: accountState({ isAutomationEnabled: false }) });
 
-    await service.receiveDelivery({ body, requestId: REQUEST_ID });
+    // Comments only: with the switch off they are born skipped (a DM would still be received, I-D22).
+    await service.receiveDelivery({
+      body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1'), comment('2')] }]),
+      requestId: REQUEST_ID,
+    });
 
     expect(enqueue).not.toHaveBeenCalled();
   });

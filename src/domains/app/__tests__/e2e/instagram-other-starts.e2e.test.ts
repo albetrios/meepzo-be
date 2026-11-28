@@ -431,6 +431,35 @@ describe('Flow — every other way to start (e2e)', () => {
       expect(samAutomationTexts.map((message) => message.text)).toContain('We will answer soon');
     });
 
+    it("with the account's automation switch off, her DM still reaches the team inbox and starts nothing (feat-instagram-inbox I-D22)", async () => {
+      const fallback = await flow.createAutomation({
+        name: 'OFF',
+        trigger_type: 'default_reply',
+        default_reply_mode: 'every_time',
+        steps: { messages: [{ kind: 'text', wait_minutes: 0, text: 'Automatic answer' }] },
+      });
+      await operatorQuery`
+        UPDATE app.channel_accounts SET is_automation_enabled = false
+        WHERE id = ${flow.account.channelAccountId}`;
+      const nina = flow.instagram.person('nina');
+
+      await driver.deliverMessaging({
+        person: nina,
+        item: { message: { mid: `m_${randomUUID()}`, text: 'are you open?' } },
+      });
+      await driver.drain({ passTime: true });
+
+      const ninaContact = await flow.contactOf(nina);
+      expect(
+        (await flow.runsOf(fallback)).filter((run) => run.contact_id === ninaContact.id),
+      ).toEqual([]);
+      const thread = await operatorQuery<Array<{ sender_type: string; text: string | null }>>`
+        SELECT m.sender_type, m.text FROM app.instagram_conversation_messages m
+        JOIN app.instagram_conversations c ON c.id = m.instagram_conversation_id
+        WHERE c.contact_id = ${ninaContact.id}`;
+      expect(thread).toEqual([{ sender_type: 'contact', text: 'are you open?' }]);
+    });
+
     it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments — cannot go live, so it never starts a run (AC-20.11)', async () => {
       for (const triggerType of ['story_repost', 'ad_comment', 'live_comment'] as const) {
         const draft = await insertAutomation({

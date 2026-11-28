@@ -333,6 +333,39 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
     );
   });
 
+  it('with the automation switch off a comment is stored for the comment inbox and nothing starts (IC1)', async () => {
+    const recordWebhookComment = vi.fn(async () => true);
+    services = { ...services, instagramCommentRecorder: { recordWebhookComment } };
+    vi.mocked(services.instagramAccountService.findWebhookProcessingAccount).mockResolvedValue({
+      instagramAccount: { organizationId: 7, instagramAccountId: 3 },
+      channelAccountId: 13,
+      instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
+      connectionStatus: 'connected',
+      isAutomationEnabled: false,
+      encryptedAccessToken: null,
+    } as never);
+    queue.push({
+      event_kind: 'comment',
+      payload: {
+        field: 'comments',
+        value: {
+          id: '18000004',
+          text: 'Price?',
+          media: { id: '17900004' },
+          from: { id: SENDER, username: 'pune.bakes' },
+        },
+      },
+    });
+
+    await run({ intakeKind: 'comments' });
+
+    expect(recordWebhookComment).toHaveBeenCalledTimes(1);
+    expect(recordWebhookComment).toHaveBeenCalledWith(
+      expect.objectContaining({ instagramCommentId: '18000004', contactId: CONTACT.id }),
+    );
+    expect(Object.values(engine).every((call) => call.mock.calls.length === 0)).toBe(true);
+  });
+
   it('a reaction refreshes her window only — no engine call', async () => {
     queue.push({ event_kind: 'reaction', payload: messaging({ reaction: { mid: 'm_3' } }) });
 

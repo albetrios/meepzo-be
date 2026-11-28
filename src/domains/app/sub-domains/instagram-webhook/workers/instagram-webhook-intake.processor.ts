@@ -399,7 +399,7 @@ function accountSkipReason({
   return null;
 }
 
-/** Whether this kind is taken in with the switch off — the inbox's and a mention (I-D22, IM1). */
+/** Whether this kind is taken in with the switch off — inbox, comment, mention (I-D22, IC1, IM1). */
 function isInboxEventKind(eventKind: string): boolean {
   return INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS.has(eventKind as InstagramWebhookEventKind);
 }

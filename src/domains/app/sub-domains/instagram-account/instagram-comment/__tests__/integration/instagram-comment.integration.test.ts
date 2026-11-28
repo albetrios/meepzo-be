@@ -223,6 +223,40 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  it('pages the list by the keyset cursor and filters answered=team over HTTP (175)', async () => {
+    const now = Date.now();
+    const oldest = await insertComment({ commentedAt: new Date(now - 3 * 60_000) });
+    const middle = await insertComment({ commentedAt: new Date(now - 2 * 60_000) });
+    const newest = await insertComment({ commentedAt: new Date(now - 60_000) });
+    await operatorQuery`
+      UPDATE app.instagram_comments SET reply_state = 'team', replied_at = now()
+      WHERE public_id = ${middle.publicId}`;
+
+    const first = await request({ method: 'GET', url: `${commentsPath()}?limit=2` });
+    const firstBody = first.json() as {
+      data: CommentAnswer[];
+      meta: { pagination: { next: string | null; has_more: boolean } };
+    };
+    expect(firstBody.data.map((comment) => comment.id)).toEqual([newest.publicId, middle.publicId]);
+    expect(firstBody.meta.pagination.has_more).toBe(true);
+    const second = await request({
+      method: 'GET',
+      url: `${commentsPath()}?limit=2&after=${encodeURIComponent(firstBody.meta.pagination.next ?? '')}`,
+    });
+    const secondBody = second.json() as {
+      data: CommentAnswer[];
+      meta: { pagination: { next: string | null; has_more: boolean } };
+    };
+    expect(secondBody.data.map((comment) => comment.id)).toEqual([oldest.publicId]);
+    expect(secondBody.meta.pagination).toMatchObject({ next: null, has_more: false });
+
+    const answered = await request({ method: 'GET', url: `${commentsPath()}?answered=team` });
+    expect(dataOf<CommentAnswer[]>(answered).map((comment) => comment.id)).toEqual([
+      middle.publicId,
+    ]);
+    expect(dataOf<CommentAnswer[]>(answered)[0]).toMatchObject({ reply_state: 'team' });
+  });
+
   it('replies through Meta, saves the team’s reply, audits it and replays the same key (176)', async () => {
     const comment = await insertComment();
     const sent = meta()
@@ -523,6 +557,42 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     });
     expect(response.statusCode).toBe(404);
     expect(errorOf(response).reason).toBe('instagram_comment_not_found');
+  });
+
+  it("answers 404 instagram_comment_not_found for another organization's comment under the caller's own account, never calling Meta (BOLA)", async () => {
+    const other = await createInstagramTeam();
+    const otherInstagramUserId = metaId('17846');
+    const { pick } = await connectInstagramAccountsThroughRoutes({
+      app,
+      token: other.ownerToken,
+      accounts: [{ id: otherInstagramUserId, username: `other.${otherInstagramUserId.slice(-6)}` }],
+    });
+    const [picked] = pick.results as Array<{ channel_account: { id: string } | null }>;
+    const [otherAccount] = await operatorQuery<Array<{ id: string; channel_account_id: string }>>`
+      SELECT ia.id::text, ia.channel_account_id::text FROM app.instagram_accounts ia
+      JOIN app.channel_accounts ca ON ca.id = ia.channel_account_id
+      WHERE ca.public_id = ${picked?.channel_account?.id ?? ''}`;
+    const otherContact = await insertContact({
+      organizationId: other.organization.id,
+      instagramAccountId: Number(otherAccount?.id),
+      username: 'their.contact',
+    });
+    const theirs = await insertComment({
+      organizationId: other.organization.id,
+      accountId: Number(otherAccount?.channel_account_id),
+      commentContactId: otherContact.id,
+    });
+    const hide = meta().post(/.*/).query(true).reply(200, { success: true });
+
+    const response = await request({ method: 'POST', url: commentsPath(theirs.publicId, 'hide') });
+
+    expect(response.statusCode).toBe(404);
+    expect(errorOf(response).reason).toBe('instagram_comment_not_found');
+    expect(hide.isDone()).toBe(false);
+    expect(await readComment(theirs.publicId)).toMatchObject({
+      is_hidden: false,
+      deleted_at: null,
+    });
   });
 
   it('is team-only: a personal organization reads 404 team_organization_required and writes 422', async () => {

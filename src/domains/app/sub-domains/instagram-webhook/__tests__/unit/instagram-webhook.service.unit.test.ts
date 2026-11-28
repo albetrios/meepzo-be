@@ -419,17 +419,17 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
   });
 
   it.each([
-    ['the automation switch off', { isAutomationEnabled: false }, 'automation_disabled'],
+    // I-D22, IC1: the switch stops automations, not the inboxes — a comment and an edit are kept.
+    ['the automation switch off', { isAutomationEnabled: false }],
     // WH3: an `error` account's events are saved `received` — they wait in its stopped lanes.
-    ['an error account', { connectionStatus: 'error' as const }, null],
+    ['an error account', { connectionStatus: 'error' as const }],
     [
       'the switch off on an error account',
       { isAutomationEnabled: false, connectionStatus: 'error' as const },
-      'automation_disabled',
     ],
   ])(
-    'with %s, a comment is born with skip reason %s; an edit (a kind the team inbox reads, I-D22) is born received; kind skips keep their own reason',
-    async (_label, overrides, reason) => {
+    'with %s, a comment (the comment inbox, IC1) and an edit (the team inbox, I-D22) are born received; kind skips keep their own reason',
+    async (_label, overrides) => {
       const { service, eventService } = setup({ account: accountState(overrides) });
 
       await service.receiveDelivery({
@@ -447,7 +447,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
       });
 
       expect(storedEvents(eventService).map((event) => event.skipReason)).toEqual([
-        reason,
+        null,
         null,
         'unsupported',
       ]);
@@ -845,11 +845,19 @@ describe('receiveDelivery — the intake enqueue per kind group (WH5, WH9 step 8
 
   it('wired, nothing received (all skipped or repeated): no job is added', async () => {
     const enqueue = vi.fn(async () => undefined);
-    const { service } = setup({ enqueue, account: accountState({ isAutomationEnabled: false }) });
+    const { service } = setup({ enqueue });
 
-    // Comments only: with the switch off they are born skipped (a DM would still be received, I-D22).
+    // Unsupported items only: each is born skipped by its kind (WH8) — nothing to take in.
     await service.receiveDelivery({
-      body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1'), comment('2')] }]),
+      body: delivery([
+        {
+          id: INSTAGRAM_USER_ID,
+          messaging: [
+            { sender: { id: CONTACT_ID }, message: { mid: 'm_u1', is_unsupported: true } },
+            { sender: { id: CONTACT_ID }, message: { mid: 'm_u2', is_unsupported: true } },
+          ],
+        },
+      ]),
       requestId: REQUEST_ID,
     });
 

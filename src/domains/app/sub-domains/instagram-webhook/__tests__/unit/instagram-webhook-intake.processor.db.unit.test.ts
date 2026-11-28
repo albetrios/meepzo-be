@@ -26,9 +26,13 @@ import {
 } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-intake.processor.js';
 import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
+  insertContact,
   insertInstagramAccount,
   readAccountContactRows,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { InstagramCommentService } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
+import { InstagramMentionRepository } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
+import { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
 import {
   type AutomationFixtureOverrides,
   type AutomationFixtureRow,
@@ -174,8 +178,10 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
 
   function runJob(
     intakeKind: InstagramWebhookEventIntakeGroup = 'messages',
+    instagramClient?: Parameters<typeof processInstagramWebhookIntakeJob>[0]['instagramClient'],
   ): Promise<InstagramWebhookIntakeJobResult> {
     return processInstagramWebhookIntakeJob({
+      ...(instagramClient === undefined ? {} : { instagramClient }),
       jobData: {
         organizationPublicId: organization.public_id,
         channelAccountPublicId: processingAccount.instagramAccountPublicId,
@@ -296,6 +302,100 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     expect(await readCommentLogRows(organization.id)).toHaveLength(1);
     // Intake sends nothing: the hello waits for sub-domain 6 (AC-16.7).
     expect(port.steps()).toEqual(['hello']);
+  });
+
+  /** The real comment and mention stores (feat-instagram-engage WC-1, WC-3), as the worker wires them. */
+  function wireEngageStores(): void {
+    services = {
+      ...services,
+      instagramCommentRecorder: new InstagramCommentService({
+        organizationService: {} as never,
+        sendAccessService: {} as never,
+        breakPort: {} as never,
+      }),
+      instagramMentionService: new InstagramMentionService(
+        new InstagramMentionRepository(),
+        accountService as unknown as InstagramAccountService,
+        { listTaggedMedia: async () => ({ items: [], nextCursor: null }) } as never,
+      ),
+    };
+  }
+
+  it('a comment is stored once in the comment inbox in the event’s own commit — the switch off too (WC-1, IC1)', async () => {
+    wireEngageStores();
+    processingAccount = { ...processingAccount, isAutomationEnabled: false };
+    const postId = nextInstagramObjectId();
+    const stored = await storeComment({ text: 'Price please', postId });
+
+    await runJob('comments');
+
+    expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+      status: 'skipped',
+      skip_reason: 'automation_disabled',
+    });
+    const rows = await operatorQuery<
+      Array<{ instagram_media_id: string; commenter_username: string | null; text: string | null }>
+    >`
+      SELECT instagram_media_id, commenter_username, text FROM app.instagram_comments
+      WHERE organization_id = ${organization.id}`;
+    expect(rows).toEqual([
+      { instagram_media_id: postId, commenter_username: 'jordan.lee', text: 'Price please' },
+    ]);
+    expect(await readRunRows(organization.id)).toEqual([]);
+  });
+
+  it('a comment mention is stored once with her contact and starts its mention run once (WC-3)', async () => {
+    wireEngageStores();
+    const contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      username: 'maria.makes',
+    });
+    const automation = await liveAutomation({
+      trigger_type: 'mention',
+      keywords: [],
+      mention_sources: ['comment'],
+    });
+    const mediaId = nextInstagramObjectId();
+    const commentId = nextInstagramObjectId();
+    const client = {
+      readInstagramMediaItem: vi.fn(),
+      readInstagramMentionedMedia: vi.fn(),
+      readInstagramMentionedComment: vi.fn(async () => ({
+        text: 'cc @acme.shop',
+        username: 'maria.makes',
+        timestamp: new Date(),
+        permalink: null,
+        mediaType: null,
+      })),
+    };
+    const stored = await storeEvent({
+      eventKind: 'mention',
+      eventKey: `mention:${mediaId}:${commentId}`,
+      payload: { field: 'mentions', value: { media_id: mediaId, comment_id: commentId } },
+    });
+
+    await runJob('messages', client as never);
+    await runJob('messages', client as never);
+
+    expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({ status: 'processed' });
+    const rows = await operatorQuery<
+      Array<{ public_id: string; contact_id: string | null; source: string; text: string | null }>
+    >`
+      SELECT public_id, contact_id, source, text FROM app.instagram_mentions
+      WHERE organization_id = ${organization.id}`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: 'comment', text: 'cc @acme.shop' });
+    expect(Number(rows[0]?.contact_id)).toBe(contact.id);
+    const runs = await readRunRows(organization.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      automation_id: automation.id,
+      trigger_type: 'mention',
+      trigger_instagram_comment_id: commentId,
+      once_key: `mention:${rows[0]?.public_id}`,
+    });
+    expect(client.readInstagramMentionedComment).toHaveBeenCalledTimes(1);
   });
 
   /** Stores the account's post, as the pickers or an earlier comment's read would have. */

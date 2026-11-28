@@ -1,5 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -648,6 +649,74 @@ describe('AutomationRunService (database, recording sending port)', () => {
     expect(await readOpenRunKeys(organization.id)).toEqual([
       `${automation.id}:${contact.id}:${october.id}`,
     ]);
+  });
+
+  it('a mention starts one run per mention: a comment mention keeps her comment; a caption mention without her window starts nothing (WC-3, E-D11)', async () => {
+    const automation = await liveAutomation({
+      trigger_type: 'mention',
+      keywords: [],
+      mention_sources: ['caption', 'comment'],
+    });
+    const info = vi.spyOn(logger, 'info');
+    const mention = async ({
+      source,
+      mentionPublicId,
+      commentId,
+    }: {
+      source: 'caption' | 'comment';
+      mentionPublicId: string;
+      commentId: string | null;
+    }) =>
+      service.startMentionRun({
+        scope: scope(),
+        channelAccountPublicId: account.public_id,
+        contact: await freshContact(),
+        event: event(
+          `mention:${POST}${commentId === null ? '' : `:${commentId}`}`,
+          mentionPublicId,
+        ),
+        source,
+        mediaId: POST,
+        commentId,
+      });
+
+    const caption = await mention({
+      source: 'caption',
+      mentionPublicId: 'igmn_aaaaaaaaaaaaaaaaaaaaa',
+      commentId: null,
+    });
+    expect(caption.outcome).toBe('ignored');
+    expect(await readRunRows(organization.id)).toEqual([]);
+    expect(port.saved).toEqual([]);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'no_message_path' }),
+      'app.automation_run.mention_start_skipped',
+    );
+
+    const commentId = nextInstagramObjectId();
+    const first = await mention({
+      source: 'comment',
+      mentionPublicId: 'igmn_bbbbbbbbbbbbbbbbbbbbb',
+      commentId,
+    });
+    expect(first.outcome).toBe('run_started');
+    const repeat = await mention({
+      source: 'comment',
+      mentionPublicId: 'igmn_bbbbbbbbbbbbbbbbbbbbb',
+      commentId,
+    });
+    expect(repeat.outcome).not.toBe('run_started');
+    const runs = await readRunRows(organization.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      automation_id: automation.id,
+      trigger_type: 'mention',
+      trigger_instagram_media_id: POST,
+      trigger_instagram_comment_id: commentId,
+      once_key: 'mention:igmn_bbbbbbbbbbbbbbbbbbbbb',
+    });
+    expect(port.saved.length).toBeGreaterThan(0);
+    info.mockRestore();
   });
 
   it('two starts racing for one person leave one key and one open run (AU37)', async () => {

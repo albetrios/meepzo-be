@@ -39,7 +39,7 @@ export const APP_PARTITION_OVERDUE_ALERT_SECONDS = 24 * 60 * 60;
 
 /** One time-split table the upkeep keeps: its parent and how many days after a part ends it goes. */
 export type AppPartitionUpkeepSpec = {
-  /** The `app` parent, schema-qualified — one of the nine the database function accepts. */
+  /** The `app` parent, schema-qualified — one of the ten the database function accepts. */
   readonly table: string;
   /** Days after the end of a part's range that the part is dropped. */
   readonly keepDays: number;

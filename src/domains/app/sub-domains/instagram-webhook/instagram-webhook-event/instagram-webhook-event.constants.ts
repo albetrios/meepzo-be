@@ -53,7 +53,8 @@ export const INSTAGRAM_MESSAGING_EVENT_KINDS: ReadonlySet<InstagramWebhookEventK
 /**
  * The kinds the team inbox reads (feat-instagram-inbox I-D22): with an account's automation switch
  * off they are still taken in — her contact and the inbox get them — while no automation runs. The
- * messaging kinds; comments, Live comments and `unknown` items keep the switch's skip.
+ * messaging kinds; comments, Live comments and mentions are taken in too
+ * ({@link INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS}); `unknown` items keep the switch's skip.
  *
  * @remarks
  * Rationale: the switch stops automations, not the team's inbox (the user's decision, I-D22).
@@ -65,16 +66,18 @@ export const INSTAGRAM_INBOX_EVENT_KINDS: ReadonlySet<InstagramWebhookEventKind>
 
 /**
  * The kinds taken in with an account's automation switch off: the inbox's
- * ({@link INSTAGRAM_INBOX_EVENT_KINDS}) and a `mention` — every mention is stored for the team's list
- * (feat-instagram-engage IM1); with the switch off no automation runs.
+ * ({@link INSTAGRAM_INBOX_EVENT_KINDS}), a `comment` and a `live_comment` — every comment is stored
+ * for the comment inbox (feat-instagram-engage IC1) — and a `mention` — every mention is stored for
+ * the team's list (IM1); with the switch off no automation runs.
  *
  * @remarks
- * Rationale: the switch stops automations, not what the team reads (I-D22, IM1). Consequences of
- * change: a kind added here is stored with automations off; one removed is skipped
- * `automation_disabled`. Last reviewed: 2026-11-28.
+ * Rationale: the switch stops automations, not what the team reads (I-D22, IC1, IM1). Consequences
+ * of change: a kind added here is stored with automations off; one removed is skipped
+ * `automation_disabled`. The missed-comment look stays automation-only (it spends Meta reads to
+ * recover comments for a run). Last reviewed: 2026-11-28.
  */
 export const INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS: ReadonlySet<InstagramWebhookEventKind> =
-  new Set([...INSTAGRAM_INBOX_EVENT_KINDS, 'mention']);
+  new Set([...INSTAGRAM_INBOX_EVENT_KINDS, 'comment', 'live_comment', 'mention']);
 
 /**
  * Every value of the generated `app.instagram_webhook_events.intake_group` (WH11): `comments` for a

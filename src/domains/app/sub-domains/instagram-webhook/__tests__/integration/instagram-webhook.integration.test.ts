@@ -786,13 +786,13 @@ describe('Instagram webhook — routes 16–17', () => {
       expect(await storedEvents(team.organization.id)).toHaveLength(1);
     }, 20_000);
 
-    it('with the automation switch off, a comment is born skipped automation_disabled', async () => {
+    it('with the automation switch off, a comment is still saved received for the comment inbox (IC1)', async () => {
       await setAutomationEnabled(false);
 
       await deliver({ rawBody: deliveryBody() });
 
       expect(await storedEvents(team.organization.id)).toMatchObject([
-        { status: 'skipped', skip_reason: 'automation_disabled' },
+        { status: 'received', skip_reason: null },
       ]);
     });
 

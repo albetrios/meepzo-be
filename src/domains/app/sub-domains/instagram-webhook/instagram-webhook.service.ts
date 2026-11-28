@@ -81,9 +81,10 @@ function isVerifyTokenEqual({
 
 /**
  * The status an event is born with (WH3): the kind's own skip reason first (WH8), then the
- * automation switch off (`automation_disabled`) — except a kind the team inbox reads or a mention,
- * taken in with automations off (I-D22, feat-instagram-engage IM1); `null` saves it `received` — an `error` account's events too, so its
- * messages wait in its stopped lanes until the owner reconnects (WH3).
+ * automation switch off (`automation_disabled`) — except a kind the team inbox reads, a comment or
+ * a mention, taken in with automations off (I-D22, feat-instagram-engage IC1, IM1); `null` saves it
+ * `received` — an `error` account's events too, so its messages wait in its stopped lanes until the
+ * owner reconnects (WH3).
  */
 function storedSkipReason({
   event,

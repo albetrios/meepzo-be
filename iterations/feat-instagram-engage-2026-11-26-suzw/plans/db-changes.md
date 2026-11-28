@@ -79,6 +79,9 @@ erDiagram
   rule is a look-up on account + media + comment before the insert, whatever the time; the contact erase also empties
   her mentions from before she was a contact (no link, her username) and the permalink. The two partitioned CHECK
   swaps moved to migrations of their own: `20261128110100` (runs' trigger type), `20261128110200` (events' kind).
+- **As built (Close verifier)** — CHANGED `app.contacts`: `chk_contacts_came_in_via` + `mention` (`20261128110300`,
+  NOT VALID then validated) — a contact's first run started by a mention saves `came_in_via = 'mention'` (CT3), which
+  the CHECK refused (the Drizzle list, read from the channel capabilities, already held it).
 - **Open** — Meta's payload and text reads under Unified Login (E7, owner test EO1). Settled: kept 90 days ([E-D3](decisions.md)); both sources start the `mention` trigger ([E-D4](decisions.md)); columns as the route review § 2.3 ([E-D7](decisions.md)).
 
 ```mermaid

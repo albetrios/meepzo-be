@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -32,7 +33,7 @@ import {
 export type MessageQuotaPeriodReader = Pick<SubscriptionService, 'readQuotaPeriod'>;
 
 /** How long one organization's current period is kept in process at most (it also ends at the period's end). */
-const QUOTA_PERIOD_CACHE_MILLISECONDS = 5 * 60 * 1000;
+const QUOTA_PERIOD_CACHE_MILLISECONDS = 5 * MILLISECONDS_PER_MINUTE;
 
 /**
  * What a new quota period carries in once (fix-dm-engine-hardening BP3, D8, D68), from billing's

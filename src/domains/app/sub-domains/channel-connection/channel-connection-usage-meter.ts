@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import {
   META_USAGE_SLOW_PERCENT,
   META_USAGE_WAIT_PERCENT,
@@ -7,7 +8,7 @@ import {
 export const USAGE_METER_FLUSH_MILLISECONDS = 10_000;
 
 /** The window the per-organization Meta call counts cover (the top-caller brake, CC6). */
-export const USAGE_METER_CALL_WINDOW_MILLISECONDS = 5 * 60 * 1000;
+export const USAGE_METER_CALL_WINDOW_MILLISECONDS = 5 * MILLISECONDS_PER_MINUTE;
 
 /** The share of the app's recent Meta calls above which an organization is a top caller. */
 export const USAGE_METER_TOP_CALLER_SHARE = 0.2;

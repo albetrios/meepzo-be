@@ -20,7 +20,10 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/instagram-account-error.util.js';
 import type { InstagramSendAccessService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-access.service.js';
 import type { InstagramSendBreakPort } from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
-import { classifyInstagramSendError } from '@/domains/app/sub-domains/instagram-sending/instagram-send-error.util.js';
+import {
+  classifyInstagramSendError,
+  type InstagramSendErrorReading,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-send-error.util.js';
 import type { InstagramOutgoingMessageChannel } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 import { INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS } from './instagram-comment.constants.js';
@@ -371,9 +374,13 @@ export class InstagramCommentService implements InstagramCommentRecorder {
     goneIsDone?: boolean;
   }): Promise<InstagramCommentWriteResult> {
     const { scope } = caller;
-    const organization = await this.dependencies.organizationService.requireOrganizationByPublicId(
-      scope.organizationPublicId,
-    );
+    const organization = await withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.dependencies.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        ),
+    });
     assertTeamOrganization({ organization, capability: 'INSTAGRAM' });
     const access = await this.dependencies.sendAccessService.readSendAccess({
       scope,
@@ -612,45 +619,58 @@ export class InstagramCommentService implements InstagramCommentRecorder {
       return { kind: 'done' };
     } catch (error) {
       const reading = classifyInstagramSendError({ error, channel: write.channel });
-      if (reading.group === 'login_expired') {
-        await this.dependencies.breakPort.markConnectionBroken({
-          scope,
-          channelConnection: access.channelConnection,
-          lastCheckError: describeMetaGraphError(error),
-          requestId: options.requestId,
-        });
-        return { kind: 'error', error: instagramNotConnectedConflictError() };
-      }
-      if (reading.group === 'account_not_shared') {
-        await this.dependencies.breakPort.markAccountBroken({
-          scope,
-          ...access.channelAccount,
-          requestId: options.requestId,
-          stopReason: 'account_not_shared',
-        });
-        return { kind: 'error', error: instagramNotConnectedConflictError() };
-      }
-      if (reading.group === 'access_off') {
-        return { kind: 'error', error: instagramNotConnectedConflictError() };
-      }
+      const broken = await this.readBrokenOutcome({ scope, access, error, reading, options });
+      if (broken !== null) return broken;
       if (reading.group === 'comment_gone') return { kind: 'gone' };
-      if (write.isReply === true && MAYBE_DELIVERED_GROUPS.has(reading.group)) {
-        return { kind: 'maybe' };
-      }
-      if (write.isReply === true && reading.group === 'bad_text') {
-        return {
-          kind: 'error',
-          error: fieldValidationError({
-            field: 'text',
-            messageKey: 'errors:validation.instagramCommentText',
-            messageParams: { characters: INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS },
-          }),
-        };
+      if (write.isReply === true) {
+        const replyOutcome = readReplyOutcome(reading);
+        if (replyOutcome !== null) return replyOutcome;
       }
       return unavailable(
         UNAVAILABLE_GROUPS.has(reading.group) ? reading.retryAfterMilliseconds : null,
       );
     }
+  }
+
+  /**
+   * The `409` readings of a Meta refusal: a `190` breaks the connection, `account_not_shared` the
+   * account, `access_off` breaks nothing; `null` for any other reading.
+   */
+  private async readBrokenOutcome({
+    scope,
+    access,
+    error,
+    reading,
+    options,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    error: unknown;
+    reading: InstagramSendErrorReading;
+    options: MetaCallOptions;
+  }): Promise<MetaCallOutcome | null> {
+    if (reading.group === 'login_expired') {
+      await this.dependencies.breakPort.markConnectionBroken({
+        scope,
+        channelConnection: access.channelConnection,
+        lastCheckError: describeMetaGraphError(error),
+        requestId: options.requestId,
+      });
+      return { kind: 'error', error: instagramNotConnectedConflictError() };
+    }
+    if (reading.group === 'account_not_shared') {
+      await this.dependencies.breakPort.markAccountBroken({
+        scope,
+        ...access.channelAccount,
+        requestId: options.requestId,
+        stopReason: 'account_not_shared',
+      });
+      return { kind: 'error', error: instagramNotConnectedConflictError() };
+    }
+    if (reading.group === 'access_off') {
+      return { kind: 'error', error: instagramNotConnectedConflictError() };
+    }
+    return null;
   }
 
   /** One row serialized with its replier's `usr_…` id, in its own unit. */
@@ -695,6 +715,23 @@ export class InstagramCommentService implements InstagramCommentRecorder {
       }),
     );
   }
+}
+
+/**
+ * A reply's own readings of a Meta refusal: no answer is `maybe` (Meta may have taken it), refused
+ * text `400 text`; `null` for any other reading.
+ */
+function readReplyOutcome(reading: InstagramSendErrorReading): MetaCallOutcome | null {
+  if (MAYBE_DELIVERED_GROUPS.has(reading.group)) return { kind: 'maybe' };
+  if (reading.group !== 'bad_text') return null;
+  return {
+    kind: 'error',
+    error: fieldValidationError({
+      field: 'text',
+      messageKey: 'errors:validation.instagramCommentText',
+      messageParams: { characters: INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS },
+    }),
+  };
 }
 
 /** `503 instagram_unavailable` as a call outcome, with Meta's wait when it named one. */

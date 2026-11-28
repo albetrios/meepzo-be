@@ -321,7 +321,12 @@
     "Payment method": "Método de pago",
     "Segment": "el segmento",
     "Broadcast": "Difusión",
-    "Entitlement override": "Excepción del plan"
+    "Entitlement override": "Excepción del plan",
+    "Instagram comment": "Comentario de Instagram",
+    "Instagram conversation": "Conversación de Instagram",
+    "Instagram conversation message": "Mensaje de la conversación de Instagram",
+    "Instagram conversation note": "Nota de la conversación de Instagram",
+    "Saved reply": "Respuesta guardada"
   },
   "emailCodeWrong": "Ese código no es correcto. Revisa el último correo que enviamos e inténtalo de nuevo.",
   "emailCodeExpired": "Ese código ha caducado. Pide un código nuevo.",

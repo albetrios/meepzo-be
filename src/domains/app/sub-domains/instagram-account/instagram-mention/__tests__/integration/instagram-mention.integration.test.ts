@@ -336,6 +336,21 @@ describe('Instagram mention routes (mentions and tagged media)', () => {
       expect(foreignCall.isDone()).toBe(false);
     });
 
+    it('answers 404 channel_account_not_found on 180 and 181 once the account is revoked, never calling Meta', async () => {
+      const { profile, accountId } = await connectAccount();
+      await operatorQuery`
+        UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
+        WHERE public_id = ${accountId}`;
+      const call = graph().get(tagsPath(profile)).query(true).reply(200, TAGGED_PAGE);
+
+      for (const url of [mentionsPath(accountId), taggedMediaPath(accountId)]) {
+        const response = await get({ url });
+        expect(response.statusCode).toBe(404);
+        expect(errorOf(response).reason).toBe('channel_account_not_found');
+      }
+      expect(call.isDone()).toBe(false);
+    });
+
     it('answers 404 instagram_reconnect_required when Meta refuses the token (190)', async () => {
       const { profile, accountId } = await connectAccount();
       graph().get(tagsPath(profile)).query(true).reply(400, graphError(190));

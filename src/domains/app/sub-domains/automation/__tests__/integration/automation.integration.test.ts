@@ -253,6 +253,47 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe('routes 28 and 30 — a mention automation (feat-instagram-engage IM3, E-D9, E-D11)', () => {
+    it('saves both sources by default, takes one, refuses a bad list, and cannot go live before owner test EO1', async () => {
+      const mentionId = await createDraft({ trigger_type: 'mention' });
+      expect(dataOf(await read(mentionId))).toMatchObject({
+        trigger_type: 'mention',
+        mention_sources: ['caption', 'comment'],
+      });
+      const commentsOnly = await createDraft({
+        trigger_type: 'mention',
+        mention_sources: ['comment'],
+      });
+      expect(dataOf(await read(commentsOnly))).toMatchObject({ mention_sources: ['comment'] });
+      for (const mentionSources of [[], ['story'], ['caption', 'caption']]) {
+        const refused = await create({
+          body: commentAutomationBody({
+            channelAccountPublicId: account.public_id,
+            overrides: { trigger_type: 'mention', mention_sources: mentionSources },
+          }),
+        });
+        expect(refused.statusCode).toBe(400);
+        expect(
+          errorOf(refused).errors?.some((item) => item.field.startsWith('body.mention_sources')),
+        ).toBe(true);
+      }
+
+      const narrowed = await edit({
+        automationPublicId: mentionId,
+        body: { mention_sources: ['caption'] },
+      });
+      expect(narrowed.statusCode).toBe(200);
+      expect(dataOf(narrowed)).toMatchObject({ mention_sources: ['caption'] });
+      const badEdit = await edit({ automationPublicId: mentionId, body: { mention_sources: [] } });
+      expect(badEdit.statusCode).toBe(400);
+      expect((await readAutomationRow(mentionId))?.mention_sources).toEqual(['caption']);
+
+      await edit({ automationPublicId: mentionId, body: { steps: completeAutomationSteps() } });
+      // The trigger waits for its Meta test (E-D11, `APP_UNTESTED_META_TRIGGER_TYPES`).
+      expect(problemsOf(await goLive(mentionId))).toEqual(['trigger_type: feature_not_offered']);
+    });
+  });
+
   describe("route 27 — one account's list (AU10, AC-6.2)", () => {
     it('needs the account, lists its automations with runs and % tapped, and totals the top bar', async () => {
       expect((await list('')).statusCode).toBe(400);

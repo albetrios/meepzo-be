@@ -454,6 +454,33 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     });
   });
 
+  it('answers 404 channel_account_not_found once the account is revoked, never calling Meta', async () => {
+    const comment = await insertComment();
+    await operatorQuery`
+      UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
+      WHERE id = ${channelAccountId}`;
+    // No Meta mock: a call would answer 503, not 404.
+    const attempts = [
+      await request({ method: 'GET', url: commentsPath() }),
+      await request({
+        method: 'POST',
+        url: commentsPath(comment.publicId, 'replies'),
+        payload: { text: 'Thanks!' },
+        idempotencyKey: randomUUID(),
+      }),
+      await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') }),
+      await request({ method: 'DELETE', url: commentsPath(comment.publicId) }),
+    ];
+    for (const attempt of attempts) {
+      expect(attempt.statusCode).toBe(404);
+      expect(errorOf(attempt).reason).toBe('channel_account_not_found');
+    }
+    expect(await readComment(comment.publicId)).toMatchObject({
+      is_hidden: false,
+      deleted_at: null,
+    });
+  });
+
   it('answers 404 instagram_comment_not_found for a comment id this account does not have', async () => {
     const response = await request({
       method: 'POST',

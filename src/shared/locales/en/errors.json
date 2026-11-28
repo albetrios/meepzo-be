@@ -321,7 +321,12 @@
     "Payment method": "Payment method",
     "Segment": "Segment",
     "Broadcast": "Broadcast",
-    "Entitlement override": "Entitlement override"
+    "Entitlement override": "Entitlement override",
+    "Instagram comment": "Instagram comment",
+    "Instagram conversation": "Instagram conversation",
+    "Instagram conversation message": "Instagram conversation message",
+    "Instagram conversation note": "Instagram conversation note",
+    "Saved reply": "Saved reply"
   },
   "emailCodeWrong": "That code is not right. Check the latest email we sent and try again.",
   "emailCodeExpired": "That code has expired. Ask for a new code.",

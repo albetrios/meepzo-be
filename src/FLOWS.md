@@ -968,7 +968,9 @@ sequenceDiagram
 - **The account stopped, or Meta's usage at the wait percent** → `409 instagram_account_sending_stopped` /
   `429 meta_usage_wait`; Meta down → `503 instagram_unavailable` and the reply kept `failed`.
 - **A contact erase, Meta's data deletion or the organization delete** → her conversations, messages, notes and
-  copied files go (R13); message and note text never reaches a log (K2).
+  copied files go (R13); message and note text never reaches a log (K2). Her comments and mentions
+  (feat-instagram-engage) keep their place on a contact erase but lose her text, username and Instagram id; they
+  leave with the organization's purge or their month part's drop after 90 days.
 
 ## notification-notices-flow
 

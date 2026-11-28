@@ -3,11 +3,14 @@ import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/co
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { InstagramCommentRepository } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
+import type { InstagramCommentAnsweredFilter } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.js';
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationCommentLog } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
@@ -37,6 +40,7 @@ describe('app.instagram_comments (database)', () => {
   let organizationId: number;
   let channelAccountId: number;
   let contactId: number;
+  let instagramAccountId: number;
 
   beforeEach(async () => {
     await cleanupDatabase();
@@ -44,6 +48,7 @@ describe('app.instagram_comments (database)', () => {
     organizationId = (await createTestOrganization({ ownerUserId: owner.id })).id;
     const account = await insertInstagramAccount({ organizationId });
     channelAccountId = account.channel_account_id;
+    instagramAccountId = account.id;
     contactId = (await insertContact({ organizationId, instagramAccountId: account.id })).id;
   });
 
@@ -128,6 +133,57 @@ describe('app.instagram_comments (database)', () => {
       commenter_username: null,
       commenter_instagram_user_id: null,
     });
+  });
+
+  it("reads an automation's sent public reply from the comment log, never stored on the row (K1)", async () => {
+    const commentedAt = new Date('2026-11-28T09:00:00.000Z');
+    await getOperatorDatabase()
+      .insert(instagram_comments)
+      .values([
+        values({ instagram_comment_id: '17800000000000001', commented_at: commentedAt }),
+        values({ instagram_comment_id: '17800000000000002', commented_at: commentedAt }),
+        values({
+          instagram_comment_id: '17800000000000003',
+          commented_at: commentedAt,
+          reply_state: 'team',
+          replied_at: commentedAt,
+        }),
+      ]);
+    const automation = await insertAutomation({ organizationId, instagramAccountId });
+    const repliedAt = new Date('2026-11-28T09:01:00.000Z');
+    for (const instagramCommentId of ['17800000000000001', '17800000000000003']) {
+      await insertAutomationCommentLog({
+        organizationId,
+        automationId: automation.id,
+        contactId,
+        instagram_media_id: '17900000000000001',
+        instagram_comment_id: instagramCommentId,
+        public_reply_status: 'sent',
+        public_reply_text: 'Sent you a DM!',
+        public_reply_at: repliedAt,
+      });
+    }
+    const repository = new InstagramCommentRepository(operatorHandle());
+    const listed = async (answered: InstagramCommentAnsweredFilter) =>
+      (
+        await repository.list({
+          organizationId,
+          channelAccountId,
+          instagramMediaId: undefined,
+          answered,
+          limit: 10,
+          after: undefined,
+        })
+      ).items.map((item) => [item.instagram_comment_id, item.automation_reply?.text ?? null]);
+
+    expect(await listed('automation')).toEqual([['17800000000000001', 'Sent you a DM!']]);
+    expect(await listed('none')).toEqual([['17800000000000002', null]]);
+    // The team wins over an automation (IC2).
+    expect(await listed('team')).toEqual([['17800000000000003', 'Sent you a DM!']]);
+    expect(await listed('any')).toHaveLength(3);
+    const [stored] = await operatorQuery<Array<{ reply_state: string }>>`
+      SELECT reply_state FROM app.instagram_comments WHERE instagram_comment_id = '17800000000000001'`;
+    expect(stored?.reply_state).toBe('none');
   });
 
   it('is FORCE RLS with the retention arm in USING only', async () => {

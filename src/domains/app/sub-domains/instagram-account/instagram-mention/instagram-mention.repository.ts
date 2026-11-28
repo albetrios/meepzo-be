@@ -170,6 +170,30 @@ export class InstagramMentionRepository {
       .returning();
     return rows[0] ?? null;
   }
+
+  /**
+   * The contact erase's step (IM5): her mentions keep their place but lose her text and name.
+   * Answers how many were emptied.
+   */
+  async eraseContactMentions({
+    organizationId,
+    contactId,
+  }: {
+    organizationId: number;
+    contactId: number;
+  }): Promise<number> {
+    const rows = await this.db()
+      .update(instagram_mentions)
+      .set({ text: null, mentioned_by_username: null, mentioned_by_instagram_user_id: null })
+      .where(
+        and(
+          eq(instagram_mentions.organization_id, organizationId),
+          eq(instagram_mentions.contact_id, contactId),
+        ),
+      )
+      .returning({ id: instagram_mentions.id });
+    return rows.length;
+  }
 }
 
 /**

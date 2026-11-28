@@ -832,3 +832,33 @@ export async function writeMentionHistory(organizationId: number): Promise<void>
            'a_fan', 'Love this @brand', true, now()
       FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
 }
+
+/**
+ * One comment and one caption mention by `person`, linked to her contact (feat-instagram-engage R7) —
+ * so the contact erase is seen emptying both tables' text and name (IC5, IM5), and only hers.
+ */
+export async function writeEngageHistoryOf({
+  organizationId,
+  contactId,
+  person,
+}: {
+  organizationId: number;
+  contactId: number;
+  person: TestInstagramPerson;
+}): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.instagram_comments
+      (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id, contact_id,
+       commenter_username, commenter_instagram_user_id, text, commented_at)
+    SELECT 'igco_' || lpad(id::text, 21, '7'), organization_id, channel_account_id, '17900000000000001',
+           (17800000000000000 + id)::text, id, ${person.username}, ${person.instagramUserId},
+           ${`Comment by ${person.username}`}, now()
+      FROM app.contacts WHERE organization_id = ${organizationId} AND id = ${contactId}`;
+  await operatorQuery`
+    INSERT INTO app.instagram_mentions (public_id, organization_id, channel_account_id, contact_id, source,
+      instagram_media_id, mentioned_by_username, mentioned_by_instagram_user_id, text, is_text_read, mentioned_at)
+    SELECT 'igmn_' || lpad(id::text, 21, '7'), organization_id, channel_account_id, id, 'caption',
+           (17900000000000100 + id)::text, ${person.username}, ${person.instagramUserId},
+           ${`Mention by ${person.username}`}, true, now()
+      FROM app.contacts WHERE organization_id = ${organizationId} AND id = ${contactId}`;
+}

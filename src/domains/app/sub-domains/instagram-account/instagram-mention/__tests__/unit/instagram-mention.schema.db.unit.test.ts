@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import { InstagramMentionRepository } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
 import {
   insertContact,
@@ -10,6 +12,11 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+
+/** The operator pool as the repository's handle — the suite reads past RLS. */
+function operatorHandle(): RequestScopedPostgresDatabase {
+  return getOperatorDatabase() as unknown as RequestScopedPostgresDatabase;
+}
 
 /** The constraint a refused statement named, or `null` when it was not refused. */
 async function constraintRefusing(statement: () => Promise<unknown>): Promise<string | null> {
@@ -103,5 +110,42 @@ describe('app.instagram_mentions (database)', () => {
     const rows = await operatorQuery<Array<{ contact_id: string | null }>>`
       SELECT contact_id::text FROM app.instagram_mentions WHERE id = ${row?.id ?? 0}`;
     expect(rows).toEqual([{ contact_id: null }]);
+  });
+
+  it("empties her text and name on the contact erase, keeping the row and another person's (IM5)", async () => {
+    await insertMention({
+      contact_id: contactId,
+      is_text_read: true,
+      text: 'Look @shop',
+      mentioned_by_username: 'her.name',
+      mentioned_by_instagram_user_id: '17841400000000001',
+    });
+    await insertMention({
+      instagram_media_id: '17900000000000002',
+      is_text_read: true,
+      text: 'Someone else',
+      mentioned_by_username: 'someone.else',
+    });
+    const erased = await new InstagramMentionRepository(operatorHandle()).eraseContactMentions({
+      organizationId,
+      contactId,
+    });
+    expect(erased).toBe(1);
+    const rows = await operatorQuery<
+      Array<{
+        text: string | null;
+        mentioned_by_username: string | null;
+        mentioned_by_instagram_user_id: string | null;
+      }>
+    >`SELECT text, mentioned_by_username, mentioned_by_instagram_user_id
+      FROM app.instagram_mentions ORDER BY instagram_media_id`;
+    expect(rows).toEqual([
+      { text: null, mentioned_by_username: null, mentioned_by_instagram_user_id: null },
+      {
+        text: 'Someone else',
+        mentioned_by_username: 'someone.else',
+        mentioned_by_instagram_user_id: null,
+      },
+    ]);
   });
 });

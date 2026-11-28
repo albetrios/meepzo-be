@@ -53,7 +53,7 @@ by webhook, are listed beside the posts the account is tagged in, and can start 
 | R4 | 2 Instagram mention: routes 180–181, Meta tagged media, trigger `mention` on routes 28 / 30 — § 2 (IMC3 routes part, IMC4) | sub-domain | R2 | `/be-build-requirement` | AC-3.2, AC-3.3 | `cfbf917` | done |
 | R5 | Background — the webhook comment processing stores every comment once (WC-1) — IC1 | background | R1 | `/be-worker-complete` | AC-1.1 | `cfbf917` | done |
 | R6 | Background — `mentions` subscribed (WC-2), the mention event kind, store and text read, the run start per mention with its message path (WC-3) — IM1–IM4 (IMC2, IMC3) | background | R2, R4 | `/be-worker-complete` | AC-3.1, AC-3.4 | `cfbf917` | done |
-| R7 | Privacy — the contact erase empties both tables' text and names; the organization delete; no text in logs — IC5, IM5, K2 | flow | R1, R2, R5, R6 | `/be-build-requirement` | AC-3.5 | — | open |
+| R7 | Privacy — the contact erase empties both tables' text and names; the organization delete; no text in logs — IC5, IM5, K2 | flow | R1, R2, R5, R6 | `/be-build-requirement` | AC-3.5 | `PENDING` | done |
 | R8 | Flow and close — every route's errors end to end; `docs/routes.txt`, OpenAPI, i18n, `plans/frontend-route-map.md` | flow | R1–R7 | `/be-build-requirement` | BRIEF-1–BRIEF-5 | — | open |
 
 ## 6. Requirements index

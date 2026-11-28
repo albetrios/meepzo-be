@@ -92,6 +92,7 @@ import {
   writeBroadcastHistory,
   writeConversationHistory,
   writeMentionHistory,
+  writeEngageHistoryOf,
   writeSavedReplyHistory,
   writeInstagramCommentHistory,
   writeSendingHistory,
@@ -321,6 +322,16 @@ describe('Instagram retention and erasure flow (e2e)', () => {
       const jordan = await writeHistory({ app, team, person: JORDAN, automations });
       const morgan = await writeHistory({ app, team, person: MORGAN, automations });
       expect(jordan.waitingRun).toMatchObject({ status: 'waiting' });
+      for (const [person, history] of [
+        [JORDAN, jordan],
+        [MORGAN, morgan],
+      ] as const) {
+        await writeEngageHistoryOf({
+          organizationId: team.organization.id,
+          contactId: history.contact.id,
+          person,
+        });
+      }
       const copies = JSON.stringify(await readRowsOfContact({ team, contact: jordan.contact }));
       for (const value of personalValuesOf(JORDAN)) expect(copies).toContain(value);
       const logsBefore = await readCommentLogRows(team.organization.id);
@@ -367,9 +378,14 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         ...jordan.texts,
         JORDAN.instagramUserId,
         'Tag of jordan',
+        `Comment by ${JORDAN.username}`,
+        `Mention by ${JORDAN.username}`,
       ]) {
         expect(left).not.toContain(value);
       }
+      // Her comment and mention keep their place; Morgan's keep her text (IC5, IM5).
+      expect(left).toContain(`Comment by ${MORGAN.username}`);
+      expect(left).toContain(`Mention by ${MORGAN.username}`);
       expect(await readRowsOfContact({ team, contact: morgan.contact })).toEqual(morganBefore);
       const audit = await readStagedAuditRows({
         organizationPublicId: team.organization.public_id,
@@ -776,7 +792,8 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         });
       // Inside the tombstone window the other rows wait.
       expect(await purge()).toMatchObject({ deletedCount: 0 });
-      // The account's revoke erases its token, posts and team-inbox conversations at once (I-D6, R13).
+      // The account's revoke erases its token, posts and team-inbox conversations at once (I-D6, R13);
+      // its comments and mentions wait for the purge, as the comment logs do (feat-instagram-engage R7).
       expect(await countAppRowsOfOrganization(team.organization.id)).toEqual({
         ...counts,
         channel_connection_tokens: 0,

@@ -665,6 +665,10 @@ function createContactServices({
     async ({ organizationId, contactId }) => {
       await new InstagramCommentRepository().eraseContactComments({ organizationId, contactId });
     },
+    // Her mentions keep their place but lose her text and name (feat-instagram-engage IM5).
+    async ({ organizationId, contactId }) => {
+      await new InstagramMentionRepository().eraseContactMentions({ organizationId, contactId });
+    },
     // Her waiting messages cancelled in the erase's commit (CT11, AC-5.12) — every channel's.
     async ({ organizationId, contactId }) => {
       for (const port of Object.values(channelSendingPorts)) {

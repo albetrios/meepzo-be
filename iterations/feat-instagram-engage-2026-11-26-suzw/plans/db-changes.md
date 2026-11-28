@@ -32,6 +32,10 @@ erDiagram
 - **As built (R1)** — `instagram_media_id`: our media row, nullable → **Meta's media id, NOT NULL, no key** (a comment
   can arrive before its post is stored; stored media has no public id, [E-D13](decisions.md)); `reply_state`:
   `none · automation · team` → **`none · team` stored, `automation` derived at read** from the comment log (K1).
+- **As built (Close review)** — route 175's post index `idx_instagram_comments_media` is `(organization_id,
+  channel_account_id, instagram_media_id, commented_at DESC, id DESC) WHERE deleted_at IS NULL` (the list's keyset
+  order on one post); the webhook writer goes through `createWorkerInstagramCommentRepository` (organization context
+  asserted).
 
 ```mermaid
 erDiagram
@@ -69,6 +73,12 @@ erDiagram
   shared `INSTAGRAM_TEXT_MAX_CHARACTERS`. CHANGED `app.automations`: + `mention_sources TEXT[] NOT NULL DEFAULT
   {caption,comment}` ([E-D9](decisions.md)); the trigger-type CHECKs on automations and runs + `mention`; the webhook
   event-kind CHECK + `mention`.
+- **As built (Close review)** — `text` is `TEXT` + `chk_instagram_mentions_text` (≤ 2,200, as the comments); the
+  contact key is **RESTRICT** (contacts are erased in place, CT7 — planned `SET NULL`); `mentioned_at` is the
+  **webhook event's time**, not Meta's post time (an old post's caption would land in the DEFAULT part); the once
+  rule is a look-up on account + media + comment before the insert, whatever the time; the contact erase also empties
+  her mentions from before she was a contact (no link, her username) and the permalink. The two partitioned CHECK
+  swaps moved to migrations of their own: `20261128110100` (runs' trigger type), `20261128110200` (events' kind).
 - **Open** — Meta's payload and text reads under Unified Login (E7, owner test EO1). Settled: kept 90 days ([E-D3](decisions.md)); both sources start the `mention` trigger ([E-D4](decisions.md)); columns as the route review § 2.3 ([E-D7](decisions.md)).
 
 ```mermaid
@@ -81,14 +91,14 @@ erDiagram
     choice source "caption · comment"
     text instagram_media_id "the other account's media"
     text instagram_comment_id "exactly when source = comment"
-    id contact_id FK "when already a contact"
+    id contact_id FK "when already a contact · RESTRICT"
     text mentioned_by_username
     text mentioned_by_instagram_user_id
     text text "≤ 2,200; empty when the read failed"
     bool is_text_read
     text permalink
     text media_type
-    datetime mentioned_at "month split key, kept 90 days"
+    datetime mentioned_at "the event time · month split key, kept 90 days"
     datetime created_at
   }
 ```

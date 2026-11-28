@@ -13,7 +13,11 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
   176–179), `instagram_reconnect_required` (404, route 181 — as the media pickers, [E-D10](decisions.md)) and
   `instagram_unavailable` (503 + `Retry-After`).
 - **`X-Idempotency-Key` required** on route 176 (a public reply). A reply Meta may have taken without answering
-  comes back `200` with the comment unchanged; the same key replays it, never sending twice.
+  comes back `200` with the comment unchanged (`reply_state` as before); the same key replays it, never sending
+  twice. The screen cannot tell "maybe posted" from "not posted" in that answer: keep the typed text, show the
+  comment unchanged and let the person check Instagram before writing again — **never resend with a new key**,
+  that may post the reply twice. Once Meta took the reply the answer is always `200` (a save that fails after it
+  is logged, not answered as an error).
 - **A new permission `instagram-comment:manage`** (Owner, Admin, Editor; every custom role that holds
   `contact:update` got it at the migration) — the role and permission lists carry it; a Viewer reads comments only.
 - **A 16th trigger type `mention`** on the automation object (routes 27–30) with the flat field `mention_sources`
@@ -21,7 +25,9 @@ OpenAPI document and `plans/routes-final.md`. Write sections 1, 2 and 4 by hand.
   but its go-live answers `trigger_type: feature_not_offered` until Meta's owner test EO1 passes
   ([E-D11](decisions.md)).
 - **Answers of the comment writes** (176–178) leave out `media.thumbnail_url` (the list keeps it); route 179
-  answers `204` every time, also for a comment Meta no longer has ([E-D13](decisions.md)).
+  answers `204`, also for a comment Meta no longer has ([E-D13](decisions.md)); a repeat delete of a comment
+  already deleted here answers `404 instagram_comment_not_found` — unless it carries the same `X-Idempotency-Key`
+  (optional on 179), which replays the `204`. Treat that `404` after a timed-out delete as done.
 - **Paging**: routes 175 and 180 page by `limit` (1–50) + `after` (`meta.next_cursor`), as every list; route 181
   passes Meta's own cursor through and has no total.
 

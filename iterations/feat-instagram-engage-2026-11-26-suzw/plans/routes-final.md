@@ -235,7 +235,7 @@ revoked).
 | 181 | `404` · `instagram_reconnect_required` | the account or its connection is not connected — as the media pickers ([E-D10](decisions.md)) |
 | 181 | `503` · `instagram_unavailable` | Meta down, throttling, circuit open |
 | 28, 30 | `400` · `mention_sources` | empty, repeated or unknown source |
-| 28, 30 | `403` · `plan_feature_required` | the plan's `story` trigger family is off (as `story_mention`) |
+| 28, 30 | `422` · `feature_not_offered` (field `trigger_type`) | going live with a `mention` automation before owner test EO1 passes — no trigger type has a plan gate, `story_mention` neither ([E-D14](decisions.md), amended at Close) |
 
 ### 2.10 Rules worth knowing
 

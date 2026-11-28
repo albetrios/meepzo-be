@@ -39,17 +39,19 @@ Retired by R21 (for the record): the per-conversation claim walk (D60 — rewrit
 (A6 — rewritten), the recipient and expiry plans (D57, D53 — EXPLAINed, no change), the semaphore rebuild after a
 Redis loss (D58 — the Redis-loss chaos test), the per-class circuit under a Postgres failover (D59 — no circuit opened).
 
-## 2. Open owner questions (to review with the owner at Close)
+## 2. Owner questions (answered at Close)
 
-| # | Question | Source |
+None open — all answered at Close (2026-11-28):
+
+| # | Question | Answer |
 | --- | --- | --- |
-| 1 | The `Reviewed` cell of every row built under the `/goal`: R4, R5, R6, R7, R8, R8b, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21 (R1–R3 were reviewed before `96e16028`) | [AS-BUILT › Rows](../AS-BUILT.md#rows) |
-| 2 | Every AMBER decision — confirm or change: A1, A2, A3, A4, A5, A6, D27, D45, D48, D49, D50, D51, D52, D53, D54, D55, D56, D57, D58, D59, D60, D61, D63, D64, D66, D67, D71, D72 | [decisions.md](decisions.md) |
-| 3 | AC-8's reading: a stalled piece is re-added after 2 minutes idle by an every-minute duty (2–3 minutes after the last committed piece) | [acceptance.md](acceptance.md) AC-8 |
-| 4 | AC-16: does the Meta callback check in `channel-connection` count as L2 (then its import of `INSTAGRAM_ACCOUNT_FRONTEND_PATH` breaks the rule) or as Meta-specific code | [acceptance.md](acceptance.md) AC-16 |
-| 5 | The unbuilt generic L1 delta-counter helper — two new L1 helpers instead of three (part of question 2) | [D66](decisions.md) |
+| 1 | The `Reviewed` cell of every row built under the `/goal` (R4–R21; R1–R3 were reviewed before `96e16028`) | approved as recorded — [D74](decisions.md) |
+| 2 | Every AMBER decision (A1–A6, D27, D45, D48–D61, D63, D64, D66, D67, D71–D73) | approved as recorded — [D74](decisions.md) |
+| 3 | AC-8's reading: a resume lands 2–3 minutes after the last committed piece | accepted — [D75](decisions.md) |
+| 4 | AC-16: the Meta callback check's import of `INSTAGRAM_ACCOUNT_FRONTEND_PATH` | Meta-specific code, accepted; a Standing deviation — [D76](decisions.md) |
+| 5 | The unbuilt generic L1 delta-counter helper | approved as recorded (part of question 2) — [D66](decisions.md) |
 
-Answered at Close: BP3 — build it ([D65](decisions.md)), never carry paid usage into the Free window
+Also answered at Close: BP3 — build it ([D65](decisions.md)), never carry paid usage into the Free window
 ([D68](decisions.md)), keep D8's switch-on carry ([D70](decisions.md)); F34's log flood — fixed ([D64](decisions.md));
 the operator replay — skipped or failed events only ([D69](decisions.md)).
 

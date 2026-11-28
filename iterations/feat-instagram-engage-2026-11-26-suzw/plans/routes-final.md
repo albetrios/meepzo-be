@@ -170,8 +170,8 @@ through the media service's pattern (`listInstagramEdge`).
 | --- | --- |
 | IM1 | **Subscribe and store every mention** ([E-D2](decisions.md) applied to mentions). Today `mentions` is not among the six fields (`INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, `meta-graph.client.ts:40-47`); a `mentions` change is saved `unknown` and skipped `unsupported`. After: the set-up and the subscription check subscribe a seventh field `mentions` (WC-2); the classifier gains a 14th kind `mention` (WC-3); processing reads the mention's text once and upserts one `app.instagram_mentions` row. |
 | IM2 | **Two sources, one row shape** ([E-D4](decisions.md)): `caption` (Meta sends `media_id`) and `comment` (Meta sends `media_id` + `comment_id`). The text is read once at intake — caption: `/{ig-user-id}?fields=mentioned_media.media_id({media_id}){caption,permalink,timestamp,username,media_type}`; comment: `mentioned_comment.comment_id({comment_id}){text,timestamp,username}` ⚠️ unverified, owner test EO1. A failed read stores the row with empty text and `is_text_read = false`; it is never retried by a loop (the list shows "open on Instagram" with the permalink when known). |
-| IM3 | **The `mention` trigger** ([E-D4](decisions.md)): a 16th Instagram trigger type `mention`, in `CHANNEL_CAPABILITIES` and the automation create / update (RC-8, RC-9), plan family as `story_mention` (`story`, `automation.constants.ts:22`). Config: optional `sources` (`caption` · `comment`, default both). A live `mention` automation on the account starts one run per stored mention, once (the run's start key is the mention row). |
-| IM4 | **How a mention run can reach the person** ⚠️ EO1: a **comment** mention → the run's first DM goes as a private reply to that comment (the comment path the reply lane already uses); a **caption** mention → no message path unless the person has an open 24-hour window with the account — otherwise the run ends `no_message_path` (logged, no DM). Nobody is contacted without a live automation (B:36-37). |
+| IM3 | **The `mention` trigger** ([E-D4](decisions.md)): a 16th Instagram trigger type `mention`, in `CHANNEL_CAPABILITIES` and the automation create / update (RC-8, RC-9), plan family as `story_mention` (`story`, `automation.constants.ts:22`). Config: optional `mention_sources` (`caption` · `comment`, default both) — a flat field on the automation, as every trigger option ([E-D9](decisions.md)). The trigger cannot go live until owner test EO1 passes ([E-D11](decisions.md)). A live `mention` automation on the account starts one run per stored mention, once (the run's start key is the mention row). |
+| IM4 | **How a mention run can reach the person** ⚠️ EO1: a **comment** mention → the run's first DM goes as a private reply to that comment (the comment path the reply lane already uses); a **caption** mention → no message path unless the person has an open 24-hour window with the account — otherwise no run starts and `no_message_path` is logged ([E-D11](decisions.md)). A run starts only for a person who is already a contact, matched by username — Meta's payload has no user id ([E-D12](decisions.md)). Nobody is contacted without a live automation (B:36-37). |
 | IM5 | **Retention 90 days** ([E-D3](decisions.md)): monthly parts by `mentioned_at`, dropped by the shared partition upkeep after `AUTOMATION_RUN_KEEP_DAYS` (WC-5). The contact erase empties `text`, `mentioned_by_username`, `mentioned_by_instagram_user_id`. |
 | IM6 | **Tagged media is live** (B:11): route 181 calls Meta's `/{ig-user-id}/tags` each time, gated as every Meta read (K4); nothing stored, no retention. |
 | IM7 | **Permission**: both routes read with `instagram-account:read` (Viewer included); the trigger uses the automation permissions already in place. No new code. |
@@ -218,23 +218,23 @@ revoked).
 | --- | --- | --- | --- | --- | --- |
 | 180 | GET | `/instagram/accounts/{channel_account_id}/mentions` | The mention list, newest first | `instagram-account:read` | |
 | 181 | GET | `/instagram/accounts/{channel_account_id}/tagged-media` | Posts the account is tagged in, live from Meta | `instagram-account:read` | |
-| 28 | POST | `/automations` | **+ `trigger_type: mention`** with optional `sources` (changed) | `automation:create` | req |
+| 28 | POST | `/automations` | **+ `trigger_type: mention`** with optional `mention_sources` (changed) | `automation:create` | req |
 | 30 | PATCH | `/automations/{automation_id}` | **+ `mention`** (changed) | `automation:update` | |
 
 ### 2.8 Request details
 
 - 180: query `source` (`caption · comment · any`, default `any`), `limit` (≤ 50), `cursor` (keyset).
 - 181: query `limit` (≤ 50), `after` (Meta's cursor, passed through).
-- 28 / 30: `trigger.config.sources` — an array of `caption` · `comment`, 1–2, default both.
+- 28 / 30: `mention_sources` — an array of `caption` · `comment`, 1–2, default both ([E-D9](decisions.md)).
 
 ### 2.9 Errors
 
 | Route | Status · reason | When |
 | --- | --- | --- |
 | 180, 181 | `404` · `channel_account_not_found` | not this organization's Instagram account, or revoked |
-| 181 | `409` · `instagram_not_connected` | the account or its connection is not connected |
+| 181 | `404` · `instagram_reconnect_required` | the account or its connection is not connected — as the media pickers ([E-D10](decisions.md)) |
 | 181 | `503` · `instagram_unavailable` | Meta down, throttling, circuit open |
-| 28, 30 | `400` · `trigger.config.sources` | empty, repeated or unknown source |
+| 28, 30 | `400` · `mention_sources` | empty, repeated or unknown source |
 | 28, 30 | `403` · `plan_feature_required` | the plan's `story` trigger family is off (as `story_mention`) |
 
 ### 2.10 Rules worth knowing

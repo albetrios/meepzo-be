@@ -12,6 +12,10 @@ Add-only; a changed mind is a new row that supersedes an old one.
 | E-D6 | Step 5 — route review sub-domain 1, Instagram comment (IC1–IC6, routes 175–179) | confirm · change | **confirmed as drafted** (rev 1) | 2026-11-27 | user | RED |
 | E-D7 | Step 5 — route review sub-domain 2, Instagram mention (IM1–IM7, routes 180–181, routes 28 / 30 changed) | confirm · caption list only · no `sources` | **confirmed as drafted** (rev 1): `app.instagram_mentions` (`igmn_`), `mentions` subscribed, trigger `mention` with optional `sources`, a caption mention without an open window ends `no_message_path` | 2026-11-27 | user | RED |
 | E-D8 | Approval of the plan (KICKOFF, 8-row ROUTE, stories, acceptance) | approve · approve and kick off now · changes | **approved**; kickoff waits until the inbox closes (shared webhook intake and partition upkeep) | 2026-11-27 | user | RED |
+| E-D9 | Kickoff R4 — where the mention trigger's sources live (the automation API has no `trigger` object) | flat `mention_sources` · a `trigger` object | **a flat `mention_sources` field** (caption · comment, default both), as every trigger option | 2026-11-28 | user | RED |
+| E-D10 | Kickoff R4 — route 181's answer for a broken connection | `404 instagram_reconnect_required` (as the media pickers) · `409 instagram_not_connected` | **`404 instagram_reconnect_required`** — one rule for every live Meta read | 2026-11-28 | user | RED |
+| E-D11 | Kickoff R6 — a caption mention without an open window; going live before EO1 | no run + gate · no run, no gate · run row + gate | **no run, logged `no_message_path`; the `mention` trigger cannot go live until owner test EO1 passes** (as the other untested ways to start) | 2026-11-28 | user | RED |
+| E-D12 | Kickoff R6 — who a mention can start a run for (Meta's payload has a username, no user id) | existing contacts only · a contact by username | **existing contacts only**, matched by username; every mention is still stored and listed | 2026-11-28 | user | RED |
 
 ## Owner items (need the Meta dev app — not code)
 

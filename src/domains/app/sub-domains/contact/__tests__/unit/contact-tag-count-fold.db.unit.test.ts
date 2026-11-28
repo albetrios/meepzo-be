@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { env } from '@/shared/config/env.config.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
-import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import {
+  ContactRepository,
+  createRetentionContactRepository,
+} from '@/domains/app/sub-domains/contact/contact.repository.js';
+import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 function inTransaction<T>(callback: (repository: ContactRepository) => Promise<T>): Promise<T> {
@@ -130,5 +134,34 @@ describe('tag-count deltas and their fold (fix-dm-engine-hardening R5, F14)', ()
     );
     expect(isCorrected).toBe(true);
     expect(await countsOf(organizationId)).toEqual([{ tag: 'vip', contact_count: 0 }]);
+  });
+  it('lists the organizations with pending deltas for the fold, leaving a soft-deleted one out', async () => {
+    const deleted = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    const deletedAccount = await insertInstagramAccount({ organizationId: deleted.id });
+    for (const [owner, account] of [
+      [organizationId, channelAccountId],
+      [deleted.id, deletedAccount.channel_account_id],
+    ] as const) {
+      await inTransaction((repository) =>
+        repository.applyTagCountDeltas({
+          organizationId: owner,
+          channelAccountId: account,
+          deltas: [{ tag: 'vip', delta: 1 }],
+        }),
+      );
+    }
+    await operatorQuery`
+      UPDATE tenancy.organizations SET deleted_at = now() WHERE id = ${deleted.id}`;
+
+    const listed = await runGlobalRetentionWorkerJob((databaseHandle) =>
+      createRetentionContactRepository(databaseHandle).listOrganizationsWithTagCountDeltas({
+        afterOrganizationId: 0,
+        limit: 100,
+      }),
+    );
+
+    expect(listed.map((row) => row.organizationId)).toEqual([organizationId]);
+    // Its deltas stay until the hard delete removes them with the organization.
+    expect(await pendingDeltas(deleted.id)).toBe(1);
   });
 });

@@ -676,7 +676,7 @@ export class SubscriptionService {
    * from its billing subscription's period start, else from its creation day.
    *
    * @remarks
-   * - **Algorithm:** one read in the organization's verified scope (its creation time, the
+   * - **Algorithm:** one read in the caller's organization scope (its creation time, the
    *   database clock and its most recent cycle-billing subscription), then
    *   {@link resolveQuotaPeriod}. The window rolls forward on its own, so a late Stripe webhook
    *   never holds the count in an ended period (BP2).
@@ -685,16 +685,13 @@ export class SubscriptionService {
    * - **Side effects:** none.
    * - **Notes:** the app's month count reads this (fix-dm-engine-hardening R4) behind
    *   `BILLING_PERIOD_COUNTERS_ENABLED`; the carry-over on a trial → paid anchor change is the
-   *   counter's rule (BP3).
+   *   counter's rule (BP3). The scope is the caller's own (a request's or a job's) — billing mints
+   *   none from a bare id here.
    */
-  async readQuotaPeriod({
-    organizationPublicId,
-  }: {
-    organizationPublicId: string;
-  }): Promise<QuotaPeriod> {
+  async readQuotaPeriod(scope: OrganizationPrincipalDatabaseScope): Promise<QuotaPeriod> {
     const subject = await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId }),
-      callback: () => this.repository.findQuotaPeriodSubject(organizationPublicId),
+      scope,
+      callback: () => this.repository.findQuotaPeriodSubject(scope.organizationPublicId),
     });
     if (subject === null) {
       throw new NotFoundError('Organization');

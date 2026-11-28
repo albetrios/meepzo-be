@@ -44,6 +44,7 @@ const OTHER_ORGANIZATION = 'org_otherotherotherother';
 const NOW = new Date('2026-11-27T12:00:00.000Z');
 
 const TARGET = {
+  organizationId: 7,
   channelAccountId: 11,
   channelAccountPublicId: 'cha_aaaaaaaaaaaaaaaaaaaaa',
   contactId: 21,
@@ -73,11 +74,9 @@ describe('instagram canary', () => {
   const recordInboundContactEvent = vi.fn();
   const handleDirectMessage = vi.fn();
   const expireContactWaitingRuns = vi.fn();
-  const findOrganizationByPublicId = vi.fn();
 
   function service() {
     return new InstagramCanaryService({
-      organizationService: { findOrganizationByPublicId },
       contactService: { recordInboundContactEvent },
       automationRunService: { handleDirectMessage, expireContactWaitingRuns },
       jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
@@ -88,7 +87,6 @@ describe('instagram canary', () => {
     vi.clearAllMocks();
     env.BACKLOG_ALERTS_ENABLED = true;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = CANARY_ORGANIZATION;
-    findOrganizationByPublicId.mockResolvedValue({ id: 7, public_id: CANARY_ORGANIZATION });
     mocks.findTarget.mockResolvedValue(TARGET);
     mocks.findNewestMessageBetween.mockResolvedValue(sentPrevious());
     recordInboundContactEvent.mockResolvedValue({
@@ -170,7 +168,7 @@ describe('instagram canary', () => {
         outcome: 'skipped',
         reason: 'switched_off',
       });
-      expect(findOrganizationByPublicId).not.toHaveBeenCalled();
+      expect(mocks.findTarget).not.toHaveBeenCalled();
       expect(handleDirectMessage).not.toHaveBeenCalled();
       expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
     });
@@ -181,19 +179,17 @@ describe('instagram canary', () => {
         outcome: 'skipped',
         reason: 'not_configured',
       });
-      expect(findOrganizationByPublicId).not.toHaveBeenCalled();
+      expect(mocks.findTarget).not.toHaveBeenCalled();
       expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();
     });
 
     it('warns and starts nothing when the organization or its account and contact are missing', async () => {
-      findOrganizationByPublicId.mockResolvedValueOnce(null);
-      await expect(service().runCanaryPass({ now: NOW })).resolves.toMatchObject({
-        reason: 'not_set_up',
-      });
+      // One read answers all three: no live organization, account or contact → no target.
       mocks.findTarget.mockResolvedValueOnce(null);
       await expect(service().runCanaryPass({ now: NOW })).resolves.toMatchObject({
         reason: 'not_set_up',
       });
+      expect(mocks.findTarget).toHaveBeenCalledWith({ organizationPublicId: CANARY_ORGANIZATION });
       expect(recordInboundContactEvent).not.toHaveBeenCalled();
       expect(handleDirectMessage).not.toHaveBeenCalled();
       expect(mocks.recordInstagramCanaryPass).not.toHaveBeenCalled();

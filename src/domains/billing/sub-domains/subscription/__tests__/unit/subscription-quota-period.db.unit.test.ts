@@ -11,6 +11,12 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
 import { NotFoundError } from '@/shared/errors/index.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+
+/** The caller's organization scope, as a request or job hands it to billing. */
+function scopeFor(organizationPublicId: string) {
+  return PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId });
+}
 
 /** Only `readQuotaPeriod` is exercised, and it uses the repository alone. */
 function createQuotaPeriodService(): SubscriptionService {
@@ -42,9 +48,9 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
 
   it('anchors on the creation day when the organization has no subscription', async () => {
     const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
-    const period = await createQuotaPeriodService().readQuotaPeriod({
-      organizationPublicId: organization.public_id,
-    });
+    const period = await createQuotaPeriodService().readQuotaPeriod(
+      scopeFor(organization.public_id),
+    );
     expect(period.source).toBe('signup');
     expect(period.start.getUTCDate()).toBe(9);
     expect(period.end.getTime() - period.start.getTime()).toBeGreaterThan(27 * 86_400_000);
@@ -65,9 +71,9 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
       .update(subscriptions)
       .set({ current_period_start: periodStart })
       .where(eq(subscriptions.id, subscription.id));
-    const period = await createQuotaPeriodService().readQuotaPeriod({
-      organizationPublicId: organization.public_id,
-    });
+    const period = await createQuotaPeriodService().readQuotaPeriod(
+      scopeFor(organization.public_id),
+    );
     expect(period.source).toBe('subscription');
     expect(period.start.toISOString()).toBe(periodStart.toISOString());
   });
@@ -80,17 +86,15 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
       planId: plan.id,
       status: 'CANCELED',
     });
-    const period = await createQuotaPeriodService().readQuotaPeriod({
-      organizationPublicId: organization.public_id,
-    });
+    const period = await createQuotaPeriodService().readQuotaPeriod(
+      scopeFor(organization.public_id),
+    );
     expect(period.source).toBe('signup');
   });
 
   it('throws NotFoundError for an unknown organization', async () => {
     await expect(
-      createQuotaPeriodService().readQuotaPeriod({
-        organizationPublicId: 'org_doesnotexist0000000',
-      }),
+      createQuotaPeriodService().readQuotaPeriod(scopeFor('org_doesnotexist0000000')),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

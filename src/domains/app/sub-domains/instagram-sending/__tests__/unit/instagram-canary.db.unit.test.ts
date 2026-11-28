@@ -1,8 +1,10 @@
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import { WorkerDatabaseContextError } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
+import { OrganizationRepository } from '@/domains/tenancy/sub-domains/organization/organization.repository.js';
 import type { AutomationRunChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
@@ -55,6 +57,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     isOn: env.BACKLOG_ALERTS_ENABLED,
     organization: env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID,
     isScaled: env.SCALED_SWEEPS_ENABLED,
+    runtime: process.env.MEEPZO_BE_RUNTIME,
   };
   let organization: { id: number; public_id: string };
   let account: LaneHarnessAccount;
@@ -139,10 +142,6 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       sendingPorts: { instagram: harness.messageService },
     });
     canary = new InstagramCanaryService({
-      organizationService: {
-        findOrganizationByPublicId: async (publicId) =>
-          publicId === organization.public_id ? ({ id: organization.id } as never) : null,
-      },
       contactService,
       automationRunService: engine,
       jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
@@ -156,8 +155,28 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     env.BACKLOG_ALERTS_ENABLED = saved.isOn;
     env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = saved.organization;
     env.SCALED_SWEEPS_ENABLED = saved.isScaled;
+    restoreRuntime();
     nock.cleanAll();
   });
+
+  /** Puts the process's runtime back to what the suite started with. */
+  function restoreRuntime() {
+    if (saved.runtime === undefined) {
+      delete process.env.MEEPZO_BE_RUNTIME;
+    } else {
+      process.env.MEEPZO_BE_RUNTIME = saved.runtime;
+    }
+  }
+
+  /** One canary pass as the repair worker runs it: in worker runtime, where a context-free read throws. */
+  async function runPassInWorkerRuntime(now?: Date) {
+    process.env.MEEPZO_BE_RUNTIME = 'worker';
+    try {
+      return await canary.runCanaryPass(now === undefined ? {} : { now });
+    } finally {
+      restoreRuntime();
+    }
+  }
 
   /** Meta's send endpoint for the account, answering a real id. */
   function metaSend() {
@@ -299,6 +318,47 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     await expect(canary.runCanaryPass()).resolves.toEqual({
       outcome: 'skipped',
       reason: 'switched_off',
+    });
+    expect(await readInstagramMessages(organization.id)).toHaveLength(0);
+  });
+  it("passes under the worker runtime: the organization is resolved inside the pass's own context", async () => {
+    process.env.MEEPZO_BE_RUNTIME = 'worker';
+    // The lookup the pass used to make before any context — refused in the worker.
+    await expect(
+      new OrganizationRepository().findByPublicId(organization.public_id),
+    ).rejects.toThrow(WorkerDatabaseContextError);
+    restoreRuntime();
+    const first = await runPassInWorkerRuntime();
+    expect(first).toMatchObject({
+      outcome: 'not_passed',
+      sendCheck: 'none',
+      nextRun: 'run_started',
+    });
+    await sendWaitingMessage();
+    const later = new Date(Date.now() + 10 * MINUTE);
+    const second = await runPassInWorkerRuntime(later);
+    expect(second).toEqual({
+      outcome: 'passed',
+      sendCheck: 'passed',
+      expiryCheck: 'passed',
+      nextRun: 'run_started',
+    });
+    expect(mocks.recordInstagramCanaryPass).toHaveBeenCalledWith({
+      nowMilliseconds: later.getTime(),
+    });
+  });
+
+  it('skips as not set up under the worker runtime when the organization is soft-deleted or unknown', async () => {
+    await operatorQuery`
+      UPDATE tenancy.organizations SET deleted_at = now() WHERE id = ${organization.id}`;
+    await expect(runPassInWorkerRuntime()).resolves.toEqual({
+      outcome: 'skipped',
+      reason: 'not_set_up',
+    });
+    env.INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID = 'org_aaaaaaaaaaaaaaaaaaaaa';
+    await expect(runPassInWorkerRuntime()).resolves.toEqual({
+      outcome: 'skipped',
+      reason: 'not_set_up',
     });
     expect(await readInstagramMessages(organization.id)).toHaveLength(0);
   });

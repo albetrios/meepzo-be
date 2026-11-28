@@ -1194,7 +1194,13 @@ export class ContactRepository {
     return rows.length > 0;
   }
 
-  /** The organizations with pending tag-count deltas, after a cursor (the fold's cross-tenant read). */
+  /**
+   * The organizations with pending tag-count deltas, after a cursor (the fold's cross-tenant read).
+   *
+   * @remarks
+   * Notes: a soft-deleted organization's deltas are left out — its own scope can no longer see
+   * them (the fold would fail every round), and they go with its hard delete (`CASCADE`).
+   */
   async listOrganizationsWithTagCountDeltas({
     afterOrganizationId,
     limit,
@@ -1209,7 +1215,12 @@ export class ContactRepository {
       })
       .from(contact_tag_count_deltas)
       .innerJoin(organizations, eq(organizations.id, contact_tag_count_deltas.organization_id))
-      .where(sql`${contact_tag_count_deltas.organization_id} > ${afterOrganizationId}`)
+      .where(
+        and(
+          sql`${contact_tag_count_deltas.organization_id} > ${afterOrganizationId}`,
+          isNull(organizations.deleted_at),
+        ),
+      )
       .orderBy(asc(contact_tag_count_deltas.organization_id))
       .limit(limit);
   }

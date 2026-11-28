@@ -8,7 +8,6 @@ import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/co
 import { recordInstagramCanaryPass } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
 import type { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
 import type { AutomationRunHandlingOutcome } from '@/domains/app/sub-domains/automation/automation-run/automation-run.types.js';
@@ -79,10 +78,11 @@ export type InstagramCanaryPassResult =
  * What the canary is built from — each other sub-domain through its owner's service.
  *
  * @remarks
- * Notes: the worker composition root's `tenancyDomain` / `appDomain`; unit tests pass fakes.
+ * Notes: the worker composition root's `appDomain`; unit tests pass fakes. The canary
+ * organization is resolved by the pass's own read unit (its repository), so no tenancy service is
+ * needed — a context-free organization lookup would throw `WorkerDatabaseContextError` in the worker.
  */
 export interface InstagramCanaryDependencies {
-  organizationService: Pick<OrganizationService, 'findOrganizationByPublicId'>;
   contactService: Pick<ContactService, 'recordInboundContactEvent'>;
   automationRunService: Pick<
     AutomationRunService,
@@ -121,8 +121,9 @@ export function checkInstagramCanarySend(
  *
  * @remarks
  * - **Algorithm:** off unless `BACKLOG_ALERTS_ENABLED` and `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID`
- *   name an organization. One read unit under the canary organization's job scope: the target (its
- *   oldest connected Instagram account and that account's oldest live contact) and the previous
+ *   name an organization. One read unit under the canary organization's job scope: the target (the
+ *   live organization by its public id, its oldest connected Instagram account and that account's
+ *   oldest live contact — no organization lookup outside a database context) and the previous
  *   pass's message — the newest one made and due between 25 and 2 minutes ago. Sent with a
  *   `mid.canary.` id on the message and its attempt → a full pass: the gauge
  *   `instagram_canary_last_pass_timestamp_seconds` is set — with `SCALED_SWEEPS_ENABLED`, only when
@@ -165,23 +166,19 @@ export class InstagramCanaryService {
     if (organizationPublicId === undefined) {
       return { outcome: 'skipped', reason: 'not_configured' };
     }
-    const organization =
-      await this.dependencies.organizationService.findOrganizationByPublicId(organizationPublicId);
     const scope = this.dependencies.jobScopeFor(organizationPublicId);
-    const read =
-      organization === null
-        ? null
-        : await this.inSlot(() => this.readPass({ scope, organizationId: organization.id, now }));
-    if (organization === null || read === null) {
+    const read = await this.inSlot(() => this.readPass({ scope, now }));
+    if (read === null) {
       logger.warn({ organizationPublicId }, 'app.instagram_canary.not_set_up');
       return { outcome: 'skipped', reason: 'not_set_up' };
     }
+    const { organizationId } = read.target;
     const sendCheck = checkInstagramCanarySend(read.previous);
     const expiredRunCount = env.SCALED_SWEEPS_ENABLED
       ? await this.inSlot(() =>
           this.dependencies.automationRunService.expireContactWaitingRuns({
             scope,
-            organizationId: organization.id,
+            organizationId,
             contactId: read.target.contactId,
             // The canary's run waits since its own pass: a zero wait sends it the expiry way now.
             waitLimitMilliseconds: 0,
@@ -204,9 +201,7 @@ export class InstagramCanaryService {
         'app.instagram_canary.check_failed',
       );
     }
-    const nextRun = await this.inSlot(() =>
-      this.startNextRun({ scope, organizationId: organization.id, target: read.target, now }),
-    );
+    const nextRun = await this.inSlot(() => this.startNextRun({ scope, target: read.target, now }));
     if (nextRun !== 'run_started') {
       logger.warn({ organizationPublicId, outcome: nextRun }, 'app.instagram_canary.not_started');
     }
@@ -220,14 +215,15 @@ export class InstagramCanaryService {
     return result;
   }
 
-  /** The target and the previous pass's message, in one read unit; `null` when not set up. */
+  /**
+   * The target (with the organization's id, resolved from the scope's public id) and the previous
+   * pass's message, in one read unit; `null` when not set up.
+   */
   private readPass({
     scope,
-    organizationId,
     now,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
     now: Date;
   }): Promise<{
     target: InstagramCanaryTarget;
@@ -239,8 +235,11 @@ export class InstagramCanaryService {
         const repository = new InstagramCanaryRepository(
           databaseHandle as RequestScopedPostgresDatabase,
         );
-        const target = await repository.findTarget({ organizationId });
+        const target = await repository.findTarget({
+          organizationPublicId: scope.organizationPublicId,
+        });
         if (target === null) return null;
+        const { organizationId } = target;
         const minutesAgo = (minutes: number) =>
           new Date(now.getTime() - minutes * MILLISECONDS_PER_MINUTE);
         const previous = await repository.findNewestMessageBetween({
@@ -260,12 +259,10 @@ export class InstagramCanaryService {
    */
   private startNextRun({
     scope,
-    organizationId,
     target,
     now,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    organizationId: number;
     target: InstagramCanaryTarget;
     now: Date;
   }): Promise<AutomationRunHandlingOutcome> {
@@ -275,7 +272,7 @@ export class InstagramCanaryService {
       callback: async (databaseHandle) => {
         const recorded = await this.dependencies.contactService.recordInboundContactEvent({
           databaseHandle,
-          organizationId,
+          organizationId: target.organizationId,
           channelAccountId: target.channelAccountId,
           providerUserId: target.instagramUserId,
           kind: 'message',

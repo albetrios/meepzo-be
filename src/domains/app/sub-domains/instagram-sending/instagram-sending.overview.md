@@ -249,7 +249,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID`), asked by the send core before every Meta call (`callMeta` answers a
   synthetic `mid.canary.<uuid>` and records no Meta usage) and every file upload (text only). `InstagramCanaryService`
   (`instagram-canary.service.ts`, reads in `instagram-canary.repository.ts`) runs as `canary-pass` on the repair queue
-  every 10 minutes while `BACKLOG_ALERTS_ENABLED` is on: the previous pass's message `sent` with a `mid.canary.` id on
+  every 10 minutes while `BACKLOG_ALERTS_ENABLED` is on (the canary organization is resolved inside the pass's job-scoped
+  read — `findTarget` joins `tenancy.organizations` — never by a context-free lookup): the previous pass's message `sent` with a `mid.canary.` id on
   the message and its attempt → `instagram_canary_last_pass_timestamp_seconds`; then a synthetic DM on the canary
   contact (`recordInboundContactEvent`, as intake) and the engine's `handleDirectMessage` start the next run, whose
   message goes the normal way (port → fast ticket → claim → send → save). The run-through-expiry check waits for ROUTE

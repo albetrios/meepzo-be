@@ -719,7 +719,6 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         },
         // fix-dm-engine-hardening R8b (WC-2): the synthetic canary's pass every 10 minutes.
         canary: new InstagramCanaryService({
-          organizationService: workerContainers.tenancyDomain.organizationService,
           contactService: appDomain.contactService,
           automationRunService: appDomain.automationRunService,
           jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),

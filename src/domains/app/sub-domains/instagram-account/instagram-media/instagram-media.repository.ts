@@ -337,7 +337,9 @@ export class InstagramMediaRepository {
   /**
    * Claims the organization's listed accounts still due (IA1): each taken `FOR UPDATE SKIP LOCKED`
    * (one another sweep holds is left), its next check set `cadenceMinutes` on by the database's
-   * clock. Returns the ids it claimed.
+   * clock. Returns the ids it claimed. The locking pick is a `WITH … AS MATERIALIZED` CTE joined in
+   * the `UPDATE` — never a locking `IN (…)` subquery, which an RLS-subject plan can rescan per
+   * target row, locking more rows each time (the RLS guard's locking-subquery rule).
    */
   async claimCommentChecks({
     organizationId,
@@ -349,31 +351,28 @@ export class InstagramMediaRepository {
     cadenceMinutes: number;
   }): Promise<number[]> {
     if (accountIds.length === 0) return [];
-    const due = this.db()
-      .select({ id: instagram_accounts.id })
-      .from(instagram_accounts)
-      .where(
-        and(
-          eq(instagram_accounts.organization_id, organizationId),
-          inArray(instagram_accounts.id, [...accountIds]),
-          lte(instagram_accounts.next_comment_check_at, sql`now()`),
-        ),
+    const accountIdList = sql.join(
+      accountIds.map((accountId) => sql`${accountId}`),
+      sql`, `,
+    );
+    const result = await this.db().execute(sql`
+      WITH due AS MATERIALIZED (
+        SELECT ${instagram_accounts.id} AS id
+        FROM ${instagram_accounts}
+        WHERE ${instagram_accounts.organization_id} = ${organizationId}
+          AND ${instagram_accounts.id} IN (${accountIdList})
+          AND ${instagram_accounts.next_comment_check_at} <= now()
+        FOR UPDATE SKIP LOCKED
       )
-      .for('update', { skipLocked: true });
-    const rows = await this.db()
-      .update(instagram_accounts)
-      .set({
-        next_comment_check_at: sql`now() + make_interval(mins => ${cadenceMinutes})`,
-        updated_at: accountUpdatedAtTimestamp,
-      })
-      .where(
-        and(
-          eq(instagram_accounts.organization_id, organizationId),
-          inArray(instagram_accounts.id, due),
-        ),
-      )
-      .returning({ id: instagram_accounts.id });
-    return rows.map((row) => row.id);
+      UPDATE ${instagram_accounts}
+      SET next_comment_check_at = now() + make_interval(mins => ${cadenceMinutes}),
+          updated_at = ${accountUpdatedAtTimestamp}
+      FROM due
+      WHERE ${instagram_accounts.organization_id} = ${organizationId}
+        AND ${instagram_accounts.id} = due.id
+      RETURNING ${instagram_accounts.id} AS id`);
+    const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+    return (rows as { id: number | string }[]).map((row) => Number(row.id));
   }
 
   /**

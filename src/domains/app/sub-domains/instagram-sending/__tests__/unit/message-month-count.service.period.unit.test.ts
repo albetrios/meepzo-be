@@ -10,7 +10,7 @@ const unusedPlanAccess = { getPlanAccess: vi.fn() };
 
 function reader(start: string, end: string) {
   return {
-    readQuotaPeriod: vi.fn(async () => ({
+    readQuotaPeriod: vi.fn(async (_scope: unknown) => ({
       start: new Date(start),
       end: new Date(end),
       source: 'subscription' as const,
@@ -47,6 +47,8 @@ describe('MessageMonthCountService.readMonthPeriod (fix-dm-engine-hardening R4)'
     expect(first).toEqual({ startDate: '2026-11-17', endDate: '2099-12-17' });
     expect(second).toEqual(first);
     expect(periodReader.readQuotaPeriod).toHaveBeenCalledTimes(1);
+    // Billing reads in the caller's own scope — it mints none from the bare id.
+    expect(periodReader.readQuotaPeriod).toHaveBeenCalledWith(scope);
   });
 
   it('reads billing again once the cached period has ended', async () => {

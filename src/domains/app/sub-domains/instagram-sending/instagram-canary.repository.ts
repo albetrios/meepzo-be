@@ -3,6 +3,7 @@ import {
   type RequestScopedPostgresDatabase,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { instagram_messages } from './instagram-message/instagram-message.schema.js';
@@ -13,6 +14,8 @@ import { instagram_send_attempts } from './instagram-message/instagram-send-atte
  * connected Instagram account and its contact.
  */
 export interface InstagramCanaryTarget {
+  /** The canary organization's internal id, resolved in the same read (no lookup outside a context). */
+  organizationId: number;
   channelAccountId: number;
   channelAccountPublicId: string;
   contactId: number;
@@ -37,12 +40,14 @@ function rowsOf<Row>(result: unknown): Row[] {
 
 /**
  * The synthetic canary's reads (fix-dm-engine-hardening D36, ROUTE row R8b): its target — the
- * canary organization's oldest connected Instagram account and that account's oldest live contact
- * with a provider id — and the previous pass's canary message, with its attempt's Meta id.
+ * canary organization (by its public id, live only) with its oldest connected Instagram account and
+ * that account's oldest live contact with a provider id — and the previous pass's canary message,
+ * with its attempt's Meta id.
  *
  * @remarks
  * Notes: reads only, in the canary organization's job scope (RLS); every statement names the
- * organization. The message read is bounded by the pass window (runs a day before it), so it
+ * organization — the target read by its public id, joining `tenancy.organizations`, so the pass
+ * resolves its organization inside its own database context, never through a context-free lookup. The message read is bounded by the pass window (runs a day before it), so it
  * prunes the week-split messages and the day-split attempts.
  */
 export class InstagramCanaryRepository {
@@ -52,33 +57,40 @@ export class InstagramCanaryRepository {
     return resolveRepositoryDatabaseHandle(this.databaseHandle);
   }
 
-  /** The canary account and contact, or `null` when either is missing (ops did not set it up). */
+  /**
+   * The canary organization's id with its account and contact, or `null` when the organization (or
+   * a soft-deleted one), the account or the contact is missing (ops did not set it up).
+   */
   async findTarget({
-    organizationId,
+    organizationPublicId,
   }: {
-    organizationId: number;
+    organizationPublicId: string;
   }): Promise<InstagramCanaryTarget | null> {
     const result = await this.db().execute(sql`
-      SELECT a.id AS channel_account_id, a.public_id AS channel_account_public_id,
+      SELECT o.id AS organization_id,
+             a.id AS channel_account_id, a.public_id AS channel_account_public_id,
              c.id AS contact_id, c.instagram_user_id
-      FROM ${channel_accounts} AS a
+      FROM ${organizations} AS o
+      JOIN ${channel_accounts} AS a ON a.organization_id = o.id
       JOIN LATERAL (
         SELECT c.id, c.instagram_user_id
         FROM ${contacts} AS c
-        WHERE c.organization_id = ${organizationId}
+        WHERE c.organization_id = o.id
           AND c.channel_account_id = a.id
           AND c.deleted_at IS NULL
           AND c.instagram_user_id IS NOT NULL
         ORDER BY c.id
         LIMIT 1
       ) AS c ON true
-      WHERE a.organization_id = ${organizationId}
+      WHERE o.public_id = ${organizationPublicId}
+        AND o.deleted_at IS NULL
         AND a.channel = 'instagram'
         AND a.connection_status = 'connected'
       ORDER BY a.connected_at, a.id
       LIMIT 1
     `);
     const [row] = rowsOf<{
+      organization_id: number | string;
       channel_account_id: number | string;
       channel_account_public_id: string;
       contact_id: number | string;
@@ -86,6 +98,7 @@ export class InstagramCanaryRepository {
     }>(result);
     if (row === undefined) return null;
     return {
+      organizationId: Number(row.organization_id),
       channelAccountId: Number(row.channel_account_id),
       channelAccountPublicId: row.channel_account_public_id,
       contactId: Number(row.contact_id),

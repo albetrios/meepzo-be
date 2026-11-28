@@ -75,8 +75,9 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
    * calendar mode — `BILLING_PERIOD_COUNTERS_ENABLED` off, or no billing reader wired.
    *
    * @remarks
-   * - **Algorithm:** billing's `readQuotaPeriod`, kept per organization in process until the
-   *   period's end or 5 minutes, whichever comes first, so the claim path reads it from memory.
+   * - **Algorithm:** billing's `readQuotaPeriod` in the caller's scope, kept per organization in
+   *   process until the period's end or 5 minutes, whichever comes first, so the claim path reads
+   *   it from memory.
    *   Callers read it **before** opening their own database unit: billing opens its own context,
    *   which must never nest inside a claim's transaction (the F3 pool lesson).
    * - **Failure modes:** a billing error propagates (the send's ticket goes back, nothing counted).
@@ -94,7 +95,7 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
     const nowMilliseconds = Date.now();
     const cached = this.periodCache.get(key);
     if (cached !== undefined && cached.expiresAt > nowMilliseconds) return cached.period;
-    const read = await this.quotaPeriodReader.readQuotaPeriod({ organizationPublicId: key });
+    const read = await this.quotaPeriodReader.readQuotaPeriod(scope);
     const period = { startDate: utcDate(read.start), endDate: utcDate(read.end) };
     this.periodCache.set(key, {
       period,

@@ -210,4 +210,51 @@ describe('InstagramAccountErasureService (no database)', () => {
       expect(deleteForAccount).not.toHaveBeenCalled();
     });
   });
+
+  describe("the team inbox's conversations (feat-instagram-inbox I-D6, CV11)", () => {
+    const eraseConversations = vi.fn();
+    const withConversations = new InstagramAccountErasureService(
+      {
+        disconnectForMeta,
+        disconnectForOrganizationOffboarding,
+        unsubscribeForOrganizationOffboarding,
+      } as unknown as InstagramAccountService,
+      { deleteForAccount } as unknown as InstagramMediaService,
+      { stopLanes },
+      eraseConversations,
+    );
+
+    it("erases each account's conversations inside the data deletion's transaction", async () => {
+      disconnectForMeta.mockResolvedValue([accountChange()]);
+      deleteForAccount.mockResolvedValue(0);
+      eraseConversations.mockImplementation(async () => {
+        expect(contextSpy.openCount).toBe(1);
+        return 3;
+      });
+
+      const erasure = await withConversations.eraseForMeta({
+        scope,
+        match: { kind: 'provider_account', providerAccountId: '8724000000000001' },
+        issuedAt: 1_763_740_000,
+        shouldEraseData: true,
+      });
+
+      expect(eraseConversations).toHaveBeenCalledWith({ organizationId: 1, channelAccountId: 20 });
+      // Conversations alone make the account one something changed on.
+      expect(erasure?.instagramAccountPublicIds).toEqual(['cha_aaaaaaaaaaaaaaaaaaaaa']);
+    });
+
+    it('keeps them on a deauthorize (no data erased)', async () => {
+      disconnectForMeta.mockResolvedValue([accountChange({ wasRevoked: true })]);
+
+      await withConversations.eraseForMeta({
+        scope,
+        match: { kind: 'provider_account', providerAccountId: '8724000000000001' },
+        issuedAt: 1_763_740_000,
+        shouldEraseData: false,
+      });
+
+      expect(eraseConversations).not.toHaveBeenCalled();
+    });
+  });
 });

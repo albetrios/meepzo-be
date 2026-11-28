@@ -13,7 +13,7 @@ export interface UserNotificationPreferenceRow {
 }
 
 /**
- * Folds a person's stored preference rows into the seven kinds × channels (UN10).
+ * Folds a person's stored preference rows into the nine kinds × channels (UN10).
  *
  * @remarks
  * Every kind and every channel of {@link NOTIFICATION_PREFERENCE_CHANNELS} is answered, a missing

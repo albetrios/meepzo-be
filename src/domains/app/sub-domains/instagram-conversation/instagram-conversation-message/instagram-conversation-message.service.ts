@@ -61,6 +61,7 @@ import type {
   RecordInstagramAppConversationMessageInput,
   RecordSentConversationMessageInput,
 } from './instagram-conversation-message.types.js';
+import { InstagramConversationNoticeService } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
 
 import { AUTOMATION_MESSAGE_TEXT_MAX_BYTES } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import { SavedReplyRepository } from '@/domains/app/sub-domains/saved-reply/saved-reply.repository.js';
@@ -197,6 +198,9 @@ function windowEndOf(lastReceivedAt: Date | null): Date | null {
  */
 export class InstagramConversationMessageService implements InstagramConversationMessageRecorder {
   private readonly metaClient: InstagramConversationMetaClient;
+
+  /** The team inbox's notices (CV10, ROUTE row R12) — stateless, owned here. */
+  private readonly notice = new InstagramConversationNoticeService();
 
   constructor(private readonly dependencies: InstagramConversationMessageServiceDependencies) {
     this.metaClient = dependencies.metaClient ?? {
@@ -573,7 +577,16 @@ export class InstagramConversationMessageService implements InstagramConversatio
           text: input.message.text,
         }),
       },
-    });
+    }); // The new-message notice (CV10, R12) — not for a reaction; a notice never undoes the write.
+    if (!isReaction && input.noticeScope !== undefined) {
+      await this.notice.tellNewMessage({
+        scope: input.noticeScope,
+        databaseHandle: input.databaseHandle,
+        organizationId: input.organizationId,
+        conversationId: conversation.id,
+        messagePublicId: inserted.public_id,
+      });
+    }
   }
 
   /**

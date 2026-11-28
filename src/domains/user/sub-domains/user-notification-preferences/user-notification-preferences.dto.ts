@@ -5,7 +5,7 @@ import {
   NOTIFICATION_PREFERENCE_CHANNELS,
 } from '@/shared/constants/index.js';
 
-/** Most items one save carries: every kind × every channel (7 × 3). */
+/** Most items one save carries: every kind × every channel (9 × 3). */
 export const NOTIFICATION_PREFERENCE_ITEMS_MAX =
   NOTIFICATION_KINDS.length * NOTIFICATION_PREFERENCE_CHANNELS.length;
 
@@ -14,9 +14,9 @@ export const NOTIFICATION_PREFERENCE_ITEMS_MAX =
  * (feat-instagram-dm-sending UN10, route 136, P87).
  *
  * @remarks
- * The body speaks kinds: 1–21 `{ kind, channel, is_enabled }` items, no kind × channel twice.
+ * The body speaks kinds: 1–27 `{ kind, channel, is_enabled }` items, no kind × channel twice.
  * Only the items sent change — the screen saves each switch as it is flipped. `SMS` is not a
- * channel here. An unknown kind or channel, an empty list, over 21 items or a repeat is a `400`.
+ * channel here. An unknown kind or channel, an empty list, over 27 items or a repeat is a `400`.
  */
 export const PutNotificationPreferencesDto = z
   .object({

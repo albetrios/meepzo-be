@@ -482,6 +482,8 @@ const RULE_PERMISSION_CODE: Readonly<
   [NOTIFICATION_RECIPIENTS_RULE.BILLING_MANAGERS]: BILLING_PERMISSIONS.SUBSCRIPTION_MANAGE,
   [NOTIFICATION_RECIPIENTS_RULE.STARTER_AND_BILLING_MANAGERS]:
     BILLING_PERMISSIONS.SUBSCRIPTION_MANAGE,
+  [NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS]:
+    APP_PERMISSIONS.CONTACT_UPDATE,
 };
 
 /** The rules that add the event's subject to the holders. */
@@ -508,7 +510,9 @@ const RULES_WITH_MEMBER_SUBJECT: ReadonlySet<NotificationRecipientsRule> = new S
  *   `billing_managers` → `subscription:manage` holders (Owner, Admin); `membership_managers_and_member`
  *   → `membership:update` holders plus `subjectUserId`; `starter_and_billing_managers` →
  *   `subscription:manage` holders plus `subjectUserId` while that person is still an active member
- *   (P268); `every_member` → every active member. One
+ *   (P268); `conversation_holder_or_contact_editors` → `subjectUserId` alone (the member holding the
+ *   conversation) while still an active member, else the `contact:update` holders (feat-instagram-inbox
+ *   CV10); `every_member` → every active member. One
  *   read through tenancy's membership service; the answer is distinct internal user ids, holders
  *   first in the order read, the subject last.
  * - **Failure modes:** `ConfigurationError` when {@link configureNotificationRecipients} was not
@@ -529,6 +533,16 @@ export async function resolveNotificationRecipients({
     throw new ConfigurationError(
       'Notification recipients are not configured. Call configureNotificationRecipients from notify.container.',
     );
+  }
+  // The team inbox's notices go to the conversation's holder alone while she is still a member
+  // (feat-instagram-inbox CV10); an unheld conversation (or a holder who left) tells the editors.
+  if (
+    rule === NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS &&
+    subjectUserId !== undefined &&
+    subjectUserId !== null &&
+    (await membership.findActiveUserIds({ scope })).includes(subjectUserId)
+  ) {
+    return [subjectUserId];
   }
   const holderUserIds =
     rule === NOTIFICATION_RECIPIENTS_RULE.EVERY_MEMBER

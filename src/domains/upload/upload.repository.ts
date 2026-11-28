@@ -7,6 +7,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   notExists,
   or,
@@ -216,6 +217,35 @@ export class UploadRepository {
       )
       .returning();
     return rows[0] ?? null;
+  }
+
+  /**
+   * Tombstones the organization's live uploads with these public ids whose key sits under
+   * `keyPrefix/` (the purpose's prefix) — inside the caller's unit of work. Answers how many.
+   */
+  async softDeleteOrganizationFilesByPublicIds({
+    organizationId,
+    publicIds,
+    keyPrefix,
+  }: {
+    organizationId: number;
+    publicIds: readonly string[];
+    keyPrefix: string;
+  }): Promise<number> {
+    if (publicIds.length === 0) return 0;
+    const rows = await getRequestDatabase()
+      .update(uploads)
+      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .where(
+        and(
+          eq(uploads.organization_id, organizationId),
+          inArray(uploads.public_id, [...publicIds]),
+          like(uploads.file_key, `${keyPrefix}/%`),
+          isNull(uploads.deleted_at),
+        ),
+      )
+      .returning({ id: uploads.id });
+    return rows.length;
   }
 
   async softDeleteById(id: number): Promise<UploadRow | null> {

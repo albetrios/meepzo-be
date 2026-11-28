@@ -7,11 +7,11 @@ Parent: [user](../../user.overview.md)
 ## Purpose
 
 A person's notification choices per **kind × channel** (feat-instagram-dm-sending UN9, UN10, P87):
-`GET /users/me/notification-preferences` (route 135) answers the seven kinds of `NOTIFICATION_KINDS`
+`GET /users/me/notification-preferences` (route 135) answers the nine kinds of `NOTIFICATION_KINDS`
 (`src/shared/constants/notification.constants.ts`) — automation problem, direct message limit,
 contact details left, team change, billing, weekly summary, broadcast or past comments done — each
 with its types and its `EMAIL`, `IN_APP`, `WEB_PUSH` channels (`is_enabled`, `is_default`,
-`is_locked`). `PUT` (route 136) saves 1–21 `{ kind, channel, is_enabled }` items. The notify dispatch
+`is_locked`). `PUT` (route 136) saves 1–27 `{ kind, channel, is_enabled }` items. The notify dispatch
 reads the same rows before each send (`notification-dispatch.service.ts`, UN11).
 
 ## Key invariants
@@ -39,4 +39,4 @@ stateDiagram-v2
 ## Failure modes
 
 - **Billing email set off** → `422` with reason `notification_preference_locked`; nothing is written.
-- **Empty list, over 21 items, a repeated kind × channel, an unknown kind or channel (`SMS`)** → `400`.
+- **Empty list, over 27 items, a repeated kind × channel, an unknown kind or channel (`SMS`)** → `400`.

@@ -140,25 +140,6 @@ export class InstagramConversationService {
   }
 
   /**
-   * The contact erase's step (CV11, `ContactErasureStep`): deletes her conversation — its messages
-   * and notes with it — inside the erase's unit of work, so none of her text stays behind.
-   *
-   * @remarks
-   * Algorithm: one delete by `(organization_id, contact_id)`; the messages' and notes' keys cascade.
-   * Failure modes: a database error rolls the whole erase back. Side effects: her conversation rows.
-   * Notes: Meta's data deletion and the organization delete are ROUTE row R13's.
-   */
-  async deleteContactConversation({
-    organizationId,
-    contactId,
-  }: {
-    organizationId: number;
-    contactId: number;
-  }): Promise<void> {
-    await this.conversationRepository.deleteForContact({ organizationId, contactId });
-  }
-
-  /**
    * One page of the organization's conversations (route 155), newest message first.
    *
    * @remarks

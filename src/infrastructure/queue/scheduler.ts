@@ -18,6 +18,7 @@ import { NOTIFICATION_WEEKLY_SUMMARY_SWEEP_JOB_NAME } from '@/domains/notify/sub
 import { NOTIFICATION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
 import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
+import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
 import { NOTIFICATION_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-retention.constants.js';
 import { SESSION_CLEANUP_QUEUE_NAME } from '@/domains/auth/sub-domains/auth-session/workers/session-cleanup.constants.js';
 import { WEBHOOK_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/workers/webhook-tombstone-retention.constants.js';
@@ -227,6 +228,8 @@ const DEFAULT_AUTOMATION_NEXT_POST_LINKING_CRON = '*/15 * * * *';
 /** Every minute (WC-56, WC-57, P94): the owners' problem emails and the month notices' backup check. */
 const DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON = '* * * * *';
 const DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON = '* * * * *';
+/** The team inbox's window-closing check (feat-instagram-inbox WC-9): every five minutes. */
+const DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON = '*/5 * * * *';
 /** Hourly (UN12): the weekly summary's sweep finds the organizations whose Monday 09:00 it is. */
 const DEFAULT_NOTIFICATION_WEEKLY_SUMMARY_SWEEP_CRON = '3 * * * *';
 const DEFAULT_STRIPE_WEBHOOK_EVENT_RETENTION_CRON = '0 3 * * *';
@@ -644,6 +647,16 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
         schedulerId: 'message-month-notice-check',
         jobName: MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME,
         cronPattern: DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON,
+      },
+    }),
+    // The team inbox's window-closing check rides the intake queue too (feat-instagram-inbox WC-9).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-conversation-window-check',
+        jobName: INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON,
       },
     }),
     // The weekly summary's hourly sweep rides the notification queue (run by its worker, UN12).

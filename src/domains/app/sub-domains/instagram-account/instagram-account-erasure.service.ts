@@ -30,8 +30,9 @@ import type {
  *
  * Side effects:
  * - Revokes the channel accounts and writes their Instagram extensions; deletes the connections'
- *   tokens (`app.channel_connection_tokens`, sub-domain 1) and the `app.instagram_media` rows, through
- *   the owners' services; on an organization delete, one best-effort Instagram call per live account
+ *   tokens (`app.channel_connection_tokens`, sub-domain 1), the `app.instagram_media` rows and — on a
+ *   data deletion or an organization delete — the team inbox's conversations, their messages, notes
+ *   and copied files (feat-instagram-inbox I-D6), through the owners' services; on an organization delete, one best-effort Instagram call per live account
  *   outside the transaction, and every connection of the organization revoked (IAC5) with the
  *   sending lanes of each account it revoked stopped in the same transaction, through the lane port
  *   (sub-domain 6's lane service, as route 8 does, CA8). The audit entries are the callers'
@@ -47,6 +48,11 @@ export class InstagramAccountErasureService {
     private readonly mediaService: InstagramMediaService,
     /** Sub-domain 6's lane service: an organization delete stops the revoked accounts' lanes. */
     private readonly lanePort: Pick<ChannelConnectionLanePort, 'stopLanes'>,
+    /**
+     * The team inbox's erase of an account's conversations, messages, notes and copied files
+     * (feat-instagram-inbox CV11, I-D6) — on a data deletion and an organization delete.
+     */
+    private readonly conversationEraser?: (channelAccount: ChannelAccountKey) => Promise<number>,
   ) {}
 
   /**
@@ -138,11 +144,18 @@ export class InstagramAccountErasureService {
           })
         : 0;
       erasedPostCount += accountPostCount;
+      // Meta's data deletion erases the account's conversations too (feat-instagram-inbox I-D6);
+      // a deauthorize keeps them.
+      const accountConversationCount =
+        shouldEraseData && this.conversationEraser !== undefined
+          ? await this.conversationEraser(account.channelAccount)
+          : 0;
       if (
         account.wasRevoked ||
         account.wasTokenErased ||
         account.wasProfileErased ||
-        accountPostCount > 0
+        accountPostCount > 0 ||
+        accountConversationCount > 0
       ) {
         instagramAccountPublicIds.push(account.instagramAccountPublicId);
       }

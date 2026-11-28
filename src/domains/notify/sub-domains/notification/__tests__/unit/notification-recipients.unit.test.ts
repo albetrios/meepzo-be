@@ -20,6 +20,7 @@ describe('resolveNotificationRecipients (UN2)', () => {
     'automation:update': [1, 2, 3],
     'membership:update': [1, 2],
     'subscription:manage': [1, 2],
+    'contact:update': [1, 2, 3],
   };
   let membership: {
     findActiveUserIdsWithPermission: ReturnType<typeof vi.fn>;
@@ -113,6 +114,25 @@ describe('resolveNotificationRecipients (UN2)', () => {
       }),
     ).resolves.toEqual([1, 2, 3, 4]);
     expect(membership.findActiveUserIdsWithPermission).not.toHaveBeenCalled();
+  });
+
+  it('conversation_holder_or_contact_editors → the holder alone while she is a member, else the contact:update holders (feat-instagram-inbox CV10)', async () => {
+    const rule = NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS;
+    // A held conversation tells its holder only.
+    await expect(resolveNotificationRecipients({ scope, rule, subjectUserId: 4 })).resolves.toEqual(
+      [4],
+    );
+    // A holder who left the organization, or no holder, tells the editors.
+    await expect(resolveNotificationRecipients({ scope, rule, subjectUserId: 9 })).resolves.toEqual(
+      [1, 2, 3],
+    );
+    await expect(
+      resolveNotificationRecipients({ scope, rule, subjectUserId: null }),
+    ).resolves.toEqual([1, 2, 3]);
+    expect(membership.findActiveUserIdsWithPermission).toHaveBeenCalledWith({
+      scope,
+      permissionCode: 'contact:update',
+    });
   });
 
   it('a rule without a subject ignores one (automation_editors)', async () => {

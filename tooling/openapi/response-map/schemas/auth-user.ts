@@ -130,6 +130,8 @@ export const notificationPreferencesSchema = {
               'billing',
               'weekly_summary',
               'broadcast_or_past_comments_done',
+              'instagram_conversation_new_message',
+              'instagram_conversation_window_closing',
             ],
           },
           types: { type: 'array', items: { type: 'string' } },

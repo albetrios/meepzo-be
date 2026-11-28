@@ -488,29 +488,6 @@ export class InstagramConversationRepository {
     return (rows[0] as InstagramConversationViewRow | undefined) ?? null;
   }
 
-  /**
-   * Deletes her conversation (the contact erase, CV11): its messages and notes go with it by their
-   * `ON DELETE CASCADE` keys. Answers how many conversations were deleted (0 or 1).
-   */
-  async deleteForContact({
-    organizationId,
-    contactId,
-  }: {
-    organizationId: number;
-    contactId: number;
-  }): Promise<number> {
-    const rows = await this.db()
-      .delete(instagram_conversations)
-      .where(
-        and(
-          eq(instagram_conversations.organization_id, organizationId),
-          eq(instagram_conversations.contact_id, contactId),
-        ),
-      )
-      .returning({ id: instagram_conversations.id });
-    return rows.length;
-  }
-
   /** Her live contact's id on this account by her Instagram-scoped id, or `null` (an echo's look-up). */
   async findLiveContactId({
     organizationId,

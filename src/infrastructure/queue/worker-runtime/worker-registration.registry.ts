@@ -517,6 +517,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'sweep-next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'check-owner-problem-emails': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       'check-month-limit-notices': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
+      'check-conversation-window-closing': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
     },
     family: 'instagram',
     logLabel: 'Instagram intake worker',

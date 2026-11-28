@@ -98,6 +98,10 @@ import { InstagramConversationRepository } from './sub-domains/instagram-convers
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { SavedReplyRepository } from './sub-domains/saved-reply/saved-reply.repository.js';
 import { SavedReplyService } from './sub-domains/saved-reply/saved-reply.service.js';
+import {
+  type InstagramConversationFilePort,
+  InstagramConversationErasureService,
+} from './sub-domains/instagram-conversation/instagram-conversation-erasure.service.js';
 import { InstagramConversationMessageService } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
 import { InstagramConversationNoteService } from './sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.service.js';
 import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repository.js';
@@ -530,6 +534,8 @@ function createInstagramMediaAndErasureServices(options: {
   channelConnectionTokenService: ChannelConnectionTokenService;
   channelAccountService: ChannelAccountService;
   lanePort: ChannelConnectionLanePort;
+  /** The team inbox's erase (feat-instagram-inbox CV11, I-D6, R13): an account's conversations. */
+  conversationErasureService: InstagramConversationErasureService;
 }) {
   const instagramMediaService = new InstagramMediaService(
     new InstagramMediaRepository(),
@@ -541,6 +547,9 @@ function createInstagramMediaAndErasureServices(options: {
     instagramMediaService,
     // An organization delete stops the revoked accounts' lanes (CA8, R61).
     options.lanePort,
+    // Meta's data deletion and the organization delete erase the account's conversations (I-D6).
+    (channelAccount) =>
+      options.conversationErasureService.eraseChannelAccountConversations(channelAccount),
   );
   const channelConnectionMetaCallbackService = new ChannelConnectionMetaCallbackService(
     options.channelConnectionRepository,
@@ -609,9 +618,12 @@ function createContactServices({
   channelSendingPorts,
   runEventReader,
   broadcastRecipientService,
+  conversationErasureService,
 }: {
   organizationService: OrganizationService;
   automationService: AutomationService;
+  /** The team inbox's erase (feat-instagram-inbox CV11, R13): her conversation, notes and files. */
+  conversationErasureService: InstagramConversationErasureService;
   cancelContactOpenRuns: ContactPauseStep;
   /** Broadcast recipients (7.C, R23): her waiting ones skipped at her erase and pause. */
   broadcastRecipientService: BroadcastRecipientService;
@@ -631,12 +643,8 @@ function createContactServices({
   });
   const contactErasureSteps: ContactErasureStep[] = [
     (input) => contactTagEventService.deleteContactTagEvents(input),
-    // Her team-inbox conversation, its messages and notes (feat-instagram-inbox CV11, R8).
-    (input) =>
-      new InstagramConversationService(
-        new InstagramConversationRepository(),
-        organizationService,
-      ).deleteContactConversation(input),
+    // Her team-inbox conversation, its messages, notes and copied files (feat-instagram-inbox CV11).
+    (input) => conversationErasureService.eraseContactConversation(input),
     // Her waiting messages cancelled in the erase's commit (CT11, AC-5.12) — every channel's.
     async ({ organizationId, contactId }) => {
       for (const port of Object.values(channelSendingPorts)) {
@@ -722,9 +730,12 @@ function createAutomationServices({
   channelSendingPorts,
   broadcastRecipientService,
   attachmentUploads,
+  conversationErasureService,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
+  /** The team inbox's erase (feat-instagram-inbox CV11, R13) — the contact erase's step. */
+  conversationErasureService: InstagramConversationErasureService;
   entitlementService: ChannelAccountEntitlementService;
   messageMonthCountService: MessageMonthCountService;
   messageFilePort: AutomationMessageFilePort | undefined;
@@ -786,6 +797,7 @@ function createAutomationServices({
     channelSendingPorts,
     runEventReader: (input) => automationRunService.listContactRunEvents(input),
     broadcastRecipientService,
+    conversationErasureService,
   });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
@@ -1140,7 +1152,9 @@ export interface AppContainerDependencies {
    * The upload domain's usable-file read (`UploadService.findUsableMessageFile`, R12) — go-live's
    * file check (AU13 check 15) and the Instagram attachment (6.C, R20); absent in a unit test.
    */
-  messageFilePort?: (AutomationMessageFilePort & InstagramAttachmentFilePort) | undefined;
+  messageFilePort?:
+    | (AutomationMessageFilePort & InstagramAttachmentFilePort & InstagramConversationFilePort)
+    | undefined;
 }
 
 /**
@@ -1216,6 +1230,11 @@ export function createAppContainer({
   trialPort,
   messageFilePort,
 }: AppContainerDependencies): AppContainer {
+  // The team inbox's erase (feat-instagram-inbox CV11, R13): the contact erase's step and an
+  // account's erase share it; the copied files are tombstoned through the upload domain.
+  const conversationErasureService = new InstagramConversationErasureService(
+    (input) => messageFilePort?.tombstoneInstagramInboundFiles(input) ?? Promise.resolve(0),
+  );
   const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
     createChannelSendingServices({
       automation: () => automation,
@@ -1271,6 +1290,7 @@ export function createAppContainer({
     instagramOutgoingMessageService,
   });
   const mediaAndErasure = createInstagramMediaAndErasureServices({
+    conversationErasureService,
     instagramAccountService,
     channelConnectionService,
     channelConnectionRepository,
@@ -1295,6 +1315,7 @@ export function createAppContainer({
   });
   // The automations, their runs and the contacts (§ 3, § 5).
   const automation = createAutomationServices({
+    conversationErasureService,
     attachmentUploads: sendAccess.instagramAttachmentService,
     organizationService,
     channelAccountService,

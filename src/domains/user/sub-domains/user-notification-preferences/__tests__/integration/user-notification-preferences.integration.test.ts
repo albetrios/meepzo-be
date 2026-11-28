@@ -121,7 +121,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(401);
     });
 
-    it('answers the seven kinds with their defaults before any choice (AC-14.5)', async () => {
+    it('answers the nine kinds with their defaults before any choice (AC-14.5)', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });
 
@@ -133,7 +133,7 @@ describe('User Notification Preferences Sub-Domain — Integration', () => {
 
       expect(response.statusCode, response.body).toBe(200);
       const body = response.json() as { data: { kinds: unknown[] } };
-      expect(body.data.kinds).toHaveLength(7);
+      expect(body.data.kinds).toHaveLength(9);
       expect(channelOf(body, 'contact_details_left', 'EMAIL')).toMatchObject({ is_enabled: false });
       expect(channelOf(body, 'broadcast_or_past_comments_done', 'EMAIL')).toMatchObject({
         is_enabled: false,

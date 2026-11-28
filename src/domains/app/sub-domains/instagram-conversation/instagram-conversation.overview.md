@@ -13,7 +13,8 @@ response times. Created lazily by the contact's first message (CV2). ROUTE row R
 conversation messages (2.B, R3) and the notes (2.C, R4) followed; ROUTE row R7 built routes 155–162 (the list,
 counts, the changes poll, one conversation, its change, take, release, mark read); ROUTE row R8 the messages' routes
 163–166, mark seen on open's Meta call and the lazy create on every writer's first message
-(`lockOrCreateForContact`); ROUTE row R9 the note routes 167–169.
+(`lockOrCreateForContact`); the note routes 167–169 at R9; ROUTE row R12 the two notices (CV10) and R13 the
+erase of a contact's or an account's conversations with their copied files (CV11, I-D6).
 
 ## Layout
 
@@ -27,7 +28,18 @@ counts, the changes poll, one conversation, its change, take, release, mark read
   [overview](instagram-conversation-note/instagram-conversation-note.overview.md)
 - `instagram-conversation.routes.ts` / `.controller.ts` / `.service.ts` / `.repository.ts` / `.dto.ts` /
   `.validator.ts` / `.serializer.ts` / `.types.ts` — routes 155–162 (R7)
-- `__tests__/unit/` — the table's database suite, the validator and serializer suites
+- `instagram-conversation-notice.service.ts` / `.repository.ts` / `.constants.ts` — the team inbox's two notices
+  (CV10, R12): a new DM (`instagram.conversation_new_message`, from the intake's write) and a window closing within
+  two hours (`instagram.conversation_window_closing`) — each to the holder while she is an active member, else to
+  the `contact:update` holders (`conversation_holder_or_contact_editors`), by each person's choices
+- `workers/instagram-conversation-window-check.*` — the window-closing check: every five minutes on the intake
+  queue (`check-conversation-window-closing`), the organizations read under the retention arm, then each in its job
+  scope, once per window (the key holds the window's start), within the 40 s budget
+- `instagram-conversation-erasure.service.ts` / `.repository.ts` — the erase (CV11, R13): the contact erase's step
+  and an account's erase (Meta's data deletion, the organization delete — I-D6): the conversations (messages and
+  notes cascade) and the copied DM files, tombstoned through the upload domain
+- `__tests__/unit/` — the table's database suite, the validator and serializer suites, the notices, the erase and
+  the log-redaction policy (K2)
 - `__tests__/integration/` — routes 155–162 over HTTP
 - `__tests__/factories/` — a conversation, a message, a membership read
 
@@ -52,6 +64,10 @@ counts, the changes poll, one conversation, its change, take, release, mark read
   through route 159); the Instagram app's is taken over; a repeat take changes nothing.
 - **Every change bumps `updated_at`** — route 157's poll reads `(updated_at, id)` over
   `idx_instagram_conversations_changes`; every later writer (the intake, the senders, R8–R13) must bump it too.
-- **An erased contact's conversation reads as absent** — every read joins the live contact.
+- **An erased contact's conversation reads as absent** — every read joins the live contact; the contact erase
+  deletes it with its messages, notes and copied files, and Meta's data deletion does the same for the account's
+  (I-D6) — a deauthorize keeps them.
+- **Notices carry no text** (K2): a notice names the contact's username only; no log line carries message or note
+  text (`instagram-conversation-log-redaction.policy.unit.test.ts`).
 - **RLS:** the organization arm plus the maintenance arm (`app.global_retention_cleanup`) in `USING`; `WITH
   CHECK` the organization only (K3).

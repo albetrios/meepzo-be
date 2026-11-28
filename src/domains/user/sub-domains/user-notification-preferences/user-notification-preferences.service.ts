@@ -61,7 +61,7 @@ function expandKindItemsToRows(items: PutNotificationPreferencesInput['kinds']):
  *
  * @remarks
  * - **Algorithm:** `get` reads the person's stored rows inside `withAppDatabaseContext` (user
- *   scope, so RLS limits them to the owner) and folds them into the seven kinds with their
+ *   scope, so RLS limits them to the owner) and folds them into the nine kinds with their
  *   defaults. `put` validates, refuses a locked channel set off, expands each kind × channel to one
  *   row per type of the kind, and upserts them in the one transaction of the context, then answers
  *   the whole preferences object.

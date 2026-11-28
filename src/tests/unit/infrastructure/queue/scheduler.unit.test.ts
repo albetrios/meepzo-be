@@ -54,7 +54,7 @@ describe('infrastructure queue scheduler', () => {
   it('getScheduledJobs returns audit, session, stripe retention, audit export, tombstone retention, membership invitation expiry, idempotency, dlq depth, mail sweeper, upload pending sweep, stripe reclaim, webhook delivery reclaim, and audit-outbox drain jobs', async () => {
     const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const scheduledJobs = getScheduledJobs();
-    expect(scheduledJobs).toHaveLength(60);
+    expect(scheduledJobs).toHaveLength(61);
     expect(scheduledJobs.map((job) => job.queueName)).toEqual([
       'audit-retention',
       'audit-outbox-drain',
@@ -119,6 +119,8 @@ describe('infrastructure queue scheduler', () => {
       // backup check (WC-56) ride the same queue, every minute; the weekly summary's hourly sweep
       // (UN12) rides the notification queue.
       'instagram-webhook',
+      'instagram-webhook',
+      // feat-instagram-inbox R12 (WC-9): the team inbox's window-closing check, every five minutes.
       'instagram-webhook',
       'notification',
       // feat-instagram-dm-sending R47 (SN6, P94): the repair duties, one scheduler each, every
@@ -186,6 +188,20 @@ describe('infrastructure queue scheduler', () => {
       expect.objectContaining({
         queueName: 'notification',
         cronPattern: '3 * * * *',
+      }),
+    ]);
+  });
+
+  it('runs the team inbox window-closing check every five minutes on the intake queue (feat-instagram-inbox WC-9, R12)', async () => {
+    const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
+    const jobs = getScheduledJobs().filter(
+      (scheduledJob) => scheduledJob.jobName === 'check-conversation-window-closing',
+    );
+    expect(jobs).toEqual([
+      expect.objectContaining({
+        queueName: 'instagram-webhook',
+        schedulerId: 'instagram-conversation-window-check',
+        cronPattern: '*/5 * * * *',
       }),
     ]);
   });
@@ -417,20 +433,21 @@ describe('infrastructure queue scheduler', () => {
   it('registerScheduledJobs registers one repeatable job per cleanup queue when enabled', async () => {
     const { registerScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const schedulerHandle = await registerScheduledJobs();
-    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(60);
-    // Each scheduled job opens one Queue for upsert (60) + the reconcile pass opens one Queue per
+    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(61);
+    // Each scheduled job opens one Queue for upsert (61) + the reconcile pass opens one Queue per
     // unique queue name (37 — the channel connection token-check sweep (with the 10-minute webhook
     // subscription sweep, R40), the plan-state check, the export reclaim, the weekly summary's sweep
     // on the notification queue (R53) and the Instagram stuck-event pick-up ride queues no other
     // cron uses; the missed-comment sweep, the past-comments watch, the "next post" linking sweep,
-    // the owners' problem emails and the month notices' check ride the pick-up's queue; the sending
+    // the owners' problem emails, the month notices' check and the team inbox's window-closing check
+    // (feat-instagram-inbox R12) ride the pick-up's queue; the sending
     // repair queue carries sixteen duties (R52's two, R48's three watches, R47's eleven); the
     // partition upkeep's make and drop and the plain-table clean-up share one queue, R49 and R50), each closed in its own loop
     // iteration. The upsert queues are closed as soon as registration ends — not held open for the
     // life of the process.
-    expect(queueCloseMock).toHaveBeenCalledTimes(97);
+    expect(queueCloseMock).toHaveBeenCalledTimes(98);
     await schedulerHandle.close();
-    expect(queueCloseMock).toHaveBeenCalledTimes(97);
+    expect(queueCloseMock).toHaveBeenCalledTimes(98);
   });
 
   it('registerScheduledJobs does not instantiate queues when SCHEDULER_ENABLED is false', async () => {

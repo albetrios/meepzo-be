@@ -557,6 +557,30 @@ export class UploadService {
   }
 
   /**
+   * Tombstones the organization's copied Instagram DM files among `uploadPublicIds` (the
+   * `instagram-inbound-media` purpose, feat-instagram-inbox CV11) — the inbox's erase of a contact's
+   * conversation or of an account's conversations (Meta's data deletion, the organization delete).
+   *
+   * @remarks
+   * - **Algorithm:** one guarded `UPDATE` in the caller's organization context (the erase's own
+   *   transaction): live rows of the organization whose key sits under the purpose's prefix only —
+   *   a team member's `message-media` file is never touched.
+   * - **Failure modes:** a database error propagates and rolls the erase back.
+   * - **Side effects:** `deleted_at` on the rows; the storage objects go with the tombstone
+   *   retention, as every other tombstoned upload.
+   */
+  async tombstoneInstagramInboundFiles(options: {
+    organizationInternalId: number;
+    uploadPublicIds: readonly string[];
+  }): Promise<number> {
+    return this.repository.softDeleteOrganizationFilesByPublicIds({
+      organizationId: options.organizationInternalId,
+      publicIds: options.uploadPublicIds,
+      keyPrefix: UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix,
+    });
+  }
+
+  /**
    * Binds the organization's confirmed uploads among `fileKeys` to a record on its first attach
    * (C-2); a key already bound to another record is left as it is.
    *

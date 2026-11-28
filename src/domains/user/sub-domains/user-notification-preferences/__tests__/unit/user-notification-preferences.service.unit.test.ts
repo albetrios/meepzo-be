@@ -77,9 +77,9 @@ describe('UserNotificationPreferencesService', () => {
     vi.mocked(preferencesRepository.listByUserId).mockResolvedValue([preferenceRow] as never);
   });
 
-  it('get folds the stored rows into the seven kinds', async () => {
+  it('get folds the stored rows into the nine kinds', async () => {
     const result = await service.get(asUserScope('user_public'));
-    expect(result.kinds).toHaveLength(7);
+    expect(result.kinds).toHaveLength(9);
     const contactDetails = result.kinds.find((entry) => entry.kind === 'contact_details_left');
     expect(contactDetails?.channels[0]).toEqual({
       channel: 'EMAIL',

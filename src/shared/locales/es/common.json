@@ -54,7 +54,15 @@
     "ownerProblemPlanSwitchOffTitle": "Envío desactivado tras el cambio de plan",
     "ownerProblemPlanSwitchOffMessage": "@{{username}} supera los límites del nuevo plan y dejó de enviar. Elige qué cuentas siguen activas o mejora el plan.",
     "ownerProblemLongStopTitle": "El envío lleva más de una hora en pausa",
-    "ownerProblemLongStopMessage": "Los mensajes de @{{username}} llevan más de una hora en pausa. Abre la cuenta para ver por qué."
+    "ownerProblemLongStopMessage": "Los mensajes de @{{username}} llevan más de una hora en pausa. Abre la cuenta para ver por qué.",
+    "instagramConversationNewMessageTitle": "Nuevo mensaje de Instagram",
+    "instagramConversationNewMessageMessage": "@{{username}} envió un mensaje nuevo en la bandeja del equipo.",
+    "instagramConversationNewMessageUnnamedTitle": "Nuevo mensaje de Instagram",
+    "instagramConversationNewMessageUnnamedMessage": "Un contacto envió un mensaje nuevo en la bandeja del equipo.",
+    "instagramConversationWindowClosingTitle": "La ventana de respuesta se cierra",
+    "instagramConversationWindowClosingMessage": "Quedan menos de 2 horas para responder a @{{username}} antes de que Instagram cierre la ventana de la conversación.",
+    "instagramConversationWindowClosingUnnamedTitle": "La ventana de respuesta se cierra",
+    "instagramConversationWindowClosingUnnamedMessage": "Quedan menos de 2 horas para responder a un contacto antes de que Instagram cierre la ventana de la conversación."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "La llamada de Meta no coincide con ninguna cuenta",

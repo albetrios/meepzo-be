@@ -352,6 +352,10 @@ describe('Meta data deletion and contact erase flow (e2e, AC-26)', () => {
         ]);
         expect(rows.channel_connection_tokens).toEqual([]);
         expect(rows.instagram_media).toEqual([]);
+        // Her team-inbox conversations go too, with their messages and notes (feat-instagram-inbox I-D6).
+        expect(rows.instagram_conversations ?? []).toEqual([]);
+        expect(rows.instagram_conversation_messages ?? []).toEqual([]);
+        expect(rows.instagram_conversation_notes ?? []).toEqual([]);
         const audit = await readStagedAuditRows({
           organizationPublicId: (organizationId === team.organization.id ? team : formerTeam)
             .organization.public_id,

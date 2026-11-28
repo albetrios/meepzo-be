@@ -31,6 +31,9 @@ import type { MessageMonthNoticeService } from '@/domains/app/sub-domains/instag
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
 import { runInstagramOwnerProblemEmailJob } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js';
 import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
+import { InstagramConversationNoticeService } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
+import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
+import { runInstagramConversationWindowCheckJob } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.processor.js';
 import { runMessageMonthNoticeCheckJob } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js';
 import { runAutomationNextPostLinkingSweepJob } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.processor.js';
 import { createInstagramNextPostLinkingEnqueue } from './instagram-next-post-linking.processor.js';
@@ -78,7 +81,9 @@ export interface InstagramWebhookWorkerServices {
  *   and the linking sweep ({@link AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME}) run their
  *   channel-neutral processors with Instagram's task enqueues; the owners' problem emails
  *   ({@link INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME}) and the month notices' backup check
- *   ({@link MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME}) run every minute (WC-57, WC-56); `intake-tag-events` validates its payload
+ *   ({@link MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME}) run every minute (WC-57, WC-56); the team inbox's
+ *   window-closing check ({@link INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME}) every five minutes
+ *   (feat-instagram-inbox WC-9); `intake-tag-events` validates its payload
  *   and runs {@link processInstagramTagEventIntakeJob}; `intake-messages`, `intake-live` and
  *   `intake-comments` validate theirs and run {@link processInstagramWebhookIntakeJob} — every unit
  *   of work in a slot of the process's Instagram database limiter (`getInstagramDatabaseSlotLimiter`,
@@ -132,6 +137,12 @@ export function createInstagramWebhookWorker({
         const monthNotice = services.monthNotice;
         if (monthNotice === undefined) return { skipped: true };
         return runMessageMonthNoticeCheckJob({ monthNotice });
+      }
+      // The team inbox's window-closing check rides this queue too (feat-instagram-inbox WC-9, R12).
+      if (job.name === INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME) {
+        return runInstagramConversationWindowCheckJob({
+          notice: new InstagramConversationNoticeService(),
+        });
       }
       const jobId = job.id ?? INSTAGRAM_WEBHOOK_QUEUE_NAME;
       if (job.name === INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME) {

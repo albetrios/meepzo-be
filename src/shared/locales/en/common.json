@@ -54,7 +54,15 @@
     "ownerProblemPlanSwitchOffTitle": "Sending off after the plan change",
     "ownerProblemPlanSwitchOffMessage": "@{{username}} is over the new plan's limits and stopped sending. Choose which accounts stay on, or upgrade.",
     "ownerProblemLongStopTitle": "Sending has been paused for over an hour",
-    "ownerProblemLongStopMessage": "Messages from @{{username}} have been paused for over an hour. Open the account to see why."
+    "ownerProblemLongStopMessage": "Messages from @{{username}} have been paused for over an hour. Open the account to see why.",
+    "instagramConversationNewMessageTitle": "New Instagram message",
+    "instagramConversationNewMessageMessage": "@{{username}} sent a new message in the team inbox.",
+    "instagramConversationNewMessageUnnamedTitle": "New Instagram message",
+    "instagramConversationNewMessageUnnamedMessage": "A contact sent a new message in the team inbox.",
+    "instagramConversationWindowClosingTitle": "Reply window closing",
+    "instagramConversationWindowClosingMessage": "Less than 2 hours left to reply to @{{username}} before Instagram closes the conversation window.",
+    "instagramConversationWindowClosingUnnamedTitle": "Reply window closing",
+    "instagramConversationWindowClosingUnnamedMessage": "Less than 2 hours left to reply to a contact before Instagram closes the conversation window."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "Meta callback matched no account",

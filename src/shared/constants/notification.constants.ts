@@ -34,7 +34,7 @@ export const NOTIFICATION_TYPES = [
   'webhook.delivery_failed',
   // The organization's Instagram account must be connected again (launch IA9, D10).
   'instagram.reconnect_required',
-  // feat-instagram-dm-sending UN8 (P80): the nine types of the seven kinds below — 20 in all.
+  // feat-instagram-dm-sending UN8 (P80): the nine types of its seven kinds below; the inbox adds two.
   'automation.stopped',
   'contact.details_left',
   'membership.role_changed',
@@ -44,6 +44,9 @@ export const NOTIFICATION_TYPES = [
   'automation.backfill_done',
   'billing.trial_ending',
   'billing.plan_choice_required',
+  // feat-instagram-inbox CV10 (ROUTE row R12): the team inbox's two notices.
+  'instagram.conversation_new_message',
+  'instagram.conversation_window_closing',
 ] as const;
 
 /** A notification type accepted by notification preference / policy endpoints. */
@@ -75,6 +78,11 @@ export const NOTIFICATION_RECIPIENTS_RULE = {
   EVERY_MEMBER: 'every_member',
   /** Whoever started the run or the broadcast, plus the `subscription:manage` holders. */
   STARTER_AND_BILLING_MANAGERS: 'starter_and_billing_managers',
+  /**
+   * The member holding the conversation while still active, else the `contact:update` holders
+   * (feat-instagram-inbox CV10).
+   */
+  CONVERSATION_HOLDER_OR_CONTACT_EDITORS: 'conversation_holder_or_contact_editors',
 } as const;
 
 /** A value of {@link NOTIFICATION_RECIPIENTS_RULE}. */
@@ -93,8 +101,8 @@ export interface NotificationKindDefinition {
 }
 
 /**
- * The seven notification kinds a person switches per channel, in the settings screen's order
- * (feat-instagram-dm-sending UN9, D54, P87). Each type belongs to at most one kind; a type in no
+ * The nine notification kinds a person switches per channel, in the settings screen's order
+ * (feat-instagram-dm-sending UN9, D54, P87; the inbox's two last, feat-instagram-inbox CV10). Each type belongs to at most one kind; a type in no
  * kind (`system.*`, `security.alert`, `webhook.delivery_failed`) is not in the grid and always sent.
  * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`).
  */
@@ -157,6 +165,22 @@ export const NOTIFICATION_KINDS = [
     types: ['broadcast.done', 'automation.backfill_done'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.STARTER_AND_BILLING_MANAGERS,
     defaults: { EMAIL: false, IN_APP: true, WEB_PUSH: false },
+    lockedChannels: [],
+  },
+  {
+    // A new DM in the team inbox (feat-instagram-inbox CV10): in the app by default, not by email.
+    kind: 'instagram_conversation_new_message',
+    types: ['instagram.conversation_new_message'],
+    recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
+    defaults: { EMAIL: false, IN_APP: true, WEB_PUSH: false },
+    lockedChannels: [],
+  },
+  {
+    // A conversation waiting on the team with under 2 hours of Meta's window left (CV10).
+    kind: 'instagram_conversation_window_closing',
+    types: ['instagram.conversation_window_closing'],
+    recipientsRule: NOTIFICATION_RECIPIENTS_RULE.CONVERSATION_HOLDER_OR_CONTACT_EDITORS,
+    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
     lockedChannels: [],
   },
 ] as const satisfies readonly NotificationKindDefinition[];

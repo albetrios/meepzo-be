@@ -507,6 +507,11 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── instagram-conversation.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── instagram-conversation-erasure.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-erasure.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-log-redaction.policy.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-notice.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-notice.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.schema.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.serializer.unit.test.ts
     │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
@@ -549,6 +554,14 @@ src/
     │   │   │   │   ├── instagram-conversation-note.service.ts
     │   │   │   │   ├── instagram-conversation-note.types.ts
     │   │   │   │   └── instagram-conversation-note.validator.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-conversation-window-check.constants.ts
+    │   │   │   │   └── instagram-conversation-window-check.processor.ts
+    │   │   │   ├── instagram-conversation-erasure.repository.ts
+    │   │   │   ├── instagram-conversation-erasure.service.ts
+    │   │   │   ├── instagram-conversation-notice.constants.ts
+    │   │   │   ├── instagram-conversation-notice.repository.ts
+    │   │   │   ├── instagram-conversation-notice.service.ts
     │   │   │   ├── instagram-conversation.constants.ts
     │   │   │   ├── instagram-conversation.controller.ts
     │   │   │   ├── instagram-conversation.dto.ts

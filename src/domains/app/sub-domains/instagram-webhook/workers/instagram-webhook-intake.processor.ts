@@ -1005,6 +1005,9 @@ async function runEventTransaction({
           await services.instagramConversationMessageService?.recordInboundMessage({
             databaseHandle,
             organizationId,
+            noticeScope: PRINCIPAL_SCOPE.JOB({
+              organizationPublicId: context.organizationPublicId,
+            }),
             channelAccountId: account.channelAccountId,
             contactId: recorded.contact.id,
             message: conversationMessage,

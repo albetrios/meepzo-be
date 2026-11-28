@@ -9,6 +9,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * automations' past-comments watch and "next post" linking sweep (WC-41, WC-43 — R41).
  */
 
+const { runConversationWindowCheckMock } = vi.hoisted(() => ({
+  runConversationWindowCheckMock: vi.fn(async (..._arguments: unknown[]) => ({ checkedCount: 0 })),
+}));
+
 const { runOwnerProblemJobMock, runMonthNoticeCheckMock } = vi.hoisted(() => ({
   runOwnerProblemJobMock: vi.fn(async (..._arguments: unknown[]) => ({ toldCount: 0 })),
   runMonthNoticeCheckMock: vi.fn(async (..._arguments: unknown[]) => ({ checkedCount: 0 })),
@@ -152,6 +156,19 @@ vi.mock(
   () => ({
     runInstagramOwnerProblemEmailJob: (...arguments_: unknown[]) =>
       runOwnerProblemJobMock(...arguments_),
+  }),
+);
+
+// The team inbox's window-closing check (feat-instagram-inbox WC-9, R12): routed on its name.
+vi.mock(
+  '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js',
+  () => ({ InstagramConversationNoticeService: class {} }),
+);
+vi.mock(
+  '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.processor.js',
+  () => ({
+    runInstagramConversationWindowCheckJob: (...arguments_: unknown[]) =>
+      runConversationWindowCheckMock(...arguments_),
   }),
 );
 
@@ -323,6 +340,17 @@ describe('instagram-webhook.worker', () => {
     await workerState.processor?.({ id: 'repeat:6', name: 'check-month-limit-notices', data: {} });
     // No month-notice service was given to this worker: the check has nothing to tell.
     expect(runMonthNoticeCheckMock).not.toHaveBeenCalled();
+    expect(parseJobDataMock).not.toHaveBeenCalled();
+    expect(intakeJobMock).not.toHaveBeenCalled();
+  });
+
+  it('routes the team inbox window-closing check on its job name, without a payload (feat-instagram-inbox WC-9, R12)', async () => {
+    await workerState.processor?.({
+      id: 'repeat:7',
+      name: 'check-conversation-window-closing',
+      data: {},
+    });
+    expect(runConversationWindowCheckMock).toHaveBeenCalledTimes(1);
     expect(parseJobDataMock).not.toHaveBeenCalled();
     expect(intakeJobMock).not.toHaveBeenCalled();
   });

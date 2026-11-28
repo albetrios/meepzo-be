@@ -635,12 +635,14 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     });
   }
 
-  describe("Meta's data deletion (AC-12.7; D22, D24)", () => {
-    it("erases the account's token, profile and posts, and touches no contact, run, log or event", async () => {
+  describe("Meta's data deletion (AC-12.7; D22, D24; feat-instagram-inbox I-D6)", () => {
+    it("erases the account's token, profile, posts and team-inbox conversations, and touches no contact, run, log or event", async () => {
       const team = await connectInstagramTeam(app);
       mockInstagramConversation({ instagramAppUserId: team.profile.id, people: [JORDAN] });
       const automations = await historyAutomations({ team });
       const { waitingRun } = await writeHistory({ app, team, person: JORDAN, automations });
+      // Her team-inbox conversation, message and note (feat-instagram-inbox R2–R4) — Meta's deletion erases them (I-D6).
+      await writeConversationHistory(team.organization.id);
       const {
         instagram_accounts: _account,
         channel_accounts: _channelAccounts,
@@ -648,10 +650,14 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         channel_connection_tokens: tokensBefore,
         instagram_media: postsBefore,
         instagram_send_lanes: lanesBefore,
+        instagram_conversations: conversationsBefore,
+        instagram_conversation_messages: _conversationMessagesBefore,
+        instagram_conversation_notes: _conversationNotesBefore,
         ...before
       } = await readAppRowsOfOrganization(team.organization.id);
       expect(tokensBefore).toHaveLength(1);
       expect(postsBefore).toHaveLength(2);
+      expect(conversationsBefore?.length ?? 0).toBeGreaterThan(0);
 
       const signedDeletion = signMetaDataDeletion(team);
       const response = await requestMetaDataDeletion(team, signedDeletion);
@@ -665,8 +671,15 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         channel_connection_tokens: tokens,
         instagram_media: posts,
         instagram_send_lanes: lanes,
+        instagram_conversations: conversations,
+        instagram_conversation_messages: conversationMessages,
+        instagram_conversation_notes: conversationNotes,
         ...untouched
       } = after;
+      // Her team-inbox conversation goes with its messages and notes (I-D6, CV11).
+      expect(conversations ?? []).toEqual([]);
+      expect(conversationMessages ?? []).toEqual([]);
+      expect(conversationNotes ?? []).toEqual([]);
       // The extension's profile is erased; its status is the channel account's (R6).
       expect(accounts).toEqual([
         expect.objectContaining({ username: null, profile_erased_at: expect.any(String) }),
@@ -759,10 +772,14 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         });
       // Inside the tombstone window the other rows wait.
       expect(await purge()).toMatchObject({ deletedCount: 0 });
+      // The account's revoke erases its token, posts and team-inbox conversations at once (I-D6, R13).
       expect(await countAppRowsOfOrganization(team.organization.id)).toEqual({
         ...counts,
         channel_connection_tokens: 0,
         instagram_media: 0,
+        instagram_conversations: 0,
+        instagram_conversation_messages: 0,
+        instagram_conversation_notes: 0,
       });
       const pastTheWindow = daysBefore({
         from: new Date(),

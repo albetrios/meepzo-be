@@ -12,7 +12,7 @@ function channelOf(
 }
 
 describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
-  it('answers the seven kinds in the screen order, each with EMAIL, IN_APP, WEB_PUSH', () => {
+  it('answers the nine kinds in the screen order, each with EMAIL, IN_APP, WEB_PUSH', () => {
     const output = serializeNotificationPreferences([]);
     expect(output.kinds.map((entry) => entry.kind)).toEqual([
       'automation_problem',
@@ -22,6 +22,8 @@ describe('serializeNotificationPreferences (route 135, UN9, UN10)', () => {
       'billing',
       'weekly_summary',
       'broadcast_or_past_comments_done',
+      'instagram_conversation_new_message',
+      'instagram_conversation_window_closing',
     ]);
     for (const entry of output.kinds) {
       expect(entry.channels.map((channel) => channel.channel)).toEqual([

@@ -93,7 +93,7 @@ import {
   enqueueInstagramTagEventIntake,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
 } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
-import { broadcastSendQueue } from '@/domains/app/app.tasks.js';
+import { broadcastSendQueue, instagramInboundFileCopyQueue } from '@/domains/app/app.tasks.js';
 import { createAppPartitionUpkeepWorker } from '@/domains/app/workers/app-partition-upkeep.worker.js';
 import { APP_PARTITION_UPKEEP_QUEUE_NAME } from '@/domains/app/workers/app-partition-upkeep.constants.js';
 import { createNotificationRetentionWorker } from '@/domains/notify/sub-domains/notification/workers/notification-retention.worker.js';
@@ -535,6 +535,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           intake: {
             // The team inbox's one writer of her messages and the Instagram-app echoes (R8, K1).
             instagramConversationMessageService: appDomain.instagramConversationMessageService,
+            // Her message's files copied after the commit (WC-6, R11).
+            inboundFileCopyQueue: instagramInboundFileCopyQueue,
             instagramAccountService: appDomain.instagramAccountService,
             channelAccountService: appDomain.channelAccountService,
             broadcastRecipientService: appDomain.broadcastRecipientService,
@@ -622,6 +624,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'missed-comment-check': SEND_CLAIM_PLAN_GATE,
       'automation-backfill-read': { gates: ['feature:past_comments'] },
       'next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
+      // A DM file she sent, copied from Meta into our storage (feat-instagram-inbox R11, WC-6).
+      'inbound-file-copy': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
     },
     family: 'instagram',
     logLabel: 'Instagram task worker',
@@ -844,6 +848,9 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'repair-broadcast-end': { open: PLAN_GATE_OPEN_REASON.REMOVING },
       'repair-tag-event-pickup': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'repair-open-run-keys': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
+      // The team inbox's upkeep (feat-instagram-inbox R11): idle release, snooze wake-up, stuck team
+      // replies, late file copies — hands work back, sends nothing.
+      'repair-inbox-upkeep': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'outage-check': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
       'live-check': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
       'waiting-estimate': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
@@ -886,6 +893,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           broadcastSendQueue,
           tagIntakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
           openKeyRunService: appDomain.automationRunService,
+          inboxCopyQueue: instagramInboundFileCopyQueue,
           runInDatabaseSlot,
         }),
         watch: {

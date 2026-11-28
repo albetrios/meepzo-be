@@ -196,6 +196,7 @@ const ALL_FIELDS = [
   'messaging_postbacks',
   'messaging_referral',
   'message_reactions',
+  'messaging_seen',
 ];
 
 beforeEach(() => {
@@ -215,7 +216,7 @@ beforeEach(() => {
 });
 
 describe('the account set-up (WC-30, AC-1.7)', () => {
-  it('subscribes the six fields, stamps the account, writes its starter questions and probes once', async () => {
+  it('subscribes the seven fields, stamps the account, writes its starter questions and probes once', async () => {
     listLiveStarterQuestions.mockResolvedValue([
       { automationPublicId: 'aut_one', questions: ['Price?', 'Shipping?'] },
     ]);

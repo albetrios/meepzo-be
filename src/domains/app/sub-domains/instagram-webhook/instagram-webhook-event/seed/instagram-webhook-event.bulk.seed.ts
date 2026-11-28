@@ -233,6 +233,35 @@ const SEEDED_EVENT_TEMPLATES: readonly SeededEventTemplate[] = [
         },
       }),
   },
+  // Her unsend and her read receipt (feat-instagram-inbox R11): applied to the team inbox only.
+  {
+    eventKind: 'unsent',
+    eventKey: 'unsent:seed-mid-message',
+    status: 'processed',
+    skipReason: null,
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: true,
+    buildPayload: (parties) =>
+      messagingItem({
+        parties,
+        item: { message: { mid: 'seed-mid-message', is_deleted: true } },
+      }),
+  },
+  {
+    eventKind: 'seen',
+    eventKey: 'seen:seed-mid-echo',
+    status: 'processed',
+    skipReason: null,
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: true,
+    buildPayload: (parties) =>
+      messagingItem({
+        parties,
+        item: { read: { mid: 'seed-mid-echo' } },
+      }),
+  },
   {
     eventKind: 'unknown',
     eventKey: 'change:mentions:seed',

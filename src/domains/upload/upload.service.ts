@@ -505,6 +505,132 @@ export class UploadService {
   }
 
   /**
+   * Stores a file a contact sent in an Instagram DM, copied by the inbox's copy job
+   * (feat-instagram-inbox WC-6, I-D7 — ROUTE row R11): the `instagram-inbound-media` purpose,
+   * written by the server only.
+   *
+   * @remarks
+   * - **Algorithm:** the type (parameters dropped, lower case) must be one the purpose allows, the
+   *   bytes within its cap for that type and starting as that type does (magic bytes); the object
+   *   goes to `instagram-inbound-media/<organization public id>/<uuid><ext>`, then one `UPLOADED` row
+   *   with no user (in the caller's organization context).
+   * - **Failure modes:** answers `refused` (`type`, `size`, `content`) and stores nothing; a storage
+   *   or database error propagates (the copy job retries; an object without its row is the pending
+   *   sweep's to remove).
+   * - **Side effects:** one PUT on the object store; one upload row.
+   */
+  async storeInboundMessageFile(options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    contentType: string;
+    body: Buffer;
+  }): Promise<
+    | { kind: 'stored'; uploadPublicId: string }
+    | { kind: 'refused'; reason: 'type' | 'size' | 'content' }
+  > {
+    const purpose = UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA;
+    const config = UPLOAD_PURPOSE_CONFIG[purpose];
+    const contentType = options.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!config.allowedTypes.includes(contentType)) return { kind: 'refused', reason: 'type' };
+    if (options.body.length > getUploadMaxSizeForContentType({ purpose, contentType })) {
+      return { kind: 'refused', reason: 'size' };
+    }
+    if (!verifyFileMagicBytes({ buffer: options.body, contentType })) {
+      return { kind: 'refused', reason: 'content' };
+    }
+    const bucket = getEnv().S3_BUCKET;
+    if (!bucket) throw new ConfigurationError('S3_BUCKET is not configured');
+    const fileName = `instagram-${randomUUID()}${getCanonicalExtensionForContentType(contentType)}`;
+    const fileKey = `${config.keyPrefix}/${options.scope.organizationPublicId}/${fileName}`;
+    await this.objectStorage.putObject({ key: fileKey, body: options.body, contentType });
+    const row = await withAppDatabaseContext({
+      scope: options.scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          options.scope.organizationPublicId,
+        );
+        return this.repository.create({
+          user_id: null,
+          organization_id: organization.id,
+          file_name: fileName,
+          file_key: fileKey,
+          mime_type: contentType,
+          file_size: options.body.length,
+          storage_provider: 's3',
+          bucket,
+          status: UPLOAD_STATUS.UPLOADED,
+        });
+      },
+    });
+    return { kind: 'stored', uploadPublicId: row.public_id };
+  }
+
+  /**
+   * Short-lived read links of the organization's copied DM files by upload public id (route 164's
+   * attachments — feat-instagram-inbox R11); a file that is gone, another organization's or another
+   * purpose's has no link.
+   *
+   * @remarks
+   * - **Algorithm:** each live, `UPLOADED` row of the organization whose key sits under its
+   *   `instagram-inbound-media/<organization public id>/` gets a presigned GET valid
+   *   {@link PRESIGNED_URL_EXPIRY_SECONDS}. Runs in the caller's organization context.
+   * - **Failure modes:** a presign error propagates (signing is local).
+   * - **Side effects:** none.
+   */
+  async createInboundMessageFileReadUrls(options: {
+    organizationId: number;
+    organizationPublicId: string;
+    uploadPublicIds: readonly string[];
+  }): Promise<Map<string, string>> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/${options.organizationPublicId}/`;
+    const links = new Map<string, string>();
+    for (const uploadPublicId of new Set(options.uploadPublicIds)) {
+      const row = await this.repository.findByPublicId(uploadPublicId, options.organizationId);
+      if (
+        !row ||
+        row.status !== UPLOAD_STATUS.UPLOADED ||
+        !row.file_key.startsWith(prefix) ||
+        row.file_key.includes('..')
+      ) {
+        continue;
+      }
+      links.set(
+        uploadPublicId,
+        await this.objectStorage.createPresignedDownloadUrl({
+          key: row.file_key,
+          expiresInSeconds: PRESIGNED_URL_EXPIRY_SECONDS,
+          fileName: row.file_name,
+        }),
+      );
+    }
+    return links;
+  }
+
+  /**
+   * Removes copied DM files (an unsent message — feat-instagram-inbox R11): each object deleted and
+   * its row tombstoned; a file already gone, another organization's or another purpose's is left.
+   *
+   * @remarks
+   * - **Algorithm:** in the caller's organization context, each row under the organization's
+   *   `instagram-inbound-media/` prefix: the object DELETE, then the row's soft delete.
+   * - **Failure modes:** a storage or database error propagates (the caller logs; the 12-month
+   *   retention removes what is left).
+   * - **Side effects:** object DELETEs; row tombstones.
+   */
+  async deleteInboundMessageFiles(options: {
+    organizationId: number;
+    organizationPublicId: string;
+    uploadPublicIds: readonly string[];
+  }): Promise<void> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/${options.organizationPublicId}/`;
+    for (const uploadPublicId of new Set(options.uploadPublicIds)) {
+      const row = await this.repository.findByPublicId(uploadPublicId, options.organizationId);
+      if (!row || row.deleted_at !== null || !row.file_key.startsWith(prefix)) continue;
+      await this.objectStorage.deleteObject(row.file_key);
+      await this.repository.softDeleteById(row.id);
+    }
+  }
+
+  /**
    * The organization's message file by its upload public id, ready to send — or `null` when it is
    * not usable: another organization's, another purpose, not confirmed (pending or failed), or
    * deleted. The one read the automation go-live check (R13) and the Instagram attachment task

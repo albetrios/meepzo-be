@@ -42,7 +42,7 @@ type RepairTarget = { organizationPublicId: string; month: string };
 
 /**
  * Runs one repair duty of the sending repair queue (routes-final § 6 SN6, P94): one of ROUTE row
- * R47's eleven every-minute repairs (handed to `runInstagramSendRepairDuty` with
+ * R47's twelve every-minute repairs (handed to `runInstagramSendRepairDuty` with
  * `sendRepairDuties`), or one of R52's two — the month wake's check (`repair-month-wake`, WC-37)
  * or the plan-stop backup (`repair-plan-stops`, WC-38).
  *

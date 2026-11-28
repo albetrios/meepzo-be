@@ -500,7 +500,7 @@ No Meta call runs inside the database context: read, close the unit of work, cal
 - **Meta down or throttling on the code exchange** → `503 instagram_unavailable` with `Retry-After`; **once the one-time code is spent** → `409 instagram_connect_restart_required` (D56); **a `META_*` setting unset** → `503 instagram_not_configured`.
 - **The picks exceed the plan's `channel_accounts_max`** → `409 plan_account_limit` + `limit`, `used`, `plan_room`, nothing saved; two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
 - **The connection is `error` or `revoked`, or Meta refuses its token on the pick** → `409 channel_connection_not_connected`: reconnect first.
-- **The set-up fails after the pick's commit** → never fails the pick: the `instagram-account-setup` task (six webhook fields, starter questions, message-access probe) tries again after 1, 5, 15, 60 minutes, then hourly, and emails the owners once after the 60-minute try; the account shows `is_webhook_subscribed: false` meanwhile, and the 10-minute subscription check starts the set-up again (feat-instagram-dm-sending R40, P409).
+- **The set-up fails after the pick's commit** → never fails the pick: the `instagram-account-setup` task (seven webhook fields, starter questions, message-access probe) tries again after 1, 5, 15, 60 minutes, then hourly, and emails the owners once after the 60-minute try; the account shows `is_webhook_subscribed: false` meanwhile, and the 10-minute subscription check starts the set-up again (feat-instagram-dm-sending R40, P409).
 - **No `channel-account:manage`** → `403 missing_permission`; **a personal organization** → `422`; **a missing or reused `X-Idempotency-Key`** on the callback or the pick → `422`.
 
 ## instagram-account-health-flow
@@ -712,7 +712,7 @@ sequenceDiagram
     else an organization
       Receiver->>DB: SET LOCAL statement_timeout = 3 s (the unit's first statement)
       Receiver->>Account: account state in its VERIFIED scope (status, automation switch, both ids, cha_ id)
-      Receiver->>Receiver: classify every item — read receipts dropped; our own echoes dropped (own-message lookup, R19)
+      Receiver->>Receiver: classify every item — read receipts, edits, unsends kept for the inbox (R11); our own echoes dropped (own-message lookup, R19)
       Receiver->>Events: recordReceivedEvents — 8-day replay guard, keys ON CONFLICT DO NOTHING, then only the new keys' events; COMMIT
       Receiver->>Receiver: after commit — one intake job per kind group that got events (the rows stay received, S25)
     end

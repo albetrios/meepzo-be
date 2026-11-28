@@ -539,7 +539,7 @@ describe('Instagram webhook — routes 16–17', () => {
       ]);
     });
 
-    it('saves each kind as 5.A.10 says: own comment and edit skipped, a hand-typed echo and a reaction received, a read receipt never (WH8, WHC5)', async () => {
+    it('saves each kind as 5.A.10 says: own comment skipped, a hand-typed echo, a reaction, a read receipt and an edit received (WH8, WHC5; the inbox R11)', async () => {
       const rawBody = deliveryBody({
         changes: [
           {
@@ -577,10 +577,11 @@ describe('Instagram webhook — routes 16–17', () => {
         { event_kind: 'unknown', skip_reason: 'unsupported', status: 'skipped' },
         // Not one of our sent messages (the own-message lookup, R19) — the owner's quiet time.
         { event_kind: 'echo', skip_reason: null, status: 'received' },
+        // Her read receipt and her edit go to the team inbox (CV9, WC-2 — R11).
+        { event_kind: 'seen', skip_reason: null, status: 'received' },
         { event_kind: 'reaction', skip_reason: null, status: 'received' },
-        { event_kind: 'edit', skip_reason: 'edit', status: 'skipped' },
+        { event_kind: 'edit', skip_reason: null, status: 'received' },
       ]);
-      expect(events.some((event) => event.event_key.startsWith('read:'))).toBe(false);
     });
 
     it('saves nothing for the echo of our own sent message, found by its Meta id (WH9 step 3, WHQ1, P62, AC-16.3)', async () => {

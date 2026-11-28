@@ -14,6 +14,16 @@ import { automations } from '@/domains/app/sub-domains/automation/automation.sch
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message.schema.js';
 
+/**
+ * The month split key `sent_at` matched within its millisecond: a key read back into a JS `Date`
+ * keeps milliseconds while Postgres stores microseconds, so an exact `=` would miss a row written
+ * with `now()`. A half-open range keeps partition pruning.
+ */
+function sentAtKeyMatches(sentAt: Date): SQL {
+  return sql`${instagram_conversation_messages.sent_at} >= ${sentAt.toISOString()}::timestamptz
+    AND ${instagram_conversation_messages.sent_at} < ${sentAt.toISOString()}::timestamptz + interval '1 millisecond'`;
+}
+
 /** One `app.instagram_conversation_messages` row as Drizzle reads it. */
 export type InstagramConversationMessageRow = typeof instagram_conversation_messages.$inferSelect;
 
@@ -292,9 +302,170 @@ export class InstagramConversationMessageRepository {
         and(
           eq(instagram_conversation_messages.organization_id, organizationId),
           eq(instagram_conversation_messages.id, messageId),
-          eq(instagram_conversation_messages.sent_at, sentAt),
+          sentAtKeyMatches(sentAt),
           sql`${instagram_conversation_messages.send_status} = 'sending'`,
         ),
       );
+  }
+
+  /** One message by its key — the copy job's and a change's read (ROUTE row R11). */
+  async findById({
+    organizationId,
+    messageId,
+    sentAt,
+  }: {
+    organizationId: number;
+    messageId: number;
+    sentAt: Date;
+  }): Promise<InstagramConversationMessageRow | null> {
+    const rows = await this.db()
+      .select()
+      .from(instagram_conversation_messages)
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.id, messageId),
+          sentAtKeyMatches(sentAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /** One message by its public id and `sent_at` (the copy job's key). */
+  async findByPublicId({
+    organizationId,
+    publicId,
+    sentAt,
+  }: {
+    organizationId: number;
+    publicId: string;
+    sentAt: Date;
+  }): Promise<InstagramConversationMessageRow | null> {
+    const rows = await this.db()
+      .select()
+      .from(instagram_conversation_messages)
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.public_id, publicId),
+          sentAtKeyMatches(sentAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /** Her edit (WC-2): the new text, `is_edited`, `edited_at`; an unsent message stays unsent. */
+  async applyEdit({
+    organizationId,
+    messageId,
+    sentAt,
+    text,
+    editedAt,
+  }: {
+    organizationId: number;
+    messageId: number;
+    sentAt: Date;
+    text: string | null;
+    editedAt: Date;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_conversation_messages)
+      .set({ text, is_edited: true, edited_at: editedAt })
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.id, messageId),
+          sentAtKeyMatches(sentAt),
+          eq(instagram_conversation_messages.is_unsent, false),
+        ),
+      )
+      .returning({ id: instagram_conversation_messages.id });
+    return rows.length > 0;
+  }
+
+  /** Her unsend (WC-2): the text and the files erased, `is_unsent`; answers the files it held. */
+  async applyUnsent({
+    organizationId,
+    messageId,
+    sentAt,
+  }: {
+    organizationId: number;
+    messageId: number;
+    sentAt: Date;
+  }): Promise<InstagramConversationMessageRow['attachments'] | null> {
+    const before = await this.findById({ organizationId, messageId, sentAt });
+    if (before === null || before.is_unsent) return null;
+    await this.db()
+      .update(instagram_conversation_messages)
+      .set({ text: null, attachments: [], is_unsent: true })
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.id, messageId),
+          sentAtKeyMatches(sentAt),
+        ),
+      );
+    return before.attachments;
+  }
+
+  /**
+   * Her read receipt (CV9): `seen_at` on every outbound message of the conversation sent up to
+   * `upToSentAt` that has none yet; answers how many.
+   */
+  async markSeenUpTo({
+    organizationId,
+    conversationId,
+    upToSentAt,
+    seenAt,
+  }: {
+    organizationId: number;
+    conversationId: number;
+    upToSentAt: Date;
+    seenAt: Date;
+  }): Promise<number> {
+    const rows = await this.db()
+      .update(instagram_conversation_messages)
+      .set({ seen_at: seenAt })
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.instagram_conversation_id, conversationId),
+          sql`${instagram_conversation_messages.sender_type} <> 'contact'`,
+          sql`${instagram_conversation_messages.seen_at} IS NULL`,
+          // Up to and including the read message's own millisecond (the key's precision, see above).
+          sql`${instagram_conversation_messages.sent_at} < ${upToSentAt.toISOString()}::timestamptz + interval '1 millisecond'`,
+        ),
+      )
+      .returning({ id: instagram_conversation_messages.id });
+    return rows.length;
+  }
+
+  /** The copy job's write (WC-6): the message's files with our copies' upload ids. */
+  async setAttachments({
+    organizationId,
+    messageId,
+    sentAt,
+    attachments,
+  }: {
+    organizationId: number;
+    messageId: number;
+    sentAt: Date;
+    attachments: InstagramConversationMessageRow['attachments'];
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_conversation_messages)
+      .set({ attachments })
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.id, messageId),
+          sentAtKeyMatches(sentAt),
+          eq(instagram_conversation_messages.is_unsent, false),
+        ),
+      )
+      .returning({ id: instagram_conversation_messages.id });
+    return rows.length > 0;
   }
 }

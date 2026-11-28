@@ -11,18 +11,23 @@ function isoOrNull(value: Date | null): string | null {
 }
 
 /**
- * A file's link at `now` (2.B.6): Meta's link while it lives — our copy's short-lived link joins
- * when the copy job lands (ROUTE row R11); an unsent message shows none.
+ * A file's link at `now` (2.B.6): our copy's short-lived link once the copy job stored it (ROUTE
+ * row R11), else Meta's link while it lives; an unsent message shows none.
  */
 function attachmentOutputs({
   row,
   now,
+  copy_links,
 }: {
   row: InstagramConversationMessageViewRow;
   now: Date;
+  copy_links: ReadonlyMap<string, string>;
 }): InstagramConversationMessageAttachmentOutput[] {
   if (row.is_unsent) return [];
   return row.attachments.map((attachment) => {
+    const copyLink =
+      attachment.upload_id === null ? undefined : copy_links.get(attachment.upload_id);
+    if (copyLink !== undefined) return { type: attachment.type, url: copyLink };
     const expiresAt =
       attachment.meta_url_expires_at === null ? null : new Date(attachment.meta_url_expires_at);
     const isMetaLinkLive =
@@ -48,16 +53,19 @@ function memberName(row: InstagramConversationMessageViewRow): string | null {
 export function serializeInstagramConversationMessage({
   row,
   now,
+  copy_links = new Map(),
 }: {
   row: InstagramConversationMessageViewRow;
   now: Date;
+  /** Our copies' read links by `upl_…` (route 164, R11); empty → Meta's links only. */
+  copy_links?: ReadonlyMap<string, string>;
 }): InstagramConversationMessageOutput {
   return {
     id: row.public_id,
     sender_type: row.sender_type as InstagramConversationSenderType,
     kind: row.kind,
     text: row.is_unsent ? null : row.text,
-    attachments: attachmentOutputs({ row, now }),
+    attachments: attachmentOutputs({ row, now, copy_links }),
     reply_to_message_id: row.reply_to_public_id,
     reaction: row.reaction === null ? null : { emoji: row.reaction.emoji },
     automation:

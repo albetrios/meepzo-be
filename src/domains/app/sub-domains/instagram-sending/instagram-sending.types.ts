@@ -359,7 +359,12 @@ export type InstagramSendResult =
          * A counted DM: the month moved near its limit between the claim's free read and its check —
          * the next try takes the month lock (the hard cap, SN8).
          */
-        | 'month_busy';
+        | 'month_busy'
+        /**
+         * Her conversation is taken in the team inbox (feat-instagram-inbox CV4, WC-14): every DM to
+         * her waits until it is released.
+         */
+        | 'conversation_taken';
     }
   | {
       kind: 'done';

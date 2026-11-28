@@ -23,8 +23,14 @@ account's Instagram-app echoes, the sender's result save writing what an automat
   look-up and insert, an in-flight team reply, a team reply's result
 - `instagram-conversation-message.service.ts` — routes 163–166 and mark seen on open through the guards (the window,
   the account's hard stops, Meta's usage), and the one writer the intake and the result save call
-  (`InstagramConversationMessageRecorder`)
+  (`InstagramConversationMessageRecorder` — her message, an Instagram-app echo with its takeover, the result
+  save's DM, and her edit / unsend / read receipt — R11), the file copy and route 164's links to our copies
 - `instagram-conversation-message.util.ts` — the list preview cut to whole characters
+- `instagram-inbound-file.util.ts` — the copy job's download of a DM file from Meta's link (`meta-cdn`, Meta's
+  file hosts only, 25 MB) (R11)
+- `queues/instagram-inbound-file-copy.job.schema.ts` / `workers/instagram-inbound-file-copy.processor.ts` — the
+  `inbound-file-copy` task on `instagram-tasks`: her files copied into the `instagram-inbound-media` upload
+  purpose, added after the intake's commit and re-added by the inbox upkeep (WC-6, I-D7 — R11)
 - `instagram-conversation-message.controller.ts` / `.routes.ts` / `.dto.ts` / `.validator.ts` / `.serializer.ts` /
   `.types.ts` — routes 163–166
 - `__tests__/unit/` — the table's database suite, the validator and the serializer

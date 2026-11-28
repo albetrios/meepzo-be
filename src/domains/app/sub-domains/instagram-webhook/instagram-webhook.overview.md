@@ -7,7 +7,7 @@ Parent: [App](../../app.overview.md)
 ## Purpose
 
 Meta's Instagram webhook for the app domain (feat-instagram-dm-sending routes-final § 5, WH1): Meta
-checks the subscription (route 60) and delivers the six subscribed fields — comments, Live comments,
+checks the subscription (route 60) and delivers the seven subscribed fields — comments, Live comments,
 messages, postbacks, referrals, reactions (route 61) — at the Instagram object's own Meta webhook
 path, `/social/channel-connections/meta/webhooks/instagram` (P53); the receiver **saves only**: each
 event once, before Meta gets its answer (keys first, then the events of only the new keys, the 8-day
@@ -36,8 +36,8 @@ service.
 - `instagram-webhook.controller.ts` — the two handlers; both answer `200 text/plain` (the echoed
   challenge, `OK`) with `raw_response`
 - `instagram-webhook.service.ts` — the subscription check (WH4) and the save of a delivery (WH9):
-  the store unit capped at 3 s (`INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS`, WH2), read receipts and our own
-  echoes dropped (the `InstagramOwnSentMessageLookup` port — sub-domain 6's
+  the store unit capped at 3 s (`INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS`, WH2), a read receipt without its
+  message id and our own echoes dropped (the `InstagramOwnSentMessageLookup` port — sub-domain 6's
   `InstagramOutgoingMessageService.findOwnSentMessageIds`, wired since ROUTE row R19 — a Postgres lookup of
   the echo's `mid` in `app.instagram_outgoing_messages`, P62), the rest handed to `InstagramWebhookEventService.recordReceivedEvents`
 - `instagram-webhook-ingress.plugin.ts` — `X-Hub-Signature-256` over the raw body with the Meta app
@@ -47,7 +47,9 @@ service.
   traffic (`instagramWebhookUnsignedRateLimit`, 1,200 a minute, S9) — a validly signed one never;
   mirrors the Stripe receiver's plugin
 - `instagram-webhook-event-classifier.util.ts` — the one pure classifier: each item's kind, key,
-  skip reason, contact and time, `null` for a read receipt (WH8, the table in 5.A.10)
+  skip reason, contact and time, `null` for a read receipt without the message id it read (WH8, the table
+  in 5.A.10); a read receipt is `seen`, an unsend `unsent` and an edit `edit`, all `received` for the team
+  inbox (feat-instagram-inbox R11)
 - `instagram-webhook-event-dispatch.util.ts` — the inbound seam's map (WH27,
   `INSTAGRAM_INBOUND_EVENT_KIND_OF`: each saved kind → its `ChannelInboundEventKind`; `edit` and
   `unknown` never cross) and the one pure reader of a saved event (the person and the item's ids
@@ -117,8 +119,8 @@ service.
   the workers already run in separate processes.
 - **Saved once, before the answer; saved only** (WH9, P32): per entry one unit of work in the
   organization's `PRINCIPAL_SCOPE.VERIFIED` scope whose first statement caps each statement at 3 s
-  (`statement_timeout`); the account's state; every item classified; read receipts and our own
-  echoes dropped; then 5.B's store function — the 8-day replay guard, the keys
+  (`statement_timeout`); the account's state; every item classified; a read receipt without its
+  message id and our own echoes dropped; then 5.B's store function — the 8-day replay guard, the keys
   (`app.instagram_webhook_event_keys`, `ON CONFLICT DO NOTHING`), then only the new keys' events. A
   repeat delivery saves nothing; nothing is kept in Redis (no buffer, P32).
 - **A messaging item marks the account** (P358): an entry with a messaging kind
@@ -146,8 +148,9 @@ service.
   account's events are saved `received` (they wait in its stopped lanes); the automation switch off
   saves them `skipped` `automation_disabled`.
 - **Kinds and keys** (WH8, 5.A.10): keys are per account; the account's own comment or Live comment
-  is `skipped` `own_comment`; a hand-typed echo and a reaction are saved `received`; an edit is
-  `skipped` `edit`; anything unknown is `skipped` `unsupported`; a click without `mid` keys on
+  is `skipped` `own_comment`; a hand-typed echo and a reaction are saved `received`; an edit, an unsend
+  (`unsent`) and a read receipt (`seen`) are saved `received` and intake hands them to the team inbox only
+  — never to contacts or an automation (feat-instagram-inbox R11); anything unknown is `skipped` `unsupported`; a click without `mid` keys on
   sender, time and a payload hash.
 - **No audit entry, no `*_by_user_id`** — nobody signed in acts here (WH6, K6, K9); logs carry ids,
   kinds, keys, statuses and counts, never a payload or message text.
@@ -183,7 +186,7 @@ service.
 ```mermaid
 stateDiagram-v2
     [*] --> verified: route 61 — X-Hub-Signature-256 over the raw body (400 / 429 / 503 otherwise)
-    verified --> ignored: not JSON, object not instagram, unknown or revoked account, a read receipt, our own echo, over 8 days old — 200, nothing saved
+    verified --> ignored: not JSON, object not instagram, unknown or revoked account, a read receipt without its message id, our own echo, over 8 days old — 200, nothing saved
     verified --> failed_answer: the store unit over 3 s or Postgres down — 503 / 500, nothing saved, Meta delivers again
     verified --> stored: each entry cleaned, its new keys, then each event once per account and key — received, or skipped with its reason
     stored --> handled: its kind group's intake job — claimed, checked, one transaction, marked processed / skipped

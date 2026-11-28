@@ -92,3 +92,28 @@ export const INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE = 100;
 
 /** The audit resource of the conversation writes (routes 159–161). */
 export const INSTAGRAM_CONVERSATION_AUDIT_RESOURCE_TYPE = 'instagram_conversation';
+
+/**
+ * While her conversation is taken, a fast DM's ticket comes back after this long (WC-14, the
+ * hand-off hold — ROUTE row R11); the slow and broadcast picks skip her messages instead.
+ *
+ * @remarks
+ * Rationale: a hold lasts until a release or the 24-hour idle release, so a minute's retry would
+ * spin; five minutes keeps a released contact's DM close to on time. Consequences of change:
+ * decreasing → more refused claims while held; increasing → a released contact waits longer for
+ * the automation's answer. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS = 5 * 60 * 1000;
+
+/**
+ * A team reply still `sending` this many minutes after it was saved is settled `failed`
+ * (`worker_lost`) by the inbox upkeep (WC-12): the request that sent it ended before saving Meta's
+ * answer.
+ *
+ * @remarks
+ * Rationale: the direct send's Meta call times out in seconds, so five minutes is a crash, never a
+ * slow answer; an echo of a reply that did reach her still arrives and is matched by Meta's id.
+ * Consequences of change: decreasing → a slow send could be marked failed while it goes;
+ * increasing → the team sees a spinner longer. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_TEAM_REPLY_STUCK_MINUTES = 5;

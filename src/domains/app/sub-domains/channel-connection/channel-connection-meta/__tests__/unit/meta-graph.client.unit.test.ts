@@ -453,13 +453,13 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
 });
 
 describe('webhook subscription', () => {
-  it('subscribes the six fields (WC-30) and unsubscribes', async () => {
+  it('subscribes the seven fields (WC-30) and unsubscribes', async () => {
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
       .query(
         withProof({
           subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions',
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen',
         }),
       )
       .reply(200, { success: true });

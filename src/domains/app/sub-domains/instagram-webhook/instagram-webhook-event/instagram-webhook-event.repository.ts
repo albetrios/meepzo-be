@@ -436,7 +436,7 @@ export class InstagramWebhookEventRepository {
   }
 
   /**
-   * How many of her message-group events (echoes aside) the account saved since `since` — the
+   * How many of her message-group events (echoes and message changes aside) the account saved since `since` — the
    * inbound flood count (WH16, P63), served by `idx_instagram_webhook_events_flood`.
    */
   async countContactMessageEventsSince({
@@ -458,7 +458,9 @@ export class InstagramWebhookEventRepository {
           eq(instagram_webhook_events.contact_instagram_user_id, contactInstagramUserId),
           eq(instagram_webhook_events.intake_group, 'messages'),
           gte(instagram_webhook_events.created_at, since),
-          sql`${instagram_webhook_events.event_kind} <> 'echo'`,
+          // Echoes and the inbox's message changes (edits, unsends, read receipts — R11) are no
+          // message of hers to count.
+          sql`${instagram_webhook_events.event_kind} NOT IN ('echo', 'edit', 'unsent', 'seen')`,
         ),
       );
     return Number(row?.count ?? 0);

@@ -55,3 +55,52 @@ export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = 365;
  * Messaging API.
  */
 export const INSTAGRAM_MESSAGE_REACTIONS = ['love'] as const;
+
+/**
+ * The hosts a DM file's Meta link may point at — the copy job (WC-6) downloads from no other
+ * (`https`, a host ending in one of these).
+ *
+ * @remarks
+ * Rationale: the link comes from a signed webhook, but a server-side download still names its
+ * hosts. ⚠️ Unverified: Meta's CDN hosts for Instagram DM files (owner test I2). Consequences of
+ * change: a host Meta uses that is missing here leaves the file on Meta's link (shown while it
+ * lives); adding hosts widens what the server fetches. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_INBOUND_FILE_HOST_SUFFIXES = [
+  '.fbcdn.net',
+  '.fbsbx.com',
+  '.cdninstagram.com',
+] as const;
+
+/**
+ * The largest DM file the copy job downloads — the `instagram-inbound-media` upload purpose's
+ * highest per-type cap (video, voice notes, documents); the upload service checks each type's own.
+ *
+ * @remarks
+ * Rationale: stop reading past the purpose's cap instead of buffering an unbounded body.
+ * Consequences of change: must stay ≥ the purpose's highest cap, or such files are never copied.
+ * Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_INBOUND_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * The inbox upkeep re-adds a file copy not done this many minutes after the message arrived
+ * (WC-6's lost-enqueue sweep).
+ *
+ * @remarks
+ * Rationale: the copy job runs seconds after the intake's commit; ten minutes is a lost job or a
+ * failed one. Consequences of change: decreasing → a slow copy may be added twice (the job id
+ * makes it one); increasing → a lost copy waits longer. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_INBOUND_FILE_COPY_LATE_MINUTES = 10;
+
+/**
+ * The copy is given up this many hours after the message arrived: Meta's link is gone by then and
+ * the thread shows no file link.
+ *
+ * @remarks
+ * Rationale: Meta's DM file links expire within about a day (⚠️ unverified, owner test I2).
+ * Consequences of change: decreasing → fewer retries of a flaky download; increasing → more tries
+ * on dead links. Last reviewed: 2026-11-27.
+ */
+export const INSTAGRAM_INBOUND_FILE_COPY_GIVE_UP_HOURS = 24;

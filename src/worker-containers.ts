@@ -82,6 +82,7 @@ export function createDomainContainers(
     entitlementService: billingDomain.entitlementService,
     trialPort: billingDomain.subscriptionTrialService,
     messageFilePort: uploadDomain.uploadService,
+    inboundFilePort: uploadDomain.uploadService,
   });
   // Billing's accounts port (feat-instagram-dm-sending § 8.10) is the app's — late-wired, as the API.
   billingDomain.subscriptionService.wireChannelAccounts(appDomain.channelAccountService);

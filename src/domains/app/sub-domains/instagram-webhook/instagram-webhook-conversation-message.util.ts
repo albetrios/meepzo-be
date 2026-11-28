@@ -5,7 +5,10 @@ import {
   type InstagramConversationMessageKind,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
 import type { InstagramConversationMessageAttachment } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
-import type { InboundInstagramConversationMessage } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
+import type {
+  InboundInstagramConversationMessage,
+  InstagramConversationMessageChange,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
 
 /** A JSON object as Meta sent it. */
 type MetaObject = Record<string, unknown>;
@@ -169,4 +172,51 @@ export function readInstagramWebhookEchoText(payload: unknown): string | null {
   const object = asMetaObject(payload);
   if (object === null) return null;
   return readMessageText(asMetaObject(readMessagingItem(object).message)?.text);
+}
+
+/**
+ * The saved event kinds a change to a message the inbox holds arrives as (WC-2, CV9 — ROUTE row
+ * R11): her edit, her unsend, her read receipt.
+ */
+export const INSTAGRAM_WEBHOOK_MESSAGE_CHANGE_EVENT_KINDS = ['edit', 'unsent', 'seen'] as const;
+
+/**
+ * The change one stored edit, unsend or read-receipt event makes to a message the inbox holds, or
+ * `null` when it carries no message id.
+ *
+ * @remarks
+ * - **Algorithm:** the messaging item (a `messages` change's `value`, D18); `edit` reads
+ *   `message_edit.mid` and its new `text` (cut as a message's text); `unsent` reads `message.mid`
+ *   (`is_deleted`); `seen` reads `read.mid` — the newest message she read.
+ * - **Failure modes:** none — an id past 1,024 characters is dropped (`null`).
+ * - **Side effects:** none; pure. Never logs — the payload holds personal data (K2).
+ * - **Notes:** ⚠️ the read receipt's `read.mid` (Instagram, not Messenger's watermark) is owner test
+ *   I1.
+ */
+export function readInstagramWebhookConversationMessageChange({
+  eventKind,
+  payload,
+}: {
+  eventKind: string;
+  payload: unknown;
+}): InstagramConversationMessageChange | null {
+  const object = asMetaObject(payload);
+  if (object === null) return null;
+  const item = readMessagingItem(object);
+  if (eventKind === 'edit') {
+    const edit = asMetaObject(item.message_edit);
+    const metaMessageId = readOpaqueId(edit?.mid);
+    return metaMessageId === null
+      ? null
+      : { type: 'edit', metaMessageId, text: readMessageText(edit?.text) };
+  }
+  if (eventKind === 'unsent') {
+    const metaMessageId = readOpaqueId(asMetaObject(item.message)?.mid);
+    return metaMessageId === null ? null : { type: 'unsent', metaMessageId };
+  }
+  if (eventKind === 'seen') {
+    const metaMessageId = readOpaqueId(asMetaObject(item.read)?.mid);
+    return metaMessageId === null ? null : { type: 'seen', metaMessageId };
+  }
+  return null;
 }

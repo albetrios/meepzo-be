@@ -163,7 +163,13 @@ export class InstagramSendingRepairRepository {
           SELECT 1 FROM app.instagram_outgoing_messages m
           WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane
             AND m.status = 'waiting'
-            AND (m.not_before IS NULL OR m.not_before <= ${now.toISOString()}::timestamptz))
+            AND (m.not_before IS NULL OR m.not_before <= ${now.toISOString()}::timestamptz)
+            -- The inbox's hand-off hold (feat-instagram-inbox WC-14): a held contact's DMs wake no
+            -- lane; the minute after the release they do.
+            AND NOT EXISTS (
+              SELECT 1 FROM app.instagram_conversations held
+              WHERE held.organization_id = m.organization_id AND held.contact_id = m.contact_id
+                AND held.taken_by IS NOT NULL))
       ORDER BY l.id
       LIMIT ${limit}`);
   }

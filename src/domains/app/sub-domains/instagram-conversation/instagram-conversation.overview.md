@@ -38,8 +38,13 @@ erase of a contact's or an account's conversations with their copied files (CV11
 - `instagram-conversation-erasure.service.ts` / `.repository.ts` — the erase (CV11, R13): the contact erase's step
   and an account's erase (Meta's data deletion, the organization delete — I-D6): the conversations (messages and
   notes cascade) and the copied DM files, tombstoned through the upload domain
-- `__tests__/unit/` — the table's database suite, the validator and serializer suites, the notices, the erase and
-  the log-redaction policy (K2)
+- `instagram-conversation-upkeep.repository.ts` — the upkeep's reads across organizations (idle holds, due
+  snoozes, stuck team replies, late file copies) and its guarded release and wake-up (R11)
+- `workers/instagram-conversation-upkeep.processor.ts` — the every-minute `repair-inbox-upkeep` duty on the send
+  repair queue: the 24-hour idle release (CV4), the snooze wake-up, the stuck team reply settled `failed`
+  (`worker_lost`) and the late file copy re-added (WC-6, WC-10–WC-12 — R11)
+- `__tests__/unit/` — the table's database suite, the validator and serializer suites, the notices, the erase,
+  the upkeep and the log-redaction policy (K2)
 - `__tests__/integration/` — routes 155–162 over HTTP
 - `__tests__/factories/` — a conversation, a message, a membership read
 
@@ -71,3 +76,7 @@ erase of a contact's or an account's conversations with their copied files (CV11
   text (`instagram-conversation-log-redaction.policy.unit.test.ts`).
 - **RLS:** the organization arm plus the maintenance arm (`app.global_retention_cleanup`) in `USING`; `WITH
   CHECK` the organization only (K3).
+- **The hand-off hold (R11, CV4):** while a conversation is taken — by a member or by the Instagram app (an echo
+  we did not send) — no automation or broadcast DM goes to her: the slow and broadcast picks skip her, the claim
+  refuses `conversation_taken`, a fast ticket comes back in 5 minutes; a release (route 161, the PATCH, or the
+  24-hour idle release) lets the next idle-lane wake send them.

@@ -512,6 +512,7 @@ src/
     │   │   │   │   │   ├── instagram-conversation-log-redaction.policy.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation-notice.repository.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation-notice.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-upkeep.processor.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.schema.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.serializer.unit.test.ts
     │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
@@ -520,9 +521,15 @@ src/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-conversation-message.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-conversation-message-change.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
-    │   │   │   │   │   │   └── instagram-conversation-message.validator.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.validator.unit.test.ts
+    │   │   │   │   │   │   └── instagram-inbound-file.util.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── instagram-inbound-file-copy.job.schema.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── instagram-inbound-file-copy.processor.ts
     │   │   │   │   ├── instagram-conversation-message.constants.ts
     │   │   │   │   ├── instagram-conversation-message.controller.ts
     │   │   │   │   ├── instagram-conversation-message.dto.ts
@@ -534,7 +541,8 @@ src/
     │   │   │   │   ├── instagram-conversation-message.service.ts
     │   │   │   │   ├── instagram-conversation-message.types.ts
     │   │   │   │   ├── instagram-conversation-message.util.ts
-    │   │   │   │   └── instagram-conversation-message.validator.ts
+    │   │   │   │   ├── instagram-conversation-message.validator.ts
+    │   │   │   │   └── instagram-inbound-file.util.ts
     │   │   │   ├── instagram-conversation-note/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
@@ -555,6 +563,7 @@ src/
     │   │   │   │   ├── instagram-conversation-note.types.ts
     │   │   │   │   └── instagram-conversation-note.validator.ts
     │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-conversation-upkeep.processor.ts
     │   │   │   │   ├── instagram-conversation-window-check.constants.ts
     │   │   │   │   └── instagram-conversation-window-check.processor.ts
     │   │   │   ├── instagram-conversation-erasure.repository.ts
@@ -562,6 +571,7 @@ src/
     │   │   │   ├── instagram-conversation-notice.constants.ts
     │   │   │   ├── instagram-conversation-notice.repository.ts
     │   │   │   ├── instagram-conversation-notice.service.ts
+    │   │   │   ├── instagram-conversation-upkeep.repository.ts
     │   │   │   ├── instagram-conversation.constants.ts
     │   │   │   ├── instagram-conversation.controller.ts
     │   │   │   ├── instagram-conversation.dto.ts
@@ -746,6 +756,7 @@ src/
     │   │   │   │   │   ├── instagram-next-post-linking.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-past-comment-read.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-tag-event-intake.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-conversation-message-change.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-conversation-message.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-classifier.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-dispatch.util.unit.test.ts

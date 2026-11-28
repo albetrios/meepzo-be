@@ -275,12 +275,13 @@ function messageRule({
       echoMessageId: messageId,
     };
   }
+  // Her unsend: saved `received` for the team inbox, which erases the message (R11, WC-2).
   if (message.is_deleted === true) {
     return {
-      eventKind: 'unknown',
+      eventKind: 'unsent',
       prefix: 'deleted',
       parts: [messageId],
-      kindSkipReason: 'unsupported',
+      kindSkipReason: null,
     };
   }
   // Media Instagram cannot hand over (`is_unsupported`): no text, nothing an automation can read.
@@ -341,14 +342,22 @@ function postbackRule({
   };
 }
 
-/** Whether a `messaging[]` item is a read receipt — never saved (WH8, WH9 step 3). */
-function isReadReceipt(item: MetaObject): boolean {
-  return asMetaObject(item.read) !== null;
+/**
+ * A read receipt's rule (`messaging_seen`, CV9 — feat-instagram-inbox R11): saved `received` as
+ * `seen`, keyed on the newest message she read, for the team inbox; `null` for any other item. A
+ * receipt without `read.mid` is never saved (WH8).
+ */
+function readReceiptRule(item: MetaObject): MessagingRule | 'not_saved' | null {
+  const read = asMetaObject(item.read);
+  if (read === null) return null;
+  const readMessageId = readIdentifier(read.mid);
+  if (readMessageId === null) return 'not_saved';
+  return { eventKind: 'seen', prefix: 'seen', parts: [readMessageId], kindSkipReason: null };
 }
 
 /**
- * The rule of a reaction (`received` — it refreshes her window only, 5.A.10) or an edit (skipped
- * `edit`); `null` for anything else.
+ * The rule of a reaction (`received` — it refreshes her window only, 5.A.10) or an edit (`received`
+ * for the team inbox, feat-instagram-inbox R11); `null` for anything else.
  */
 function reactionOrEditRule(item: MetaObject): MessagingRule | null {
   const reaction = asMetaObject(item.reaction);
@@ -366,11 +375,13 @@ function reactionOrEditRule(item: MetaObject): MessagingRule | null {
   const messageEdit = asMetaObject(item.message_edit);
   const editedMessageId = readIdentifier(messageEdit?.mid);
   if (messageEdit !== null && editedMessageId !== null) {
+    // Saved `received` for the team inbox, which replaces the text (R11, WC-2) — never an
+    // automation's start.
     return {
       eventKind: 'edit',
       prefix: 'edit',
       parts: [editedMessageId, readIdentifier(messageEdit.num_edit) ?? ''],
-      kindSkipReason: 'edit',
+      kindSkipReason: null,
     };
   }
   return null;
@@ -389,9 +400,11 @@ function classifyMessagingItem({
   item: MetaObject;
   payload: MetaObject;
 }): ClassifiedInstagramWebhookEvent | null {
-  if (isReadReceipt(item)) return null;
+  const receipt = readReceiptRule(item);
+  if (receipt === 'not_saved') return null;
   const senderId = readNestedUserId({ object: item, key: 'sender' });
-  const rule: MessagingRule = messageRule({ item, senderId, accountIds }) ??
+  const rule: MessagingRule = receipt ??
+    messageRule({ item, senderId, accountIds }) ??
     postbackRule({ item, senderId }) ??
     referralRule({ referral: asMetaObject(item.referral), item, senderId }) ??
     reactionOrEditRule(item) ?? {
@@ -482,17 +495,17 @@ function classifyChangeItem({
 /**
  * Gives one delivery item its kind, key, skip reason, contact and time (feat-instagram-dm-sending
  * routes-final § 5.A.10, WH8, WHC5) — the one pure classifier the receiver saves events by; `null`
- * for a read receipt, which is never saved.
+ * for a read receipt without the message id it read, which is never saved.
  *
  * @remarks
  * - **Algorithm:** a `changes[]` item — `comments` → `comment:<value.id>` (`value.comment_id` under
  *   Unified Login), `live_comments` → `live_comment:<value.id>` (either skipped `own_comment` when `from.id` is the account itself,
  *   P24), `messages` → read as a `messaging[]` item (D18), any other field →
  *   `change:<field>:<SHA-256 of value>`, skipped `unsupported`. A `messaging[]` item — a read
- *   receipt → `null`; a message (a handoff notice — `admin_text` / `handoff_reason` →
+ *   receipt → `seen:<read.mid>` `received` (feat-instagram-inbox R11; without `read.mid` → `null`); a message (a handoff notice — `admin_text` / `handoff_reason` →
  *   `handoff:<mid>` skipped `unsupported`; `is_echo`, `is_self` or sent by the account → `echo:<mid>`
- *   `received`, carrying `echoMessageId` for the own-message drop; `is_deleted` → `deleted:<mid>`
- *   and `is_unsupported` → `unsupported:<mid>`, both skipped `unsupported`; a `referral` →
+ *   `received`, carrying `echoMessageId` for the own-message drop; `is_deleted` → `unsent`
+ *   `deleted:<mid>` `received` (R11) and `is_unsupported` → `unsupported:<mid>` skipped `unsupported`; a `referral` →
  *   `referral` (her text rides on it to the dispatch); `reply_to.story.id` → `story_reply`; a
  *   `story_mention` attachment → `story_mention`; a `share` / `ig_post` / `ig_reel` / `reel` attachment →
  *   `shared_post`;
@@ -500,10 +513,10 @@ function classifyChangeItem({
  *   payload starts `starter:`, else `postback`; `postback:<mid>`, or without `mid`
  *   `postback:<sender>:<timestamp>:<SHA-256 of payload>`), a `messaging_referral` →
  *   `referral:<sender>:<timestamp>:<SHA-256 of ref and source>`, a reaction →
- *   `reaction:<mid>:<action>:<timestamp>` `received` (an `unreact` skipped `unsupported`), `edit:<mid>:<num_edit>` skipped `edit`,
+ *   `reaction:<mid>:<action>:<timestamp>` `received` (an `unreact` skipped `unsupported`), `edit:<mid>:<num_edit>` `received` (R11),
  *   anything else (a story repost, an opt-in) `messaging:<SHA-256 of item>` skipped `unsupported`.
  *   Keys longer than 512 characters become `<prefix>:sha256:<hash of parts>`.
- * - **Failure modes:** none — every object item but a read receipt gets a kind; an item missing the
+ * - **Failure modes:** none — every object item but a receipt without its id gets a kind; an item missing the
  *   id its kind keys on falls to `unknown` / `unsupported`.
  * - **Side effects:** none; pure. It never reads or logs message text — only ids, flags and hashes.
  * - **Notes:** keys are unique per account, never across accounts (the key table's key includes the

@@ -34,7 +34,7 @@ export const META_GRAPH_VERSION = 'v27.0';
 /** The host of every Graph call: Unified Login's code exchange and every call with a stored token. */
 export const META_GRAPH_BASE_URL = 'https://graph.facebook.com';
 /**
- * The six webhook fields every connected account is subscribed to (feat-instagram-dm-sending WC-30,
+ * The seven webhook fields every connected account is subscribed to (feat-instagram-dm-sending WC-30,
  * plan §25.7): Meta lets them differ per app, never per account.
  */
 export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
@@ -44,6 +44,8 @@ export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
   'messaging_postbacks',
   'messaging_referral',
   'message_reactions',
+  // Her read receipts — the team inbox's `seen` (feat-instagram-inbox CV9, WC-15 — ROUTE row R11).
+  'messaging_seen',
 ] as const;
 
 /** An Instagram professional account's profile fields (the pick's read, the profile refresh). */
@@ -726,7 +728,7 @@ function assertInstagramSuccessAnswer({
 }
 
 /**
- * Subscribes the account to the six webhook fields of {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}
+ * Subscribes the account to the seven webhook fields of {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}
  * (`POST /{instagram_user_id}/subscribed_apps`, WC-30, IA8).
  *
  * @remarks

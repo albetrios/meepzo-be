@@ -42,6 +42,12 @@ import {
   instagramRetryFailedJobId,
 } from './sub-domains/instagram-sending/queues/instagram-retry-failed.job.schema.js';
 import {
+  INSTAGRAM_INBOUND_FILE_COPY_JOB_NAME,
+  instagramInboundFileCopyJobId,
+} from './sub-domains/instagram-conversation/instagram-conversation-message/queues/instagram-inbound-file-copy.job.schema.js';
+import { createInstagramInboundFileCopyTaskHandler } from './sub-domains/instagram-conversation/instagram-conversation-message/workers/instagram-inbound-file-copy.processor.js';
+import type { InstagramConversationMessageService } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
+import {
   INSTAGRAM_ATTACHMENT_UPLOAD_JOB_NAME,
   instagramAttachmentUploadJobId,
 } from './sub-domains/instagram-sending/queues/instagram-attachment-upload.job.schema.js';
@@ -257,6 +263,32 @@ export const instagramAttachmentUploadQueue: InstagramAttachmentUploadQueue = {
   },
 };
 
+/**
+ * The team inbox's copy port (feat-instagram-inbox WC-6 — ROUTE row R11): one `inbound-file-copy`
+ * job per message on the Meta-calling `instagram-tasks`, added after the intake's commit and by the
+ * inbox upkeep for a late one.
+ *
+ * @remarks
+ * Notes: an add error propagates to the caller, which logs it (the upkeep re-adds it).
+ */
+export const instagramInboundFileCopyQueue = {
+  enqueueInboundFileCopy: ({
+    organizationPublicId,
+    messagePublicId,
+    sentAt,
+  }: {
+    organizationPublicId: string;
+    messagePublicId: string;
+    sentAt: Date;
+  }): Promise<void> =>
+    enqueueInstagramTask({
+      jobName: INSTAGRAM_INBOUND_FILE_COPY_JOB_NAME,
+      jobId: instagramInboundFileCopyJobId({ messagePublicId }),
+      organizationPublicId,
+      taskInput: { messagePublicId, sentAt: sentAt.toISOString() },
+    }),
+};
+
 /** The services the task handlers run (the app container's). */
 export interface AppTaskServices {
   contactService: Pick<ContactService, 'applyBulkActionPiece'>;
@@ -271,6 +303,11 @@ export interface AppTaskServices {
     'resolveFailedMessagesTarget' | 'retryAllowedFailedMessages'
   >;
   instagramAttachmentService: Pick<InstagramAttachmentService, 'uploadAttachments'>;
+  /** The inbox's file copy (WC-6, R11); absent → no copy handler (files stay on Meta's link). */
+  instagramConversationMessageService?: Pick<
+    InstagramConversationMessageService,
+    'copyInboundFiles'
+  >;
   instagramSendLaneService: Pick<InstagramSendLaneService, 'wakeLanes' | 'wakeLaneTurns'>;
   channelAccountService: Pick<ChannelAccountService, 'applyOrganizationPlanStops'>;
   automationBackfillService: Pick<AutomationBackfillService, 'failOpenBackfillsForPlanFeatureOff'>;
@@ -365,5 +402,12 @@ export function createAppTaskHandlers(
     }),
     [INSTAGRAM_PLAN_CHANGE_JOB_NAME]: createInstagramPlanChangeTaskHandler(services),
     [INSTAGRAM_MONTH_WAKE_JOB_NAME]: createInstagramPlanChangeTaskHandler(services),
+    ...(services.instagramConversationMessageService === undefined
+      ? {}
+      : {
+          [INSTAGRAM_INBOUND_FILE_COPY_JOB_NAME]: createInstagramInboundFileCopyTaskHandler({
+            messageService: services.instagramConversationMessageService,
+          }),
+        }),
   };
 }

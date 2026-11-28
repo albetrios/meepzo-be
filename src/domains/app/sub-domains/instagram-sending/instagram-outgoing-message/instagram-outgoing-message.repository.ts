@@ -15,6 +15,7 @@ import { instagram_media } from '@/domains/app/sub-domains/instagram-account/ins
 import { automation_reply_states } from '@/domains/app/sub-domains/automation/automation-reply-state.schema.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
+import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
 import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { InstagramSendLane } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
@@ -198,6 +199,18 @@ function candidateOf(row: Record<string, unknown>): InstagramOutgoingMessagePick
 }
 
 /**
+ * The team inbox's hand-off hold (feat-instagram-inbox CV4, WC-14 — ROUTE row R11): no waiting
+ * message of `m` goes while its contact's conversation is taken — by a team member or by the
+ * Instagram app. The slow and broadcast picks skip such a message; the claim refuses one that
+ * slipped through (`conversation_taken`).
+ */
+const CONTACT_CONVERSATION_NOT_TAKEN = sql`NOT EXISTS (
+        SELECT 1 FROM ${instagram_conversations} AS held
+        WHERE held.organization_id = m.organization_id
+          AND held.contact_id = m.contact_id
+          AND held.taken_by IS NOT NULL)`;
+
+/**
  * Drizzle access to `app.instagram_outgoing_messages` (feat-instagram-dm-sending routes-final § 6.B.3, SN16):
  * the waiting rows the run engine and broadcasts write through the sending port, the guarded moves
  * of waiting rows (cancel, skip, lane move, the owner's retry), the claim and the result save, and
@@ -212,6 +225,7 @@ function candidateOf(row: Record<string, unknown>): InstagramOutgoingMessagePick
  * - **Side effects:** writes `app.instagram_outgoing_messages` only; reads the run, the automation, the contact
  *   and her activity for joins (same bounded context).
  */
+
 export class InstagramOutgoingMessageRepository {
   constructor(private readonly databaseHandle?: RequestScopedPostgresDatabase) {}
 
@@ -1231,6 +1245,7 @@ export class InstagramOutgoingMessageRepository {
         AND m.lane = 'slow' AND m.status = 'waiting'
         AND (m.not_before IS NULL OR m.not_before <= ${now.toISOString()}::timestamptz)
         AND (live.cancelled_before_at IS NULL OR m.created_at > live.cancelled_before_at)
+        AND ${CONTACT_CONVERSATION_NOT_TAKEN}
         AND ${
           isNew
             ? sql`m.trigger_occurred_at >= ${newSince.toISOString()}::timestamptz`
@@ -1347,6 +1362,30 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
+   * Whether her conversation is taken (feat-instagram-inbox CV4, WC-14): the claim's hand-off hold.
+   */
+  async isContactConversationTaken({
+    organizationId,
+    contactId,
+  }: {
+    organizationId: number;
+    contactId: number;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .select({ id: instagram_conversations.id })
+      .from(instagram_conversations)
+      .where(
+        and(
+          eq(instagram_conversations.organization_id, organizationId),
+          eq(instagram_conversations.contact_id, contactId),
+          isNotNull(instagram_conversations.taken_by),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  /**
    * The broadcast lane's pick candidates (plan §30.14 step 6, WC-8): the account's waiting broadcast
    * messages whose `not_before` is over, her chat window closing soonest first (her oldest
    * `last_direct_message_received_at`), across its broadcasts — at most `limit`, with each one's
@@ -1374,6 +1413,7 @@ export class InstagramOutgoingMessageRepository {
         AND m.channel_account_id = ${channelAccountId}
         AND m.lane = 'broadcast' AND m.status = 'waiting'
         AND (m.not_before IS NULL OR m.not_before <= ${now.toISOString()}::timestamptz)
+        AND ${CONTACT_CONVERSATION_NOT_TAKEN}
       ORDER BY ca.last_direct_message_received_at ASC NULLS FIRST, m.id
       LIMIT ${limit}`);
     return result.rows.map((row) => ({

@@ -353,13 +353,14 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     });
   });
 
-  it('a deleted message is `deleted:<mid>`, kind `unknown`, skipped `unsupported`', () => {
+  it('her unsend is `deleted:<mid>`, kind `unsent`, received for the team inbox (R11)', () => {
     const event = classifyMessaging(fromContact({ message: { mid: 'm_gone', is_deleted: true } }));
 
     expect(event).toMatchObject({
-      eventKind: 'unknown',
+      eventKind: 'unsent',
       eventKey: 'deleted:m_gone',
-      kindSkipReason: 'unsupported',
+      kindSkipReason: null,
+      contactInstagramUserId: CONTACT_ID,
     });
   });
 
@@ -499,9 +500,20 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     expect(first.eventKey).not.toBe(second.eventKey);
   });
 
-  it('a read receipt is dropped — never saved (WH8)', () => {
+  it('her read receipt is `seen:<mid>`, kind `seen`, received for the team inbox (CV9, R11)', () => {
+    const event = classifyMessaging(fromContact({ read: { mid: 'm_text' } }));
+
+    expect(event).toMatchObject({
+      eventKind: 'seen',
+      eventKey: 'seen:m_text',
+      kindSkipReason: null,
+      contactInstagramUserId: CONTACT_ID,
+    });
+  });
+
+  it('a read receipt without the message id it read is dropped — never saved (WH8)', () => {
     for (const item of [
-      fromContact({ read: { mid: 'm_text' } }),
+      fromContact({ read: { watermark: 1 } }),
       { field: 'messages', value: fromContact({ read: { watermark: 1 } }) },
     ]) {
       expect(
@@ -543,7 +555,7 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     ).toMatchObject({ eventKind: 'reaction', kindSkipReason: 'unsupported' });
   });
 
-  it('an edit is `edit:<mid>:<num_edit>`, skipped `edit`', () => {
+  it('an edit is `edit:<mid>:<num_edit>`, received for the team inbox (R11)', () => {
     const event = classifyMessaging(
       fromContact({ message_edit: { mid: 'm_text', text: 'new text', num_edit: 2 } }),
     );
@@ -551,7 +563,7 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     expect(event).toMatchObject({
       eventKind: 'edit',
       eventKey: 'edit:m_text:2',
-      kindSkipReason: 'edit',
+      kindSkipReason: null,
     });
   });
 

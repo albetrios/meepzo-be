@@ -37,7 +37,8 @@ export type PendingUploadSweepRow = Pick<
 
 /** Insert payload for {@link UploadRepository.create}; status defaults to `PENDING` when omitted. */
 export interface UploadCreateData {
-  user_id: number;
+  /** `null` for a file the server stored itself (a DM file copied from Instagram — feat-instagram-inbox R11). */
+  user_id: number | null;
   organization_id?: number | null;
   file_name: string;
   file_key: string;
@@ -74,6 +75,7 @@ export class UploadRepository {
             bucket: data.bucket,
             status: data.status ?? 'PENDING',
             created_by_user_id: data.created_by_user_id ?? data.user_id,
+            ...(data.status === 'UPLOADED' ? { uploaded_at: new Date() } : {}),
           })
           .returning();
         return rows[0]!;

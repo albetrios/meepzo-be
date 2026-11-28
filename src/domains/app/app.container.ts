@@ -121,6 +121,7 @@ import { InstagramSendingService } from './sub-domains/instagram-sending/instagr
 import { InstagramOutgoingMessageService } from './sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { InstagramSendAccessService } from './sub-domains/instagram-sending/instagram-send-access.service.js';
 import { InstagramAttachmentService } from './sub-domains/instagram-sending/instagram-attachment/instagram-attachment.service.js';
+import type { InstagramInboundFilePort } from './sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
 import type { InstagramAttachmentFilePort } from './sub-domains/instagram-sending/instagram-attachment/instagram-attachment.types.js';
 import type { InstagramSendWork } from './sub-domains/instagram-sending/instagram-sending.types.js';
 import { InstagramSendComposeService } from './sub-domains/instagram-sending/instagram-send-compose.service.js';
@@ -1155,6 +1156,12 @@ export interface AppContainerDependencies {
   messageFilePort?:
     | (AutomationMessageFilePort & InstagramAttachmentFilePort & InstagramConversationFilePort)
     | undefined;
+  /**
+   * The upload domain's store of DM files the team inbox copies from Meta
+   * (`UploadService.storeInboundMessageFile`, feat-instagram-inbox WC-6 — ROUTE row R11); absent in
+   * a unit test (files stay on Meta's link).
+   */
+  inboundFilePort?: InstagramInboundFilePort | undefined;
 }
 
 /**
@@ -1169,6 +1176,7 @@ function createInstagramConversationServices({
   channelAccountService,
   instagramAccountSettingsService,
   messageFilePort,
+  inboundFilePort,
 }: {
   organizationService: OrganizationService;
   sending: ReturnType<typeof createInstagramSendingServices>;
@@ -1177,6 +1185,7 @@ function createInstagramConversationServices({
   channelAccountService: ChannelAccountService;
   instagramAccountSettingsService: InstagramAccountSettingsService;
   messageFilePort: InstagramAttachmentFilePort | undefined;
+  inboundFilePort: InstagramInboundFilePort | undefined;
 }): Pick<
   AppContainer,
   | 'instagramConversationService'
@@ -1197,6 +1206,7 @@ function createInstagramConversationServices({
     attachmentService: sendAccess.instagramAttachmentService,
     filePort: messageFilePort ?? { findUsableMessageFile: async () => null },
     settingsService: instagramAccountSettingsService,
+    inboundFilePort,
   });
   return {
     instagramConversationService: new InstagramConversationService(
@@ -1229,6 +1239,7 @@ export function createAppContainer({
   entitlementService,
   trialPort,
   messageFilePort,
+  inboundFilePort,
 }: AppContainerDependencies): AppContainer {
   // The team inbox's erase (feat-instagram-inbox CV11, R13): the contact erase's step and an
   // account's erase share it; the copied files are tombstoned through the upload domain.
@@ -1312,6 +1323,7 @@ export function createAppContainer({
     channelAccountService,
     instagramAccountSettingsService,
     messageFilePort,
+    inboundFilePort,
   });
   // The automations, their runs and the contacts (§ 3, § 5).
   const automation = createAutomationServices({
@@ -1385,6 +1397,7 @@ export function registerAppContainer(application: FastifyInstance): void {
       entitlementService: application.billingDomain.entitlementService,
       trialPort: application.billingDomain.subscriptionTrialService,
       messageFilePort: application.uploadDomain.uploadService,
+      inboundFilePort: application.uploadDomain.uploadService,
     }),
   );
 }

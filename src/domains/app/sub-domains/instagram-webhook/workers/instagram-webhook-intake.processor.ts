@@ -58,9 +58,14 @@ import {
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-dispatch.util.js';
 import {
   readInstagramWebhookConversationMessage,
+  readInstagramWebhookConversationMessageChange,
+  INSTAGRAM_WEBHOOK_MESSAGE_CHANGE_EVENT_KINDS,
   readInstagramWebhookEchoText,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-conversation-message.util.js';
-import type { InstagramConversationMessageRecorder } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
+import type {
+  InboundConversationMessageFileCopy,
+  InstagramConversationMessageRecorder,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.types.js';
 import {
   INSTAGRAM_COMMENT_INTAKE_JOBS_PER_ACCOUNT,
   INSTAGRAM_ECHO_MATCH_MINUTES,
@@ -159,8 +164,24 @@ export interface InstagramWebhookIntakeServices {
   instagramConversationMessageService?:
     | Pick<
         InstagramConversationMessageRecorder,
-        'recordInboundMessage' | 'recordInstagramAppMessage'
+        | 'recordInboundMessage'
+        | 'recordInstagramAppMessage'
+        | 'applyMessageChange'
+        | 'deleteCopiedFiles'
       >
+    | undefined;
+  /**
+   * The inbox's file copy (WC-6 — ROUTE row R11): her message's files, added after the event's
+   * commit; absent → the inbox upkeep adds them later.
+   */
+  inboundFileCopyQueue?:
+    | {
+        enqueueInboundFileCopy(input: {
+          organizationPublicId: string;
+          messagePublicId: string;
+          sentAt: Date;
+        }): Promise<void>;
+      }
     | undefined;
 }
 
@@ -253,6 +274,8 @@ interface TransactionResult {
   runPublicIds: string[];
   /** A contact this event created — her profile is read by a low-priority task after commit. */
   newContactPublicId: string | null;
+  /** Her message's files to copy after commit (WC-6, R11). */
+  fileCopy?: InboundConversationMessageFileCopy | null;
 }
 
 /** Thrown inside the transaction when the engine found the account gone (`account_unavailable`). */
@@ -1001,23 +1024,26 @@ async function runEventTransaction({
               eventKind: context.event.event_kind,
               payload: context.event.payload,
             });
+        let fileCopy: InboundConversationMessageFileCopy | null = null;
         if (conversationMessage !== null) {
-          await services.instagramConversationMessageService?.recordInboundMessage({
-            databaseHandle,
-            organizationId,
-            noticeScope: PRINCIPAL_SCOPE.JOB({
-              organizationPublicId: context.organizationPublicId,
-            }),
-            channelAccountId: account.channelAccountId,
-            contactId: recorded.contact.id,
-            message: conversationMessage,
-            sentAt: prepared.occurredAt,
-          });
+          fileCopy =
+            (await services.instagramConversationMessageService?.recordInboundMessage({
+              databaseHandle,
+              organizationId,
+              noticeScope: PRINCIPAL_SCOPE.JOB({
+                organizationPublicId: context.organizationPublicId,
+              }),
+              channelAccountId: account.channelAccountId,
+              contactId: recorded.contact.id,
+              message: conversationMessage,
+              sentAt: prepared.occurredAt,
+            })) ?? null;
         }
         return {
           outcome: decision.status,
           ...decided,
           newContactPublicId: recorded.isNewContact ? recorded.contact.public_id : null,
+          fileCopy,
         };
       },
     }),
@@ -1131,6 +1157,71 @@ async function settleFailedEvent({
   throw error;
 }
 
+/** Whether a saved kind is a change to a message the inbox holds (edit, unsend, read receipt). */
+function isMessageChangeKind(eventKind: string): boolean {
+  return (INSTAGRAM_WEBHOOK_MESSAGE_CHANGE_EVENT_KINDS as readonly string[]).includes(eventKind);
+}
+
+/**
+ * The team inbox's path for an edit, an unsend or a read receipt (WC-2, CV9 — feat-instagram-inbox
+ * ROUTE row R11): never her contact's activity or an automation's start — one unit marks the event
+ * `processed` and applies the change to the message the inbox holds; an unsend's copies are removed
+ * after the commit.
+ *
+ * @remarks
+ * Failure modes: a database error propagates to {@link settleFailedEvent} (the caller's catch).
+ * Side effects: the event's status, the message and conversation rows; copied files removed.
+ */
+async function takeInMessageChange({
+  context,
+  account,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+}): Promise<EventOutcome> {
+  const { scope, services, claim, event } = context;
+  const organizationId = account.instagramAccount.organizationId;
+  const change = readInstagramWebhookConversationMessageChange({
+    eventKind: event.event_kind,
+    payload: event.payload,
+  });
+  const applied = await context.runInDatabaseSlot(() =>
+    withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle: WorkerDatabaseHandle) => {
+        const isMarked = await services.instagramWebhookEventService.markEventProcessed({
+          scope,
+          claim,
+        });
+        if (!isMarked) return null;
+        if (change === null || services.instagramConversationMessageService === undefined) {
+          return { isApplied: false, uploadPublicIdsToDelete: [] };
+        }
+        return services.instagramConversationMessageService.applyMessageChange({
+          databaseHandle,
+          organizationId,
+          channelAccountId: account.channelAccountId,
+          change,
+          occurredAt: event.occurred_at ?? event.created_at,
+        });
+      },
+    }),
+  );
+  if (applied === null) return 'claim_lost';
+  if (applied.uploadPublicIdsToDelete.length > 0) {
+    await services.instagramConversationMessageService?.deleteCopiedFiles({
+      scope,
+      organizationId,
+      uploadPublicIds: applied.uploadPublicIdsToDelete,
+    });
+  }
+  logger.info(
+    { ...eventLogFields(context), outcome: 'processed', isApplied: applied.isApplied },
+    'app.instagram_webhook.message_change_taken_in',
+  );
+  return 'processed';
+}
+
 /** WH12 for one claimed event: the account check, the reads, the one transaction, the after-commit. */
 async function takeInClaimedEvent({
   context,
@@ -1150,6 +1241,9 @@ async function takeInClaimedEvent({
     const skipReason = accountSkipReason(account);
     if (account === null || skipReason !== null) {
       return skipClaimedEvent({ context, skipReason: skipReason ?? 'account_disconnected' });
+    }
+    if (isMessageChangeKind(context.event.event_kind)) {
+      return await takeInMessageChange({ context, account });
     }
     const prepared = await context.runInDatabaseSlot(() => prepareEvent({ context, account }));
     let transaction: TransactionResult;
@@ -1172,6 +1266,21 @@ async function takeInClaimedEvent({
       },
       'app.instagram_webhook.event_taken_in',
     );
+    // After the commit: her message's files copied into our storage (WC-6, R11), best effort —
+    // the inbox upkeep adds a lost one.
+    if (transaction.fileCopy != null && services.inboundFileCopyQueue !== undefined) {
+      await services.inboundFileCopyQueue
+        .enqueueInboundFileCopy({
+          organizationPublicId: context.organizationPublicId,
+          ...transaction.fileCopy,
+        })
+        .catch((error: unknown) => {
+          logger.warn(
+            { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
+            'app.instagram_webhook.file_copy_enqueue_failed',
+          );
+        });
+    }
     // After the commit: the new contact's profile as a low-priority task (S11), best effort.
     if (transaction.newContactPublicId !== null && enqueueProfileRead !== null) {
       await enqueueProfileRead({

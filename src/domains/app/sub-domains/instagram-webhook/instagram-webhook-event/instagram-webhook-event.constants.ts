@@ -1,7 +1,7 @@
 /**
  * Every value of `app.instagram_webhook_events.event_kind` (feat-instagram-dm-sending routes-final
- * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 13 values,
- * `read` gone (read receipts are never saved). Mirrors `chk_instagram_webhook_events_kind` and
+ * § 5.B.3, WH18): what one `changes[]` or `messaging[]` item of a Meta delivery is — 15 values,
+ * `read` gone (a read receipt is saved as `seen` since feat-instagram-inbox R11). Mirrors `chk_instagram_webhook_events_kind` and
  * route 62's `event_kind` filter.
  */
 export const INSTAGRAM_WEBHOOK_EVENT_KINDS = [
@@ -17,6 +17,10 @@ export const INSTAGRAM_WEBHOOK_EVENT_KINDS = [
   'reaction',
   'echo',
   'edit',
+  /** Her unsend of a message (`is_deleted`) — the inbox erases its text (feat-instagram-inbox R11). */
+  'unsent',
+  /** Her read receipt (`messaging_seen`) — the inbox marks our messages seen (CV9, R11). */
+  'seen',
   'unknown',
 ] as const;
 
@@ -40,6 +44,8 @@ export const INSTAGRAM_MESSAGING_EVENT_KINDS: ReadonlySet<InstagramWebhookEventK
   'reaction',
   'echo',
   'edit',
+  'unsent',
+  'seen',
 ]);
 
 /**

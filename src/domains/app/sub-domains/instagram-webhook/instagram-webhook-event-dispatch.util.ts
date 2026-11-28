@@ -19,8 +19,9 @@ type MetaObject = Record<string, unknown>;
 
 /**
  * Instagram's saved kind → the normalized inbound kind (feat-instagram-dm-sending § 5 WH27, WHC17):
- * what intake calls contacts and the run engine with. `edit` and `unknown` never cross (`null`) —
- * they are saved `skipped` and never taken in.
+ * what intake calls contacts and the run engine with. `edit`, `unsent`, `seen` and `unknown` never
+ * cross (`null`): `unknown` is saved `skipped`; the three message changes go to the team inbox's
+ * own path (feat-instagram-inbox R11), never to contacts or the run engine.
  */
 export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   comment: 'comment',
@@ -35,6 +36,8 @@ export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   reaction: 'reaction',
   echo: 'owner_message',
   edit: null,
+  unsent: null,
+  seen: null,
   unknown: null,
 } as const satisfies Record<InstagramWebhookEventKind, ChannelInboundEventKind | null>;
 

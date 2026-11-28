@@ -29,7 +29,9 @@ export type OutboundIntegrationName =
   | 'oauth-google'
   | 'oauth-apple'
   | 'captcha-turnstile'
-  | 'meta-graph';
+  | 'meta-graph'
+  /** Meta's file CDN — a DM file the team inbox copies (feat-instagram-inbox WC-6, R11). */
+  | 'meta-cdn';
 
 /** Per-integration defaults (HTTP timeout + circuit breaker) applied when call sites omit overrides. */
 export interface OutboundIntegrationDefaults {
@@ -52,6 +54,8 @@ const TURNSTILE_HTTP_TIMEOUT_MS = FIVE_SECONDS_MS;
 const S3_HTTP_TIMEOUT_MS = THIRTY_SECONDS_MS;
 /** Per-attempt cap for one Meta Graph API call (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.ts`). */
 const META_GRAPH_HTTP_TIMEOUT_MS = TEN_SECONDS_MS;
+/** A DM file of up to 25 MB from Meta's CDN: the S3 budget, not a Graph call's. */
+const META_CDN_HTTP_TIMEOUT_MS = THIRTY_SECONDS_MS;
 
 type OutboundDefaultsFactory = () => OutboundIntegrationDefaults;
 
@@ -91,6 +95,10 @@ const OUTBOUND_DEFAULT_FACTORIES: Record<OutboundIntegrationName, OutboundDefaul
   'meta-graph': () => ({
     timeoutMs: META_GRAPH_HTTP_TIMEOUT_MS,
     circuit: metaGraphCircuit,
+  }),
+  // No circuit: a file download failing never trips the Graph circuit; the copy job retries.
+  'meta-cdn': () => ({
+    timeoutMs: META_CDN_HTTP_TIMEOUT_MS,
   }),
 };
 

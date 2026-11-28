@@ -1,0 +1,241 @@
+import {
+  REPAIR_DUTY_PIECE_SIZE,
+  type RepairDutyContext,
+  type RepairDutyOutcome,
+  runRepairDutyPieces,
+} from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
+import {
+  runGlobalRetentionWorkerJob,
+  runOrganizationScopedWorkerJob,
+  type WorkerDatabaseHandle,
+} from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { INSTAGRAM_TEAM_REPLY_STUCK_MINUTES } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
+import {
+  createRetentionInstagramConversationUpkeepRepository,
+  createWorkerInstagramConversationUpkeepRepository,
+  type InstagramConversationMessageUpkeepRow,
+  type InstagramConversationUpkeepRow,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-upkeep.repository.js';
+import { InstagramConversationMessageRepository } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.repository.js';
+import {
+  INSTAGRAM_INBOUND_FILE_COPY_GIVE_UP_HOURS,
+  INSTAGRAM_INBOUND_FILE_COPY_LATE_MINUTES,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
+
+/**
+ * The job name of the team inbox's upkeep (feat-instagram-inbox WC-6, WC-10, WC-11, WC-12 — ROUTE
+ * row R11), one repeat job of its own on the sending repair queue `instagram-sending-repair`.
+ *
+ * @remarks
+ * Notes: scheduled every minute (`scheduler.ts`, `instagram-<job name>`) with the send repair duties.
+ */
+export const INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME = 'repair-inbox-upkeep';
+
+/**
+ * The inbox's file copy port the upkeep re-adds a late copy through (WC-6).
+ *
+ * @remarks
+ * Notes: wired to `instagramInboundFileCopyQueue` (`app.tasks.ts`) — the job id is the message's,
+ * so a copy still waiting takes the re-add in.
+ */
+export interface InstagramConversationUpkeepCopyQueue {
+  enqueueInboundFileCopy(input: {
+    organizationPublicId: string;
+    messagePublicId: string;
+    sentAt: Date;
+  }): Promise<void>;
+}
+
+/** Runs `change` for each row in its organization's job scope; answers how many changed. */
+async function changeEachInItsOrganization<Row extends InstagramConversationUpkeepRow>({
+  rows,
+  change,
+  runInDatabaseSlot,
+  failureEvent,
+}: {
+  rows: readonly Row[];
+  change: (input: { row: Row; databaseHandle: WorkerDatabaseHandle }) => Promise<boolean>;
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  failureEvent: string;
+}): Promise<number> {
+  let changed = 0;
+  for (const row of rows) {
+    try {
+      const isChanged = await runInDatabaseSlot(() =>
+        runOrganizationScopedWorkerJob({
+          job: { organizationPublicId: row.organization_public_id },
+          processor: (databaseHandle) => change({ row, databaseHandle }),
+        }),
+      );
+      if (isChanged) changed += 1;
+    } catch (error) {
+      logger.warn({ error, organizationPublicId: row.organization_public_id }, failureEvent);
+    }
+  }
+  return changed;
+}
+
+/** A piece's answer from its rows (the keyset cursor is the last id). */
+function pieceOf<Row extends { id: string }>({
+  rows,
+  done,
+}: {
+  rows: readonly Row[];
+  done: number;
+}): { done: number; size: number; nextCursor: number | null } {
+  const last = rows.at(-1);
+  return {
+    done,
+    size: rows.length,
+    nextCursor: last === undefined || rows.length < REPAIR_DUTY_PIECE_SIZE ? null : Number(last.id),
+  };
+}
+
+/**
+ * The team inbox's upkeep, every minute (feat-instagram-inbox — ROUTE row R11): the 24-hour idle
+ * release (WC-11, CV4 — the held automation DMs go on as their lanes wake), the snooze wake-up
+ * (WC-10), the stuck team reply settled `failed` (WC-12) and the late file copy re-added (WC-6).
+ *
+ * @remarks
+ * - **Algorithm:** four steps on the round's one budget, each keyset pieces of
+ *   {@link REPAIR_DUTY_PIECE_SIZE} read across organizations under the retention arm, then each
+ *   row's guarded change in its organization's job scope (`runOrganizationScopedWorkerJob`); a late
+ *   copy is re-added on the task queue with its own job id (one job per message).
+ * - **Failure modes:** an organization's failure is logged and its row stays due; a read error
+ *   propagates to the duty's job.
+ * - **Side effects:** conversation rows (hold, snooze, state), team reply rows (`failed`
+ *   `worker_lost`), copy jobs.
+ * - **Notes:** safe to run twice — every write is guarded on the state it changes. A released
+ *   contact's waiting DMs are picked again once the send repair's idle-lane wake (WC-13) sees them
+ *   — within a minute. Every database unit runs through `runInDatabaseSlot`.
+ */
+export async function runInstagramConversationUpkeepDuty({
+  context,
+  copyQueue,
+  runInDatabaseSlot,
+}: {
+  context: RepairDutyContext;
+  copyQueue: InstagramConversationUpkeepCopyQueue;
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+}): Promise<RepairDutyOutcome> {
+  const { now } = context;
+  const readAcross = <T>(
+    read: (
+      repository: ReturnType<typeof createRetentionInstagramConversationUpkeepRepository>,
+    ) => Promise<T>,
+  ) =>
+    runInDatabaseSlot(() =>
+      runGlobalRetentionWorkerJob((databaseHandle) =>
+        read(createRetentionInstagramConversationUpkeepRepository(databaseHandle)),
+      ),
+    );
+  const released = await runRepairDutyPieces<number>({
+    context,
+    runPiece: async (cursor) => {
+      const rows = await readAcross((repository) =>
+        repository.listIdleTaken({ now, afterId: cursor ?? 0, limit: REPAIR_DUTY_PIECE_SIZE }),
+      );
+      const done = await changeEachInItsOrganization({
+        rows,
+        runInDatabaseSlot,
+        failureEvent: 'app.instagram_conversation.idle_release_failed',
+        change: ({ row, databaseHandle }) =>
+          createWorkerInstagramConversationUpkeepRepository(databaseHandle).releaseIdle({
+            organizationId: Number(row.organization_id),
+            conversationId: Number(row.id),
+            now,
+          }),
+      });
+      return pieceOf({ rows, done });
+    },
+  });
+  const woken = await runRepairDutyPieces<number>({
+    context,
+    runPiece: async (cursor) => {
+      const rows = await readAcross((repository) =>
+        repository.listDueSnoozes({ now, afterId: cursor ?? 0, limit: REPAIR_DUTY_PIECE_SIZE }),
+      );
+      const done = await changeEachInItsOrganization({
+        rows,
+        runInDatabaseSlot,
+        failureEvent: 'app.instagram_conversation.snooze_wake_failed',
+        change: ({ row, databaseHandle }) =>
+          createWorkerInstagramConversationUpkeepRepository(databaseHandle).wakeSnooze({
+            organizationId: Number(row.organization_id),
+            conversationId: Number(row.id),
+            now,
+          }),
+      });
+      return pieceOf({ rows, done });
+    },
+  });
+  const sendingBefore = new Date(now.getTime() - INSTAGRAM_TEAM_REPLY_STUCK_MINUTES * 60_000);
+  const settled = await runRepairDutyPieces<number>({
+    context,
+    runPiece: async (cursor) => {
+      const rows = await readAcross((repository) =>
+        repository.listStuckTeamReplies({
+          sendingBefore,
+          afterId: cursor ?? 0,
+          limit: REPAIR_DUTY_PIECE_SIZE,
+        }),
+      );
+      const done = await changeEachInItsOrganization<InstagramConversationMessageUpkeepRow>({
+        rows,
+        runInDatabaseSlot,
+        failureEvent: 'app.instagram_conversation.stuck_reply_failed',
+        change: async ({ row, databaseHandle }) => {
+          await new InstagramConversationMessageRepository(databaseHandle).finishTeamReply({
+            organizationId: Number(row.organization_id),
+            messageId: Number(row.id),
+            sentAt: new Date(row.sent_at),
+            sendStatus: 'failed',
+            metaMessageId: null,
+            failureReason: 'worker_lost',
+          });
+          return true;
+        },
+      });
+      return pieceOf({ rows, done });
+    },
+  });
+  const lateBefore = new Date(now.getTime() - INSTAGRAM_INBOUND_FILE_COPY_LATE_MINUTES * 60_000);
+  const giveUpBefore = new Date(
+    now.getTime() - INSTAGRAM_INBOUND_FILE_COPY_GIVE_UP_HOURS * 3_600_000,
+  );
+  const copies = await runRepairDutyPieces<number>({
+    context,
+    runPiece: async (cursor) => {
+      const rows = await readAcross((repository) =>
+        repository.listLateFileCopies({
+          lateBefore,
+          giveUpBefore,
+          afterId: cursor ?? 0,
+          limit: REPAIR_DUTY_PIECE_SIZE,
+        }),
+      );
+      let added = 0;
+      for (const row of rows) {
+        try {
+          await copyQueue.enqueueInboundFileCopy({
+            organizationPublicId: row.organization_public_id,
+            messagePublicId: row.public_id,
+            sentAt: new Date(row.sent_at),
+          });
+          added += 1;
+        } catch (error) {
+          logger.warn(
+            { error, organizationPublicId: row.organization_public_id },
+            'app.instagram_conversation.copy_readd_failed',
+          );
+        }
+      }
+      return pieceOf({ rows, done: added });
+    },
+  });
+  return {
+    done: released.done + woken.done + settled.done + copies.done,
+    backlog: released.backlog + woken.backlog + settled.backlog + copies.backlog,
+  };
+}

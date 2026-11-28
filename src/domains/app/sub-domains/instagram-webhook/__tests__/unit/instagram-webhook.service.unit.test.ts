@@ -316,13 +316,19 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
         skipReason: null,
         instagramUserId: INSTAGRAM_USER_ID,
       },
+      // Her read receipt is saved for the team inbox (CV9 — feat-instagram-inbox R11).
+      {
+        eventKind: 'seen',
+        eventKey: 'seen:m_echo',
+        skipReason: null,
+        instagramUserId: INSTAGRAM_USER_ID,
+      },
     ]);
-    // The read receipt is dropped, never saved (WH9 step 3).
     expect(result).toMatchObject({
       entryCount: 1,
-      storedEventCount: 2,
+      storedEventCount: 3,
       duplicateEventCount: 0,
-      droppedEventCount: 1,
+      droppedEventCount: 0,
     });
   });
 
@@ -422,7 +428,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
       'automation_disabled',
     ],
   ])(
-    'with %s, events to handle are born with skip reason %s; kind skips keep their own reason',
+    'with %s, events to handle are born with skip reason %s; kind skips keep their own reason (an edit has none since R11)',
     async (_label, overrides, reason) => {
       const { service, eventService } = setup({ account: accountState(overrides) });
 
@@ -431,13 +437,20 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
           {
             id: INSTAGRAM_USER_ID,
             changes: [comment('1')],
-            messaging: [{ sender: { id: CONTACT_ID }, message_edit: { mid: 'm', num_edit: 1 } }],
+            messaging: [
+              { sender: { id: CONTACT_ID }, message_edit: { mid: 'm', num_edit: 1 } },
+              { sender: { id: CONTACT_ID }, message: { mid: 'm_x', is_unsupported: true } },
+            ],
           },
         ]),
         requestId: REQUEST_ID,
       });
 
-      expect(storedEvents(eventService).map((event) => event.skipReason)).toEqual([reason, 'edit']);
+      expect(storedEvents(eventService).map((event) => event.skipReason)).toEqual([
+        reason,
+        reason,
+        'unsupported',
+      ]);
     },
   );
 

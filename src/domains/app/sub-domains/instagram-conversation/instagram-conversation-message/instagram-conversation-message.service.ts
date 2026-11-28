@@ -60,6 +60,10 @@ import type {
   RecordInboundConversationMessageInput,
   RecordInstagramAppConversationMessageInput,
   RecordSentConversationMessageInput,
+  ApplyConversationMessageChangeInput,
+  AppliedConversationMessageChange,
+  InstagramInboundFilePort,
+  InboundConversationMessageFileCopy,
 } from './instagram-conversation-message.types.js';
 import { InstagramConversationNoticeService } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
 
@@ -67,6 +71,11 @@ import { AUTOMATION_MESSAGE_TEXT_MAX_BYTES } from '@/domains/app/sub-domains/aut
 import { SavedReplyRepository } from '@/domains/app/sub-domains/saved-reply/saved-reply.repository.js';
 import { savedReplyNotFoundError } from '@/domains/app/sub-domains/saved-reply/saved-reply.service.js';
 import { fillSavedReplyPlaceholders } from '@/domains/app/sub-domains/saved-reply/saved-reply-placeholder.util.js';
+import {
+  downloadInstagramInboundFile,
+  type InstagramInboundFileDownload,
+} from './instagram-inbound-file.util.js';
+import type { InstagramConversationMessageAttachment } from './instagram-conversation-message.schema.js';
 
 /** The account stops a team reply refuses on (I-D10): the login, the access, the shared account. */
 const TEAM_REPLY_STOP_REASONS: ReadonlySet<string> = new Set([
@@ -123,6 +132,15 @@ export interface InstagramConversationMessageServiceDependencies {
   filePort: InstagramAttachmentFilePort;
   settingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
   metaClient?: InstagramConversationMetaClient | undefined;
+  /**
+   * The upload domain's store of copied DM files (WC-6 — ROUTE row R11): the copy, route 164's read
+   * links, an unsend's removal; absent → files stay on Meta's link.
+   */
+  inboundFilePort?: InstagramInboundFilePort | undefined;
+  /** Downloads a DM file's Meta link (tests replace it); default {@link downloadInstagramInboundFile}. */
+  downloadInboundFile?:
+    | ((input: { url: string }) => Promise<InstagramInboundFileDownload>)
+    | undefined;
 }
 
 /** `404 instagram_conversation_not_found` (2.9). */
@@ -242,8 +260,15 @@ export class InstagramConversationMessageService implements InstagramConversatio
           },
         });
         const now = new Date();
+        const copyLinks = await this.readCopyLinks({
+          organizationId,
+          organizationPublicId: scope.organizationPublicId,
+          rows: page.items,
+        });
         return {
-          items: page.items.map((row) => serializeInstagramConversationMessage({ row, now })),
+          items: page.items.map((row) =>
+            serializeInstagramConversationMessage({ row, now, copy_links: copyLinks }),
+          ),
           limit: page.limit,
           has_more: page.has_more,
           next_cursor: page.next_cursor,
@@ -519,10 +544,13 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * @remarks
    * Algorithm: the Meta-id look-up (a repeat stores nothing), the conversation lock-or-create, the
    * insert, the conversation's change. Failure modes: a database error rolls the event back. Side
-   * effects: one message row and the conversation row. Notes: a reaction is stored as a `reaction`
-   * message; it neither counts as unread nor moves the state.
+   * effects: one message row and the conversation row; answers the file copy for after the commit
+   * (WC-6, R11). Notes: a reaction is stored as a `reaction` message; it neither counts as unread
+   * nor moves the state.
    */
-  async recordInboundMessage(input: RecordInboundConversationMessageInput): Promise<void> {
+  async recordInboundMessage(
+    input: RecordInboundConversationMessageInput,
+  ): Promise<InboundConversationMessageFileCopy | null> {
     const messages = new InstagramConversationMessageRepository(input.databaseHandle);
     if (input.message.metaMessageId !== null) {
       const existing = await messages.findIdByMetaMessageId({
@@ -530,7 +558,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         channelAccountId: input.channelAccountId,
         metaMessageId: input.message.metaMessageId,
       });
-      if (existing !== null) return;
+      if (existing !== null) return null;
     }
     const conversations = new InstagramConversationRepository(input.databaseHandle);
     const conversation = await conversations.lockOrCreateForContact({
@@ -556,7 +584,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
       meta_message_id: input.message.metaMessageId,
       sent_at: input.sentAt,
     });
-    if (inserted === null) return;
+    if (inserted === null) return null;
     const isReaction = input.message.kind === 'reaction';
     const change: InstagramConversationChange = isReaction
       ? {}
@@ -577,7 +605,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
           text: input.message.text,
         }),
       },
-    }); // The new-message notice (CV10, R12) — not for a reaction; a notice never undoes the write.
+    });
+    // The new-message notice (CV10, R12) — not for a reaction; a notice never undoes the write.
     if (!isReaction && input.noticeScope !== undefined) {
       await this.notice.tellNewMessage({
         scope: input.noticeScope,
@@ -587,12 +616,17 @@ export class InstagramConversationMessageService implements InstagramConversatio
         messagePublicId: inserted.public_id,
       });
     }
+    const hasFileToCopy = inserted.attachments.some(
+      (attachment) => attachment.meta_url !== null && attachment.upload_id === null,
+    );
+    return hasFileToCopy ? { messagePublicId: inserted.public_id, sentAt: inserted.sent_at } : null;
   }
 
   /**
    * The intake's write of an echo the account sent from the Instagram app (CV4) — a message of
    * `sender_type: instagram_app`, unless it is ours (a team reply's echo matched by Meta's id, or one
-   * still `sending` in the last two minutes). The takeover of the conversation is ROUTE row R11's.
+   * still `sending` in the last two minutes) — and the Instagram app takes the conversation unless a
+   * team member holds it (CV4, ROUTE row R11).
    *
    * @remarks
    * Algorithm: the Meta-id look-up, her live contact (none → nothing stored), the lock-or-create,
@@ -643,15 +677,25 @@ export class InstagramConversationMessageService implements InstagramConversatio
       sent_at: input.sentAt,
     });
     if (inserted === null) return;
+    // The takeover (CV4, WC-4 — ROUTE row R11): the owner typed in the Instagram app, so every
+    // automation DM to her waits; a member's hold stays theirs, and each new app message refreshes
+    // the Instagram app's hold (the 24-hour idle release reads `taken_at`).
+    const takeover: InstagramConversationChange =
+      conversation.taken_by === 'team_member'
+        ? {}
+        : { taken_by: 'instagram_app', taken_by_membership_id: null, taken_at: input.sentAt };
     await conversations.update({
       organizationId: input.organizationId,
       conversationId: conversation.id,
-      change: newestMessageChange({
-        conversation,
-        sentAt: input.sentAt,
-        senderType: 'instagram_app',
-        text: input.text,
-      }),
+      change: {
+        ...takeover,
+        ...newestMessageChange({
+          conversation,
+          sentAt: input.sentAt,
+          senderType: 'instagram_app',
+          text: input.text,
+        }),
+      },
     });
   }
 
@@ -720,6 +764,274 @@ export class InstagramConversationMessageService implements InstagramConversatio
         senderType: input.senderType,
         text: input.text,
       }),
+    });
+  }
+
+  /**
+   * The intake's write of a change to a message the inbox holds, in its event transaction (WC-2,
+   * CV9, K1 — ROUTE row R11): her edit replaces the text; her unsend erases the text and the files;
+   * her read receipt marks our messages up to that one seen.
+   *
+   * @remarks
+   * Algorithm: the message by Meta's id (none → nothing; a change to a message the inbox never held
+   * — before the connect, I-D11 — is dropped); then the change, and the conversation's `updated_at`
+   * so route 157's poll sees it. Failure modes: a database error rolls the event back. Side effects:
+   * the message row, the conversation row; an unsend answers our copies' upload ids for the caller
+   * to remove after the commit. Never logs the text (K2).
+   */
+  async applyMessageChange(
+    input: ApplyConversationMessageChangeInput,
+  ): Promise<AppliedConversationMessageChange> {
+    const none: AppliedConversationMessageChange = {
+      isApplied: false,
+      uploadPublicIdsToDelete: [],
+    };
+    const messages = new InstagramConversationMessageRepository(input.databaseHandle);
+    const found = await messages.findIdByMetaMessageId({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      metaMessageId: input.change.metaMessageId,
+    });
+    if (found === null) return none;
+    const row = await messages.findById({
+      organizationId: input.organizationId,
+      messageId: found.id,
+      sentAt: found.sent_at,
+    });
+    if (row === null) return none;
+    const key = { organizationId: input.organizationId, messageId: row.id, sentAt: row.sent_at };
+    let result = none;
+    if (input.change.type === 'edit') {
+      const isApplied = await messages.applyEdit({
+        ...key,
+        text: input.change.text,
+        editedAt: input.occurredAt,
+      });
+      result = { isApplied, uploadPublicIdsToDelete: [] };
+    } else if (input.change.type === 'unsent') {
+      const attachments = await messages.applyUnsent(key);
+      result =
+        attachments === null
+          ? none
+          : {
+              isApplied: true,
+              uploadPublicIdsToDelete: attachments
+                .map((attachment) => attachment.upload_id)
+                .filter((uploadId): uploadId is string => uploadId !== null),
+            };
+    } else {
+      const marked = await messages.markSeenUpTo({
+        organizationId: input.organizationId,
+        conversationId: row.instagram_conversation_id,
+        upToSentAt: row.sent_at,
+        seenAt: input.occurredAt,
+      });
+      result = { isApplied: marked > 0, uploadPublicIdsToDelete: [] };
+    }
+    if (result.isApplied) {
+      await new InstagramConversationRepository(input.databaseHandle).update({
+        organizationId: input.organizationId,
+        conversationId: row.instagram_conversation_id,
+        change: {},
+      });
+    }
+    return result;
+  }
+
+  /**
+   * Removes our copies of an unsent message's files, after the intake's commit (WC-2 — R11);
+   * best-effort: a failure is logged and the 12-month retention removes what is left.
+   */
+  async deleteCopiedFiles({
+    scope,
+    organizationId,
+    uploadPublicIds,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    uploadPublicIds: readonly string[];
+  }): Promise<void> {
+    const port = this.dependencies.inboundFilePort;
+    if (port === undefined || uploadPublicIds.length === 0) return;
+    try {
+      await withAppDatabaseContext({
+        scope,
+        callback: () =>
+          port.deleteInboundMessageFiles({
+            organizationId,
+            organizationPublicId: scope.organizationPublicId,
+            uploadPublicIds,
+          }),
+      });
+    } catch (error) {
+      logger.warn(
+        {
+          error,
+          organizationPublicId: scope.organizationPublicId,
+          fileCount: uploadPublicIds.length,
+        },
+        'app.instagram_conversation.copy_delete_failed',
+      );
+    }
+  }
+
+  /**
+   * The copy job's work for one message (WC-6, I-D7 — ROUTE row R11): each of her files still on
+   * Meta's link is downloaded and stored as an `instagram-inbound-media` upload, and the message
+   * keeps our copy's upload id.
+   *
+   * @remarks
+   * - **Algorithm:** a read unit (the message — gone or unsent → `skipped`); outside any unit, each
+   *   file with a live Meta link and no copy is downloaded and stored through the upload port; a
+   *   write unit merges the copies into the message's current files (an unsend in between keeps
+   *   the message empty and the new copies are removed).
+   * - **Failure modes:** an expired or refused link leaves that file on Meta's link (`partial`); a
+   *   network or storage error propagates (the job retries; files already stored keep their ids
+   *   only once the write unit runs — a retry stores them again, the duplicates are never linked).
+   * - **Side effects:** downloads, object PUTs and upload rows; the message's `attachments`.
+   * - **Notes:** never logs a link or the bytes (K2). Without the port → `skipped`.
+   */
+  async copyInboundFiles({
+    scope,
+    messagePublicId,
+    sentAt,
+    runInDatabaseSlot,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    messagePublicId: string;
+    sentAt: Date;
+    runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  }): Promise<'copied' | 'partial' | 'skipped'> {
+    const port = this.dependencies.inboundFilePort;
+    if (port === undefined) return 'skipped';
+    const read = await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope,
+        callback: async () => {
+          const organization =
+            await this.dependencies.organizationService.requireOrganizationByPublicId(
+              scope.organizationPublicId,
+            );
+          const row = await new InstagramConversationMessageRepository().findByPublicId({
+            organizationId: organization.id,
+            publicId: messagePublicId,
+            sentAt,
+          });
+          return { organizationId: organization.id, row };
+        },
+      }),
+    );
+    if (read.row === null || read.row.is_unsent) return 'skipped';
+    const now = new Date();
+    const copies = new Map<number, string>();
+    let isPartial = false;
+    for (const [index, attachment] of read.row.attachments.entries()) {
+      if (attachment.upload_id !== null || attachment.meta_url === null) continue;
+      const expiresAt =
+        attachment.meta_url_expires_at === null ? null : new Date(attachment.meta_url_expires_at);
+      if (expiresAt !== null && expiresAt <= now) {
+        isPartial = true;
+        continue;
+      }
+      const uploadPublicId = await this.copyOneFile({ scope, port, url: attachment.meta_url });
+      if (uploadPublicId === null) isPartial = true;
+      else copies.set(index, uploadPublicId);
+    }
+    if (copies.size === 0) return isPartial ? 'partial' : 'skipped';
+    const isWritten = await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope,
+        callback: async () => {
+          const messages = new InstagramConversationMessageRepository();
+          const current = await messages.findByPublicId({
+            organizationId: read.organizationId,
+            publicId: messagePublicId,
+            sentAt,
+          });
+          if (current === null || current.is_unsent) return false;
+          const attachments: InstagramConversationMessageAttachment[] = current.attachments.map(
+            (attachment, index) => ({
+              ...attachment,
+              upload_id: attachment.upload_id ?? copies.get(index) ?? null,
+            }),
+          );
+          return messages.setAttachments({
+            organizationId: read.organizationId,
+            messageId: current.id,
+            sentAt,
+            attachments,
+          });
+        },
+      }),
+    );
+    if (!isWritten) {
+      await this.deleteCopiedFiles({
+        scope,
+        organizationId: read.organizationId,
+        uploadPublicIds: [...copies.values()],
+      });
+      return 'skipped';
+    }
+    return isPartial ? 'partial' : 'copied';
+  }
+
+  /** One file's download and store; `null` when the link or the file is refused. */
+  private async copyOneFile({
+    scope,
+    port,
+    url,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    port: InstagramInboundFilePort;
+    url: string;
+  }): Promise<string | null> {
+    const download = this.dependencies.downloadInboundFile ?? downloadInstagramInboundFile;
+    const file = await download({ url });
+    if (file.kind === 'refused') {
+      logger.info(
+        { organizationPublicId: scope.organizationPublicId, reason: file.reason },
+        'app.instagram_conversation.copy_refused',
+      );
+      return null;
+    }
+    const stored = await port.storeInboundMessageFile({
+      scope,
+      contentType: file.contentType,
+      body: file.body,
+    });
+    if (stored.kind === 'refused') {
+      logger.info(
+        { organizationPublicId: scope.organizationPublicId, reason: stored.reason },
+        'app.instagram_conversation.copy_refused',
+      );
+      return null;
+    }
+    return stored.uploadPublicId;
+  }
+
+  /** Route 164's links to our copies, by upload id, inside the caller's unit (R11). */
+  private async readCopyLinks({
+    organizationId,
+    organizationPublicId,
+    rows,
+  }: {
+    organizationId: number;
+    organizationPublicId: string;
+    rows: readonly { attachments: InstagramConversationMessageAttachment[]; is_unsent: boolean }[];
+  }): Promise<Map<string, string>> {
+    const port = this.dependencies.inboundFilePort;
+    const uploadPublicIds = rows.flatMap((row) =>
+      row.is_unsent
+        ? []
+        : row.attachments
+            .map((attachment) => attachment.upload_id)
+            .filter((uploadId): uploadId is string => uploadId !== null),
+    );
+    if (port === undefined || uploadPublicIds.length === 0) return new Map();
+    return port.createInboundMessageFileReadUrls({
+      organizationId,
+      organizationPublicId,
+      uploadPublicIds,
     });
   }
 

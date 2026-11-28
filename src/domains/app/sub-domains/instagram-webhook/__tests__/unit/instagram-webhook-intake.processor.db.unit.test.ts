@@ -717,7 +717,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     expect(taps).toHaveLength(1);
   });
 
-  it('out of order — her DM’s edit stored before the DM itself: the edit is born skipped and never runs; the DM runs once', async () => {
+  it('out of order — her DM’s edit taken in before the DM itself: the edit only reaches the team inbox (nothing held yet) and never runs; the DM runs once (R11)', async () => {
     await liveAutomation({
       trigger_type: 'dm',
       keywords: ['catalog'],
@@ -725,13 +725,11 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       opening_message: null,
     });
     const messageId = `m_${nextInstagramObjectId()}`;
-    // Meta delivers the edit first (its text holds the keyword too); the receive step stores an
-    // edit `skipped` · `edit` (WH18), so intake never claims it.
+    // Meta delivers the edit first (its text holds the keyword too); since R11 the receive step
+    // stores an edit `received` for the team inbox — it never reaches contacts or the run engine.
     const edit = await storeEvent({
       eventKind: 'edit',
       eventKey: `edit:${messageId}`,
-      status: 'skipped',
-      skipReason: 'edit',
       receivedAt: new Date(Date.now() - 1_000),
       payload: {
         sender: { id: SENDER },
@@ -741,13 +739,9 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     });
     const message = await storeDirectMessage('catalog', messageId);
 
-    await expect(runJob()).resolves.toMatchObject({ processedEventCount: 1, skippedEventCount: 0 });
+    await expect(runJob()).resolves.toMatchObject({ processedEventCount: 2, skippedEventCount: 0 });
 
-    expect(await readTestInstagramWebhookEvent(edit.id)).toMatchObject({
-      status: 'skipped',
-      skip_reason: 'edit',
-      attempt_count: 0,
-    });
+    expect((await readTestInstagramWebhookEvent(edit.id))?.status).toBe('processed');
     expect((await readTestInstagramWebhookEvent(message.id))?.status).toBe('processed');
     expect(await readRunRows(organization.id)).toHaveLength(1);
     expect(port.steps()).toEqual(['messages#1']);

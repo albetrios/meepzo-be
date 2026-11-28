@@ -1,3 +1,4 @@
+import { INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -948,6 +949,9 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         await context.returnTicket(FAST_LANE_SETTINGS.personBusyRetryMilliseconds);
       } else if (result.reason === 'fast_busy' || result.reason === 'month_busy') {
         await context.returnTicket(FAST_LANE_SETTINGS.accountBusyRetryMilliseconds);
+      } else if (result.reason === 'conversation_taken') {
+        // The inbox's hand-off hold (WC-14): back later; released, it goes on its next ticket.
+        await context.returnTicket(INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS);
       } else if (
         result.reason === 'hour_limit' ||
         result.reason === 'gate_one' ||

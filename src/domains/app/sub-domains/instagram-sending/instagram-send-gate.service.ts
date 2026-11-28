@@ -113,7 +113,9 @@ export type InstagramSendClaim =
         | 'month_limit'
         | 'month_busy'
         | 'person_busy'
-        | 'fast_busy';
+        | 'fast_busy'
+        /** Her conversation is taken in the team inbox (feat-instagram-inbox CV4, WC-14). */
+        | 'conversation_taken';
     };
 
 /**
@@ -135,7 +137,8 @@ type MonthGuard = { mode: 'unchecked' } | { mode: 'far'; laneCount: number } | {
  *   (100 ms timeout; after 3 timeouts in a row skipped for 30 s; never inside a transaction). The
  *   claim — one unit with `lock_timeout` 1 s and `statement_timeout` 5 s: a fast or broadcast
  *   message first takes her contact (`NO KEY UPDATE SKIP LOCKED`, plan §30.14 step 6) and a fast one
- *   finds none of hers `sending` (else `person_busy`, plan §30.2 steps 2, 5); the lane row locked (two
+ *   finds none of hers `sending` (else `person_busy`, plan §30.2 steps 2, 5); a DM to a contact whose
+ *   inbox conversation is taken waits (`conversation_taken`, feat-instagram-inbox WC-14); the lane row locked (two
  *   claims of one account and group never check and add at once), the message still `waiting` in
  *   this lane and channel, the fast places — the account's 20 `sending`, 5 audio, the organization's
  *   25 (S21; else `fast_busy`) — gate 2 (the 61 minute rows of the group against the hour limit), her
@@ -500,6 +503,17 @@ export class InstagramSendGateService {
       organizationId: found.organization_id,
       channelAccountId: found.channel_account_id,
     };
+    // The team inbox's hand-off hold (feat-instagram-inbox CV4, WC-14): a DM to a contact whose
+    // conversation is taken waits; the reply lane's public replies and hides are no DMs.
+    if (
+      input.lane !== 'reply' &&
+      (await messages.isContactConversationTaken({
+        organizationId: found.organization_id,
+        contactId: found.contact_id,
+      }))
+    ) {
+      return { kind: 'refused', reason: 'conversation_taken' };
+    }
     const lanes = new InstagramSendLaneRepository(databaseHandle);
     const guard = await this.guardMonth({ input, found, databaseHandle, lanes });
     const busyRefusal = await this.busyRefusal({ input, found, databaseHandle, lanes, messages });

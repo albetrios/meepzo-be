@@ -31,6 +31,11 @@ import {
   runAutomationRunOpenKeyRepairDuty,
 } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-open-key-repair.processor.js';
 import {
+  INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
+  type InstagramConversationUpkeepCopyQueue,
+  runInstagramConversationUpkeepDuty,
+} from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-upkeep.processor.js';
+import {
   CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
   runContactTagEventPickupDuty,
 } from '@/domains/app/sub-domains/contact/contact-tag-event/workers/contact-tag-event-pickup.processor.js';
@@ -41,7 +46,8 @@ import type { ContactTagEventIntakeQueue } from '@/domains/app/sub-domains/conta
  * (feat-instagram-dm-sending § 6 SN6, SNC5; P94), each its own repeat job, by job name: WC-13 lost
  * turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim,
  * WC-19 the paused cancel, WC-20 the send counts, 7's broadcast start and end (WC-28, WC-29), the
- * tag events' pick-up (WC-27) and the open-run key repair (WC-67).
+ * tag events' pick-up (WC-27), the open-run key repair (WC-67) and the team inbox's upkeep
+ * (feat-instagram-inbox WC-6, WC-10–WC-12).
  *
  * @remarks
  * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
@@ -60,10 +66,12 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   BROADCAST_END: BROADCAST_END_DUTY_JOB_NAME,
   TAG_EVENT_PICKUP: CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
   OPEN_RUN_KEYS: AUTOMATION_RUN_OPEN_KEY_REPAIR_JOB_NAME,
+  /** The team inbox's upkeep (feat-instagram-inbox WC-6, WC-10–WC-12 — ROUTE row R11). */
+  INBOX_UPKEEP: INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
 } as const;
 
 /**
- * The duties that work no send ticket (the tag pick-up, the open-run keys): they run with sending
+ * The duties that work no send ticket (the tag pick-up, the open-run keys, the inbox upkeep): they run with sending
  * off too, so their round skips the sending gate.
  *
  * @remarks
@@ -72,6 +80,7 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
 const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_EVENT_PICKUP,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.INBOX_UPKEEP,
 ]);
 
 /**
@@ -88,7 +97,7 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAME_SET: ReadonlySet<string> = new 
  * The cron of every one of them: every minute (SN6).
  *
  * @remarks
- * Notes: one cron for all eleven.
+ * Notes: one cron for all twelve.
  */
 export const INSTAGRAM_SEND_REPAIR_DUTY_CRON = '* * * * *';
 
@@ -106,6 +115,8 @@ export interface InstagramSendRepairDutyServices {
   broadcastEnd: BroadcastEndDutyServices;
   tagIntakeQueue: ContactTagEventIntakeQueue;
   openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  /** The inbox upkeep's re-add of a late file copy (WC-6, R11). */
+  inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
 }
 
@@ -154,6 +165,13 @@ function dutyWork({
         runContactTagEventPickupDuty({
           context,
           intakeQueue: services.tagIntakeQueue,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.INBOX_UPKEEP:
+      return (context) =>
+        runInstagramConversationUpkeepDuty({
+          context,
+          copyQueue: services.inboxCopyQueue,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS:
@@ -218,6 +236,7 @@ export function createInstagramSendRepairDutyServices({
   broadcastSendQueue,
   tagIntakeQueue,
   openKeyRunService,
+  inboxCopyQueue,
   runInDatabaseSlot,
 }: {
   sendingGate: RepairDutyGate;
@@ -229,6 +248,7 @@ export function createInstagramSendRepairDutyServices({
   broadcastSendQueue?: BroadcastSendQueuePort | undefined;
   tagIntakeQueue: ContactTagEventIntakeQueue;
   openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
 }): InstagramSendRepairDutyServices {
   return {
@@ -245,6 +265,7 @@ export function createInstagramSendRepairDutyServices({
     broadcastEnd: { recipientService, sendingPorts, runInDatabaseSlot },
     tagIntakeQueue,
     openKeyRunService,
+    inboxCopyQueue,
     runInDatabaseSlot,
   };
 }

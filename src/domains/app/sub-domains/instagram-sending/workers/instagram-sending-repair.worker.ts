@@ -20,7 +20,7 @@ import {
 /**
  * BullMQ worker of the sending repair duties (routes-final § 6 SN6, P94): each repeat job is one
  * duty, named by its job name — at ROUTE row R52 the month wake's check and the plan-stop backup;
- * at R48 the watches (`outage-check`, `live-check`, `waiting-estimate`); at R47 the eleven
+ * at R48 the watches (`outage-check`, `live-check`, `waiting-estimate`); at R47 the twelve
  * every-minute repairs (`repair-lost-turns` … `repair-open-run-keys`).
  *
  * @remarks

@@ -674,7 +674,7 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
 
 /**
  * The repair duties (feat-instagram-dm-sending § 6 SN6, SNC5; P94 — ROUTE row R47): one scheduler
- * per duty, every minute, each working until its 40 s budget is spent — all eleven on the repair
+ * per duty, every minute, each working until its 40 s budget is spent — all twelve on the repair
  * queue `instagram-sending-repair` beside R52's duties and R48's watches (the R47 × R48 merge).
  */
 function getRepairDutyScheduledJobs(timezone: string | undefined): ScheduledJob[] {

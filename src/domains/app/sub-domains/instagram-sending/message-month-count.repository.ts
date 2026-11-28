@@ -25,13 +25,29 @@ export interface MessageMonthCountRead {
 }
 
 /**
+ * What a new quota period, while it has no rows yet, takes in once
+ * ({@link MessageMonthCountRepository.carryPreviousPeriodInto}; fix-dm-engine-hardening BP3, D8,
+ * D68). The caller picks it from billing's period read; the repository decides nothing about billing:
+ * - `previous_period` — the previous stored period's count (a subscription period: trial → paid,
+ *   Free → paid, an anchor change).
+ * - `calendar_month` — only the pre-switch calendar-month row, the 1st of the month the period
+ *   starts in (the switch-on cutover, D8: the Free window of an organization that never subscribed).
+ * - `none` — nothing (the Free window an ended subscription falls back to, D68: it counts only its
+ *   own Free messages).
+ */
+export type MessageQuotaPeriodCarry = 'previous_period' | 'calendar_month' | 'none';
+
+/**
  * One quota period as the month count keys it (fix-dm-engine-hardening R4, D2, D41): its start and
- * end as UTC dates, `YYYY-MM-DD`. Absent (`undefined`) means calendar mode — the organization's
- * month in its time zone, the behaviour while `BILLING_PERIOD_COUNTERS_ENABLED` is off.
+ * end as UTC dates, `YYYY-MM-DD`, and what it carries in once ({@link MessageQuotaPeriodCarry}).
+ * Absent (`undefined`) means calendar mode — the organization's month in its time zone, the
+ * behaviour while `BILLING_PERIOD_COUNTERS_ENABLED` is off.
  */
 export interface MessageQuotaPeriodKey {
   startDate: string;
   endDate: string;
+  /** What this period takes in once while it has no rows yet. */
+  carry: MessageQuotaPeriodCarry;
 }
 
 /** The month's 1st in the organization's time zone, as a `date` (`tenancy.organizations.timezone`). */
@@ -46,7 +62,10 @@ function organizationMonthStart(organizationId: number) {
  *
  * @remarks
  * - **Algorithm:** the month is the organization's (`now()` in `tenancy.organizations.timezone`,
- *   read in the same statement — the organization arm lets the scope read its own row); the slot is
+ *   read in the same statement — the organization arm lets the scope read its own row), or, with a
+ *   {@link MessageQuotaPeriodKey}, billing's quota period, which takes in once what its key's
+ *   `carry` names — the previous period's count, the pre-switch calendar month, or nothing
+ *   ({@link MessageMonthCountRepository.carryPreviousPeriodInto}); the slot is
  *   the channel account's internal id modulo {@link MESSAGE_MONTH_COUNT_SLOTS}, so accounts never
  *   wait on each other's row lock. Every statement names `organization_id`.
  * - **Failure modes:** none of its own; an organization the scope cannot see reads a zero month.
@@ -62,14 +81,14 @@ export class MessageMonthCountRepository {
 
   /**
    * The current count's used total (the sum of its slots), its start and when it resets: the
-   * calendar month without `period`, else that quota period (its calendar month's count carried in
-   * once, {@link MessageMonthCountRepository.carryCalendarMonthInto}).
+   * calendar month without `period`, else that quota period (the previous period's count carried in
+   * once as `period.carry` names, {@link MessageMonthCountRepository.carryPreviousPeriodInto}).
    */
   async readMonth(
     organizationId: number,
     period?: MessageQuotaPeriodKey | undefined,
   ): Promise<MessageMonthCountRead | null> {
-    if (period !== undefined) await this.carryCalendarMonthInto({ organizationId, period });
+    if (period !== undefined) await this.carryPreviousPeriodInto({ organizationId, period });
     const monthStart =
       period === undefined
         ? organizationMonthStart(organizationId)
@@ -99,32 +118,67 @@ export class MessageMonthCountRepository {
   }
 
   /**
-   * The cutover (fix-dm-engine-hardening D8), once per period: a period that does not start on the
-   * 1st and has no rows yet takes the slots of the calendar month it starts in, so turning the
-   * billing-period count on never resets an organization's used count.
+   * The one carry of `used` into a new quota period (fix-dm-engine-hardening D8 the cutover, BP3 the
+   * trial → paid carry, D24 Free → subscribing, D65, D68), once per period, as `period.carry` names
+   * it ({@link MessageQuotaPeriodCarry}) — and only while the period has no rows yet:
+   * - `previous_period`: the slots of the **previous period** — the organization's latest stored
+   *   period that starts before it — unless a full period has passed since that previous period
+   *   started (its start + 1 month, the month end clamped as `addMonths` does, is on or before the
+   *   new start); then it starts at 0.
+   * - `calendar_month`: the slots of the calendar-month row of the month the period starts in (its
+   *   1st, before the start), and only while the organization has no period row off the 1st yet —
+   *   the switch-on cutover, once per organization.
+   * - `none`: nothing.
    *
    * @remarks
-   * Notes: one guarded `INSERT … SELECT … ON CONFLICT DO NOTHING` — safe to run on every read and
-   * add, and a no-op once the period has any row.
+   * - **Algorithm:** nothing for `none`; else one guarded `INSERT … SELECT … ON CONFLICT DO
+   *   NOTHING`. The previous period is read from the stored rows, never from the subscription
+   *   (Stripe overwrites its anchor): a calendar month's row (the cutover, D8), a trial's period
+   *   (BP3) or a signup-day period (D24). A plain roll-forward never carries: the next window of the
+   *   same anchor starts on or after the previous start + 1 month (31st → 28th → 31st included). The
+   *   calendar carry stops for good once any period row off the 1st exists (a quota period has
+   *   started counting), so a later window never takes a calendar row written before the switch.
+   *   Which carry a period gets is the caller's choice (billing's period kind), never this
+   *   repository's.
+   * - **Failure modes:** none of its own.
+   * - **Side effects:** copies the chosen rows' slots under the new start; the source rows stay, so
+   *   a give-back to a claim made there still lands in the claim's period (D42) — after a carry it
+   *   no longer lowers the new period's copy.
+   * - **Notes:** safe to run on every read and add, and a no-op once the period has any row; two
+   *   concurrent carries insert the same slot keys, so the second waits on the first and does nothing.
    */
-  async carryCalendarMonthInto({
+  async carryPreviousPeriodInto({
     organizationId,
     period,
   }: {
     organizationId: number;
     period: MessageQuotaPeriodKey;
   }): Promise<void> {
-    await this.db().execute(sql`
-      INSERT INTO ${message_month_counts} (organization_id, period_start, slot, count, updated_at)
-      SELECT calendar.organization_id, ${period.startDate}::date, calendar.slot, calendar.count, now()
-      FROM ${message_month_counts} AS calendar
-      WHERE calendar.organization_id = ${organizationId}
-        AND calendar.period_start = date_trunc('month', ${period.startDate}::date)::date
-        AND ${period.startDate}::date <> date_trunc('month', ${period.startDate}::date)::date
-        AND NOT EXISTS (
+    if (period.carry === 'none') return;
+    const periodHasNoRows = sql`NOT EXISTS (
           SELECT 1 FROM ${message_month_counts} AS current_period
           WHERE current_period.organization_id = ${organizationId}
-            AND current_period.period_start = ${period.startDate}::date)
+            AND current_period.period_start = ${period.startDate}::date)`;
+    const source =
+      period.carry === 'calendar_month'
+        ? sql`source.period_start = date_trunc('month', ${period.startDate}::date)::date
+        AND source.period_start < ${period.startDate}::date
+        AND NOT EXISTS (
+          SELECT 1 FROM ${message_month_counts} AS counted_period
+          WHERE counted_period.organization_id = ${organizationId}
+            AND counted_period.period_start <> date_trunc('month', counted_period.period_start)::date)`
+        : sql`source.period_start = (
+          SELECT max(earlier.period_start) FROM ${message_month_counts} AS earlier
+          WHERE earlier.organization_id = ${organizationId}
+            AND earlier.period_start < ${period.startDate}::date)
+        AND (source.period_start + interval '1 month')::date > ${period.startDate}::date`;
+    await this.db().execute(sql`
+      INSERT INTO ${message_month_counts} (organization_id, period_start, slot, count, updated_at)
+      SELECT source.organization_id, ${period.startDate}::date, source.slot, source.count, now()
+      FROM ${message_month_counts} AS source
+      WHERE source.organization_id = ${organizationId}
+        AND ${source}
+        AND ${periodHasNoRows}
       ON CONFLICT DO NOTHING`);
   }
 
@@ -140,7 +194,7 @@ export class MessageMonthCountRepository {
     count: number;
     period?: MessageQuotaPeriodKey | undefined;
   }): Promise<void> {
-    if (period !== undefined) await this.carryCalendarMonthInto({ organizationId, period });
+    if (period !== undefined) await this.carryPreviousPeriodInto({ organizationId, period });
     await this.db()
       .insert(message_month_counts)
       .values({

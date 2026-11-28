@@ -7,7 +7,8 @@
 #   pnpm load:sweeps            # seed (idempotent, re-arms the due times), start, run k6, stop
 #   SKIP_SEED=true pnpm load:sweeps
 #
-# What it does, against the LOCAL dev database and Redis only:
+# What it does, against the LOCAL dev database and Redis only — it first refuses any
+# `DATABASE_*_URL` / `REDIS_URL` (the environment or the machine-local env file) not on this machine:
 #   1. seeds through the bulk seed's contract — `BULK_SWEEP_LOAD_ACCOUNTS` (default 10000) extra
 #      accounts over `SWEEP_LOAD_ORGANIZATIONS` (default 2000) bulk organizations, each with a watched
 #      post, a live comment automation and three contacts whose runs wait for the 7-day expiry;
@@ -37,6 +38,15 @@ SWEEP_LOAD_PROBE_PORT="${SWEEP_LOAD_PROBE_PORT:-4992}"
 mkdir -p "$K6_DATA"
 
 command -v k6 >/dev/null || { echo "k6 is not installed" >&2; exit 1; }
+
+# Before any process starts (the seed's own guard is skipped with SKIP_SEED=true): every
+# DATABASE_*_URL and REDIS_URL these processes would use — the process environment over the
+# machine-local env file, as they load them — must be on this machine (`pnpm setup:local`'s guard).
+echo "[0/4] local database and Redis only"
+NODE_ENV=local node --import tsx src/tests/load/k6/sweep-load/sweep-load-local-guard.ts || {
+  echo "      ✗ refusing to run the sweep load proof against a remote database or Redis" >&2
+  exit 1
+}
 
 if [ "${SKIP_SEED:-false}" != "true" ]; then
   echo "[1/4] seed: ${BULK_SWEEP_LOAD_ACCOUNTS:-10000} sweep load accounts over ${SWEEP_LOAD_ORGANIZATIONS:-2000} organizations"

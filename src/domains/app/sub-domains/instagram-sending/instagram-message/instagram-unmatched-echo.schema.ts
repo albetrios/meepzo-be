@@ -50,7 +50,7 @@ export const instagram_unmatched_echoes = appSchema
       received_at: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
-      unique('uq_instagram_unmatched_echoes_provider_message').on(
+      unique('idx_instagram_unmatched_echoes_provider_message').on(
         table.channel_account_id,
         table.provider_message_id,
       ),

@@ -169,7 +169,10 @@ service.
   count's window is closed — only her events received up to this one count (WH1); a done event
   keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),
   and `pnpm ops:instagram-webhook:replay` (`workers/instagram-webhook-event-replay.processor.ts`,
-  audited) sends events of that window back to intake (WH4); her unsend (`is_deleted`, kind
+  audited) sends the window's **skipped** events still holding it, and its **failed** events (their
+  body is kept, WH22), back to intake (WH4) — never a **processed** one (owner decision: the run
+  engine's "already handled" check matches only a run's last event key, so a second pass could send
+  a DM twice; its masked payload stays readable through route 62 for the 72 h); her unsend (`is_deleted`, kind
   `unsend`, key `unsend:<mid>`) ends the open runs her message last moved (`cancelled · unsent`,
   their waiting replies `cancelled · unsent`) — and when the unsend came first, its key keeps the
   message from starting anything for 24 h (`skipped unsent`, WH5); under her contact's lock an event
@@ -187,10 +190,13 @@ service.
   failure releases her head as before, the job holds her conversation back for the rest of its run,
   takes the account's other conversations, then fails for its backoff retry (no follow-up beside
   it); the pick-up looks past a leased message head to another conversation waiting over a minute.
-  Comments and Live are as before. The store (WH3, D20) resolves the organization first, then each
-  store unit takes a slot of the process's store limiter — 8, at most a quarter of the HTTP pool
-  (`DATABASE_POOL_MAX / 4`), **at most 2 per organization** (`INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS`),
-  organizations in turn; a unit still without one after 2 s is a `503` (Meta delivers again).
+  Comments and Live are as before. The store (WH3, D20) resolves the organization first — the
+  lookup in a slot of its own process-wide limiter (`instagram-webhook-organization-lookup`, as many
+  slots as the store, no per-organization cap), so lookups waiting for store slots never hold more
+  connections than that — then each store unit takes a slot of the process's store limiter — 8, at
+  most a quarter of the HTTP pool (`DATABASE_POOL_MAX / 4`), **at most 2 per organization**
+  (`INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS`), organizations in turn; a lookup or a unit still
+  without its slot after 2 s is a `503` with `Retry-After` (Meta delivers again).
 - **One lock order in every intake path** (WH26, P47 F5): her contact (`recordInboundContactEvent`'s
   upsert) → the automation → the runs — the comment, message, Live and tag paths alike; two groups'
   jobs racing on one contact never deadlock (the DB test races them).
@@ -240,7 +246,8 @@ stateDiagram-v2
   or `429` once that address sent over 1,200 such requests a minute (validly signed ones are never
   counted); over 5 MB → `413`; not `application/json` → `415`; an entry whose store unit ran past
   3 s → `503`; an entry that found no store slot within 2 s (the store full, or with
-  `FAIR_SENDING_ENABLED` its organization holding its 2) → `503`; Postgres down → `503`; any other
+  `FAIR_SENDING_ENABLED` its organization holding its 2 or the organization lookups' limiter full)
+  → `503`; Postgres down → `503`; any other
   store failure → `500` — each after the other entries are saved (Meta delivers again).
 - Route 62's are in the nested overview.
 - Intake: a deadlock or lock timeout retries the transaction (3 times); Postgres unreachable gives

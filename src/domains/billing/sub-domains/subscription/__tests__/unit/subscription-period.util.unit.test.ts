@@ -117,8 +117,11 @@ describe('resolveQuotaPeriod (fix-dm-engine-hardening BP1, D24)', () => {
         subscription: { status, current_period_start: utc('2026-11-20T00:00:00Z') },
         organizationCreatedAt,
         now,
+        hadSubscription: false,
       });
       expect(period.source).toBe('subscription');
+      // A window a subscription anchors always counts as having had one.
+      expect(period.hadSubscription).toBe(true);
       expect(period.start.toISOString()).toBe('2026-11-20T00:00:00.000Z');
     }
   });
@@ -129,7 +132,18 @@ describe('resolveQuotaPeriod (fix-dm-engine-hardening BP1, D24)', () => {
       { status: 'CANCELED', current_period_start: utc('2026-11-20T00:00:00Z') },
       { status: 'INCOMPLETE', current_period_start: utc('2026-11-20T00:00:00Z') },
     ]) {
-      const period = resolveQuotaPeriod({ subscription, organizationCreatedAt, now });
+      for (const hadSubscription of [false, true]) {
+        expect(
+          resolveQuotaPeriod({ subscription, organizationCreatedAt, now, hadSubscription })
+            .hadSubscription,
+        ).toBe(hadSubscription);
+      }
+      const period = resolveQuotaPeriod({
+        subscription,
+        organizationCreatedAt,
+        now,
+        hadSubscription: false,
+      });
       expect(period.source).toBe('signup');
       expect(period.start.toISOString()).toBe('2026-11-09T08:00:00.000Z');
       expect(period.end.toISOString()).toBe('2026-12-09T08:00:00.000Z');

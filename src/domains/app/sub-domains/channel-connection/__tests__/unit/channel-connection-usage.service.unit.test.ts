@@ -10,7 +10,11 @@ import {
   CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS,
 } from '@/shared/constants/ttl.constants.js';
 
-/** An in-memory Redis that honours `NX` — a stub that always accepts would hide a DEL-based bug. */
+/**
+ * An in-memory Redis that honours `NX` — a stub that always accepts would hide a DEL-based bug —
+ * and the versioned populate script (K10: `NX`, then the version stamped unless a newer one is
+ * stored).
+ */
 const redisValues = new Map<string, string>();
 const redisGet = vi.fn(async (key: string) => redisValues.get(key) ?? null);
 const redisSet = vi.fn(async (key: string, value: string, ...flags: unknown[]) => {
@@ -18,11 +22,29 @@ const redisSet = vi.fn(async (key: string, value: string, ...flags: unknown[]) =
   redisValues.set(key, value);
   return 'OK';
 });
+const redisEval = vi.fn(
+  async (
+    _script: string,
+    _keyCount: number,
+    key: string,
+    versionKey: string,
+    value: string,
+    version: string,
+  ) => {
+    if (redisValues.has(key)) return 0;
+    const current = redisValues.get(versionKey);
+    if (current !== undefined && Number(current) > Number(version)) return 0;
+    redisValues.set(key, value);
+    redisValues.set(versionKey, version);
+    return 1;
+  },
+);
 
 vi.mock('@/infrastructure/cache/redis.client.js', () => ({
   redisConnection: {
     get: (key: string) => redisGet(key),
     set: (key: string, value: string, ...flags: unknown[]) => redisSet(key, value, ...flags),
+    eval: (...args: Parameters<typeof redisEval>) => redisEval(...args),
   },
 }));
 
@@ -150,12 +172,19 @@ describe('the Redis copy (be-read-cache-guard)', () => {
 
     expect(usage.entries[0]?.usagePercent).toBe(10);
     expect(store.readConnectionUsageEntries).toHaveBeenCalledTimes(1);
-    expect(redisSet).toHaveBeenCalledWith(
+    // The populate is `NX` and stamps its reading's time as the version (K10).
+    const firstReadAt = entry({}).readAt.getTime();
+    expect(redisEval).toHaveBeenCalledWith(
+      expect.stringContaining("'EXISTS'"),
+      2,
       `app:meta_usage:${ORGANIZATION}:${CONNECTION}`,
+      `app:meta_usage:${ORGANIZATION}:${CONNECTION}:version`,
       expect.any(String),
-      'EX',
-      CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS,
-      'NX',
+      String(firstReadAt),
+      String(CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS),
+    );
+    expect(redisValues.get(`app:meta_usage:${ORGANIZATION}:${CONNECTION}:version`)).toBe(
+      String(firstReadAt),
     );
   });
 
@@ -208,6 +237,7 @@ describe('the Redis copy (be-read-cache-guard)', () => {
   it('falls back to Postgres when Redis is down — read and populate both fail', async () => {
     redisGet.mockRejectedValueOnce(new Error('redis down'));
     redisSet.mockRejectedValueOnce(new Error('redis down'));
+    redisEval.mockRejectedValueOnce(new Error('redis down'));
     const { store, rows, keyOf } = buildStore();
     rows.set(keyOf(targetOf(ORGANIZATION)), [entry({ usagePercent: 81 })]);
     const service = createChannelConnectionUsageService({ usageStore: store });

@@ -301,6 +301,11 @@ describe('app query plans (database)', () => {
     // free head (D61) — every scan is an index scan, never a whole part.
     expect(walk.length + probes.length).toBeGreaterThan(0);
     for (const node of [...walk, ...probes]) expect(node['Node Type']).toBe('Index Scan');
+    // As A6: every scan of a part holding rows is an index scan — not only the walk's and the
+    // probes' (a Seq Scan names no index, so the two lists above would never see one).
+    for (const scan of scans) {
+      expect(scan['Node Type'], scan['Relation Name']).toMatch(/^Index (Only )?Scan$/);
+    }
     // R21 found the single walk merging every day part: a part whose rows all have an older row of
     // their person elsewhere was walked to its end — about 1,800 probes of these 3,000 for one
     // claim. Windowed, the claim probes only the rows before the first free head: a handful here

@@ -569,6 +569,7 @@ src/
     │   │   │   │   │   ├── message-month-count.month-edge.db.unit.test.ts
     │   │   │   │   │   ├── message-month-count.period.db.unit.test.ts
     │   │   │   │   │   ├── message-month-count.service.period.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.trial-conversion.db.unit.test.ts
     │   │   │   │   │   ├── sending-state.all-accounts-test.db.unit.test.ts
     │   │   │   │   │   ├── sending-state.clock.unit.test.ts
     │   │   │   │   │   ├── sending-state.decide.unit.test.ts
@@ -3064,6 +3065,7 @@ src/
     │   │   │   └── webhooks.js
     │   │   ├── sweep-load/
     │   │   │   ├── meta-graph-fake.preload.ts
+    │   │   │   ├── sweep-load-local-guard.ts
     │   │   │   └── sweep-load-probe.ts
     │   │   ├── COMPREHENSIVE-JOURNEY.md
     │   │   ├── README.md
@@ -3412,6 +3414,7 @@ src/
     │   │   ├── instagram-webhook-metrics.unit.test.ts
     │   │   ├── observability-workers.unit.test.ts
     │   │   ├── redis-saturation.service.unit.test.ts
+    │   │   ├── repair-duty-seconds-behind-metrics.unit.test.ts
     │   │   ├── sentry-capture-policy.unit.test.ts
     │   │   └── sentry-redaction.unit.test.ts
     │   ├── property-based/
@@ -3531,6 +3534,7 @@ src/
     │   │   ├── script.unit.test.ts
     │   │   ├── selector-misses.unit.test.ts
     │   │   ├── sonar-gate.unit.test.ts
+    │   │   ├── sweep-load-local-guard.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts

@@ -66,7 +66,7 @@ export const channel_connections = appSchema
        * hardening CC3): the callbacks match it first. Cleared by that person's data-deletion
        * request (CC2); `NULL` for a connection made before R20.
        */
-      provider_user_id: text('provider_user_id'),
+      provider_user_id: varchar('provider_user_id', { length: 64 }),
       /** When a token check last found the token valid (`debug_token`, CC1, CC3). */
       token_verified_at: timestamp('token_verified_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

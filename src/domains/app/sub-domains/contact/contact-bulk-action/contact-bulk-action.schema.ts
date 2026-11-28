@@ -77,7 +77,7 @@ export const contact_bulk_actions = appSchema
       finished_at: timestamp('finished_at', { withTimezone: true }),
     },
     (table) => [
-      unique('uq_contact_bulk_actions_token').on(table.token),
+      unique('idx_contact_bulk_actions_token').on(table.token),
       // The resume duty: running actions by their last piece's time (CT2).
       index('idx_contact_bulk_actions_running')
         .on(table.last_piece_at, table.id)

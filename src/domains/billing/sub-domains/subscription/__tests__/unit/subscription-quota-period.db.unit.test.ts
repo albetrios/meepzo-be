@@ -52,6 +52,7 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
       scopeFor(organization.public_id),
     );
     expect(period.source).toBe('signup');
+    expect(period.hadSubscription).toBe(false);
     expect(period.start.getUTCDate()).toBe(9);
     expect(period.end.getTime() - period.start.getTime()).toBeGreaterThan(27 * 86_400_000);
     expect(period.start.getTime()).toBeLessThanOrEqual(Date.now());
@@ -75,6 +76,7 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
       scopeFor(organization.public_id),
     );
     expect(period.source).toBe('subscription');
+    expect(period.hadSubscription).toBe(true);
     expect(period.start.toISOString()).toBe(periodStart.toISOString());
   });
 
@@ -90,6 +92,22 @@ describe('SubscriptionService.readQuotaPeriod (fix-dm-engine-hardening R3, BP1)'
       scopeFor(organization.public_id),
     );
     expect(period.source).toBe('signup');
+    // The ended subscription is remembered: the month count carries nothing into this window (D68).
+    expect(period.hadSubscription).toBe(true);
+  });
+
+  it('does not count a checkout still INCOMPLETE as having subscribed', async () => {
+    const organization = await createOrganizationCreatedAt(new Date('2020-01-09T08:00:00Z'));
+    const plan = await createTestPlan();
+    await createTestSubscription({
+      organizationId: organization.id,
+      planId: plan.id,
+      status: 'INCOMPLETE',
+    });
+    const period = await createQuotaPeriodService().readQuotaPeriod(
+      scopeFor(organization.public_id),
+    );
+    expect(period).toMatchObject({ source: 'signup', hadSubscription: false });
   });
 
   it('throws NotFoundError for an unknown organization', async () => {

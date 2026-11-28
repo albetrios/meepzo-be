@@ -297,12 +297,15 @@ export class SubscriptionRepository {
    */
   /**
    * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
-   * creation time, the database clock, and its most recent subscription that still bills in cycles
-   * (`null` when it has none). `null` when the organization does not exist.
+   * creation time, the database clock, whether it has any subscription row past an `INCOMPLETE`
+   * checkout (live or ended — the month count's carry, D8, D68; an `EXISTS` in the organization's
+   * own statement, `idx_subscriptions_org_status`), and its most recent subscription that still
+   * bills in cycles (`null` when it has none). `null` when the organization does not exist.
    */
   async findQuotaPeriodSubject(organization_public_id: string): Promise<{
     organization_created_at: Date;
     database_now: Date;
+    had_subscription: boolean;
     subscription: { status: string; current_period_start: Date } | null;
   } | null> {
     const [organization] = await this.db()
@@ -310,6 +313,12 @@ export class SubscriptionRepository {
         id: organizations.id,
         created_at: organizations.created_at,
         database_now: sql<Date>`now()`.mapWith((value: string | Date) => new Date(value)),
+        had_subscription: sql<boolean>`EXISTS (
+          SELECT 1 FROM ${subscriptions}
+          WHERE ${subscriptions.organization_id} = ${organizations.id}
+            AND ${subscriptions.status} <> 'INCOMPLETE')`.mapWith(
+          (value: boolean | string) => value === true || value === 't',
+        ),
       })
       .from(organizations)
       .where(eq(organizations.public_id, organization_public_id))
@@ -332,6 +341,7 @@ export class SubscriptionRepository {
     return {
       organization_created_at: organization.created_at,
       database_now: organization.database_now,
+      had_subscription: organization.had_subscription,
       subscription: subscription ?? null,
     };
   }

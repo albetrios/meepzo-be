@@ -56,9 +56,10 @@ function monthsBefore({ now, months }: { now: Date; months: number }): Date {
 }
 
 /**
- * The new tables of fix-dm-engine-hardening the clean-up empties with `RESUME_SWEEPS_ENABLED` on
- * (WC-23, AW3, D23): held echoes 15 minutes after they arrived, finished bulk actions 90 days after
- * `finished_at`, decided token checks 90 days after they were asked for.
+ * The new tables of fix-dm-engine-hardening the clean-up empties (WC-23, AW3, D23): held echoes 15
+ * minutes after they arrived, finished bulk actions 90 days after `finished_at`, decided token
+ * checks 90 days after they were asked for — whatever the flags, since rows written while a flag was
+ * on must still go after it is turned off (an empty table is a no-op).
  */
 function buildHardeningCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
   const echoCutoff = minutesBefore({ now, minutes: INSTAGRAM_ECHO_HOLD_MINUTES });
@@ -127,10 +128,11 @@ function buildHardeningCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
  * @remarks
  * - **Algorithm:** the cutoffs from `now` (days, minutes, or calendar months in UTC for month
  *   counts), then one spec per table whose two steps each open their own
- *   `runGlobalRetentionWorkerJob` and call the table's retention-bound repository. The flags are read
+ *   `runGlobalRetentionWorkerJob` and call the table's retention-bound repository. The flag is read
  *   at call time: with `SCALED_SWEEPS_ENABLED` on the recipients leave by part (the partition
- *   upkeep, WC-18) instead of here, and the masked webhook payloads are cleared (WC-17); with
- *   `RESUME_SWEEPS_ENABLED` on the held echoes, bulk actions and token checks are deleted (WC-23).
+ *   upkeep, WC-18) instead of here. The masked webhook payloads (WC-17) and the held echoes, bulk
+ *   actions and token checks (WC-23) are cleaned whatever the flags: rows a flag wrote while on
+ *   still expire after it is turned off, and a unit over an empty table does nothing.
  * - **Failure modes:** none of its own — it only builds the specs.
  * - **Side effects:** none until a spec's step runs.
  * - **Notes:** exported so a test or a one-off run can see the order and the caps.
@@ -247,21 +249,18 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
         ),
     },
     // fix-dm-engine-hardening WC-17 (WH4, D7): a done event's masked payload goes 72 h after it
-    // was processed — the payload is cleared, the event stays until its day part goes.
-    ...(env.SCALED_SWEEPS_ENABLED
-      ? [
-          {
-            table: 'app.instagram_webhook_events',
-            maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.instagramWebhookPayloads,
-            deleteUnit: ({ maxBatches }: { maxBatches: number }) =>
-              clearExpiredInstagramWebhookPayloads({
-                maxRows: maxBatches * DEFAULT_BATCH_DELETE_ROW_COUNT,
-              }),
-            readOldestOverdueSeconds: readInstagramWebhookPayloadOverdueSeconds,
-          },
-        ]
-      : []),
-    ...(env.RESUME_SWEEPS_ENABLED ? buildHardeningCleanUpTables(now) : []),
+    // was processed — the payload is cleared, the event stays until its day part goes. Always run:
+    // payloads masked while `SCALED_SWEEPS_ENABLED` was on still expire after it is turned off.
+    {
+      table: 'app.instagram_webhook_events',
+      maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.instagramWebhookPayloads,
+      deleteUnit: ({ maxBatches }) =>
+        clearExpiredInstagramWebhookPayloads({
+          maxRows: maxBatches * DEFAULT_BATCH_DELETE_ROW_COUNT,
+        }),
+      readOldestOverdueSeconds: readInstagramWebhookPayloadOverdueSeconds,
+    },
+    ...buildHardeningCleanUpTables(now),
   ];
 }
 
@@ -270,9 +269,9 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
  * WC-62; routes-final § 7 BCC3, § 7.C BCC9; P75, P92, P9): deleted broadcasts and segments 90
  * days after their delete, ended stops after 90 days, contact tag events after 8 days, month counts
  * after 13 months; broadcast recipients after 90 days while `SCALED_SWEEPS_ENABLED` is off (on, the
- * partition upkeep drops their parts — fix-dm-engine-hardening WC-18); with `SCALED_SWEEPS_ENABLED`
- * the masked webhook payloads 72 h after processing (WC-17); with `RESUME_SWEEPS_ENABLED` the held
- * echoes after 15 minutes, finished bulk actions and decided token checks after 90 days (WC-23).
+ * partition upkeep drops their parts — fix-dm-engine-hardening WC-18); whatever the flags, the
+ * masked webhook payloads 72 h after processing (WC-17), the held echoes after 15 minutes, finished
+ * bulk actions and decided token checks after 90 days (WC-23).
  *
  * @remarks
  * - **Algorithm:** first one retention unit of work deletes the account file links

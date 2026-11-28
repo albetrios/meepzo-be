@@ -221,6 +221,23 @@ function expiredMaskedPayload(): SQL {
   ) as SQL;
 }
 
+/**
+ * An event the operator replay may send back to intake (fix-dm-engine-hardening WH4, owner
+ * decision): a `skipped` event still holding its masked payload (`payload_expires_at` ahead), or a
+ * `failed` one (a failed row always keeps its body, WH22). A `processed` event is never replayed —
+ * the run engine's "already handled" check matches only a run's last event key, so a second pass
+ * could send a DM twice; its masked payload stays readable through route 62 for the 72 h.
+ */
+function replayableEvent(): SQL {
+  return or(
+    and(
+      eq(instagram_webhook_events.status, 'skipped'),
+      sql`${instagram_webhook_events.payload_expires_at} > now()`,
+    ),
+    eq(instagram_webhook_events.status, 'failed'),
+  ) as SQL;
+}
+
 /** The rows of a raw `execute()` result. */
 function rowsOf<T>(result: unknown): T[] {
   return Array.isArray(result) ? (result as T[]) : ((result as { rows?: T[] }).rows ?? []);
@@ -1161,8 +1178,9 @@ export class InstagramWebhookEventRepository {
   }
 
   /**
-   * The operator replay's read (fix-dm-engine-hardening WH4): one organization's done events that
-   * still hold their masked payload, received in `[receivedFrom, receivedTo)`, optionally of one
+   * The operator replay's read (fix-dm-engine-hardening WH4): one organization's replayable events —
+   * `skipped` ones still holding their masked payload and `failed` ones, never `processed` (owner
+   * decision; {@link replayableEvent}) — received in `[receivedFrom, receivedTo)`, optionally of one
    * channel account, oldest first, at most `limit` — with their row keys. Runs on a retention handle
    * (maintenance scope): it reads and cannot change them.
    */
@@ -1210,8 +1228,7 @@ export class InstagramWebhookEventRepository {
             : [eq(channel_accounts.public_id, channelAccountPublicId)]),
           gte(instagram_webhook_events.created_at, receivedFrom),
           lt(instagram_webhook_events.created_at, receivedTo),
-          inArray(instagram_webhook_events.status, ['processed', 'skipped']),
-          sql`${instagram_webhook_events.payload_expires_at} > now()`,
+          replayableEvent(),
         ),
       )
       .orderBy(instagram_webhook_events.created_at, instagram_webhook_events.id)
@@ -1219,9 +1236,10 @@ export class InstagramWebhookEventRepository {
   }
 
   /**
-   * The operator replay's write in one organization (fix-dm-engine-hardening WH4): the given done
-   * events that still hold their masked payload go back to `received` — tries from 0, no claim, no
-   * error, no skip reason — keeping the payload and its expiry, so intake takes them in again.
+   * The operator replay's write in one organization (fix-dm-engine-hardening WH4): the given events
+   * that are still replayable ({@link replayableEvent} re-checked — `skipped` with its masked payload,
+   * or `failed`; never `processed`) go back to `received` — tries from 0, no claim, no error, no skip
+   * reason, no retry time — keeping the payload and its expiry, so intake takes them in again.
    * Answers the ids and kind groups it sent back. An organization handle.
    */
   async returnEventsForReplay({
@@ -1255,8 +1273,7 @@ export class InstagramWebhookEventRepository {
               ),
             ),
           ),
-          inArray(instagram_webhook_events.status, ['processed', 'skipped']),
-          sql`${instagram_webhook_events.payload_expires_at} > now()`,
+          replayableEvent(),
         ),
       )
       .returning({

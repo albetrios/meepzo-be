@@ -84,8 +84,9 @@ calls Meta, and the only code that decrypts a Meta token).
   made 60 days ahead, each part is made or dropped in its own short commit (a webhook insert waits for
   at most one), and the recipients' parts are dropped 98 days after their week (their batch delete
   stops); with the flag off the recipients' parts are made but the hourly batch delete keeps them 90
-  days. With `RESUME_SWEEPS_ENABLED` the hourly clean-up also removes held echoes after 15 minutes,
-  finished bulk actions and decided token checks after 90 days (WC-23).
+  days. Whatever the flags the hourly clean-up also clears the masked webhook payloads 72 h after
+  processing (WC-17) and removes held echoes after 15 minutes, finished bulk actions and decided token
+  checks after 90 days (WC-23) — rows a flag wrote while on still expire after it is turned off.
 - **A read-only plan stops the automation writes only** (AQ8, D27): `app-plan-access.ts` builds the
   preHandler (`SubscriptionService.assertOrganizationWritable`, `403 organization_read_only`) that
   `app.routes.ts` attaches to routes 12, 14 and 15; the domain's other writes stay open.

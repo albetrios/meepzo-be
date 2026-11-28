@@ -37,7 +37,7 @@ export interface ChannelConnectionPendingCheck {
  *
  * @remarks
  * - **Algorithm:** every row statement names `organization_id`, so tenant isolation does not rest on
- *   RLS alone. One pending check per connection (`uq_channel_connection_checks_pending`): a repeated
+ *   RLS alone. One pending check per connection (`idx_channel_connection_checks_channel_connection_pending`): a repeated
  *   callback joins it — a `data_deletion` request upgrades a pending `deauthorize` or `scheduled`
  *   one (its business data then goes with a confirmed revoke), and a callback names a `scheduled`
  *   one its own. The result write re-checks `pending`, so a check is decided once.

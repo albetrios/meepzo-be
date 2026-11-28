@@ -61,8 +61,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 /**
  * Webhook hygiene end to end against the database (fix-dm-engine-hardening R15, routes-final § 8
  * WH1, WH4–WH7, WH10, WHC8; AC-4), with `SCALED_SWEEPS_ENABLED` on (the test harness): a late event
- * is not a flood; a processed event keeps its masked payload 72 h, can be replayed in that window
- * and loses it after; an unsend in both orders; no recreated contact after an erasure; the midnight
+ * is not a flood; a processed event keeps its masked payload 72 h, is never replayed and loses it
+ * after; the operator replay sends back skipped and failed events only; an unsend in both orders; no recreated contact after an erasure; the midnight
  * dedupe race; the pick-up's indexed scan and the backlog age. Every unit runs in the
  * organization's own scope, so the suite also holds under `pnpm test:rls-role`.
  */
@@ -297,7 +297,7 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
     expect(await readRunRows(organization.id)).toHaveLength(1);
   });
 
-  it('WH4: a processed event keeps its masked payload 72 h, is replayed in that window, and the clean-up removes it after', async () => {
+  it('WH4: a processed event keeps its masked payload 72 h, is never replayed, and the clean-up removes it after', async () => {
     await catalogAutomation();
     const stored = await storeDirectMessage(
       'catalog please — mail me at rimeet@gmail.com or call +91 98765 43234 any time',
@@ -318,19 +318,18 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
     expect(keepHours).toBeGreaterThan(71.9);
     expect(keepHours).toBeLessThanOrEqual(72);
 
-    // The operator replay: back to `received`, masked payload and expiry kept; intake takes it in.
+    // The operator replay never sends a processed event back (owner decision: a second pass could
+    // send a DM twice); it stays processed with its masked payload for route 62.
     const replay = await runInstagramWebhookEventReplay({
       organizationPublicId: organization.public_id,
       receivedFrom: new Date(Date.now() - 60 * 60_000),
       receivedTo: new Date(Date.now() + 60_000),
     });
-    expect(replay).toMatchObject({ listedCount: 1, replayedCount: 1, intakeGroups: ['messages'] });
-    const replayed = await readTestInstagramWebhookEvent(stored.id);
-    expect(replayed).toMatchObject({ status: 'received', attempt_count: 0, processed_at: null });
-    expect(replayed?.payload).toEqual(processed?.payload);
-    await runJob();
-    expect((await readTestInstagramWebhookEvent(stored.id))?.status).toBe('processed');
-    // The engine found the work this event already did: still one run.
+    expect(replay).toMatchObject({ listedCount: 0, replayedCount: 0, intakeGroups: [] });
+    expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+      status: 'processed',
+      payload: processed?.payload,
+    });
     expect(await readRunRows(organization.id)).toHaveLength(1);
 
     // 72 h later: the clean-up clears the payload (the event stays) and the replay finds nothing.
@@ -353,6 +352,69 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
         receivedTo: new Date(Date.now() + 60_000),
       }),
     ).resolves.toMatchObject({ listedCount: 0, replayedCount: 0 });
+  });
+
+  it('WH4: the operator replay sends back skipped (masked payload kept) and failed events only', async () => {
+    await catalogAutomation();
+    const processedEvent = await storeDirectMessage('catalog please');
+    await runJob();
+    expect((await readTestInstagramWebhookEvent(processedEvent.id))?.status).toBe('processed');
+    // The switch off: intake skips her next message and keeps its masked payload 72 h.
+    processingAccount.isAutomationEnabled = false;
+    const skippedEvent = await storeDirectMessage('catalog again please');
+    await runJob();
+    const skipped = await readTestInstagramWebhookEvent(skippedEvent.id);
+    expect(skipped).toMatchObject({ status: 'skipped', skip_reason: 'automation_disabled' });
+    expect(skipped?.payload_expires_at).not.toBeNull();
+    // A skipped event born without a body (the receiver's own skip) has nothing to replay.
+    const bodylessSkip = await storeEvent({
+      eventKind: 'comment',
+      eventKey: `comment:${nextInstagramObjectId()}`,
+      payload: { field: 'comments' },
+      status: 'skipped',
+      skipReason: 'own_comment',
+    });
+    // A failed event keeps its body (WH22).
+    const failedMessageId = `m_${nextInstagramObjectId()}`;
+    const failedEvent = await storeEvent({
+      eventKind: 'message',
+      eventKey: `message:${failedMessageId}`,
+      payload: {
+        sender: { id: SENDER },
+        timestamp: Date.now(),
+        message: { mid: failedMessageId, text: 'catalog' },
+      },
+      status: 'failed',
+    });
+
+    const replay = await runInstagramWebhookEventReplay({
+      organizationPublicId: organization.public_id,
+      receivedFrom: new Date(Date.now() - 60 * 60_000),
+      receivedTo: new Date(Date.now() + 60_000),
+    });
+
+    expect(replay).toMatchObject({ listedCount: 2, replayedCount: 2, intakeGroups: ['messages'] });
+    expect(await readTestInstagramWebhookEvent(processedEvent.id)).toMatchObject({
+      status: 'processed',
+    });
+    expect(await readTestInstagramWebhookEvent(skippedEvent.id)).toMatchObject({
+      status: 'received',
+      skip_reason: null,
+      processed_at: null,
+      attempt_count: 0,
+      payload: skipped?.payload,
+      payload_expires_at: skipped?.payload_expires_at,
+    });
+    expect(await readTestInstagramWebhookEvent(failedEvent.id)).toMatchObject({
+      status: 'received',
+      error_message: null,
+      next_attempt_at: null,
+      attempt_count: 0,
+    });
+    expect(await readTestInstagramWebhookEvent(bodylessSkip.id)).toMatchObject({
+      status: 'skipped',
+      payload: null,
+    });
   });
 
   it('WH5: an unsend after her message ends the run it started (`unsent`) and cancels its waiting reply', async () => {

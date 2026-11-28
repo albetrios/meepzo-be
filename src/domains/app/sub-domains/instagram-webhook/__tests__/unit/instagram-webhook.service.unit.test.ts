@@ -920,6 +920,83 @@ describe('receiveDelivery — the fair store (WH3, D20)', () => {
       'instagram.webhook.delivery_received',
     );
   });
+
+  it('the organization lookups take slots of their own limiter: lookups and stores in flight together never pass 8 each', async () => {
+    const { service, accountService, eventService } = setup();
+    let lookingUp = 0;
+    let lookupPeak = 0;
+    accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
+      async (instagramUserId: string) => {
+        lookingUp += 1;
+        lookupPeak = Math.max(lookupPeak, lookingUp);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        lookingUp -= 1;
+        return `org_lookup${instagramUserId.slice(-4)}aaaaaaaaaaa`;
+      },
+    );
+    const { peakOf } = trackingStore({ eventService });
+    const accountOf = (index: number) => `1784190000000${String(index).padStart(4, '0')}`;
+    // Three deliveries of 8 accounts each: up to 24 lookups would start at once without the cap.
+    const deliveryOf = (first: number) =>
+      Array.from({ length: 8 }, (_, index) => ({
+        id: accountOf(first + index),
+        changes: [comment(`l${first + index}`)],
+      }));
+
+    const results = await Promise.all(
+      [0, 10, 20].map((first) =>
+        service.receiveDelivery({ body: delivery(deliveryOf(first)), requestId: REQUEST_ID }),
+      ),
+    );
+
+    expect(lookupPeak).toBe(8);
+    expect(peakOf()).toBeLessThanOrEqual(8);
+    expect(accountService.resolveOrganizationPublicIdForInstagramUser).toHaveBeenCalledTimes(24);
+    expect(results.every((result) => result.failedEntryCount === 0)).toBe(true);
+  });
+
+  it('an entry still without a lookup slot after 2 s is a 503 with Retry-After — Meta delivers it again', async () => {
+    const { service, accountService, eventService } = setup();
+    const slowAccount = (index: number) => `1784200000000${String(index).padStart(4, '0')}`;
+    const waitingAccount = '17842100000000001';
+    accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
+      async (instagramUserId: string) => {
+        if (instagramUserId !== waitingAccount) {
+          await new Promise((resolve) => setTimeout(resolve, 2_300));
+        }
+        return ORGANIZATION_PUBLIC_ID;
+      },
+    );
+    trackingStore({ eventService });
+    // Eight slow lookups fill the lookup limiter; the next delivery's lookup waits past 2 s.
+    const slowDelivery = service.receiveDelivery({
+      body: delivery(
+        Array.from({ length: 8 }, (_, index) => ({
+          id: slowAccount(index),
+          changes: [comment(`s${index}`)],
+        })),
+      ),
+      requestId: REQUEST_ID,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const failure = await service
+      .receiveDelivery({
+        body: delivery([{ id: waitingAccount, changes: [comment('waits')] }]),
+        requestId: REQUEST_ID,
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(ServiceUnavailableError);
+    expect((failure as ServiceUnavailableError).logReason).toBe('instagram_webhook_store_full');
+    expect((failure as ServiceUnavailableError).retryAfterSeconds).toBe(1);
+    expect(accountService.resolveOrganizationPublicIdForInstagramUser).not.toHaveBeenCalledWith(
+      waitingAccount,
+    );
+    await expect(slowDelivery).resolves.toMatchObject({ failedEntryCount: 0, storedEventCount: 8 });
+  });
 });
 
 describe('receiveDelivery — the intake enqueue per kind group (WH5, WH9 step 8, S25)', () => {

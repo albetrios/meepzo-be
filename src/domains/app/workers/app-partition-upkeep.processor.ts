@@ -34,8 +34,10 @@ export type AppPartitionUpkeepMode = 'make' | 'drop';
  * - **Notes:** snake_case because it is the function's `jsonb` as returned; `default_rows` is capped
  *   at 1,000 and `oldest_overdue_seconds` is measured per part (the oldest part holding rows, from its
  *   drop time — P92's gauge at part granularity). `remaining_parts` (fix-dm-engine-hardening AW2):
- *   parts still due to make or drop that a limited call left for the next one (0 when caught up). For
- *   a table run as one-part calls the processor merges the calls into one report.
+ *   parts still due to make or drop that a limited call left for the next one (0 when caught up) —
+ *   a limited call also ends at its first lock timeout, the part that timed out counted in
+ *   `lock_timeouts` (and `failed_drops` for a drop) and the parts after it here. For a table run as
+ *   one-part calls the processor merges the calls into one report.
  */
 export type AppPartitionUpkeepTableReport = {
   readonly table: string;

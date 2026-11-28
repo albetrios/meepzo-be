@@ -310,7 +310,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     ).toMatch(/part_change_limit 0 refused/);
   });
 
-  it('a busy part costs inserts at most one detach: the drop waits its 2 s once, the next part still goes, the busy one waits for the next round (AW2, AWC4)', async () => {
+  it('a busy part costs inserts at most one detach: the drop waits its 2 s once, the round stops there and the busy part and the next one wait for the next round (AW2, AWC4)', async () => {
     await runAppPartitionUpkeepJob({ mode: 'make' });
     const fixture = await createFixture();
     const busyDay = utcDay(-27);
@@ -347,8 +347,12 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       const attempts = reportOf(reports, 'instagram_send_attempts');
       expect(attempts?.failed_drops).toEqual([busyPart]);
       expect(attempts?.lock_timeouts).toBe(1);
+      // The call ends at its first lock timeout: the next part is not tried (a second 2 s wait on
+      // the parent), it is reported for later and the job calls no more this round.
+      expect(attempts?.dropped_parts).toBe(0);
+      expect(attempts?.remaining_parts).toBe(1);
       expect(await partExists(busyPart)).toBe(true);
-      expect(await partExists(freePart)).toBe(false);
+      expect(await partExists(freePart)).toBe(true);
       expect(insertWaits.length).toBeGreaterThan(0);
       // One 2 s lock wait at most — never the three tries and pauses of the one-transaction loop.
       expect(Math.max(...insertWaits)).toBeLessThan(3_500);
@@ -360,6 +364,57 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
 
     await runAppPartitionUpkeepJob({ mode: 'drop' });
     expect(await partExists(busyPart)).toBe(false);
+    expect(await partExists(freePart)).toBe(false);
+  });
+
+  it('a limited call stops at its first lock timeout: one 2 s wait on a busy parent, never one per missing part (AW2)', async () => {
+    await runAppPartitionUpkeepJob({ mode: 'make' });
+    // Ten days past the 60 the job makes, so ten parts are missing.
+    const missingDays = Array.from({ length: 10 }, (_, index) => utcDay(61 + index));
+    const missingParts: string[] = [];
+    for (const day of missingDays) {
+      const part = `instagram_webhook_events_p${day.replaceAll('-', '')}`;
+      if (!(await partExists(part))) missingParts.push(part);
+    }
+    expect(missingParts.length).toBeGreaterThanOrEqual(2);
+    const reader = await getOperatorPool().connect();
+    try {
+      // A long statement on the parent (not its parts): every new part's DDL waits on it.
+      await reader.query('BEGIN');
+      await reader.query(
+        'LOCK TABLE ONLY app.instagram_webhook_events IN SHARE UPDATE EXCLUSIVE MODE',
+      );
+
+      const startedAt = Date.now();
+      const busy = await manage({
+        table: 'app.instagram_webhook_events',
+        keepDays: 8,
+        makeAheadDays: 70,
+        drop: false,
+        partChangeLimit: 1,
+      });
+
+      expect(busy).toMatchObject({ created_parts: 0, dropped_parts: 0, lock_timeouts: 1 });
+      // The part that timed out is in `lock_timeouts`; the ones after it were not reached.
+      expect(busy.remaining_parts).toBe(missingParts.length - 1);
+      // One 2 s wait — the old loop waited 2 s for each missing part.
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      for (const part of missingParts) expect(await partExists(part), part).toBe(false);
+    } finally {
+      await reader.query('ROLLBACK');
+      reader.release();
+    }
+
+    const later = await manage({
+      table: 'app.instagram_webhook_events',
+      keepDays: 8,
+      makeAheadDays: 70,
+      drop: false,
+      partChangeLimit: 1,
+    });
+
+    expect(later).toMatchObject({ created_parts: 1, lock_timeouts: 0 });
+    expect(later.remaining_parts).toBe(missingParts.length - 1);
   });
 
   it('drops a recipients part with its rows 98 days after its week, and only with SCALED_SWEEPS_ENABLED on (BC3, AW4, WC-18)', async () => {

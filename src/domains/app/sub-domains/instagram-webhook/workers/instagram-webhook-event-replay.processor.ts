@@ -41,7 +41,10 @@ export interface InstagramWebhookEventReplayInput {
  * script records.
  */
 export interface InstagramWebhookEventReplayResult {
-  /** Done events in the window that still hold their masked payload. */
+  /**
+   * Replayable events in the window: `skipped` ones still holding their masked payload and `failed`
+   * ones — never `processed` (owner decision).
+   */
   listedCount: number;
   /** Events sent back to `received` (another run may have taken one in between). */
   replayedCount: number;
@@ -51,23 +54,25 @@ export interface InstagramWebhookEventReplayResult {
 
 /**
  * The operator replay of webhook events (fix-dm-engine-hardening WH4, D7, AC-4): one organization's
- * processed or skipped events received in a window and still holding their masked payload (72 h)
- * go back to `received`, so intake takes them in again — the way to reproduce a bug from the last
- * 72 hours. Run by `pnpm ops:instagram-webhook:replay`, which audits it.
+ * **skipped** events (still holding their masked payload, 72 h) and **failed** events received in a
+ * window go back to `received`, so intake takes them in again — the way to retry what was not acted
+ * on. **Processed events are never replayed** (owner decision): the run engine's "already handled"
+ * check (`hasRunMovedByEvent`) matches only a run's last event key, so a second pass over a
+ * processed event could send a DM twice; its masked payload stays readable through route 62 for
+ * 72 h. Run by `pnpm ops:instagram-webhook:replay`, which audits it.
  *
  * @remarks
  * - **Algorithm:** the events read under `runGlobalRetentionWorkerJob` (maintenance scope — the
  *   sweep arm reads, never changes), oldest first, at most `limit`; then sent back in the
- *   organization's own job scope, 500 per statement, keyed by `(id, created_at)` with the status and
- *   the payload's expiry re-checked: tries from 0, no claim, no error or skip reason, the masked
- *   payload and its expiry kept. The stuck-event pick-up (every minute) then hands each account's
- *   kind group to intake — no queue is touched here.
+ *   organization's own job scope, 500 per statement, keyed by `(id, created_at)` with the rule
+ *   re-checked (`skipped` with an unexpired masked payload, or `failed`): tries from 0, no claim, no
+ *   error, skip reason or retry time, the payload and its expiry kept. The stuck-event pick-up
+ *   (every minute) then hands each account's kind group to intake — no queue is touched here.
  * - **Failure modes:** a database error propagates; the pieces already sent back stay (a second
- *   run skips them — they are no longer done).
+ *   run skips them — they are no longer skipped or failed).
  * - **Side effects:** the events' status and claim columns; one `info` log with counts.
- * - **Notes:** intake reads the masked payload — text cut to 40 characters, emails, phones and
- *   links masked (D7). The run engine finds a run an event already moved by its key, so a replay
- *   never sends a DM twice for the same event.
+ * - **Notes:** intake reads a skipped event's masked payload — text cut to 40 characters, emails,
+ *   phones and links masked (D7) — and a failed event's kept body (WH22), as the hourly retry does.
  */
 export async function runInstagramWebhookEventReplay({
   organizationPublicId,

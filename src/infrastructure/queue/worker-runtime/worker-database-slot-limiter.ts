@@ -337,10 +337,13 @@ const limitersByName = new Map<string, WorkerDatabaseSlotLimiter>();
  * first use (SN24: one semaphore per worker process, shared by every queue that names it).
  *
  * @remarks
- * - **Algorithm:** a process-wide map; a later call with another size keeps the first limiter and
- *   logs the mismatch (the size is an env setting read once at boot; so is the organization limit).
+ * - **Algorithm:** a process-wide map; a later call with another size or another organization
+ *   limit keeps the first limiter and logs each mismatch (the size is an env setting read once at
+ *   boot; so is the organization limit).
  * - **Failure modes:** a size or an organization limit below 1 throws on first use.
- * - **Side effects:** the map entry; a warn log on a size mismatch.
+ * - **Side effects:** the map entry; a warn log on a size mismatch
+ *   (`worker.database_slot_limiter.size_mismatch`) and on an organization-limit mismatch
+ *   (`worker.database_slot_limiter.organization_limit_mismatch`).
  */
 export function getWorkerDatabaseSlotLimiter({
   name,
@@ -358,6 +361,16 @@ export function getWorkerDatabaseSlotLimiter({
       logger.warn(
         { limiterName: name, size: existing.size, requestedSize: size },
         'worker.database_slot_limiter.size_mismatch',
+      );
+    }
+    if (existing.organizationLimit !== organizationLimit) {
+      logger.warn(
+        {
+          limiterName: name,
+          organizationLimit: existing.organizationLimit ?? null,
+          requestedOrganizationLimit: organizationLimit ?? null,
+        },
+        'worker.database_slot_limiter.organization_limit_mismatch',
       );
     }
     return existing;

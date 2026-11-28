@@ -6,7 +6,10 @@ import type {
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.types.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 
-/** An in-memory Redis with `NX` and the versioned write-through script (newer version wins). */
+/**
+ * An in-memory Redis with `NX` and the two versioned scripts: the write-through (newer version
+ * wins) and the populate (`NX` first, then the version stamped unless a newer one is stored — K10).
+ */
 const redisValues = new Map<string, string>();
 const redisSet = vi.fn(async (key: string, value: string, ...flags: unknown[]) => {
   if (flags.includes('NX') && redisValues.has(key)) return null;
@@ -15,15 +18,22 @@ const redisSet = vi.fn(async (key: string, value: string, ...flags: unknown[]) =
 });
 const redisEval = vi.fn(
   async (
-    _script: string,
+    script: string,
     _keyCount: number,
     key: string,
     versionKey: string,
     value: string,
     version: string,
   ) => {
+    const isPopulate = script.includes("'EXISTS'");
+    if (isPopulate && redisValues.has(key)) return 0;
     const current = redisValues.get(versionKey);
-    if (current !== undefined && Number(current) >= Number(version)) return 0;
+    if (current !== undefined) {
+      const isRefused = isPopulate
+        ? Number(current) > Number(version)
+        : Number(current) >= Number(version);
+      if (isRefused) return 0;
+    }
     redisValues.set(key, value);
     redisValues.set(versionKey, version);
     return 1;
@@ -142,6 +152,27 @@ describe('the metered recorder (fix-dm-engine-hardening R6, CC5, K10)', () => {
       reading(10, new Date(NOW.getTime() - 5_000)),
     );
     expect(redisValues.get(`${CACHE_KEY}:version`)).toBe(String(NOW.getTime()));
+  });
+
+  it('a populated reading is versioned too: an older reading written through after it never replaces it (K10)', async () => {
+    const { store, rows, keyOf } = buildStore();
+    // Another process wrote the newer reading to Postgres; this cache is cold.
+    rows.set(keyOf(targetOf(ORGANIZATION)), [
+      { assetId: '1784001', type: 'instagram', usagePercent: 85, waitUntil: null, readAt: NOW },
+    ]);
+    const reader = createChannelConnectionUsageService({ usageStore: store });
+    await reader.readConnectionUsage({ ...targetOf(ORGANIZATION), now: NOW });
+    expect(redisValues.get(`${CACHE_KEY}:version`)).toBe(String(NOW.getTime()));
+
+    const slower = createChannelConnectionUsageService({ usageStore: store });
+    await slower.buildUsageRecorder(targetOf(ORGANIZATION))(
+      reading(10, new Date(NOW.getTime() - 5_000)),
+    );
+
+    expect(redisValues.get(`${CACHE_KEY}:version`)).toBe(String(NOW.getTime()));
+    const fresh = createChannelConnectionUsageService({ usageStore: store });
+    const usage = await fresh.readConnectionUsage({ ...targetOf(ORGANIZATION), now: NOW });
+    expect(usage.entries[0]?.usagePercent).toBe(85);
   });
 
   it('writes the app-wide usage on its own flush rule, always remembering it locally', async () => {

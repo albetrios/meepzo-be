@@ -175,6 +175,20 @@ export const INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY = 8;
 export const INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME = 'instagram-webhook-store';
 
 /**
+ * The name of the process-wide database slot limiter the webhook store's organization lookups
+ * share with `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening WH3): the lookup that names an
+ * entry's organization runs before the entry takes its store slot, so it takes a slot of this one.
+ *
+ * @remarks
+ * Sized as {@link INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME} is, with no per-organization cap (the
+ * organization is what the lookup finds out); a lookup that finds no slot within the limiter's
+ * wait fails its entry with the store's `503`, so Meta delivers it again. Flag off, the whole
+ * entry — lookup included — already runs inside one store slot, and this limiter is not used.
+ */
+export const INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME =
+  'instagram-webhook-organization-lookup';
+
+/**
  * The most webhook-store slots one organization holds at once with `FAIR_SENDING_ENABLED`
  * (fix-dm-engine-hardening WH3, D20): one viral tenant's deliveries never take the whole store.
  *
@@ -193,7 +207,9 @@ export const INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS = 2;
  * @remarks
  * With the default pool of 80 the cap stays 8 ({@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY});
  * a smaller pool lowers it, so the store never takes more than a quarter of the connections the UI
- * shares. Read once, when the process first stores an entry. Rationale: `src/POLICIES.md`.
+ * shares; the organization lookups before the store units are capped at the same number in their
+ * own limiter ({@link INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME}). Read once, when the
+ * process first stores an entry. Rationale: `src/POLICIES.md`.
  */
 export const INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR = 4;
 

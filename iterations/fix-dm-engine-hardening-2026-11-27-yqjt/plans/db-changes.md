@@ -3,7 +3,9 @@
 Mode initial · Intake mode brief · Intake hash `26350e2b4876` · 2026-11-27 · Stage: Step 4 (D16–D24 applied).
 These are proposals at the requirement level. Logical types only; agent-os decides the physical design at kickoff.
 `Built` filled at Close (R22, 2026-11-28): each table's final `domain.table`, its migration, the row and its local commit;
-the physical detail is the [AS-BUILT](../AS-BUILT.md#rows) row. Eleven migrations, `20261127100000` … `20261127190000`.
+the physical detail is the [AS-BUILT](../AS-BUILT.md#rows) row. Twelve migrations: `20261127100000` … `20261127190000` for the rows, and the Close's review fixes
+`20261128115200_app_dm_engine_review_fixes.sql` (index renames `uq_` → `idx_`, `provider_user_id` `varchar(64)`, the
+limited upkeep stopping at its first lock timeout — [D71](decisions.md)).
 Existing tables are named by their live table (`app.*`).
 
 ## Overview
@@ -45,7 +47,7 @@ No table changes: gauges and alerts read the existing tables.
 - **Sources:** `BRIEF.md:12`, `BRIEF.md:125` (O3), review F10, F19
 - **Added:** the period it counts (start and end), read from the subscription and rolled forward. **Replaced:** the calendar month taken from the editable time zone.
 - **Decided:** a Free or plan-ended organization counts by a monthly period from its creation day (D24); cutover carries the current month's used (D8).
-- **Built:** `app.message_month_counts` — migration `20261127100000_app_message_month_counts_period.sql` (`month_start` → `period_start`, the day-1 check dropped, D41); the cutover is lazy (D45); the trial → paid carry (BP3) is not built (AS-BUILT › Summary) · R4, `96e16028` + `54c49013` · [AS-BUILT R4](../AS-BUILT.md#rows)
+- **Built:** `app.message_month_counts` — migration `20261127100000_app_message_month_counts_period.sql` (`month_start` → `period_start`, the day-1 check dropped, D41); the cutover is lazy (D45); the trial → paid carry (BP3) built at Close with no migration — the previous stored period carried once, never into a Free window after a subscription (D65, D67, D68, D70) · R4, `96e16028` + `54c49013`; Close · [AS-BUILT R4](../AS-BUILT.md#rows)
 
 ```mermaid
 erDiagram
@@ -249,7 +251,7 @@ erDiagram
 
 - **Holds:** the connection; gains the Meta id returned by `/me` and when its token was last verified (F7).
 - **Sources:** `BRIEF.md:40`, review F7
-- **Built:** `app.channel_connections` — migration `20261127170000_app_channel_connection_checks.sql` (`provider_user_id`, `token_verified_at` + index) · R20, `ecc15914` · [AS-BUILT R20](../AS-BUILT.md#rows)
+- **Built:** `app.channel_connections` — migration `20261127170000_app_channel_connection_checks.sql` (`provider_user_id`, `token_verified_at` + index; `provider_user_id` set to `varchar(64)` at Close, D71) · R20, `ecc15914` · [AS-BUILT R20](../AS-BUILT.md#rows)
 
 ```mermaid
 erDiagram

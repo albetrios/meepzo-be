@@ -76,7 +76,9 @@ function sleep(milliseconds: number): Promise<void> {
 /**
  * Retries an async operation with exponential backoff and jitter
  * ({@link computeBackoffDelayMilliseconds}); with `deadlineAt` no wait runs past it and no retry
- * starts after it. The full retry loop should run inside a single circuit-breaker `execute()` call.
+ * starts at or after it — checked before the wait and again after it, since a wait capped at the
+ * deadline ends exactly on it (the last error is thrown). The full retry loop should run inside a
+ * single circuit-breaker `execute()` call.
  */
 export async function retryWithBackoff<T>({
   operation,
@@ -108,6 +110,8 @@ export async function retryWithBackoff<T>({
       await sleep(
         computeBackoffDelayMilliseconds({ attempt, baseDelayMs, maxDelayMs, jitter, deadlineAt }),
       );
+      // The wait is capped at the deadline, so it can end exactly on it: no retry starts then.
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt) throw error;
     }
   }
   throw lastError;

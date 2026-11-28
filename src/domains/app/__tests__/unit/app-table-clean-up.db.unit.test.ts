@@ -13,6 +13,10 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  insertTestInstagramWebhookEvent,
+  readTestInstagramWebhookEvent,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/__tests__/factories/instagram-webhook-event.factory.js';
 import { runAppTableCleanUpJob } from '@/domains/app/workers/app-table-clean-up.processor.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
@@ -31,8 +35,9 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * month counts after 13 months; contacts never by age (AC-18.4); each table's oldest-row gauge;
  * a second run changes nothing (BCC3, BCC9). Runs under the retention context. fix-dm-engine-hardening
  * R16: with `SCALED_SWEEPS_ENABLED` on (the harness) the recipients leave by part instead (WC-18);
- * with `RESUME_SWEEPS_ENABLED` on (the harness) held echoes go after 15 minutes, finished bulk actions
- * and decided token checks after 90 days (WC-23, AW3) — each only once expired.
+ * whatever the flags, held echoes go after 15 minutes, finished bulk actions and decided token checks
+ * after 90 days (WC-23, AW3), and expired masked webhook payloads are cleared (WC-17) — each only once
+ * expired.
  */
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -281,15 +286,15 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
-      // fix-dm-engine-hardening WC-17 (SCALED_SWEEPS_ENABLED): the masked webhook payloads — none
-      // expired here (the hygiene suite clears one).
+      // fix-dm-engine-hardening WC-17: the masked webhook payloads — none expired here (the
+      // hygiene suite clears one).
       {
         table: 'app.instagram_webhook_events',
         deletedCount: 0,
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
-      // fix-dm-engine-hardening WC-23 (RESUME_SWEEPS_ENABLED): none of these tables holds a row here.
+      // fix-dm-engine-hardening WC-23: none of these tables holds a row here.
       ...[
         'app.instagram_unmatched_echoes',
         'app.contact_bulk_actions',
@@ -382,7 +387,7 @@ describe('runAppTableCleanUpJob (database)', () => {
       [shared, ofYoungDelete, unrelated].sort(),
     );
   });
-  it('with SCALED_SWEEPS_ENABLED off, still deletes recipients made more than 90 days ago by batch, and clears no webhook payload (WC-53)', async () => {
+  it('with SCALED_SWEEPS_ENABLED off, still deletes recipients made more than 90 days ago by batch, and still clears expired masked webhook payloads (WC-53, WC-17)', async () => {
     env.SCALED_SWEEPS_ENABLED = false;
     const liveBroadcast = await insertBroadcast({ deletedAt: null });
     const oldRecipient = await insertRecipient({
@@ -393,11 +398,25 @@ describe('runAppTableCleanUpJob (database)', () => {
       broadcastId: liveBroadcast,
       createdAt: daysBefore(89),
     });
+    // A done event whose masked payload was kept while the flag was on, its 72 h now over.
+    const [accountRow] = await operatorQuery<{ instagram_user_id: string }[]>`
+      SELECT instagram_user_id FROM app.instagram_accounts WHERE id = ${instagramAccountId}`;
+    const maskedEvent = await insertTestInstagramWebhookEvent({
+      organizationId,
+      account: { id: instagramAccountId, instagramUserId: accountRow!.instagram_user_id },
+      status: 'processed',
+    });
+    await operatorQuery`
+      UPDATE app.instagram_webhook_events
+         SET payload = '{"field":"comments","value":{"text":"Price pl…"}}'::jsonb,
+             payload_expires_at = now() - interval '1 minute'
+       WHERE id = ${maskedEvent.id}`;
 
     const reports = await runAppTableCleanUpJob({ now });
 
     expect(reports.map((report) => report.table)).toContain('app.broadcast_recipients');
-    expect(reports.map((report) => report.table)).not.toContain('app.instagram_webhook_events');
+    // Payloads masked while the flag was on still expire after it is turned off.
+    expect(reports.map((report) => report.table)).toContain('app.instagram_webhook_events');
     expect(reports.find((report) => report.table === 'app.broadcast_recipients')).toMatchObject({
       deletedCount: 1,
       stoppedBy: 'done',
@@ -410,6 +429,14 @@ describe('runAppTableCleanUpJob (database)', () => {
     ).map((row) => row.id);
     expect(recipientIds).toEqual([newRecipient]);
     expect(recipientIds).not.toContain(oldRecipient);
+    expect(reports.find((report) => report.table === 'app.instagram_webhook_events')).toMatchObject(
+      { deletedCount: 1, stoppedBy: 'done' },
+    );
+    expect(await readTestInstagramWebhookEvent(maskedEvent.id)).toMatchObject({
+      status: 'processed',
+      payload: null,
+      payload_expires_at: null,
+    });
   });
 
   it('removes only the expired rows of the new tables: held echoes after 15 minutes, finished bulk actions 90 days after finishing, decided token checks 90 days after they were asked for (WC-23, AW3, D23)', async () => {
@@ -480,12 +507,24 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(await idsLeft('app.channel_connection_checks')).toEqual([youngCheck, oldPendingCheck]);
     expect(await idsLeft('app.channel_connection_checks')).not.toContain(oldCheck);
 
-    // With RESUME_SWEEPS_ENABLED off the clean-up leaves the three tables alone.
+    // With RESUME_SWEEPS_ENABLED (and SCALED_SWEEPS_ENABLED) off the clean-up still empties the
+    // three tables: rows written while a flag was on expire after it is turned off.
     env.RESUME_SWEEPS_ENABLED = false;
+    env.SCALED_SWEEPS_ENABLED = false;
     const off = await runAppTableCleanUpJob({
       now: new Date(now.getTime() + 365 * DAY_MILLISECONDS),
     });
-    expect(off.map((report) => report.table)).not.toContain('app.instagram_unmatched_echoes');
-    expect(await idsLeft('app.instagram_unmatched_echoes')).toEqual([youngEcho]);
+    const offDeletedBy = Object.fromEntries(
+      off.map((report) => [report.table, report.deletedCount]),
+    );
+    expect(offDeletedBy).toMatchObject({
+      'app.instagram_unmatched_echoes': 1,
+      'app.contact_bulk_actions': 1,
+      'app.channel_connection_checks': 1,
+    });
+    expect(await idsLeft('app.instagram_unmatched_echoes')).toEqual([]);
+    expect(await idsLeft('app.contact_bulk_actions')).toEqual([runningBulkAction]);
+    // A pending check is still never removed, however old.
+    expect(await idsLeft('app.channel_connection_checks')).toEqual([oldPendingCheck]);
   });
 });

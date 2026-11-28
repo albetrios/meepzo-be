@@ -108,4 +108,45 @@ describe('computeBackoffDelayMilliseconds', () => {
     ).rejects.toThrow('fetch failed');
     expect(operation).toHaveBeenCalledTimes(1);
   });
+
+  it('retryWithBackoff starts no retry when the wait capped at the deadline ends exactly on it', async () => {
+    vi.useFakeTimers({ now: 10_000 });
+    try {
+      const operation = vi.fn().mockRejectedValue(new Error('fetch failed'));
+      const outcome = retryWithBackoff({
+        operation,
+        // The first backoff (1 s, plus jitter) is capped at the 500 ms left, so the wait ends at
+        // the deadline itself.
+        options: { maxAttempts: 5, baseDelayMs: 1_000, deadlineAt: 10_500 },
+      }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(Date.now()).toBe(10_500);
+      expect(await outcome).toEqual(new Error('fetch failed'));
+      expect(operation).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retryWithBackoff still retries when the wait ends before the deadline', async () => {
+    vi.useFakeTimers({ now: 10_000 });
+    try {
+      const operation = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('fetch failed'))
+        .mockResolvedValueOnce('ok');
+      const outcome = retryWithBackoff({
+        operation,
+        options: { maxAttempts: 5, baseDelayMs: 100, jitter: { ratio: 0 }, deadlineAt: 20_000 },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await outcome).toBe('ok');
+      expect(operation).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

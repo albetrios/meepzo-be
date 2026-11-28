@@ -13,6 +13,7 @@ import type { SubscriptionService } from '@/domains/billing/sub-domains/subscrip
 import type {
   MessageMonthCountRead,
   MessageMonthCountRepository,
+  MessageQuotaPeriodCarry,
   MessageQuotaPeriodKey,
 } from './message-month-count.repository.js';
 import {
@@ -32,6 +33,19 @@ export type MessageQuotaPeriodReader = Pick<SubscriptionService, 'readQuotaPerio
 
 /** How long one organization's current period is kept in process at most (it also ends at the period's end). */
 const QUOTA_PERIOD_CACHE_MILLISECONDS = 5 * 60 * 1000;
+
+/**
+ * What a new quota period carries in once (fix-dm-engine-hardening BP3, D8, D68), from billing's
+ * period read: a subscription period the previous period's count; the Free window of an
+ * organization that never subscribed its pre-switch calendar month (the switch-on cutover); the
+ * Free window an ended subscription falls back to nothing.
+ */
+function quotaPeriodCarry(
+  read: Awaited<ReturnType<MessageQuotaPeriodReader['readQuotaPeriod']>>,
+): MessageQuotaPeriodCarry {
+  if (read.source === 'subscription') return 'previous_period';
+  return read.hadSubscription ? 'none' : 'calendar_month';
+}
 
 /** `YYYY-MM-DD` of an instant in UTC — the month count's period key. */
 function utcDate(instant: Date): string {
@@ -82,8 +96,14 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
    *   which must never nest inside a claim's transaction (the F3 pool lesson).
    * - **Failure modes:** a billing error propagates (the send's ticket goes back, nothing counted).
    * - **Side effects:** the in-process cache.
-   * - **Notes:** a subscription change (a trial converting) is seen within 5 minutes. A give-back
-   *   uses the period its claim read (passed along by the send core, D42), never a new read.
+   * - **Notes:** a subscription change (a trial converting) is seen within 5 minutes; until then
+   *   claims count in the old period, and the new period's first read or add carries the old one's
+   *   count in once (BP3, `MessageMonthCountRepository.carryPreviousPeriodInto`) — the key's
+   *   `carry`, from billing's `source` and `hadSubscription`: a subscription period takes the
+   *   previous period, a never-subscribed organization's Free window its pre-switch calendar month
+   *   (D8), and the Free window a cancelled subscription falls back to nothing (D68).
+   *   A give-back uses the period its claim read (passed along by the send core, D42), never a new
+   *   read.
    */
   async readMonthPeriod(
     scope: OrganizationPrincipalDatabaseScope,
@@ -96,7 +116,11 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
     const cached = this.periodCache.get(key);
     if (cached !== undefined && cached.expiresAt > nowMilliseconds) return cached.period;
     const read = await this.quotaPeriodReader.readQuotaPeriod(scope);
-    const period = { startDate: utcDate(read.start), endDate: utcDate(read.end) };
+    const period = {
+      startDate: utcDate(read.start),
+      endDate: utcDate(read.end),
+      carry: quotaPeriodCarry(read),
+    };
     this.periodCache.set(key, {
       period,
       expiresAt: Math.min(read.end.getTime(), nowMilliseconds + QUOTA_PERIOD_CACHE_MILLISECONDS),

@@ -65,7 +65,21 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.
 - `message-month-count.schema.ts` / `.repository.ts` / `.service.ts` / `.cache.ts` — `app.message_month_counts`
-  (shared, P43): per organization, month of its time zone and 16 slots. The service is the channel account's plan-stop
+  (shared, P43): per organization, month of its time zone and 16 slots — with `BILLING_PERIOD_COUNTERS_ENABLED`,
+  billing's quota period instead (`readQuotaPeriod`, keyed by its start's UTC date, D41). A new period's first read
+  or add carries in once what its key's `carry` names (`carryPreviousPeriodInto`; the service picks it from billing's
+  `source` and `hadSubscription`, the repository decides nothing about billing):
+  - **`previous_period`** — a **subscription** period (the cutover, a trial converting to paid, Free → subscribing, an
+    anchor change) takes the previous stored period's slots (BP3, D24), unless a full period (one month from its start)
+    has passed since that previous period began — then it starts at 0.
+  - **`calendar_month`** — the Free signup window of an organization that **never subscribed** takes only the
+    pre-switch calendar-month row (the 1st of the month the window starts in), once: the switch-on cutover (D8). It stops
+    for good once any period row off the 1st exists, so a later window never takes a calendar row.
+  - **`none`** — the Free window an **ended** subscription (`CANCELED`, `PAUSED`, `INCOMPLETE_EXPIRED`) falls back to
+    takes nothing (D68): cancelled at period end it starts at 0, cancelled at once it keeps the Free rows it had before
+    subscribing, never the paid count.
+
+  A plain roll-forward never carries; a give-back still lands in its claim's period (D42). The service is the channel account's plan-stop
   port (`plan_limit`), the month add (tombstones the copy after commit; TTL-only with `BILLING_PERIOD_COUNTERS_ENABLED`, R6) and route 64's read through the 10-second
   Redis copy `app:message_month_count:<organization>`.
   The month is a hard cap (owner 2026-11-26, P368/P369): the claim's `guardMonth` takes the organization's

@@ -8,12 +8,20 @@ const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: 'org_monthperiodtest00
 const unusedRepository = {} as MessageMonthCountRepository;
 const unusedPlanAccess = { getPlanAccess: vi.fn() };
 
-function reader(start: string, end: string) {
+function reader(
+  start: string,
+  end: string,
+  {
+    source = 'subscription',
+    hadSubscription = true,
+  }: { source?: 'subscription' | 'signup'; hadSubscription?: boolean } = {},
+) {
   return {
     readQuotaPeriod: vi.fn(async (_scope: unknown) => ({
       start: new Date(start),
       end: new Date(end),
-      source: 'subscription' as const,
+      source,
+      hadSubscription,
     })),
   };
 }
@@ -44,7 +52,11 @@ describe('MessageMonthCountService.readMonthPeriod (fix-dm-engine-hardening R4)'
     const service = new MessageMonthCountService(unusedRepository, unusedPlanAccess, periodReader);
     const first = await service.readMonthPeriod(scope);
     const second = await service.readMonthPeriod(scope);
-    expect(first).toEqual({ startDate: '2026-11-17', endDate: '2099-12-17' });
+    expect(first).toEqual({
+      startDate: '2026-11-17',
+      endDate: '2099-12-17',
+      carry: 'previous_period',
+    });
     expect(second).toEqual(first);
     expect(periodReader.readQuotaPeriod).toHaveBeenCalledTimes(1);
     // Billing reads in the caller's own scope — it mints none from the bare id.
@@ -58,5 +70,25 @@ describe('MessageMonthCountService.readMonthPeriod (fix-dm-engine-hardening R4)'
     await service.readMonthPeriod(scope);
     await service.readMonthPeriod(scope);
     expect(periodReader.readQuotaPeriod).toHaveBeenCalledTimes(2);
+  });
+
+  it('picks the carry from the period kind (BP3, D8, D68)', async () => {
+    env.BILLING_PERIOD_COUNTERS_ENABLED = true;
+    const carryOf = async (options: {
+      source: 'subscription' | 'signup';
+      hadSubscription: boolean;
+    }) => {
+      const service = new MessageMonthCountService(
+        unusedRepository,
+        unusedPlanAccess,
+        reader('2026-11-17T09:30:00Z', '2099-12-17T09:30:00Z', options),
+      );
+      return (await service.readMonthPeriod(scope))?.carry;
+    };
+    expect(await carryOf({ source: 'subscription', hadSubscription: true })).toBe(
+      'previous_period',
+    );
+    expect(await carryOf({ source: 'signup', hadSubscription: false })).toBe('calendar_month');
+    expect(await carryOf({ source: 'signup', hadSubscription: true })).toBe('none');
   });
 });

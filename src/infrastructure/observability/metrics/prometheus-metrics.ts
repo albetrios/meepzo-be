@@ -41,13 +41,28 @@ let bullmqProviderOutageParkedJobsTotal: Counter<'queue' | 'provider' | 'reason'
 let instagramWebhookUnknownAccountEntriesTotal: Counter | null = null;
 let repairDutyRoundSeconds: Histogram<'duty'> | null = null;
 let repairDutyBacklog: Gauge<'duty'> | null = null;
-let repairDutySecondsBehind: Gauge<'duty'> | null = null;
 let duplicateDeliveryTotal: Counter<'net'> | null = null;
 let instagramCanaryLastPassTimestampSeconds: Gauge | null = null;
 let instagramWebhookIntakeOldestWaitingSeconds: Gauge<'intake_group'> | null = null;
 
-/** When each repair duty last ended a round caught up, per process (feeds `repair_duty_seconds_behind`). */
-const repairDutyCaughtUpAtMilliseconds = new Map<string, number>();
+/**
+ * One repair duty's lag state in this process (feeds `repair_duty_seconds_behind`, read at each
+ * scrape): since when it has been behind, the rounds running now and the earliest of their starts,
+ * and the value its last finished round left.
+ */
+interface RepairDutyLagState {
+  /** The start of the first round of its current behind streak; none while it keeps up. */
+  behindSinceMilliseconds: number | undefined;
+  /** Rounds of the duty running in this process now. */
+  runningRoundCount: number;
+  /** The earliest start among the rounds running now. */
+  runningSinceMilliseconds: number | undefined;
+  /** Seconds behind as its last finished round left it (0 when that round caught up). */
+  lastRoundSecondsBehind: number;
+}
+
+/** Each repair duty's lag state, per process. */
+const repairDutyLagStates = new Map<string, RepairDutyLagState>();
 let appPartitionReadyDays: Gauge<'table'> | null = null;
 let appPartitionDefaultRows: Gauge<'table'> | null = null;
 let appPartitionOldestOverdueSeconds: Gauge<'table'> | null = null;
@@ -145,11 +160,20 @@ function registerQueueMetrics(registry: Registry): void {
     registers: [registry],
   });
 
-  repairDutySecondsBehind = new Gauge({
+  // Read at each scrape through `collect` — no handle is kept (fix-dm-engine-hardening R1).
+  new Gauge({
     name: 'repair_duty_seconds_behind',
-    help: 'Seconds since a scheduled repair duty last ended a round caught up (backlog 0), by duty; 0 while it keeps up (fix-dm-engine-hardening R1, D14). The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
+    help: 'Seconds a scheduled repair duty has been behind, by duty, computed at each scrape (fix-dm-engine-hardening R1, D14): since the start of the first round of its current behind streak (a round that left a backlog or failed); a round still running keeps it growing, so a hung round is seen; 0 while it keeps up. The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
     labelNames: ['duty'],
     registers: [registry],
+    collect() {
+      this.reset();
+      for (const [duty, secondsBehind] of readRepairDutySecondsBehind({
+        nowMilliseconds: Date.now(),
+      })) {
+        this.set({ duty }, secondsBehind);
+      }
+    },
   });
 
   instagramCanaryLastPassTimestampSeconds = new Gauge({
@@ -362,7 +386,6 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
     'repair_duty_round_seconds',
   ) as Histogram<'duty'>;
   repairDutyBacklog = registry.getSingleMetric('repair_duty_backlog') as Gauge<'duty'>;
-  repairDutySecondsBehind = registry.getSingleMetric('repair_duty_seconds_behind') as Gauge<'duty'>;
   duplicateDeliveryTotal = registry.getSingleMetric('duplicate_delivery_total') as Counter<'net'>;
   instagramCanaryLastPassTimestampSeconds = registry.getSingleMetric(
     'instagram_canary_last_pass_timestamp_seconds',
@@ -667,16 +690,132 @@ export function setAppPartitionUpkeepGauges({
   appPartitionOldestOverdueSeconds?.set({ table }, oldestOverdueSeconds);
 }
 
+/** The duty's lag state in this process, created on first use. */
+function repairDutyLagStateOf(duty: string): RepairDutyLagState {
+  let state = repairDutyLagStates.get(duty);
+  if (state === undefined) {
+    state = {
+      behindSinceMilliseconds: undefined,
+      runningRoundCount: 0,
+      runningSinceMilliseconds: undefined,
+      lastRoundSecondsBehind: 0,
+    };
+    repairDutyLagStates.set(duty, state);
+  }
+  return state;
+}
+
+/** Whole seconds from `fromMilliseconds` to `nowMilliseconds`, never below 0. */
+function secondsBetween({
+  fromMilliseconds,
+  nowMilliseconds,
+}: {
+  fromMilliseconds: number;
+  nowMilliseconds: number;
+}): number {
+  return Math.max(0, Math.round((nowMilliseconds - fromMilliseconds) / 1000));
+}
+
 /**
- * Records one round of a scheduled repair duty (feat-instagram-dm-sending P94): its time on
- * `repair_duty_round_seconds{duty}`, what it left due on `repair_duty_backlog{duty}`, and how long it
- * has been behind on `repair_duty_seconds_behind{duty}` (fix-dm-engine-hardening R1). No-op when
- * metrics are disabled; the duty still logs its counts.
+ * Notes that a round of a scheduled repair duty started in this process (fix-dm-engine-hardening
+ * R1): from now until it ends, `repair_duty_seconds_behind{duty}` grows at each scrape, so a round
+ * that hangs is seen even when its duty was caught up before.
  *
  * @remarks
- * Notes: "behind" is measured per process from the last round that ended caught up (backlog 0); a
- * duty that has never caught up in this process counts from its first round here. `nowMilliseconds`
- * is injectable for tests.
+ * Notes: pure apart from the per-process map; call {@link endRepairDutyRound} when the round ends,
+ * however it ends. `nowMilliseconds` is injectable for tests.
+ */
+export function startRepairDutyRound({
+  duty,
+  nowMilliseconds = Date.now(),
+}: {
+  duty: string;
+  nowMilliseconds?: number;
+}): void {
+  const state = repairDutyLagStateOf(duty);
+  state.runningRoundCount += 1;
+  state.runningSinceMilliseconds ??= nowMilliseconds;
+}
+
+/**
+ * Notes that a round of a scheduled repair duty ended in this process (fix-dm-engine-hardening
+ * R1): caught up (backlog 0) ends its behind streak; a backlog or a failure starts one at the
+ * round's start, or keeps the one it is in.
+ *
+ * @remarks
+ * - **Algorithm:** the streak starts at the start of the first round that did not catch up — a
+ *   lower bound that never counts the time before this process saw the duty behind, so a process
+ *   that ran no round of a duty for a while (another instance did) never reports that gap; the
+ *   value left is the seconds from the streak's start to this round's end.
+ * - **Notes:** pure apart from the per-process map; `roundStartedAtMilliseconds` defaults to the
+ *   earliest running round's start. `nowMilliseconds` is injectable for tests.
+ */
+export function endRepairDutyRound({
+  duty,
+  isCaughtUp,
+  roundStartedAtMilliseconds,
+  nowMilliseconds = Date.now(),
+}: {
+  duty: string;
+  isCaughtUp: boolean;
+  roundStartedAtMilliseconds?: number | undefined;
+  nowMilliseconds?: number;
+}): void {
+  const state = repairDutyLagStateOf(duty);
+  const startedAt = roundStartedAtMilliseconds ?? state.runningSinceMilliseconds ?? nowMilliseconds;
+  state.runningRoundCount = Math.max(0, state.runningRoundCount - 1);
+  if (state.runningRoundCount === 0) state.runningSinceMilliseconds = undefined;
+  if (isCaughtUp) {
+    state.behindSinceMilliseconds = undefined;
+    state.lastRoundSecondsBehind = 0;
+    return;
+  }
+  state.behindSinceMilliseconds ??= startedAt;
+  state.lastRoundSecondsBehind = secondsBetween({
+    fromMilliseconds: state.behindSinceMilliseconds,
+    nowMilliseconds,
+  });
+}
+
+/**
+ * Each repair duty's seconds behind now, as `repair_duty_seconds_behind{duty}` reports it at a
+ * scrape (fix-dm-engine-hardening R1) — only the duties this process has run.
+ *
+ * @remarks
+ * - **Algorithm:** a duty with a round running here: the seconds since its behind streak started,
+ *   or — caught up before — since the running round started (a hung round grows past the alert);
+ *   otherwise the value its last round left (0 when it caught up). Between rounds it does not
+ *   grow, so a process whose duty another instance now runs never drifts upward.
+ * - **Notes:** pure apart from the per-process map; exported for its unit test.
+ */
+export function readRepairDutySecondsBehind({
+  nowMilliseconds,
+}: {
+  nowMilliseconds: number;
+}): Map<string, number> {
+  const secondsByDuty = new Map<string, number>();
+  for (const [duty, state] of repairDutyLagStates) {
+    const runningFrom = state.behindSinceMilliseconds ?? state.runningSinceMilliseconds;
+    secondsByDuty.set(
+      duty,
+      state.runningRoundCount > 0 && runningFrom !== undefined
+        ? secondsBetween({ fromMilliseconds: runningFrom, nowMilliseconds })
+        : state.lastRoundSecondsBehind,
+    );
+  }
+  return secondsByDuty;
+}
+
+/**
+ * Records one finished round of a scheduled repair duty (feat-instagram-dm-sending P94): its time on
+ * `repair_duty_round_seconds{duty}`, what it left due on `repair_duty_backlog{duty}`, and its end on
+ * the lag state `repair_duty_seconds_behind{duty}` reads at each scrape (fix-dm-engine-hardening
+ * R1, {@link endRepairDutyRound}). The lag state moves even when metrics are disabled; the duty
+ * still logs its counts.
+ *
+ * @remarks
+ * Notes: pair it with {@link startRepairDutyRound} at the round's start. `nowMilliseconds` is
+ * injectable for tests.
  */
 export function recordRepairDutyRound({
   duty,
@@ -689,40 +828,11 @@ export function recordRepairDutyRound({
   backlog: number;
   nowMilliseconds?: number;
 }): void {
-  const secondsBehind = trackRepairDutySecondsBehind({ duty, backlog, nowMilliseconds });
+  endRepairDutyRound({ duty, isCaughtUp: backlog <= 0, nowMilliseconds });
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   repairDutyRoundSeconds?.observe({ duty }, roundSeconds);
   repairDutyBacklog?.set({ duty }, backlog);
-  repairDutySecondsBehind?.set({ duty }, secondsBehind);
-}
-
-/**
- * How many seconds a repair duty has been behind after this round: 0 when it caught up (and the
- * catch-up time is remembered), else the time since its last catch-up in this process.
- *
- * @remarks
- * Notes: pure apart from the per-process map; exported for its unit test.
- */
-export function trackRepairDutySecondsBehind({
-  duty,
-  backlog,
-  nowMilliseconds,
-}: {
-  duty: string;
-  backlog: number;
-  nowMilliseconds: number;
-}): number {
-  if (backlog <= 0) {
-    repairDutyCaughtUpAtMilliseconds.set(duty, nowMilliseconds);
-    return 0;
-  }
-  const caughtUpAt = repairDutyCaughtUpAtMilliseconds.get(duty);
-  if (caughtUpAt === undefined) {
-    repairDutyCaughtUpAtMilliseconds.set(duty, nowMilliseconds);
-    return 0;
-  }
-  return Math.max(0, Math.round((nowMilliseconds - caughtUpAt) / 1000));
 }
 
 /**

@@ -94,7 +94,7 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   owner's "connection still active" notice; invalid → `revokeConfirmedInvalidConnection` (accounts, lanes, token — and
   for `data_deletion` the profiles and posts), the owner's "removed" notice; Meta down → stays pending. A decided
   check is deleted 90 days after it was asked for by the hourly app clean-up (`deleteDecidedRequestedBefore`,
-  `CHANNEL_CONNECTION_CHECK_KEEP_DAYS`, `RESUME_SWEEPS_ENABLED` — WC-23, R16); a `pending` one stays.
+  `CHANNEL_CONNECTION_CHECK_KEEP_DAYS`, whatever the flags — WC-23, R16); a `pending` one stays.
 - `queues/channel-connection-token-check.{queue,job.schema}.ts`, `workers/channel-connection-token-check.{worker,processor,constants}.ts`
   — the daily token check (MC10): the hourly sweep (`sweep-due-channel-connections`, `runGlobalRetentionWorkerJob`
   over `idx_channel_connections_check_due`) and one job per due connection (job id connection + UTC hour), payload

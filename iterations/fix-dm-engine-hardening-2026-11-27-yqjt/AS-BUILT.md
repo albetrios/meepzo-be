@@ -176,15 +176,34 @@ stay open for the owner's review at Close. The open work, owner questions, deplo
 - **Planned, not built (deferred — user OK):**
   - `app.automation_count_deltas` and its fold — the automation half of D17 ([D46](plans/decisions.md), owner).
   - RC-5's `is_stale` — the segment count reuses `is_counting` ([D47](plans/decisions.md), owner); 4 routes change, not 5.
-- **Planned, not built — no owner OK yet (raised at Close):**
-  - **BP3, the trial → paid carry** (routes-final § 1 BP3, BPC1): R3 left it to R4 (row R3, Difference (3)), and R4 built
-    only the calendar-month cutover (`carryCalendarMonthInto` carries a calendar month's rows into a period that does
-    not start on the 1st). A trial converting to paid gets a new period start from Stripe, and the trial period's
-    count (stored under the trial period's start) is not carried into it — the "fresh period at conversion" option
-    BP3 rejected. Found by reading `message-month-count.repository.ts` at Close; no test covers a conversion. Flag
-    `BILLING_PERIOD_COUNTERS_ENABLED`.
-  - The generic L1 delta-counter helper named by the brief's rules (one of the "3 new L1 helpers"): R5 found the fold
-    to be one SQL statement for one table (row R5, Difference (1)); no decision row.
+- **Planned, not built — AMBER, reviewed at Close:**
+  - The generic L1 delta-counter helper named by the brief's rules (one of the "3 new L1 helpers"): one table uses a
+    delta counter and its fold is one SQL statement, so the helper waits for a second caller (row R5, Difference (1);
+    [D66](plans/decisions.md)).
+- **Built at Close (R22), after the pre-merge reviews** — D63 and D64 in `e98aadcb` (local, D43); the rest
+  uncommitted while these records were written; their verification belongs with the Close gates (not recorded here):
+  - **BP3, the trial → paid carry** (routes-final § 1 BP3, BPC1 — R3 had left it to R4, and R4 built only the
+    calendar-month cutover): `carryCalendarMonthInto` generalized into `carryPreviousPeriodInto` — a subscription period
+    carries the latest stored period before it unless a full period has passed; a Free window of an organization that
+    never had a cycle-billing subscription carries the pre-switch calendar month once (D8); a Free window after a
+    subscription ended carries nothing ([D65](plans/decisions.md), [D67](plans/decisions.md),
+    [D68](plans/decisions.md), [D70](plans/decisions.md)). Flag `BILLING_PERIOD_COUNTERS_ENABLED`. Tests
+    `message-month-count.period.db.unit.test.ts` (the conversion and Free-window cases),
+    `message-month-count.trial-conversion.db.unit.test.ts`.
+  - The tenant-isolation review's fixes ([D63](plans/decisions.md)): the canary resolves its organization inside its
+    job-scoped read (every worker pass threw `WorkerDatabaseContextError` before); `claimCommentChecks` locks through a
+    materialized CTE; the tag-count fold skips soft-deleted organizations; `readQuotaPeriod` takes the caller's scope.
+  - F34's log flood ([D64](plans/decisions.md)): the circuit breaker reports a Redis failure the first time, then at
+    most once a minute per circuit and kind with the count since (`circuit-breaker.unit.test.ts`).
+  - The SQL review's fixes ([D71](plans/decisions.md)): migration `20261128115200_app_dm_engine_review_fixes.sql` — the
+    limited partition upkeep stops at its first lock timeout, `uq_` indexes renamed `idx_`,
+    `channel_connections.provider_user_id` `varchar(64)`; the D60 plan test checks no filled part is read whole.
+  - The idempotency and production-hardening reviews' fixes ([D72](plans/decisions.md)): route 82's description (the
+    count lease, a fresh `X-Idempotency-Key` per poll); the webhook organization lookup in its own limiter
+    (supersedes D60 (2)); the four new clean-ups always run (no flag); `repair_duty_seconds_behind` computed at scrape
+    time; the versioned cache's populate path stamps its version; the sweep load script refuses non-loopback URLs;
+    `retryWithBackoff` re-checks its deadline after the sleep; the slot limiter logs an organization-limit mismatch.
+  - The operator replay narrowed to skipped or failed events ([D69](plans/decisions.md), narrows O2).
 - **Built, not planned:**
   - R21's fixes to this iteration's code, found by its proof ([D61](plans/decisions.md)): the send core treats the
     database context's cause-less `ServiceUnavailableError` as a lost database (`retryLostDatabase`, Meta's id commit
@@ -210,13 +229,16 @@ stay open for the owner's review at Close. The open work, owner questions, deplo
     behind R21's send-core retry ([D61](plans/decisions.md) (2)).
   - The launch iteration's story-mention bug found by the R21 load run (a `story_mention` attachment without `id` →
     a run without a story id → `chk_automation_runs_trigger_targets`, SQLSTATE 23514).
-  - BP3 (above), F34's log flood (below), and a test for the L2 → L3 import rule (AC-16).
+  - A disconnected account's `next_comment_check_at` never moves, so the due listing walks past it ([D71](plans/decisions.md)).
+  - A guard (or deploy checklist item) against a canary organization id that names a real customer ([D72](plans/decisions.md)).
+  - Five older `IN (… SKIP LOCKED)` locks outside this iteration's rows ([D63](plans/decisions.md)).
+  - A test for the L2 → L3 import rule (AC-16).
   - The risks R21 did not retire (D53–D61) and the 1 ms timing flake in `instagram-comment-to-dm.e2e.test.ts` AC-19.3.
 
 ### Findings → rows
 
 All 37 findings of the owner's design review (`plans/coverage.md` › The 37 review findings; KICKOFF § 5 › Findings per
-row): **36 resolved, 1 partly, 0 deferred**. Evidence links point to the row's verification section below the table.
+row): **37 resolved, 0 partly, 0 deferred** (F34 moved from partly to resolved at Close, D64). Evidence links point to the row's verification section below the table.
 
 | Finding | Row(s) | Status | Evidence |
 | --- | --- | --- | --- |
@@ -253,7 +275,7 @@ row): **36 resolved, 1 partly, 0 deferred**. Evidence links point to the row's v
 | F31 wait-cancel lock order | R13 | resolved | [R13](#verification--r13-r14) `endRun`, `automation-run-end-path.global.test.ts` |
 | F32 partition drop blocks intake | R16 | resolved | [R16](#verification--r16) one part per commit, a busy part waits one lock |
 | F33 job id reuse / two tests | R8, R17 | resolved | [R8](#verification--r8) `instagram-send-fast.queue.job-id.unit.test.ts`; [R17](#verification--r17-r18) owned test |
-| F34 non-atomic Redis lock, log flood | R18 | **partly** | [R18](#verification--r17-r18) compare-and-delete release (K9). The "log flood" half: no planned item (K9 covers only the lock) and no row or decision names its fix — not verified |
+| F34 non-atomic Redis lock, log flood | R18, Close (D64) | resolved | [R18](#verification--r17-r18) compare-and-delete release (K9); the log flood at Close: Redis failures reported once a minute per circuit and kind, with a count — `circuit-breaker.unit.test.ts` "reports a local fallback at most once a minute per circuit…" ([D64](plans/decisions.md)) |
 | F35 dedupe race, full rescans | R15 (R21) | resolved | [R15](#verification--r15-r20--five-earlier-row-e2e-fixes-d56) advisory-locked dedupe, skip scan (WH7, WH10) |
 | F36 broadcast recipients unpartitioned | R16 | resolved | [R16](#verification--r16) `broadcast-recipient-split.db.unit.test.ts` |
 | F37 no replay, host clock | R15 | resolved | [R15](#verification--r15-r20--five-earlier-row-e2e-fixes-d56) the replay script, the DB clock (WH9) |
@@ -268,11 +290,10 @@ resolved here, D18–D20). Where the code differs from the drop — `intake-file
 | --- | --- | --- | --- | --- |
 | Layer rule (K1) | L1 shared infrastructure never imports app code | a ratchet: 9 listed infrastructure composition roots may import domains; nothing else may | fix-dm-engine-hardening-2026-11-27-yqjt | [D39](plans/decisions.md) |
 | L2 → L3 rule | L2 reaches Instagram only through the channel ports | not test-enforced; `channel-connection-token-check.processor.ts` imports an Instagram constant (R20) | fix-dm-engine-hardening-2026-11-27-yqjt | — (owner question at Close) |
-| New L1 helpers | three: leased claim, due-date queue, delta counter | two: `leased-claim.util.ts`, `due-date-queue.util.ts`; no delta-counter helper (one SQL fold) | fix-dm-engine-hardening-2026-11-27-yqjt | — (row R5) |
+| New L1 helpers | three: leased claim, due-date queue, delta counter | two: `leased-claim.util.ts`, `due-date-queue.util.ts`; no delta-counter helper (one SQL fold, one caller) | fix-dm-engine-hardening-2026-11-27-yqjt | [D66](plans/decisions.md) |
 | Delta counters (D17) | tag counts and automation counts | tag counts only | fix-dm-engine-hardening-2026-11-27-yqjt | [D46](plans/decisions.md) |
 | Quota cutover (WC-3) | a one-time job at release | lazy: the first period read or add carries the calendar month, once | fix-dm-engine-hardening-2026-11-27-yqjt | [D45](plans/decisions.md) |
 | `resets_on` (BP4) | the period end, in the organization's time zone for display | the period end's UTC date | fix-dm-engine-hardening-2026-11-27-yqjt | [D45](plans/decisions.md) |
-| Trial → paid carry (BP3) | the new period starts with the trial period's used | not built: the new period starts at 0 | fix-dm-engine-hardening-2026-11-27-yqjt | — (gap found at Close) |
 | Segment count (RC-5) | `is_stale` while one recount runs | the existing `is_counting` / `counted_at` | fix-dm-engine-hardening-2026-11-27-yqjt | [D47](plans/decisions.md) |
 | Call shares (brake, sweep share) | the organization's share of calls | per process, not cluster-wide | fix-dm-engine-hardening-2026-11-27-yqjt | [D48](plans/decisions.md), [D53](plans/decisions.md) |
 | Fence details (§ 6.A) | WC-9 its own schedule; net 3 at the engine's reopen; an advance key; the save fenced by attempt id; fingerprint with the attachment id (A3) | a piece of `repair-stuck-sends`; net 3 in the send core; no advance key; fenced by `sending_at` = attempt `started_at`; fingerprint = recipient, text, attachment type | fix-dm-engine-hardening-2026-11-27-yqjt | [D49](plans/decisions.md) |
@@ -286,6 +307,8 @@ resolved here, D18–D20). Where the code differs from the drop — `intake-file
 | Recipients split (AW4) | split by the row's time, kept 90 days | split by the broadcast's `started_at`; rows live 90–105 days; four-argument `fn_manage_time_partitions` dropped | fix-dm-engine-hardening-2026-11-27-yqjt | [D57](plans/decisions.md) |
 | Connection-check retention (D23) | 90 days | 90 days, pending checks never | fix-dm-engine-hardening-2026-11-27-yqjt | [D57](plans/decisions.md) (6) |
 | Fairness details (§ 6) | WC-15 its own duty; every refusal parks; K7 through `provider-pause.util.ts` | a piece of `repair-lost-turns`; only `fast_busy` parks; the stop in the sending stop, reusing `too_fast` | fix-dm-engine-hardening-2026-11-27-yqjt | [D58](plans/decisions.md) |
-| Ungated fixes | every step behind its flag (K2) | the K9 lock and route 61's `503` ship without a flag | fix-dm-engine-hardening-2026-11-27-yqjt | [D59](plans/decisions.md), [D60](plans/decisions.md) |
-| Webhook store (WH3) | store units in the default class | class `result`; the organization resolved before the slot; the store size read once | fix-dm-engine-hardening-2026-11-27-yqjt | [D60](plans/decisions.md) |
+| Ungated fixes | every step behind its flag (K2) | the K9 lock, route 61's `503` and the four new clean-ups (masked payloads after 72 h, unmatched echoes, bulk actions, callback checks) run without a flag | fix-dm-engine-hardening-2026-11-27-yqjt | [D59](plans/decisions.md), [D60](plans/decisions.md), [D72](plans/decisions.md) |
+| Webhook store (WH3) | store units in the default class | class `result`; the organization resolved before the slot, in its own limiter `instagram-webhook-organization-lookup` (lookups and stores together ≤ half the pool); the store size read once | fix-dm-engine-hardening-2026-11-27-yqjt | [D60](plans/decisions.md), [D72](plans/decisions.md) |
+| Webhook replay (O2, WH4) | a processed event keeps its masked payload 72 h and can be replayed in that window | processed events keep the masked payload 72 h for reading (route 62) but are never replayed; the operator replay takes skipped or failed events only | fix-dm-engine-hardening-2026-11-27-yqjt | [D69](plans/decisions.md) |
+| Quota carry on an anchor change (brief rule, BP3) | a mid-period anchor change carries `used` over | a subscription period carries the previous period (unless a full period passed); a Free window after a subscription ended carries nothing; never-subscribed Free organizations keep the one switch-on carry (D8) | fix-dm-engine-hardening-2026-11-27-yqjt | [D68](plans/decisions.md), [D70](plans/decisions.md) |
 | Duplicate alert | above 0.1 % of an hour's sends | on any `save` / `echo` increase in an hour; the 0.1 % rule once a send counter exists (`observability.md`) | fix-dm-engine-hardening-2026-11-27-yqjt | [D10](plans/decisions.md) |

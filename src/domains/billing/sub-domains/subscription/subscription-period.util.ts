@@ -31,11 +31,22 @@ export const QUOTA_PERIOD_ANCHOR_STATUSES: ReadonlySet<string> = new Set([
   'UNPAID',
 ]);
 
-/** One monthly DM-quota window: `start` inclusive, `end` exclusive, and what anchored it. */
+/**
+ * One monthly DM-quota window: `start` inclusive, `end` exclusive, what anchored it, and whether
+ * the organization ever had a subscription — the two facts the app's month count picks its carry
+ * from (BP3, D8, D68): a `subscription` window takes the previous period's count, a `signup` Free
+ * window of a never-subscribed organization takes the pre-switch calendar month once, and the Free
+ * window an ended subscription falls back to takes nothing.
+ */
 export interface QuotaPeriod {
   start: Date;
   end: Date;
   source: 'subscription' | 'signup';
+  /**
+   * Whether the organization has any subscription row past a checkout still `INCOMPLETE` — live or
+   * ended (`CANCELED`, `PAUSED`, `INCOMPLETE_EXPIRED`, …). Always `true` for a `subscription` window.
+   */
+  hadSubscription: boolean;
 }
 
 /**
@@ -70,19 +81,33 @@ export function monthlyQuotaWindow({ anchor, now }: { anchor: Date; now: Date })
  * organization's creation day.
  *
  * @remarks
- * Notes: pure — the caller passes the database's clock (K13). A trial converting to paid changes
- * Stripe's anchor; carrying the used count over is the counter's rule (BP3), not this read's.
+ * Notes: pure — the caller passes the database's clock (K13) and `hadSubscription` (the period
+ * read's own statement). A trial converting to paid changes Stripe's anchor and so this period's
+ * start; carrying the used count over is the counter's rule (BP3, D8, D68 — the app's
+ * `MessageMonthCountRepository.carryPreviousPeriodInto`), not this read's: a new `subscription`
+ * period takes the previous one's count unless a full period has passed since it started; the
+ * `signup` Free window of an organization that never subscribed takes its pre-switch calendar
+ * month once (the switch-on cutover, D8); the Free window an ended subscription (`CANCELED`,
+ * `PAUSED`, `INCOMPLETE_EXPIRED`) falls back to takes nothing — it counts only its own Free
+ * messages (D68).
  */
 export function resolveQuotaPeriod({
   subscription,
   organizationCreatedAt,
   now,
+  hadSubscription,
 }: {
   subscription: { status: string; current_period_start: Date } | null;
   organizationCreatedAt: Date;
   now: Date;
+  /** Whether the organization has any subscription row past an `INCOMPLETE` checkout. */
+  hadSubscription: boolean;
 }): QuotaPeriod {
   const isBilling = subscription !== null && QUOTA_PERIOD_ANCHOR_STATUSES.has(subscription.status);
   const anchor = isBilling ? subscription.current_period_start : organizationCreatedAt;
-  return { ...monthlyQuotaWindow({ anchor, now }), source: isBilling ? 'subscription' : 'signup' };
+  return {
+    ...monthlyQuotaWindow({ anchor, now }),
+    source: isBilling ? 'subscription' : 'signup',
+    hadSubscription: isBilling || hadSubscription,
+  };
 }

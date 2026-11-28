@@ -73,6 +73,12 @@ acceptance AC-9), with their backlog age under the D14 thresholds. It is not a r
 the load is the seeded set and the worker's every-minute repair duties working it. Local only — it
 seeds the local dev database and stops exactly the processes it starts.
 
+0. **Refuse a remote stack** before any process starts (`sweep-load/sweep-load-local-guard.ts`):
+   every `DATABASE_*_URL` and `REDIS_URL` the processes would use — the process environment over the
+   machine-local env file, loaded as they load it — must name this machine, through `pnpm
+   setup:local`'s own guard (`environmentConnectionUrlProblems`). With `SKIP_SEED=true` the bulk
+   seed's local-only check never runs, so this is what keeps a full worker and API with every flag
+   on away from a hosted database or Redis.
 1. **Seed** through the bulk seed's contract: `BULK_SWEEP_LOAD_ACCOUNTS` (default 10,000) extra
    connected accounts over `SWEEP_LOAD_ORGANIZATIONS` (default 2,000) bulk organizations, each with
    a watched post, a live comment automation and three contacts whose runs wait for the 7-day

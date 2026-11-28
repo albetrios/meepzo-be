@@ -126,13 +126,23 @@ export async function getCachedChannelConnectionUsage(key: {
 }
 
 /**
+ * The version a set of entries carries on the write-through's scale (K10): its newest reading's
+ * time in epoch milliseconds — 0 for none.
+ */
+function versionOfEntries(entries: readonly ChannelConnectionUsageEntry[]): number {
+  return entries.reduce((newest, entry) => Math.max(newest, entry.readAt.getTime()), 0);
+}
+
+/**
  * Caches a connection's usage entries read from Postgres.
  *
  * @remarks
  * - **Algorithm:** `SET … EX … NX` via the shared protocol, so a usage write's tombstone wins over a
- *   populate that read before the write landed.
+ *   populate that read before the write landed — versioned with the entries' newest reading time
+ *   (fix-dm-engine-hardening K10), so a later write-through of an older reading
+ *   ({@link writeThroughCachedChannelConnectionUsage}) cannot replace what was populated.
  * - **Failure modes:** swallowed — the caller already has the entries.
- * - **Side effects:** one short-lived Redis key.
+ * - **Side effects:** one short-lived Redis key and its `:version` sibling.
  * - **Notes:** TTL is {@link CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS} (≤ 60 s, P5); dates are
  *   stored as epoch milliseconds.
  */
@@ -150,6 +160,7 @@ export async function setCachedChannelConnectionUsage({
     value: serializeEntries(entries),
     ttlSeconds: CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS,
     metricName: CHANNEL_CONNECTION_USAGE_CACHE_NAME,
+    version: versionOfEntries(entries),
   });
 }
 

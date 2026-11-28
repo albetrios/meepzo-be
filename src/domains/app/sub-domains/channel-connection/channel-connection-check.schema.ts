@@ -33,7 +33,7 @@ import { channel_connections } from './channel-connection.schema.js';
  *   the token-check queue sets `valid` · `invalid` · `failed` with `checked_at` (Meta's
  *   `debug_token`), and only `invalid` revokes the connection.
  * - **Keys:** the connection is `(organization_id, channel_connection_id)` `CASCADE`, as is the
- *   organization; one `pending` check per connection (`uq_channel_connection_checks_pending`) — a
+ *   organization; one `pending` check per connection (`idx_channel_connection_checks_channel_connection_pending`) — a
  *   repeated callback joins it. No public id: never returned.
  * - **Lifecycle:** kept 90 days (D23) — the hourly clean-up's `idx_channel_connection_checks_requested_at`.
  * - **RLS:** the organization arm, plus the retention arm in `USING` only — the paced duty and the
@@ -59,7 +59,7 @@ export const channel_connection_checks = appSchema
     },
     (table) => [
       // One pending check per connection: a repeated callback joins it (CC1).
-      uniqueIndex('uq_channel_connection_checks_pending')
+      uniqueIndex('idx_channel_connection_checks_channel_connection_pending')
         .on(table.organization_id, table.channel_connection_id)
         .where(sql`${table.result} = 'pending'`),
       // The paced duty: pending checks, oldest request first (CC4).

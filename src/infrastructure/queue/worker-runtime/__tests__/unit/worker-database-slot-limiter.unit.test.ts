@@ -97,6 +97,48 @@ describe('WorkerDatabaseSlotLimiter (SN24, P91)', () => {
     expect(getWorkerDatabaseSlotLimiter({ name: 'test-shared', size: 9 }).size).toBe(4);
     expect(() => new WorkerDatabaseSlotLimiter('test-zero', 0)).toThrow();
   });
+
+  it('keeps the first organization limit and logs a later call that asks for another, as it does a size', async () => {
+    const { logger } = await import('@/shared/utils/infrastructure/logger.util.js');
+    const warn = vi.mocked(logger.warn);
+    warn.mockClear();
+    const first = getWorkerDatabaseSlotLimiter({
+      name: 'test-organization-limit',
+      size: 4,
+      organizationLimit: 2,
+    });
+    expect(
+      getWorkerDatabaseSlotLimiter({
+        name: 'test-organization-limit',
+        size: 4,
+        organizationLimit: 2,
+      }),
+    ).toBe(first);
+    expect(warn).not.toHaveBeenCalled();
+
+    const later = getWorkerDatabaseSlotLimiter({
+      name: 'test-organization-limit',
+      size: 4,
+      organizationLimit: 3,
+    });
+    expect(later).toBe(first);
+    expect(later.organizationLimit).toBe(2);
+    expect(warn).toHaveBeenCalledWith(
+      {
+        limiterName: 'test-organization-limit',
+        organizationLimit: 2,
+        requestedOrganizationLimit: 3,
+      },
+      'worker.database_slot_limiter.organization_limit_mismatch',
+    );
+
+    warn.mockClear();
+    getWorkerDatabaseSlotLimiter({ name: 'test-organization-limit', size: 4 });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationLimit: 2, requestedOrganizationLimit: null }),
+      'worker.database_slot_limiter.organization_limit_mismatch',
+    );
+  });
 });
 
 /**

@@ -607,9 +607,9 @@ export class InstagramConversationService {
         };
       },
     });
-    // Meta's mark seen after the commit, best-effort and not awaited: the read never waits on Meta
-    // (up to 10 s) nor fails on it (CV8); the sender logs its own outcome.
-    void this.markSeenSender
+    // Meta's mark seen after the commit, best-effort: the read never fails on it (CV8); the sender
+    // logs its own outcome. Awaited — it is never sent while `mark_seen` waits for its Meta test.
+    await this.markSeenSender
       ?.sendMarkSeenOnOpen({ scope: caller.scope, conversation: read.locked })
       .catch((error: unknown) => {
         logger.warn(

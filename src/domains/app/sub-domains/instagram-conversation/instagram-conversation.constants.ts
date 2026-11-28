@@ -1,3 +1,4 @@
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 /**
  * The Instagram conversation's fixed lists and limits (feat-instagram-inbox routes-final § 2, CV1–CV4,
  * 2.A.3): one conversation per contact, its state, who holds it, who sent its newest message.
@@ -103,7 +104,7 @@ export const INSTAGRAM_CONVERSATION_AUDIT_RESOURCE_TYPE = 'instagram_conversatio
  * decreasing → more refused claims while held; increasing → a released contact waits longer for
  * the automation's answer. Last reviewed: 2026-11-27.
  */
-export const INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS = 5 * 60 * 1000;
+export const INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS = 5 * MILLISECONDS_PER_MINUTE;
 
 /**
  * A team reply still `sending` this many minutes after it was saved is settled `failed`

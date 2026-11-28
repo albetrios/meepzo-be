@@ -12,6 +12,9 @@ export const MILLISECONDS_PER_HOUR = 60 * MILLISECONDS_PER_MINUTE;
 /** Seconds in one calendar day. */
 export const SECONDS_PER_DAY = 86_400;
 
+/** Days in a (non-leap) year — a year-long window or retention, in days. */
+export const DAYS_PER_YEAR = 365;
+
 /**
  * Seven calendar days expressed as a day count for retention and artifact-expiry windows.
  *

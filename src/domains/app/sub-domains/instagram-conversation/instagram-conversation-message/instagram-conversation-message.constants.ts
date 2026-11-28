@@ -1,3 +1,5 @@
+import { UPLOAD_PURPOSE_CONFIG, UPLOAD_PURPOSES } from '@/domains/upload/upload.constants.js';
+import { DAYS_PER_YEAR } from '@/shared/constants/ttl.constants.js';
 /**
  * The conversation message's fixed lists and limits (feat-instagram-inbox routes-final § 2.B.3, I-D14):
  * every message both ways, its kind, a team reply's send status, kept 12 months.
@@ -47,7 +49,7 @@ export const INSTAGRAM_CONVERSATION_MESSAGE_FAILURE_REASON_MAX_LENGTH = 50;
  * decreasing → older threads disappear sooner; increasing → more storage, and the upkeep refuses more
  * than 400 days. Last reviewed: 2026-11-27.
  */
-export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = 365;
+export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = DAYS_PER_YEAR;
 
 /**
  * The reactions a team member may send to her message (route 166) — ⚠️ Meta's set for Instagram
@@ -81,7 +83,8 @@ export const INSTAGRAM_INBOUND_FILE_HOST_SUFFIXES = [
  * Consequences of change: must stay ≥ the purpose's highest cap, or such files are never copied.
  * Last reviewed: 2026-11-27.
  */
-export const INSTAGRAM_INBOUND_FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const INSTAGRAM_INBOUND_FILE_MAX_BYTES =
+  UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].maxSize;
 
 /**
  * The inbox upkeep re-adds a file copy not done this many minutes after the message arrived

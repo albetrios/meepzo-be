@@ -761,8 +761,8 @@ export async function writeBroadcastHistory(organizationId: number): Promise<voi
       FROM app.segments WHERE organization_id = ${organizationId}`;
   // Every live contact of the account as a recipient of its broadcast (R23).
   await operatorQuery`
-    INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id)
-    SELECT b.organization_id, b.channel_account_id, b.id, c.id
+    INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at)
+    SELECT b.organization_id, b.channel_account_id, b.id, c.id, COALESCE(b.started_at, b.created_at)
       FROM app.broadcasts b
       JOIN app.contacts c
         ON c.organization_id = b.organization_id AND c.channel_account_id = b.channel_account_id

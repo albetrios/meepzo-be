@@ -8,8 +8,10 @@ import type { AppPartitionUpkeepTableReport } from './app-partition-upkeep.proce
  * unit of work.
  *
  * @remarks
- * - **Algorithm:** `SELECT app.fn_manage_time_partitions(table, makeAheadDays, keepDays, dropParts)`
- *   and the `jsonb` report it returns (parsed when the driver hands back text).
+ * - **Algorithm:** `SELECT app.fn_manage_time_partitions(table, makeAheadDays, keepDays, dropParts,
+ *   partChangeLimit)` and the `jsonb` report it returns (parsed when the driver hands back text).
+ *   `partChangeLimit` `null` changes every due part in the call; a number caps the parts made or
+ *   dropped in it (fix-dm-engine-hardening AW2 — the caller's unit of work is one short transaction).
  * - **Failure modes:** the function's refusals (another table, a day count below its floor) and
  *   permission errors (a role other than the maintenance role) propagate; a report-less answer throws.
  * - **Side effects:** the function's DDL on the table's parts (made, detached, dropped).
@@ -24,18 +26,21 @@ export function createAppPartitionUpkeepRepository(databaseHandle: WorkerDatabas
       makeAheadDays,
       keepDays,
       dropParts,
+      partChangeLimit,
     }: {
       table: string;
       makeAheadDays: number;
       keepDays: number;
       dropParts: boolean;
+      partChangeLimit: number | null;
     }): Promise<AppPartitionUpkeepTableReport> {
       const result = await databaseHandle.execute(sql`
         SELECT app.fn_manage_time_partitions(
           ${table}::regclass,
           ${makeAheadDays}::integer,
           ${keepDays}::integer,
-          ${dropParts}::boolean
+          ${dropParts}::boolean,
+          ${partChangeLimit}::integer
         ) AS report
       `);
       const [row] = (

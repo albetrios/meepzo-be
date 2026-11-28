@@ -28,6 +28,12 @@ export const APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN = {
    * 0.5 million events a day at target → 1,000,000.
    */
   instagramWebhookPayloads: 1_000_000,
+  /** Held echoes past 15 minutes (fix-dm-engine-hardening WC-23) — the repair drops most first. */
+  instagramUnmatchedEchoes: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
+  /** Finished bulk actions 90 days on (WC-23) — one row per bulk action, a few a day. */
+  contactBulkActions: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
+  /** Decided token checks 90 days on (WC-23) — one per callback, plus a sweep's per connection. */
+  channelConnectionChecks: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
 } as const;
 
 /**

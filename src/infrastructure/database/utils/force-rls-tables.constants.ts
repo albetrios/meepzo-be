@@ -14,7 +14,8 @@ export type ForceRlsTableRef = {
  * @remarks
  * - Includes partitioned parents (`audit.logs`, `notify.notifications`, `app.instagram_webhook_events`,
  *   `app.instagram_webhook_event_keys`, `app.automation_runs`, `app.automation_run_events`,
- *   `app.automation_comment_logs`, `app.instagram_messages`, `app.instagram_send_attempts`): PostgreSQL records
+ *   `app.automation_comment_logs`, `app.instagram_messages`, `app.instagram_send_attempts`,
+ *   `app.broadcast_recipients` — split since fix-dm-engine-hardening R16): PostgreSQL records
  *   `relforcerowsecurity` on the parent (`relkind = 'p'`), and the policy cascades to partitions.
  * - Keep alphabetical within each schema for reviewability.
  */

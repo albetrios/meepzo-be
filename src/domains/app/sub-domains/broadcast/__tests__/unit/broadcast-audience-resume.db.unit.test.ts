@@ -338,13 +338,16 @@ describe('broadcast audience resume, add / done lock and organization first (dat
 
     // The end duty cancels the other active broadcasts too, and settles their waiting recipients.
     const waiting = await insertSendingBroadcast({ audience_built_at: new Date() });
-    await getOperatorDatabase().insert(broadcast_recipients).values({
-      organization_id: organization.id,
-      channel_account_id: account.channel_account_id,
-      broadcast_id: waiting.id,
-      contact_id: contact!.id,
-      status: 'waiting',
-    });
+    await getOperatorDatabase()
+      .insert(broadcast_recipients)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: account.channel_account_id,
+        broadcast_id: waiting.id,
+        contact_id: contact!.id,
+        broadcast_started_at: sql`(SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = ${waiting.id})`,
+        status: 'waiting',
+      });
     await runBroadcastEndDuty({ context: context(), services: endServices() });
     expect((await readBroadcast(waiting.id)).cancel_reason).toBe('organization_off');
     expect((await readRecipients(waiting.id)).map((recipient) => recipient.status)).toEqual([

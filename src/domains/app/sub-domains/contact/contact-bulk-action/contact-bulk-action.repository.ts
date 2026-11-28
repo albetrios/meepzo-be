@@ -5,6 +5,11 @@ import {
   assertWorkerDatabaseContext,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  type BatchDeleteResult,
+  deleteInBatchesByCondition,
+  readOldestOverdueSeconds,
+} from '@/infrastructure/database/utils/batch-delete.util.js';
 import type { ContactBulkAction } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { contact_bulk_actions } from './contact-bulk-action.schema.js';
 import type {
@@ -197,6 +202,45 @@ export class ContactBulkActionRepository {
       organization_id: Number(row.organization_id),
     }));
   }
+
+  /**
+   * The hourly clean-up (fix-dm-engine-hardening WC-23, AW3, D23, D52): deletes actions that finished
+   * before `cutoff` (90 days ago), at most `maxBatches` batches in this unit of work
+   * (`idx_contact_bulk_actions_finished`); a running action is never due. Needs the retention context.
+   */
+  async deleteFinishedBefore({
+    cutoff,
+    maxBatches,
+  }: {
+    cutoff: Date;
+    maxBatches: number;
+  }): Promise<BatchDeleteResult> {
+    return deleteInBatchesByCondition({
+      databaseHandle: this.db(),
+      table: contact_bulk_actions,
+      idColumn: contact_bulk_actions.id,
+      whereCondition: finishedBefore(cutoff),
+      maxBatches,
+      logContext: 'contact-bulk-action-retention',
+      tableLabel: 'app.contact_bulk_actions',
+    });
+  }
+
+  /** Seconds the oldest action finished before `cutoff` is past it — the clean-up's gauge (P92). */
+  async readFinishedOverdueSeconds(cutoff: Date): Promise<number> {
+    return readOldestOverdueSeconds({
+      databaseHandle: this.db(),
+      table: contact_bulk_actions,
+      column: contact_bulk_actions.finished_at,
+      cutoff,
+      whereCondition: finishedBefore(cutoff),
+    });
+  }
+}
+
+/** The clean-up's due rows: finished (`done` / `failed`) before `cutoff` (running rows have none). */
+function finishedBefore(cutoff: Date) {
+  return sql`${contact_bulk_actions.finished_at} < ${cutoff.toISOString()}::timestamptz`;
 }
 
 /**
@@ -211,8 +255,8 @@ export function createWorkerContactBulkActionRepository(
 }
 
 /**
- * {@link ContactBulkActionRepository} on the retention handle (`runGlobalRetentionWorkerJob`) — only
- * the resume duty's cross-organization scan.
+ * {@link ContactBulkActionRepository} on the retention handle (`runGlobalRetentionWorkerJob`) — the
+ * resume duty's cross-organization scan and the hourly clean-up's delete (WC-23).
  */
 export function createRetentionContactBulkActionRepository(
   databaseHandle: WorkerDatabaseHandle,

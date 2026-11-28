@@ -25,7 +25,9 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   fenced send's facts (`call_started_at`, `provider_message_id`, `payload_fingerprint` — fix-dm-engine-hardening R7).
 - `instagram-unmatched-echo.schema.ts` / `instagram-unmatched-echo.repository.ts` —
   `app.instagram_unmatched_echoes`: echoes of our sends that matched no message yet, held 15 minutes
-  (`INSTAGRAM_ECHO_HOLD_MINUTES`) for the id write to claim (R7 table, R8 code).
+  (`INSTAGRAM_ECHO_HOLD_MINUTES`) for the id write to claim (R7 table, R8 code); the hourly app
+  clean-up deletes any left past 15 minutes (`deleteReceivedBefore` on a retention handle,
+  `RESUME_SWEEPS_ENABLED` — WC-23, R16) behind the sending repair's own drop.
 - `instagram-message.constants.ts` — types, kinds, channels, statuses, the reason list, the lane /
   channel pairs, the keep days, the retry piece (500), the 7-day expiries, the person-final Meta
   errors and the retry's "cannot" reasons.

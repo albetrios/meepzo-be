@@ -5,6 +5,11 @@ import {
   assertWorkerDatabaseContext,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  type BatchDeleteResult,
+  deleteInBatchesByCondition,
+  readOldestOverdueSeconds,
+} from '@/infrastructure/database/utils/batch-delete.util.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import type {
@@ -162,6 +167,47 @@ export class ChannelConnectionCheckRepository {
       .returning({ id: channel_connection_checks.id });
     return rows.length > 0;
   }
+
+  /**
+   * The hourly clean-up (fix-dm-engine-hardening WC-23, AW3, D23, D55): deletes decided checks asked
+   * for before `cutoff` (90 days ago), at most `maxBatches` batches in this unit of work
+   * (`idx_channel_connection_checks_requested_at`). A check still `pending` is never removed — the
+   * paced duty has yet to ask Meta. Needs the retention context.
+   */
+  async deleteDecidedRequestedBefore({
+    cutoff,
+    maxBatches,
+  }: {
+    cutoff: Date;
+    maxBatches: number;
+  }): Promise<BatchDeleteResult> {
+    return deleteInBatchesByCondition({
+      databaseHandle: this.db(),
+      table: channel_connection_checks,
+      idColumn: channel_connection_checks.id,
+      whereCondition: decidedRequestedBefore(cutoff),
+      maxBatches,
+      logContext: 'channel-connection-check-retention',
+      tableLabel: 'app.channel_connection_checks',
+    });
+  }
+
+  /** Seconds the oldest decided check asked for before `cutoff` is past it — the clean-up's gauge (P92). */
+  async readDecidedRequestedOverdueSeconds(cutoff: Date): Promise<number> {
+    return readOldestOverdueSeconds({
+      databaseHandle: this.db(),
+      table: channel_connection_checks,
+      column: channel_connection_checks.requested_at,
+      cutoff,
+      whereCondition: decidedRequestedBefore(cutoff),
+    });
+  }
+}
+
+/** The clean-up's due rows: decided checks (not `pending`) asked for before `cutoff`. */
+function decidedRequestedBefore(cutoff: Date) {
+  return sql`${channel_connection_checks.requested_at} < ${cutoff.toISOString()}::timestamptz
+    AND ${channel_connection_checks.result} <> 'pending'`;
 }
 
 /**
@@ -177,8 +223,8 @@ export function createWorkerChannelConnectionCheckRepository(
 
 /**
  * {@link ChannelConnectionCheckRepository} bound to a retention maintenance handle — the paced
- * duty's read of the oldest pending checks across organizations, through the sweep arm the policy
- * carries in `USING` only.
+ * duty's read of the oldest pending checks across organizations and the hourly clean-up's delete
+ * (WC-23), through the sweep arm the policy carries in `USING` only.
  */
 export function createRetentionChannelConnectionCheckRepository(
   databaseHandle: WorkerDatabaseHandle,

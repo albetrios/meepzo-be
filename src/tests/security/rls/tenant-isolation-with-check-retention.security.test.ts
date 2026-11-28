@@ -61,6 +61,10 @@ const ORG_SCOPED_TABLES = [
   // in USING only (the repair duties and the part upkeep read across organizations).
   { schemaName: 'app', tableName: 'instagram_messages' },
   { schemaName: 'app', tableName: 'instagram_send_attempts' },
+  // The broadcast recipients, split by week since fix-dm-engine-hardening R16 (BC3, AW4): the sweep
+  // arm in USING only (the batch clean-up with SCALED_SWEEPS_ENABLED off), WITH CHECK the
+  // organization arm only, on the partitioned parent.
+  { schemaName: 'app', tableName: 'broadcast_recipients' },
   // Instagram's message files (§ 6.C.3, R20): the sweep arm in USING only (the purge, WC-47).
   { schemaName: 'app', tableName: 'instagram_attachments' },
 ] as const;

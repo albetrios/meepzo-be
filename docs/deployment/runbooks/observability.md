@@ -88,7 +88,7 @@ Every duty pages by how fast it hurts customers. Use `max by (duty) (repair_duty
 | --- | --- | --- | --- |
 | Sends and intake | `repair-lost-turns`, `repair-stuck-sends`; `instagram_webhook_intake_oldest_waiting_seconds` (by `intake_group`) | 2 min | 5 min |
 | Repairs and sweeps | `repair-closed-windows`, `repair-reply-trim`, `repair-paused-cancel`, `repair-counts`, `repair-broadcast-start`, `repair-broadcast-end`, `repair-tag-event-pickup`, `repair-tag-count-fold`, `repair-open-run-keys`, `repair-bulk-action-resume`, `repair-broadcast-audience-resume`, `repair-missed-comment-sweep` | 10 min | 30 min |
-| Expiry and clean-ups | `repair-expiry`, `repair-run-wait-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`) | 1 h | 6 h |
+| Expiry and clean-ups | `repair-expiry`, `repair-run-wait-expiry`; `retention_cleanup_oldest_overdue_seconds`, `app_partition_oldest_overdue_seconds` (by `table`); `app_partition_default_rows` above 0 (by `table` — [DEFAULT-part rows](#default-part-rows)) | 1 h | 6 h |
 
 ```promql
 # Sends — warn / page
@@ -103,6 +103,9 @@ max by (duty) (repair_duty_seconds_behind{duty=~"repair-(closed-windows|reply-tr
 # Expiry and clean-ups — warn / page
 max by (duty) (repair_duty_seconds_behind{duty=~"repair-(expiry|run-wait-expiry)"}) > 3600
 max by (table) (retention_cleanup_oldest_overdue_seconds) > 21600
+# A DEFAULT part holds rows (fix-dm-engine-hardening AW1) — warn / page
+max by (table) (min_over_time(app_partition_default_rows[1h])) > 0
+max by (table) (min_over_time(app_partition_default_rows[6h])) > 0
 # Duplicates — warn on any delivered twice in the last hour
 sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
 ```
@@ -110,6 +113,77 @@ sum(increase(duplicate_delivery_total{net=~"save|echo"}[1h])) > 0
 A new duty is added to its tier's list when it lands (later rows of fix-dm-engine-hardening add the bulk-action resume,
 the broadcast resume, the fold and the paced Meta checks). The held-echo match (R8, WC-9) runs inside
 `repair-stuck-sends`, so it is already in the repairs tier.
+
+### DEFAULT-part rows
+
+Every time-split `app` table (webhook events and their keys, send attempts, messages, broadcast recipients, comment logs,
+run events, runs) has an explicit DEFAULT part. A row lands there only when its day, week or month has no part yet —
+the partition upkeep (`app-partition-upkeep`, `app.fn_manage_time_partitions`) fell behind by longer than its lead
+time: 60 days ahead with `SCALED_SWEEPS_ENABLED` (fix-dm-engine-hardening AW1, F26), 14 without. The upkeep alerts at
+once (`app.partition_upkeep.default_part_rows`, a Sentry error naming the table and the part it blocks) and sets
+`app_partition_default_rows{table}` (capped at 1,000); the tiered rules above warn after 1 h and page after 6 h.
+
+**Why it matters:** a range whose rows sit in the DEFAULT part cannot get its own part until the rows leave — Postgres
+refuses to make a part whose range the DEFAULT part holds — so the rows of that day keep landing there and are never
+dropped with a part.
+
+**Steps:**
+
+1. Find why the upkeep stopped: the `app-partition-upkeep` queue and its DLQ, the worker's
+   `app-partition-upkeep.start_pass_failed` / `app.partition_upkeep.table_failed` logs, `app_partition_ready_days`.
+   Fix it first (a worker down, the maintenance login refused, a lock held for hours).
+2. **A table nothing points into** (every one but `app.automation_runs`): nothing to do by hand. The next make pass (the
+   worker's start pass, the daily 02:23 run or the hourly drop run at :37) makes the part and moves the DEFAULT rows of
+   its range into it in the same step (`app.partition_upkeep.default_rows_moved`, a warning with the count). Restart a
+   worker to run the pass at once; with `SCALED_SWEEPS_ENABLED` each part is its own short commit.
+3. **`app.automation_runs`** — the open-run keys (`app.automation_run_open_keys`), the run events and the messages point
+   into it, so the upkeep only reports the part it blocks (`blockedParts`). Move the rows by hand, as the operator
+   (`DATABASE_OPERATOR_URL` — it bypasses RLS), **with the referencing keys handled in one transaction** so nothing
+   points at a missing run for even a moment. For the blocked month (`<month>` = its first day, e.g. `2027-01-01`):
+
+   ```sql
+   BEGIN;
+   SET LOCAL lock_timeout = '5s';
+   -- 1. Copy the month's runs and everything pointing at them.
+   -- (Through the parents: a part carries no grant of its own.)
+   CREATE TEMP TABLE moved_runs ON COMMIT DROP AS
+     SELECT * FROM app.automation_runs
+      WHERE tableoid = 'app.automation_runs_default'::regclass
+        AND started_at >= '<month>'::date AND started_at < ('<month>'::date + interval '1 month');
+   CREATE TEMP TABLE moved_run_events ON COMMIT DROP AS
+     SELECT e.* FROM app.automation_run_events e JOIN moved_runs r
+       ON e.organization_id = r.organization_id AND e.automation_run_id = r.id
+      AND e.automation_run_started_at = r.started_at;
+   CREATE TEMP TABLE moved_open_keys ON COMMIT DROP AS
+     SELECT k.* FROM app.automation_run_open_keys k JOIN moved_runs r
+       ON k.organization_id = r.organization_id AND k.automation_run_id = r.id
+      AND k.automation_run_started_at = r.started_at;
+   CREATE TEMP TABLE moved_messages ON COMMIT DROP AS
+     SELECT m.* FROM app.instagram_messages m JOIN moved_runs r
+       ON m.organization_id = r.organization_id AND m.automation_run_id = r.id
+      AND m.automation_run_started_at = r.started_at;
+   -- 2. Delete the runs: their events, open keys and messages go by cascade.
+   DELETE FROM app.automation_runs r USING moved_runs m
+    WHERE r.organization_id = m.organization_id AND r.id = m.id AND r.started_at = m.started_at;
+   -- 3. Make the month's parts (runs and run events), then put everything back, parents first.
+   SELECT app.fn_create_monthly_partitions('app.automation_runs'::regclass, '<month>'::date, '<month>'::date);
+   SELECT app.fn_create_monthly_partitions('app.automation_run_events'::regclass, '<month>'::date, '<month>'::date);
+   INSERT INTO app.automation_runs SELECT * FROM moved_runs;
+   INSERT INTO app.automation_run_events SELECT * FROM moved_run_events;
+   INSERT INTO app.automation_run_open_keys SELECT * FROM moved_open_keys;
+   INSERT INTO app.instagram_messages SELECT * FROM moved_messages;
+   -- 4. Check, then commit: the month's runs now live in their part, the DEFAULT part holds none of them.
+   SELECT count(*) FROM app.automation_runs
+    WHERE tableoid = 'app.automation_runs_default'::regclass
+      AND started_at >= '<month>'::date AND started_at < ('<month>'::date + interval '1 month');
+   COMMIT;
+   ```
+
+   Run it at a quiet hour: the transaction holds the runs' parent while it moves the month (a send or an intake of one
+   of these runs waits for it). If a column list differs (a generated column), name the columns in the `INSERT`s.
+   Any other run events of the month left in `automation_run_events_default` move at the next make pass, as in
+   step 2 (nothing points into run events).
+4. Confirm: the next upkeep run reports `default_rows` 0 for the table and `app_partition_default_rows{table}` drops to 0.
 
 ### Synthetic DM canary
 

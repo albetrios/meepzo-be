@@ -1151,6 +1151,8 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
         channel_account_id: channelAccountIds[side],
         broadcast_id: broadcastIds[side],
         contact_id: contactIds[side],
+        // The week split key (BC3, fix-dm-engine-hardening R16): a draft's creation time.
+        broadcast_started_at: drizzleSql`(SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = ${broadcastIds[side]})`,
       })
       .returning();
     broadcastRecipientIds[side] = recipient!.id;

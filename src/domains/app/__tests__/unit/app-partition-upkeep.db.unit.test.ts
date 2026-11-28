@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAINTENANCE_SCOPE,
   withMaintenanceDatabaseContext,
@@ -19,6 +19,8 @@ import {
   insertAutomationRunEvent,
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { insertInstagramMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+import { env } from '@/shared/config/env.config.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -35,7 +37,10 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * routes-final § 5.B WHC13, § 4.B AUC14, § 6.B SNC13; P92, P96, S17, P410). Old parts are made the
  * way the code makes them — through `app.fn_create_daily_partitions` / `_weekly_` / `_monthly_` on
  * the operator (an owner member) — and the upkeep runs as the maintenance role, through
- * `app.fn_manage_time_partitions`.
+ * `app.fn_manage_time_partitions`. fix-dm-engine-hardening R16 (§ 9 AW1, AW2, AW4, AWC4; WC-16,
+ * WC-18): with `SCALED_SWEEPS_ENABLED` on (the harness) parts are made 60 days ahead, one part per
+ * call (each its own commit), and `app.broadcast_recipients` joins the tables; `manage` calls the
+ * function directly — `partChangeLimit` `null` is the previous every-part-in-one-call behaviour.
  */
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -78,11 +83,13 @@ async function manage({
   keepDays,
   makeAheadDays = 14,
   drop,
+  partChangeLimit = null,
 }: {
   table: string;
   keepDays: number;
   makeAheadDays?: number;
   drop: boolean;
+  partChangeLimit?: number | null;
 }): Promise<AppPartitionUpkeepTableReport> {
   return withMaintenanceDatabaseContext({
     scope: MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP,
@@ -90,7 +97,7 @@ async function manage({
     callback: async (databaseHandle) => {
       const result = await databaseHandle.execute(sql`
         SELECT app.fn_manage_time_partitions(${table}::regclass, ${makeAheadDays}::integer,
-          ${keepDays}::integer, ${drop}::boolean) AS report
+          ${keepDays}::integer, ${drop}::boolean, ${partChangeLimit}::integer) AS report
       `);
       const rows = (
         Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
@@ -170,8 +177,14 @@ async function insertEndedRun(fixture: Fixture, start: Date): Promise<Automation
 }
 
 describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)', () => {
+  const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+
   beforeEach(async () => {
     await cleanupDatabase();
+  });
+
+  afterEach(() => {
+    env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
   });
 
   afterAll(async () => {
@@ -180,7 +193,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     await runAppPartitionUpkeepJob({ mode: 'drop' });
   });
 
-  it('makes every table’s parts at least 14 days ahead and reports them ready (S17)', async () => {
+  it('makes every table’s parts 60 days ahead, one part per commit, and reports them ready (S17, AW1, AW2)', async () => {
     const reports = await runAppPartitionUpkeepJob({ mode: 'make' });
 
     expect(reports.map((report) => report.table)).toEqual([
@@ -188,21 +201,205 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'instagram_webhook_event_keys',
       'instagram_send_attempts',
       'instagram_messages',
+      'broadcast_recipients',
       'automation_comment_logs',
       'automation_run_events',
       'automation_runs',
     ]);
     for (const report of reports) {
-      expect(report.ready_days, report.table).toBeGreaterThanOrEqual(15);
+      expect(report.ready_days, report.table).toBeGreaterThanOrEqual(61);
       expect(report.default_rows, report.table).toBe(0);
       expect(report.dropped_parts, report.table).toBe(0);
+      expect(report.remaining_parts, report.table).toBe(0);
     }
-    const fourteenDaysAhead = utcDay(14).replaceAll('-', '');
-    expect(await partExists(`instagram_webhook_events_p${fourteenDaysAhead}`)).toBe(true);
-    expect(await partExists(`instagram_webhook_event_keys_p${fourteenDaysAhead}`)).toBe(true);
-    expect(await partExists(`instagram_send_attempts_p${fourteenDaysAhead}`)).toBe(true);
-    expect(await partExists(await weekPart('instagram_messages', utcDay(14)))).toBe(true);
+    const sixtyDaysAhead = utcDay(60).replaceAll('-', '');
+    expect(await partExists(`instagram_webhook_events_p${sixtyDaysAhead}`)).toBe(true);
+    expect(await partExists(`instagram_webhook_event_keys_p${sixtyDaysAhead}`)).toBe(true);
+    expect(await partExists(`instagram_send_attempts_p${sixtyDaysAhead}`)).toBe(true);
+    expect(await partExists(await weekPart('instagram_messages', utcDay(60)))).toBe(true);
+    expect(await partExists(await weekPart('broadcast_recipients', utcDay(60)))).toBe(true);
     expect(await partExists(monthPart('automation_runs', monthStart(0)))).toBe(true);
+  });
+
+  it('after a simulated 20-day upkeep outage, new rows still land in their parts — no DEFAULT part holds a row (AW1, AWC4)', async () => {
+    await runAppPartitionUpkeepJob({ mode: 'make' });
+    const fixture = await createFixture();
+    // The upkeep stopped; 20 days on (and even 59) the writes keep coming.
+    for (const offsetDays of [20, 59]) {
+      const day = utcDay(offsetDays);
+      const at = new Date(Date.now() + offsetDays * DAY_MILLISECONDS);
+      await operatorQuery`
+        INSERT INTO app.instagram_webhook_event_keys (organization_id, channel_account_id, event_key, event_day)
+        VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, ${`comment:outage-${offsetDays}`}, ${day}::date)
+      `;
+      await operatorQuery`
+        INSERT INTO app.instagram_send_attempts (organization_id, channel_account_id, instagram_message_id, contact_id, lane, count_group, started_at)
+        VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, 1, ${fixture.contactId}, 'fast', 'fast', ${at})
+      `;
+      const [broadcast] = await operatorQuery<{ id: number }[]>`
+        INSERT INTO app.broadcasts (public_id, organization_id, channel_account_id, name, status, mode, conditions, messages, started_at)
+        VALUES (${generatePublicId('broadcast')}, ${fixture.organizationId}, ${fixture.channelAccountId},
+          'Drop', 'sending', 'now', '{"op":"and","items":[{"field":"tags","match":"any","values":["lead"]}]}'::jsonb, '[{"kind":"text","wait_minutes":0,"text":"Hi"}]'::jsonb, ${at})
+        RETURNING id::int AS id
+      `;
+      await operatorQuery`
+        INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at)
+        VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, ${broadcast!.id}, ${fixture.contactId}, ${at})
+      `;
+      await insertAutomationRun({
+        organizationId: fixture.organizationId,
+        automationId: fixture.automationId,
+        contactId: fixture.contactId,
+        started_at: at,
+        trigger_occurred_at: at,
+        status: 'completed',
+        current_step: 'messages',
+        waiting_for: null,
+        waiting_since_at: null,
+        completed_at: new Date(at.getTime() + 60_000),
+      });
+    }
+
+    const reports = await runAppPartitionUpkeepJob({ mode: 'make' });
+
+    for (const report of reports) expect(report.default_rows, report.table).toBe(0);
+    const [left] = await operatorQuery<{ count: number }[]>`
+      SELECT (SELECT count(*) FROM app.instagram_webhook_event_keys_default)
+        + (SELECT count(*) FROM app.instagram_send_attempts_default)
+        + (SELECT count(*) FROM app.broadcast_recipients_default)
+        + (SELECT count(*) FROM app.automation_runs_default) AS count
+    `;
+    expect(Number(left?.count)).toBe(0);
+  });
+
+  it('makes or drops at most one part per call when limited, and reports the rest for the next call (AW2)', async () => {
+    const oldDays = [utcDay(-30), utcDay(-29), utcDay(-28)];
+    for (const day of oldDays) {
+      await operatorQuery`SELECT app.fn_create_daily_partitions('app.instagram_send_attempts'::regclass, ${day}::date, ${day}::date)`;
+    }
+    const parts = oldDays.map((day) => `instagram_send_attempts_p${day.replaceAll('-', '')}`);
+
+    const first = await manage({
+      table: 'app.instagram_send_attempts',
+      keepDays: 8,
+      makeAheadDays: 60,
+      drop: true,
+      partChangeLimit: 1,
+    });
+
+    expect(first.created_parts + first.dropped_parts).toBe(1);
+    expect(first.remaining_parts).toBeGreaterThanOrEqual(2);
+
+    // The job repeats the one-part call — each its own commit — until none is left.
+    const reports = await runAppPartitionUpkeepJob({ mode: 'drop' });
+
+    expect(reportOf(reports, 'instagram_send_attempts')).toMatchObject({
+      remaining_parts: 0,
+      failed_drops: [],
+    });
+    for (const part of parts) expect(await partExists(part), part).toBe(false);
+    expect(
+      await refusalOf(
+        manage({
+          table: 'app.instagram_send_attempts',
+          keepDays: 8,
+          drop: true,
+          partChangeLimit: 0,
+        }),
+      ),
+    ).toMatch(/part_change_limit 0 refused/);
+  });
+
+  it('a busy part costs inserts at most one detach: the drop waits its 2 s once, the next part still goes, the busy one waits for the next round (AW2, AWC4)', async () => {
+    await runAppPartitionUpkeepJob({ mode: 'make' });
+    const fixture = await createFixture();
+    const busyDay = utcDay(-27);
+    const freeDay = utcDay(-26);
+    for (const day of [busyDay, freeDay]) {
+      await operatorQuery`SELECT app.fn_create_daily_partitions('app.instagram_send_attempts'::regclass, ${day}::date, ${day}::date)`;
+    }
+    const busyPart = `instagram_send_attempts_p${busyDay.replaceAll('-', '')}`;
+    const freePart = `instagram_send_attempts_p${freeDay.replaceAll('-', '')}`;
+    const reader = await getOperatorPool().connect();
+    const insertWaits: number[] = [];
+    let isUpkeepRunning = true;
+    try {
+      // A long read holds the older part, as a busy query would.
+      await reader.query('BEGIN');
+      await reader.query(`LOCK TABLE app.${busyPart} IN ACCESS SHARE MODE`);
+
+      // Sends keep writing attempts into the parent while the upkeep runs.
+      const writer = (async () => {
+        while (isUpkeepRunning) {
+          const startedAt = Date.now();
+          await operatorQuery`
+            INSERT INTO app.instagram_send_attempts (organization_id, channel_account_id, instagram_message_id, contact_id, lane, count_group)
+            VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, 1, ${fixture.contactId}, 'fast', 'fast')
+          `;
+          insertWaits.push(Date.now() - startedAt);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      })();
+      const reports = await runAppPartitionUpkeepJob({ mode: 'drop' });
+      isUpkeepRunning = false;
+      await writer;
+
+      const attempts = reportOf(reports, 'instagram_send_attempts');
+      expect(attempts?.failed_drops).toEqual([busyPart]);
+      expect(attempts?.lock_timeouts).toBe(1);
+      expect(await partExists(busyPart)).toBe(true);
+      expect(await partExists(freePart)).toBe(false);
+      expect(insertWaits.length).toBeGreaterThan(0);
+      // One 2 s lock wait at most — never the three tries and pauses of the one-transaction loop.
+      expect(Math.max(...insertWaits)).toBeLessThan(3_500);
+    } finally {
+      isUpkeepRunning = false;
+      await reader.query('ROLLBACK');
+      reader.release();
+    }
+
+    await runAppPartitionUpkeepJob({ mode: 'drop' });
+    expect(await partExists(busyPart)).toBe(false);
+  });
+
+  it('drops a recipients part with its rows 98 days after its week, and only with SCALED_SWEEPS_ENABLED on (BC3, AW4, WC-18)', async () => {
+    const fixture = await createFixture();
+    const oldDay = utcDay(-120);
+    const youngDay = utcDay(-60);
+    for (const day of [oldDay, youngDay]) {
+      await operatorQuery`SELECT app.fn_create_weekly_partitions('app.broadcast_recipients'::regclass, ${day}::date, ${day}::date)`;
+    }
+    const [broadcast] = await operatorQuery<{ id: number }[]>`
+      INSERT INTO app.broadcasts (public_id, organization_id, channel_account_id, name, status, mode, conditions, messages, started_at, finished_at)
+      VALUES (${generatePublicId('broadcast')}, ${fixture.organizationId}, ${fixture.channelAccountId},
+        'Drop', 'done', 'now', '{"op":"and","items":[{"field":"tags","match":"any","values":["lead"]}]}'::jsonb, '[{"kind":"text","wait_minutes":0,"text":"Hi"}]'::jsonb, ${oldDay}::timestamptz,
+        ${oldDay}::timestamptz + interval '1 hour')
+      RETURNING id::int AS id
+    `;
+    await operatorQuery`
+      INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at, created_at, updated_at)
+      VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, ${broadcast!.id}, ${fixture.contactId},
+        ${oldDay}::timestamptz, ${oldDay}::timestamptz, ${oldDay}::timestamptz)
+    `;
+    const oldPart = await weekPart('broadcast_recipients', oldDay);
+    const youngPart = await weekPart('broadcast_recipients', youngDay);
+
+    // Off: the parts are made, never dropped (the hourly batch clean-up keeps the rows' 90 days).
+    env.SCALED_SWEEPS_ENABLED = false;
+    const off = await runAppPartitionUpkeepJob({ mode: 'drop' });
+    expect(reportOf(off, 'broadcast_recipients')?.dropped_parts).toBe(0);
+    expect(await partExists(oldPart)).toBe(true);
+
+    env.SCALED_SWEEPS_ENABLED = true;
+    const on = await runAppPartitionUpkeepJob({ mode: 'drop' });
+
+    expect(reportOf(on, 'broadcast_recipients')?.dropped_parts).toBeGreaterThanOrEqual(1);
+    expect(await partExists(oldPart)).toBe(false);
+    expect(await partExists(youngPart)).toBe(true);
+    const [left] = await operatorQuery<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM app.broadcast_recipients WHERE broadcast_id = ${broadcast!.id}
+    `;
+    expect(left?.count).toBe(0);
   });
 
   it('drops the day, week and month parts past their keep time — and only those (WC-48–WC-52)', async () => {
@@ -218,6 +415,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       await operatorQuery`SELECT app.fn_create_daily_partitions(${table}::regclass, ${oldDay}::date, ${oldDay}::date)`;
     }
     await operatorQuery`SELECT app.fn_create_weekly_partitions('app.instagram_messages'::regclass, ${oldWeekDay}::date, ${oldWeekDay}::date)`;
+    const oldRecipientWeekDay = utcDay(-120);
+    await operatorQuery`SELECT app.fn_create_weekly_partitions('app.broadcast_recipients'::regclass, ${oldRecipientWeekDay}::date, ${oldRecipientWeekDay}::date)`;
     await operatorQuery`SELECT app.fn_create_monthly_partitions('app.automation_comment_logs'::regclass, ${oldMonthDay}::date, ${oldMonthDay}::date)`;
     await makeRunMonthParts(oldMonth);
     const oldDayParts = [
@@ -228,6 +427,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     const oldParts = [
       ...oldDayParts,
       await weekPart('instagram_messages', oldWeekDay),
+      await weekPart('broadcast_recipients', oldRecipientWeekDay),
       monthPart('automation_comment_logs', oldMonth),
       monthPart('automation_run_events', oldMonth),
       monthPart('automation_runs', oldMonth),
@@ -357,7 +557,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
 
   it('moves the DEFAULT part’s rows into a new part when their day had none (S17)', async () => {
     const fixture = await createFixture();
-    const futureDay = utcDay(16);
+    // Past the 60 days the upkeep makes (AW1), so no part covers it yet.
+    const futureDay = utcDay(62);
     await operatorQuery`
       INSERT INTO app.instagram_webhook_event_keys (organization_id, channel_account_id, event_key, event_day)
       VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, 'comment:upkeep-default', ${futureDay}::date)
@@ -372,7 +573,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     const report = await manage({
       table: 'app.instagram_webhook_event_keys',
       keepDays: 8,
-      makeAheadDays: 16,
+      makeAheadDays: 62,
       drop: false,
     });
 
@@ -386,7 +587,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
 
   it('leaves the DEFAULT rows of a table others point into, and reports the part it blocks', async () => {
     const fixture = await createFixture();
-    // The first month with no part (the migration made 3 ahead), reached with the fewest new parts.
+    // A month with no part yet (the upkeep makes 60 days ahead), reached with the fewest new parts.
     const farMonth = monthStart(4);
     const makeAheadDays = Math.ceil((farMonth.getTime() - Date.now()) / DAY_MILLISECONDS) + 1;
     const startedAt = new Date(farMonth.getTime() + 2 * DAY_MILLISECONDS);
@@ -411,11 +612,11 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     expect(await partExists(monthPart('automation_runs', farMonth))).toBe(false);
   });
 
-  it('runs for the maintenance role only, on the seven tables only, with the S17 floors', async () => {
+  it('runs for the maintenance role only, on the eight tables only, with the S17 floors', async () => {
     await withOperatorTransaction(async (transaction) => {
       await transaction`SET LOCAL ROLE meepzo_be_app`;
       await expect(
-        transaction`SELECT app.fn_manage_time_partitions('app.automation_runs'::regclass, 14, 98, true)`,
+        transaction`SELECT app.fn_manage_time_partitions('app.automation_runs'::regclass, 14, 98, true, 1)`,
       ).rejects.toThrow(/permission denied/);
     });
     expect(await refusalOf(manage({ table: 'app.contacts', keepDays: 90, drop: true }))).toMatch(

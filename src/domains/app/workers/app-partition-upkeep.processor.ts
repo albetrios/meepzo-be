@@ -4,11 +4,15 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import { setAppPartitionUpkeepGauges } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   APP_PARTITION_MAKE_AHEAD_DAYS,
+  APP_PARTITION_MAX_CALLS_PER_TABLE,
   APP_PARTITION_OVERDUE_ALERT_SECONDS,
+  APP_PARTITION_PART_CHANGES_PER_COMMIT,
   APP_PARTITION_READY_ALERT_DAYS,
+  APP_PARTITION_SCALED_MAKE_AHEAD_DAYS,
   APP_PARTITION_UPKEEP_SPECS,
   type AppPartitionUpkeepSpec,
 } from './app-partition-upkeep.constants.js';
@@ -29,7 +33,9 @@ export type AppPartitionUpkeepMode = 'make' | 'drop';
  * @remarks
  * - **Notes:** snake_case because it is the function's `jsonb` as returned; `default_rows` is capped
  *   at 1,000 and `oldest_overdue_seconds` is measured per part (the oldest part holding rows, from its
- *   drop time — P92's gauge at part granularity).
+ *   drop time — P92's gauge at part granularity). `remaining_parts` (fix-dm-engine-hardening AW2):
+ *   parts still due to make or drop that a limited call left for the next one (0 when caught up). For
+ *   a table run as one-part calls the processor merges the calls into one report.
  */
 export type AppPartitionUpkeepTableReport = {
   readonly table: string;
@@ -43,9 +49,75 @@ export type AppPartitionUpkeepTableReport = {
   readonly ready_days: number;
   readonly default_rows: number;
   readonly oldest_overdue_seconds: number;
+  readonly remaining_parts: number;
 };
 
-/** One table's call, in its own maintenance unit of work — its part locks end with its commit. */
+/** One call of the function, in its own maintenance unit of work — its part locks end with its commit. */
+async function callManageTimePartitions({
+  spec,
+  makeAheadDays,
+  dropParts,
+  partChangeLimit,
+}: {
+  spec: AppPartitionUpkeepSpec;
+  makeAheadDays: number;
+  dropParts: boolean;
+  partChangeLimit: number | null;
+}): Promise<AppPartitionUpkeepTableReport> {
+  return withMaintenanceDatabaseContext({
+    scope: MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP,
+    callback: async (databaseHandle) =>
+      createAppPartitionUpkeepRepository(databaseHandle).manageTimePartitions({
+        table: spec.table,
+        makeAheadDays,
+        keepDays: spec.keepDays,
+        dropParts,
+        partChangeLimit,
+      }),
+  });
+}
+
+/** The names of two calls' lists, each once, in the order first seen. */
+function unionOf({
+  first,
+  second,
+}: {
+  first: readonly string[];
+  second: readonly string[];
+}): string[] {
+  return [...new Set([...first, ...second])];
+}
+
+/**
+ * Two one-part calls of one table as one report: the counts added, the part lists joined, the state
+ * (ready days, DEFAULT rows, overdue, remaining) the later call's.
+ */
+function mergeReports({
+  earlier,
+  later,
+}: {
+  earlier: AppPartitionUpkeepTableReport;
+  later: AppPartitionUpkeepTableReport;
+}): AppPartitionUpkeepTableReport {
+  return {
+    ...later,
+    created_parts: earlier.created_parts + later.created_parts,
+    moved_rows: earlier.moved_rows + later.moved_rows,
+    dropped_parts: earlier.dropped_parts + later.dropped_parts,
+    lock_timeouts: earlier.lock_timeouts + later.lock_timeouts,
+    blocked_parts: unionOf({ first: earlier.blocked_parts, second: later.blocked_parts }),
+    held_parts: unionOf({ first: earlier.held_parts, second: later.held_parts }),
+    failed_drops: unionOf({ first: earlier.failed_drops, second: later.failed_drops }),
+  };
+}
+
+/**
+ * One table's upkeep. With `SCALED_SWEEPS_ENABLED` off: one call, every due part in its one
+ * transaction, 14 days ahead (the previous behaviour). With it on (fix-dm-engine-hardening AW1, AW2,
+ * WC-16): 60 days ahead, one part per call — each call its own commit — called again while the last
+ * call changed a part and left more, never past a lock timeout (that part waits for the next round)
+ * nor {@link APP_PARTITION_MAX_CALLS_PER_TABLE} calls.
+ */
 async function manageTablePartitions({
   spec,
   mode,
@@ -53,16 +125,29 @@ async function manageTablePartitions({
   spec: AppPartitionUpkeepSpec;
   mode: AppPartitionUpkeepMode;
 }): Promise<AppPartitionUpkeepTableReport> {
-  return withMaintenanceDatabaseContext({
-    scope: MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP,
-    callback: async (databaseHandle) =>
-      createAppPartitionUpkeepRepository(databaseHandle).manageTimePartitions({
-        table: spec.table,
-        makeAheadDays: APP_PARTITION_MAKE_AHEAD_DAYS,
-        keepDays: spec.keepDays,
-        dropParts: mode === 'drop',
-      }),
-  });
+  const isScaled = env.SCALED_SWEEPS_ENABLED;
+  const dropParts = mode === 'drop' && (isScaled || spec.isDroppedOnlyWithScaledSweeps !== true);
+  if (!isScaled) {
+    return callManageTimePartitions({
+      spec,
+      makeAheadDays: APP_PARTITION_MAKE_AHEAD_DAYS,
+      dropParts,
+      partChangeLimit: null,
+    });
+  }
+  let report: AppPartitionUpkeepTableReport | undefined;
+  for (let call = 0; call < APP_PARTITION_MAX_CALLS_PER_TABLE; call += 1) {
+    const next = await callManageTimePartitions({
+      spec,
+      makeAheadDays: APP_PARTITION_SCALED_MAKE_AHEAD_DAYS,
+      dropParts,
+      partChangeLimit: APP_PARTITION_PART_CHANGES_PER_COMMIT,
+    });
+    report = report === undefined ? next : mergeReports({ earlier: report, later: next });
+    const hasChangedPart = next.created_parts + next.dropped_parts > 0;
+    if (next.remaining_parts === 0 || next.lock_timeouts > 0 || !hasChangedPart) break;
+  }
+  return report as AppPartitionUpkeepTableReport;
 }
 
 /** Sends one upkeep alert to the team: an error or warn log and a Sentry message with counts only. */
@@ -148,17 +233,22 @@ function reportTable(report: AppPartitionUpkeepTableReport): void {
 }
 
 /**
- * Keeps the seven time-split `app` tables' parts ready and drops the expired ones (feat-instagram-dm-
- * sending WC-55, WC-48–WC-52; routes-final § 5.B WHC13, § 4.B AUC14, § 6.B SNC13; P92, P96, S17).
+ * Keeps the eight time-split `app` tables' parts ready and drops the expired ones (feat-instagram-dm-
+ * sending WC-55, WC-48–WC-52; routes-final § 5.B WHC13, § 4.B AUC14, § 6.B SNC13; P92, P96, S17;
+ * fix-dm-engine-hardening § 9 AW1, AW2, AW4, WC-16, WC-18).
  *
  * @remarks
  * - **Algorithm:** for each table of {@link APP_PARTITION_UPKEEP_SPECS}, in its order (messages and
- *   run events before runs), one `MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP` unit of work calls
- *   `app.fn_manage_time_partitions(table, 14, keepDays, mode = 'drop')`: the missing parts up to 14
- *   days ahead are made (the DEFAULT part's rows of a new part's range moved into it, for a table
- *   nothing points into); in `drop` mode every part whose range ended more than `keepDays` ago is
- *   detached and dropped with a 2 s lock timeout and up to 3 tries, a runs or run-events part
- *   still holding an open run kept. Then the table's gauges are set and the alerts sent.
+ *   run events before runs), `MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP` units of work call
+ *   `app.fn_manage_time_partitions(table, makeAheadDays, keepDays, mode = 'drop', partChangeLimit)`:
+ *   the missing parts up to `makeAheadDays` ahead are made (the DEFAULT part's rows of a new part's
+ *   range moved into it, for a table nothing points into); in `drop` mode every part whose range
+ *   ended more than `keepDays` ago is detached and dropped under a 2 s lock timeout, a runs or
+ *   run-events part still holding an open run kept. With `SCALED_SWEEPS_ENABLED` off: 14 days ahead,
+ *   one call per table (every part in its one transaction, up to 3 tries a drop), and the recipients'
+ *   parts are made but never dropped (their batch clean-up stays). With it on: 60 days ahead and one
+ *   part per call — each its own commit, a busy part left for the next round — repeated while parts
+ *   remain (AW2). Then the table's gauges are set and the alerts sent.
  * - **Failure modes:** a table whose call fails is logged and the others still run; the run then
  *   throws (naming the failed tables) so BullMQ retries it (then the DLQ). A drop that times
  *   out on its lock is not a failure — it is reported and tried again the next hour.

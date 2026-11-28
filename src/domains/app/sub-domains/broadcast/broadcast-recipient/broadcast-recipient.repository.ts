@@ -352,7 +352,10 @@ export class BroadcastRecipientRepository {
 
   /**
    * `waiting` rows for the contacts (BC17 — `INSERT … ON CONFLICT DO NOTHING`): answers the rows
-   * made; a contact who already has one for this broadcast is left out.
+   * made; a contact who already has one for this broadcast is left out. Each row carries the
+   * broadcast's split key (BC3: its `started_at`, its `created_at` when never started), read once in
+   * this statement's commit and passed back as text so its microseconds survive — every recipient of
+   * the broadcast lands in one week part under one unique key. No row when the broadcast is gone.
    */
   async insertWaiting({
     organizationId,
@@ -366,6 +369,15 @@ export class BroadcastRecipientRepository {
     contactIds: readonly number[];
   }): Promise<BroadcastRecipientRow[]> {
     if (contactIds.length === 0) return [];
+    const [parent] = await this.db()
+      .select({
+        splitKey: sql<string>`COALESCE(${broadcasts.started_at}, ${broadcasts.created_at})::text`,
+      })
+      .from(broadcasts)
+      .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
+      .limit(1);
+    if (parent === undefined) return [];
+    const broadcastStartedAt = sql`${parent.splitKey}::timestamptz`;
     return this.db()
       .insert(broadcast_recipients)
       .values(
@@ -374,6 +386,7 @@ export class BroadcastRecipientRepository {
           channel_account_id: channelAccountId,
           broadcast_id: broadcastId,
           contact_id: contactId,
+          broadcast_started_at: broadcastStartedAt,
         })),
       )
       .onConflictDoNothing({
@@ -381,6 +394,7 @@ export class BroadcastRecipientRepository {
           broadcast_recipients.organization_id,
           broadcast_recipients.broadcast_id,
           broadcast_recipients.contact_id,
+          broadcast_recipients.broadcast_started_at,
         ],
       })
       .returning();

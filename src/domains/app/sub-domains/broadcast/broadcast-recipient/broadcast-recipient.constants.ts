@@ -1,3 +1,5 @@
+import { BROADCAST_OPEN_WAIT_MAX_DAYS } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
+
 /**
  * A recipient's statuses (feat-instagram-dm-sending routes-final § 7.C, BC17; plan §20.10): made
  * `waiting`, then the result of her first message — `sent`, `skipped`, `failed` or `unknown`; a
@@ -51,11 +53,21 @@ export const BROADCAST_RECIPIENT_VERSION_MAX = 3;
 export const BROADCAST_AUDIENCE_PIECE_SIZE = 500;
 
 /**
- * How long a recipient row is kept after it was made (BC16, plan `BROADCAST_RECIPIENT_KEEP_DAYS`) —
- * the hourly, time-budgeted clean-up (WC-53, ROUTE row R50) deletes older rows through
- * `idx_broadcast_recipients_created_at`, whatever the broadcast's state.
+ * How long a recipient row is kept after it was made (BC16, P75, plan `BROADCAST_RECIPIENT_KEEP_DAYS`)
+ * — with `SCALED_SWEEPS_ENABLED` off the hourly, time-budgeted clean-up (WC-53, ROUTE row R50) deletes
+ * older rows through `idx_broadcast_recipients_created_at`, whatever the broadcast's state; with it on
+ * the partition upkeep drops whole parts after {@link BROADCAST_RECIPIENT_PART_DROP_AFTER_DAYS}.
  */
 export const BROADCAST_RECIPIENT_KEEP_DAYS = 90;
+
+/**
+ * Days after its week ends that a recipients part may be dropped (fix-dm-engine-hardening BC3, AW4,
+ * WC-18): the part is the week of its broadcasts' start, and a "when her chat opens" broadcast adds
+ * recipients for up to 7 days after it started — so 90 days after the last recipient in it can have
+ * been made, plus a day (as `AUTOMATION_RUN_PART_DROP_AFTER_DAYS`).
+ */
+export const BROADCAST_RECIPIENT_PART_DROP_AFTER_DAYS =
+  BROADCAST_RECIPIENT_KEEP_DAYS + BROADCAST_OPEN_WAIT_MAX_DAYS + 1;
 
 /** The step path of a broadcast's message `number` (1–3) — the sender reads its content there. */
 export function broadcastMessageStepPath(messageNumber: number): string {

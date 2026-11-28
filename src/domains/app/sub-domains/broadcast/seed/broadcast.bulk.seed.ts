@@ -180,7 +180,14 @@ async function seedBroadcastsForOrganization(organization: SeededOrg): Promise<n
   if (done !== undefined && recipientRows.length > 0) {
     await database
       .insert(broadcast_recipients)
-      .values(recipientRows.map((row) => ({ ...row, broadcast_id: done.id })))
+      .values(
+        recipientRows.map((row) => ({
+          ...row,
+          broadcast_id: done.id,
+          // The week split key (BC3): the done broadcast's start.
+          broadcast_started_at: startedAt,
+        })),
+      )
       .onConflictDoNothing();
   }
   return inserted.length;

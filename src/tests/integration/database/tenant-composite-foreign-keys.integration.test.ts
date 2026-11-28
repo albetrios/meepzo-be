@@ -493,8 +493,8 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
   );
   // The contact as the broadcast's recipient (R23).
   await operatorQuery.unsafe(
-    `INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id)
-     VALUES ($1, $2, $3, $4)`,
+    `INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at)
+     VALUES ($1, $2, $3, $4, (SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = $3))`,
     [organization.id, Number(channelAccount?.id), Number(broadcast?.id), Number(contact?.id)],
   );
   // One tag event of the contact (R11, CT16).

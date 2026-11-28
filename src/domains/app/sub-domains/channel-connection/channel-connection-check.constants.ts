@@ -23,6 +23,12 @@ export const CHANNEL_CONNECTION_CHECK_RESULTS = ['pending', 'valid', 'invalid', 
 /** One value of {@link CHANNEL_CONNECTION_CHECK_RESULTS}. */
 export type ChannelConnectionCheckResult = (typeof CHANNEL_CONNECTION_CHECK_RESULTS)[number];
 
+/**
+ * Days a decided token check (`app.channel_connection_checks`) is kept after it was asked for
+ * (fix-dm-engine-hardening D23, WC-23) — the hourly clean-up removes older ones; a `pending` one stays.
+ */
+export const CHANNEL_CONNECTION_CHECK_KEEP_DAYS = 90;
+
 /** Job name of the paced callback-check duty on the token-check queue (CC4, WC-21), every minute. */
 export const CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME = 'work-channel-connection-checks';
 

@@ -373,16 +373,17 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → the public route echoes longer caller-chosen text.
 - **Last reviewed**: 2026-11-22
 
-## APP_PARTITION_MAKE_AHEAD_DAYS / APP_PARTITION_READY_ALERT_DAYS / APP_PARTITION_OVERDUE_ALERT_SECONDS
+## APP_PARTITION_MAKE_AHEAD_DAYS / APP_PARTITION_SCALED_MAKE_AHEAD_DAYS / APP_PARTITION_PART_CHANGES_PER_COMMIT / APP_PARTITION_READY_ALERT_DAYS / APP_PARTITION_OVERDUE_ALERT_SECONDS
 
-- **Value**: parts made **14 days** ahead; an alert below **7** ready days; an alert when the oldest kept part is more than **1 day** (86,400 s) past its drop time
-- **Source**: [src/domains/app/workers/app-partition-upkeep.constants.ts](src/domains/app/workers/app-partition-upkeep.constants.ts) — the floors (14 ahead, keep ≥ 8) are also checked inside `app.fn_manage_time_partitions` (`migrations/20261125190000_app_partition_upkeep.sql`)
-- **Rationale**: The shared partition upkeep of the seven time-split `app` tables (feat-instagram-dm-sending WC-55, S17, P92, P97): a row whose day has no part lands in the DEFAULT part, and that day cannot get its part until the rows are moved, so two weeks of parts give a week of warning before the first alert and another week to fix it. The overdue alert is P92's "oldest row past its keep time … alerts after 1 day", measured per part: the hourly drop retries a lock time-out 24 times before it fires.
+- **Value**: parts made **14 days** ahead (`SCALED_SWEEPS_ENABLED` off) or **60 days** ahead, **one part per commit** (on — fix-dm-engine-hardening AW1, AW2); an alert below **7** ready days; an alert when the oldest kept part is more than **1 day** (86,400 s) past its drop time; any DEFAULT-part row alerts at once (Sentry) and on the D14 clean-up tier (warn 1 h, page 6 h)
+- **Source**: [src/domains/app/workers/app-partition-upkeep.constants.ts](src/domains/app/workers/app-partition-upkeep.constants.ts) — the floors (14 ahead, keep ≥ 8) and the part-change limit are also checked inside `app.fn_manage_time_partitions` (`migrations/20261127180100_app_partition_upkeep_part_per_commit.sql`)
+- **Rationale**: The shared partition upkeep of the eight time-split `app` tables (feat-instagram-dm-sending WC-55, S17, P92, P97; `app.broadcast_recipients` since fix-dm-engine-hardening BC3): a row whose day has no part lands in the DEFAULT part, and that day cannot get its part until the rows are moved (for `app.automation_runs` only by hand — the open-run key points into it). Sixty days of parts mean an upkeep outage must last two months before a row can land there (F26); one part per commit means a webhook insert waits for at most one part's DDL, never a whole table's loop (F32). The overdue alert is P92's "oldest row past its keep time … alerts after 1 day", measured per part: the hourly drop retries a lock time-out 24 times before it fires.
 - **Consequences of change**:
   - Decreasing the days ahead → less time between an upkeep outage and rows landing in a DEFAULT part (the function refuses below 14).
+  - Raising the parts per commit → each transaction holds the parent's lock across several parts' DDL, so inserts wait longer.
   - Increasing the ready alert → more noise on a normal day; decreasing it → less warning.
   - Decreasing the overdue alert → a lock time-out on a busy hour pages the team.
-- **Last reviewed**: 2026-11-25
+- **Last reviewed**: 2026-11-27
 
 ## AUTOMATION_RUN_KEEP_DAYS / AUTOMATION_RUN_PART_DROP_AFTER_DAYS / AUTOMATION_TOMBSTONE_RETENTION_DAYS
 

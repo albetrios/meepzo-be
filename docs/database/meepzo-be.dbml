@@ -349,23 +349,11 @@ Note app.automations {
 }
 
 Table app.broadcast_recipients {
-  AND 
-  broadcast_id bigint [not null]
-  channel_account_id bigint [not null]
-  contact_id bigint [not null]
-  created_at timestamptz [not null]
-  id bigint [pk, increment]
-  organization_id bigint [not null]
-  reason varchar(30)
-  replied_at timestamptz
-  sent_at timestamptz
-  status varchar(7) [not null]
-  updated_at timestamptz [not null]
-  version_number smallint
+  _unparsed text [note: 'column list not parsed — see migrations']
 }
 
 Note app.broadcast_recipients {
-  'RLS: enabled\nPolicies: broadcast_recipients_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+  'Partitioned BY RANGE (broadcast_started_at)\nRLS: enabled\nPolicies: broadcast_recipients_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.broadcasts {

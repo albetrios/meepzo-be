@@ -9,7 +9,6 @@ import {
 } from '@/shared/utils/http/pagination.util.js';
 import { finishKeysetPage, resolveKeysetSort } from '@/shared/utils/http/list-query.util.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
-import { users } from '@/domains/user/user.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message.schema.js';
@@ -37,10 +36,16 @@ export type InstagramConversationMessageViewRow = InstagramConversationMessageRo
   broadcast_public_id: string | null;
   broadcast_name: string | null;
   sent_by_membership_public_id: string | null;
-  sent_by_first_name: string | null;
-  sent_by_last_name: string | null;
+  /** The sending member's user id — the service resolves the name (`auth.users` is FORCE RLS). */
+  sent_by_user_id: number | null;
   /** `igcm_…` of the message this one answers, when the account holds it. */
   reply_to_public_id: string | null;
+};
+
+/** A view row with the sending member's name the service resolved — what the serializer reads. */
+export type InstagramConversationMessageNamedRow = InstagramConversationMessageViewRow & {
+  sent_by_first_name: string | null;
+  sent_by_last_name: string | null;
 };
 
 /** A list row: the view row and the cursor timestamp. */
@@ -71,8 +76,7 @@ const VIEW_COLUMNS = {
   broadcast_public_id: broadcasts.public_id,
   broadcast_name: broadcasts.name,
   sent_by_membership_public_id: memberships.public_id,
-  sent_by_first_name: users.first_name,
-  sent_by_last_name: users.last_name,
+  sent_by_user_id: memberships.user_id,
   reply_to_public_id: sql<string | null>`(
     SELECT replied.public_id FROM app.instagram_conversation_messages AS replied
     WHERE replied.organization_id = ${instagram_conversation_messages.organization_id}
@@ -198,7 +202,6 @@ export class InstagramConversationMessageRepository {
       .leftJoin(automations, AUTOMATION_JOIN)
       .leftJoin(broadcasts, BROADCAST_JOIN)
       .leftJoin(memberships, MEMBER_JOIN)
-      .leftJoin(users, eq(users.id, memberships.user_id))
       .where(
         and(
           eq(instagram_conversation_messages.organization_id, organizationId),
@@ -237,7 +240,6 @@ export class InstagramConversationMessageRepository {
       .leftJoin(automations, AUTOMATION_JOIN)
       .leftJoin(broadcasts, BROADCAST_JOIN)
       .leftJoin(memberships, MEMBER_JOIN)
-      .leftJoin(users, eq(users.id, memberships.user_id))
       .where(
         and(
           eq(instagram_conversation_messages.organization_id, organizationId),
@@ -275,7 +277,10 @@ export class InstagramConversationMessageRepository {
     return rows.length > 0;
   }
 
-  /** A team reply's send result (CV5): `sent` with Meta's id, or `failed` with the reason. */
+  /**
+   * A team reply's send result (CV5): `sent` with Meta's id, or `failed` with the reason; `true` when
+   * it settled a reply still `sending` (one already settled, or gone, changes nothing).
+   */
   async finishTeamReply({
     organizationId,
     messageId,
@@ -290,8 +295,8 @@ export class InstagramConversationMessageRepository {
     sendStatus: 'sent' | 'failed';
     metaMessageId: string | null;
     failureReason: string | null;
-  }): Promise<void> {
-    await this.db()
+  }): Promise<boolean> {
+    const rows = await this.db()
       .update(instagram_conversation_messages)
       .set({
         send_status: sendStatus,
@@ -305,7 +310,9 @@ export class InstagramConversationMessageRepository {
           sentAtKeyMatches(sentAt),
           sql`${instagram_conversation_messages.send_status} = 'sending'`,
         ),
-      );
+      )
+      .returning({ id: instagram_conversation_messages.id });
+    return rows.length > 0;
   }
 
   /** One message by its key — the copy job's and a change's read (ROUTE row R11). */

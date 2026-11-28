@@ -535,6 +535,24 @@ export class OrganizationService {
     return this.repository.resolveUserPublicIdsByInternalIds(user_internal_ids);
   }
 
+  /**
+   * The display names of a batch of users by internal id — for a list that shows who wrote each row
+   * (feat-instagram-inbox: the team replies of route 164, the notes of routes 167–169).
+   *
+   * @remarks
+   * - **Algorithm:** one call to the `auth.resolve_user_summaries_by_ids` SECURITY DEFINER resolver
+   *   ({@link OrganizationRepository.resolveUserNamesByInternalIds}) for the whole set, repeats folded.
+   * - **Failure modes:** none raised; an id with no active user is absent from the map.
+   * - **Side effects:** one read-only Postgres lookup, or none for empty input.
+   * - **Notes:** `auth.users` is FORCE RLS — a plain join under an organization context sees only the
+   *   caller's own row, so another member's name would be NULL (the inbox pre-merge review).
+   */
+  async resolveUserNamesByInternalIds(
+    user_internal_ids: readonly number[],
+  ): Promise<Map<number, { first_name: string | null; last_name: string | null }>> {
+    return this.repository.resolveUserNamesByInternalIds(user_internal_ids);
+  }
+
   async updateStripeCustomerIdForOrganization({
     organization_public_id,
     stripe_customer_id,

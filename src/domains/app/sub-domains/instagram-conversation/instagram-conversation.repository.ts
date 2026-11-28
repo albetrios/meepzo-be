@@ -17,7 +17,6 @@ import {
   type RequestScopedPostgresDatabase,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
-import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   type CursorTimestampRow,
   cursorTimestampSelection,
@@ -37,10 +36,12 @@ import { instagram_conversation_messages } from './instagram-conversation-messag
 import { instagram_conversations } from './instagram-conversation.schema.js';
 import type { InstagramConversationRepositoryListQuery } from './instagram-conversation.types.js';
 
-/** `updated_at` for every change of a conversation — never before the row's `created_at`. */
-const conversationUpdatedAtTimestamp = databaseUpdatedAtTimestamp(
-  instagram_conversations.created_at,
-);
+/**
+ * `updated_at` for every change of a conversation: `clock_timestamp()` — the moment of the write,
+ * not the unit's start, so route 157's poll never sees a stamp older than a change it already
+ * passed — and never before the row's `created_at`.
+ */
+export const conversationChangeTimestamp = sql`greatest(${instagram_conversations.created_at}, clock_timestamp())`;
 
 /** One `app.instagram_conversations` row as Drizzle reads it. */
 export type InstagramConversationRow = typeof instagram_conversations.$inferSelect;
@@ -544,6 +545,8 @@ export class InstagramConversationRepository {
         contact_id: contactId,
         last_message_at: firstMessageAt,
         last_message_sender_type: firstSenderType,
+        // The moment of the write, as every change (route 157's poll, `conversationChangeTimestamp`).
+        updated_at: sql`clock_timestamp()`,
       })
       .onConflictDoNothing({
         target: [instagram_conversations.organization_id, instagram_conversations.contact_id],
@@ -576,7 +579,7 @@ export class InstagramConversationRepository {
   }): Promise<boolean> {
     const rows = await this.db()
       .update(instagram_conversations)
-      .set({ ...change, updated_at: conversationUpdatedAtTimestamp })
+      .set({ ...change, updated_at: conversationChangeTimestamp })
       .where(
         and(
           eq(instagram_conversations.organization_id, organizationId),

@@ -29,6 +29,7 @@ import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-dat
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { InstagramCommentFlow, type TestInstagramPerson } from './instagram-comment-flow.helper.js';
 import { InstagramSendDriver } from './instagram-send-flow.helper.js';
 
@@ -458,6 +459,45 @@ describe('Flow — every other way to start (e2e)', () => {
         JOIN app.instagram_conversations c ON c.id = m.instagram_conversation_id
         WHERE c.contact_id = ${ninaContact.id}`;
       expect(thread).toEqual([{ sender_type: 'contact', text: 'are you open?' }]);
+    });
+
+    it('while a team member holds her conversation every automation DM to her waits, and on release it goes (feat-instagram-inbox AC-3.1, AC-3.2, BRIEF-4)', async () => {
+      await flow.createAutomation({
+        name: 'HELD',
+        trigger_type: 'default_reply',
+        default_reply_mode: 'every_time',
+        steps: { messages: [{ kind: 'text', wait_minutes: 0, text: 'Automatic answer' }] },
+      });
+      await riyaWrites('hello');
+      expect(hellosSent()).toEqual(['Automatic answer']);
+      const riyaContact = await flow.contactOf(riya);
+      const conversations = await operatorQuery<Array<{ public_id: string }>>`
+        SELECT public_id FROM app.instagram_conversations WHERE contact_id = ${riyaContact.id}`;
+      const conversationPath = (action: string) =>
+        testApiPath(
+          `/app/social/instagram/conversations/${conversations[0]?.public_id ?? ''}/${action}`,
+        );
+
+      const take = await injectAuthenticated(app, {
+        method: 'POST',
+        url: conversationPath('take'),
+        token: flow.team.ownerToken,
+        payload: {},
+      });
+      expect(take.statusCode, take.body).toBe(200);
+      await riyaWrites('anyone there?');
+      // Held: the automation's DM to her waits while the team holds her conversation.
+      expect(hellosSent()).toEqual(['Automatic answer']);
+
+      const release = await injectAuthenticated(app, {
+        method: 'POST',
+        url: conversationPath('release'),
+        token: flow.team.ownerToken,
+        payload: {},
+      });
+      expect(release.statusCode, release.body).toBe(200);
+      await driver.drain({ passTime: true });
+      expect(hellosSent()).toEqual(['Automatic answer', 'Automatic answer']);
     });
 
     it('a way to start whose Meta test has not passed — story repost, ad comments, Live comments — cannot go live, so it never starts a run (AC-20.11)', async () => {

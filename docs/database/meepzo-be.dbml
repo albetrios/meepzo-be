@@ -689,7 +689,7 @@ Note app.instagram_conversation_messages {
 }
 
 Table app.instagram_conversation_notes {
-  author_membership_id bigint [not null]
+  author_membership_id bigint
   created_at timestamptz [not null]
   deleted_at timestamptz
   id bigint [pk, increment]

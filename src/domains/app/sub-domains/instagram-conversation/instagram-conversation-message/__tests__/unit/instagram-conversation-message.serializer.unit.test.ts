@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { InstagramConversationMessageViewRow } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.repository.js';
+import type { InstagramConversationMessageNamedRow } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.repository.js';
 import { serializeInstagramConversationMessage } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.serializer.js';
 import { conversationMessagePreview } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.util.js';
 
@@ -7,8 +7,8 @@ const NOW = new Date('2026-11-27T10:00:00.000Z');
 
 /** A message row as route 164 reads it, any column overridden. */
 function rowOf(
-  overrides: Partial<InstagramConversationMessageViewRow> = {},
-): InstagramConversationMessageViewRow {
+  overrides: Partial<InstagramConversationMessageNamedRow> = {},
+): InstagramConversationMessageNamedRow {
   return {
     id: 1,
     public_id: 'igcm_h4j6k8l2m5n7p9q1r3s5t',
@@ -41,6 +41,7 @@ function rowOf(
     broadcast_public_id: null,
     broadcast_name: null,
     sent_by_membership_public_id: 'mem_p3q8r2s7t1u6v4w9x5y0z',
+    sent_by_user_id: 5,
     sent_by_first_name: 'Asha',
     sent_by_last_name: 'Rao',
     reply_to_public_id: null,

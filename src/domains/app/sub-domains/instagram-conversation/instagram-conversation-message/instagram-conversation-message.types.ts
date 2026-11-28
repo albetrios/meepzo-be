@@ -147,6 +147,7 @@ export interface InstagramConversationMessageRecorder {
     scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     uploadPublicIds: readonly string[];
+    runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   }): Promise<void>;
 }
 
@@ -200,9 +201,12 @@ export interface InstagramInboundFilePort {
     organizationPublicId: string;
     uploadPublicIds: readonly string[];
   }): Promise<Map<string, string>>;
-  deleteInboundMessageFiles(input: {
+  /** In the caller's unit: the rows tombstoned, their object keys answered. */
+  tombstoneInboundMessageFiles(input: {
     organizationId: number;
     organizationPublicId: string;
     uploadPublicIds: readonly string[];
-  }): Promise<void>;
+  }): Promise<string[]>;
+  /** After the commit, outside any unit: the objects deleted. */
+  deleteInboundMessageObjects(fileKeys: readonly string[]): Promise<void>;
 }

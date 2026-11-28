@@ -34,8 +34,9 @@ import {
  * - **Keys:** one row per organization and contact — the lazy upsert's target (CV2); the contact link is
  *   the composite `(organization_id, contact_id)` → `app.contacts`, `ON DELETE CASCADE` (the erase,
  *   CV11); the account a copy for the list's filter, `ON DELETE RESTRICT` (an account is revoked, never
- *   deleted); the holder `(organization_id, taken_by_membership_id)` → `tenancy.memberships` (a
- *   membership is ended, never deleted — the service clears the holder when the member leaves). The unique `(organization_id, id)` index is the parent
+ *   deleted); the holder `(organization_id, taken_by_membership_id)` → `tenancy.memberships`, `ON DELETE SET NULL
+ *   (taken_by_membership_id)` (a membership goes only with its user's purge; the hold then stays
+ *   `team_member` with no member). The unique `(organization_id, id)` index is the parent
  *   key of the conversation's messages and notes (2.B, 2.C).
  * - **Hand-off (CV4):** `taken_by` names who holds it — a member or the Instagram app — and the checks
  *   keep it in step with `taken_by_membership_id` and `taken_at`.
@@ -92,11 +93,13 @@ export const instagram_conversations = appSchema
         columns: [table.organization_id, table.channel_account_id],
         foreignColumns: [channel_accounts.organization_id, channel_accounts.id],
       }).onDelete('restrict'),
+      // `ON DELETE SET NULL (taken_by_membership_id)` in the migration — the user purge clears the
+      // holder; the hold stays `team_member` with no member.
       foreignKey({
         name: 'instagram_conversations_taken_by_membership_fk',
         columns: [table.organization_id, table.taken_by_membership_id],
         foreignColumns: [memberships.organization_id, memberships.id],
-      }),
+      }).onDelete('set null'),
       uniqueIndex('idx_instagram_conversations_public_id').on(table.public_id),
       // The parent key of the conversation's messages and notes.
       uniqueIndex('idx_instagram_conversations_organization_id_id').on(
@@ -131,10 +134,14 @@ export const instagram_conversations = appSchema
       index('idx_instagram_conversations_unread')
         .on(table.organization_id, table.last_message_at)
         .where(sql`${table.unread_count} > 0`),
-      // The 24-hour idle release's sweep (CV4).
+      // The 24-hour idle release's sweep (CV4): the taken conversations in id order.
       index('idx_instagram_conversations_idle_release')
-        .on(table.last_team_message_at)
+        .on(table.id)
         .where(sql`${table.taken_by} IS NOT NULL`),
+      // The snooze wake-up's sweep (WC-10).
+      index('idx_instagram_conversations_snoozed_until')
+        .on(table.snoozed_until)
+        .where(sql`${table.snoozed_until} IS NOT NULL`),
       check(
         'chk_instagram_conversations_state',
         sql`${table.state} IN (${sqlLiteralList(INSTAGRAM_CONVERSATION_STATES)})`,

@@ -1,3 +1,4 @@
+import { withSavepoint } from '@/infrastructure/database/transaction.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -88,19 +89,25 @@ export class InstagramConversationNoticeService {
     messagePublicId: string;
   }): Promise<void> {
     try {
-      const subject = await new InstagramConversationNoticeRepository(databaseHandle).findSubject({
-        organizationId,
-        conversationId,
-      });
-      if (subject === null) return;
-      await notifyOrganizationKind({
-        scope,
-        type: 'instagram.conversation_new_message',
-        copy: noticeCopy({ key: 'instagramConversationNewMessage', subject }),
-        dedupeKey: `instagram-conversation-new-message:${messagePublicId}`,
-        actionPath: `${INSTAGRAM_INBOX_FRONTEND_PATH}/${subject.public_id}`,
-        subjectUserId: subject.holder_user_id,
-        data: { instagram_conversation_id: subject.public_id },
+      // In a savepoint of the intake's transaction: a failed statement here rolls back to it and
+      // never aborts the inbound write around it (the inbox pre-merge review).
+      await withSavepoint(async () => {
+        const subject = await new InstagramConversationNoticeRepository(databaseHandle).findSubject(
+          {
+            organizationId,
+            conversationId,
+          },
+        );
+        if (subject === null) return;
+        await notifyOrganizationKind({
+          scope,
+          type: 'instagram.conversation_new_message',
+          copy: noticeCopy({ key: 'instagramConversationNewMessage', subject }),
+          dedupeKey: `instagram-conversation-new-message:${messagePublicId}`,
+          actionPath: `${INSTAGRAM_INBOX_FRONTEND_PATH}/${subject.public_id}`,
+          subjectUserId: subject.holder_user_id,
+          data: { instagram_conversation_id: subject.public_id },
+        });
       });
     } catch (error) {
       logger.warn(

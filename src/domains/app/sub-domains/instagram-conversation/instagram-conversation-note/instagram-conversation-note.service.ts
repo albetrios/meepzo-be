@@ -11,7 +11,10 @@ import {
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { InstagramConversationRepository } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.repository.js';
 import type { InstagramConversationCaller } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.types.js';
-import { InstagramConversationNoteRepository } from './instagram-conversation-note.repository.js';
+import {
+  InstagramConversationNoteRepository,
+  type InstagramConversationNoteViewRow,
+} from './instagram-conversation-note.repository.js';
 import { serializeInstagramConversationNote } from './instagram-conversation-note.serializer.js';
 import type {
   InstagramConversationNoteDeleteCaller,
@@ -66,7 +69,7 @@ export class InstagramConversationNoteService {
   constructor(
     private readonly organizationService: Pick<
       OrganizationService,
-      'requireOrganizationByPublicId'
+      'requireOrganizationByPublicId' | 'resolveUserNamesByInternalIds'
     >,
   ) {}
 
@@ -101,7 +104,9 @@ export class InstagramConversationNoteService {
           after: query.after,
         });
         return {
-          items: page.items.map((row) => serializeInstagramConversationNote(row)),
+          items: (await this.nameAuthors(page.items)).map((row) =>
+            serializeInstagramConversationNote(row),
+          ),
           limit: page.limit,
           has_more: page.has_more,
           next_cursor: page.next_cursor,
@@ -155,7 +160,10 @@ export class InstagramConversationNoteService {
           notePublicId,
         });
         if (row === null) throw noteNotFoundError();
-        return serializeInstagramConversationNote(row);
+        const [named] = await this.nameAuthors([row]);
+        return serializeInstagramConversationNote(
+          named ?? { ...row, author_first_name: null, author_last_name: null },
+        );
       },
     });
   }
@@ -250,6 +258,27 @@ export class InstagramConversationNoteService {
     return new InstagramConversationRepository().findActiveMembershipIdOfUser({
       organizationId,
       userPublicId: caller.userPublicId,
+    });
+  }
+
+  /**
+   * The rows with their authors' names — one resolver call for the page (`auth.users` is FORCE RLS:
+   * a join under the organization context would show only the caller's own name).
+   */
+  private async nameAuthors<TRow extends InstagramConversationNoteViewRow>(
+    rows: readonly TRow[],
+  ): Promise<Array<TRow & { author_first_name: string | null; author_last_name: string | null }>> {
+    const userIds = rows
+      .map((row) => row.author_user_id)
+      .filter((userId): userId is number => userId !== null);
+    const names = await this.organizationService.resolveUserNamesByInternalIds(userIds);
+    return rows.map((row) => {
+      const name = row.author_user_id === null ? undefined : names.get(row.author_user_id);
+      return {
+        ...row,
+        author_first_name: name?.first_name ?? null,
+        author_last_name: name?.last_name ?? null,
+      };
     });
   }
 }

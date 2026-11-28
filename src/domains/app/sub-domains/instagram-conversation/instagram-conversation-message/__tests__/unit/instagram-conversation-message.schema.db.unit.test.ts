@@ -113,15 +113,20 @@ describe('app.instagram_conversation_messages (database)', () => {
     );
   });
 
-  it('gives a send status and a member to team replies only (CV5)', async () => {
+  it('gives a send status and a member to team replies only (CV5); a team reply keeps no member once the user is purged', async () => {
     expect(await constraintRefusing(() => insertMessage({ send_status: 'sent' }))).toBe(
       'chk_instagram_conversation_messages_send_status',
     );
+    // A member on her own message is refused (the CHECK runs before the key).
+    expect(await constraintRefusing(() => insertMessage({ sent_by_membership_id: 999_999 }))).toBe(
+      'chk_instagram_conversation_messages_sent_by',
+    );
+    // A team reply whose member's user was purged (`ON DELETE SET NULL (sent_by_membership_id)`).
     expect(
       await constraintRefusing(() =>
-        insertMessage({ sender_type: 'team_member', send_status: 'sending' }),
+        insertMessage({ sender_type: 'team_member', send_status: 'sent' }),
       ),
-    ).toBe('chk_instagram_conversation_messages_sent_by');
+    ).toBeNull();
   });
 
   it('goes with its conversation (the key cascade)', async () => {

@@ -1780,6 +1780,7 @@ export const instagramConversationNoteSchema = {
     text: { type: 'string' },
     author: {
       type: 'object',
+      nullable: true,
       properties: { member_id: { type: 'string' }, name: { type: 'string', nullable: true } },
     },
     created_at: { type: 'string', format: 'date-time' },

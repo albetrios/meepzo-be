@@ -24,7 +24,8 @@ import { INSTAGRAM_CONVERSATION_NOTE_TEXT_MAX_CHARACTERS } from './instagram-con
  * @remarks
  * - **Keys:** the conversation `(organization_id, instagram_conversation_id)` CASCADE (the erase removes the
  *   conversation, its notes go with it); the author `(organization_id, author_membership_id)` →
- *   `tenancy.memberships`, kept as history when the member leaves (a membership is ended, never deleted).
+ *   `tenancy.memberships`, kept as history when the member leaves (a membership is ended); `ON DELETE
+ *   SET NULL (author_membership_id)` once the author's user is purged — the note stays, no author.
  * - **Soft delete:** `deleted_at`; the list reads live notes only.
  * - **RLS:** the organization policy only — nothing reads notes across organizations.
  */
@@ -39,7 +40,8 @@ export const instagram_conversation_notes = appSchema
         .notNull()
         .references(() => organizations.id, { onDelete: 'cascade' }),
       instagram_conversation_id: bigint('instagram_conversation_id', { mode: 'number' }).notNull(),
-      author_membership_id: bigint('author_membership_id', { mode: 'number' }).notNull(),
+      /** The author; empty once the author's user was purged (`ON DELETE SET NULL (author_membership_id)`). */
+      author_membership_id: bigint('author_membership_id', { mode: 'number' }),
       /** 1 to {@link INSTAGRAM_CONVERSATION_NOTE_TEXT_MAX_CHARACTERS} characters. */
       text: varchar('text', { length: INSTAGRAM_CONVERSATION_NOTE_TEXT_MAX_CHARACTERS }).notNull(),
       deleted_at: timestamp('deleted_at', { withTimezone: true }),
@@ -52,11 +54,13 @@ export const instagram_conversation_notes = appSchema
         columns: [table.organization_id, table.instagram_conversation_id],
         foreignColumns: [instagram_conversations.organization_id, instagram_conversations.id],
       }).onDelete('cascade'),
+      // `ON DELETE SET NULL (author_membership_id)` in the migration — Drizzle has no column-list
+      // form; the user purge clears the author and keeps the note.
       foreignKey({
         name: 'instagram_conversation_notes_author_membership_fk',
         columns: [table.organization_id, table.author_membership_id],
         foreignColumns: [memberships.organization_id, memberships.id],
-      }),
+      }).onDelete('set null'),
       uniqueIndex('idx_instagram_conversation_notes_public_id').on(table.public_id),
       // The conversation's notes, newest first (2.C.3), and the conversation key's index.
       index('idx_instagram_conversation_notes_list')

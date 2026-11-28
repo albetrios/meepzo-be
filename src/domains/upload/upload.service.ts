@@ -606,27 +606,49 @@ export class UploadService {
   }
 
   /**
-   * Removes copied DM files (an unsent message — feat-instagram-inbox R11): each object deleted and
-   * its row tombstoned; a file already gone, another organization's or another purpose's is left.
+   * Tombstones copied DM files (an unsent message, a lost copy race — feat-instagram-inbox R11) and
+   * answers their object keys for {@link deleteInboundMessageObjects} after the caller's commit; a
+   * file already gone, another organization's or another purpose's is left.
    *
    * @remarks
    * - **Algorithm:** in the caller's organization context, each row under the organization's
-   *   `instagram-inbound-media/` prefix: the object DELETE, then the row's soft delete.
-   * - **Failure modes:** a storage or database error propagates (the caller logs; the 12-month
-   *   retention removes what is left).
-   * - **Side effects:** object DELETEs; row tombstones.
+   *   `instagram-inbound-media/` prefix is soft-deleted and its key collected — no storage call, so
+   *   the database unit never waits on S3 (the inbox pre-merge review).
+   * - **Failure modes:** a database error propagates (the caller logs; the 12-month retention
+   *   removes what is left).
+   * - **Side effects:** row tombstones.
    */
-  async deleteInboundMessageFiles(options: {
+  async tombstoneInboundMessageFiles(options: {
     organizationId: number;
     organizationPublicId: string;
     uploadPublicIds: readonly string[];
-  }): Promise<void> {
+  }): Promise<string[]> {
     const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/${options.organizationPublicId}/`;
+    const fileKeys: string[] = [];
     for (const uploadPublicId of new Set(options.uploadPublicIds)) {
       const row = await this.repository.findByPublicId(uploadPublicId, options.organizationId);
       if (!row || row.deleted_at !== null || !row.file_key.startsWith(prefix)) continue;
-      await this.objectStorage.deleteObject(row.file_key);
       await this.repository.softDeleteById(row.id);
+      fileKeys.push(row.file_key);
+    }
+    return fileKeys;
+  }
+
+  /**
+   * Deletes the stored objects of tombstoned DM files — outside any database context, after the
+   * commit that tombstoned them ({@link tombstoneInboundMessageFiles}).
+   *
+   * @remarks
+   * - **Algorithm:** one object DELETE per key, only keys under the `instagram-inbound-media/` prefix.
+   * - **Failure modes:** a storage error propagates (the caller logs; the row is already gone from
+   *   every read, the object stays private).
+   * - **Side effects:** object DELETEs.
+   */
+  async deleteInboundMessageObjects(fileKeys: readonly string[]): Promise<void> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/`;
+    for (const fileKey of new Set(fileKeys)) {
+      if (!fileKey.startsWith(prefix)) continue;
+      await this.objectStorage.deleteObject(fileKey);
     }
   }
 

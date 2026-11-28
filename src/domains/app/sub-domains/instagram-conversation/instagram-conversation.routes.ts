@@ -81,7 +81,7 @@ export function instagramConversationRoutes(
         schema: {
           summary: 'Poll Instagram conversation changes',
           description:
-            "What changed in the team inbox since a cursor, for polling without a reload: since is the last answer's meta.next_since, or — for the first poll — the ISO 8601 time the list was loaded. Answers the changed conversations (oldest change first, at most 100; poll again for more) and meta.next_since. A cursor older than 24 hours answers meta.is_full_reload_needed true and no list: reload the list, then poll with the new next_since. 400 invalid_field on since when it is neither. Team organizations only. Requires CONTACT_READ permission.",
+            "What changed in the team inbox since a cursor, for polling without a reload: since is the last answer's meta.next_since, or — for the first poll — the ISO 8601 time the list was loaded. Answers the changed conversations (oldest change first, at most 100; poll again for more) and meta.next_since, which trails the newest change by 30 seconds so a change still committing is not missed — a conversation can come back on the next poll; merge by id. A cursor older than 24 hours answers meta.is_full_reload_needed true and no list: reload the list, then poll with the new next_since. 400 invalid_field on since when it is neither. Team organizations only. Requires CONTACT_READ permission.",
           tags: TAGS,
           querystring: instagramConversationChangesQueryDto,
         },

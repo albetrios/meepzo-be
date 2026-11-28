@@ -60,15 +60,15 @@ export const saved_replies = appSchema
     },
     (table) => [
       uniqueIndex('idx_saved_replies_public_id').on(table.public_id),
-      // One title per organization, any case (SR3) — also the title-ordered list.
+      // One title per organization, any case (SR3) — the title uniqueness (the list sorts by the stored title, not `lower(title)`).
       uniqueIndex('idx_saved_replies_organization_title').on(
         table.organization_id,
         sql`lower(${table.title})`,
       ),
-      // The most-used list (SR4).
+      // The most-used list (SR4): one index for both keyset directions.
       index('idx_saved_replies_organization_use_count').on(
         table.organization_id,
-        table.use_count.desc(),
+        table.use_count,
         table.id,
       ),
       index('idx_saved_replies_created_by_user_id')

@@ -117,3 +117,19 @@ export const INSTAGRAM_CONVERSATION_HOLD_RETRY_MILLISECONDS = 5 * 60 * 1000;
  * increasing → the team sees a spinner longer. Last reviewed: 2026-11-27.
  */
 export const INSTAGRAM_TEAM_REPLY_STUCK_MINUTES = 5;
+
+/**
+ * How far route 157's `next_since` trails the newest change it returned (the changes poll's settle
+ * horizon, feat-instagram-inbox pre-merge review): a write stamps its conversation's `updated_at`
+ * with `clock_timestamp()` and commits a moment later, so a cursor that jumped to the newest stamp
+ * could pass a change still committing. Rows inside the window come back again on the next poll —
+ * a poll merges by id, so a repeat is harmless.
+ *
+ * @remarks
+ * Rationale: the longest wait between a conversation's write and its commit is a later statement
+ * of the same unit waiting on a lock — the worker lock timeout's default
+ * (`DATABASE_WORKER_LOCK_TIMEOUT_MS`, 30 s; HTTP units stop at `DATABASE_LOCK_TIMEOUT_MS`, 3 s).
+ * Consequences of change: decreasing → a change committing later than the window is skipped until a
+ * full reload; increasing → each poll repeats more rows. Last reviewed: 2026-11-28.
+ */
+export const INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS = 30;

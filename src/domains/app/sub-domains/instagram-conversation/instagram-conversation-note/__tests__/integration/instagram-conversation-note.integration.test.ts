@@ -39,7 +39,7 @@ function notesPath(conversationPublicId: string, notePublicId?: string): string 
 interface NoteAnswer {
   id: string;
   text: string;
-  author: { member_id: string; name: string | null };
+  author: { member_id: string; name: string | null } | null;
   created_at: string;
 }
 
@@ -146,7 +146,7 @@ describe('Instagram conversation note routes (list, add, remove)', () => {
     });
     expect(note.id).toMatch(/^igcn_[a-z0-9]{21}$/);
     expect(note.text).toBe('Asked for the Pune price list');
-    expect(note.author.member_id).toBe(editorMembership.public_id);
+    expect(note.author?.member_id).toBe(editorMembership.public_id);
     const audits = await readStagedAuditRows({
       organizationPublicId: team.organization.public_id,
       action: 'app.instagram_conversation.note_add',
@@ -280,6 +280,43 @@ describe('Instagram conversation note routes (list, add, remove)', () => {
     expect(response.statusCode).toBe(404);
     expect(errorOf(response).reason).toBe('instagram_conversation_note_not_found');
     expect(await countLiveNotes(conversation.id)).toBe(1);
+  });
+
+  it("shows another member's name on her note — names resolved past auth.users' FORCE RLS (the pre-merge review)", async () => {
+    await addNote({ text: 'Owner wrote this', token: team.ownerToken });
+    const [owner] = await operatorQuery<
+      Array<{ first_name: string | null; last_name: string | null }>
+    >`SELECT first_name, last_name FROM auth.users WHERE id = ${team.owner.id}`;
+    const expectedName = [owner?.first_name, owner?.last_name]
+      .filter((part): part is string => typeof part === 'string' && part.length > 0)
+      .join(' ');
+
+    const listed = await request({ method: 'GET', url: notesPath(conversation.public_id) });
+
+    expect(listed.statusCode).toBe(200);
+    // Read by the Editor: under the app role (`pnpm test:rls-role`) a join of auth.users would
+    // answer the Owner's name as null.
+    expect(dataOf<NoteAnswer[]>(listed)[0]?.author?.name).toBe(expectedName);
+  });
+
+  it("keeps a note with no author once its author's user is purged (the membership key's ON DELETE SET NULL)", async () => {
+    const note = await addNote({ text: 'Written before she left' });
+    const [membership] = await operatorQuery<Array<{ id: string }>>`
+      SELECT id::text FROM tenancy.memberships
+      WHERE organization_id = ${team.organization.id} AND user_id = ${team.editor.id}`;
+    // What the user purge's cascade does to her membership.
+    await operatorQuery`DELETE FROM tenancy.memberships WHERE id = ${Number(membership?.id)}`;
+
+    const [row] = await operatorQuery<Array<{ author_membership_id: string | null }>>`
+      SELECT author_membership_id::text FROM app.instagram_conversation_notes
+      WHERE public_id = ${note.id}`;
+    expect(row?.author_membership_id).toBeNull();
+    const listed = await request({
+      method: 'GET',
+      url: notesPath(conversation.public_id),
+      token: team.ownerToken,
+    });
+    expect(dataOf<NoteAnswer[]>(listed).find((item) => item.id === note.id)?.author).toBeNull();
   });
 
   it("answers 404 instagram_conversation_not_found for another organization's conversation and writes nothing", async () => {

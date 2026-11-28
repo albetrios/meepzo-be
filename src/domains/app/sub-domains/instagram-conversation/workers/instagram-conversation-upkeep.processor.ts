@@ -186,7 +186,8 @@ export async function runInstagramConversationUpkeepDuty({
         runInDatabaseSlot,
         failureEvent: 'app.instagram_conversation.stuck_reply_failed',
         change: async ({ row, databaseHandle }) => {
-          await new InstagramConversationMessageRepository(databaseHandle).finishTeamReply({
+          // Counted only when it settled a reply still `sending` (one already settled is not).
+          return new InstagramConversationMessageRepository(databaseHandle).finishTeamReply({
             organizationId: Number(row.organization_id),
             messageId: Number(row.id),
             sentAt: new Date(row.sent_at),
@@ -194,7 +195,6 @@ export async function runInstagramConversationUpkeepDuty({
             metaMessageId: null,
             failureReason: 'worker_lost',
           });
-          return true;
         },
       });
       return pieceOf({ rows, done });

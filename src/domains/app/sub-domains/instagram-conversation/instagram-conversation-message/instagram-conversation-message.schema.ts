@@ -113,11 +113,13 @@ function instagramConversationMessageKeysAndIndexes(
       columns: [table.organization_id, table.instagram_conversation_id],
       foreignColumns: [instagram_conversations.organization_id, instagram_conversations.id],
     }).onDelete('cascade'),
+    // `ON DELETE SET NULL (sent_by_membership_id)` in the migration — the user purge clears the
+    // sender and keeps the team reply.
     foreignKey({
       name: 'instagram_conversation_messages_sent_by_membership_fk',
       columns: [table.organization_id, table.sent_by_membership_id],
       foreignColumns: [memberships.organization_id, memberships.id],
-    }),
+    }).onDelete('set null'),
     // A split table's unique index carries the split key.
     uniqueIndex('idx_instagram_conversation_messages_public_id').on(table.public_id, table.sent_at),
     // The thread's keyset: newest first, then id.
@@ -139,6 +141,10 @@ function instagramConversationMessageKeysAndIndexes(
       table.organization_id,
       table.instagram_conversation_id,
     ),
+    // A read receipt's scan: our messages not seen yet (the review's fix).
+    index('idx_instagram_conversation_messages_unseen')
+      .on(table.instagram_conversation_id, table.sent_at)
+      .where(sql`${table.seen_at} IS NULL AND ${table.sender_type} <> 'contact'`),
     index('idx_instagram_conversation_messages_sent_by_membership')
       .on(table.organization_id, table.sent_by_membership_id)
       .where(sql`${table.sent_by_membership_id} IS NOT NULL`),
@@ -162,10 +168,10 @@ function instagramConversationMessageChecks(table: InstagramConversationMessageT
       sql`(${table.send_status} IS NULL OR ${table.send_status} IN (${sqlLiteralList(INSTAGRAM_CONVERSATION_MESSAGE_SEND_STATUSES)}))
     AND ((${table.sender_type} = 'team_member') = (${table.send_status} IS NOT NULL))`,
     ),
-    // The sending member exactly for team replies.
+    // A sending member only on a team reply (empty once the member's user was purged).
     check(
       'chk_instagram_conversation_messages_sent_by',
-      sql`(${table.sender_type} = 'team_member') = (${table.sent_by_membership_id} IS NOT NULL)`,
+      sql`${table.sender_type} = 'team_member' OR ${table.sent_by_membership_id} IS NULL`,
     ),
     check(
       'chk_instagram_conversation_messages_attachments',

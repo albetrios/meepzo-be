@@ -49,7 +49,7 @@ interface MessageAnswer {
   sender_type: string;
   kind: string;
   text: string | null;
-  sent_by: { member_id: string } | null;
+  sent_by: { member_id: string; name?: string | null } | null;
   send_status: string | null;
   failure_reason: string | null;
 }
@@ -240,6 +240,22 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
     });
     expect(audit).toHaveLength(1);
     expect(JSON.stringify(audit[0]?.metadata)).not.toContain('Pune');
+    // Another member reads the Editor's name on the reply — resolved past auth.users' FORCE RLS
+    // (the pre-merge review; under `pnpm test:rls-role` a join answered null).
+    const [editor] = await operatorQuery<
+      Array<{ first_name: string | null; last_name: string | null }>
+    >`SELECT first_name, last_name FROM auth.users WHERE id = ${team.editor.id}`;
+    const thread = await request({
+      method: 'GET',
+      url: conversationPath(conversation.public_id, 'messages'),
+      token: team.ownerToken,
+    });
+    const reply = dataOf<MessageAnswer[]>(thread).find((item) => item.sent_by !== null);
+    expect(reply?.sent_by?.name).toBe(
+      [editor?.first_name, editor?.last_name]
+        .filter((part): part is string => typeof part === 'string' && part.length > 0)
+        .join(' '),
+    );
   });
 
   it('answers 409 instagram_conversation_window_closed with window_ends_at and saves nothing (165)', async () => {

@@ -1,5 +1,5 @@
 import type { InstagramConversationSenderType } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
-import type { InstagramConversationMessageViewRow } from './instagram-conversation-message.repository.js';
+import type { InstagramConversationMessageNamedRow } from './instagram-conversation-message.repository.js';
 import type {
   InstagramConversationMessageAttachmentOutput,
   InstagramConversationMessageOutput,
@@ -19,7 +19,7 @@ function attachmentOutputs({
   now,
   copy_links,
 }: {
-  row: InstagramConversationMessageViewRow;
+  row: InstagramConversationMessageNamedRow;
   now: Date;
   copy_links: ReadonlyMap<string, string>;
 }): InstagramConversationMessageAttachmentOutput[] {
@@ -38,7 +38,7 @@ function attachmentOutputs({
 }
 
 /** The member's display name from their first and last names, or `null`. */
-function memberName(row: InstagramConversationMessageViewRow): string | null {
+function memberName(row: InstagramConversationMessageNamedRow): string | null {
   const name = [row.sent_by_first_name, row.sent_by_last_name]
     .filter((part): part is string => part !== null && part.length > 0)
     .join(' ');
@@ -55,7 +55,7 @@ export function serializeInstagramConversationMessage({
   now,
   copy_links = new Map(),
 }: {
-  row: InstagramConversationMessageViewRow;
+  row: InstagramConversationMessageNamedRow;
   now: Date;
   /** Our copies' read links by `upl_…` (route 164, R11); empty → Meta's links only. */
   copy_links?: ReadonlyMap<string, string>;

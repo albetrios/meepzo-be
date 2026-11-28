@@ -1225,6 +1225,7 @@ async function takeInMessageChange({
       scope,
       organizationId,
       uploadPublicIds: applied.uploadPublicIdsToDelete,
+      runInDatabaseSlot: context.runInDatabaseSlot,
     });
   }
   logger.info(

@@ -25,7 +25,8 @@ export interface InstagramConversationNoteOutput {
   id: string;
   text: string;
   /** The member who wrote it — kept as history when the member leaves. */
-  author: { member_id: string; name: string | null };
+  /** `null` once the author's user was purged. */
+  author: { member_id: string; name: string | null } | null;
   /** ISO 8601. */
   created_at: string;
 }

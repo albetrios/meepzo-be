@@ -87,7 +87,7 @@ export class InstagramConversationUpkeepRepository {
         await this.db().execute(sql`
           UPDATE app.instagram_conversations c
           SET taken_by = NULL, taken_by_membership_id = NULL, taken_at = NULL,
-              updated_at = GREATEST(now(), c.created_at)
+              updated_at = GREATEST(clock_timestamp(), c.created_at)
           WHERE c.organization_id = ${organizationId} AND c.id = ${conversationId}
             AND ${idleSince(now)}
           RETURNING c.id`),
@@ -133,7 +133,7 @@ export class InstagramConversationUpkeepRepository {
           UPDATE app.instagram_conversations c
           SET snoozed_until = NULL,
               state = CASE WHEN c.state = 'closed' THEN 'open' ELSE c.state END,
-              updated_at = GREATEST(now(), c.created_at)
+              updated_at = GREATEST(clock_timestamp(), c.created_at)
           WHERE c.organization_id = ${organizationId} AND c.id = ${conversationId}
             AND c.snoozed_until IS NOT NULL
             AND c.snoozed_until <= ${now.toISOString()}::timestamptz
@@ -161,7 +161,7 @@ export class InstagramConversationUpkeepRepository {
         WHERE m.send_status = 'sending'
           AND m.created_at < ${sendingBefore.toISOString()}::timestamptz
           AND m.sent_at > ${sendingBefore.toISOString()}::timestamptz - interval '2 days'
-          AND m.id > ${afterId}
+          AND m.id > ${afterId} AND o.deleted_at IS NULL
         ORDER BY m.id
         LIMIT ${limit}`),
     );
@@ -191,7 +191,7 @@ export class InstagramConversationUpkeepRepository {
         WHERE m.sender_type = 'contact' AND m.is_unsent = false
           AND m.sent_at >= ${giveUpBefore.toISOString()}::timestamptz
           AND m.created_at < ${lateBefore.toISOString()}::timestamptz
-          AND m.id > ${afterId}
+          AND m.id > ${afterId} AND o.deleted_at IS NULL
           AND EXISTS (
             SELECT 1 FROM jsonb_array_elements(m.attachments) AS file
             WHERE file->>'meta_url' IS NOT NULL AND file->>'upload_id' IS NULL)

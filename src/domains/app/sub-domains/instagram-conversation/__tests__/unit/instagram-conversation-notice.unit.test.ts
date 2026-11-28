@@ -1,9 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { notifyMock, findSubjectMock, retentionReadMock } = vi.hoisted(() => ({
+const { notifyMock, findSubjectMock, retentionReadMock, savepointMock } = vi.hoisted(() => ({
   notifyMock: vi.fn(),
   findSubjectMock: vi.fn(),
   retentionReadMock: vi.fn(),
+  savepointMock: vi.fn(),
+}));
+
+// The notice runs in a savepoint of the intake's transaction (the inbox pre-merge review).
+vi.mock('@/infrastructure/database/transaction.js', () => ({
+  withSavepoint: (callback: () => Promise<unknown>) => {
+    savepointMock();
+    return callback();
+  },
 }));
 
 vi.mock('@/domains/notify/sub-domains/notification/notification-notice.service.js', () => ({
@@ -52,6 +61,7 @@ describe('Instagram conversation notices (R12)', () => {
     notifyMock.mockReset();
     findSubjectMock.mockReset();
     retentionReadMock.mockReset();
+    savepointMock.mockReset();
     notifyMock.mockResolvedValue({
       createdCount: 1,
       failedCount: 0,
@@ -91,6 +101,8 @@ describe('Instagram conversation notices (R12)', () => {
         subjectUserId: 7,
       }),
     );
+    // Inside a savepoint: a failed statement there never aborts the inbound write around it.
+    expect(savepointMock).toHaveBeenCalledTimes(1);
   });
 
   it('uses the unnamed copy without a username, and never throws when the notice fails', async () => {

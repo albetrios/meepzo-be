@@ -165,6 +165,35 @@ export class OrganizationRepository {
     return new Map(rows.map((row) => [Number(row.id), row.public_id]));
   }
 
+  /**
+   * The display names of a batch of users by internal id, through the `auth.resolve_user_summaries_by_ids`
+   * SECURITY DEFINER resolver — `auth.users` is FORCE RLS (each person sees only their own row), so a
+   * plain join under an organization context answers NULL for every other member. The same resolver
+   * `MembershipRepository.resolveUserSummariesByInternalIds` reads; an id with no active user is
+   * absent from the map. Empty input returns an empty map without a round trip.
+   */
+  async resolveUserNamesByInternalIds(
+    user_ids: readonly number[],
+  ): Promise<Map<number, { first_name: string | null; last_name: string | null }>> {
+    const uniqueIds = [...new Set(user_ids)];
+    if (uniqueIds.length === 0) return new Map();
+    const userIdValues = sql.join(
+      uniqueIds.map((user_id) => sql`${user_id}`),
+      sql`, `,
+    );
+    const result = await getContextFreeDatabase().execute(
+      sql`SELECT id, first_name, last_name FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+    );
+    const rows = extractResolverRows<{
+      id: number | string;
+      first_name: string | null;
+      last_name: string | null;
+    }>(result);
+    return new Map(
+      rows.map((row) => [Number(row.id), { first_name: row.first_name, last_name: row.last_name }]),
+    );
+  }
+
   async findById(identifier: number): Promise<Organization | null> {
     const rows = await getRequestDatabase()
       .select()

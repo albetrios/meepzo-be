@@ -13,12 +13,13 @@ import {
   NotFoundError,
   fieldValidationError,
 } from '@/shared/errors/index.js';
-import { createOpaqueCursorFromRow, parseListCursor } from '@/shared/utils/http/pagination.util.js';
+import { encodeListCursor, parseListCursor } from '@/shared/utils/http/pagination.util.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   INSTAGRAM_CONVERSATION_CHANGES_MAX_AGE_HOURS,
   INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE,
+  INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS,
   INSTAGRAM_CONVERSATION_WINDOW_CLOSING_HOURS,
 } from './instagram-conversation.constants.js';
 import type {
@@ -73,9 +74,8 @@ interface ChangesCursor {
  */
 function parseChangesCursor(since: string): ChangesCursor {
   const cursor = parseListCursor(since);
-  if (cursor !== null && typeof cursor.id === 'number') {
-    return { changedAfter: cursor.created_at, afterId: cursor.id };
-  }
+  // A horizon cursor names no row yet: its id is left out (the cursor schema takes positive ids).
+  if (cursor !== null) return { changedAfter: cursor.created_at, afterId: cursor.id ?? 0 };
   const time = new Date(since);
   if (/^\d{4}-\d{2}-\d{2}T/.test(since) && !Number.isNaN(time.getTime())) {
     return { changedAfter: time.toISOString(), afterId: 0 };
@@ -97,6 +97,44 @@ export interface InstagramConversationMarkSeenSender {
     scope: OrganizationPrincipalDatabaseScope;
     conversation: InstagramConversationViewRow;
   }): Promise<unknown>;
+}
+
+/**
+ * Route 157's cursor as the opaque list cursor — a horizon cursor (id 0, no row yet) leaves the id
+ * out, as the shared cursor schema takes positive ids only.
+ */
+function encodeChangesCursor(cursor: { cursor_created_at: string; id: number }): string {
+  return encodeListCursor({
+    created_at: cursor.cursor_created_at,
+    ...(cursor.id > 0 ? { id: cursor.id } : {}),
+  });
+}
+
+/**
+ * Route 157's next cursor: past the last row while the page was full (more wait), else the last row
+ * or the settle horizon (now − `INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS`), whichever is
+ * earlier, so a change still committing is read again — never before the cursor it was given.
+ */
+function nextChangesCursor({
+  cursor,
+  last,
+  isPageFull,
+  now,
+}: {
+  cursor: { changedAfter: string; afterId: number };
+  last: { cursor_updated_at: string; id: number } | undefined;
+  isPageFull: boolean;
+  now: Date;
+}): { cursor_created_at: string; id: number } {
+  if (last !== undefined && isPageFull)
+    return { cursor_created_at: last.cursor_updated_at, id: last.id };
+  const horizon = now.getTime() - INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS * 1_000;
+  const given = { cursor_created_at: cursor.changedAfter, id: cursor.afterId };
+  if (new Date(cursor.changedAfter).getTime() >= horizon) return given;
+  if (last !== undefined && new Date(last.cursor_updated_at).getTime() < horizon) {
+    return { cursor_created_at: last.cursor_updated_at, id: last.id };
+  }
+  return { cursor_created_at: new Date(horizon).toISOString(), id: 0 };
 }
 
 /**
@@ -254,7 +292,8 @@ export class InstagramConversationService {
    * @remarks
    * Algorithm: one unit — the team check, the cursor (or a first poll's ISO time); a cursor older
    * than 24 hours answers `is_full_reload_needed` with no list and a fresh cursor at now; otherwise
-   * the page and `next_since` minted from its last row (the same cursor when nothing changed).
+   * the page and `next_since` — past its last row while more pages wait, else trailing the newest
+   * change by the settle horizon (`INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS`), never back.
    * Failure modes: `400 invalid_field` on `since`; `404 team_organization_required`. Side effects:
    * none.
    */
@@ -279,7 +318,7 @@ export class InstagramConversationService {
         if (new Date(cursor.changedAfter).getTime() < oldest) {
           return {
             items: [],
-            next_since: createOpaqueCursorFromRow({ cursor_created_at: now.toISOString(), id: 0 }),
+            next_since: encodeChangesCursor({ cursor_created_at: now.toISOString(), id: 0 }),
             is_full_reload_needed: true,
           };
         }
@@ -289,13 +328,15 @@ export class InstagramConversationService {
           afterId: cursor.afterId,
           limit: INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE,
         });
-        const last = rows.at(-1);
         return {
           items: rows.map((row) => serializeInstagramConversation({ row, now })),
-          next_since: createOpaqueCursorFromRow(
-            last === undefined
-              ? { cursor_created_at: cursor.changedAfter, id: cursor.afterId }
-              : { cursor_created_at: last.cursor_updated_at, id: last.id },
+          next_since: encodeChangesCursor(
+            nextChangesCursor({
+              cursor,
+              last: rows.at(-1),
+              isPageFull: rows.length >= INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE,
+              now,
+            }),
           ),
           is_full_reload_needed: false,
         };
@@ -515,7 +556,8 @@ export class InstagramConversationService {
    * `up_to_message_id` stay unread.
    *
    * @remarks
-   * Algorithm: one unit — the read check (`contact:read`, a team organization), the locked row,
+   * Algorithm: one unit — the write check (`contact:read` at the route, a team organization — a
+   * personal one answers `422` like every conversation write), the locked row,
    * the message's `sent_at` (`404 instagram_conversation_message_not_found` when not this
    * conversation's), the unread count and `last_read_at` written. Failure modes: as the class
    * lists. Side effects: one row; after the commit, Meta's `mark_seen` through the message service
@@ -535,7 +577,7 @@ export class InstagramConversationService {
       callback: async () => {
         const organizationId = await this.requireTeamOrganizationId({
           scope: caller.scope,
-          isWrite: false,
+          isWrite: true,
         });
         const locked = await this.lockConversation({ organizationId, conversationPublicId });
         let unreadCount = 0;

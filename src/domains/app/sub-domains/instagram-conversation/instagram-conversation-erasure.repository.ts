@@ -39,10 +39,23 @@ export class InstagramConversationErasureRepository {
     organizationId: number;
     by: { contactId: number } | { channelAccountId: number };
   }): Promise<string[]> {
-    const owner =
-      'contactId' in by
-        ? eq(instagram_conversation_messages.contact_id, by.contactId)
-        : eq(instagram_conversation_messages.channel_account_id, by.channelAccountId);
+    // Through her (or the account's) conversations: each message part's conversation index serves
+    // the read — no message index starts with the contact or the account (the review's fix).
+    const conversationIds = this.db()
+      .select({ id: instagram_conversations.id })
+      .from(instagram_conversations)
+      .where(
+        and(
+          eq(instagram_conversations.organization_id, organizationId),
+          'contactId' in by
+            ? eq(instagram_conversations.contact_id, by.contactId)
+            : eq(instagram_conversations.channel_account_id, by.channelAccountId),
+        ),
+      );
+    const owner = inArray(
+      instagram_conversation_messages.instagram_conversation_id,
+      conversationIds,
+    );
     const uploadPublicId = sql<
       string | null
     >`jsonb_array_elements(${instagram_conversation_messages.attachments}) ->> 'upload_id'`;

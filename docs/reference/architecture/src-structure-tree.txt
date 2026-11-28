@@ -515,6 +515,7 @@ src/
     │   │   │   │   │   ├── instagram-conversation-upkeep.processor.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.schema.db.unit.test.ts
     │   │   │   │   │   ├── instagram-conversation.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.service.unit.test.ts
     │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
     │   │   │   ├── instagram-conversation-message/
     │   │   │   │   ├── __tests__/
@@ -522,8 +523,10 @@ src/
     │   │   │   │   │   │   └── instagram-conversation-message.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-conversation-message-change.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message-file-copy.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.service.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-message.validator.unit.test.ts
     │   │   │   │   │   │   └── instagram-inbound-file.util.unit.test.ts
     │   │   │   │   ├── queues/
@@ -550,6 +553,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-conversation-note.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-conversation-note.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-note.service.unit.test.ts
     │   │   │   │   │   │   └── instagram-conversation-note.validator.unit.test.ts
     │   │   │   │   ├── instagram-conversation-note.constants.ts
     │   │   │   │   ├── instagram-conversation-note.controller.ts

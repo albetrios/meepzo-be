@@ -1,3 +1,4 @@
+import { decodeListCursor } from '@/shared/utils/http/pagination.util.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -232,7 +233,7 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       );
     });
 
-    it('polls changes from a first time, then from next_since, and asks for a reload after 24 hours', async () => {
+    it('polls changes from a first time, then from next_since — trailing the newest change by the settle horizon — and asks for a reload after 24 hours', async () => {
       const since = new Date(Date.now() - 60_000).toISOString();
       const first = await request({
         method: 'GET',
@@ -245,11 +246,24 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       };
       expect(firstBody.data.map((item) => item.id)).toEqual([conversation.public_id]);
       expect(firstBody.meta.is_full_reload_needed).toBe(false);
-      const quiet = await request({
+      // next_since trails the newest change by the settle horizon (30 s): a change still committing
+      // is read again — inside the window the same conversation comes back and the cursor holds.
+      const repeat = await request({
         method: 'GET',
         url: `${CONVERSATIONS_PATH}/changes?since=${encodeURIComponent(firstBody.meta.next_since)}`,
       });
-      expect(dataOf<unknown[]>(quiet)).toHaveLength(0);
+      expect(repeat.statusCode, repeat.body).toBe(200);
+      const repeatBody = repeat.json() as {
+        data: ConversationAnswer[];
+        meta: { next_since: string };
+      };
+      expect(repeatBody.data.map((item) => item.id)).toEqual([conversation.public_id]);
+      // The cursor follows the horizon (now − 30 s): it moves forward, never past it — so a
+      // change still inside the window is read again (cursors are sealed, compare what they carry).
+      const firstAt = Date.parse(decodeListCursor(firstBody.meta.next_since)?.created_at ?? '');
+      const repeatAt = Date.parse(decodeListCursor(repeatBody.meta.next_since)?.created_at ?? '');
+      expect(repeatAt).toBeGreaterThanOrEqual(firstAt);
+      expect(repeatAt).toBeLessThanOrEqual(Date.now() - 29_000);
       await request({ method: 'POST', url: conversationPath(conversation.public_id, 'take') });
       const changed = await request({
         method: 'GET',
@@ -511,5 +525,12 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       token: personal.token,
     });
     expect(write.statusCode).toBe(422);
+    // Mark read (162) is a write too: 422, never the read refusal.
+    const markRead = await request({
+      method: 'POST',
+      url: conversationPath(conversation.public_id, 'read'),
+      token: personal.token,
+    });
+    expect(markRead.statusCode).toBe(422);
   });
 });

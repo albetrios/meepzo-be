@@ -9,7 +9,6 @@ import {
 } from '@/shared/utils/http/pagination.util.js';
 import { finishKeysetPage, resolveKeysetSort } from '@/shared/utils/http/list-query.util.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
-import { users } from '@/domains/user/user.schema.js';
 import { instagram_conversation_notes } from './instagram-conversation-note.schema.js';
 
 /** One `app.instagram_conversation_notes` row as Drizzle reads it. */
@@ -17,7 +16,14 @@ export type InstagramConversationNoteRow = typeof instagram_conversation_notes.$
 
 /** A note with its author as route 167 shows it. */
 export type InstagramConversationNoteViewRow = InstagramConversationNoteRow & {
-  author_membership_public_id: string;
+  /** `mem_…` of the author; `null` once the author's user was purged (`ON DELETE SET NULL`). */
+  author_membership_public_id: string | null;
+  /** The author's user id — the service resolves the name (`auth.users` is FORCE RLS). */
+  author_user_id: number | null;
+};
+
+/** A view row with the author's name the service resolved — what the serializer reads. */
+export type InstagramConversationNoteNamedRow = InstagramConversationNoteViewRow & {
   author_first_name: string | null;
   author_last_name: string | null;
 };
@@ -38,11 +44,13 @@ export interface InstagramConversationNotePage {
 const VIEW_COLUMNS = {
   ...getTableColumns(instagram_conversation_notes),
   author_membership_public_id: memberships.public_id,
-  author_first_name: users.first_name,
-  author_last_name: users.last_name,
+  author_user_id: memberships.user_id,
 };
 
-/** The member who wrote the note (kept as history when the member leaves). */
+/**
+ * The member who wrote the note (kept as history when the member leaves; a left join — the author
+ * is empty once the user was purged).
+ */
 const AUTHOR_JOIN = and(
   eq(memberships.organization_id, instagram_conversation_notes.organization_id),
   eq(memberships.id, instagram_conversation_notes.author_membership_id),
@@ -99,8 +107,7 @@ export class InstagramConversationNoteRepository {
         cursor_created_at: cursorTimestampSelection(instagram_conversation_notes.created_at),
       })
       .from(instagram_conversation_notes)
-      .innerJoin(memberships, AUTHOR_JOIN)
-      .leftJoin(users, eq(users.id, memberships.user_id))
+      .leftJoin(memberships, AUTHOR_JOIN)
       .where(
         and(
           eq(instagram_conversation_notes.organization_id, organizationId),
@@ -133,8 +140,7 @@ export class InstagramConversationNoteRepository {
     const rows = await this.db()
       .select(VIEW_COLUMNS)
       .from(instagram_conversation_notes)
-      .innerJoin(memberships, AUTHOR_JOIN)
-      .leftJoin(users, eq(users.id, memberships.user_id))
+      .leftJoin(memberships, AUTHOR_JOIN)
       .where(
         and(
           eq(instagram_conversation_notes.organization_id, organizationId),

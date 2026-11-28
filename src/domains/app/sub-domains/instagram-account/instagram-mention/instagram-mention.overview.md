@@ -28,17 +28,23 @@ webhook processing that stores a mention and starts a live `mention` automation.
 
 ## Key invariants
 
-- **Stored once:** the webhook processing writes one row per mention (the event key); a repeat delivery stores nothing
-  new and starts no second run. A mention by the account itself is not stored.
-- **The text is read once** at intake (`mentioned_media` / `mentioned_comment`, unverified — owner test EO1); a failed
-  read stores the row with `is_text_read = false`.
+- **Stored once:** the webhook processing writes one row per mention — a look-up on account, media and comment
+  before the insert, whatever the time; a repeat delivery stores nothing new and starts no second run. A mention by
+  the account itself is not stored.
+- **The text is read once** at intake (`mentioned_media` / `mentioned_comment`, unverified — owner test EO1), with
+  the account's usage recorded (skipped when Meta's usage says wait); Meta down or busy is tried again while the
+  event has tries left; a refusal (or the last try) stores the row with `is_text_read = false`; only Meta's 190
+  breaks the account.
 - **The `mention` trigger** takes `mention_sources` (`caption` · `comment`, default both — E-D9) and cannot go live
   until owner test EO1 passes (E-D11, `APP_UNTESTED_META_TRIGGER_TYPES`). A run starts only for a person who is
   already a contact, matched by username (E-D12); a caption mention without an open 24-hour window starts nothing and
   logs `no_message_path` (E-D11).
 - **Route 180 never calls Meta; route 181 always does** — a broken connection answers `404
   instagram_reconnect_required`, as the media pickers (E-D10); Meta down is `503 instagram_unavailable`.
-- **Retention:** monthly parts dropped by the shared partition upkeep after 90 days (E-D3); the contact erase empties
-  the text and the writer's name.
+- **Retention:** monthly parts of the **event's time** (never Meta's post time — an old post's caption would land in
+  the DEFAULT part) dropped by the shared partition upkeep after 90 days (E-D3); an account's revoke keeps them
+  hidden until then or the organization purge (E-D15). The contact erase empties the text, permalink and the
+  writer's name — also her mentions from before she was a contact (no link, her username); the contact key is
+  RESTRICT (contacts are erased in place).
 - **Text never reaches a log** (K2).
 - **RLS:** the organization policy, plus the retention sweep arm in `USING` only (K3).

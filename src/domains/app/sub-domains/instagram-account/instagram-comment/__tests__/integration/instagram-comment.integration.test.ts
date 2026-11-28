@@ -271,6 +271,41 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(JSON.stringify(audit)).not.toContain('Sent you a DM');
   });
 
+  it('answers a reply Meta may have taken (no answer) 200 unchanged, which the same key replays — never sent twice (176)', async () => {
+    const comment = await insertComment();
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}/replies`)
+      .query(true)
+      .once()
+      .reply(200, 'not json at all');
+    const key = randomUUID();
+    const url = commentsPath(comment.publicId, 'replies');
+
+    const first = await request({
+      method: 'POST',
+      url,
+      payload: { text: 'Hi' },
+      idempotencyKey: key,
+    });
+    const repeat = await request({
+      method: 'POST',
+      url,
+      payload: { text: 'Hi' },
+      idempotencyKey: key,
+    });
+
+    expect(first.statusCode, first.body).toBe(200);
+    expect(dataOf<CommentAnswer>(first)).toMatchObject({
+      id: comment.publicId,
+      reply_state: 'none',
+    });
+    expect(repeat.statusCode, repeat.body).toBe(200);
+    expect(repeat.headers['x-idempotency-replay']).toBe('true');
+    expect(repeat.json()).toEqual(first.json());
+    expect(sent.isDone()).toBe(true);
+    expect(await readComment(comment.publicId)).toMatchObject({ reply_state: 'none' });
+  });
+
   it('refuses a blank or too-long reply (400 text) and a reply without its key (422)', async () => {
     const comment = await insertComment();
     for (const text of ['   ', 'x'.repeat(2201)]) {

@@ -4,6 +4,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import {
@@ -24,6 +25,7 @@ import type { InstagramOutgoingMessageChannel } from '@/domains/app/sub-domains/
 import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 import { INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS } from './instagram-comment.constants.js';
 import {
+  createWorkerInstagramCommentRepository,
   InstagramCommentRepository,
   type InstagramCommentViewRow,
 } from './instagram-comment.repository.js';
@@ -42,9 +44,6 @@ import type {
   InstagramWebhookCommentInput,
 } from './instagram-comment.types.js';
 
-/** The request id of every comment inbox call to Meta (tracing only). */
-const COMMENT_INBOX_REQUEST_ID = 'instagram-comment-inbox';
-
 /**
  * Meta's answers that mean "Meta is down, busy or refused for a reason of its own": `503
  * instagram_unavailable`, nothing changed (routes-final § 1.9, K4).
@@ -56,6 +55,9 @@ const UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
   'too_fast',
   'app_limit',
 ]);
+
+/** Route 176's save once Meta took the reply — tried twice, as route 165's team reply. */
+const REPLY_SETTLE_ATTEMPTS = 2;
 
 /**
  * The answer after which Meta may have acted (a time-out, a cut connection, an answer we cannot
@@ -333,7 +335,7 @@ export class InstagramCommentService implements InstagramCommentRecorder {
    * tried again). Side effects: one `app.instagram_comments` row. `true` when this call stored it.
    */
   async recordWebhookComment(input: InstagramWebhookCommentInput): Promise<boolean> {
-    return new InstagramCommentRepository(input.databaseHandle).insertOnce({
+    return createWorkerInstagramCommentRepository(input.databaseHandle).insertOnce({
       public_id: generatePublicId('instagramComment'),
       organization_id: input.organizationId,
       channel_account_id: input.channelAccountId,
@@ -392,25 +394,64 @@ export class InstagramCommentService implements InstagramCommentRecorder {
       options: {
         encryptedAccessToken,
         instagramCommentId: comment.instagram_comment_id,
-        requestId: COMMENT_INBOX_REQUEST_ID,
+        requestId: caller.requestId,
         recordUsage: this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
       },
     });
     if (outcome.kind === 'error') throw outcome.error;
     if (outcome.kind === 'maybe') {
+      return { comment: await this.answerUnchanged({ scope, comment }), changed: false };
+    }
+    if (write.isReply === true) {
+      // Meta holds the reply: never an error from here on — a `5xx` frees the idempotency key and a
+      // retry would post the reply twice (as route 165's team reply).
+      return this.settleReply({ caller, access, target, comment, change: change() });
+    }
+    const saved = await this.saveAndReadBack({
+      scope,
+      access,
+      target,
+      comment,
+      change: outcome.kind === 'gone' ? { deleted_at: new Date() } : change(),
+    });
+    if (outcome.kind === 'gone' && !goneIsDone) throw instagramCommentNotFoundError();
+    if (saved === null) {
+      // Deleted (route 179): the controller answers `204` and reads nothing.
       return {
-        comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: comment })),
-        changed: false,
+        comment: withoutMediaThumbnail(
+          serializeInstagramComment({ ...comment, replied_by_user_public_id: null }),
+        ),
+        changed: true,
       };
     }
-    const saved = await withAppDatabaseContext({
+    return {
+      comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: saved })),
+      changed: true,
+    };
+  }
+
+  /** The row's change saved once Meta answered, then the row read back (`null` once deleted). */
+  private async saveAndReadBack({
+    scope,
+    access,
+    target,
+    comment,
+    change,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    comment: InstagramCommentViewRow;
+    change: CommentChange;
+  }): Promise<InstagramCommentViewRow | null> {
+    return withAppDatabaseContext({
       scope,
       callback: async () => {
         const repository = new InstagramCommentRepository();
         await repository.update({
           organizationId: access.channelAccount.organizationId,
           comment,
-          change: outcome.kind === 'gone' ? { deleted_at: new Date() } : change(),
+          change,
         });
         return repository.findLiveViewByPublicId({
           organizationId: access.channelAccount.organizationId,
@@ -419,18 +460,90 @@ export class InstagramCommentService implements InstagramCommentRecorder {
         });
       },
     });
-    if (outcome.kind === 'gone' && !goneIsDone) throw instagramCommentNotFoundError();
-    if (saved === null) {
-      // Deleted (route 179): the controller answers `204` and reads nothing.
-      return {
-        comment: serializeInstagramComment({ ...comment, replied_by_user_public_id: null }),
-        changed: true,
-      };
+  }
+
+  /**
+   * Route 176 once Meta took the reply: the reply saved (tried {@link REPLY_SETTLE_ATTEMPTS} times)
+   * and read back; a database failure is logged (ids only, K2) and answered `200` with the comment
+   * as it was plus the reply's state — never an error, so the key replays it and the reply is never
+   * posted twice.
+   */
+  private async settleReply({
+    caller,
+    access,
+    target,
+    comment,
+    change,
+  }: {
+    caller: InstagramCommentCaller;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    comment: InstagramCommentViewRow;
+    change: CommentChange;
+  }): Promise<InstagramCommentWriteResult> {
+    const { scope } = caller;
+    for (let attempt = 1; attempt <= REPLY_SETTLE_ATTEMPTS; attempt += 1) {
+      try {
+        const saved = await this.saveAndReadBack({ scope, access, target, comment, change });
+        if (saved !== null) {
+          return {
+            comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: saved })),
+            changed: true,
+          };
+        }
+        break;
+      } catch (error) {
+        logger.error(
+          {
+            organizationPublicId: scope.organizationPublicId,
+            channelAccountPublicId: target.channelAccountPublicId,
+            instagramCommentPublicId: target.commentPublicId,
+            requestId: caller.requestId,
+            attempt,
+            errorName: (error as Error | null)?.name,
+          },
+          'app.instagram_comment.reply_settle_failed',
+        );
+      }
     }
     return {
-      comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: saved })),
+      comment: withoutMediaThumbnail(
+        serializeInstagramComment({
+          ...comment,
+          reply_state: 'team',
+          replied_at: change.replied_at ?? comment.replied_at,
+          replied_by_user_public_id: caller.userPublicId,
+        }),
+      ),
       changed: true,
     };
+  }
+
+  /**
+   * The comment as it is, for an answer that changed nothing (a repeat, a maybe-sent reply): read
+   * with its replier's id, else — the read failing — without it (never an error after a Meta call).
+   */
+  private async answerUnchanged({
+    scope,
+    comment,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    comment: InstagramCommentViewRow;
+  }): Promise<InstagramCommentOutput> {
+    try {
+      return withoutMediaThumbnail(await this.serializeOne({ scope, row: comment }));
+    } catch (error) {
+      logger.error(
+        {
+          organizationPublicId: scope.organizationPublicId,
+          errorName: (error as Error | null)?.name,
+        },
+        'app.instagram_comment.answer_read_failed',
+      );
+      return withoutMediaThumbnail(
+        serializeInstagramComment({ ...comment, replied_by_user_public_id: null }),
+      );
+    }
   }
 
   /** This account's live comment by its `igco_…` id, else `404 instagram_comment_not_found`. */
@@ -504,7 +617,7 @@ export class InstagramCommentService implements InstagramCommentRecorder {
           scope,
           channelConnection: access.channelConnection,
           lastCheckError: describeMetaGraphError(error),
-          requestId: COMMENT_INBOX_REQUEST_ID,
+          requestId: options.requestId,
         });
         return { kind: 'error', error: instagramNotConnectedConflictError() };
       }
@@ -512,7 +625,7 @@ export class InstagramCommentService implements InstagramCommentRecorder {
         await this.dependencies.breakPort.markAccountBroken({
           scope,
           ...access.channelAccount,
-          requestId: COMMENT_INBOX_REQUEST_ID,
+          requestId: options.requestId,
           stopReason: 'account_not_shared',
         });
         return { kind: 'error', error: instagramNotConnectedConflictError() };

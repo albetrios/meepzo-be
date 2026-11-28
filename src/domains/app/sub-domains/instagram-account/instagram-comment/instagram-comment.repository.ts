@@ -1,8 +1,10 @@
 import { and, eq, getTableColumns, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import {
+  assertWorkerDatabaseContext,
   type RequestScopedPostgresDatabase,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { databaseUpdatedAtTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   type CursorTimestampRow,
@@ -337,4 +339,16 @@ export class InstagramCommentRepository {
       .returning({ id: instagram_comments.id });
     return rows.length;
   }
+}
+
+/**
+ * {@link InstagramCommentRepository} bound to a job's organization handle — the webhook comment
+ * intake stores the comment in the event's transaction (WC-1). Fails fast outside an organization
+ * context instead of at the policy's `WITH CHECK`.
+ */
+export function createWorkerInstagramCommentRepository(
+  databaseHandle: WorkerDatabaseHandle,
+): InstagramCommentRepository {
+  assertWorkerDatabaseContext(['organization']);
+  return new InstagramCommentRepository(databaseHandle);
 }

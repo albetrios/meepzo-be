@@ -541,6 +541,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
             inboundFileCopyQueue: instagramInboundFileCopyQueue,
             // The account's @mentions stored once each (feat-instagram-engage WC-3, R6).
             instagramMentionService: appDomain.instagramMentionService,
+            // The mention read's usage pace and recorder (MC19, the engage pre-merge review).
+            instagramSendAccessService: appDomain.instagramSendAccessService,
             instagramAccountService: appDomain.instagramAccountService,
             channelAccountService: appDomain.channelAccountService,
             broadcastRecipientService: appDomain.broadcastRecipientService,

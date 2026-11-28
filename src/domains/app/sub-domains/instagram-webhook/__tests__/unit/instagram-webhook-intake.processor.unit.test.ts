@@ -28,6 +28,8 @@ import {
   processInstagramWebhookIntakeJob,
 } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-intake.processor.js';
 import { InstagramWebhookEventPermanentError } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
+import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS } from '@/shared/constants/instagram.constants.js';
 
 /**
  * Intake per kind with fakes (feat-instagram-dm-sending § 5 WH10, WH12, WH13, WH27; WHC7–WHC9,
@@ -53,6 +55,7 @@ interface FakeEvent {
   payload: Record<string, unknown>;
   created_at?: Date;
   occurred_at?: Date | null;
+  attempt_count?: number;
 }
 
 let queue: FakeEvent[];
@@ -78,7 +81,7 @@ function stored(event: FakeEvent, index: number) {
     event_key: `${event.event_kind}:${index}`,
     payload: event.payload,
     contact_instagram_user_id: SENDER,
-    attempt_count: 1,
+    attempt_count: event.attempt_count ?? 1,
     created_at: event.created_at ?? new Date(),
     occurred_at: event.occurred_at ?? null,
   };
@@ -608,7 +611,8 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
         isTextRead: true,
         permalink: null,
         mediaType: null,
-        mentionedAt: new Date('2026-11-28T09:05:00.000Z'),
+        // The event's time, never Meta's (an old post's caption would land in the DEFAULT part).
+        mentionedAt: new Date('2026-11-28T08:00:00.000Z'),
       },
     });
     expect(engine.startMentionRun).toHaveBeenCalledWith(
@@ -649,12 +653,24 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     expect(engine.startMentionRun).not.toHaveBeenCalled();
   });
 
-  it("a failed text read stores the mention with no text and the event's time", async () => {
-    readCaption.mockRejectedValueOnce(new Error('socket hang up'));
+  /** Meta's refusal of the read: a permission code (`auth`, not 190) or a refused token (190). */
+  function metaRefusal(code: number) {
+    return new MetaGraphApiError({
+      errorClass: 'auth',
+      category: 'http_4xx',
+      httpStatus: 400,
+      details: { code, subcode: null, type: 'OAuthException', fbtraceId: null },
+      fallbackMessage: 'refused',
+    });
+  }
+
+  it("a permission refusal of the read stores the mention with no text and the event's time — the account is not broken", async () => {
+    readCaption.mockRejectedValueOnce(metaRefusal(10));
     queue.push(mentionEvent({ media_id: MEDIA }));
 
-    await runMention();
+    await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
 
+    expect(services.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
     expect(mentions.recordMention).toHaveBeenCalledWith(
       expect.objectContaining({
         mention: expect.objectContaining({
@@ -667,6 +683,70 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
       }),
     );
     expect(engine.startMentionRun).not.toHaveBeenCalled();
+  });
+
+  it('a refused token (190) breaks the account and fails the event at once', async () => {
+    readCaption.mockRejectedValueOnce(metaRefusal(190));
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await expect(runMention()).resolves.toMatchObject({ failedEventCount: 1 });
+
+    expect(services.channelAccountService.markAccountBroken).toHaveBeenCalledTimes(1);
+    expect(events.markEventFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ retryAfterMinutes: null }),
+    );
+    expect(mentions.recordMention).not.toHaveBeenCalled();
+  });
+
+  it('Meta down while tries are left: the event is tried again and nothing is stored', async () => {
+    readCaption.mockRejectedValueOnce(new Error('socket hang up'));
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await expect(runMention()).rejects.toThrow('socket hang up');
+
+    expect(events.releaseEventClaim).toHaveBeenCalledWith(
+      expect.objectContaining({ isAttemptSpent: true }),
+    );
+    expect(mentions.recordMention).not.toHaveBeenCalled();
+  });
+
+  it('Meta down on the last try: the mention is stored without its text', async () => {
+    readCaption.mockRejectedValueOnce(new Error('socket hang up'));
+    queue.push({
+      ...mentionEvent({ media_id: MEDIA }),
+      attempt_count: INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS,
+    });
+
+    await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
+
+    expect(mentions.recordMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mention: expect.objectContaining({ text: null, isTextRead: false }),
+      }),
+    );
+  });
+
+  it("Meta's usage says wait: no read, the mention stored without text; otherwise the read records usage", async () => {
+    const recordUsage = vi.fn();
+    const sendAccess = {
+      readSendAccess: vi.fn(async () => ({ channelConnectionPublicId: 'chc_x' })),
+      readSendPace: vi.fn(async () => ({ pace: 'wait', waitUntil: null })),
+      buildUsageRecorder: vi.fn(() => recordUsage),
+    };
+    Object.assign(services, { instagramSendAccessService: sendAccess });
+    queue.push(mentionEvent({ media_id: MEDIA }));
+
+    await runMention();
+
+    expect(readCaption).not.toHaveBeenCalled();
+    expect(mentions.recordMention).toHaveBeenCalledWith(
+      expect.objectContaining({ mention: expect.objectContaining({ isTextRead: false }) }),
+    );
+
+    sendAccess.readSendPace.mockResolvedValueOnce({ pace: 'normal', waitUntil: null });
+    queue.push(mentionEvent({ media_id: '17900000000000006' }));
+    await runMention();
+    expect(readCaption).toHaveBeenCalledWith(expect.objectContaining({ recordUsage }));
   });
 
   it('a mention by the account itself is skipped own_comment and never stored', async () => {

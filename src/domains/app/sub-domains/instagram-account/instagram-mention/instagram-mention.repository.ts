@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import {
   assertWorkerDatabaseContext,
   type RequestScopedPostgresDatabase,
@@ -41,13 +41,17 @@ export interface InstagramMentionRowPage {
 }
 
 /**
- * The run a mention started: the newest `mention` run of the organization carrying its once key —
+ * The run a mention started: the newest `mention` run of her contact carrying its once key —
  * `mention:<igmn_…>`, as the run engine's `buildOnceKey` writes it (feat-instagram-engage IM3).
+ * A run starts only for a contact (E-D12) and never before the mention was stored, so the contact
+ * and `started_at` bounds let `idx_automation_runs_contact` serve it and prune the runs' month parts.
  */
 const MENTION_RUN = sql`(
   SELECT json_build_object('public_id', run.public_id, 'status', run.status)
   FROM app.automation_runs AS run
   WHERE run.organization_id = ${instagram_mentions.organization_id}
+    AND run.contact_id = ${instagram_mentions.contact_id}
+    AND run.started_at >= ${instagram_mentions.created_at} - interval '1 day'
     AND run.trigger_type = 'mention'
     AND run.once_key = 'mention:' || ${instagram_mentions.public_id}
   ORDER BY run.started_at DESC
@@ -159,10 +163,24 @@ export class InstagramMentionRepository {
   }
 
   /**
-   * Stores a mention once (WC-3): `null` when the same media, comment and time is already there (a
-   * repeat delivery stores nothing new).
+   * Stores a mention once (WC-3): `null` when the account already has this media's mention (and the
+   * same comment, or none) — whenever it was stored, so a repeat delivery with another event time
+   * stores nothing new and starts no second run.
    */
   async insertOnce(values: NewInstagramMention): Promise<InstagramMentionRow | null> {
+    const existing = await this.db()
+      .select({ id: instagram_mentions.id })
+      .from(instagram_mentions)
+      .where(
+        and(
+          eq(instagram_mentions.organization_id, values.organization_id),
+          eq(instagram_mentions.channel_account_id, values.channel_account_id),
+          eq(instagram_mentions.instagram_media_id, values.instagram_media_id),
+          sql`coalesce(${instagram_mentions.instagram_comment_id}, '') = ${values.instagram_comment_id ?? ''}`,
+        ),
+      )
+      .limit(1);
+    if (existing.length > 0) return null;
     const rows = await this.db()
       .insert(instagram_mentions)
       .values(values)
@@ -172,8 +190,9 @@ export class InstagramMentionRepository {
   }
 
   /**
-   * The contact erase's step (IM5): her mentions keep their place but lose her text and name.
-   * Answers how many were emptied.
+   * The contact erase's step (IM5): her mentions keep their place but lose her text, name and the
+   * link to her post — those linked to her, and those she wrote before she was a contact (no
+   * contact, the same account, her username). Answers how many were emptied.
    */
   async eraseContactMentions({
     organizationId,
@@ -182,9 +201,15 @@ export class InstagramMentionRepository {
     organizationId: number;
     contactId: number;
   }): Promise<number> {
-    const rows = await this.db()
+    const erased = {
+      text: null,
+      mentioned_by_username: null,
+      mentioned_by_instagram_user_id: null,
+      permalink: null,
+    };
+    const linked = await this.db()
       .update(instagram_mentions)
-      .set({ text: null, mentioned_by_username: null, mentioned_by_instagram_user_id: null })
+      .set(erased)
       .where(
         and(
           eq(instagram_mentions.organization_id, organizationId),
@@ -192,7 +217,25 @@ export class InstagramMentionRepository {
         ),
       )
       .returning({ id: instagram_mentions.id });
-    return rows.length;
+    // Before she was a contact: the intake links a mention only to a contact that already exists.
+    const unlinked = await this.db()
+      .update(instagram_mentions)
+      .set(erased)
+      .where(
+        and(
+          eq(instagram_mentions.organization_id, organizationId),
+          isNull(instagram_mentions.contact_id),
+          sql`(${instagram_mentions.channel_account_id}, ${instagram_mentions.mentioned_by_username}) = (
+            SELECT contact.channel_account_id, contact.username
+            FROM ${contacts} AS contact
+            WHERE contact.organization_id = ${organizationId}
+              AND contact.id = ${contactId}
+              AND contact.username IS NOT NULL
+          )`,
+        ),
+      )
+      .returning({ id: instagram_mentions.id });
+    return linked.length + unlinked.length;
   }
 }
 

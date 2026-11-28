@@ -299,6 +299,36 @@ const CONVERSIONS: readonly Conversion[] = [
     'cascade',
     'instagram_attachments_channel_account_fk',
   ),
+  // feat-instagram-engage R1, R2: a comment and a mention name their account and contact through the
+  // composite key; the account RESTRICT (revoked, never deleted), the contact RESTRICT (CT7).
+  link(
+    'app.instagram_comments',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_comments_channel_account_fk',
+  ),
+  link(
+    'app.instagram_comments',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'instagram_comments_contact_fk',
+  ),
+  link(
+    'app.instagram_mentions',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_mentions_channel_account_fk',
+  ),
+  link(
+    'app.instagram_mentions',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'instagram_mentions_contact_fk',
+  ),
 ];
 
 /** `pg_constraint.confdeltype` → the `ON DELETE` clause the migration writes. */
@@ -540,6 +570,27 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
       Number(automation?.id),
       Number(run?.id),
       run?.started_at,
+      Number(contact?.id),
+    ],
+  );
+  // One comment and one mention of the account by the contact (feat-instagram-engage R1, R2).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_comments (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id, contact_id, commented_at)
+     VALUES ($1, $2, $3, '18030000000000001', '17950000000000002', $4, now())`,
+    [
+      `igco_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      Number(contact?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_mentions (public_id, organization_id, channel_account_id, source, instagram_media_id, contact_id, mentioned_at)
+     VALUES ($1, $2, $3, 'caption', '18030000000000009', $4, now())`,
+    [
+      `igmn_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
       Number(contact?.id),
     ],
   );

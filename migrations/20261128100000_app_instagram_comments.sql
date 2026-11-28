@@ -56,7 +56,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_instagram_comments_comment ON app.instagra
 CREATE INDEX IF NOT EXISTS idx_instagram_comments_list ON app.instagram_comments USING btree (organization_id, channel_account_id, commented_at DESC, id DESC) WHERE deleted_at IS NULL;
 --> statement-breakpoint
 -- Route 175's post filter.
-CREATE INDEX IF NOT EXISTS idx_instagram_comments_media ON app.instagram_comments USING btree (organization_id, instagram_media_id);
+CREATE INDEX IF NOT EXISTS idx_instagram_comments_media ON app.instagram_comments USING btree (organization_id, channel_account_id, instagram_media_id, commented_at DESC, id DESC) WHERE deleted_at IS NULL;
 --> statement-breakpoint
 -- The contact reference and the erase step.
 CREATE INDEX IF NOT EXISTS idx_instagram_comments_contact ON app.instagram_comments USING btree (organization_id, contact_id) WHERE contact_id IS NOT NULL;

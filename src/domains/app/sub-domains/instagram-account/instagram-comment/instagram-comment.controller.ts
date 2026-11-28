@@ -52,6 +52,7 @@ function callerOf(request: FastifyRequest): InstagramCommentCaller {
   return {
     scope: requireOrganizationScope(request),
     userPublicId: getActingUserPublicId(requirePrincipal(request)) ?? null,
+    requestId: getRequestIdentifier(request),
   };
 }
 

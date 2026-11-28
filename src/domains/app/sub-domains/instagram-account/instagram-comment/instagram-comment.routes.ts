@@ -15,7 +15,7 @@ import {
 import type { InstagramCommentService } from './instagram-comment.service.js';
 
 /** The organization-scoped rate limit and the plan-gate reason every comment write carries. */
-const WRITE_CONFIG = {
+const COMMENT_WRITE_RATE_LIMIT_CONFIG = {
   ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
   planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
 };
@@ -57,7 +57,7 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
-        config: { idempotencyRequired: true, ...WRITE_CONFIG },
+        config: { idempotencyRequired: true, ...COMMENT_WRITE_RATE_LIMIT_CONFIG },
         schema: {
           summary: 'Reply to an Instagram comment',
           description:
@@ -74,7 +74,7 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
-        config: WRITE_CONFIG,
+        config: COMMENT_WRITE_RATE_LIMIT_CONFIG,
         schema: {
           summary: 'Hide an Instagram comment',
           description:
@@ -91,7 +91,7 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
-        config: WRITE_CONFIG,
+        config: COMMENT_WRITE_RATE_LIMIT_CONFIG,
         schema: {
           summary: 'Unhide an Instagram comment',
           description:
@@ -108,7 +108,7 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE)],
-        config: WRITE_CONFIG,
+        config: COMMENT_WRITE_RATE_LIMIT_CONFIG,
         schema: {
           summary: 'Delete an Instagram comment',
           description:

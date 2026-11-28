@@ -31,7 +31,7 @@ async function constraintRefusing(statement: () => Promise<unknown>): Promise<st
 /**
  * `app.instagram_mentions` (feat-instagram-engage routes-final § 2.3, ROUTE row R2) against the
  * database: the `igmn_` id, the source list and its comment rule, once per mention, Meta's id rule,
- * no text without a read, and her contact link cleared when the contact goes.
+ * no text without a read, the text cap, her contact kept (RESTRICT) and her contact erase.
  */
 describe('app.instagram_mentions (database)', () => {
   let organizationId: number;
@@ -82,6 +82,41 @@ describe('app.instagram_mentions (database)', () => {
     expect(comment?.source).toBe('comment');
   });
 
+  it('stores a mention once whatever its time — a repeat delivery with another event time stores nothing', async () => {
+    const repository = new InstagramMentionRepository(operatorHandle());
+    const values = {
+      organization_id: organizationId,
+      channel_account_id: channelAccountId,
+      source: 'comment',
+      instagram_media_id: '17900000000000001',
+      instagram_comment_id: '17800000000000001',
+    } as const;
+    const first = await repository.insertOnce({
+      ...values,
+      public_id: generatePublicId('instagramMention'),
+      mentioned_at: mentionedAt,
+    });
+    const repeat = await repository.insertOnce({
+      ...values,
+      public_id: generatePublicId('instagramMention'),
+      mentioned_at: new Date(mentionedAt.getTime() + 60_000),
+    });
+    expect(first?.public_id).toMatch(/^igmn_/);
+    expect(repeat).toBeNull();
+    // The same media's caption mention is another mention.
+    const caption = await repository.insertOnce({
+      ...values,
+      source: 'caption',
+      instagram_comment_id: null,
+      public_id: generatePublicId('instagramMention'),
+      mentioned_at: mentionedAt,
+    });
+    expect(caption?.source).toBe('caption');
+    const rows = await operatorQuery<Array<{ count: string }>>`
+      SELECT count(*)::text AS count FROM app.instagram_mentions`;
+    expect(rows).toEqual([{ count: '2' }]);
+  });
+
   it('refuses an unknown source, a comment mention without its comment, and a caption with one', async () => {
     expect(await constraintRefusing(() => insertMention({ source: 'story' }))).toBe(
       'chk_instagram_mentions_source',
@@ -101,27 +136,41 @@ describe('app.instagram_mentions (database)', () => {
     expect(await constraintRefusing(() => insertMention({ text: 'Love it' }))).toBe(
       'chk_instagram_mentions_text_read',
     );
+    expect(
+      await constraintRefusing(() => insertMention({ is_text_read: true, text: 'x'.repeat(2201) })),
+    ).toBe('chk_instagram_mentions_text');
   });
 
-  it('clears the contact link when her contact row goes, and keeps the mention (ON DELETE SET NULL)', async () => {
-    const [row] = await insertMention({ contact_id: contactId });
+  it('refuses to remove a contact a mention names (RESTRICT — contacts are erased in place, CT7)', async () => {
+    await insertMention({ contact_id: contactId });
     await operatorQuery`DELETE FROM app.contact_activities WHERE contact_id = ${contactId}`;
-    await operatorQuery`DELETE FROM app.contacts WHERE id = ${contactId}`;
-    const rows = await operatorQuery<Array<{ contact_id: string | null }>>`
-      SELECT contact_id::text FROM app.instagram_mentions WHERE id = ${row?.id ?? 0}`;
-    expect(rows).toEqual([{ contact_id: null }]);
+    expect(
+      await constraintRefusing(
+        () => operatorQuery`DELETE FROM app.contacts WHERE id = ${contactId}`,
+      ),
+    ).toBe('instagram_mentions_contact_fk');
   });
 
-  it("empties her text and name on the contact erase, keeping the row and another person's (IM5)", async () => {
+  it("empties her text, name and post link on the contact erase — before she was a contact too — keeping the rows and another person's (IM5)", async () => {
+    await operatorQuery`UPDATE app.contacts SET username = 'her.name' WHERE id = ${contactId}`;
     await insertMention({
       contact_id: contactId,
       is_text_read: true,
       text: 'Look @shop',
       mentioned_by_username: 'her.name',
       mentioned_by_instagram_user_id: '17841400000000001',
+      permalink: 'https://www.instagram.com/p/her-post/',
     });
+    // Stored before she was a contact: no contact link, her username.
     await insertMention({
       instagram_media_id: '17900000000000002',
+      is_text_read: true,
+      text: 'Earlier @shop',
+      mentioned_by_username: 'her.name',
+      permalink: 'https://www.instagram.com/p/her-earlier-post/',
+    });
+    await insertMention({
+      instagram_media_id: '17900000000000003',
       is_text_read: true,
       text: 'Someone else',
       mentioned_by_username: 'someone.else',
@@ -130,21 +179,30 @@ describe('app.instagram_mentions (database)', () => {
       organizationId,
       contactId,
     });
-    expect(erased).toBe(1);
+    expect(erased).toBe(2);
     const rows = await operatorQuery<
       Array<{
         text: string | null;
         mentioned_by_username: string | null;
         mentioned_by_instagram_user_id: string | null;
+        permalink: string | null;
       }>
-    >`SELECT text, mentioned_by_username, mentioned_by_instagram_user_id
+    >`SELECT text, mentioned_by_username, mentioned_by_instagram_user_id, permalink
       FROM app.instagram_mentions ORDER BY instagram_media_id`;
+    const emptied = {
+      text: null,
+      mentioned_by_username: null,
+      mentioned_by_instagram_user_id: null,
+      permalink: null,
+    };
     expect(rows).toEqual([
-      { text: null, mentioned_by_username: null, mentioned_by_instagram_user_id: null },
+      emptied,
+      emptied,
       {
         text: 'Someone else',
         mentioned_by_username: 'someone.else',
         mentioned_by_instagram_user_id: null,
+        permalink: null,
       },
     ]);
   });

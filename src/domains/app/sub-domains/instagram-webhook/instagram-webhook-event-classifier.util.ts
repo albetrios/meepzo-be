@@ -459,22 +459,37 @@ export interface InstagramWebhookMention {
  * id. Pure; never reads text — Meta sends none.
  */
 export function readInstagramWebhookMention(payload: unknown): InstagramWebhookMention | null {
-  const value = asMetaObject(asMetaObject(payload)?.value);
-  const instagramMediaId = readIdentifier(value?.media_id);
-  if (instagramMediaId === null) return null;
-  const instagramCommentId = readIdentifier(value?.comment_id);
+  const ids = readMentionIds(asMetaObject(asMetaObject(payload)?.value));
+  if (ids === null) return null;
   return {
-    source: instagramCommentId === null ? 'caption' : 'comment',
-    instagramMediaId,
-    instagramCommentId,
+    source: ids.commentId === null ? 'caption' : 'comment',
+    instagramMediaId: ids.mediaId,
+    instagramCommentId: ids.commentId,
   };
+}
+
+/**
+ * A `mentions` change's ids as Instagram ids (digits, at most 64 — they go into the text read's
+ * Graph `fields` and the table's id CHECKs): `null` without a valid media id, or with a comment id
+ * that is not one (the change is then not a mention).
+ */
+function readMentionIds(
+  value: MetaObject | null,
+): { mediaId: string; commentId: string | null } | null {
+  const mediaId = readInstagramWebhookUserId(value?.media_id);
+  if (mediaId === null) return null;
+  const rawCommentId = value?.comment_id;
+  if (rawCommentId === undefined || rawCommentId === null) return { mediaId, commentId: null };
+  const commentId = readInstagramWebhookUserId(rawCommentId);
+  return commentId === null ? null : { mediaId, commentId };
 }
 
 /**
  * A `mentions` change (feat-instagram-engage IM1, IM2): the account @mentioned in another account's
  * caption (`value.media_id`) or comment (`value.media_id` + `value.comment_id`) —
- * `mention:<media_id>[:<comment_id>]`; `null` without a media id. Meta names nobody: the writer comes
- * from the text read at intake, so the event carries no contact.
+ * `mention:<media_id>[:<comment_id>]`; `null` without a valid media id or with an invalid comment
+ * id. Meta names nobody: the writer comes from the text read at intake, so the event carries no
+ * contact.
  */
 function classifyMentionChange({
   value,
@@ -485,9 +500,9 @@ function classifyMentionChange({
   item: MetaObject;
   occurredAt: Date | null;
 }): ClassifiedInstagramWebhookEvent | null {
-  const mediaId = readIdentifier(value?.media_id);
-  if (mediaId === null) return null;
-  const commentId = readIdentifier(value?.comment_id);
+  const ids = readMentionIds(value);
+  if (ids === null) return null;
+  const { mediaId, commentId } = ids;
   return {
     eventKind: 'mention',
     eventKey: buildInstagramWebhookEventKey({

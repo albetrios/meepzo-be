@@ -36,6 +36,7 @@ vi.mock(
     InstagramCommentRepository: vi.fn(function commentRepositoryStandIn() {
       return commentRepository;
     }),
+    createWorkerInstagramCommentRepository: vi.fn(() => commentRepository),
   }),
 );
 
@@ -43,7 +44,11 @@ const ORGANIZATION_PUBLIC_ID = 'org_a1b2c3d4e5f6g7h8i9j0k';
 const ACCOUNT_PUBLIC_ID = 'cha_k7x9m2pqr4w8n1v3a1b2c';
 const COMMENT_PUBLIC_ID = 'igco_m3n5p7q9r2s4t6v8w1x3y';
 const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: ORGANIZATION_PUBLIC_ID });
-const caller = { scope, userPublicId: 'usr_a1b2c3d4e5f6g7h8i9j0k' };
+const caller = {
+  scope,
+  userPublicId: 'usr_a1b2c3d4e5f6g7h8i9j0k',
+  requestId: 'request-comment-unit',
+};
 const target = { channelAccountPublicId: ACCOUNT_PUBLIC_ID, commentPublicId: COMMENT_PUBLIC_ID };
 
 /** A comment view row as the repository reads it, any column overridden. */
@@ -362,6 +367,22 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
     expect(
       await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi' } })),
     ).toMatchObject({ status: 400, field: 'text' });
+  });
+
+  it('answers 200 once Meta took the reply even when saving it fails (never an error that frees the key)', async () => {
+    const { service, metaClient } = setup();
+    commentRepository.update.mockRejectedValue(new Error('connection terminated'));
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+
+    expect(metaClient.reply).toHaveBeenCalledTimes(1);
+    // Tried twice, then answered from the comment as it was, with the reply's state.
+    expect(commentRepository.update).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      changed: true,
+      comment: { reply_state: 'team', replied_by_user_id: caller.userPublicId },
+    });
+    expect(result.comment).not.toHaveProperty('media.thumbnail_url');
   });
 
   it('stores a webhook comment once with its text cut to 2,200 characters', async () => {

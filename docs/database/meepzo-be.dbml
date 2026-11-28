@@ -813,7 +813,7 @@ Table app.instagram_mentions {
   permalink text
   public_id varchar(28) [not null]
   source varchar(10) [not null]
-  text varchar(2200)
+  text text
   indexes {
     (id, mentioned_at) [pk]
   }

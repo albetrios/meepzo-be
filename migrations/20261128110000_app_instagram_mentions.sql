@@ -2,7 +2,7 @@
 -- Created: 2026-11-28T11:00:00.000Z
 -- Reference: docs/reference/data/migrations.md
 -- migration-safety: allow create_index_without_concurrently reason="new empty table created in this file"
--- migration-safety: allow add_check_without_not_valid reason="the trigger-type and event-kind CHECKs are replaced by wider ones in the same transaction (one more value each, none removed) and chk_automations_mention_sources lands on a column added here with its default; app.automation_runs and app.instagram_webhook_events are partitioned (no NOT VALID CHECK), and every existing row satisfies the new lists"
+-- migration-safety: allow add_check_without_not_valid reason="app.automations' trigger-type CHECK is replaced by a wider one in the same transaction (one more value, none removed) and chk_automations_mention_sources lands on a column added here with its default; the new table's CHECKs are on an empty table"
 -- migration-safety: allow drop_table reason="the DROP TABLE is inside fn_manage_time_partitions' body, copied unchanged from 20261127030000_app_instagram_conversation_messages.sql (the upkeep's part drop past the keep days); this migration drops nothing"
 --
 -- feat-instagram-engage-2026-11-26-suzw, ROUTE row R2 (routes-final § 2.3, IM1–IM5, E-D3, E-D4): every
@@ -13,12 +13,14 @@
 -- ROUTE rows R4 and R6 (IM1, IM3) — additive changes beside the table:
 --   app.automations.mention_sources          + TEXT[] NOT NULL DEFAULT {caption,comment} (a `mention`
 --                                              automation's sources, chk_automations_mention_sources)
---   app.automations / app.automation_runs     trigger_type + 'mention' (the 16th way to start)
---   app.instagram_webhook_events.event_kind  + 'mention' (the `mentions` webhook field)
--- The previous release never writes the new values, so it runs against the wider CHECKs unchanged.
+--   app.automations.trigger_type              + 'mention' (the 16th way to start)
+-- The two partitioned tables' CHECK swaps have files of their own, so neither holds its lock while the
+-- other scans: 20261128110100 (app.automation_runs.trigger_type) and 20261128110200
+-- (app.instagram_webhook_events.event_kind). The previous release never writes the new values, so it
+-- runs against the wider CHECKs unchanged.
 --
 --   (organization_id, channel_account_id) -> app.channel_accounts ON DELETE RESTRICT
---   (organization_id, contact_id)         -> app.contacts         ON DELETE SET NULL (contact_id)
+--   (organization_id, contact_id)         -> app.contacts         ON DELETE RESTRICT (CT7: erased in place)
 
 CREATE TABLE IF NOT EXISTS app.instagram_mentions (
   id BIGSERIAL NOT NULL,
@@ -31,7 +33,7 @@ CREATE TABLE IF NOT EXISTS app.instagram_mentions (
   contact_id BIGINT,
   mentioned_by_username VARCHAR(64),
   mentioned_by_instagram_user_id VARCHAR(64),
-  text VARCHAR(2200),
+  text TEXT,
   is_text_read BOOLEAN NOT NULL DEFAULT false,
   permalink TEXT,
   media_type VARCHAR(20),
@@ -40,12 +42,13 @@ CREATE TABLE IF NOT EXISTS app.instagram_mentions (
   CONSTRAINT instagram_mentions_pkey PRIMARY KEY (id, mentioned_at),
   CONSTRAINT instagram_mentions_organization_id_organizations_id_fk FOREIGN KEY (organization_id) REFERENCES tenancy.organizations (id) ON DELETE CASCADE,
   CONSTRAINT instagram_mentions_channel_account_fk FOREIGN KEY (organization_id, channel_account_id) REFERENCES app.channel_accounts (organization_id, id) ON DELETE RESTRICT,
-  CONSTRAINT instagram_mentions_contact_fk FOREIGN KEY (organization_id, contact_id) REFERENCES app.contacts (organization_id, id) ON DELETE SET NULL (contact_id),
+  CONSTRAINT instagram_mentions_contact_fk FOREIGN KEY (organization_id, contact_id) REFERENCES app.contacts (organization_id, id) ON DELETE RESTRICT,
   CONSTRAINT chk_instagram_mentions_source CHECK (source IN ('caption', 'comment')),
   CONSTRAINT chk_instagram_mentions_comment CHECK ((source = 'comment') = (instagram_comment_id IS NOT NULL)),
   CONSTRAINT chk_instagram_mentions_instagram_media_id CHECK (instagram_media_id ~ '^[0-9]{1,64}$'),
   CONSTRAINT chk_instagram_mentions_instagram_comment_id CHECK (instagram_comment_id IS NULL OR instagram_comment_id ~ '^[0-9]{1,64}$'),
   CONSTRAINT chk_instagram_mentions_mentioned_by_instagram_user_id CHECK (mentioned_by_instagram_user_id IS NULL OR mentioned_by_instagram_user_id ~ '^[0-9]{1,64}$'),
+  CONSTRAINT chk_instagram_mentions_text CHECK (text IS NULL OR char_length(text) <= 2200),
   CONSTRAINT chk_instagram_mentions_text_read CHECK (is_text_read OR text IS NULL)
 ) PARTITION BY RANGE (mentioned_at);
 --> statement-breakpoint
@@ -425,15 +428,3 @@ ALTER TABLE app.automations DROP CONSTRAINT IF EXISTS chk_automations_trigger_ty
 --> statement-breakpoint
 ALTER TABLE app.automations
   ADD CONSTRAINT chk_automations_trigger_type CHECK (trigger_type IN ('comment', 'live_comment', 'story_reply', 'story_mention', 'story_repost', 'mention', 'dm_keyword', 'first_message', 'shared_post', 'starter_question', 'ref_link', 'default_reply', 'ad_comment', 'ad_message', 'tag_added', 'tag_removed'));
---> statement-breakpoint
-ALTER TABLE app.automation_runs DROP CONSTRAINT IF EXISTS chk_automation_runs_trigger_type;
---> statement-breakpoint
-ALTER TABLE app.automation_runs
-  ADD CONSTRAINT chk_automation_runs_trigger_type CHECK (trigger_type IN ('comment', 'live_comment', 'story_reply', 'story_mention', 'story_repost', 'mention', 'dm_keyword', 'first_message', 'shared_post', 'starter_question', 'ref_link', 'default_reply', 'ad_comment', 'ad_message', 'tag_added', 'tag_removed'));
-
--- ── ROUTE row R6: the `mention` event kind (IM1, WC-2, WC-3) ────────────────────────────────────
---> statement-breakpoint
-ALTER TABLE app.instagram_webhook_events DROP CONSTRAINT IF EXISTS chk_instagram_webhook_events_kind;
---> statement-breakpoint
-ALTER TABLE app.instagram_webhook_events
-  ADD CONSTRAINT chk_instagram_webhook_events_kind CHECK (event_kind IN ('comment', 'live_comment', 'mention', 'message', 'story_reply', 'story_mention', 'shared_post', 'postback', 'ice_breaker', 'referral', 'reaction', 'echo', 'edit', 'unsent', 'seen', 'unknown'));

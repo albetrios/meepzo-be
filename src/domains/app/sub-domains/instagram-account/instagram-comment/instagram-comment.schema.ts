@@ -116,8 +116,16 @@ function instagramCommentKeysAndIndexes(table: InstagramCommentTableColumns) {
         table.id.desc(),
       )
       .where(sql`${table.deleted_at} IS NULL`),
-    // Route 175's post filter.
-    index('idx_instagram_comments_media').on(table.organization_id, table.instagram_media_id),
+    // Route 175's post filter: the account's live comments on one post, in the list's keyset order.
+    index('idx_instagram_comments_media')
+      .on(
+        table.organization_id,
+        table.channel_account_id,
+        table.instagram_media_id,
+        table.commented_at.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.deleted_at} IS NULL`),
     // The contact reference and the erase step.
     index('idx_instagram_comments_contact')
       .on(table.organization_id, table.contact_id)

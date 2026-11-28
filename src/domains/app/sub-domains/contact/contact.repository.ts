@@ -702,7 +702,6 @@ export class ContactRepository {
     return row?.count ?? 0;
   }
 
-  /** The organization's live contact with this internal id, or `null` once erased (`findLiveContact`). */
   /**
    * The account's live contact with this Instagram username (feat-instagram-engage IM1 — a mention
    * names its writer by username only), the oldest when two share it; `null` when none.
@@ -733,6 +732,7 @@ export class ContactRepository {
     return rows[0] ?? null;
   }
 
+  /** The organization's live contact with this internal id, or `null` once erased (`findLiveContact`). */
   async findLiveById({ organizationId, contactId }: ContactKey): Promise<ContactRow | null> {
     const rows = await this.db()
       .select(CONTACT_ROW_COLUMNS)

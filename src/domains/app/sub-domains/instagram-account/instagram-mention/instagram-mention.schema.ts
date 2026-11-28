@@ -45,7 +45,7 @@ const instagramMentionColumns = {
   instagram_media_id: varchar('instagram_media_id', { length: INSTAGRAM_ID_MAX_LENGTH }).notNull(),
   /** Meta's id of the comment — exactly when `source` is `comment`. */
   instagram_comment_id: varchar('instagram_comment_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
-  /** The person when she is already a contact of the account; cleared when the contact goes. */
+  /** The person when she is already a contact of the account (a contact is erased in place, CT7). */
   contact_id: bigint('contact_id', { mode: 'number' }),
   /** Personal data — emptied by the contact erase (IM5). */
   mentioned_by_username: varchar('mentioned_by_username', { length: CONTACT_USERNAME_MAX_LENGTH }),
@@ -54,12 +54,15 @@ const instagramMentionColumns = {
     length: INSTAGRAM_ID_MAX_LENGTH,
   }),
   /** The caption or comment text — at most {@link INSTAGRAM_MENTION_TEXT_MAX_CHARACTERS}; empty when the read failed. */
-  text: varchar('text', { length: INSTAGRAM_MENTION_TEXT_MAX_CHARACTERS }),
+  text: text('text'),
   /** Whether Meta answered the text read (IM2); `false` keeps the row with no text. */
   is_text_read: boolean('is_text_read').notNull().default(false),
   permalink: text('permalink'),
   media_type: varchar('media_type', { length: INSTAGRAM_MENTION_MEDIA_TYPE_MAX_LENGTH }),
-  /** The month split key — Meta's time of the caption or comment, else the event's. */
+  /**
+   * The month split key — the webhook event's time (never Meta's post time: an @mention added to an
+   * old post's caption would land in the DEFAULT part, which the upkeep never drops).
+   */
   mentioned_at: timestamp('mentioned_at', { withTimezone: true }).notNull(),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 };
@@ -80,15 +83,15 @@ function instagramMentionKeysAndIndexes(table: InstagramMentionTableColumns) {
       columns: [table.organization_id, table.channel_account_id],
       foreignColumns: [channel_accounts.organization_id, channel_accounts.id],
     }).onDelete('restrict'),
-    // `ON DELETE SET NULL (contact_id)` in the migration — Drizzle has no column-list form.
+    // RESTRICT: contacts are erased in place, never removed (CT7) — as the comments' and the runs'.
     foreignKey({
       name: 'instagram_mentions_contact_fk',
       columns: [table.organization_id, table.contact_id],
       foreignColumns: [contacts.organization_id, contacts.id],
-    }).onDelete('set null'),
+    }).onDelete('restrict'),
     // A split table's unique index carries the split key.
     uniqueIndex('idx_instagram_mentions_public_id').on(table.public_id, table.mentioned_at),
-    // Once per mention: the media, the comment (or none) and its time.
+    // The once look-up's index (the media, the comment or none); the split key rides along.
     uniqueIndex('idx_instagram_mentions_once').on(
       table.organization_id,
       table.channel_account_id,
@@ -134,6 +137,10 @@ function instagramMentionChecks(table: InstagramMentionTableColumns) {
       'chk_instagram_mentions_mentioned_by_instagram_user_id',
       sql`${table.mentioned_by_instagram_user_id} IS NULL OR ${table.mentioned_by_instagram_user_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
     ),
+    check(
+      'chk_instagram_mentions_text',
+      sql`${table.text} IS NULL OR char_length(${table.text}) <= ${sqlLiteral(INSTAGRAM_MENTION_TEXT_MAX_CHARACTERS)}`,
+    ),
     // No text without a read.
     check('chk_instagram_mentions_text_read', sql`${table.is_text_read} OR ${table.text} IS NULL`),
   ];
@@ -148,8 +155,8 @@ function instagramMentionChecks(table: InstagramMentionTableColumns) {
  * - **Split by month** of `mentioned_at` (primary key `(id, mentioned_at)`), kept 90 days
  *   (`INSTAGRAM_MENTION_KEEP_DAYS`, E-D3): the shared partition upkeep makes and drops the parts.
  * - **Keys:** the account `(organization_id, channel_account_id)` RESTRICT (an account is revoked,
- *   never deleted); the contact `(organization_id, contact_id)` `ON DELETE SET NULL (contact_id)`.
- * - **One writer:** the webhook mention processing (WC-3, K1) — once per media, comment and time.
+ *   never deleted); the contact `(organization_id, contact_id)` RESTRICT (CT7: erased in place).
+ * - **One writer:** the webhook mention processing (WC-3, K1) — once per media and comment (a look-up before the insert, whatever the time).
  *   Text never reaches a log (K2).
  * - **RLS:** the organization policy plus the retention sweep arm in `USING` only (K3).
  */

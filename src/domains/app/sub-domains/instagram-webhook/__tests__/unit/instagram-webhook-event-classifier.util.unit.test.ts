@@ -735,4 +735,19 @@ describe('the mentions change (feat-instagram-engage IM1, IM2 — ROUTE row R6)'
     });
     expect(readInstagramWebhookMention(item)).toBeNull();
   });
+
+  it("a media or comment id that is not Meta's digits (or a number past 2^53) is unknown, never read", () => {
+    for (const value of [
+      { media_id: 'abc){caption}' },
+      { media_id: 2 ** 60 },
+      { media_id: '17900000000000005', comment_id: '1,2' },
+    ]) {
+      const item = { field: 'mentions', value };
+      expect(classifyChange(item)).toMatchObject({
+        eventKind: 'unknown',
+        kindSkipReason: 'unsupported',
+      });
+      expect(readInstagramWebhookMention(item)).toBeNull();
+    }
+  });
 });

@@ -31,6 +31,7 @@ import type { InstagramMediaRow } from '@/domains/app/sub-domains/instagram-acco
 import {
   type InstagramMediaGraphItem,
   type InstagramMentionGraphText,
+  type MetaGraphUsageRecorder,
   readInstagramMediaItem,
   readInstagramMentionedComment,
   readInstagramMentionedMedia,
@@ -41,6 +42,8 @@ import {
   readInstagramWebhookMention,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { isMetaTokenRefused } from '@/domains/app/sub-domains/channel-connection/channel-connection-error.util.js';
+import type { InstagramSendAccessService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-access.service.js';
 import type { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
 import type { AutomationService } from '@/domains/app/sub-domains/automation/automation.service.js';
 import type { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
@@ -171,6 +174,13 @@ export interface InstagramWebhookIntakeServices {
    * event's unit; absent (older unit tests) → a mention is skipped `unsupported`.
    */
   instagramMentionService?: Pick<InstagramMentionService, 'recordMention'> | undefined;
+  /**
+   * The mention read's usage (MC19, feat-instagram-engage review): the account's send access, its
+   * pace and usage recorder; absent (older unit tests) → the read records no usage.
+   */
+  instagramSendAccessService?:
+    | Pick<InstagramSendAccessService, 'readSendAccess' | 'readSendPace' | 'buildUsageRecorder'>
+    | undefined;
   instagramOutgoingMessageService: Pick<
     InstagramOutgoingMessageService,
     'findOwnSentMessageIds' | 'matchEchoedMessage' | 'markTappedMessageSent'
@@ -1307,9 +1317,46 @@ async function takeInMessageChange({
 }
 
 /**
+ * Whether a failed mention read may pass if tried again: Meta down or busy, the circuit open, a
+ * cut connection — anything but Meta refusing this read (an `auth` or `refused` answer).
+ */
+function isTransientMentionReadFailure(error: unknown): boolean {
+  if (error instanceof MetaGraphApiError) {
+    return error.errorClass === 'outage' || error.errorClass === 'throttled';
+  }
+  return true;
+}
+
+/**
+ * The mention read's usage hook (MC19): the account's usage recorder, or `'wait'` when Meta's usage
+ * says to hold every call of this account — the read is then not made. No send access service
+ * (older unit tests) → no recorder.
+ */
+async function readMentionUsage(
+  context: ClaimedEventContext,
+): Promise<MetaGraphUsageRecorder | undefined | 'wait'> {
+  const sendAccessService = context.services.instagramSendAccessService;
+  if (sendAccessService === undefined) return undefined;
+  const { scope } = context;
+  const access = await context.runInDatabaseSlot(() =>
+    sendAccessService.readSendAccess({
+      scope,
+      channelAccountPublicId: context.channelAccountPublicId,
+    }),
+  );
+  const pace = await context.runInDatabaseSlot(() =>
+    sendAccessService.readSendPace({ scope, access }),
+  );
+  if (pace.pace === 'wait') return 'wait';
+  return sendAccessService.buildUsageRecorder({ scope, access });
+}
+
+/**
  * A mention's text, read once from Meta outside any unit (feat-instagram-engage IM2), failing open:
- * `null` when the read failed, the client has no reader or the account no token. A refused token
- * breaks the account and fails the event, as the post read does (D44).
+ * `null` when the read failed for good, Meta's usage says wait, the client has no reader or the
+ * account no token. Only a refused token (code 190) breaks the account and fails the event (D44) —
+ * a permission refusal of this unverified read (owner test EO1) stores the mention without text.
+ * Meta down, busy or the circuit open is tried again while the event has tries left.
  */
 async function readMentionText({
   context,
@@ -1322,10 +1369,16 @@ async function readMentionText({
 }): Promise<InstagramMentionGraphText | null> {
   const { instagramClient } = context;
   if (account.encryptedAccessToken === null) return null;
+  const recordUsage = await readMentionUsage(context);
+  if (recordUsage === 'wait') {
+    logger.info(eventLogFields(context), 'app.instagram_webhook.mention_text_read_held');
+    return null;
+  }
   const base = {
     encryptedAccessToken: account.encryptedAccessToken,
     instagramUserId: account.instagramUserId,
     requestId: context.requestId,
+    recordUsage,
   };
   try {
     if (mention.instagramCommentId !== null) {
@@ -1343,7 +1396,8 @@ async function readMentionText({
       })) ?? null
     );
   } catch (error) {
-    await failOnTokenRefusal({ context, account, error });
+    if (isMetaTokenRefused(error)) await failOnTokenRefusal({ context, account, error });
+    if (isTransientMentionReadFailure(error) && !context.isLastAttempt) throw error;
     // The code only — never the text (K2).
     logger.warn(
       { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
@@ -1383,7 +1437,9 @@ async function takeInMention({
     return skipClaimedEvent({ context, skipReason: 'own_comment' });
   }
   const organizationId = account.instagramAccount.organizationId;
-  const mentionedAt = read?.timestamp ?? event.occurred_at ?? event.created_at;
+  // The split key is the event's time, never Meta's post time: a mention added to an old post's
+  // caption would land in the DEFAULT part, which the upkeep never drops.
+  const mentionedAt = event.occurred_at ?? event.created_at;
   const taken = await context.runInDatabaseSlot(() =>
     withAppDatabaseContext({
       scope,

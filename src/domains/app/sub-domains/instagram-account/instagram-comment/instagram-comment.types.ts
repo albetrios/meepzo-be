@@ -23,6 +23,8 @@ export interface InstagramCommentReplyInput {
 export interface InstagramCommentCaller {
   scope: OrganizationPrincipalDatabaseScope;
   userPublicId: string | null;
+  /** The HTTP request's id — every Meta call and break notice of the write carries it (tracing). */
+  requestId: string;
 }
 
 /** The comment a write is on: its account (`cha_…`) and its id (`igco_…`). */

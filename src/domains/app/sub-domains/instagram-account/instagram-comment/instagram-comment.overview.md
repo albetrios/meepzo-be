@@ -35,7 +35,8 @@ the webhook comment processing's write (WC-1).
   its reply, hide and delete state; the automation's own reply stays in the comment log and is read beside it —
   `reply_state` stores `none` or `team`, and the list shows `automation` when the log holds a sent public reply.
 - **The automation's hide (IA1):** a hide the automation sent marks the comment hidden (`is_hidden`, `hidden_at`)
-  in the run engine's result commit, matched by the channel account and Meta's comment id; no Meta call (the sender
+  in the run engine's result commit (the service is Instagram's `ChannelCommentHidePort`, wired as the engine's
+  `commentHidePorts`, AR6), matched by the channel account and Meta's comment id; no Meta call (the sender
   made it). A comment not in the inbox (its month part dropped after 90 days, never stored), deleted or already
   hidden (the team's `hidden_at` kept) changes nothing. Route 178 then unhides it on Meta like any hidden comment.
 - **Meta first (K4):** nothing changes in the row unless Meta answered; Meta's `190` breaks the connection

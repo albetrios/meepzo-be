@@ -418,6 +418,34 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
           const [listed] = await listComments();
           expect(listed?.automation_reply).toMatchObject({ text: sent });
         });
+
+        it('an automation hide shows the comment hidden; route 178 then unhides it on Instagram (AR6, RC-2, RC-3)', async () => {
+          await hidingGuide();
+          const commentId = await riyaComments('GUIDE');
+
+          const [hidden] = await listComments();
+          expect(hidden).toMatchObject({ is_hidden: true });
+          const unhide = await injectAuthenticated(app, {
+            method: 'POST',
+            url: testApiPath(
+              `/app/social/instagram/accounts/${flow.account.publicId}/comments/${hidden?.id}/unhide`,
+            ),
+            token: flow.team.editorToken,
+          });
+          expect(unhide.statusCode).toBe(200);
+          expect((unhide.json() as { data: CommentAnswer }).data.is_hidden).toBe(false);
+          // Instagram was called: the automation's hide, then the team's unhide.
+          expect(
+            driver.calls
+              .filter((call) => call.kind === 'hide_comment')
+              .map((call) => [call.path, call.body.hide]),
+          ).toEqual([
+            [commentId, 'true'],
+            [commentId, 'false'],
+          ]);
+          const [shown] = await listComments();
+          expect(shown).toMatchObject({ is_hidden: false });
+        });
       },
     );
 

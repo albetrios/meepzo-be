@@ -11,6 +11,7 @@ import type {
   AnalyticsDayCountValues,
   ChannelActivityCursor,
   ChannelAnswerDelay,
+  ChannelCommentHidePorts,
   ChannelInboundBacklogPorts,
   ChannelMessageResultInput,
   ChannelMessageStep,
@@ -174,6 +175,12 @@ export interface AutomationRunServiceDependencies {
    * channel → nothing holds it.
    */
   inboundBacklogPorts?: ChannelInboundBacklogPorts;
+  /**
+   * The channels' comment inbox ports (fix-instagram-automation-test-run AR6): a hide the automation
+   * sent marks the stored comment hidden, in the result's commit. Absent for a channel → the comment
+   * log alone records the hide.
+   */
+  commentHidePorts?: ChannelCommentHidePorts;
 }
 
 /**
@@ -683,6 +690,7 @@ export class AutomationRunService {
           await this.applyCommentStepResult({
             unit: { ...repositories, organizationId: input.organizationId },
             run,
+            automation,
             step: input.step,
             input,
           });
@@ -2542,16 +2550,21 @@ export class AutomationRunService {
   /**
    * A public reply's or hide's result (fix-instagram-automation-test-run AR1): the comment log's
    * columns for any run that still exists — open, completed, cancelled, failed or expired. It never
-   * moves the run.
+   * moves the run. A `sent` hide also marks the run's trigger comment hidden in the channel's comment
+   * inbox (AR6), in the same unit; a comment not in the inbox changes nothing.
    */
   private async applyCommentStepResult({
     unit,
     run,
+    automation,
     step,
     input,
   }: {
-    unit: Pick<AutomationRunUnit, 'commentLogs' | 'organizationId'>;
+    unit: Pick<AutomationRunRepositories, 'commentLogs' | 'databaseHandle'> & {
+      organizationId: number;
+    };
     run: AutomationRunRow;
+    automation: AutomationRow;
     step: 'public_reply' | 'hide_comment';
     input: ChannelMessageResultInput;
   }): Promise<void> {
@@ -2565,6 +2578,17 @@ export class AutomationRunService {
         at: input.occurredAt,
         text: input.text ?? null,
       }),
+    });
+    if (step !== 'hide_comment' || input.result !== 'sent') return;
+    if (run.trigger_instagram_comment_id === null) return;
+    const commentInbox =
+      this.dependencies.commentHidePorts?.[automation.channel as ChannelAccountChannel];
+    await commentInbox?.recordAutomationHide({
+      databaseHandle: unit.databaseHandle,
+      organizationId: unit.organizationId,
+      channelAccountId: input.channelAccountId,
+      commentId: run.trigger_instagram_comment_id,
+      hiddenAt: input.occurredAt,
     });
   }
 

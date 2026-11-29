@@ -24,6 +24,10 @@ import {
   AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
 } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import { InstagramCommentRepository } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
+import {
+  InstagramCommentService,
+  type InstagramCommentServiceDependencies,
+} from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
 import type { AutomationRunEvent } from '@/domains/app/sub-domains/automation/automation-run/automation-run.types.js';
 import {
   type ContactFixtureRow,
@@ -157,6 +161,10 @@ describe('AutomationRunService (database, recording sending port)', () => {
       replyStateService: new AutomationReplyStateService(new AutomationReplyStateRepository()),
       sendingPorts: { instagram: port },
       drawInteger: (maxExclusive) => Math.min(draws.shift() ?? 0, maxExclusive - 1),
+      // fix-instagram-automation-test-run AR6: the comment inbox's hide.
+      commentHidePorts: {
+        instagram: new InstagramCommentService({} as InstagramCommentServiceDependencies),
+      },
     });
   });
 
@@ -474,6 +482,70 @@ describe('AutomationRunService (database, recording sending port)', () => {
         expect(page.items[0]?.automation_reply).toMatchObject({
           text: '@jordan.lee Sent you a DM!',
         });
+      });
+
+      it('AR6: a sent hide marks her stored comment hidden in the result’s commit (an open run, never moved); a skipped or failed one does not', async () => {
+        /** Her comment as the inbox stored it (WC-1). */
+        async function storeComment(commentId: string): Promise<string> {
+          const publicId = generatePublicId('instagramComment');
+          await getOperatorDatabase().execute(sql`
+            INSERT INTO app.instagram_comments
+              (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+               contact_id, commenter_username, text, commented_at)
+            VALUES (${publicId}, ${organization.id}, ${account.channel_account_id}, ${POST},
+                    ${commentId}, ${contact.id}, 'jordan.lee', 'guide please', now())`);
+          return publicId;
+        }
+        async function hiddenOf(publicId: string) {
+          const rows = await getOperatorDatabase().execute<{
+            is_hidden: boolean;
+            hidden_at: string | null;
+          }>(
+            sql`SELECT is_hidden, hidden_at FROM app.instagram_comments WHERE public_id = ${publicId}`,
+          );
+          return rows.rows[0];
+        }
+
+        // Open run: the hide is still waiting; a failed hide leaves the comment shown.
+        const { commentId, run } = await replyingRun();
+        const publicId = await storeComment(commentId);
+        await report('hide_comment', 'failed', 'rejected');
+        await report('hide_comment', 'skipped', 'deleted_comment');
+        expect(await hiddenOf(publicId)).toMatchObject({ is_hidden: false, hidden_at: null });
+        expect((await readRunRow(run.id))?.status).toBe('waiting');
+        await report('hide_comment', 'sent');
+        const hidden = await hiddenOf(publicId);
+        expect(hidden?.is_hidden).toBe(true);
+        expect(hidden?.hidden_at).not.toBeNull();
+        expect((await readRunRow(run.id))?.status).toBe('waiting');
+      });
+
+      it('AR6: a hide sent after the run was cancelled still marks the comment hidden', async () => {
+        const { commentId, run } = await replyingRun();
+        const publicId = generatePublicId('instagramComment');
+        await getOperatorDatabase().execute(sql`
+          INSERT INTO app.instagram_comments
+            (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+             contact_id, commenter_username, text, commented_at)
+          VALUES (${publicId}, ${organization.id}, ${account.channel_account_id}, ${POST},
+                  ${commentId}, ${contact.id}, 'jordan.lee', 'guide please', now())`);
+        await withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            service.cancelContactOpenRuns({
+              organizationId: organization.id,
+              contactId: contact.id,
+              reason: 'contact_excluded',
+              databaseHandle,
+            }),
+        });
+        await report('hide_comment', 'sent');
+        const rows = await getOperatorDatabase().execute<{ is_hidden: boolean }>(
+          sql`SELECT is_hidden FROM app.instagram_comments WHERE public_id = ${publicId}`,
+        );
+        expect(rows.rows[0]?.is_hidden).toBe(true);
+        expect((await readRunRow(run.id))?.status).toBe('cancelled');
+        expect(await onlyLog()).toMatchObject({ hide_status: 'sent', hide_skip_reason: null });
       });
 
       it('a cancelled run: the reply and hide skipped after it ended keep their reasons; the run stays cancelled', async () => {

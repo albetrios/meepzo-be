@@ -68,7 +68,7 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 | R9 | Reply / hide results whatever the run state, the sent text, the skip reasons (§ 2 ARC1–ARC3) | sub-domain | R1 | `/be-build-requirement` | AC-6, AC-11 | Claude | done |
 | R10 | Run-start hold reasons by start type, stored and shown on the event (§ 2 ARC4, § 3 WHC2–WHC3; RC-1) | sub-domain | R2 | `/be-build-requirement` · be-api-contract-guard → be-route-schema-doc-guard → be-route-catalog (+ be-openapi-multilingual) | AC-7 | Claude | open |
 | R11 | The follow answer saved by the follow check and the profile read; the run checks live; the contact filter (§ 2 ARC5, § 5 CTC1–CTC2; RC-8) | sub-domain | — | `/be-build-requirement` | AC-5 | Claude | open |
-| R12 | An automation hide marks the comment hidden; unhide works (§ 2 ARC6; RC-2, RC-3) | sub-domain | R8 | `/be-build-requirement` | AC-9 | Claude | open |
+| R12 | An automation hide marks the comment hidden; unhide works (§ 2 ARC6; RC-2, RC-3) | sub-domain | R8 | `/be-build-requirement` | AC-9 | Claude | done |
 | R13 | A skipped event's broadcast reply, tap and chat-open (§ 3 WHC4) | sub-domain | — | `/be-build-requirement` · be-workers-events | AC-10 | Claude | open |
 | R14 | Conversation releases and route 154 wake sending (§ 4 IAC2–IAC3; RC-4–RC-6) | sub-domain | R5 | `/be-build-requirement` · be-route-schema-doc-guard | AC-13, AC-14 | Claude | open |
 | R15 | Meta readers: `subscribed_apps` by `app_id`; the mention readers answer nothing; `is_text_read` (§ 4 IAC4–IAC5, § 3 WHC5) | feature | — | `/be-build-requirement` · be-contract-test-maintainer | AC-4, AC-12 | Claude | open |

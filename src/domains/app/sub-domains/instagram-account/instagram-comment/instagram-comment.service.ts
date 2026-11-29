@@ -3,6 +3,10 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
+import type {
+  ChannelAutomationHideInput,
+  ChannelCommentHidePort,
+} from '@/domains/app/app.channel-ports.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -37,7 +41,6 @@ import {
   withoutMediaThumbnail,
 } from './instagram-comment.serializer.js';
 import type {
-  InstagramAutomationHideInput,
   InstagramCommentCaller,
   InstagramCommentListInput,
   InstagramCommentOutput,
@@ -173,7 +176,7 @@ type MetaCallOutcome =
  *   The automation's hide reaches the row through {@link InstagramCommentService.recordAutomationHide}
  *   (no Meta call: the sender already hid it), so route 178 then unhides it on Meta.
  */
-export class InstagramCommentService implements InstagramCommentRecorder {
+export class InstagramCommentService implements InstagramCommentRecorder, ChannelCommentHidePort {
   private readonly metaClient: InstagramCommentMetaClient;
 
   constructor(private readonly dependencies: InstagramCommentServiceDependencies) {
@@ -360,9 +363,10 @@ export class InstagramCommentService implements InstagramCommentRecorder {
   }
 
   /**
-   * The automation hid this comment (fix-instagram-automation-test-run IA1): the account's live
-   * comment with Meta's comment id is marked hidden at `hiddenAt`, in the caller's unit — so the
-   * list shows it hidden and route 178 unhides it on Meta like any hidden comment.
+   * The automation hid this comment (fix-instagram-automation-test-run IA1 — Instagram's
+   * `ChannelCommentHidePort`, the run engine's AR6): the account's live comment with Meta's comment
+   * id (`commentId`) is marked hidden at `hiddenAt`, in the caller's unit — so the list shows it
+   * hidden and route 178 unhides it on Meta like any hidden comment.
    *
    * @remarks
    * Algorithm: one guarded update by organization, channel account and Meta's comment id (a still
@@ -371,13 +375,13 @@ export class InstagramCommentService implements InstagramCommentRecorder {
    * part dropped after 90 days, or never stored) or already hidden (the team's `hidden_at` kept)
    * changes nothing — answers `false`; no Meta call (the sender made it).
    */
-  async recordAutomationHide(input: InstagramAutomationHideInput): Promise<boolean> {
+  async recordAutomationHide(input: ChannelAutomationHideInput): Promise<boolean> {
     return createWorkerInstagramCommentRepository(
       input.databaseHandle,
     ).markHiddenByInstagramCommentId({
       organizationId: input.organizationId,
       channelAccountId: input.channelAccountId,
-      instagramCommentId: input.instagramCommentId,
+      instagramCommentId: input.commentId,
       hiddenAt: input.hiddenAt,
     });
   }

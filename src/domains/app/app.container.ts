@@ -125,7 +125,7 @@ import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repositor
 import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { BroadcastFeatureCheck } from './sub-domains/broadcast/broadcast.types.js';
-import type { ChannelSendingPorts } from './app.channel-ports.js';
+import type { ChannelCommentHidePorts, ChannelSendingPorts } from './app.channel-ports.js';
 import { InstagramSendLaneRepository } from './sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
@@ -798,6 +798,7 @@ function createAutomationServices({
   broadcastRecipientService,
   attachmentUploads,
   conversationErasureService,
+  commentHidePorts,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
@@ -812,6 +813,8 @@ function createAutomationServices({
   channelSendingPorts: ChannelSendingPorts;
   /** Broadcast recipients (7.C, R23) — the contact erase and pause steps. */
   broadcastRecipientService: BroadcastRecipientService;
+  /** The channels' comment inboxes (fix-instagram-automation-test-run AR6) — the run engine's hide. */
+  commentHidePorts: ChannelCommentHidePorts;
 }) {
   // The automation delete's hook (AU16): every step registered here runs inside route 31's
   // transaction, after the soft delete, and answers how many open runs it cancelled. Sub-domain 4.B
@@ -883,6 +886,8 @@ function createAutomationServices({
     dayCounts: addAnalyticsDayCounts,
     // fix-dm-engine-hardening AU3: her answer still waiting in Instagram's intake holds the 7-day expiry.
     inboundBacklogPorts: { instagram: instagramInboundBacklogPort },
+    // fix-instagram-automation-test-run AR6: an automation's hide marks the comment hidden.
+    commentHidePorts,
   });
   automationOpenRunCancelSteps.push((input) =>
     automationRunService.cancelAutomationOpenRuns(input),
@@ -1460,6 +1465,7 @@ export function createAppContainer({
     messageFilePort,
     channelSendingPorts,
     broadcastRecipientService,
+    commentHidePorts: { instagram: conversations.instagramCommentService },
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,

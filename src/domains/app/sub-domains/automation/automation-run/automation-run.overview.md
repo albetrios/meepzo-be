@@ -68,6 +68,10 @@ reader (the contact's "what happened").
   never moves the run. A `sent` reply writes `public_reply_at` and `public_reply_text` — the text exactly
   as it was sent, which the channel passes with the result (`ChannelMessageResultInput.text`; a reply
   proved sent late carries none, so the column stays empty).
+- **An automation hide marks the comment hidden** (AR6): a `sent` hide — open run or ended — also calls the
+  channel's comment inbox (`ChannelCommentHidePort.recordAutomationHide`, Instagram's comment service, IA1)
+  with the run's trigger comment id, in the same commit; a comment not in the inbox changes nothing, and the
+  team's unhide (route 178) then works as for any hidden comment.
 - **Counts** (AU27, AC-6.22): `runs_started` at the start, a hello tap `taps`, her first text while the
   run waits for the hello's tap `typed_answers` — per hello version — in the event's commit, through
   `AutomationCountService.increment`; they have no key to a run, so they outlive the part drops.

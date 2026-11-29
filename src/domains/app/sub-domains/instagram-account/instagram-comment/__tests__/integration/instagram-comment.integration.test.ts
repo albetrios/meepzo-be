@@ -439,7 +439,7 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
               databaseHandle,
               organizationId: team.organization.id,
               channelAccountId,
-              instagramCommentId,
+              commentId: instagramCommentId,
               hiddenAt,
             }),
         });

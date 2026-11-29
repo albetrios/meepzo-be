@@ -122,6 +122,18 @@ const BROADCAST_REPLY_KINDS: ReadonlySet<string> = new Set([
   'referral',
 ]);
 
+/**
+ * The skip reasons that still count her event for her broadcast (fix-instagram-automation-test-run
+ * WH3, D6): her tap's proof, the tap, her reply and her chat opening are recorded though no
+ * automation runs. `erased`, `unsent` and `own_comment` never count — the event is not hers to
+ * count; `edit` and `unsupported` are no reply or tap, so the block's own kind checks pass them by.
+ */
+const BROADCAST_COUNTED_SKIP_REASONS: ReadonlySet<InstagramWebhookEventSkipReason> = new Set([
+  'automation_disabled',
+  'flood',
+  'account_disconnected',
+]);
+
 /** Postgres's `deadlock_detected` and `serialization_failure` — retried like a lock timeout (WH12). */
 const RETRIED_LOCK_ERROR_CODES: ReadonlySet<string> = new Set(['40P01', '40001']);
 
@@ -569,13 +581,14 @@ async function prepareEvent({
       decision = { status: 'skipped', skipReason: 'flood' };
     }
   }
+  // Read inside a flood too: her chat opening still counts for her broadcast (WH3), and it never
+  // opens one while the owner is chatting with her.
   if (
-    decision.status === 'processed' &&
-    (dispatch.inboundKind === 'message' ||
-      dispatch.inboundKind === 'story_reply' ||
-      dispatch.inboundKind === 'story_mention' ||
-      dispatch.inboundKind === 'shared_post' ||
-      (dispatch.inboundKind === 'referral' && dispatch.carriedMessage !== null))
+    dispatch.inboundKind === 'message' ||
+    dispatch.inboundKind === 'story_reply' ||
+    dispatch.inboundKind === 'story_mention' ||
+    dispatch.inboundKind === 'shared_post' ||
+    (dispatch.inboundKind === 'referral' && dispatch.carriedMessage !== null)
   ) {
     isOwnerChatting = await readIsOwnerChatting({
       context,
@@ -1021,8 +1034,10 @@ async function recordIgnoredReason({
 
 /**
  * The part of the event's transaction after her contact is recorded (WH12 step 3, WH13, WH16): a
- * stop word opts her out first (even inside a flood); a skipped event or a reaction stops there;
- * else the run engine's entry point (automation → runs, the one lock order).
+ * stop word opts her out first (even inside a flood); a skipped event starts no run — one skipped
+ * `automation_disabled`, `flood` or `account_disconnected` still counts for her broadcast
+ * (fix-instagram-automation-test-run WH3); a reaction stops there; else the run engine's entry
+ * point (automation → runs, the one lock order), then her broadcast.
  */
 async function decideAfterContact({
   context,
@@ -1046,10 +1061,22 @@ async function decideAfterContact({
     });
     return { handling: 'opted_out', runPublicIds: [] };
   }
-  if (prepared.decision.status === 'skipped') return { handling: null, runPublicIds: [] };
+  if (prepared.decision.status === 'skipped') {
+    if (BROADCAST_COUNTED_SKIP_REASONS.has(prepared.decision.skipReason)) {
+      // WH3 (D6): no run, but her tap and her reply still count for her broadcast.
+      const broadcastTap = await readTapBeforeEngine({ context, prepared, databaseHandle });
+      await recordBroadcastActivity({
+        context,
+        prepared,
+        databaseHandle,
+        contactId: recorded.contact.id,
+        broadcastTap,
+      });
+    }
+    return { handling: null, runPublicIds: [] };
+  }
   if (prepared.dispatch.inboundKind === 'reaction')
     return { handling: 'reaction', runPublicIds: [] };
-  const organizationId = prepared.account.instagramAccount.organizationId;
   const broadcastTap = await readTapBeforeEngine({ context, prepared, databaseHandle });
   const handled = await callRunEngine({
     context,
@@ -1065,6 +1092,37 @@ async function decideAfterContact({
   });
   if (handled?.outcome === 'account_unavailable') throw new AccountUnavailableDuringIntake();
   await recordIgnoredReason({ context, handled });
+  await recordBroadcastActivity({
+    context,
+    prepared,
+    databaseHandle,
+    contactId: recorded.contact.id,
+    broadcastTap,
+  });
+  return { handling: handled?.outcome ?? 'ignored', runPublicIds: handled?.runPublicIds ?? [] };
+}
+
+/**
+ * Her event's broadcast bookkeeping, in the event's unit after the engine (or in its place when the
+ * event was skipped but still counts — WH3): a broadcast button's tap adds to its `taps`; a chat
+ * message records her reply and her chat opening. Each write is set once (the event is final once;
+ * a reply sets `replied_at` only where it is unset).
+ */
+async function recordBroadcastActivity({
+  context,
+  prepared,
+  databaseHandle,
+  contactId,
+  broadcastTap,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  databaseHandle: WorkerDatabaseHandle;
+  contactId: number;
+  broadcastTap: { broadcastId: number } | null;
+}): Promise<void> {
+  const { services } = context;
+  const organizationId = prepared.account.instagramAccount.organizationId;
   if (broadcastTap !== null) {
     // The broadcast's `taps` + 1 (§ 7.A.10) — after the engine, in the one lock order.
     await services.broadcastRecipientService.recordBroadcastTap({
@@ -1073,26 +1131,24 @@ async function decideAfterContact({
       broadcastId: broadcastTap.broadcastId,
     });
   }
-  if (BROADCAST_REPLY_KINDS.has(prepared.dispatch.inboundKind)) {
-    // Her reply after a broadcast (BC17) — after the engine, so the lock order stays contact →
-    // automation → runs, then her recipients.
-    await services.broadcastRecipientService.recordContactReply({
-      databaseHandle,
-      organizationId: prepared.account.instagramAccount.organizationId,
-      contactId: recorded.contact.id,
-      repliedAt: prepared.occurredAt,
-    });
-    // Her chat opened: a "when her chat opens" broadcast she matches makes her row (BC17, R47) —
-    // after the engine, so a run it just started holds her (an open-run key) and she waits.
-    await services.broadcastRecipientService.handleChatOpened({
-      databaseHandle,
-      organizationId: prepared.account.instagramAccount.organizationId,
-      channelAccountId: prepared.account.channelAccountId,
-      contactId: recorded.contact.id,
-      isOwnerChatting: prepared.isOwnerChatting,
-    });
-  }
-  return { handling: handled?.outcome ?? 'ignored', runPublicIds: handled?.runPublicIds ?? [] };
+  if (!BROADCAST_REPLY_KINDS.has(prepared.dispatch.inboundKind)) return;
+  // Her reply after a broadcast (BC17) — after the engine, so the lock order stays contact →
+  // automation → runs, then her recipients.
+  await services.broadcastRecipientService.recordContactReply({
+    databaseHandle,
+    organizationId,
+    contactId,
+    repliedAt: prepared.occurredAt,
+  });
+  // Her chat opened: a "when her chat opens" broadcast she matches makes her row (BC17, R47) —
+  // after the engine, so a run it just started holds her (an open-run key) and she waits.
+  await services.broadcastRecipientService.handleChatOpened({
+    databaseHandle,
+    organizationId,
+    channelAccountId: prepared.account.channelAccountId,
+    contactId,
+    isOwnerChatting: prepared.isOwnerChatting,
+  });
 }
 
 /**
@@ -2045,7 +2101,9 @@ function countEventOutcome({
  *   the owner's quiet time (WH10); (3) **one transaction**: the guarded mark first (0 rows → done
  *   already, stop), her contact (`recordInboundContactEvent` — the lock order's first lock, WH26), a
  *   stop word's opt-out, then the run engine's entry point (automation → runs; the message rows
- *   through the engine's sending port); an echo instead matches our own unconfirmed message (6) or
+ *   through the engine's sending port), then her broadcast's tap / reply / chat opening — which a
+ *   skipped `automation_disabled` / `flood` event still records without the engine
+ *   (fix-instagram-automation-test-run WH3; never `erased` / `unsent`); an echo instead matches our own unconfirmed message (6) or
  *   starts the quiet time; (4) after the commit, a new contact's profile read as a low-priority
  *   task (S11). After the batch, one follow-up job (comments: every slot, the lowest priority while
  *   over 500 wait). **Per conversation** (`messages` with `FAIR_SENDING_ENABLED`,

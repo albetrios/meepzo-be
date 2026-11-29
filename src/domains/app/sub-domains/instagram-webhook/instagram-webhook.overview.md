@@ -218,9 +218,14 @@ service.
   `skipped account_disconnected`, the switch off → `skipped automation_disabled`; an `error` account
   is taken in, WH3), the flood count (more than 20 of her message events a minute → `skipped flood`,
   WH16; a stop word still opts her out), the owner's quiet time (an echo of hers in 6 hours that is
-  not ours, WH10), a commented post not stored yet (fail-open Meta read — its publish time for `between` and
+  not ours, WH10 — read inside a flood too), a commented post not stored yet (fail-open Meta read — its publish time for `between` and
   "next post", its row for the missed-comment watch; kept at R41, P315), a late comment's time (R39's reader, failing open). A new contact's profile is a
   `contact-profile` task after the commit (S11).
+- **A skipped event of hers still counts for her broadcast** (fix-instagram-automation-test-run WH3,
+  D6): skipped `automation_disabled` or `flood` (and `account_disconnected`, should one reach the
+  transaction), her tap's proof (`unknown` → `sent`), the broadcast's `taps`, her reply and her chat
+  opening are recorded in the event's unit as for a processed event; no run starts and the event
+  stays `skipped` with its reason. Skipped `erased`, `unsent` or `own_comment`, nothing is recorded.
 - **Failures** (WH12): a deadlock or lock timeout retries the transaction 3 times; Postgres
   unreachable gives the claim back without a try; a refusal fails the event at once (no
   `next_attempt_at`); the 5th failed try fails it with `next_attempt_at` an hour later (the pick-up

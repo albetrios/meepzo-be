@@ -5,8 +5,8 @@ import {
   MESSAGE_MONTH_COUNT_KEEP_MONTHS,
 } from '@/shared/constants/instagram.constants.js';
 import { createRetentionInstagramAttachmentRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-attachment/instagram-attachment.repository.js';
-import { INSTAGRAM_ECHO_HOLD_MINUTES } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.constants.js';
-import { createRetentionInstagramUnmatchedEchoRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-unmatched-echo.repository.js';
+import { INSTAGRAM_ECHO_HOLD_MINUTES } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
+import { createRetentionInstagramUnmatchedEchoRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.repository.js';
 import { CONTACT_BULK_ACTION_KEEP_DAYS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { createRetentionContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
 import { CHANNEL_CONNECTION_CHECK_KEEP_DAYS } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';

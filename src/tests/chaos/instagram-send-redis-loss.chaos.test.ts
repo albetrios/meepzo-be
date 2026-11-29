@@ -8,7 +8,7 @@ import {
   WORKER_REDIS_MARKER_KEY,
 } from '@/infrastructure/queue/worker-runtime/worker-redis-watch.js';
 import { buildLaneHarness } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-lane-harness.factory.js';
-import { readInstagramMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+import { readInstagramOutgoingMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
@@ -166,7 +166,7 @@ describe('Chaos resilience: Redis lost mid-send — gate 1 fails open to Postgre
     // 3 are used, so it keeps waiting and Meta is never called.
     await harness.turn('slow');
     expect(meta.count()).toBe(3);
-    let messages = await readInstagramMessages(organization.id);
+    let messages = await readInstagramOutgoingMessages(organization.id);
     expect(messages.map((row) => row.status)).toEqual(['sent', 'sent', 'sent', 'waiting']);
 
     // Redis comes back empty (a replaced instance: every key of this namespace gone, the marker too).
@@ -192,7 +192,7 @@ describe('Chaos resilience: Redis lost mid-send — gate 1 fails open to Postgre
     // The fourth DM's next turn with Redis back: still held by the hour, never sent.
     await harness.turn('slow');
     expect(meta.count()).toBe(3);
-    messages = await readInstagramMessages(organization.id);
+    messages = await readInstagramOutgoingMessages(organization.id);
     expect(messages.map((row) => row.status)).toEqual(['sent', 'sent', 'sent', 'waiting']);
     // Each delivered DM holds its own call's id: one call per DM, none twice.
     expect(messages.slice(0, 3).map((row) => row.instagram_message_id)).toEqual(meta.messageIds);

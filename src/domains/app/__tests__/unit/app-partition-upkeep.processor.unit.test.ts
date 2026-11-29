@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The shared partition upkeep's processor (feat-instagram-dm-sending WC-55, WHC13; P92, S17): the
- * eight tables in order under the upkeep's maintenance scope, the gauges, and the alerts; with
+ * nine tables in order under the upkeep's maintenance scope, the gauges, and the alerts; with
  * `SCALED_SWEEPS_ENABLED` (fix-dm-engine-hardening AW1, AW2, AW4, WC-16, WC-18) 60 days ahead and
  * one part per call, repeated while parts remain; without it the previous single call.
  */
@@ -107,10 +107,10 @@ describe('runAppPartitionUpkeepJob', () => {
     setGaugesMock.mockReset();
   });
 
-  it('visits the eight tables in order — messages and run events before runs — with their keep times, 60 days ahead and one part per call (AW1, AW2, AW4)', async () => {
+  it('visits the nine tables in order — messages and run events before runs — with their keep times, 60 days ahead and one part per call (AW1, AW2, AW4)', async () => {
     const reports = await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(reports).toHaveLength(8);
+    expect(reports).toHaveLength(9);
     expect(
       state.calls.map(({ table, makeAheadDays, keepDays, drop, partChangeLimit }) => [
         table,
@@ -123,9 +123,10 @@ describe('runAppPartitionUpkeepJob', () => {
       ['app.instagram_webhook_events', 60, 8, true, 1],
       ['app.instagram_webhook_event_keys', 60, 8, true, 1],
       ['app.instagram_send_attempts', 60, 8, true, 1],
-      ['app.instagram_messages', 60, 30, true, 1],
+      ['app.instagram_outgoing_messages', 60, 30, true, 1],
       ['app.broadcast_recipients', 60, 98, true, 1],
       ['app.automation_comment_logs', 60, 90, true, 1],
+      ['app.instagram_conversation_messages', 60, 365, true, 1],
       ['app.automation_run_events', 60, 98, true, 1],
       ['app.automation_runs', 60, 98, true, 1],
     ]);
@@ -140,7 +141,7 @@ describe('runAppPartitionUpkeepJob', () => {
 
     await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(state.calls).toHaveLength(8);
+    expect(state.calls).toHaveLength(9);
     expect(state.calls.every((call) => call.makeAheadDays === 14)).toBe(true);
     expect(state.calls.every((call) => call.partChangeLimit === null)).toBe(true);
     expect(state.calls.filter((call) => !call.drop).map((call) => call.table)).toEqual([
@@ -181,15 +182,15 @@ describe('runAppPartitionUpkeepJob', () => {
   });
 
   it('leaves the rest for the next round after a lock timeout, or when a call changed nothing (AW2)', async () => {
-    state.callReports.set('app.instagram_messages', [
+    state.callReports.set('app.instagram_outgoing_messages', [
       {
-        ...baseReport('app.instagram_messages'),
+        ...baseReport('app.instagram_outgoing_messages'),
         dropped_parts: 1,
         lock_timeouts: 1,
         remaining_parts: 3,
-        failed_drops: ['instagram_messages_p2026w01'],
+        failed_drops: ['instagram_outgoing_messages_p2026w01'],
       },
-      { ...baseReport('app.instagram_messages'), dropped_parts: 1 },
+      { ...baseReport('app.instagram_outgoing_messages'), dropped_parts: 1 },
     ]);
     state.callReports.set('app.automation_runs', [
       { ...baseReport('app.automation_runs'), remaining_parts: 4 },
@@ -198,7 +199,9 @@ describe('runAppPartitionUpkeepJob', () => {
 
     await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(state.calls.filter((call) => call.table === 'app.instagram_messages')).toHaveLength(1);
+    expect(
+      state.calls.filter((call) => call.table === 'app.instagram_outgoing_messages'),
+    ).toHaveLength(1);
     expect(state.calls.filter((call) => call.table === 'app.automation_runs')).toHaveLength(1);
   });
 
@@ -209,8 +212,8 @@ describe('runAppPartitionUpkeepJob', () => {
   });
 
   it('sets the three gauges per table', async () => {
-    state.reports.set('app.instagram_messages', {
-      ...baseReport('app.instagram_messages'),
+    state.reports.set('app.instagram_outgoing_messages', {
+      ...baseReport('app.instagram_outgoing_messages'),
       ready_days: 26,
       default_rows: 2,
       oldest_overdue_seconds: 40,
@@ -218,9 +221,9 @@ describe('runAppPartitionUpkeepJob', () => {
 
     await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(setGaugesMock).toHaveBeenCalledTimes(8);
+    expect(setGaugesMock).toHaveBeenCalledTimes(9);
     expect(setGaugesMock).toHaveBeenCalledWith({
-      table: 'app.instagram_messages',
+      table: 'app.instagram_outgoing_messages',
       readyDays: 26,
       defaultRows: 2,
       oldestOverdueSeconds: 40,
@@ -273,11 +276,11 @@ describe('runAppPartitionUpkeepJob', () => {
   });
 
   it('runs the other tables when one fails, then throws naming it', async () => {
-    state.failingTable = 'app.instagram_messages';
+    state.failingTable = 'app.instagram_outgoing_messages';
 
     await expect(runAppPartitionUpkeepJob({ mode: 'drop' })).rejects.toThrow(
-      'app partition upkeep failed for app.instagram_messages',
+      'app partition upkeep failed for app.instagram_outgoing_messages',
     );
-    expect(state.calls).toHaveLength(8);
+    expect(state.calls).toHaveLength(9);
   });
 });

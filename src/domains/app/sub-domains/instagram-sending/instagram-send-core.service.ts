@@ -30,23 +30,23 @@ import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection
 import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
-import { INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS } from './instagram-message/instagram-message.constants.js';
+import { INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramAttachmentService } from './instagram-attachment/instagram-attachment.service.js';
-import type { InstagramMessageService } from './instagram-message/instagram-message.service.js';
+import type { InstagramOutgoingMessageService } from './instagram-outgoing-message/instagram-outgoing-message.service.js';
 import {
-  InstagramMessageRepository,
-  type InstagramMessageRow,
-} from './instagram-message/instagram-message.repository.js';
+  InstagramOutgoingMessageRepository,
+  type InstagramOutgoingMessageRow,
+} from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import {
   type InstagramSendAttemptKey,
   InstagramSendAttemptRepository,
-} from './instagram-message/instagram-send-attempt.repository.js';
+} from './instagram-outgoing-message/instagram-send-attempt.repository.js';
 import type {
-  InstagramMessageChannel,
-  InstagramMessageReason,
+  InstagramOutgoingMessageChannel,
+  InstagramOutgoingMessageReason,
   InstagramSendAttemptCountGroup,
-} from './instagram-message/instagram-message.constants.js';
-import type { InstagramSendResultInput } from './instagram-message/instagram-message.types.js';
+} from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
+import type { InstagramSendResultInput } from './instagram-outgoing-message/instagram-outgoing-message.types.js';
 import type { InstagramSendAccessService } from './instagram-send-access.service.js';
 import {
   classifyInstagramSendError,
@@ -116,6 +116,7 @@ import {
   allAccountsReleaseAt,
   type SendingStateService,
 } from './sending-state.service.js';
+import type { InstagramAccountExtensionService } from '@/domains/app/sub-domains/instagram-account/instagram-account-extension.service.js';
 
 const SETTINGS = INSTAGRAM_SEND_CORE_SETTINGS;
 
@@ -219,7 +220,7 @@ export interface InstagramSendCoreDependencies {
     | 'listLanes'
   >;
   messageService: Pick<
-    InstagramMessageService,
+    InstagramOutgoingMessageService,
     'saveSendResult' | 'settleWaitingMessages' | 'recordProviderMessageId' | 'settleProvenResend'
   >;
   gateService: Pick<
@@ -249,6 +250,12 @@ export interface InstagramSendCoreDependencies {
     | ((scope: OrganizationPrincipalDatabaseScope) => Promise<MessageQuotaPeriodKey | undefined>)
     | undefined;
   breakPort: InstagramSendBreakPort;
+  /**
+   * Stores a send's own `access_off` answer as the account's `message_access = off`
+   * (feat-meta-connect-flow IG1, 3.10) — the Instagram account's extension service; absent in a test
+   * that leaves it out.
+   */
+  messageAccessPort?: Pick<InstagramAccountExtensionService, 'recordMessageAccess'> | undefined;
   /** Each lane's own rules (R43 slow / reply, R44 fast, R45 broadcast); a lane without rules sends nothing. */
   laneRules: Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
   producers?: InstagramSendTicketProducers | undefined;
@@ -283,7 +290,7 @@ export interface InstagramSendCoreDependencies {
 }
 
 /** The count group of a message (SN3): `none` for follow checks and hides. */
-function countGroupOf(message: InstagramMessageRow): InstagramSendAttemptCountGroup {
+function countGroupOf(message: InstagramOutgoingMessageRow): InstagramSendAttemptCountGroup {
   if (message.channel === null || message.channel === 'comment_hide') return 'none';
   switch (message.lane) {
     case 'slow':
@@ -322,7 +329,7 @@ function defaultNextTurnAt({
 }
 
 /** A message's key from its row. */
-function keyOf(message: InstagramMessageRow): InstagramSendMessageKey {
+function keyOf(message: InstagramOutgoingMessageRow): InstagramSendMessageKey {
   return {
     organizationId: message.organization_id,
     publicId: message.public_id,
@@ -1152,7 +1159,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   > {
     const message = await withAppDatabaseContext({
       scope: target.scope,
-      callback: () => new InstagramMessageRepository().findByKey(key),
+      callback: () => new InstagramOutgoingMessageRepository().findByKey(key),
     });
     if (message === null || message.status !== 'waiting' || message.lane !== 'fast') {
       return { kind: 'drop' };
@@ -1263,7 +1270,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     const message = await context.runInDatabaseSlot(() =>
       withAppDatabaseContext({
         scope,
-        callback: () => new InstagramMessageRepository().findByKey(key),
+        callback: () => new InstagramOutgoingMessageRepository().findByKey(key),
       }),
     );
     if (message === null || message.status !== 'waiting')
@@ -1293,7 +1300,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
             scope,
             key,
             lane: message.lane as InstagramSendLane,
-            channel: message.channel as InstagramMessageChannel | null,
+            channel: message.channel as InstagramOutgoingMessageChannel | null,
             countGroup,
             hourLimit: limits.hourLimit,
             personHourLimit: limits.personHourLimit,
@@ -1361,7 +1368,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     rules: InstagramSendLaneRules;
     limits: InstagramSendLimits;
     key: InstagramSendMessageKey;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     context: InstagramSendTicketContext;
   }): Promise<InstagramSendResult> {
     const { scope } = target;
@@ -1423,7 +1430,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     rules: InstagramSendLaneRules;
     limits: InstagramSendLimits;
     key: InstagramSendMessageKey;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     countGroup: InstagramSendAttemptCountGroup;
     context: InstagramSendTicketContext;
   }): Promise<
@@ -1463,7 +1470,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         await this.skipWaiting({ scope, key, reason: composition.reason, message, context }),
       );
     }
-    const channel = message.channel as InstagramMessageChannel | null;
+    const channel = message.channel as InstagramOutgoingMessageChannel | null;
     const file = await this.resolveAttachment({
       target,
       access,
@@ -1521,7 +1528,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }: {
     rules: InstagramSendLaneRules;
     scope: OrganizationPrincipalDatabaseScope;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     access: InstagramSendAccess;
     context: InstagramSendTicketContext;
   }): Promise<InstagramSendComposition | null> {
@@ -1553,8 +1560,8 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     key: InstagramSendMessageKey;
-    reason: InstagramMessageReason;
-    message: InstagramMessageRow;
+    reason: InstagramOutgoingMessageReason;
+    message: InstagramOutgoingMessageRow;
     context: InstagramSendTicketContext;
   }): Promise<InstagramSendResult> {
     await context.runInDatabaseSlot(() =>
@@ -1595,7 +1602,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     target: InstagramSendLaneTarget;
     access: InstagramSendAccess;
     rules: InstagramSendLaneRules;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     attempt: InstagramSendAttemptKey;
     context: InstagramSendTicketContext;
     /**
@@ -1611,7 +1618,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       | undefined;
   }): Promise<InstagramSendResult> {
     const { scope } = target;
-    const channel = message.channel as InstagramMessageChannel | null;
+    const channel = message.channel as InstagramOutgoingMessageChannel | null;
     const settle = async ({
       reading,
       outcome: givenOutcome,
@@ -1736,7 +1743,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }: {
     target: InstagramSendLaneTarget;
     access: InstagramSendAccess;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     attempt: InstagramSendAttemptKey;
     composition: Extract<InstagramSendComposition, { kind: 'send' }>;
     file: { kind: 'ready'; attachmentId: string | null };
@@ -1750,7 +1757,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     isIdRecordedFirst?: boolean;
   }): Promise<InstagramSendResult> {
     const { scope } = target;
-    const channel = message.channel as InstagramMessageChannel | null;
+    const channel = message.channel as InstagramOutgoingMessageChannel | null;
     const { reading, instagramMessageId, answerReason, callError, durationMilliseconds } =
       await this.callMeta({
         scope,
@@ -1852,7 +1859,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }: {
     rules: InstagramSendLaneRules;
     scope: OrganizationPrincipalDatabaseScope;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     access: InstagramSendAccess;
     context: InstagramSendTicketContext;
     prepared: Extract<InstagramSendComposition, { kind: 'send' }> | undefined;
@@ -1894,11 +1901,11 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     access: InstagramSendAccess;
     call: Extract<InstagramSendComposition, { kind: 'send' }>['call'];
     attachmentId: string | null;
-    channel: InstagramMessageChannel | null;
+    channel: InstagramOutgoingMessageChannel | null;
   }): Promise<{
     reading: InstagramSendErrorReading;
     instagramMessageId: string | null;
-    answerReason: InstagramMessageReason | null;
+    answerReason: InstagramOutgoingMessageReason | null;
     callError: unknown;
     durationMilliseconds: number;
   }> {
@@ -1945,7 +1952,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     attempt: InstagramSendAttemptKey;
     instagramMessageId: string;
     context: InstagramSendTicketContext;
@@ -1987,7 +1994,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     scope: OrganizationPrincipalDatabaseScope;
     composition: Extract<InstagramSendComposition, { kind: 'send' }>;
     context: InstagramSendTicketContext;
-  }): Promise<InstagramMessageReason | null | 'failed'> {
+  }): Promise<InstagramOutgoingMessageReason | null | 'failed'> {
     const claimStep = composition.claimStep;
     if (claimStep === undefined) return null;
     const stepped = await this.untilSaved({
@@ -2009,7 +2016,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context: InstagramSendTicketContext;
     input: Omit<InstagramSendResultInput, 'isTryUsed' | 'notBefore'>;
     outcome: InstagramSendOutcome;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
   }): Promise<InstagramSendResult> {
     const retryAt =
       outcome.status === 'waiting'
@@ -2047,7 +2054,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     target: InstagramSendLaneTarget;
     access: InstagramSendAccess;
     uploadPublicId: string | null;
-    channel: InstagramMessageChannel | null;
+    channel: InstagramOutgoingMessageChannel | null;
   }): Promise<
     | { kind: 'ready'; attachmentId: string | null }
     | {
@@ -2123,7 +2130,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }: {
     context: InstagramSendTicketContext;
     input: InstagramSendResultInput;
-  }): Promise<InstagramMessageRow | null> {
+  }): Promise<InstagramOutgoingMessageRow | null> {
     try {
       return await this.retryLostDatabase({
         context,
@@ -2138,6 +2145,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
           metaMessageId: input.instagramMessageId,
           resultGroup: input.resultGroup,
           error_name: (error as Error | null)?.name,
+          error_code: getPostgresErrorCode(error),
         },
         'app.instagram_send.result_save_failed',
       );
@@ -2380,6 +2388,23 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         });
       },
     });
+    const messageAccessPort = this.dependencies.messageAccessPort;
+    if (stop.reason === 'access_off' && messageAccessPort !== undefined) {
+      // feat-meta-connect-flow 3.10: a send's own access_off answer also stores `off`.
+      await this.untilSaved({
+        context,
+        what: 'message access',
+        callback: () =>
+          messageAccessPort.recordMessageAccess({
+            scope: target.scope,
+            channelAccount: {
+              organizationId: target.organizationId,
+              channelAccountId: target.channelAccountId,
+            },
+            status: 'off',
+          }),
+      });
+    }
   }
 
   /**
@@ -2590,7 +2615,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
                 row.stop_until.getTime() <= now.getTime(),
             );
             if (candidates.length === 0) return [];
-            const withWork = await new InstagramMessageRepository().listLanesWithDueWork({
+            const withWork = await new InstagramOutgoingMessageRepository().listLanesWithDueWork({
               organizationId: target.organizationId,
               channelAccountId: target.channelAccountId,
               lanes: candidates.map((row) => row.lane as InstagramSendLane),
@@ -2642,7 +2667,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         withAppDatabaseContext({
           scope: target.scope,
           callback: () =>
-            new InstagramMessageRepository().listParkedFastMessages({
+            new InstagramOutgoingMessageRepository().listParkedFastMessages({
               organizationId: target.organizationId,
               now: new Date(),
               limit: FAIR_SENDING_SETTINGS.parkedWakeBatch,
@@ -2767,7 +2792,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context,
   }: {
     target: InstagramSendLaneTarget;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     reading: InstagramSendErrorReading;
     context: InstagramSendTicketContext;
   }): Promise<InstagramSendOutcome> {
@@ -2779,7 +2804,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       reading,
       lane: message.lane as InstagramSendLane,
       messageType: message.message_type,
-      channel: message.channel as InstagramMessageChannel | null,
+      channel: message.channel as InstagramOutgoingMessageChannel | null,
       tries: message.tries,
       connectionFailures: message.connection_failures,
       retryDeadlineAt,
@@ -2798,7 +2823,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     context,
   }: {
     target: InstagramSendLaneTarget;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
     context: InstagramSendTicketContext;
   }): Promise<Date | null> {
     if (message.channel === 'private_reply') {
@@ -2813,7 +2838,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         withAppDatabaseContext({
           scope: target.scope,
           callback: () =>
-            new InstagramMessageRepository().findLastDirectMessageReceivedAt({
+            new InstagramOutgoingMessageRepository().findLastDirectMessageReceivedAt({
               organizationId: target.organizationId,
               contactId: message.contact_id,
             }),

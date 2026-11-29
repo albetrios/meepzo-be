@@ -10,7 +10,7 @@
 --   app.broadcast_recipients   SPLIT by the ISO week (UTC, Monday) of its broadcast's start
 --                              (`broadcast_started_at` = the broadcast's `started_at`, its
 --                              `created_at` for one never started), the weekly parts of
---                              `app.fn_create_weekly_partitions` (as `app.instagram_messages`) plus a
+--                              `app.fn_create_weekly_partitions` (as `app.instagram_outgoing_messages`) plus a
 --                              DEFAULT part. Every recipient of a broadcast shares one part, so the
 --                              once-per-person key stays a real unique key:
 --                              (organization_id, broadcast_id, contact_id, broadcast_started_at) —

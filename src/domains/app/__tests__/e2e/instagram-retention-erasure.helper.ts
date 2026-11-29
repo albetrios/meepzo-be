@@ -683,7 +683,7 @@ export async function writeSendingHistory(organizationId: number): Promise<void>
     FROM app.automations WHERE organization_id = ${organizationId}`;
   // One sent opening DM per run and its call to Meta (feat-instagram-dm-sending R19, § 6.B.3).
   await operatorQuery`
-    INSERT INTO app.instagram_messages
+    INSERT INTO app.instagram_outgoing_messages
       (public_id, organization_id, channel_account_id, automation_id, automation_run_id,
        automation_run_started_at, contact_id, message_type, message_kind, lane, channel,
        is_counted_as_direct_message, status, sent_at, trigger_occurred_at)
@@ -700,7 +700,7 @@ export async function writeSendingHistory(organizationId: number): Promise<void>
       (organization_id, channel_account_id, instagram_message_id, automation_id, contact_id, lane,
        count_group, result_group)
     SELECT organization_id, channel_account_id, id, automation_id, contact_id, lane, 'open', 'sent'
-    FROM app.instagram_messages WHERE organization_id = ${organizationId}`;
+    FROM app.instagram_outgoing_messages WHERE organization_id = ${organizationId}`;
 }
 
 /**
@@ -767,4 +767,42 @@ export async function writeBroadcastHistory(organizationId: number): Promise<voi
       JOIN app.contacts c
         ON c.organization_id = b.organization_id AND c.channel_account_id = b.channel_account_id
      WHERE b.organization_id = ${organizationId}`;
+}
+
+/**
+ * One conversation per live contact, one inbound message and one team note in it (feat-instagram-inbox R2–R4)
+ * — so the organization delete is seen erasing `app.instagram_conversations`,
+ * `app.instagram_conversation_messages` and `app.instagram_conversation_notes` too, before the routes and
+ * the intake write them (R8, R9).
+ */
+export async function writeConversationHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.instagram_conversations
+      (public_id, organization_id, channel_account_id, contact_id, last_message_at, last_message_sender_type)
+    SELECT 'igcv_' || lpad(id::text, 21, '0'), organization_id, channel_account_id, id, now(), 'contact'
+      FROM app.contacts WHERE organization_id = ${organizationId} AND deleted_at IS NULL`;
+  await operatorQuery`
+    INSERT INTO app.instagram_conversation_messages
+      (public_id, organization_id, instagram_conversation_id, channel_account_id, contact_id, sender_type, kind, text, sent_at)
+    SELECT 'igcm_' || lpad(id::text, 21, '0'), organization_id, id, channel_account_id, contact_id,
+           'contact', 'text', 'Hello', now()
+      FROM app.instagram_conversations WHERE organization_id = ${organizationId}`;
+  // One team note per conversation (R4), by the organization's first member.
+  await operatorQuery`
+    INSERT INTO app.instagram_conversation_notes
+      (public_id, organization_id, instagram_conversation_id, author_membership_id, text)
+    SELECT 'igcn_' || lpad(conversation.id::text, 21, '0'), conversation.organization_id, conversation.id,
+           (SELECT id FROM tenancy.memberships WHERE organization_id = conversation.organization_id ORDER BY id LIMIT 1),
+           'Called her back'
+      FROM app.instagram_conversations AS conversation WHERE conversation.organization_id = ${organizationId}`;
+}
+
+/**
+ * One saved reply per organization (feat-instagram-inbox R5) — so the organization delete is seen erasing
+ * `app.saved_replies` too, before its routes write them (R10).
+ */
+export async function writeSavedReplyHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.saved_replies (public_id, organization_id, title, text)
+    VALUES ('svr_' || lpad(${organizationId}::text, 21, '0'), ${organizationId}, 'Thanks', 'Thanks for writing!')`;
 }

@@ -39,6 +39,14 @@ Retired by R21 (for the record): the per-conversation claim walk (D60 — rewrit
 (A6 — rewritten), the recipient and expiry plans (D57, D53 — EXPLAINed, no change), the semaphore rebuild after a
 Redis loss (D58 — the Redis-loss chaos test), the per-class circuit under a Postgres failover (D59 — no circuit opened).
 
+### 1.2 Found at the merge (D77)
+
+| # | Item | Why it waits |
+| --- | --- | --- |
+| 1 | The month-limit copy says "wait until the 1st" (`errors.json` `month_limit_reached`, `messageMonthLimitReached`), but with `BILLING_PERIOD_COUNTERS_ENABLED` on the refusal's `resets_on` is the billing period's end | the copy predates both sides; it needs a wording decision (an i18n key with the date) before the flag is switched on |
+| 2 | `createAppContainer` is 102 lines (Biome's 100-line warning) after the merge added `quotaPeriodReader` beside `entitlementService` | a warning only; splitting the container is its own change |
+| 3 | The CC3 callbacks match `provider_user_id`, which their F3 names the business integration **system user**, not the person who logged in; Meta's deauthorize / data-deletion callbacks name an app-scoped user | the callbacks still fall back to verify-before-revoke (CC1); owner test O1 of fix-meta-unified-login decides which id Meta sends |
+
 ## 2. Owner questions (answered at Close)
 
 None open — all answered at Close (2026-11-28):

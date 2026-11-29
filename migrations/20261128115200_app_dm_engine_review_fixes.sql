@@ -90,9 +90,10 @@ BEGIN
     WHEN 'instagram_webhook_events' THEN 'day'
     WHEN 'instagram_webhook_event_keys' THEN 'day'
     WHEN 'instagram_send_attempts' THEN 'day'
-    WHEN 'instagram_messages' THEN 'week'
+    WHEN 'instagram_outgoing_messages' THEN 'week'
     WHEN 'broadcast_recipients' THEN 'week'
     WHEN 'automation_comment_logs' THEN 'month'
+    WHEN 'instagram_conversation_messages' THEN 'month'
     WHEN 'automation_run_events' THEN 'month'
     WHEN 'automation_runs' THEN 'month'
   END;

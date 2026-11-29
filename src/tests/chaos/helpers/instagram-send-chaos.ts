@@ -13,13 +13,13 @@ import {
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import {
-  type InstagramMessageFixtureRow,
-  insertInstagramMessage,
-} from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+  type InstagramOutgoingMessageFixtureRow,
+  insertInstagramOutgoingMessage,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { insertLanes } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
-import type { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
-import type { InstagramMessageRow } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.repository.js';
-import { fingerprintInstagramPayload } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.util.js';
+import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
+import type { InstagramOutgoingMessageRow } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.repository.js';
+import { fingerprintInstagramPayload } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.util.js';
 import type {
   InstagramSendCall,
   InstagramSendLaneRules,
@@ -43,7 +43,7 @@ export interface ChaosSendingAccount {
 /** One waiting direct message of a sending chaos test, with her and her run. */
 export interface ChaosWaitingDirectMessage {
   contact: Awaited<ReturnType<typeof insertContact>>;
-  message: InstagramMessageFixtureRow;
+  message: InstagramOutgoingMessageFixtureRow;
   /** The text the slow lane's rules send her (unique per message, so each has its own fingerprint). */
   text: string;
 }
@@ -117,7 +117,7 @@ export async function insertChaosWaitingDirectMessage({
     automationId: sendingAccount.automationId,
     contactId: contact.id,
   });
-  const message = await insertInstagramMessage({
+  const message = await insertInstagramOutgoingMessage({
     run,
     channelAccountId: sendingAccount.account.channel_account_id,
     message_type: 'opening_message',
@@ -157,8 +157,8 @@ export function chaosSlowLaneRules({
   hourLimit = 600,
 }: {
   organization: ChaosSendingOrganization;
-  onCompose?: ((message: InstagramMessageRow) => Promise<void>) | undefined;
-  beforeCall?: ((message: InstagramMessageRow) => Promise<void>) | undefined;
+  onCompose?: ((message: InstagramOutgoingMessageRow) => Promise<void>) | undefined;
+  beforeCall?: ((message: InstagramOutgoingMessageRow) => Promise<void>) | undefined;
   /** The account's hour limit (gate 1 and gate 2 of the slow group). */
   hourLimit?: number;
 }): InstagramSendLaneRules {
@@ -166,7 +166,7 @@ export function chaosSlowLaneRules({
     readLimits: async () => ({ hourLimit, personHourLimit: null }),
     pickNextMessage: async ({ target }) => {
       const [next] = await operatorQuery<{ public_id: string; automation_run_started_at: Date }[]>`
-        SELECT public_id, automation_run_started_at FROM app.instagram_messages
+        SELECT public_id, automation_run_started_at FROM app.instagram_outgoing_messages
         WHERE channel_account_id = ${target.channelAccountId} AND lane = 'slow' AND status = 'waiting'
         ORDER BY id LIMIT 1`;
       return next === undefined
@@ -257,7 +257,7 @@ export function deliverChaosEcho({
 }: {
   /** The organization's job scope (minted by the test, as intake's job does). */
   scope: OrganizationPrincipalDatabaseScope;
-  messageService: Pick<InstagramMessageService, 'matchEchoedMessage'>;
+  messageService: Pick<InstagramOutgoingMessageService, 'matchEchoedMessage'>;
   organization: ChaosSendingOrganization;
   sendingAccount: ChaosSendingAccount;
   directMessage: ChaosWaitingDirectMessage;

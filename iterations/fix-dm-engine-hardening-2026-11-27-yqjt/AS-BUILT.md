@@ -183,6 +183,17 @@ from a function argument in `sweep-load.js`'s `readDutyGauge`. The commit after 
 parsing instead, with the same results on a sample Prometheus body. `security:semgrep:push` and Biome are green on it.
 The gates above do not run that script.
 
+## Verification — merge
+
+The frozen branch merged with `origin/feat/instagram-automation` (139 commits) on 2026-11-29 (Asia/Calcutta) —
+[D77](plans/decisions.md), every conflict and its resolution in [`plans/merge-log.md`](plans/merge-log.md). On the
+merged tree, before the commit: `pnpm exec tsc --noEmit`, `pnpm lint`, `pnpm db:migrate --reset` (all 184 migrations
+on an empty database — one 5-argument `app.fn_manage_time_partitions` naming all nine tables, the `provider_message_id`
+columns 1024 wide), `db:migrate:lint` (0 violations), `docs:all`, `routes:catalog:check`, `docs:check`,
+`agent-os:check`, `agent-os:generate:check`, `tsdoc:check`, `validate:domain`, `tool:project-structure-tree:check`,
+`env:catalog:check`, `docs:lint` — all exit 0. The seven test files the first targeted run failed now pass. The full gates
+on the merge commit are recorded below the merge-log once run.
+
 ## Revisions to upcoming rows
 
 - #1 (R1): R1 builds the backlog gauges, the duplicate counter and the tiered alert rules; the canary (WC-2, D36) moves to a new row **R8b — the synthetic canary (dry-run sender, one message every 10 min through claim → send → save, one run through expiry, a last-pass gauge)**, after R8, depending on R8 ([D37](plans/decisions.md))

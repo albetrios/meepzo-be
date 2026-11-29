@@ -5,9 +5,10 @@ import {
 import {
   INSTAGRAM_MESSAGE_KEEP_DAYS,
   INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS,
-} from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.constants.js';
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import { BROADCAST_RECIPIENT_PART_DROP_AFTER_DAYS } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.constants.js';
 import { INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS } from '@/shared/constants/instagram.constants.js';
+import { INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
 
 /**
  * BullMQ queue name of the shared partition upkeep (feat-instagram-dm-sending WC-55, WHC13) —
@@ -69,8 +70,8 @@ export type AppPartitionUpkeepSpec = {
 };
 
 /**
- * The eight time-split tables (P33, P96; `app.broadcast_recipients` since fix-dm-engine-hardening
- * BC3 / AW4) in the order the upkeep visits them. The order matters
+ * The nine time-split tables (P33, P96; `app.broadcast_recipients` since fix-dm-engine-hardening
+ * BC3 / AW4; the conversation messages since feat-instagram-inbox R3) in the order the upkeep visits them. The order matters
  * for the drops: the rows that point into a runs part (messages, run events) are gone before it is
  * detached, so their foreign keys never block a drop (AU36 (5): "the messages' parts always go
  * first").
@@ -80,6 +81,7 @@ export type AppPartitionUpkeepSpec = {
  * messages 30 days after their week (WC-50, P13), broadcast recipients 98 days after the week of
  * their broadcast's start (90 days + the 7-day "when her chat opens" wait + a day; WC-18, only with
  * `SCALED_SWEEPS_ENABLED`), comment logs 90 days after their month (WC-52),
+ * conversation messages 365 days after their month (I-D5),
  * run events and runs 98 days after their month — 90 days after the last run in it can have ended
  * (WC-51, AU36). The part unit (day, week, month) is the table's own, fixed in the function.
  */
@@ -87,13 +89,17 @@ export const APP_PARTITION_UPKEEP_SPECS: readonly AppPartitionUpkeepSpec[] = [
   { table: 'app.instagram_webhook_events', keepDays: INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS },
   { table: 'app.instagram_webhook_event_keys', keepDays: INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS },
   { table: 'app.instagram_send_attempts', keepDays: INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS },
-  { table: 'app.instagram_messages', keepDays: INSTAGRAM_MESSAGE_KEEP_DAYS },
+  { table: 'app.instagram_outgoing_messages', keepDays: INSTAGRAM_MESSAGE_KEEP_DAYS },
   {
     table: 'app.broadcast_recipients',
     keepDays: BROADCAST_RECIPIENT_PART_DROP_AFTER_DAYS,
     isDroppedOnlyWithScaledSweeps: true,
   },
   { table: 'app.automation_comment_logs', keepDays: AUTOMATION_RUN_KEEP_DAYS },
+  {
+    table: 'app.instagram_conversation_messages',
+    keepDays: INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS,
+  },
   { table: 'app.automation_run_events', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
   { table: 'app.automation_runs', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
 ];

@@ -51,6 +51,20 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.global_retention_cleanup',
   ],
   'app.automation_runs': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The team inbox (feat-instagram-inbox R2, R3): organization-scoped, plus the retention sweep arm in
+  // USING (the idle release and the part upkeep read across organizations).
+  'app.instagram_conversations': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_conversation_messages': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Notes (R4): organization-scoped only — nothing reads them across organizations.
+  'app.instagram_conversation_notes': ['app.current_organization_public_id'],
+  // Saved replies (R5): organization-scoped only.
+  'app.saved_replies': ['app.current_organization_public_id'],
   // Automations: organization-scoped, plus the retention sweep arm in USING (routes-final § 3.3).
   'app.automations': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   'app.automation_counts': ['app.current_organization_public_id'],
@@ -140,7 +154,10 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   ],
   // Instagram's messages and send attempts (feat-instagram-dm-sending § 6.B.3, R19): organization-
   // scoped, plus the repair duties' and the upkeep's cross-organization reads (USING only).
-  'app.instagram_messages': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.instagram_outgoing_messages': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
   'app.instagram_send_attempts': [
     'app.current_organization_public_id',
     'app.global_retention_cleanup',

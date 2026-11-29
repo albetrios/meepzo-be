@@ -20,10 +20,10 @@ import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.rep
 import { buildBroadcastButtonPayload } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient-button-payload.util.js';
 import { BroadcastRecipientRepository } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.repository.js';
 import { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
-import { composeInstagramMessage } from './instagram-message/instagram-message-compose.util.js';
-import { fingerprintInstagramPayload } from './instagram-message/instagram-message.util.js';
-import type { InstagramMessageRow } from './instagram-message/instagram-message.repository.js';
-import type { InstagramMessageReason } from './instagram-message/instagram-message.constants.js';
+import { composeInstagramMessage } from './instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
+import { fingerprintInstagramPayload } from './instagram-outgoing-message/instagram-outgoing-message.util.js';
+import type { InstagramOutgoingMessageRow } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
+import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type {
   InstagramSendAccess,
   InstagramSendClaimStep,
@@ -112,7 +112,7 @@ export async function callWithCommentCheck<T>({
 }
 
 /** A composition that never goes, with its reason. */
-function skipOf(reason: InstagramMessageReason): InstagramSendComposition {
+function skipOf(reason: InstagramOutgoingMessageReason): InstagramSendComposition {
   return { kind: 'skip', reason };
 }
 
@@ -125,9 +125,9 @@ function skipOf(reason: InstagramMessageReason): InstagramSendComposition {
  * @remarks
  * - **Algorithm:** one read unit — the automation (also deleted), the run (its comment and public
  *   id), her (name, Instagram id), the account's username, the account's newest post only for a
- *   `post` of `newest`; then {@link composeInstagramMessage}. The call sends it; a refused email or
- *   phone button (`isQuickReplyRefused`) sends the plain-text form once more in the same send; a
- *   private reply's maybe-gone comment is checked ({@link callWithCommentCheck}).
+ *   `post` of `newest`; then {@link composeInstagramMessage}. The call sends it (an email or phone
+ *   question is plain text — fix-meta-unified-login F2); a private reply's maybe-gone comment is
+ *   checked ({@link callWithCommentCheck}).
  * - **Failure modes:** a read error propagates (the core retries it inside the send); the call
  *   throws Meta's error as is.
  * - **Side effects:** reads; the call's Meta requests.
@@ -149,7 +149,7 @@ export class InstagramSendComposeService {
     message,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
   }): Promise<InstagramSendComposition> {
     if (message.automation_id === null || message.automation_run_id === null) {
       return skipOf('automation_deleted');
@@ -259,7 +259,7 @@ export class InstagramSendComposeService {
     message,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    message: InstagramMessageRow;
+    message: InstagramOutgoingMessageRow;
   }): Promise<InstagramSendComposition> {
     const broadcastId = message.broadcast_id;
     if (broadcastId === null) return skipOf('cancelled_by_owner');
@@ -370,28 +370,15 @@ export class InstagramSendComposeService {
             requestId: SEND_REQUEST_ID,
             recordUsage,
           });
-        const sendWithFallback = async () => {
-          try {
-            return await send(composed.build(attachmentId));
-          } catch (error) {
-            if (
-              error instanceof MetaGraphApiError &&
-              error.isQuickReplyRefused &&
-              composed.plainTextFallback !== null
-            ) {
-              return send(composed.plainTextFallback);
-            }
-            throw error;
-          }
-        };
+        const sendComposed = () => send(composed.build(attachmentId));
         const sent =
           commentId === null
-            ? await sendWithFallback()
+            ? await sendComposed()
             : await callWithCommentCheck({
                 access,
                 instagramCommentId: commentId,
                 recordUsage,
-                call: sendWithFallback,
+                call: sendComposed,
               });
         return { instagramMessageId: sent.messageId };
       },

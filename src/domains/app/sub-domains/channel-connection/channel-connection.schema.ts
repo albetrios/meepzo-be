@@ -10,9 +10,15 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { META_PERMISSION_NAMES_MAX } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
+import { sqlLiteral } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import {
+  INSTAGRAM_ID_MAX_LENGTH,
+  INSTAGRAM_ID_PATTERN,
+} from '@/shared/constants/instagram.constants.js';
 
 /**
  * `app.channel_connections` — one provider login of an organization for one business
@@ -37,7 +43,17 @@ export const channel_connections = appSchema
       /** `meta` only this iteration (MC1). */
       provider: varchar('provider', { length: 20 }).notNull().default('meta'),
       /** Meta's `client_business_id` — the business portfolio; digits only. */
-      client_business_id: varchar('client_business_id', { length: 64 }).notNull(),
+      client_business_id: varchar('client_business_id', {
+        length: INSTAGRAM_ID_MAX_LENGTH,
+      }).notNull(),
+      /**
+       * The Meta system user the token belongs to — the `/me` `id` of the latest connect or
+       * reconnect (fix-meta-unified-login F3); digits; `null` for rows connected before it, or when
+       * Meta named none. Internal: never serialized. Meta's deauthorize / data-deletion callbacks
+       * match it first (fix-dm-engine-hardening CC3, `idx_channel_connections_provider_user`); a
+       * data-deletion request for that user clears it (CC2).
+       */
+      provider_user_id: varchar('provider_user_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
       /** The login configuration used (`META_CONFIG_ID` at the time); not secret. */
       config_id: varchar('config_id', { length: 64 }).notNull(),
       /** `unified` only (one Meta login for Instagram, Facebook and ads, D27). */
@@ -61,12 +77,6 @@ export const channel_connections = appSchema
       last_check_error: varchar('last_check_error', { length: 500 }),
       /** Set exactly while `revoked`. */
       disconnected_at: timestamp('disconnected_at', { withTimezone: true }),
-      /**
-       * The `id` Meta's `/me` answers for the login — the person who connected (fix-dm-engine-
-       * hardening CC3): the callbacks match it first. Cleared by that person's data-deletion
-       * request (CC2); `NULL` for a connection made before R20.
-       */
-      provider_user_id: varchar('provider_user_id', { length: 64 }),
       /** When a token check last found the token valid (`debug_token`, CC1, CC3). */
       token_verified_at: timestamp('token_verified_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -106,16 +116,19 @@ export const channel_connections = appSchema
       check('chk_channel_connections_login_type', sql`${table.login_type} IN ('unified')`),
       check(
         'chk_channel_connections_client_business_id',
-        sql`${table.client_business_id} ~ '^[0-9]{1,64}$'`,
+        sql`${table.client_business_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
       ),
       check(
         'chk_channel_connections_disconnected',
         sql`(${table.status} = 'revoked') = (${table.disconnected_at} IS NOT NULL)`,
       ),
-      check('chk_channel_connections_scopes', sql`cardinality(${table.scopes}) <= 20`),
       check(
         'chk_channel_connections_provider_user_id',
-        sql`${table.provider_user_id} IS NULL OR ${table.provider_user_id} ~ '^[0-9]{1,64}$'`,
+        sql`${table.provider_user_id} IS NULL OR ${table.provider_user_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
+      ),
+      check(
+        'chk_channel_connections_scopes',
+        sql`cardinality(${table.scopes}) <= ${sqlLiteral(META_PERMISSION_NAMES_MAX)}`,
       ),
       check('chk_channel_connections_updated', sql`${table.updated_at} >= ${table.created_at}`),
       pgPolicy('channel_connections_tenant_isolation', {

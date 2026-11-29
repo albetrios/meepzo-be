@@ -5,10 +5,8 @@ import {
   type InstagramWebhookEventKind,
   type InstagramWebhookEventSkipReason,
 } from './instagram-webhook-event/instagram-webhook-event.constants.js';
-import {
-  INSTAGRAM_WEBHOOK_EVENT_KEY_MAX_LENGTH,
-  INSTAGRAM_WEBHOOK_USER_ID_PATTERN,
-} from './instagram-webhook.constants.js';
+import { INSTAGRAM_WEBHOOK_EVENT_KEY_MAX_LENGTH } from './instagram-webhook.constants.js';
+import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 
 /** A JSON object as Meta sent it. */
 type MetaObject = Record<string, unknown>;
@@ -89,8 +87,7 @@ function sha256Hex(value: unknown): string {
  * number that is still exact) — else `null`.
  */
 export function readInstagramWebhookUserId(value: unknown): string | null {
-  if (typeof value === 'string')
-    return INSTAGRAM_WEBHOOK_USER_ID_PATTERN.test(value) ? value : null;
+  if (typeof value === 'string') return INSTAGRAM_ID_REGEX.test(value) ? value : null;
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value);
   return null;
 }

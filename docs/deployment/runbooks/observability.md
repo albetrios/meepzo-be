@@ -159,7 +159,7 @@ dropped with a part.
        ON k.organization_id = r.organization_id AND k.automation_run_id = r.id
       AND k.automation_run_started_at = r.started_at;
    CREATE TEMP TABLE moved_messages ON COMMIT DROP AS
-     SELECT m.* FROM app.instagram_messages m JOIN moved_runs r
+     SELECT m.* FROM app.instagram_outgoing_messages m JOIN moved_runs r
        ON m.organization_id = r.organization_id AND m.automation_run_id = r.id
       AND m.automation_run_started_at = r.started_at;
    -- 2. Delete the runs: their events, open keys and messages go by cascade.
@@ -171,7 +171,7 @@ dropped with a part.
    INSERT INTO app.automation_runs SELECT * FROM moved_runs;
    INSERT INTO app.automation_run_events SELECT * FROM moved_run_events;
    INSERT INTO app.automation_run_open_keys SELECT * FROM moved_open_keys;
-   INSERT INTO app.instagram_messages SELECT * FROM moved_messages;
+   INSERT INTO app.instagram_outgoing_messages SELECT * FROM moved_messages;
    -- 4. Check, then commit: the month's runs now live in their part, the DEFAULT part holds none of them.
    SELECT count(*) FROM app.automation_runs
     WHERE tableoid = 'app.automation_runs_default'::regclass

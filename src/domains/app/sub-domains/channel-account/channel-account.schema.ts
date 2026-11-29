@@ -7,14 +7,21 @@ import {
   foreignKey,
   index,
   pgPolicy,
+  text,
   timestamp,
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { sqlLiteral } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
+import {
+  INSTAGRAM_ID_MAX_LENGTH,
+  INSTAGRAM_ID_PATTERN,
+} from '@/shared/constants/instagram.constants.js';
+import { META_PERMISSION_NAMES_MAX } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 
 /**
  * `app.channel_accounts` — one connected inbox of an organization, whatever its channel
@@ -46,7 +53,9 @@ export const channel_accounts = appSchema
       /** The connection the account came through; a reconnect from another portfolio moves it (MC6). */
       channel_connection_id: bigint('channel_connection_id', { mode: 'number' }).notNull(),
       /** The account's id at the provider — Instagram's user id (CAQ1); digits. */
-      provider_account_id: varchar('provider_account_id', { length: 64 }).notNull(),
+      provider_account_id: varchar('provider_account_id', {
+        length: INSTAGRAM_ID_MAX_LENGTH,
+      }).notNull(),
       /** What the app shows (Instagram: `@username`). */
       display_name: varchar('display_name', { length: 100 }).notNull(),
       connection_status: varchar('connection_status', { length: 20 })
@@ -71,6 +80,15 @@ export const channel_accounts = appSchema
       ),
       connected_at: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
       disconnected_at: timestamp('disconnected_at', { withTimezone: true }),
+      /**
+       * This account's own Meta permissions (feat-meta-connect-flow AC5) — read by the daily token
+       * check from `/debug_token`'s `granular_scopes` once owner test O1 confirms them; `null` means
+       * the connection's `scopes` stand for the account (the feature check reads
+       * `account.scopes ?? connection.scopes`). At most {@link META_PERMISSION_NAMES_MAX} names.
+       */
+      scopes: text('scopes').array(),
+      /** When {@link scopes} was last read from Meta; empty while the connection's stand. */
+      scopes_read_at: timestamp('scopes_read_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
@@ -133,9 +151,13 @@ export const channel_accounts = appSchema
       ),
       check(
         'chk_channel_accounts_provider_account_id',
-        sql`${table.provider_account_id} ~ '^[0-9]{1,64}$'`,
+        sql`${table.provider_account_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
       ),
       check('chk_channel_accounts_display_name', sql`length(${table.display_name}) > 0`),
+      check(
+        'chk_channel_accounts_scopes',
+        sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) <= ${sqlLiteral(META_PERMISSION_NAMES_MAX)}`,
+      ),
       check(
         'chk_channel_accounts_plan_stop',
         sql`(${table.plan_stop_reason} IS NULL OR ${table.plan_stop_reason} IN ('plan_limit', 'plan_ended', 'plan_downgrade'))

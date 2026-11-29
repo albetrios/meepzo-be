@@ -6,8 +6,8 @@ import {
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
-import { instagram_messages } from './instagram-message/instagram-message.schema.js';
-import { instagram_send_attempts } from './instagram-message/instagram-send-attempt.schema.js';
+import { instagram_outgoing_messages } from './instagram-outgoing-message/instagram-outgoing-message.schema.js';
+import { instagram_send_attempts } from './instagram-outgoing-message/instagram-send-attempt.schema.js';
 
 /**
  * What the canary pass sends through (fix-dm-engine-hardening R8b): the canary organization's
@@ -133,7 +133,7 @@ export class InstagramCanaryRepository {
                 AND t.started_at >= ${after}::timestamptz
               ORDER BY t.started_at DESC, t.id DESC
               LIMIT 1) AS attempt_provider_message_id
-      FROM ${instagram_messages} AS m
+      FROM ${instagram_outgoing_messages} AS m
       WHERE m.organization_id = ${organizationId}
         AND m.channel_account_id = ${channelAccountId}
         AND m.automation_run_started_at >= ${after}::timestamptz - interval '1 day'

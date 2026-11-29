@@ -15,7 +15,7 @@
 --      are reported as `remaining_parts`, so the worker calls again — each call its own short
 --      transaction, so a webhook insert waits for at most one part's DDL.
 --   2. `broadcast_recipients` joins the tables it accepts (AW4, BC3) — weekly parts, as
---      `instagram_messages`; nothing points into it, so its DEFAULT rows move into a new part.
+--      `instagram_outgoing_messages`; nothing points into it, so its DEFAULT rows move into a new part.
 --   3. The lead time is the caller's (AW1: 60 days with the flag on; the floor stays 14, S17).
 --
 -- Unchanged: SECURITY DEFINER (P410) as its owner, EXECUTE for `meepzo_be_maintenance` only; the
@@ -88,9 +88,10 @@ BEGIN
     WHEN 'instagram_webhook_events' THEN 'day'
     WHEN 'instagram_webhook_event_keys' THEN 'day'
     WHEN 'instagram_send_attempts' THEN 'day'
-    WHEN 'instagram_messages' THEN 'week'
+    WHEN 'instagram_outgoing_messages' THEN 'week'
     WHEN 'broadcast_recipients' THEN 'week'
     WHEN 'automation_comment_logs' THEN 'month'
+    WHEN 'instagram_conversation_messages' THEN 'month'
     WHEN 'automation_run_events' THEN 'month'
     WHEN 'automation_runs' THEN 'month'
   END;

@@ -254,8 +254,9 @@ describe('app query plans (database)', () => {
     >`SELECT channel_account_id, instagram_user_id FROM app.instagram_accounts
        WHERE organization_id = ${organization.id} ORDER BY id LIMIT 1`;
     if (account === undefined) throw new Error('no seeded account');
-    // A busy account: 3,000 waiting messages from 300 people over three days (four daily parts),
-    // the oldest conversation's head leased — the walk has to look past it.
+    // A busy account: 3,000 waiting messages from 300 people over the three whole UTC days before
+    // today (three full daily parts — anchored to the day's start, so no part holds only a few of
+    // them at any time of day), the oldest conversation's head leased — the walk has to look past it.
     await operatorQuery`
       INSERT INTO app.instagram_webhook_events
         (public_id, organization_id, channel_account_id, instagram_user_id,
@@ -266,8 +267,8 @@ describe('app query plans (database)', () => {
              'message:m_plan_' || n, 'received', CASE WHEN n = 0 THEN 1 ELSE 0 END,
              CASE WHEN n = 0 THEN now() ELSE NULL END,
              jsonb_build_object('message', jsonb_build_object('mid', 'm_plan_' || n)),
-             now() - interval '3 days' + n * interval '80 seconds',
-             now() - interval '3 days' + n * interval '80 seconds'
+             date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '3 days' + n * interval '80 seconds',
+             date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '3 days' + n * interval '80 seconds'
         FROM generate_series(0, 2999) AS n`;
     await operatorQuery.unsafe('ANALYZE app.instagram_webhook_events');
     const [claim] = await captureStatements((database) =>
@@ -283,9 +284,12 @@ describe('app query plans (database)', () => {
     );
     if (claim === undefined) throw new Error('the claim sent no statement');
     const plan = await planStatement({ statement: claim });
+    // The parts this test's own rows fill: an earlier test's few rows from now() sit in today's
+    // part, where a sequential scan is the planner's right answer for so small a part.
     const filledParts = (
       await operatorQuery<Array<{ part: string }>>`
-        SELECT DISTINCT tableoid::regclass::text AS part FROM app.instagram_webhook_events`
+        SELECT DISTINCT tableoid::regclass::text AS part FROM app.instagram_webhook_events
+         WHERE event_key LIKE 'message:m_plan_%'`
     ).map((row) => row.part.replace(/^app\./, ''));
     const conversationIndexes = await partsOf(
       'app.idx_instagram_webhook_events_waiting_conversation',

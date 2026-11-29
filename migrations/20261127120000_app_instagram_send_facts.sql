@@ -1,5 +1,5 @@
 -- migration-safety: allow create_index_without_concurrently reason="app.instagram_unmatched_echoes is created empty in this file; app.instagram_send_attempts is new and undeployed (feat-instagram-dm-sending, not on main) and a partitioned index cannot be built CONCURRENTLY"
--- migration-safety: allow add_check_without_not_valid reason="app.instagram_send_attempts and app.instagram_messages are new and undeployed (feat-instagram-dm-sending, not on main), and a partitioned table takes no NOT VALID check"
+-- migration-safety: allow add_check_without_not_valid reason="app.instagram_send_attempts and app.instagram_outgoing_messages are new and undeployed (feat-instagram-dm-sending, not on main), and a partitioned table takes no NOT VALID check"
 -- Migration: app_instagram_send_facts
 -- Created: 2026-11-27T12:00:00.000Z
 -- Reference: docs/reference/data/migrations.md
@@ -9,7 +9,7 @@
 --                                       facts), provider_message_id (Meta's id, written first in its
 --                                       own commit), payload_fingerprint (the duplicate nets 2 and 3);
 --                                       the message's attempts index for the fact-based settle
---   app.instagram_messages           + connection_failures (the backoff counter; tries stays for
+--   app.instagram_outgoing_messages           + connection_failures (the backoff counter; tries stays for
 --                                       real attempts)
 --   app.instagram_unmatched_echoes   NEW: an echo of our send that matched no message yet, held
 --                                       15 minutes (D23) for a later save to claim
@@ -18,7 +18,7 @@
 
 ALTER TABLE app.instagram_send_attempts
   ADD COLUMN IF NOT EXISTS call_started_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS provider_message_id VARCHAR(128),
+  ADD COLUMN IF NOT EXISTS provider_message_id VARCHAR(1024),
   ADD COLUMN IF NOT EXISTS payload_fingerprint VARCHAR(64);
 --> statement-breakpoint
 ALTER TABLE app.instagram_send_attempts DROP CONSTRAINT IF EXISTS chk_instagram_send_attempts_payload_fingerprint;
@@ -33,18 +33,18 @@ ALTER TABLE app.instagram_send_attempts ADD CONSTRAINT chk_instagram_send_attemp
 -- The fact-based settle and the id write: a message's attempts, newest first.
 CREATE INDEX IF NOT EXISTS idx_instagram_send_attempts_message ON app.instagram_send_attempts USING btree (instagram_message_id, started_at DESC);
 --> statement-breakpoint
-ALTER TABLE app.instagram_messages ADD COLUMN IF NOT EXISTS connection_failures SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE app.instagram_outgoing_messages ADD COLUMN IF NOT EXISTS connection_failures SMALLINT NOT NULL DEFAULT 0;
 --> statement-breakpoint
-ALTER TABLE app.instagram_messages DROP CONSTRAINT IF EXISTS chk_instagram_messages_connection_failures;
+ALTER TABLE app.instagram_outgoing_messages DROP CONSTRAINT IF EXISTS chk_instagram_outgoing_messages_connection_failures;
 --> statement-breakpoint
-ALTER TABLE app.instagram_messages ADD CONSTRAINT chk_instagram_messages_connection_failures CHECK (connection_failures >= 0);
+ALTER TABLE app.instagram_outgoing_messages ADD CONSTRAINT chk_instagram_outgoing_messages_connection_failures CHECK (connection_failures >= 0);
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS app.instagram_unmatched_echoes (
   id BIGSERIAL PRIMARY KEY,
   organization_id BIGINT NOT NULL,
   channel_account_id BIGINT NOT NULL,
   contact_id BIGINT NOT NULL,
-  provider_message_id VARCHAR(128) NOT NULL,
+  provider_message_id VARCHAR(1024) NOT NULL,
   payload_fingerprint VARCHAR(64) NOT NULL,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT instagram_unmatched_echoes_organization_id_organizations_id_fk FOREIGN KEY (organization_id) REFERENCES tenancy.organizations (id) ON DELETE CASCADE,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS app.instagram_unmatched_echoes (
   CONSTRAINT instagram_unmatched_echoes_contact_fk FOREIGN KEY (organization_id, contact_id) REFERENCES app.contacts (organization_id, id) ON DELETE CASCADE,
   CONSTRAINT uq_instagram_unmatched_echoes_provider_message UNIQUE (channel_account_id, provider_message_id),
   CONSTRAINT chk_instagram_unmatched_echoes_payload_fingerprint CHECK (payload_fingerprint ~ '^[0-9a-f]{64}$'),
-  CONSTRAINT chk_instagram_unmatched_echoes_provider_message CHECK (char_length(provider_message_id) BETWEEN 1 AND 128)
+  CONSTRAINT chk_instagram_unmatched_echoes_provider_message CHECK (char_length(provider_message_id) BETWEEN 1 AND 1024)
 );
 --> statement-breakpoint
 -- Nets 2 and 3: a held echo with this person's fingerprint; leads with the organization for the

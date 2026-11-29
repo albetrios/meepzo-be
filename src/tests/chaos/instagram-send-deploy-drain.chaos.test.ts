@@ -23,10 +23,10 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { buildLaneHarness } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-lane-harness.factory.js';
 import { readLaneRows } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import {
-  readInstagramMessages,
+  readInstagramOutgoingMessages,
   readInstagramSendAttempts,
-} from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
-import type { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
+import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
@@ -212,7 +212,7 @@ describe('Chaos resilience: a deploy mid-send drains the send worker without an 
       new InstagramSendStopRepository(),
     );
     const realGate = new InstagramSendGateService({ laneService });
-    let messageService: InstagramMessageService | null = null;
+    let messageService: InstagramOutgoingMessageService | null = null;
     // B's claim is held once, in the old deploy; the next deploy's claim goes straight on.
     let isClaimHeldOnce = true;
     const coreByAccount = new Map<string, InstagramLaneTurnWork>();
@@ -318,7 +318,7 @@ describe('Chaos resilience: a deploy mid-send drains the send worker without an 
     resetShutdownBudgetForTests();
 
     const statusOf = async (send: DeployedSend) =>
-      (await readInstagramMessages(organization.id)).find(
+      (await readInstagramOutgoingMessages(organization.id)).find(
         (row) => row.id === send.directMessage.message.id,
       )!;
     const attemptsOf = async (send: DeployedSend) =>
@@ -353,7 +353,7 @@ describe('Chaos resilience: a deploy mid-send drains the send worker without an 
     const repairNow = new Date(Date.now() + 10 * MINUTE);
     await repair.settleStuckSends({ now: repairNow, isBudgetSpent: () => false });
     // AC-7: the only `unknown` is the call that began; none of the calls that never started.
-    const afterRepair = await readInstagramMessages(organization.id);
+    const afterRepair = await readInstagramOutgoingMessages(organization.id);
     expect(afterRepair.filter((row) => row.status === 'unknown').map((row) => row.id)).toEqual([
       cut.directMessage.message.id,
     ]);
@@ -378,7 +378,9 @@ describe('Chaos resilience: a deploy mid-send drains the send worker without an 
     await repair.repairLostTurns({ now: repairNow, isBudgetSpent: () => false });
     await waitUntilChaosCondition({
       condition: async () =>
-        (await readInstagramMessages(organization.id)).every((row) => row.status === 'sent'),
+        (await readInstagramOutgoingMessages(organization.id)).every(
+          (row) => row.status === 'sent',
+        ),
       timeoutMilliseconds: 60_000,
     });
 

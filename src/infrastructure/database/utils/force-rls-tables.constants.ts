@@ -14,7 +14,7 @@ export type ForceRlsTableRef = {
  * @remarks
  * - Includes partitioned parents (`audit.logs`, `notify.notifications`, `app.instagram_webhook_events`,
  *   `app.instagram_webhook_event_keys`, `app.automation_runs`, `app.automation_run_events`,
- *   `app.automation_comment_logs`, `app.instagram_messages`, `app.instagram_send_attempts`,
+ *   `app.automation_comment_logs`, `app.instagram_outgoing_messages`, `app.instagram_send_attempts`,
  *   `app.broadcast_recipients` — split since fix-dm-engine-hardening R16): PostgreSQL records
  *   `relforcerowsecurity` on the parent (`relkind = 'p'`), and the policy cascades to partitions.
  * - Keep alphabetical within each schema for reviewability.
@@ -35,6 +35,10 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'channel_connections' },
   { schemaName: 'app', tableName: 'contact_activities' },
   { schemaName: 'app', tableName: 'contact_bulk_actions' },
+  { schemaName: 'app', tableName: 'instagram_conversations' },
+  { schemaName: 'app', tableName: 'instagram_conversation_messages' },
+  { schemaName: 'app', tableName: 'instagram_conversation_notes' },
+  { schemaName: 'app', tableName: 'saved_replies' },
   { schemaName: 'app', tableName: 'contact_tag_counts' },
   { schemaName: 'app', tableName: 'contact_tag_count_deltas' },
   { schemaName: 'app', tableName: 'contact_tag_events' },
@@ -43,7 +47,7 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'instagram_accounts' },
   { schemaName: 'app', tableName: 'instagram_attachments' },
   { schemaName: 'app', tableName: 'instagram_media' },
-  { schemaName: 'app', tableName: 'instagram_messages' },
+  { schemaName: 'app', tableName: 'instagram_outgoing_messages' },
   { schemaName: 'app', tableName: 'instagram_send_attempts' },
   { schemaName: 'app', tableName: 'instagram_send_day_counts' },
   { schemaName: 'app', tableName: 'instagram_send_lanes' },

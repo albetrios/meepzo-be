@@ -1,5 +1,5 @@
 -- migration-safety: allow create_index_without_concurrently reason="app.instagram_webhook_events is new and undeployed (feat-instagram-dm-sending, not on main) and a partitioned index cannot be built CONCURRENTLY"
--- migration-safety: allow add_check_without_not_valid reason="app.instagram_webhook_events, app.automation_runs and app.instagram_messages are new and undeployed (feat-instagram-dm-sending, not on main), a partitioned table takes no NOT VALID check, and every widened check accepts every row the previous one accepted"
+-- migration-safety: allow add_check_without_not_valid reason="app.instagram_webhook_events, app.automation_runs and app.instagram_outgoing_messages are new and undeployed (feat-instagram-dm-sending, not on main), a partitioned table takes no NOT VALID check, and every widened check accepts every row the previous one accepted"
 -- Migration: app_instagram_webhook_hygiene
 -- Created: 2026-11-27T16:00:00.000Z
 -- Reference: docs/reference/data/migrations.md
@@ -15,7 +15,7 @@
 --                                idx_..._waiting_conversation      waiting events per conversation
 --                                                         (account, her id, received time — WH10)
 --   app.automation_runs          chk_automation_runs_cancel_reason  + 'unsent' (WH5)
---   app.instagram_messages       chk_instagram_messages_reason      + 'unsent' (WH5)
+--   app.instagram_outgoing_messages       chk_instagram_outgoing_messages_reason      + 'unsent' (WH5)
 
 ALTER TABLE app.instagram_webhook_events
   ADD COLUMN IF NOT EXISTS payload_expires_at TIMESTAMPTZ;
@@ -45,8 +45,8 @@ ALTER TABLE app.automation_runs DROP CONSTRAINT IF EXISTS chk_automation_runs_ca
 --> statement-breakpoint
 ALTER TABLE app.automation_runs ADD CONSTRAINT chk_automation_runs_cancel_reason CHECK (cancel_reason IN ('automation_deleted', 'wait_expired', 'contact_deleted', 'contact_excluded', 'opted_out', 'expired', 'window_closed', 'replaced', 'unsent'));
 --> statement-breakpoint
-ALTER TABLE app.instagram_messages DROP CONSTRAINT IF EXISTS chk_instagram_messages_reason;
+ALTER TABLE app.instagram_outgoing_messages DROP CONSTRAINT IF EXISTS chk_instagram_outgoing_messages_reason;
 --> statement-breakpoint
-ALTER TABLE app.instagram_messages ADD CONSTRAINT chk_instagram_messages_reason CHECK (
+ALTER TABLE app.instagram_outgoing_messages ADD CONSTRAINT chk_instagram_outgoing_messages_reason CHECK (
   reason IN ('opted_out', 'hour_limit', 'duplicate', 'window_closed', 'deleted_comment', 'person_error', 'wrong_permission', 'once_per_post', 'broadcast_cancelled', 'recent_broadcast', 'owner_chat', 'plan_feature_off', 'contact_excluded', 'automation_deleted', 'contact_deleted', 'restore', 'cancelled_by_owner', 'answered', 'replaced', 'wait_expired', 'expired', 'reply_too_old', 'live_ended', 'plan_limit', 'plan_downgrade', 'bad_text', 'tries_used_up', 'attachment_failed', 'no_answer', 'worker_lost', 'assumed_following', 'following', 'not_following', 'unsent')
 );

@@ -20,6 +20,7 @@ import {
   type ChannelFeature,
 } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import { channelFeatureRefusalError } from '@/domains/app/sub-domains/channel-account/channel-account-error.util.js';
+import { entitlementServiceOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const original =
@@ -44,32 +45,39 @@ function serviceWith({
   features = CREATOR_PLAN_FEATURES,
   untested = [],
   hasAccount = true,
+  accountScopes = null,
 }: {
   channel?: string;
   scopes?: string[];
+  /** The account's own permissions (feat-meta-connect-flow AC5); `null` = the connection's stand. */
+  accountScopes?: string[] | null;
   features?: PlanFeatures | null;
   untested?: ChannelFeature[];
   hasAccount?: boolean;
 }): ChannelAccountService {
-  const account = { id: 5, channel, channel_connection_id: 9 } as ChannelAccountRow;
+  const account = {
+    id: 5,
+    channel,
+    channel_connection_id: 9,
+    scopes: accountScopes,
+  } as ChannelAccountRow;
   const accountRepository = {
     findById: vi.fn(async () => (hasAccount ? account : null)),
   } as unknown as ChannelAccountRepository;
   const connectionRepository = {
     findByIds: vi.fn(async () => [{ id: 9, scopes }]),
   } as unknown as ChannelConnectionRepository;
-  const planAccessService = {
-    getPlanAccess: vi.fn(async () => ({
-      state: 'active' as const,
-      graceEndsAt: null,
-      trialEndsAt: null,
-      plan: features === null ? null : { publicId: 'pln_x', name: 'Plan' },
-      features,
-      seatLimit: null,
-      overrides: [],
-      isPlanChoiceRequired: false,
-    })),
-  };
+  const entitlementService = entitlementServiceOf({
+    state: 'active' as const,
+    graceEndsAt: null,
+    trialEndsAt: null,
+    plan: features === null ? null : { publicId: 'pln_x', name: 'Plan' },
+    features,
+    seatLimit: null,
+    defaultedKeys: [],
+    overrides: [],
+    isPlanChoiceRequired: false,
+  });
   const unused = {} as never;
   return new ChannelAccountService(
     accountRepository,
@@ -79,7 +87,7 @@ function serviceWith({
     connectionRepository,
     unused,
     unused,
-    planAccessService,
+    entitlementService,
     undefined,
     undefined,
     new Set(untested),
@@ -121,21 +129,38 @@ describe('ChannelAccountService.canChannelAccountUseFeature (CA11, P50, P61)', (
     });
   });
 
-  it('refuses every PRO switch on Free and allows it on Creator (P83), segments included (P76)', async () => {
+  it('refuses every PRO switch Free keeps off, allows broadcasts and segments on Free (change-plan-gates P13) and every PRO switch on Creator (P83)', async () => {
     const free = serviceWith({ features: FREE_PLAN_FEATURES });
     const creator = serviceWith({ features: CREATOR_PLAN_FEATURES });
+    const onForFree: readonly string[] = ['broadcasts', 'segments'];
     for (const feature of PRO_PLAN_FEATURE_KEYS) {
-      expect(await check(free, feature)).toEqual({
+      expect(await check(free, feature), feature).toEqual(
+        onForFree.includes(feature)
+          ? { isAllowed: true }
+          : { isAllowed: false, reason: 'plan_lacks_feature' },
+      );
+      expect(await check(creator, feature)).toEqual({ isAllowed: true });
+    }
+    expect(await check(free, 'starter_questions')).toEqual({ isAllowed: true });
+  });
+
+  it('refuses broadcasts and segments with plan_lacks_feature on a plan whose switch is off (P76)', async () => {
+    const switchedOff = serviceWith({
+      features: {
+        ...FREE_PLAN_FEATURES,
+        feature_switches: {
+          ...FREE_PLAN_FEATURES.feature_switches,
+          broadcasts: false,
+          segments: false,
+        },
+      },
+    });
+    for (const feature of ['broadcasts', 'segments'] as const) {
+      expect(await check(switchedOff, feature)).toEqual({
         isAllowed: false,
         reason: 'plan_lacks_feature',
       });
-      expect(await check(creator, feature)).toEqual({ isAllowed: true });
     }
-    expect(await check(free, 'segments')).toEqual({
-      isAllowed: false,
-      reason: 'plan_lacks_feature',
-    });
-    expect(await check(free, 'starter_questions')).toEqual({ isAllowed: true });
   });
 
   it('refuses every feature with plan_lacks_feature when the organization has no readable plan', async () => {
@@ -168,6 +193,25 @@ describe('ChannelAccountService.canChannelAccountUseFeature (CA11, P50, P61)', (
     expect(await check(serviceWith({ channel: 'tiktok', scopes: [] }), 'email_ask')).toMatchObject({
       reason: 'channel_lacks_feature',
     });
+  });
+
+  it("reads the account's own permissions over the connection's once read (feat-meta-connect-flow AC5)", async () => {
+    // The connection holds every permission; the account's own list lacks messaging.
+    expect(await check(serviceWith({ accountScopes: ['instagram_basic'] }), 'email_ask')).toEqual({
+      isAllowed: false,
+      reason: 'permission_not_granted',
+    });
+    // The account's own list grants what the connection lacks.
+    expect(
+      await check(
+        serviceWith({ scopes: ['instagram_basic'], accountScopes: ALL_SCOPES }),
+        'email_ask',
+      ),
+    ).toEqual({ isAllowed: true });
+    // `null` falls back to the connection's.
+    expect(
+      await check(serviceWith({ scopes: ['instagram_basic'], accountScopes: null }), 'email_ask'),
+    ).toMatchObject({ reason: 'permission_not_granted' });
   });
 
   it('answers 404 channel_account_not_found for an account not in the organization', async () => {
@@ -208,12 +252,19 @@ describe('channelFeatureRefusalError (P61)', () => {
       feature: 'broadcasts',
       upgrade_required: true,
     });
-    for (const reason of [
-      'channel_lacks_feature',
-      'permission_not_granted',
-      'feature_not_offered',
-    ] as const) {
+    for (const reason of ['channel_lacks_feature', 'feature_not_offered'] as const) {
       expect(refuse(reason).fields).toEqual({ feature: 'broadcasts' });
     }
+  });
+
+  it("feat-meta-connect-flow AC4: permission_not_granted names Meta's permission beside the feature", () => {
+    expect(refuse('permission_not_granted').fields).toEqual({
+      feature: 'broadcasts',
+      permission: 'instagram_manage_messages',
+    });
+    expect(
+      channelFeatureRefusalError({ reason: 'permission_not_granted', feature: 'past_comments' })
+        .fields,
+    ).toEqual({ feature: 'past_comments', permission: 'instagram_manage_comments' });
   });
 });

@@ -1,13 +1,18 @@
 import type { MessageQuotaPeriodKey } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
-import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
-import type { InstagramAccountExtensionOutput } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
+import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
+import type {
+  InstagramAccountExtensionOutput,
+  InstagramMessageAccessOutput,
+} from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
 import type {
   ChannelAccountChannel,
   ChannelAccountPlanStopReason,
   ChannelAccountStatus,
 } from './channel-account.constants.js';
 import type {
+  ChannelAccountBlocker,
+  ChannelCapabilityFix,
   ChannelFeature,
   ChannelFeatureRefusalReason,
 } from './channel-account-capabilities.constants.js';
@@ -31,6 +36,11 @@ export interface ChannelAccountSummaryOutput {
   /** Paused, suspended, plan-stopped or a lane stop holds it. */
   has_sending_stop: boolean;
   connected_at: string;
+  /**
+   * The Instagram part the menu needs (feat-meta-connect-flow IG4): the last "Allow access to
+   * messages" answer; `null` for an account of another channel.
+   */
+  instagram: { message_access: InstagramMessageAccessOutput } | null;
 }
 
 /** The stop that holds most of the account's lanes (1B.6 `active_stop`) — sub-domain 6's. */
@@ -38,6 +48,37 @@ export interface ChannelAccountActiveStopOutput {
   lane: string;
   reason: string;
   stop_until: string | null;
+}
+
+/** One feature of the capability read (route 153, feat-meta-connect-flow AC1). */
+export interface ChannelAccountFeatureCapabilityOutput {
+  feature: ChannelFeature;
+  is_allowed: boolean;
+  /** The first refusal of the one feature check; `null` when allowed. */
+  reason: ChannelFeatureRefusalReason | null;
+  /** Meta's permission the feature needs — on `permission_not_granted` only. */
+  permission: string | null;
+  /** The plan switch the feature reads — on `plan_lacks_feature` only. */
+  plan_switch: string | null;
+  fix: ChannelCapabilityFix | null;
+}
+
+/** One account-level state that stops sending whatever the feature (route 153, AC2). */
+export interface ChannelAccountBlockerOutput {
+  blocker: ChannelAccountBlocker;
+  /** When the state began, as stored; `null` for a lane stop (its start is the lane's history). */
+  since: string | null;
+  fix: ChannelCapabilityFix;
+}
+
+/** The capability read of one account (route 153, feat-meta-connect-flow AC1, AC2). */
+export interface ChannelAccountCapabilitiesOutput {
+  channel_account_id: string;
+  channel: ChannelAccountChannel;
+  /** `account` once the token check read the account's own permissions (AC5), else `connection`. */
+  scopes_source: 'account' | 'connection';
+  features: ChannelAccountFeatureCapabilityOutput[];
+  blockers: ChannelAccountBlockerOutput[];
 }
 
 /** The Channel account object of routes 7, 9–11 (routes-final § 1B.6). */
@@ -133,9 +174,12 @@ export interface ChannelAccountLanePort {
  * else `null` — `ChannelAccountPlanStopService` answers both, `plan_ended` first.
  */
 export interface ChannelAccountPlanStopPort {
-  /** The organization's plan stop now, in the caller's unit. */
+  /**
+   * The organization's plan stop now, in the caller's unit — from the caller's entitlement snapshot
+   * when it holds one, else from one resolve (change-plan-gates AP5, P24).
+   */
   readOrganizationPlanStop(
-    options: ChannelAccountPortScope,
+    options: ChannelAccountPortScope & { entitlement?: EntitlementSnapshot | undefined },
   ): Promise<Exclude<ChannelAccountPlanStopReason, 'plan_downgrade'> | null>;
   /**
    * The quota period the month count uses now (fix-dm-engine-hardening R4), read before a unit;
@@ -240,10 +284,11 @@ export interface ChannelAccountPlanStopMove {
 export interface ChannelAccountPlanStopsResult {
   /** `tenancy.organizations.id` of the scope's organization. */
   organizationId: number;
-  /** The plan's typed features read for the change (`null` when the catalog has no plan to read). */
-  features: PlanFeatures | null;
-  /** The name of the plan whose features apply (`null` with no plan in the catalog) — the move down's notice. */
-  planName: string | null;
+  /**
+   * The organization's entitlement resolved once for the change (change-plan-gates AP1, P24): the
+   * job reads the switches the new plan lacks with `can()` and the move down's notice its plan name.
+   */
+  entitlement: EntitlementSnapshot;
   /** The accounts whose plan stop moved. */
   moves: ChannelAccountPlanStopMove[];
 }

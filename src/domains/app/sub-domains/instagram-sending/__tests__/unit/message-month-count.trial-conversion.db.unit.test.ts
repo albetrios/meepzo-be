@@ -111,7 +111,7 @@ describe('the month count across a trial → paid conversion (database)', () => 
       .where(eq(subscriptions.id, subscriptionId));
     service = new MessageMonthCountService(
       new MessageMonthCountRepository(),
-      { getPlanAccess: vi.fn() },
+      { resolve: vi.fn() },
       createQuotaPeriodReader(),
     );
   });
@@ -183,7 +183,7 @@ describe('the month count after a subscription is cancelled (database)', () => {
   const freshService = () =>
     new MessageMonthCountService(
       new MessageMonthCountRepository(),
-      { getPlanAccess: vi.fn() },
+      { resolve: vi.fn() },
       createQuotaPeriodReader(),
     );
 

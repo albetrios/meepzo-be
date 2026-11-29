@@ -55,6 +55,7 @@ import { runInstagramWebhookEventReplay } from '@/domains/app/sub-domains/instag
 import { clearExpiredInstagramWebhookPayloads } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-payload-clean-up.processor.js';
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { createRetentionInstagramWebhookEventRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
+import { entitlementSnapshotOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -133,7 +134,7 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
     engine = new AutomationRunService({
       channelAccountService: { readAutomationRunAccount: runAccountRead as never },
       contactService,
-      planAccessService: { getPlanAccess: (async () => ({ features: null })) as never },
+      entitlementService: { resolve: async () => entitlementSnapshotOf({ features: null }) },
       countService: new AutomationCountService(new AutomationCountRepository()),
       replyStateService: new AutomationReplyStateService(new AutomationReplyStateRepository()),
       sendingPorts: { instagram: port },
@@ -160,7 +161,7 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
       ),
       automationService: createTestAutomationService({ organizationService }),
       automationRunService: engine,
-      instagramMessageService: {
+      instagramOutgoingMessageService: {
         findOwnSentMessageIds: async () => new Set<string>(),
         matchEchoedMessage: async () => 'none',
         markTappedMessageSent: async () => false,

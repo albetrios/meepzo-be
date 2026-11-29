@@ -19,7 +19,7 @@ import { AutomationCountService } from '@/domains/app/sub-domains/automation/aut
 import { AutomationReplyStateRepository } from '@/domains/app/sub-domains/automation/automation-reply-state.repository.js';
 import { AutomationReplyStateService } from '@/domains/app/sub-domains/automation/automation-reply-state.service.js';
 import { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
-import { readInstagramMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+import { readInstagramOutgoingMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { insertLanes } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import {
   buildLaneHarness,
@@ -33,6 +33,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { entitlementSnapshotOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
 
 const mocks = vi.hoisted(() => ({ recordInstagramCanaryPass: vi.fn() }));
 
@@ -134,9 +135,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
     engine = new AutomationRunService({
       channelAccountService: { readAutomationRunAccount: async () => runAccount() },
       contactService,
-      planAccessService: {
-        getPlanAccess: (async () => ({ features: null })) as never,
-      },
+      entitlementService: { resolve: async () => entitlementSnapshotOf({ features: null }) },
       countService: new AutomationCountService(new AutomationCountRepository()),
       replyStateService: new AutomationReplyStateService(new AutomationReplyStateRepository()),
       sendingPorts: { instagram: harness.messageService },
@@ -202,12 +201,12 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
 
   /** The pass's newest waiting message, due now, worked by its fast ticket. */
   async function sendWaitingMessage() {
-    const messages = await readInstagramMessages(organization.id);
+    const messages = await readInstagramOutgoingMessages(organization.id);
     const message = messages.find((candidate) => candidate.status === 'waiting');
     expect(message).toMatchObject({ status: 'waiting', lane: 'fast', channel: 'direct' });
     // The fast ticket is delayed by the answer's 0.5–2 s; the test does not wait for it.
     await operatorQuery`
-      UPDATE app.instagram_messages SET not_before = now() - interval '1 second'
+      UPDATE app.instagram_outgoing_messages SET not_before = now() - interval '1 second'
       WHERE organization_id = ${organization.id}`;
     await harness.fast(message!);
     return message!;
@@ -215,7 +214,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
 
   /** The message with this public id, as it stands. */
   async function readMessage(publicId: string) {
-    const messages = await readInstagramMessages(organization.id);
+    const messages = await readInstagramOutgoingMessages(organization.id);
     return messages.find((candidate) => candidate.public_id === publicId);
   }
 
@@ -319,7 +318,7 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       outcome: 'skipped',
       reason: 'switched_off',
     });
-    expect(await readInstagramMessages(organization.id)).toHaveLength(0);
+    expect(await readInstagramOutgoingMessages(organization.id)).toHaveLength(0);
   });
   it("passes under the worker runtime: the organization is resolved inside the pass's own context", async () => {
     process.env.MEEPZO_BE_RUNTIME = 'worker';
@@ -360,6 +359,6 @@ describe('InstagramCanaryService (database, real engine and send core)', () => {
       outcome: 'skipped',
       reason: 'not_set_up',
     });
-    expect(await readInstagramMessages(organization.id)).toHaveLength(0);
+    expect(await readInstagramOutgoingMessages(organization.id)).toHaveLength(0);
   });
 });

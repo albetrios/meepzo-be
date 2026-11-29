@@ -33,14 +33,14 @@ const APP_PREFIX = `${buildPublicApiPrefix(PUBLIC_API_VERSION_SEGMENT_V1)}/app`;
  */
 describe('app domain wiring', () => {
   const organizationService = {} as OrganizationService;
-  const planAccessService = { getPlanAccess: vi.fn() };
+  const entitlementService = { resolve: vi.fn() };
   const trialPort = { assertAccountsMayTrial: vi.fn(), recordTrialAccounts: vi.fn() };
 
   it('registerAppContainer decorates appDomain with the Instagram account, contact, automation, run engine and webhook services', async () => {
     const application = Fastify();
     application.decorate('tenancyDomain', { organizationService } as never);
     application.decorate('billingDomain', {
-      subscriptionService: planAccessService,
+      entitlementService,
       subscriptionTrialService: trialPort,
     } as never);
     // The automation go-live's file check reads the upload domain's usable-file read (R13, R12).
@@ -67,12 +67,13 @@ describe('app domain wiring', () => {
       'contactService',
       'contactTagEventService',
       'instagramAccountErasureService',
+      'instagramAccountMessageAccessService',
       'instagramAccountService',
       'instagramAccountSettingsService',
       'instagramAccountTaskSlots',
       'instagramAttachmentService',
       'instagramMediaService',
-      'instagramMessageService',
+      'instagramOutgoingMessageService',
       'instagramSendAccessService',
       'instagramSendGateService',
       'instagramSendLaneService',
@@ -103,14 +104,14 @@ describe('app domain wiring', () => {
     );
     // Instagram's sending port is its message service (AU35, ROUTE row R19).
     expect(application.appDomain.channelSendingPorts.instagram).toBe(
-      application.appDomain.instagramMessageService,
+      application.appDomain.instagramOutgoingMessageService,
     );
     expect(application.appDomain.instagramWebhookEventService).toBeInstanceOf(
       InstagramWebhookEventService,
     );
     expect(application.appDomain.instagramWebhookService).toBeInstanceOf(InstagramWebhookService);
     expect(
-      createAppContainer({ organizationService, planAccessService, trialPort })
+      createAppContainer({ organizationService, entitlementService, trialPort })
         .instagramAccountSettingsService,
     ).toBeInstanceOf(InstagramAccountSettingsService);
     expect(application.appDomain.instagramMediaService).toBeInstanceOf(InstagramMediaService);
@@ -131,12 +132,8 @@ describe('app domain wiring', () => {
     application.decorate('authenticate', async () => undefined);
     application.decorate(
       'appDomain',
-      createAppContainer({ organizationService, planAccessService, trialPort }),
+      createAppContainer({ organizationService, entitlementService, trialPort }),
     );
-    // The automation writes' read-only guard reads billing's subscription service (AQ8).
-    application.decorate('billingDomain', {
-      subscriptionService: { assertOrganizationWritable: vi.fn() },
-    } as never);
     const registeredRoutes: string[] = [];
     application.addHook('onRoute', (route) => {
       if (route.method !== 'HEAD') registeredRoutes.push(`${String(route.method)} ${route.url}`);
@@ -167,10 +164,13 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/segments/:segment_id`,
       `GET ${APP_PREFIX}/social/channel-accounts`,
       `GET ${APP_PREFIX}/social/channel-accounts/:channel_account_id`,
+      `GET ${APP_PREFIX}/social/channel-accounts/:channel_account_id/capabilities`,
       `GET ${APP_PREFIX}/social/channel-connections`,
       `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id`,
       `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id/ad-accounts`,
       `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id/ads`,
+      `GET ${APP_PREFIX}/social/channel-connections/:channel_connection_id/shared-assets`,
+      `GET ${APP_PREFIX}/social/channel-connections/:provider/connect-options`,
       `GET ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/media`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/sending-status`,
@@ -206,6 +206,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/social/channel-connections/:provider/deauthorize`,
       `POST ${APP_PREFIX}/social/channel-connections/:provider/start`,
       `POST ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
+      `POST ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/message-access-checks`,
     ]);
     // Runs have no route (D13).
     const response = await application.inject({

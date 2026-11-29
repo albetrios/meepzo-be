@@ -397,7 +397,7 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: parts made **14 days** ahead (`SCALED_SWEEPS_ENABLED` off) or **60 days** ahead, **one part per commit** (on — fix-dm-engine-hardening AW1, AW2); an alert below **7** ready days; an alert when the oldest kept part is more than **1 day** (86,400 s) past its drop time; any DEFAULT-part row alerts at once (Sentry) and on the D14 clean-up tier (warn 1 h, page 6 h)
 - **Source**: [src/domains/app/workers/app-partition-upkeep.constants.ts](src/domains/app/workers/app-partition-upkeep.constants.ts) — the floors (14 ahead, keep ≥ 8) and the part-change limit are also checked inside `app.fn_manage_time_partitions` (`migrations/20261127180100_app_partition_upkeep_part_per_commit.sql`)
-- **Rationale**: The shared partition upkeep of the eight time-split `app` tables (feat-instagram-dm-sending WC-55, S17, P92, P97; `app.broadcast_recipients` since fix-dm-engine-hardening BC3): a row whose day has no part lands in the DEFAULT part, and that day cannot get its part until the rows are moved (for `app.automation_runs` only by hand — the open-run key points into it). Sixty days of parts mean an upkeep outage must last two months before a row can land there (F26); one part per commit means a webhook insert waits for at most one part's DDL, never a whole table's loop (F32) — and a limited call ends at its first 2 s lock timeout, so a busy parent costs one wait a round, never one per missing part. The overdue alert is P92's "oldest row past its keep time … alerts after 1 day", measured per part: the hourly drop retries a lock time-out 24 times before it fires.
+- **Rationale**: The shared partition upkeep of the nine time-split `app` tables (feat-instagram-dm-sending WC-55, S17, P92, P97; `app.broadcast_recipients` since fix-dm-engine-hardening BC3, `app.instagram_conversation_messages` since feat-instagram-inbox R3): a row whose day has no part lands in the DEFAULT part, and that day cannot get its part until the rows are moved (for `app.automation_runs` only by hand — the open-run key points into it). Sixty days of parts mean an upkeep outage must last two months before a row can land there (F26); one part per commit means a webhook insert waits for at most one part's DDL, never a whole table's loop (F32) — and a limited call ends at its first 2 s lock timeout, so a busy parent costs one wait a round, never one per missing part. The overdue alert is P92's "oldest row past its keep time … alerts after 1 day", measured per part: the hourly drop retries a lock time-out 24 times before it fires.
 - **Consequences of change**:
   - Decreasing the days ahead → less time between an upkeep outage and rows landing in a DEFAULT part (the function refuses below 14).
   - Raising the parts per commit → each transaction holds the parent's lock across several parts' DDL, so inserts wait longer.
@@ -663,3 +663,23 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Decreasing → calls resume into a limit that may still be on.
   - Increasing → a business's sends stand still longer than Meta needs.
 - **Last reviewed**: 2026-11-24
+
+## MESSAGE_ACCESS_RECHECK_MIN_SECONDS
+
+- **Value**: 60 seconds
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-account.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-account.constants.ts)
+- **Rationale**: The owner's "check Allow access to messages now" (`POST /app/social/instagram/accounts/{channel_account_id}/message-access-checks`, feat-meta-connect-flow IG2) answers the stored result without calling Meta when the last probe of that account is younger than this, so a button pressed again and again spends Meta's usage at most once a minute per account.
+- **Consequences of change**:
+  - Decreasing → more Meta calls from an impatient owner, on the connection's shared usage.
+  - Increasing → an owner who just turned the setting on waits longer to see it.
+- **Last reviewed**: 2026-11-26
+
+## CHANNEL_CONNECTION_UNPICKED_KEEP_DAYS
+
+- **Value**: 7 days
+- **Source**: [src/domains/app/sub-domains/channel-connection/workers/channel-connection-token-check.constants.ts](src/domains/app/sub-domains/channel-connection/workers/channel-connection-token-check.constants.ts)
+- **Rationale**: A Meta login nobody picked an account from (feat-meta-connect-flow CN9, C-D3) is revoked by the daily token check, and its token deleted, once its last login that shared an account (a login sharing nothing keeps the clock, C-D21) is this old and it still has no account that is not revoked — one guarded statement, so a pick racing it wins or finds it revoked. A week lets an owner come back to the picker (route 151) without logging in again.
+- **Consequences of change**:
+  - Decreasing → an owner who left the picker for a few days logs in again.
+  - Increasing → unused Meta tokens stay live longer.
+- **Last reviewed**: 2026-11-26

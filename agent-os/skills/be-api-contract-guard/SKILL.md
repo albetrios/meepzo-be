@@ -40,7 +40,7 @@ indexNote: route params / public-ids / method→status policy / header matrix �
 | --- | ---- | --------- | ------ |
 | 200 | 200  | 200       | 204    |
 
-Exceptions (protocol-owned, stay 200): `POST /billing/webhook`, `POST /api/v1/mcp`.
+Protocol-owned routes that keep the uniform 200: `POST /billing/webhook`, `POST /api/v1/mcp`. The one status exception is the Apple form callback, `POST /auth/oauth/apple/callback` → **303** — the single entry of `METHOD_STATUS_POLICY_EXCEPTIONS`.
 The policy is enforced centrally in `method-status-policy.middleware.ts`; declared statuses live in `tooling/openapi/route-catalog/route-success-statuses.json` and are runtime-verified by `pnpm validate:route-success-coverage` (drift fails CI).
 
 ## Error status — when to set which (full guide: docs/reference/api/response-codes.md)
@@ -112,7 +112,8 @@ Every organization-scoped list endpoint uses the **shared** helpers in `src/shar
 3. `ROUTE_EXAMPLE_CAPTURE=1 pnpm test && pnpm routes:examples` to refresh captured samples.
 4. `pnpm docs:generate:multilang && pnpm docs:postman` then `pnpm docs:check`.
 5. Gates: `validate:route-success-statuses`, `validate:route-success-coverage`, unit suites for the response map and examples fixture.
-6. Frontend client contract: when an auth **entry-flow** route or its response body changes (login, email verification-code send/login, oauth, webauthn, mfa/login, refresh, switch-to-organization/personal, or `GET /auth/me/context`), or a **client-sent header** requirement (the header matrix above) changes, update `docs/reference/api/frontend-auth-guide.md` — its entry-flow → calls-to-dashboard matrix and the typed `landOnDashboard()` client mirror those shapes. Server-internal sequences for the same journeys live in `src/FLOWS.md`.
+6. Plan gate: every new write route carries `config.planGate` — its gates (`read_only`, `feature:<switch key>`, `limit:<limit key>`) or a one-line `open` reason (`PLAN_GATE_OPEN_REASON` when one fits); never attach a plan guard by hand. Gate: `src/tests/global/plan-gate-coverage.global.test.ts` (pattern `plan-gates` in `src/PATTERNS.md`).
+7. Frontend client contract: when an auth **entry-flow** route or its response body changes (login, email verification-code send/login, oauth, webauthn, mfa/login, refresh, switch-to-organization/personal, or `GET /auth/me/context`), or a **client-sent header** requirement (the header matrix above) changes, update `docs/reference/api/frontend-auth-guide.md` — its entry-flow → calls-to-dashboard matrix and the typed `landOnDashboard()` client mirror those shapes. Server-internal sequences for the same journeys live in `src/FLOWS.md`.
 
 ---
 

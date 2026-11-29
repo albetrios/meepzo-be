@@ -213,5 +213,44 @@ export const INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS = 2;
  */
 export const INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR = 4;
 
-/** Meta's message id (`mid`) is at most this long (feat-instagram-dm-sending 6.B.3). */
-export const INSTAGRAM_MESSAGE_ID_MAX_LENGTH = 128;
+/**
+ * The longest opaque Meta id the database stores: a message id (`mid`) and a message file's
+ * `attachment_id` (feat-instagram-dm-sending 6.B.3).
+ *
+ * @remarks
+ * Meta documents both only as "string", with no format and no maximum. Real message ids run to 167
+ * characters, past the 128 first assumed, which failed every result save of a sent message
+ * (`20261126140000_app_instagram_messages_message_id_length.sql`); `attachment_id` had the same
+ * 128 (`20261126150000_app_instagram_attachments_attachment_id_length.sql`). 1024 leaves room for
+ * Meta to grow them and keeps an index entry far below Postgres's ~2.7 KB limit. Never add a format
+ * CHECK to these columns: an encoding change at Meta would then fail the save again.
+ */
+export const INSTAGRAM_OPAQUE_ID_MAX_LENGTH = 1024;
+
+/**
+ * The longest numeric Meta id the database stores — Instagram user, account and Instagram-scoped
+ * ids, media, comment, story and ad ids, a business id (feat-instagram-dm-sending 6.B.3).
+ *
+ * @remarks
+ * Meta types these ids only as (numeric) strings; every documented example is 17 digits. They stay
+ * strings, never `bigint`: a real id such as `17841405726653026` is past JavaScript's safe integer
+ * range, so any `Number` on the way would silently change it. 64 leaves ample room; one constant
+ * names the width every such column and reader uses.
+ */
+export const INSTAGRAM_ID_MAX_LENGTH = 64;
+
+/** A numeric Meta id, digits only (the SQL CHECK and regex source every id column and reader share). */
+export const INSTAGRAM_ID_PATTERN = `^[0-9]{1,${INSTAGRAM_ID_MAX_LENGTH}}$`;
+
+/** {@link INSTAGRAM_ID_PATTERN} compiled, for the readers and request validators. */
+export const INSTAGRAM_ID_REGEX = new RegExp(INSTAGRAM_ID_PATTERN);
+
+/**
+ * What the "Allow access to messages" probe found for an account (feat-meta-connect-flow IG1):
+ * `on`, `off`, or `unknown` when Meta's answer did not say. The one list the probe's type, the
+ * `app.instagram_accounts.message_access` column and its CHECK read.
+ */
+export const INSTAGRAM_MESSAGE_ACCESS_STATES = ['on', 'off', 'unknown'] as const;
+
+/** One value of {@link INSTAGRAM_MESSAGE_ACCESS_STATES}. */
+export type InstagramMessageAccessState = (typeof INSTAGRAM_MESSAGE_ACCESS_STATES)[number];

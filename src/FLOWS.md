@@ -333,7 +333,7 @@ sequenceDiagram
 
 ### Trigger
 
-A TEAM organization's PAID plan lapsed (dunning past its grace) or was cancelled (past its period end) while `LAPSED_PLAN_READ_ONLY_ENABLED` is on (owner decision D3, 2026-10-17; **on by default** since routes-final BL4 — Free never ends, so an organization that never paid is never read-only). `GET /api/v1/auth/me/context` (and both organization switches) report the organization's state; a product write guard checks it with `SubscriptionService.assertOrganizationWritable` — the app domain's `app-plan-access.ts` preHandler, on the automation writes only (`POST /app/automations`, `PATCH` and `DELETE /app/automations/{automation_id}`; launch D27).
+A TEAM organization's PAID plan lapsed (dunning past its grace) or was cancelled (past its period end) while `LAPSED_PLAN_READ_ONLY_ENABLED` is on (owner decision D3, 2026-10-17; **off by default** since change-plan-gates P5 — Free never ends, so an organization that never paid is never read-only). `GET /api/v1/auth/me/context` (and both organization switches) report the organization's state; the one read-only plan guard checks it — built by the entitlement module (`entitlement-plan-guard.util.ts`) and attached by the one route hook in `src/routes.ts` to every write declaring `config.planGate` `read_only`, which today is the automation go-live (`POST /app/automations/{automation_id}/go-live`, route 32) and the broadcast send (`POST /app/broadcasts/{broadcast_id}/send`, route 75) only (oxak P10, superseding launch D27's create / edit / delete; change-plan-gates P9, RG3). Drafts, edits, pause, duplicate and delete stay open; turning a PRO part on answers `plan_lacks_feature`, not `organization_read_only`.
 
 ### Sequence
 
@@ -341,21 +341,26 @@ A TEAM organization's PAID plan lapsed (dunning past its grace) or was cancelled
 sequenceDiagram
   participant Client
   participant Ctx as AuthMeContextService
-  participant Guard as product write guard (preHandler)
+  participant Guard as plan guard (preHandler, read_only routes)
+  participant Ent as EntitlementService
   participant Sub as SubscriptionService
   participant DB as Postgres
   Client->>Ctx: GET /auth/me/context
-  Ctx->>Sub: getPlanAccess(active organization)
+  Ctx->>Ent: resolve(active organization)
+  Ent->>Sub: getPlanAccess
   Sub->>DB: organization + current subscription + its plan + the Free plan (one query, the context's own transaction)
-  Sub-->>Ctx: active | grace (grace_ends_at) | read_only (grace_ends_at)
+  Ent-->>Ctx: snapshot.planAccess — active | grace (grace_ends_at) | read_only (grace_ends_at)
   Ctx-->>Client: 200 active_organization.plan_access
-  Client->>Guard: POST/PUT/PATCH/DELETE (a guarded product route)
-  Guard->>Sub: assertOrganizationWritable(org claim)
+  Client->>Guard: POST go-live / broadcast send (declares read_only)
+  Guard->>Ent: resolve(org claim)
+  Ent->>Sub: getPlanAccess (VERIFIED scope)
   Sub->>DB: the same one query
+  Ent-->>Guard: snapshot (state, grace_ends_at, every key)
   alt read_only
-    Sub-->>Client: 403 error.reason organization_read_only
+    Guard-->>Client: 403 error.reason organization_read_only (buildPlanRefusal)
   else active or grace
-    Guard->>Guard: route permission gate → idempotency claim → handler
+    Guard->>Guard: request.entitlementSnapshot → route permission gate → idempotency claim → handler
+    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's month and feature checks read it, no second plan read (change-plan-gates RG5)
   end
 ```
 
@@ -365,8 +370,8 @@ sequenceDiagram
 - **The entitlement** (routes-final BL2): the state plus the plan whose features apply and its typed features — the one plan read every decision uses. **Free never ends:** no subscription, the Free plan, an unpaid row that never earned its plan (INCOMPLETE, PAUSED) or an expired checkout → `active` on Free. ACTIVE / TRIALING on a paid plan → `active` on it (`trial_ends_at` while TRIALING).
 - **The grace:** a dunning paid subscription (PAST_DUE / UNPAID) — `grace` until `current_period_end + BILLING_DUNNING_GRACE_DAYS`, then `read_only` on Free's features; a cancelled paid plan — `active` until its `current_period_end`, then `read_only` with no grace ("plan ended"). `grace_ends_at` is the moment read-only began.
 - **Where the rows change (the Stripe webhook, routes-final § 8.D BL22):** an unpaid trial end and a scheduled move to Free end the Stripe row and insert a local `ACTIVE` Free row in the same commit (`active` on Free); a paid schedule's flip moves `plan_id` and clears the schedule; a cancelled paid plan ends with no Free row (`read_only` from its period end). Each change of the entitlement is announced once after the commit as `subscription.plan_state_changed`.
-- **Only the guarded product writes close.** Reads stay open, and so do billing, auth, user, tenancy and upload — a read-only organization can still pay, sign in, manage its team and export its data. Nobody is suspended and no data is deleted. PERSONAL organizations are always `active`.
-- The write guard runs before the route's permission gate and the idempotency claim, so a refused write holds no idempotency key.
+- **Only the two `read_only` writes close** (go-live and broadcast send). Reads stay open, and so do billing, auth, user, tenancy and upload — a read-only organization can still pay, sign in, manage its team and export its data. Nobody is suspended and no data is deleted. PERSONAL organizations are always `active`.
+- The plan guard runs first in the route's `preHandler` list — after authentication, before the route's permission gate and the idempotency claim — so a refused write holds no idempotency key (P4). A passing guard leaves the resolved snapshot on `request.entitlementSnapshot` for the controller to pass on (P24).
 
 ### Failure modes
 
@@ -433,7 +438,13 @@ sequenceDiagram
 
 ### Trigger
 
-A team member holding `channel-account:manage` clicks "Connect Instagram" in the frontend: `POST /api/v1/app/social/channel-connections/meta/start` (route 1) answers Meta's Unified Login address with a one-use `state`; the person logs in to Meta, picks the business portfolio and its Instagram accounts, and lands on the frontend's return page (`META_REDIRECT_URI`), which posts `POST …/meta/callback { code, state }` with `X-Idempotency-Key: channel-connect:<state>` (route 2), shows the picker, then posts `POST …/{channel_connection_id}/accounts { channel, provider_account_ids }` with a key (route 3). The connections screen's Reconnect starts with `POST …/{channel_connection_id}/reconnect` (route 40) instead of route 1. Built by ROUTE row R3 of `iterations/feat-instagram-dm-sending-2026-11-23-oxak/` (routes-final § 1 MC4–MC7, MC17); the launch's Instagram Login connect (`POST /app/social/instagram/connect`) is gone (RC-6).
+A team member holding `channel-account:manage` clicks "Connect Instagram" in the frontend: `POST /api/v1/app/social/channel-connections/meta/start` (route 1) answers Meta's Unified Login address with a one-use `state`; the person logs in to Meta, picks the business portfolio and its Instagram accounts, and lands on the frontend's return page (`META_REDIRECT_URI`), which posts `POST …/meta/callback { code, state }` with `X-Idempotency-Key: channel-connect:<state>` (route 2), shows the picker, then posts `POST …/{channel_connection_id}/accounts { channel, provider_account_ids }` with a key (route 3). The connections screen's Reconnect starts with `POST …/{channel_connection_id}/reconnect` (route 40) instead of route 1. Built by ROUTE row R3 of `iterations/feat-instagram-dm-sending-2026-11-23-oxak/` (routes-final § 1 MC4–MC7, MC17); the launch's Instagram Login connect (`POST /app/social/instagram/connect`) is gone (RC-6). `iterations/feat-meta-connect-flow-2026-11-26-bqmw/` (ROUTE rows R3–R5) added every outcome of the callback, the screen's reads before and after it, and the account's capability read:
+
+- **Before the login** — `GET …/meta/connect-options` (route 152): `is_configured`, `is_page_login_offered`, `can_manage`, `plan_room`; never a `503`.
+- **The callback's `outcome`** — `cancelled` (Meta's own `{state, error, error_reason?, error_description?}` instead of `code`: the state is spent, nothing saved, no audit), `connected`, `reconnected`, or `no_accounts_shared` (a reconnect sharing none: the token kept, this connection's accounts marked); a **first** connect sharing none is `422 provider_no_accounts_shared`, nothing saved. When Meta's list is complete, this connection's accounts no longer shared are broken with the `account_not_shared` stop and named in `marked_not_shared_account_ids`.
+- **The picker, again later** — `GET …/{channel_connection_id}/shared-assets` (route 151): Meta re-read each time, each asset `free` · `connected_here` · `connected_elsewhere` · `not_shared_any_more`, with `meta.is_complete` and `meta.plan_room`.
+- **What an account can do** — `GET /app/social/channel-accounts/{channel_account_id}/capabilities` (route 153): every feature through the one feature check (reason, Meta `permission`, `plan_switch`, `fix`) and the stored blockers, never Meta.
+- **"Allow access to messages"** — `POST /app/social/instagram/accounts/{channel_account_id}/message-access-checks` (route 154): see instagram-account-health-flow.
 
 ### Sequence
 
@@ -453,9 +464,9 @@ sequenceDiagram
   Service-->>Client: 200 { login_url, state_expires_at }
   Client->>Gate: POST …/meta/callback {code, state} + X-Idempotency-Key
   Service->>Redis: GETDEL the state — this user, organization and provider (else 400)
-  Service->>Meta: code exchange, then client_business_id, assigned Instagram accounts, granted permissions
+  Service->>Meta: code exchange, then client_business_id (+ the system user id), assigned Instagram accounts, granted permissions (/me/permissions, else /debug_token)
   Service->>Service: another business on a reconnect (409), a missing permission (422)
-  Service->>DB: BEGIN — upsert the connection (connected, scopes); store the encrypted token
+  Service->>DB: BEGIN — upsert the connection (connected, scopes, provider_user_id); store the encrypted token
   Service->>Accounts: reconnect every not-revoked account of the organization still assigned (moved accounts too)
   Service->>DB: revoke a connection a move left empty, with its token; COMMIT
   Service-->>Client: 200 { is_reconnect, channel_connection, accounts (free / here / elsewhere), plan_room }
@@ -485,9 +496,9 @@ No Meta call runs inside the database context: read, close the unit of work, cal
 ### Failure modes
 
 - **The state is missing, used, older than 10 minutes, or another person's, organization's or provider's** → `400 channel_connect_state_invalid`; nothing is saved.
-- **Meta refuses the code** → `422 provider_code_invalid`; **a required permission not granted** → `422 provider_permissions_missing`; **a reconnect from another business** → `409 channel_connection_business_mismatch`. Nothing is saved.
+- **Meta refuses the code** → `422 provider_code_invalid`; **a required permission not granted** → `422 provider_permissions_missing` + `missing_permissions`; **a reconnect from another business** → `409 channel_connection_business_mismatch` + `expected_client_business_id`; **a first connect sharing no account** → `422 provider_no_accounts_shared`. Nothing is saved. **The person cancels at Meta** → `200 outcome: cancelled`, nothing saved.
 - **Meta down or throttling on the code exchange** → `503 instagram_unavailable` with `Retry-After`; **once the one-time code is spent** → `409 instagram_connect_restart_required` (D56); **a `META_*` setting unset** → `503 instagram_not_configured`.
-- **The picks exceed the plan's `channel_accounts_max`** → `409 plan_account_limit`, nothing saved; two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
+- **The picks exceed the plan's `channel_accounts_max`** → `409 plan_account_limit` + `limit`, `used`, `plan_room`, nothing saved; two picks at once in one organization are serialized by the organization lock. **A pick live in another organization** → `connected_elsewhere` for that pick, the others connect; a race with another organization at the same moment → `409 instagram_account_connected_elsewhere`.
 - **The connection is `error` or `revoked`, or Meta refuses its token on the pick** → `409 channel_connection_not_connected`: reconnect first.
 - **The set-up fails after the pick's commit** → never fails the pick: the `instagram-account-setup` task (six webhook fields, starter questions, message-access probe) tries again after 1, 5, 15, 60 minutes, then hourly, and emails the owners once after the 60-minute try; the account shows `is_webhook_subscribed: false` meanwhile, and the 10-minute subscription check starts the set-up again (feat-instagram-dm-sending R40, P409).
 - **No `channel-account:manage`** → `403 missing_permission`; **a personal organization** → `422`; **a missing or reused `X-Idempotency-Key`** on the callback or the pick → `422`.
@@ -496,7 +507,7 @@ No Meta call runs inside the database context: read, close the unit of work, cal
 
 ### Trigger
 
-Two background checks keep a connected Instagram account usable, and one notice tells the team when it is not. **The channel connection's daily token check** (feat-instagram-dm-sending MC10, WC-34, ROUTE row R51): the `channel-connection-token-check` sweep every hour (`scheduler.ts`) adds one check per connection last checked over 24 hours ago — the assigned-account list (every page, P353), the profiles and display names (P17), Meta's code 190 breaking the connection and every account (MC11), a permission code breaking only the account it was about (`wrong_permission`, P354), a dated token within 7 days of its end flagged (P355), an old-key token re-encrypted (S26). The account set-up's message-access probe starts the `access_off` stop when "Allow access to messages" is off (P354). **The webhook subscription check** (WC-25, ROUTE row R40): a 10-minute sweep on the same queue hands each connected account one check on `instagram-tasks` — all six fields on stamps an unstamped account; a field off on a stamped account empties the stamp, alerts the team, starts the set-up again (WC-30) and asks for the missed-comment look (WC-26). The launch's `instagram-account-daily-check` (IA8, D9) is retired: R3 took its token renewal (WC-35), R51 its profile refresh and the R40 × R51 merge its subscription retry. **The reconnect notice** (IA9, D10): any caller of the account service's guarded change `markConnectionBroken` that wins — the token check, the account jobs, and the senders and follow check of the automations and the Instagram webhook on a token error. Built by the launch's ROUTE row R7 (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` IA9) and feat-instagram-dm-sending R40 / R51. Since feat-instagram-dm-sending R8 the post and story pickers (routes 13–14) answer Meta's 190 by breaking the account's connection (MC11) — every `connected` account of it, each with its notice.
+Two background checks keep a connected Instagram account usable, and one notice tells the team when it is not. **The channel connection's daily token check** (feat-instagram-dm-sending MC10, WC-34, ROUTE row R51): the `channel-connection-token-check` sweep every hour (`scheduler.ts`) adds one check per connection last checked over 24 hours ago — the assigned-account list (every page, P353), the profiles and display names (P17), Meta's code 190 breaking the connection and every account (MC11), a permission code breaking only the account it was about (`wrong_permission`, P354), a dated token within 7 days of its end flagged (P355), an old-key token re-encrypted (S26). The account set-up's message-access probe stores its answer (`app.instagram_accounts.message_access`, feat-meta-connect-flow IG1) and starts the `access_off` stop when "Allow access to messages" is off (P354); the owner re-checks it with route 154 (`POST /app/social/instagram/accounts/{channel_account_id}/message-access-checks`, at most one Meta call a minute per account — `MESSAGE_ACCESS_RECHECK_MIN_SECONDS`): `on` ends the stop, `off` starts it, `unknown` leaves it; a send's own `access_off` answer stores `off` too. The token check also revokes a connection nobody picked an account from within `CHANNEL_CONNECTION_UNPICKED_KEEP_DAYS` (7) of its last login that shared an account — a login sharing nothing does not restart the clock (C-D21) — deleting its token (feat-meta-connect-flow CN9). **The webhook subscription check** (WC-25, ROUTE row R40): a 10-minute sweep on the same queue hands each connected account one check on `instagram-tasks` — all six fields on stamps an unstamped account; a field off on a stamped account empties the stamp, alerts the team, starts the set-up again (WC-30) and asks for the missed-comment look (WC-26). The launch's `instagram-account-daily-check` (IA8, D9) is retired: R3 took its token renewal (WC-35), R51 its profile refresh and the R40 × R51 merge its subscription retry. **The reconnect notice** (IA9, D10): any caller of the account service's guarded change `markConnectionBroken` that wins — the token check, the account jobs, and the senders and follow check of the automations and the Instagram webhook on a token error. Built by the launch's ROUTE row R7 (`iterations/launch-2026-11-20-ujai/plans/routes-final.md` IA9) and feat-instagram-dm-sending R40 / R51. Since feat-instagram-dm-sending R8 the post and story pickers (routes 13–14) answer Meta's 190 by breaking the account's connection (MC11) — every `connected` account of it, each with its notice.
 
 ### Sequence
 
@@ -530,7 +541,8 @@ No Instagram call runs inside a database context: every step reads, closes its u
 ### Side effects
 
 - `app.channel_connections` — the last check, its error, a re-encrypted token; on a break `error`.
-- `app.instagram_accounts` — the profile and `profile_synced_at`, `webhook_subscribed_at`.
+- `app.instagram_accounts` — the profile and `profile_synced_at`, `webhook_subscribed_at`, `message_access` and `message_access_checked_at` (the set-up probe, route 154, a send's `access_off`).
+- `app.channel_connections` / `app.channel_connection_tokens` — an unpicked connection past the keep days `revoked` and its token deleted, in one guarded statement (no account that is not revoked).
 - `app.channel_accounts` — on a break `connection_status` `error` (Meta's subcode 463 too, CA4); the notice's once key is the account and the row's `updated_at` at the break.
 - `notify.notifications` — one `instagram.reconnect_required` notification per active `instagram-account:manage` holder, in the organization's language, linking to the frontend's Instagram page (`FRONTEND_URL` + `/instagram`), each also emailed through the mail outbox by the notification worker.
 
@@ -633,8 +645,8 @@ sequenceDiagram
     Worker->>Engine: expireWaitingRuns per organization — her contact, the automation, the run FOR UPDATE SKIP LOCKED; an answer of hers from before the deadline still waiting in intake holds it; else endRun('wait_expired') — key, event, log, end hook — and its waiting messages cancelled
   end
   Scheduler->>Worker: every hour at :37 — app-partition-upkeep (drop-expired-app-partitions)
-  Worker->>DB: app.fn_manage_time_partitions per table, maintenance role only — parts made 14 days ahead (60, one part per commit, with SCALED_SWEEPS_ENABLED — fix-dm-engine-hardening AW1, AW2); expired parts detached and dropped (events and keys 8 days, attempts 8, messages 30 after their week, broadcast recipients 98 after their broadcast's week with the flag on, comment logs 90 and run events then runs 98 after their month; a runs part with an open run kept)
-  Note over Scheduler,DB: no batch delete remains on the time-split tables (feat-instagram-dm-sending R14, R49) — but the recipients' while SCALED_SWEEPS_ENABLED is off (WC-18); the daily 02:23 make pass and one at worker start keep the parts coming
+  Worker->>DB: app.fn_manage_time_partitions per table, maintenance role only — parts made 14 days ahead (60, one part per commit, with SCALED_SWEEPS_ENABLED — fix-dm-engine-hardening AW1, AW2); expired parts detached and dropped (events and keys 8 days, attempts 8, messages 30 after their week, broadcast recipients 98 after their broadcast's week with the flag on, comment logs 90 and conversation messages 365 and run events then runs 98 after their month; a runs part with an open run kept)
+  Note over Scheduler,DB: no batch delete remains on the time-split tables (feat-instagram-dm-sending R14, R49; nine time-split tables since feat-instagram-inbox R3) — but the recipients' while SCALED_SWEEPS_ENABLED is off (WC-18); the daily 02:23 make pass and one at worker start keep the parts coming
   Scheduler->>Worker: every hour at :07 — app-partition-upkeep (clean-up-app-tables)
   Worker->>DB: within a 10-minute budget, per table its cap: unused file links of automations deleted over 179 days ago, broadcasts and segments deleted over 90 days ago, recipients (SCALED_SWEEPS_ENABLED off) and ended stops over 90 days, tag events over 8 days, month counts over 13 months; whatever the flags, masked webhook payloads past their 72 h (fix-dm-engine-hardening WC-17), held echoes over 15 minutes, finished bulk actions and decided token checks over 90 days (WC-23); the oldest-row gauge per table (P92)
   Scheduler->>Worker: every hour at :47 — automation-tombstone-retention
@@ -743,7 +755,7 @@ sequenceDiagram
   participant Account as InstagramAccountService
   participant Contact as ContactService (recordInboundContactEvent)
   participant Engine as AutomationRunService
-  participant Messages as InstagramMessageService (6)
+  participant Messages as InstagramOutgoingMessageService (6)
   participant Tasks as instagram-tasks
 
   Queue->>Worker: intake-<kind> {organizationPublicId, channelAccountPublicId, intakeKind}

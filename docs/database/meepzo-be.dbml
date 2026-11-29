@@ -32,8 +32,12 @@ TableGroup app {
   app.instagram_account_settings
   app.instagram_accounts
   app.instagram_attachments
+  app.instagram_conversation_messages
+  app.instagram_conversation_notes
+  app.instagram_conversations
   app.instagram_media
   app.instagram_messages
+  app.instagram_outgoing_messages
   app.instagram_send_attempts
   app.instagram_send_day_counts
   app.instagram_send_lanes
@@ -43,6 +47,7 @@ TableGroup app {
   app.instagram_webhook_event_keys
   app.instagram_webhook_events
   app.message_month_counts
+  app.saved_replies
   app.segments
   app.sending_states
 }
@@ -415,6 +420,8 @@ Table app.channel_accounts {
   plan_stopped_at timestamptz
   provider_account_id varchar(64) [not null]
   public_id varchar(28) [not null]
+  scopes text
+  scopes_read_at timestamptz
   suspended_at timestamptz
   updated_at timestamptz [not null]
 }
@@ -483,7 +490,7 @@ Table app.channel_connections {
   login_type varchar(20) [not null]
   organization_id bigint [not null]
   provider varchar(20) [not null]
-  provider_user_id text
+  provider_user_id varchar(64)
   public_id varchar(28) [not null]
   scopes text [not null]
   status varchar(10) [not null]
@@ -630,6 +637,7 @@ Table app.instagram_account_settings {
   is_automatic_notice_enabled boolean [not null]
   is_comment_reply_trigger_enabled boolean [not null]
   is_mark_seen_after_reply_enabled boolean [not null]
+  is_mark_seen_on_open_enabled boolean [not null]
   is_once_per_person_per_post_enabled boolean [not null]
   opening_day_limit int
   opening_hour_limit smallint
@@ -654,6 +662,8 @@ Table app.instagram_accounts {
   instagram_user_id varchar(64) [not null]
   is_private boolean [not null]
   media_count int [not null]
+  message_access varchar(10) [not null]
+  message_access_checked_at timestamptz
   messages_webhook_missing_at timestamptz
   messages_webhook_seen_at timestamptz
   next_comment_check_at timestamptz [not null]
@@ -673,7 +683,7 @@ Note app.instagram_accounts {
 }
 
 Table app.instagram_attachments {
-  attachment_id varchar(128) [not null]
+  attachment_id varchar(1024) [not null]
   channel_account_id bigint [not null]
   created_at timestamptz [not null]
   id bigint [pk, increment]
@@ -684,6 +694,88 @@ Table app.instagram_attachments {
 
 Note app.instagram_attachments {
   'RLS: enabled\nPolicies: instagram_attachments_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_conversation_messages {
+  AND  [not null]
+  attachments jsonb [not null]
+  automation_id bigint
+  automation_run_id bigint
+  broadcast_id bigint
+  channel_account_id bigint [not null]
+  contact_id bigint [not null]
+  created_at timestamptz [not null]
+  edited_at timestamptz
+  failure_reason varchar(50)
+  id bigint [increment, not null]
+  instagram_conversation_id bigint [not null]
+  instagram_outgoing_message_id bigint
+  is_edited boolean [not null]
+  is_unsent boolean [not null]
+  kind varchar(20) [not null]
+  meta_message_id varchar(1024)
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  reaction jsonb
+  reply_to_meta_message_id varchar(1024)
+  seen_at timestamptz
+  send_status varchar(10)
+  sender_type varchar(20) [not null]
+  sent_at timestamptz [not null]
+  sent_by_membership_id bigint
+  text varchar(2200)
+  indexes {
+    (id, sent_at) [pk]
+  }
+}
+
+Note app.instagram_conversation_messages {
+  'Partitioned BY RANGE (sent_at)\nRLS: enabled\nPolicies: instagram_conversation_messages_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_conversation_notes {
+  author_membership_id bigint [not null]
+  created_at timestamptz [not null]
+  deleted_at timestamptz
+  id bigint [pk, increment]
+  instagram_conversation_id bigint [not null]
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  text varchar(2000) [not null]
+  updated_at timestamptz [not null]
+}
+
+Note app.instagram_conversation_notes {
+  'RLS: enabled\nPolicies: instagram_conversation_notes_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_conversations {
+  AND 
+  channel_account_id bigint [not null]
+  contact_id bigint [not null]
+  created_at timestamptz [not null]
+  first_response_at timestamptz
+  id bigint [pk, increment]
+  last_message_at timestamptz [not null]
+  last_message_preview varchar(200)
+  last_message_sender_type varchar(20) [not null]
+  last_read_at timestamptz
+  last_response_at timestamptz
+  last_team_message_at timestamptz
+  meta_conversation_id varchar(1024)
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  snoozed_until timestamptz
+  state varchar(20) [not null]
+  taken_at timestamptz
+  taken_by varchar(20)
+  taken_by_membership_id bigint
+  unread_count int [not null]
+  updated_at timestamptz [not null]
+}
+
+Note app.instagram_conversations {
+  'RLS: enabled\nPolicies: instagram_conversations_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.instagram_media {
@@ -725,13 +817,12 @@ Table app.instagram_messages {
   broadcast_id bigint
   channel varchar(14)
   channel_account_id bigint [not null]
-  connection_failures smallint [not null]
   contact_id bigint [not null]
   created_at timestamptz [not null]
   error_code int
   error_subcode int
   id bigint [increment, not null]
-  instagram_message_id varchar(128)
+  instagram_message_id varchar(1024)
   is_counted_as_direct_message =
   lane varchar(9) [not null]
   message_kind varchar(14) [not null]
@@ -761,6 +852,14 @@ Note app.instagram_messages {
   'Partitioned BY RANGE (automation_run_started_at)\nRLS: enabled\nPolicies: instagram_messages_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
+Table app.instagram_outgoing_messages {
+  connection_failures smallint [not null]
+}
+
+Note app.instagram_outgoing_messages {
+  'RLS: not enabled'
+}
+
 Table app.instagram_send_attempts {
   automation_id bigint
   call_started_at timestamptz
@@ -776,7 +875,7 @@ Table app.instagram_send_attempts {
   lane varchar(9) [not null]
   organization_id bigint [not null]
   payload_fingerprint varchar(64)
-  provider_message_id varchar(128)
+  provider_message_id varchar(1024)
   result_group varchar(20)
   started_at timestamptz [not null]
   indexes {
@@ -885,7 +984,7 @@ Table app.instagram_unmatched_echoes {
   id bigint [pk, increment]
   organization_id bigint [not null]
   payload_fingerprint varchar(64) [not null]
-  provider_message_id varchar(128) [not null]
+  provider_message_id varchar(1024) [not null]
   received_at timestamptz [not null]
 }
 
@@ -954,6 +1053,24 @@ Table app.message_month_counts {
 
 Note app.message_month_counts {
   'RLS: enabled\nPolicies: message_month_counts_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.saved_replies {
+  created_at timestamptz [not null]
+  created_by_user_id bigint
+  id bigint [pk, increment]
+  last_used_at timestamptz
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  text text [not null]
+  title varchar(100) [not null]
+  updated_at timestamptz [not null]
+  updated_by_user_id bigint
+  use_count int [not null]
+}
+
+Note app.saved_replies {
+  'RLS: enabled\nPolicies: saved_replies_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.segments {
@@ -1162,7 +1279,7 @@ Table auth.sessions {
   refresh_token_hash varchar(64)
   refresh_token_rotated_at timestamptz
   token_hash varchar(64) [not null, unique]
-  user_agent text
+  user_agent varchar(512)
   user_id bigint [not null]
 }
 

@@ -59,7 +59,7 @@ const ORG_SCOPED_TABLES = [
   { schemaName: 'app', tableName: 'automation_comment_logs' },
   // Instagram's messages and send attempts (feat-instagram-dm-sending § 6.B.3, R19): the sweep arm
   // in USING only (the repair duties and the part upkeep read across organizations).
-  { schemaName: 'app', tableName: 'instagram_messages' },
+  { schemaName: 'app', tableName: 'instagram_outgoing_messages' },
   { schemaName: 'app', tableName: 'instagram_send_attempts' },
   // The broadcast recipients, split by week since fix-dm-engine-hardening R16 (BC3, AW4): the sweep
   // arm in USING only (the batch clean-up with SCALED_SWEEPS_ENABLED off), WITH CHECK the
@@ -67,6 +67,9 @@ const ORG_SCOPED_TABLES = [
   { schemaName: 'app', tableName: 'broadcast_recipients' },
   // Instagram's message files (§ 6.C.3, R20): the sweep arm in USING only (the purge, WC-47).
   { schemaName: 'app', tableName: 'instagram_attachments' },
+  // The team inbox (feat-instagram-inbox R2, R3): the sweep arm in USING only.
+  { schemaName: 'app', tableName: 'instagram_conversations' },
+  { schemaName: 'app', tableName: 'instagram_conversation_messages' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

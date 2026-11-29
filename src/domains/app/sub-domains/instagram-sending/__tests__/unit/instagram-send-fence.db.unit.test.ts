@@ -25,14 +25,14 @@ import {
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import {
-  insertInstagramMessage,
-  readInstagramMessages,
+  insertInstagramOutgoingMessage,
+  readInstagramOutgoingMessages,
   readInstagramSendAttempts,
-} from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { insertLanes } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
-import { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
-import { fingerprintInstagramPayload } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.util.js';
-import { instagram_send_attempts } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-send-attempt.schema.js';
+import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
+import { fingerprintInstagramPayload } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.util.js';
+import { instagram_send_attempts } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-send-attempt.schema.js';
 import { InstagramSendCoreService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
@@ -85,7 +85,7 @@ describe('the fenced send (database)', () => {
   let contact: Awaited<ReturnType<typeof insertContact>>;
   let run: Awaited<ReturnType<typeof insertAutomationRun>>;
   let laneService: InstagramSendLaneService;
-  let messageService: InstagramMessageService;
+  let messageService: InstagramOutgoingMessageService;
   let repair: InstagramSendingRepairService;
   let clock: number;
   let beforeCall: (() => Promise<void>) | null;
@@ -119,7 +119,7 @@ describe('the fenced send (database)', () => {
         const [next] = await operatorQuery<
           { public_id: string; automation_run_started_at: Date }[]
         >`
-          SELECT public_id, automation_run_started_at FROM app.instagram_messages
+          SELECT public_id, automation_run_started_at FROM app.instagram_outgoing_messages
           WHERE channel_account_id = ${target.channelAccountId} AND lane = 'slow' AND status = 'waiting'
           ORDER BY id LIMIT 1`;
         return next === undefined
@@ -151,7 +151,7 @@ describe('the fenced send (database)', () => {
     >;
     /** The message service the core writes through (a test makes its database unreachable). */
     messages?: Pick<
-      InstagramMessageService,
+      InstagramOutgoingMessageService,
       'saveSendResult' | 'settleWaitingMessages' | 'recordProviderMessageId' | 'settleProvenResend'
     >;
   } = {}): InstagramSendCoreService {
@@ -213,7 +213,7 @@ describe('the fenced send (database)', () => {
   }
 
   function waitingDirectMessage() {
-    return insertInstagramMessage({
+    return insertInstagramOutgoingMessage({
       run,
       channelAccountId: account.channel_account_id,
       message_type: 'opening_message',
@@ -300,7 +300,7 @@ describe('the fenced send (database)', () => {
       new InstagramSendLaneRepository(),
       new InstagramSendStopRepository(),
     );
-    messageService = new InstagramMessageService({
+    messageService = new InstagramOutgoingMessageService({
       recordRunMessageResult: async () => undefined,
       recordBroadcastMessageResult: async () => undefined,
     });
@@ -333,7 +333,7 @@ describe('the fenced send (database)', () => {
             now: new Date(Date.now() + 10 * MINUTE),
             isBudgetSpent: () => false,
           });
-          const [row] = await readInstagramMessages(organization.id);
+          const [row] = await readInstagramOutgoingMessages(organization.id);
           statusesAfterRepair.push(row!.status);
         },
       }),
@@ -342,7 +342,7 @@ describe('the fenced send (database)', () => {
     await turn(core);
     expect(statusesAfterRepair).toEqual(['waiting']);
     expect(meta.isDone()).toBe(true);
-    const [saved] = await readInstagramMessages(organization.id);
+    const [saved] = await readInstagramOutgoingMessages(organization.id);
     expect(saved).toMatchObject({
       public_id: message.public_id,
       status: 'sent',
@@ -376,7 +376,7 @@ describe('the fenced send (database)', () => {
     const meta = metaAnswers('mid.never');
     await turn(core);
     expect(meta.isDone()).toBe(false);
-    const [saved] = await readInstagramMessages(organization.id);
+    const [saved] = await readInstagramOutgoingMessages(organization.id);
     expect(saved).toMatchObject({ status: 'waiting', instagram_message_id: null, tries: 0 });
     expect(await monthUsed()).toBe(0);
   });
@@ -402,14 +402,14 @@ describe('the fenced send (database)', () => {
     await turn(core);
     expect(meta.isDone()).toBe(false);
     expect(countStartedWork()).toBe(0);
-    const [saved] = await readInstagramMessages(organization.id);
+    const [saved] = await readInstagramOutgoingMessages(organization.id);
     expect(saved).toMatchObject({ status: 'waiting', instagram_message_id: null, tries: 0 });
     expect(await monthUsed()).toBe(0);
     await repair.settleStuckSends({
       now: new Date(Date.now() + 10 * MINUTE),
       isBudgetSpent: () => false,
     });
-    const [afterRepair] = await readInstagramMessages(organization.id);
+    const [afterRepair] = await readInstagramOutgoingMessages(organization.id);
     expect(afterRepair?.status).toBe('waiting');
   });
 
@@ -437,7 +437,9 @@ describe('the fenced send (database)', () => {
     const meta = metaAnswers('mid.gate-one-hint');
     await turn(core);
     expect(meta.isDone()).toBe(true);
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({ status: 'sent' });
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+      status: 'sent',
+    });
     expect(givenBack).toEqual([]);
   });
 
@@ -451,7 +453,7 @@ describe('the fenced send (database)', () => {
       throw new Error('the call never left');
     };
     await turn(core);
-    const [waiting] = await readInstagramMessages(organization.id);
+    const [waiting] = await readInstagramOutgoingMessages(organization.id);
     expect(givenBack).toEqual([slot]);
     expect(waiting).toMatchObject({ status: 'waiting', connection_failures: 1, tries: 0 });
     // Full jitter on a 5 s first step: somewhere in [now, now + 5 s].
@@ -470,7 +472,7 @@ describe('the fenced send (database)', () => {
     const meta = metaAnswers('mid.never-claimed');
     await turn(core);
     expect(meta.isDone()).toBe(false);
-    const [saved] = await readInstagramMessages(organization.id);
+    const [saved] = await readInstagramOutgoingMessages(organization.id);
     expect(saved).toMatchObject({ status: 'waiting', tries: 0 });
     expect(await readInstagramSendAttempts(organization.id)).toHaveLength(0);
     expect(await monthUsed()).toBe(0);
@@ -487,7 +489,7 @@ describe('the fenced send (database)', () => {
     await turn(buildCore());
     expect(meta.isDone()).toBe(true);
     expect(await drained).toEqual({ startedCount: 1, unfinishedCount: 0 });
-    const [saved] = await readInstagramMessages(organization.id);
+    const [saved] = await readInstagramOutgoingMessages(organization.id);
     expect(saved).toMatchObject({
       public_id: message.public_id,
       status: 'sent',
@@ -522,7 +524,7 @@ describe('the fenced send (database)', () => {
     await turn(core);
     expect(meta.isDone()).toBe(true);
     expect(unreachableTries).toEqual({ idCommit: 0, save: 0 });
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
       public_id: message.public_id,
       status: 'sent',
       instagram_message_id: 'mid.after-failover',
@@ -544,7 +546,7 @@ describe('the fenced send (database)', () => {
     await turn(buildCore());
     expect(outcomes).toEqual(['held']);
     expect(await heldEchoes()).toEqual([]);
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
       status: 'sent',
       instagram_message_id: 'mid.fast-echo',
     });
@@ -572,7 +574,7 @@ describe('the fenced send (database)', () => {
     });
     expect(outcome).toBe('duplicate');
     expect(duplicateNets()).toEqual(['save']);
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
       status: 'sent',
       instagram_message_id: 'mid.first',
     });
@@ -585,7 +587,7 @@ describe('the fenced send (database)', () => {
       .query(true)
       .replyWithError(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await turn(buildCore());
-    const [lost] = await readInstagramMessages(organization.id);
+    const [lost] = await readInstagramOutgoingMessages(organization.id);
     expect(lost?.status).toBe('unknown');
     await operatorQuery`
       INSERT INTO app.instagram_unmatched_echoes
@@ -593,12 +595,12 @@ describe('the fenced send (database)', () => {
       VALUES (${organization.id}, ${account.channel_account_id}, ${contact.id}, 'mid.delivered', ${fingerprint()})`;
     // Her next message reopens the step (D17).
     await operatorQuery`
-      UPDATE app.instagram_messages SET status = 'waiting', reason = NULL, asks = asks + 1
+      UPDATE app.instagram_outgoing_messages SET status = 'waiting', reason = NULL, asks = asks + 1
       WHERE id = ${lost!.id}`;
     const again = metaAnswers('mid.twice');
     await turn(buildCore());
     expect(again.isDone()).toBe(false);
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
       status: 'sent',
       instagram_message_id: 'mid.delivered',
     });
@@ -618,7 +620,7 @@ describe('the fenced send (database)', () => {
       callStartedAt: Date | null;
       providerMessageId: string | null;
     }) => {
-      const message = await insertInstagramMessage({
+      const message = await insertInstagramOutgoingMessage({
         run,
         channelAccountId: account.channel_account_id,
         message_number: messageNumber,
@@ -658,7 +660,7 @@ describe('the fenced send (database)', () => {
     const outcome = await repair.settleStuckSends({ now: new Date(), isBudgetSpent: () => false });
     expect(outcome.done).toBe(3);
     const byId = new Map(
-      (await readInstagramMessages(organization.id)).map((row) => [row.id, row]),
+      (await readInstagramOutgoingMessages(organization.id)).map((row) => [row.id, row]),
     );
     expect(byId.get(neverCalled.id)).toMatchObject({ status: 'waiting', reason: null, tries: 0 });
     expect(byId.get(lost.id)).toMatchObject({ status: 'unknown', reason: 'worker_lost' });
@@ -678,10 +680,10 @@ describe('the fenced send (database)', () => {
       .query(true)
       .replyWithError(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     await turn(buildCore());
-    expect((await readInstagramMessages(organization.id))[0]?.status).toBe('unknown');
+    expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('unknown');
     expect(await heldEchoes()).toHaveLength(1);
     await repair.settleStuckSends({ now: new Date(), isBudgetSpent: () => false });
-    expect((await readInstagramMessages(organization.id))[0]).toMatchObject({
+    expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
       status: 'sent',
       instagram_message_id: 'mid.lost-answer',
     });

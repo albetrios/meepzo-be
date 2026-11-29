@@ -10,15 +10,15 @@ import {
 } from '@/infrastructure/resilience/circuit-breaker.js';
 import { buildLaneHarness } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-lane-harness.factory.js';
 import {
-  readInstagramMessages,
+  readInstagramOutgoingMessages,
   readInstagramSendAttempts,
-} from '@/domains/app/sub-domains/instagram-sending/instagram-message/__tests__/factories/instagram-message.factory.js';
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
-import type { InstagramMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-message/instagram-message.service.js';
+import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { CHAOS_POSTGRES_PROXY_NAME } from '@/tests/chaos/chaos.constants.js';
 import {
   type ChaosSendingAccount,
@@ -123,7 +123,7 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
     });
   }
 
-  function buildRepair(messageService: InstagramMessageService) {
+  function buildRepair(messageService: InstagramOutgoingMessageService) {
     return new InstagramSendingRepairService({
       jobScopeFor: () => jobScopeOf(organization),
       messageService,
@@ -173,7 +173,7 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
     // Meta's id commit (the first write after the call) met the outage and waited the save's ladder
     // (1 s, then 2 s) each time, getting through on its third try; the result save then went at once.
     expect(waits).toEqual([1000, 2000, 1000, 2000, 1000, 2000, 1000, 2000, 1000, 2000]);
-    const messages = await readInstagramMessages(organization.id);
+    const messages = await readInstagramOutgoingMessages(organization.id);
     expect(messages.map((row) => row.status)).toEqual(['sent', 'sent', 'sent', 'sent', 'sent']);
     // The oldest waiting DM goes first, so call n is message n: each holds its own call's id.
     expect(messages.map((row) => row.instagram_message_id)).toEqual(meta.messageIds);
@@ -193,13 +193,9 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
     });
     await harness.turn('slow');
     expect(meta.count()).toBe(5);
-    expect((await readInstagramMessages(organization.id)).map((row) => row.status)).toEqual([
-      'sent',
-      'sent',
-      'sent',
-      'sent',
-      'sent',
-    ]);
+    expect((await readInstagramOutgoingMessages(organization.id)).map((row) => row.status)).toEqual(
+      ['sent', 'sent', 'sent', 'sent', 'sent'],
+    );
   });
 
   it('a failover that outlasts the save’s retries: the repair settles the send unknown (never a blind resend) and Meta’s echo records its id once Postgres is back (SNM4, SNM6)', async () => {
@@ -216,7 +212,7 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
     await restorePostgres();
 
     expect(meta.count()).toBe(1);
-    const [stuck] = await readInstagramMessages(organization.id);
+    const [stuck] = await readInstagramOutgoingMessages(organization.id);
     expect(stuck).toMatchObject({ status: 'sending', instagram_message_id: null });
     const [attempt] = await readInstagramSendAttempts(organization.id);
     expect(attempt?.call_started_at).not.toBeNull();
@@ -240,7 +236,7 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
       now: new Date(Date.now() + 10 * MINUTE),
       isBudgetSpent: () => false,
     });
-    const [settled] = await readInstagramMessages(organization.id);
+    const [settled] = await readInstagramOutgoingMessages(organization.id);
     expect(settled).toMatchObject({ status: 'sent', instagram_message_id: meta.messageIds[0] });
     expect(await readChaosMonthUsed(organization.id)).toBe(1);
 

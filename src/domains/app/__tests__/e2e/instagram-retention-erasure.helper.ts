@@ -846,6 +846,11 @@ export async function writeInsightsHistory(organizationId: number): Promise<void
     INSERT INTO app.instagram_story_insights (public_id, organization_id, channel_account_id, instagram_story_id, received_at)
     SELECT 'igsi_' || lpad(id::text, 21, '0'), organization_id, id, (18030000000000000 + id)::text, now()
       FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
+  // Our own day counts too (R1): the organization delete removes them with the rest.
+  await operatorQuery`
+    INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
+    SELECT organization_id, id, current_date, 0, 1
+      FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
 }
 
 /**

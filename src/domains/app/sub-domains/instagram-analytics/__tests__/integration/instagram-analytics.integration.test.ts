@@ -13,8 +13,10 @@ import {
   buildInstagramProfile,
   connectInstagramAccount,
   createInstagramTeam,
+  createPersonalOrganizationWithInstagramCodes,
   type InstagramTeamFixture,
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 
 /** `GET /app/analytics/channel-accounts/{channel_account_id}` (route 182). */
 function accountPath(channelAccountPublicId: string): string {
@@ -125,11 +127,154 @@ describe('Instagram analytics routes (182–184)', () => {
     expect(errorOf(broadcast).reason).toBe('broadcast_not_found');
   });
 
-  it('refuses a range into the future, from after to and an unknown group_by (400)', async () => {
+  it('refuses a range into the future, from after to, past 13 months and an unknown group_by (400)', async () => {
     const accountId = await connectAccount();
-    for (const query of ['to=2999-01-01', 'from=2026-11-20&to=2026-11-19', 'group_by=year']) {
+    for (const query of [
+      'to=2999-01-01',
+      'from=2026-11-20&to=2026-11-19',
+      'from=2020-01-01',
+      'group_by=year',
+    ]) {
       const response = await get({ url: `${accountPath(accountId)}?${query}` });
       expect(response.statusCode, query).toBe(400);
+      const { errors } = (response.json() as { error: { errors?: unknown[] } }).error;
+      expect(errors?.length ?? 0, query).toBeGreaterThan(0);
     }
+  });
+
+  /** One day-count row of the account (slot 0), as the operator. */
+  async function insertDayCount({
+    accountId,
+    day,
+    automationId = null,
+    broadcastId = null,
+    dmsSent,
+  }: {
+    accountId: string;
+    day: string;
+    automationId?: number | null;
+    broadcastId?: number | null;
+    dmsSent: number;
+  }): Promise<void> {
+    await operatorQuery`
+      INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, automation_id, broadcast_id, slot, dms_sent)
+      SELECT organization_id, id, ${day}::date, ${automationId}, ${broadcastId}, 0, ${dmsSent}
+      FROM app.channel_accounts WHERE public_id = ${accountId}`;
+  }
+
+  /** The account's internal id. */
+  async function channelAccountIdOf(accountId: string): Promise<number> {
+    const [row] = await operatorQuery<{ id: string }[]>`
+      SELECT id FROM app.channel_accounts WHERE public_id = ${accountId}`;
+    return Number(row?.id);
+  }
+
+  /** A draft broadcast of the account, as the operator. */
+  async function insertBroadcast({
+    organizationId,
+    channelAccountId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+  }): Promise<{ id: number; publicId: string }> {
+    const publicId = `brc_${String(channelAccountId).padStart(21, '0')}`;
+    const [row] = await operatorQuery<{ id: string }[]>`
+      INSERT INTO app.broadcasts (public_id, organization_id, channel_account_id, name)
+      VALUES (${publicId}, ${organizationId}, ${channelAccountId}, 'Drop')
+      RETURNING id`;
+    return { id: Number(row?.id), publicId };
+  }
+
+  it("keeps a revoked account's history readable (§ 1.10)", async () => {
+    const accountId = await connectAccount();
+    const today = await organizationToday();
+    await insertDayCount({ accountId, day: today, dmsSent: 4 });
+    await operatorQuery`
+      UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
+      WHERE public_id = ${accountId}`;
+
+    const response = await get({ url: `${accountPath(accountId)}?from=${today}&to=${today}` });
+    expect(response.statusCode).toBe(200);
+    expect(
+      (response.json() as { data: { totals: { dms_sent: number } } }).data.totals.dms_sent,
+    ).toBe(4);
+  });
+
+  it("reads one automation's numbers, still after it is deleted, and refuses another organization's (183)", async () => {
+    const accountId = await connectAccount();
+    const today = await organizationToday();
+    const automation = await insertAutomation({
+      organizationId: team.organization.id,
+      channelAccountId: await channelAccountIdOf(accountId),
+    });
+    await insertDayCount({ accountId, day: today, automationId: automation.id, dmsSent: 5 });
+    await insertDayCount({ accountId, day: today, dmsSent: 9 });
+    const url = `${testApiPath(`/app/analytics/automations/${automation.public_id}`)}?from=${today}&to=${today}`;
+
+    const live = await get({ url, token: team.viewerToken });
+    expect(live.statusCode).toBe(200);
+    expect((live.json() as { data: { totals: { dms_sent: number } } }).data.totals.dms_sent).toBe(
+      5,
+    );
+
+    await operatorQuery`UPDATE app.automations SET deleted_at = now() WHERE id = ${automation.id}`;
+    const deleted = await get({ url });
+    expect(deleted.statusCode).toBe(200);
+
+    const other = await createInstagramTeam();
+    const otherAccountId = await connectAccount(other);
+    const otherAutomation = await insertAutomation({
+      organizationId: other.organization.id,
+      channelAccountId: await channelAccountIdOf(otherAccountId),
+    });
+    const refused = await get({
+      url: testApiPath(`/app/analytics/automations/${otherAutomation.public_id}`),
+    });
+    expect(refused.statusCode).toBe(404);
+    expect(errorOf(refused).reason).toBe('automation_not_found');
+  });
+
+  it("reads one broadcast's numbers, 404 once deleted and for another organization's (184)", async () => {
+    const accountId = await connectAccount();
+    const today = await organizationToday();
+    const broadcast = await insertBroadcast({
+      organizationId: team.organization.id,
+      channelAccountId: await channelAccountIdOf(accountId),
+    });
+    await insertDayCount({ accountId, day: today, broadcastId: broadcast.id, dmsSent: 7 });
+    const url = `${testApiPath(`/app/analytics/broadcasts/${broadcast.publicId}`)}?from=${today}&to=${today}`;
+
+    const live = await get({ url });
+    expect(live.statusCode).toBe(200);
+    expect((live.json() as { data: { totals: { dms_sent: number } } }).data.totals.dms_sent).toBe(
+      7,
+    );
+
+    const other = await createInstagramTeam();
+    const otherAccountId = await connectAccount(other);
+    const otherBroadcast = await insertBroadcast({
+      organizationId: other.organization.id,
+      channelAccountId: await channelAccountIdOf(otherAccountId),
+    });
+    const refused = await get({
+      url: testApiPath(`/app/analytics/broadcasts/${otherBroadcast.publicId}`),
+    });
+    expect(refused.statusCode).toBe(404);
+    expect(errorOf(refused).reason).toBe('broadcast_not_found');
+
+    await operatorQuery`UPDATE app.broadcasts SET deleted_at = now() WHERE id = ${broadcast.id}`;
+    const deleted = await get({ url });
+    expect(deleted.statusCode).toBe(404);
+    expect(errorOf(deleted).reason).toBe('broadcast_not_found');
+  });
+
+  it('is team-only: a personal organization reads 404 team_organization_required', async () => {
+    const personal = await createPersonalOrganizationWithInstagramCodes();
+    const response = await get({
+      url: accountPath(`cha_${UNKNOWN}`),
+      token: personal.token,
+    });
+    expect(response.statusCode).toBe(404);
+    expect(errorOf(response).reason).toBe('team_organization_required');
   });
 });

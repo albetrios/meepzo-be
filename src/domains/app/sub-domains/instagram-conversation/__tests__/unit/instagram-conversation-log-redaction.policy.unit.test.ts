@@ -4,11 +4,12 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Policy (feat-instagram-inbox K2, AC-6.3, ROUTE row R13; feat-instagram-engage K2, AC-3.5, ROUTE row
- * R7): a message's, a note's, a comment's or a mention's text — and the writer's username — never
- * reaches a log line. Every `logger.<level>(…)` call in the team inbox's and engage's runtime code —
- * the conversation, its messages, notes, saved replies, comments, mentions, and the webhook intake
- * that writes them — carries ids, kinds and counts only: no `text`, `preview`, `caption`, `note`,
- * `reaction` or username field.
+ * R7; feat-instagram-insights ROUTE row R10): a message's, a note's, a comment's or a mention's text
+ * — and the writer's username — never reaches a log line. Every `logger.<level>(…)` call in the team
+ * inbox's, engage's and insights' runtime code — the conversation, its messages, notes, saved
+ * replies, comments, mentions, Meta's insight numbers, our analytics day counts, and the webhook
+ * intake that writes them — carries ids, kinds and counts only: no `text`, `preview`, `caption`,
+ * `note`, `reaction` or username field.
  *
  * Test code (`__tests__/`) is out of scope.
  */
@@ -18,6 +19,8 @@ const SCANNED_FOLDERS = [
   'src/domains/app/sub-domains/instagram-webhook',
   'src/domains/app/sub-domains/instagram-account/instagram-comment',
   'src/domains/app/sub-domains/instagram-account/instagram-mention',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight',
+  'src/domains/app/sub-domains/instagram-analytics',
 ];
 
 /** A log field that would carry what a person wrote. */
@@ -52,7 +55,7 @@ function loggerCalls(source: string): string[] {
 }
 
 describe('Policy: no message, note, comment or mention text in a log line (inbox K2 AC-6.3, engage K2 AC-3.5)', () => {
-  it('scans the conversation, saved-reply, comment, mention and webhook intake runtime code', () => {
+  it('scans the conversation, saved-reply, comment, mention, insight, analytics and webhook intake runtime code', () => {
     const files = SCANNED_FOLDERS.flatMap((folder) => runtimeFiles(join(process.cwd(), folder)));
     expect(files.length).toBeGreaterThan(10);
   });

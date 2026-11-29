@@ -14,6 +14,7 @@ import {
   buildInstagramProfile,
   connectInstagramAccount,
   createInstagramTeam,
+  createPersonalOrganizationWithInstagramCodes,
   type InstagramTeamFixture,
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
@@ -223,6 +224,114 @@ describe('Instagram insight routes (185–188)', () => {
     ]) {
       expect((await get({ url })).statusCode, url).toBe(400);
     }
+  });
+
+  it('refuses a limit over 50 and a range past 13 months (400)', async () => {
+    const accountId = await connectAccount();
+    await grantInsights(accountId);
+
+    for (const url of [
+      `${insightsPath(accountId, '/media')}?limit=51`,
+      `${insightsPath(accountId, '/stories')}?limit=51`,
+      `${insightsPath(accountId)}?from=2020-01-01`,
+    ]) {
+      expect((await get({ url })).statusCode, url).toBe(400);
+    }
+  });
+
+  it("keeps a revoked account's numbers readable, for the Viewer too (N-D6)", async () => {
+    const accountId = await connectAccount();
+    await grantInsights(accountId);
+    await storeSnapshot({ accountId, day: utcDay(-1), reach: 12 });
+    await storeStory(accountId);
+    await operatorQuery`
+      UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
+      WHERE public_id = ${accountId}`;
+
+    const account = await get({ url: insightsPath(accountId), token: team.viewerToken });
+    const stories = await get({
+      url: insightsPath(accountId, '/stories'),
+      token: team.viewerToken,
+    });
+
+    expect(account.statusCode).toBe(200);
+    expect((account.json() as { data: { series: unknown[] } }).data.series).toHaveLength(1);
+    expect(stories.statusCode).toBe(200);
+    expect((stories.json() as { data: unknown[] }).data).toHaveLength(1);
+  });
+
+  it('pages the ended stories newest first by the keyset cursor (188)', async () => {
+    const accountId = await connectAccount();
+    await grantInsights(accountId);
+    for (const [index, storyId] of ['17900000000000007', '17900000000000008'].entries()) {
+      await operatorQuery`
+        INSERT INTO app.instagram_story_insights
+          (public_id, organization_id, channel_account_id, instagram_story_id, metrics, received_at)
+        SELECT ${`igsi_${String(index + 2).repeat(21)}`}, organization_id, id, ${storyId},
+               '{"reach": 1}'::jsonb, now() - make_interval(mins => ${index})
+        FROM app.channel_accounts WHERE public_id = ${accountId}`;
+    }
+    type Page = {
+      data: Array<{ instagram_story_id: string }>;
+      meta: { pagination: { next: string | null; has_more: boolean } };
+    };
+
+    const first = (
+      await get({ url: `${insightsPath(accountId, '/stories')}?limit=1` })
+    ).json() as Page;
+    expect(first.data.map((story) => story.instagram_story_id)).toEqual(['17900000000000007']);
+    expect(first.meta.pagination.has_more).toBe(true);
+
+    const second = (
+      await get({
+        url: `${insightsPath(accountId, '/stories')}?limit=1&after=${encodeURIComponent(first.meta.pagination.next ?? '')}`,
+      })
+    ).json() as Page;
+    expect(second.data.map((story) => story.instagram_story_id)).toEqual(['17900000000000008']);
+    expect(second.meta.pagination).toMatchObject({ next: null, has_more: false });
+  });
+
+  it("answers 404 instagram_media_not_found for another organization's post under one's own account (187)", async () => {
+    const accountId = await connectAccount();
+    await grantInsights(accountId);
+    const otherTeam = await createInstagramTeam();
+    const otherAccountId = await connectAccount(otherTeam);
+    await storePost(otherAccountId);
+    await storeSnapshot({ accountId: otherAccountId, day: utcDay(-1), mediaId: POST_ID, reach: 9 });
+
+    const response = await get({ url: insightsPath(accountId, `/media/${POST_ID}`) });
+
+    expect(response.statusCode).toBe(404);
+    expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+      'instagram_media_not_found',
+    );
+  });
+
+  it('is team-only: a personal organization reads 404 team_organization_required', async () => {
+    const personal = await createPersonalOrganizationWithInstagramCodes();
+    const response = await get({
+      url: insightsPath(`cha_${'0'.repeat(21)}`),
+      token: personal.token,
+    });
+    expect(response.statusCode).toBe(404);
+    expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+      'team_organization_required',
+    );
+  });
+
+  it('shows the insights feature allowed on route 153 once the permission is granted', async () => {
+    const accountId = await connectAccount();
+    await grantInsights(accountId);
+    const response = await get({
+      url: testApiPath(`/app/social/channel-accounts/${accountId}/capabilities`),
+    });
+    expect(response.statusCode).toBe(200);
+    const features = (
+      response.json() as { data: { features: Array<{ feature: string; is_allowed: boolean }> } }
+    ).data.features;
+    expect(features.find((item) => item.feature === 'insights')).toMatchObject({
+      is_allowed: true,
+    });
   });
 
   it("answers 404 channel_account_not_found for another organization's account on every route (BOLA)", async () => {

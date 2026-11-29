@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 
 /**
  * Job name of one organization's one-time analytics fill (feat-instagram-insights WC-5, AN4, N-D4)
@@ -17,9 +18,22 @@ export const instagramAnalyticsFillTaskInputSchema = z.object({}).strict();
 export type InstagramAnalyticsFillTaskInput = z.infer<typeof instagramAnalyticsFillTaskInputSchema>;
 
 /**
- * The job id of one organization's fill — one per organization while it waits or runs, so starting
- * the fill again adds nothing new for an organization still queued.
+ * The job id of one organization's fill in one run of the command — the run's nonce in it, so a new
+ * run after a failed or finished one is added (the queue keeps finished jobs 7 days and would
+ * silently drop a repeated id), while one run never adds an organization twice.
  */
-export function instagramAnalyticsFillJobId(organizationPublicId: string): string {
-  return `${INSTAGRAM_ANALYTICS_FILL_JOB_NAME}-${organizationPublicId}`;
+export function instagramAnalyticsFillJobId({
+  organizationPublicId,
+  runNonce,
+}: {
+  organizationPublicId: string;
+  runNonce: string;
+}): string {
+  return `${INSTAGRAM_ANALYTICS_FILL_JOB_NAME}-${organizationPublicId}-${runNonce}`;
 }
+
+/**
+ * Milliseconds between two organizations' fills in one run — the enqueues are spread so a release
+ * never starts every organization's fill at once (each fill unit also runs one at a time per process).
+ */
+export const INSTAGRAM_ANALYTICS_FILL_ENQUEUE_SPACING_MILLISECONDS = 5 * MILLISECONDS_PER_SECOND;

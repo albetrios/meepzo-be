@@ -2,6 +2,7 @@ import { withAppDatabaseContext } from '@/infrastructure/database/contexts/datab
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { NotFoundError } from '@/shared/errors/index.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { ChannelAccountService } from '@/domains/app/sub-domains/channel-account/channel-account.service.js';
 import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
@@ -13,6 +14,7 @@ import { resolveInstagramInsightRange } from './instagram-insight-range.util.js'
 import { rankInstagramMediaInsights } from './instagram-insight-ranking.util.js';
 import {
   createWorkerInstagramInsightRepository,
+  INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX,
   type InstagramInsightOrganizationDay,
   type InstagramInsightRepository,
   type InstagramInsightSnapshotRow,
@@ -190,6 +192,14 @@ export class InstagramInsightService {
       callback: () =>
         this.insightRepository.listLatestMediaSnapshots({ ...channelAccount, ...range }),
     });
+    if (latest.length >= INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX) {
+      // More posts with a snapshot than one read ranks: those past the cap are left out (deferred —
+      // ranking in SQL with a keyset).
+      logger.warn(
+        { channelAccountId: channelAccount.channelAccountId, readCount: latest.length },
+        'app.instagram_insight.media_ranking_capped',
+      );
+    }
     const dmsStarted = await this.dmsStartedReader.sumDmsStartedByMedia({
       scope: input.scope,
       ...channelAccount,

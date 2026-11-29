@@ -1041,16 +1041,19 @@ function assertInstagramSuccessAnswer({
 }
 
 /**
- * Subscribes the account to its webhook fields ({@link instagramWebhookFieldsFor} of its granted
- * scopes — `POST /{instagram_user_id}/subscribed_apps`, WC-30, IA8, N-D13).
+ * Subscribes the account to its webhook fields (`POST /{instagram_user_id}/subscribed_apps`, WC-30,
+ * IA8, N-D13): the eight core fields first, then — only with `instagram_manage_insights` — the nine
+ * with `story_insights`, best effort.
  *
  * @remarks
  * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps?subscribed_fields=comments,live_comments,
- *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions`
- *   (`,story_insights` with `instagram_manage_insights`) with the token in the `Authorization`
- *   header; Instagram answers `{ success: true }`.
- * - **Failure modes:** `MetaGraphApiError`; any answer but `success: true` → `outage`.
- * - **Side effects:** one Instagram call — Meta starts sending this account's events.
+ *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions` with the
+ *   token in the `Authorization` header; Instagram answers `{ success: true }`. Then, with the
+ *   permission, the same call with `,story_insights` ({@link subscribeInstagramInsightsWebhookField}).
+ * - **Failure modes:** the core call's `MetaGraphApiError` (any answer but `success: true` →
+ *   `outage`); the `story_insights` call never fails this one — whether Meta takes the field is
+ *   unverified (owner test NO1), so its refusal is logged and the eight stay on.
+ * - **Side effects:** one or two Instagram calls — Meta starts sending this account's events.
  * - **Notes:** safe to repeat. The connect logs a failure and never fails on it.
  */
 export async function subscribeInstagramWebhookFields({
@@ -1066,12 +1069,65 @@ export async function subscribeInstagramWebhookFields({
   const answer = await callMetaGraphWithToken<{ success?: unknown }>({
     encryptedAccessToken,
     path: `${encodeURIComponent(instagramUserId)}/subscribed_apps`,
-    query: { subscribed_fields: instagramWebhookFieldsFor(grantedScopes).join(',') },
+    query: { subscribed_fields: INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.join(',') },
     method: 'POST',
     requestId,
     recordUsage,
   });
   assertInstagramSuccessAnswer({ answer, operation: 'the webhook subscription' });
+  if (!grantedScopes.includes(META_INSIGHTS_PERMISSION)) return;
+  await subscribeInstagramInsightsWebhookField({
+    encryptedAccessToken,
+    instagramUserId,
+    requestId,
+    recordUsage,
+  });
+}
+
+/**
+ * Adds `story_insights` to an account already subscribed to the eight core fields (N-D13) — best
+ * effort: the nine fields in one call, so a refusal changes nothing and the eight stay on.
+ *
+ * @remarks
+ * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps` with the eight and `story_insights`.
+ * - **Failure modes:** none thrown — a refusal or outage is logged
+ *   (`meta_graph.webhook.insights_field_not_subscribed`) and answered `false`; the next subscription
+ *   check tries again.
+ * - **Side effects:** one Instagram call.
+ * - **Notes:** called only for an account whose granted scopes hold `instagram_manage_insights`.
+ */
+export async function subscribeInstagramInsightsWebhookField({
+  encryptedAccessToken,
+  instagramUserId,
+  requestId,
+  recordUsage,
+}: InstagramWebhookSubscriptionOptions): Promise<boolean> {
+  try {
+    const answer = await callMetaGraphWithToken<{ success?: unknown }>({
+      encryptedAccessToken,
+      path: `${encodeURIComponent(instagramUserId)}/subscribed_apps`,
+      query: {
+        subscribed_fields: [
+          ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+          INSTAGRAM_INSIGHTS_WEBHOOK_FIELD,
+        ].join(','),
+      },
+      method: 'POST',
+      requestId,
+      recordUsage,
+    });
+    assertInstagramSuccessAnswer({ answer, operation: 'the story insights subscription' });
+    return true;
+  } catch (error) {
+    logger.warn(
+      {
+        event: 'meta_graph.webhook.insights_field_not_subscribed',
+        failure: describeMetaGraphError(error),
+      },
+      'Meta did not take the story_insights webhook field',
+    );
+    return false;
+  }
 }
 
 /**

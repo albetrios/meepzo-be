@@ -12,6 +12,18 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 });
 
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { NotFoundError } from '@/shared/errors/index.js';
+
+/** A Meta error of one class and code, as the client throws it. */
+function metaError(errorClass: 'auth' | 'refused' | 'outage', code: number | null = null) {
+  return new MetaGraphApiError({
+    errorClass,
+    category: 'unknown',
+    httpStatus: 400,
+    details: { code, subcode: null, type: null, fbtraceId: null },
+    fallbackMessage: 'Instagram error',
+  });
+}
 import {
   chooseInstagramInsightSnapshotMedia,
   type InstagramInsightSnapshotReaders,
@@ -163,6 +175,74 @@ describe('the daily insight snapshot (WC-1)', () => {
     });
 
     expect(await take({ services, readers })).toEqual({ outcome: 'unavailable' });
+    expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('stops at the first permission refusal (not 190) and skips — no dead letter, no further reads', async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders({
+      readMediaInsights: vi.fn().mockRejectedValue(metaError('auth', 10)),
+    });
+
+    expect(await take({ services, readers })).toEqual({
+      outcome: 'skipped',
+      reason: 'permission_not_granted',
+    });
+    expect(readers.readMediaInsights).toHaveBeenCalledTimes(1);
+    expect(readers.readAccountInsights).not.toHaveBeenCalled();
+    expect(raw.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
+    expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("answers refused, logged, when Meta refuses the account's own read — never a throw", async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders({
+      readAccountInsights: vi.fn().mockRejectedValue(metaError('refused', 100)),
+    });
+
+    expect(await take({ services, readers })).toEqual({ outcome: 'refused' });
+    expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("rethrows an error that is not Meta's (a token that cannot be decrypted) instead of calling it unavailable", async () => {
+    const { services } = buildServices();
+    const readers = buildReaders({
+      listMedia: vi.fn().mockRejectedValue(new Error('decrypt failed')),
+    });
+
+    await expect(take({ services, readers })).rejects.toThrow('decrypt failed');
+  });
+
+  it('skips a revoked or foreign account (404) but lets a database error through', async () => {
+    const { services, raw } = buildServices();
+    raw.instagramSendAccessService.readSendAccess.mockRejectedValueOnce(
+      new NotFoundError('channel_account_not_found'),
+    );
+    expect(await take({ services, readers: buildReaders() })).toEqual({
+      outcome: 'skipped',
+      reason: 'not_connected',
+    });
+    raw.instagramSendAccessService.readSendAccess.mockRejectedValueOnce(
+      new Error('connection lost'),
+    );
+    await expect(take({ services, readers: buildReaders() })).rejects.toThrow('connection lost');
+  });
+
+  it("stops with usage_wait when Meta's usage turns wait between post reads", async () => {
+    const { services, raw } = buildServices();
+    raw.automationService.listLiveCommentAutomations.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        target_instagram_media_id: `1790000000000010${String(index).padStart(2, '0')}`,
+      })),
+    );
+    // The first read (before any call) says normal; the look after ten posts says wait.
+    raw.instagramSendAccessService.readSendPace
+      .mockResolvedValueOnce({ pace: 'normal', waitUntil: null })
+      .mockResolvedValueOnce({ pace: 'wait', waitUntil: null });
+    const readers = buildReaders();
+
+    expect(await take({ services, readers })).toEqual({ outcome: 'skipped', reason: 'usage_wait' });
+    expect(readers.readMediaInsights).toHaveBeenCalledTimes(10);
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
   });
 

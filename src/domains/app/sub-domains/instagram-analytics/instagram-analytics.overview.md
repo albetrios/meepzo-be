@@ -37,7 +37,10 @@ ROUTE row R1 built the table, R4 the routes, R6 the adds in the source commits, 
   statement; a read's range is the organization's days, `to` included, at most 13 months back, never past today.
 - **Reads never call Meta and never scan a source (K1, K2):** they sum the day counts over a `generate_series` of
   periods — a period with nothing reads zeros; a week starts Monday.
-- **The fill (AN4, N-D4)** writes absolute values for the days before today only, from the stored conversation
-  messages (a year), run events (90 days) and contacts — safe to run again.
+- **The fill (AN4, N-D4)** rebuilds the days before today only, one account and one month at a time (the month's
+  rows deleted, then rebuilt from the stored conversation messages (a year, no reactions), run events (90 days) and
+  contacts — a rerun never counts twice), never before the table's first monthly part, each month in a unit of its own
+  through the fill's own one-at-a-time limiter (never the shared Instagram database slots). Run it away from an
+  organization's midnight.
 - **A revoked account and a deleted automation still read** (1.10); a deleted broadcast is `404`.
 - **RLS:** the organization policy, plus the retention sweep arm in `USING` only (K3).

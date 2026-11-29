@@ -1545,7 +1545,6 @@ export class InstagramConversationMessageService implements InstagramConversatio
     return { replyToMetaMessageId, text, savedReplyId: savedReply.id };
   }
 
-  /** Counts a saved reply's use in the reply's commit (SR4) — nothing when the reply used none. */
   /**
    * A team reply answering her (she wrote last) is one response on the account's day, timed from
    * her newest message (feat-instagram-insights AN1, WC-4) — in the reply's commit.
@@ -1576,6 +1575,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     });
   }
 
+  /** Counts a saved reply's use in the reply's commit (SR4) — nothing when the reply used none. */
   private async recordSavedReplyUse({
     organizationId,
     savedReplyId,

@@ -427,6 +427,25 @@ describe('InstagramConversationMessageService', () => {
       expect(answer).toMatchObject({ id: MESSAGE_PUBLIC_ID, send_status: 'sent' });
     });
 
+    it('counts one response for a reply answering her, and none for a second reply after ours (AN1, WC-4)', async () => {
+      const dayCounts = vi.fn(async () => undefined);
+      (dependencies as unknown as { dayCounts: typeof dayCounts }).dayCounts = dayCounts;
+      await sendReply();
+      expect(dayCounts).toHaveBeenCalledTimes(1);
+      expect(dayCounts).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contactId: 41,
+          counts: expect.objectContaining({ responses: 1 }),
+        }),
+      );
+      // The first reply made the team the last sender: the next reply answers no one.
+      mocks.conversations.findViewByPublicId.mockResolvedValue(
+        conversationRow({ last_message_sender_type: 'team_member' }),
+      );
+      await sendReply(replyInput());
+      expect(dayCounts).toHaveBeenCalledTimes(1);
+    });
+
     it('answers 403 membership_required for a caller without a membership (an API key)', async () => {
       await expect(
         service().sendTeamReply({

@@ -2,6 +2,7 @@ import {
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_MAX_PAGES,
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_PAGE_SIZE,
 } from '@/domains/app/sub-domains/instagram-account/queues/instagram-account-tasks.queue.js';
+import { INSTAGRAM_INTAKE_LOW_PRIORITY } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 
 /**
  * The daily insight snapshot's names and pace (feat-instagram-insights WC-1, IN2): an hourly sweep on
@@ -25,3 +26,16 @@ export const INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_PAGE_SIZE =
 /** Most pages one sweep reads — the subscription sweep's bound (100 000 accounts). */
 export const INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_MAX_PAGES =
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_MAX_PAGES;
+
+/**
+ * BullMQ priority of a snapshot task on `instagram-tasks` — below every other task there (twice the
+ * intake's low priority; a larger number runs later), so the hour after an organization's midnight
+ * never holds up an attachment upload, an account set-up or a profile read.
+ */
+export const INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY = 2 * INSTAGRAM_INTAKE_LOW_PRIORITY;
+
+/**
+ * Post reads between two looks at Meta's usage during one snapshot: when the pace turns `wait`
+ * the snapshot stops (`usage_wait`, nothing stored) so the account's sends keep their budget.
+ */
+export const INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY = 10;

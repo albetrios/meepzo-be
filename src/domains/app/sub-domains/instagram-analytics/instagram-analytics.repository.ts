@@ -10,6 +10,7 @@ import type {
   AnalyticsDayCountValues,
 } from '@/domains/app/app.channel-ports.js';
 import { INSTAGRAM_INSIGHTS_MAX_RANGE_MONTHS } from '@/shared/constants/instagram.constants.js';
+import { AUTOMATION_RUN_PART_DROP_AFTER_DAYS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import {
   INSTAGRAM_ANALYTICS_COUNTERS,
   INSTAGRAM_ANALYTICS_SLOTS,
@@ -21,6 +22,12 @@ export type InstagramAnalyticsSubject =
   | { kind: 'channel_account'; channelAccountId: number }
   | { kind: 'automation'; automationId: number }
   | { kind: 'broadcast'; broadcastId: number };
+
+/** One month of the one-time fill: the days of it the fill rebuilds, `[fromDay, toDay)` as `YYYY-MM-DD`. */
+export interface InstagramAnalyticsFillMonth {
+  fromDay: string;
+  toDay: string;
+}
 
 /** One period of a read: its first day and the summed numbers (zeros for a day with nothing). */
 export interface InstagramAnalyticsPeriodRow extends AnalyticsDayCountValues {
@@ -67,11 +74,6 @@ const ADDED_COUNTERS = sql.raw(
   ).join(', '),
 );
 
-/** `<counter> = excluded.<counter>` for every counter — the one-time fill's absolute values. */
-const FILLED_COUNTERS = sql.raw(
-  INSTAGRAM_ANALYTICS_COUNTERS.map((counter) => `${counter} = excluded.${counter}`).join(', '),
-);
-
 /** The upsert's target — `idx_instagram_analytics_day_counts_once` (NULLS NOT DISTINCT). */
 const ONCE_TARGET = sql.raw(
   '(organization_id, channel_account_id, day_date, automation_id, broadcast_id, instagram_media_id, slot)',
@@ -86,8 +88,8 @@ const ONCE_TARGET = sql.raw(
  *   is `now()` in the organization's time zone, read in the same statement (AN3), and whose post is
  *   copied from the run when the caller has only the run (AN2); a read joins a `generate_series` of
  *   the periods to the summed rows (a period with nothing reads zeros — 1.10); the fill rebuilds one
- *   account's past days from the stored sources (conversation messages, run events, contacts) and
- *   writes absolute values.
+ *   account's month of past days from the stored sources (conversation messages, run events,
+ *   contacts): its rows deleted, the rebuilt ones inserted.
  * - **Failure modes:** none of its own; a missing account throws the composite key's 23503.
  * - **Side effects:** the add and the fill write day-count rows; reads none.
  * - **Notes:** every statement names `organization_id`; RLS holds it to the scope's organization.
@@ -274,50 +276,107 @@ export class InstagramAnalyticsRepository {
   }
 
   /**
-   * Rebuilds one account's past days from what is still stored (WC-5, AN4) and writes them as absolute
-   * values — every day from 13 months back up to, not including, the organization's today (today
-   * belongs to the source commits' adds). Answers the rows written. Safe to run again: the same
-   * sources give the same values.
+   * The months the one-time fill rebuilds for an organization (WC-5, AN4): each month from 13 months
+   * back — never before the table's first monthly part, so no row lands in the DEFAULT part — up to
+   * the organization's today, with the days of it the fill owns (`[fromDay, toDay)`, today excluded:
+   * today belongs to the source commits' adds).
    *
    * @remarks
-   * Sources: the account's conversation messages (a year) — an automation's or a broadcast's DM is
-   * `dms_sent` with its automation, broadcast and the run's post, her message `replies_received`, a
-   * team member's message answering her (the message before it hers) a `response` with its seconds;
-   * the run events (90 days) — a hello or follow tap `links_tapped`, an email or phone received; the
-   * contacts first seen on the account `new_contacts`. Each day is the organization's.
+   * Algorithm: one read of the organization's time zone and today. Failure modes: none — an
+   * organization the scope cannot see reads no month. Side effects: none.
    */
-  async fillAccountPastDays({
-    organizationId,
-    channelAccountId,
-  }: {
-    organizationId: number;
-    channelAccountId: number;
-  }): Promise<number> {
-    const slot = sql.raw(`% ${INSTAGRAM_ANALYTICS_SLOTS}`);
+  async listFillMonths(organizationId: number): Promise<InstagramAnalyticsFillMonth[]> {
     const history = sql.raw(`'${INSTAGRAM_INSIGHTS_MAX_RANGE_MONTHS} months'`);
     const result = await this.db().execute(sql`
       WITH bounds AS (
+        SELECT (now() AT TIME ZONE o.timezone)::date AS today,
+               greatest(
+                 ((now() AT TIME ZONE o.timezone)::date - interval ${history})::date,
+                 date_trunc('month', (now() AT TIME ZONE 'UTC')::date - interval ${history})::date
+               ) AS first_day
+        FROM tenancy.organizations o
+        WHERE o.id = ${organizationId}
+      )
+      SELECT to_char(greatest(month_start::date, b.first_day), 'YYYY-MM-DD') AS from_day,
+             to_char(least((month_start + interval '1 month')::date, b.today), 'YYYY-MM-DD') AS to_day
+      FROM bounds b,
+           generate_series(date_trunc('month', b.first_day), date_trunc('month', b.today), interval '1 month') AS month_start
+      WHERE greatest(month_start::date, b.first_day) < least((month_start + interval '1 month')::date, b.today)
+      ORDER BY 1
+    `);
+    return rowsOf<{ from_day: string; to_day: string }>(result).map((row) => ({
+      fromDay: row.from_day,
+      toDay: row.to_day,
+    }));
+  }
+
+  /**
+   * Rebuilds one account's days `[fromDay, toDay)` — inside one month — from what is still stored
+   * (WC-5, AN4): the account's rows of those days deleted, then the rebuilt ones inserted, both on the
+   * caller's handle (one transaction). Answers the rows written. Running it again writes the same
+   * rows (a rebuild, never an add on top).
+   *
+   * @remarks
+   * - **Sources:** the account's conversation messages without reactions — an automation's or a
+   *   broadcast's DM is `dms_sent` with its automation, broadcast and the run's post (the run read in
+   *   its own parts, bounded by the message's time), her message `replies_received`, a team member's
+   *   message answering hers (the message before it hers) a `response` with its seconds (read from a
+   *   month before the days, so a reply early in the month still finds hers); the run events — a hello
+   *   or follow tap `links_tapped`, an email or phone received; the contacts first seen on the account
+   *   `new_contacts`. Each day is the organization's.
+   * - **Concurrency:** the insert adds to a row a source commit wrote meanwhile (`c.x + excluded.x`),
+   *   so a commit that started just before the organization's midnight and lands on a rebuilt day is
+   *   kept, not overwritten.
+   * - **Failure modes:** a database error propagates — the caller's unit rolls back the month.
+   * - **Side effects:** deletes and inserts day-count rows of one account and one month.
+   */
+  async rebuildAccountDays({
+    organizationId,
+    channelAccountId,
+    fromDay,
+    toDay,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    fromDay: string;
+    toDay: string;
+  }): Promise<number> {
+    const slot = sql.raw(`% ${INSTAGRAM_ANALYTICS_SLOTS}`);
+    const runLookback = sql.raw(`'${AUTOMATION_RUN_PART_DROP_AFTER_DAYS} days'`);
+    await this.db().execute(sql`
+      DELETE FROM app.instagram_analytics_day_counts c
+      WHERE c.organization_id = ${organizationId}
+        AND c.channel_account_id = ${channelAccountId}
+        AND c.day_date >= ${fromDay}::date
+        AND c.day_date < ${toDay}::date
+    `);
+    const result = await this.db().execute(sql`
+      WITH bounds AS (
         SELECT o.timezone AS timezone,
-               (now() AT TIME ZONE o.timezone)::date AS today,
-               ((now() AT TIME ZONE o.timezone)::date - interval ${history})::date AS first_day
+               ${fromDay}::date AS from_day,
+               ${toDay}::date AS to_day
         FROM tenancy.organizations o
         WHERE o.id = ${organizationId}
       ),
       messages AS (
-        SELECT m.sender_type, m.kind, m.automation_id, m.broadcast_id, m.automation_run_id,
+        SELECT m.sender_type, m.automation_id, m.broadcast_id, m.automation_run_id,
                m.contact_id, m.sent_at,
                lag(m.sender_type) OVER (PARTITION BY m.instagram_conversation_id ORDER BY m.sent_at, m.id) AS previous_sender_type,
                lag(m.sent_at) OVER (PARTITION BY m.instagram_conversation_id ORDER BY m.sent_at, m.id) AS previous_sent_at
         FROM app.instagram_conversation_messages m, bounds b
         WHERE m.organization_id = ${organizationId}
           AND m.channel_account_id = ${channelAccountId}
-          AND m.sent_at >= (b.first_day - 1)::timestamp AT TIME ZONE b.timezone
+          AND m.kind <> 'reaction'
+          AND m.sent_at >= (b.from_day - interval '1 month')::timestamp AT TIME ZONE b.timezone
+          AND m.sent_at < b.to_day::timestamp AT TIME ZONE b.timezone
       ),
       events AS (
         SELECT (m.sent_at AT TIME ZONE b.timezone)::date AS day_date,
                m.automation_id, m.broadcast_id,
                (SELECT r.trigger_instagram_media_id FROM app.automation_runs r
                  WHERE r.organization_id = ${organizationId} AND r.id = m.automation_run_id
+                   AND r.started_at <= m.sent_at
+                   AND r.started_at > m.sent_at - interval ${runLookback}
                  LIMIT 1) AS instagram_media_id,
                m.contact_id ${slot} AS slot,
                1 AS dms_sent, 0 AS replies_received, 0 AS links_tapped, 0 AS emails_collected,
@@ -328,7 +387,7 @@ export class InstagramAnalyticsRepository {
         SELECT (m.sent_at AT TIME ZONE b.timezone)::date, NULL::bigint, NULL::bigint, NULL::varchar,
                m.contact_id ${slot}, 0, 1, 0, 0, 0, 0, 0, 0
         FROM messages m, bounds b
-        WHERE m.sender_type = 'contact' AND m.kind <> 'reaction'
+        WHERE m.sender_type = 'contact'
         UNION ALL
         SELECT (m.sent_at AT TIME ZONE b.timezone)::date, NULL::bigint, NULL::bigint, NULL::varchar,
                m.contact_id ${slot}, 0, 0, 0, 0, 0, 0, 1,
@@ -352,12 +411,16 @@ export class InstagramAnalyticsRepository {
         WHERE e.organization_id = ${organizationId}
           AND a.channel_account_id = ${channelAccountId}
           AND e.event_type IN ('hello_tapped', 'follow_tapped', 'email_received', 'phone_received')
+          AND e.created_at >= b.from_day::timestamp AT TIME ZONE b.timezone
+          AND e.created_at < b.to_day::timestamp AT TIME ZONE b.timezone
         UNION ALL
         SELECT (ct.first_seen_at AT TIME ZONE b.timezone)::date, NULL::bigint, NULL::bigint, NULL::varchar,
                ct.id ${slot}, 0, 0, 0, 0, 0, 1, 0, 0
         FROM app.contacts ct, bounds b
         WHERE ct.organization_id = ${organizationId}
           AND ct.channel_account_id = ${channelAccountId}
+          AND ct.first_seen_at >= b.from_day::timestamp AT TIME ZONE b.timezone
+          AND ct.first_seen_at < b.to_day::timestamp AT TIME ZONE b.timezone
       ),
       days AS (
         SELECT ev.day_date, ev.automation_id, ev.broadcast_id, ev.instagram_media_id, ev.slot,
@@ -366,19 +429,23 @@ export class InstagramAnalyticsRepository {
                sum(ev.phones_collected)::int AS phones_collected, sum(ev.new_contacts)::int AS new_contacts,
                sum(ev.responses)::int AS responses, sum(ev.response_seconds_total)::bigint AS response_seconds_total
         FROM events ev, bounds b
-        WHERE ev.day_date >= b.first_day AND ev.day_date < b.today
+        WHERE ev.day_date >= b.from_day AND ev.day_date < b.to_day
         GROUP BY ev.day_date, ev.automation_id, ev.broadcast_id, ev.instagram_media_id, ev.slot
+      ),
+      written AS (
+        INSERT INTO app.instagram_analytics_day_counts AS c
+          (organization_id, channel_account_id, day_date, automation_id, broadcast_id, instagram_media_id, slot, ${COUNTER_COLUMNS})
+        SELECT ${organizationId}::bigint, ${channelAccountId}::bigint, d.day_date, d.automation_id, d.broadcast_id,
+               d.instagram_media_id, d.slot, ${COUNTER_COLUMNS}
+        FROM days d
+        ON CONFLICT ${ONCE_TARGET}
+        DO UPDATE SET ${ADDED_COUNTERS}, updated_at = now()
+        RETURNING 1
       )
-      INSERT INTO app.instagram_analytics_day_counts AS c
-        (organization_id, channel_account_id, day_date, automation_id, broadcast_id, instagram_media_id, slot, ${COUNTER_COLUMNS})
-      SELECT ${organizationId}::bigint, ${channelAccountId}::bigint, d.day_date, d.automation_id, d.broadcast_id,
-             d.instagram_media_id, d.slot, ${COUNTER_COLUMNS}
-      FROM days d
-      ON CONFLICT ${ONCE_TARGET}
-      DO UPDATE SET ${FILLED_COUNTERS}, updated_at = now()
-      RETURNING 1
+      SELECT count(*)::int AS written_count FROM written
     `);
-    return rowsOf<unknown>(result).length;
+    const [row] = rowsOf<{ written_count: number }>(result);
+    return Number(row?.written_count ?? 0);
   }
 }
 

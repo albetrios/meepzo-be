@@ -40,7 +40,11 @@ function buildService(overrides: Partial<InstagramAnalyticsServiceRepositories> 
       .fn()
       .mockResolvedValue({ timeZone: 'Asia/Kolkata', today: '2026-11-29' }),
     readPeriods: vi.fn().mockResolvedValue([PERIOD]),
-    fillAccountPastDays: vi.fn().mockResolvedValue(5),
+    listFillMonths: vi.fn().mockResolvedValue([
+      { fromDay: '2026-10-29', toDay: '2026-11-01' },
+      { fromDay: '2026-11-01', toDay: '2026-11-29' },
+    ]),
+    rebuildAccountDays: vi.fn().mockResolvedValue(5),
   };
   const repositories: InstagramAnalyticsServiceRepositories = {
     analytics: analytics as unknown as InstagramAnalyticsRepository,
@@ -152,7 +156,7 @@ describe('InstagramAnalyticsService.readAnalytics', () => {
 });
 
 describe('InstagramAnalyticsService.fillOrganizationPastDays', () => {
-  it('rebuilds every live Instagram account in a unit of its own and adds up the rows', async () => {
+  it('rebuilds every live Instagram account one month at a time, each in a unit of its own, and adds up the rows', async () => {
     const { service, analytics } = buildService();
     let unitCount = 0;
     const runInUnit = <T>(callback: () => Promise<T>): Promise<T> => {
@@ -160,11 +164,13 @@ describe('InstagramAnalyticsService.fillOrganizationPastDays', () => {
       return callback();
     };
     const result = await service.fillOrganizationPastDays({ scope, runInUnit });
-    expect(result).toEqual({ accountCount: 2, rowCount: 10 });
-    expect(unitCount).toBe(3);
-    expect(analytics.fillAccountPastDays.mock.calls.map(([call]) => call)).toEqual([
-      { organizationId: 41, channelAccountId: 7 },
-      { organizationId: 41, channelAccountId: 8 },
+    expect(result).toEqual({ accountCount: 2, rowCount: 20 });
+    expect(unitCount).toBe(5);
+    expect(analytics.rebuildAccountDays.mock.calls.map(([call]) => call)).toEqual([
+      { organizationId: 41, channelAccountId: 7, fromDay: '2026-10-29', toDay: '2026-11-01' },
+      { organizationId: 41, channelAccountId: 7, fromDay: '2026-11-01', toDay: '2026-11-29' },
+      { organizationId: 41, channelAccountId: 8, fromDay: '2026-10-29', toDay: '2026-11-01' },
+      { organizationId: 41, channelAccountId: 8, fromDay: '2026-11-01', toDay: '2026-11-29' },
     ]);
   });
 });

@@ -40,6 +40,7 @@ erDiagram
 - **Table** — `app.instagram_analytics_day_counts` (name proposed, [N-D3](decisions.md)).
 - **Sources** — B:5-7, B:24, B:33-34.
 - **Added / Replaced** — new; raised in the commits that already write the source rows (WC-4), never by a scan.
+- **As built** — monthly parts at `fillfactor = 80` (a counter updated in every source commit, as the other counters); the post-id CHECK `chk_instagram_analytics_day_counts_instagram_media_id`; `automation_id`, `broadcast_id` and the Meta media id deliberately not keyed (copied ids — a day's history outlives a deleted automation or broadcast; pre-merge review round one).
 - **Open** — the history at release ([N-D4](decisions.md)); response times follow the inbox (coverage N4).
 
 ```mermaid

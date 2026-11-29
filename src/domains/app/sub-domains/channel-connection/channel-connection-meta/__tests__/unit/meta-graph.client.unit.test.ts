@@ -455,15 +455,16 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
 });
 
 describe('webhook subscription', () => {
-  it('subscribes the nine fields (WC-30) and unsubscribes', async () => {
+  it('subscribes the eight core fields first, then the nine with story_insights (WC-30, N-D13), and unsubscribes', async () => {
+    const core =
+      'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions';
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(
-        withProof({
-          subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions,story_insights',
-        }),
-      )
+      .query(withProof({ subscribed_fields: core }))
+      .reply(200, { success: true });
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: `${core},story_insights` }))
       .reply(200, { success: true });
     graphWithAccountToken()
       .delete(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
@@ -481,6 +482,27 @@ describe('webhook subscription', () => {
       }),
     ).resolves.toBeUndefined();
     await expect(unsubscribeInstagramWebhookFields(options)).resolves.toBeUndefined();
+  });
+
+  it('keeps the eight core fields when Meta refuses story_insights — the subscription never fails on it (N-D13, NO1)', async () => {
+    const core =
+      'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions';
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: core }))
+      .reply(200, { success: true });
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: `${core},story_insights` }))
+      .reply(400, graphError(200));
+
+    await expect(
+      subscribeInstagramWebhookFields({
+        encryptedAccessToken: encryptedAccountToken,
+        instagramUserId: APP_USER_ID,
+        grantedScopes: ['instagram_manage_insights'],
+      }),
+    ).resolves.toBeUndefined();
   });
 
   it('an answer other than success: true is an outage', async () => {

@@ -52,8 +52,11 @@ export interface InstagramInsightOrganizationDay {
   todayStartSeconds: number;
 }
 
-/** The posts route 186 ranks: at most this many with a snapshot in the range. */
-const LATEST_MEDIA_READ_MAX = 1000;
+/**
+ * The posts route 186 ranks: at most this many with a snapshot in the range — the service logs
+ * `app.instagram_insight.media_ranking_capped` when a read reaches it (posts past it are not ranked).
+ */
+export const INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX = 1000;
 
 /**
  * Reads and writes `app.instagram_insight_snapshots` (feat-instagram-insights routes-final § 2):
@@ -166,8 +169,11 @@ export class InstagramInsightRepository {
     from,
     to,
   }: ChannelAccountKey & { from: string; to: string }): Promise<InstagramInsightLatestMediaRow[]> {
+    // `coalesce(instagram_media_id, '')` as in `idx_instagram_insight_snapshots_once`, so the read
+    // walks the index presorted by post rather than sorting every snapshot of the range.
+    const mediaKey = sql`coalesce(${instagram_insight_snapshots.instagram_media_id}, '')`;
     const rows = await this.db()
-      .selectDistinctOn([instagram_insight_snapshots.instagram_media_id], {
+      .selectDistinctOn([mediaKey], {
         instagram_media_id: instagram_insight_snapshots.instagram_media_id,
         snapshot_date: instagram_insight_snapshots.snapshot_date,
         metrics: instagram_insight_snapshots.metrics,
@@ -182,11 +188,8 @@ export class InstagramInsightRepository {
           lte(instagram_insight_snapshots.snapshot_date, to),
         ),
       )
-      .orderBy(
-        instagram_insight_snapshots.instagram_media_id,
-        desc(instagram_insight_snapshots.snapshot_date),
-      )
-      .limit(LATEST_MEDIA_READ_MAX);
+      .orderBy(mediaKey, desc(instagram_insight_snapshots.snapshot_date))
+      .limit(INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX);
     return rows.flatMap((row) =>
       row.instagram_media_id === null
         ? []

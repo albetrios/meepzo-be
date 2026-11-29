@@ -5,6 +5,7 @@ import {
   InstagramConversationMessageService,
   type InstagramConversationMessageServiceDependencies,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
+import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
 import {
   insertContact,
   insertInstagramAccount,
@@ -96,6 +97,35 @@ describe('InstagramConversationMessageService — message changes and the takeov
         ${contact.id}, now(), 'contact')
       RETURNING id::text`;
     conversationId = Number(rows[0]?.id);
+  });
+
+  it("counts her message once on the account's day — the same mid delivered again adds nothing (AN1, WC-4)", async () => {
+    const countingService = new InstagramConversationMessageService({
+      dayCounts: addAnalyticsDayCounts,
+    } as unknown as InstagramConversationMessageServiceDependencies);
+    const record = () =>
+      countingService.recordInboundMessage({
+        databaseHandle: handle(),
+        organizationId,
+        channelAccountId,
+        contactId: contact.id,
+        message: {
+          metaMessageId: 'm_counted_once',
+          kind: 'text',
+          text: 'hello',
+          attachments: [],
+          replyToMetaMessageId: null,
+          reaction: null,
+        },
+        sentAt: new Date(),
+      });
+    await record();
+    await record();
+    const rows = await operatorQuery<Array<{ replies_received: number }>>`
+      SELECT coalesce(sum(replies_received), 0)::int AS replies_received
+      FROM app.instagram_analytics_day_counts
+      WHERE organization_id = ${organizationId} AND channel_account_id = ${channelAccountId}`;
+    expect(rows[0]?.replies_received).toBe(1);
   });
 
   it('her edit replaces the text and marks it edited (WC-2)', async () => {

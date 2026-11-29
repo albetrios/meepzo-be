@@ -2,7 +2,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type {
@@ -16,7 +16,8 @@ import { automationNotFoundError } from '@/domains/app/sub-domains/automation/au
 import type { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import { broadcastNotFoundError } from '@/domains/app/sub-domains/broadcast/broadcast.service.js';
 import {
-  InstagramAnalyticsRepository,
+  createWorkerInstagramAnalyticsRepository,
+  type InstagramAnalyticsRepository,
   type InstagramAnalyticsSubject,
 } from './instagram-analytics.repository.js';
 import { serializeInstagramAnalytics } from './instagram-analytics.serializer.js';
@@ -55,9 +56,9 @@ export const addAnalyticsDayCounts: AnalyticsDayCountPort = async ({
   databaseHandle,
   ...input
 }) => {
-  await new InstagramAnalyticsRepository(
-    databaseHandle as RequestScopedPostgresDatabase,
-  ).addToToday(input);
+  await createWorkerInstagramAnalyticsRepository(databaseHandle as WorkerDatabaseHandle).addToToday(
+    input,
+  );
 };
 
 /**
@@ -157,13 +158,14 @@ export class InstagramAnalyticsService {
 
   /**
    * Rebuilds one organization's past days from what is still stored (WC-5, AN4): each live Instagram
-   * account in a unit of its own, absolute values, today left to the source commits.
+   * account, one month at a time, today left to the source commits.
    *
    * @remarks
-   * Algorithm: the accounts in one unit, then one unit per account
-   * ({@link InstagramAnalyticsRepository.fillAccountPastDays}), each run in `runInUnit` (the worker's
-   * database slot). Failure modes: a database error propagates — the task runs again whole, which
-   * writes the same values. Side effects: day-count rows.
+   * Algorithm: the accounts and the months in one unit, then one unit per account and month
+   * ({@link InstagramAnalyticsRepository.rebuildAccountDays} — the month's rows deleted, the rebuilt
+   * ones inserted), each run in `runInUnit` (the fill's own one-at-a-time limiter). Failure modes: a
+   * database error propagates — that month rolls back, the months before it stay rebuilt, and a new
+   * run rebuilds every month again (never counts twice). Side effects: day-count rows.
    */
   async fillOrganizationPastDays({
     scope,
@@ -172,7 +174,7 @@ export class InstagramAnalyticsService {
     scope: OrganizationPrincipalDatabaseScope;
     runInUnit: <T>(callback: () => Promise<T>) => Promise<T>;
   }): Promise<InstagramAnalyticsFillResult> {
-    const accounts = await runInUnit(() =>
+    const plan = await runInUnit(() =>
       withAppDatabaseContext({
         scope,
         callback: async () => {
@@ -183,22 +185,31 @@ export class InstagramAnalyticsService {
             organizationId: organization.id,
             channels: ['instagram'],
           });
-          return live.map((account) => ({ organizationId: organization.id, id: account.id }));
+          const months = await this.repositories.analytics.listFillMonths(organization.id);
+          return {
+            accounts: live.map((account) => ({ organizationId: organization.id, id: account.id })),
+            months,
+          };
         },
       }),
     );
+    const { accounts, months } = plan;
     let rowCount = 0;
     for (const account of accounts) {
-      rowCount += await runInUnit(() =>
-        withAppDatabaseContext({
-          scope,
-          callback: () =>
-            this.repositories.analytics.fillAccountPastDays({
-              organizationId: account.organizationId,
-              channelAccountId: account.id,
-            }),
-        }),
-      );
+      for (const month of months) {
+        rowCount += await runInUnit(() =>
+          withAppDatabaseContext({
+            scope,
+            callback: () =>
+              this.repositories.analytics.rebuildAccountDays({
+                organizationId: account.organizationId,
+                channelAccountId: account.id,
+                fromDay: month.fromDay,
+                toDay: month.toDay,
+              }),
+          }),
+        );
+      }
     }
     return { accountCount: accounts.length, rowCount };
   }

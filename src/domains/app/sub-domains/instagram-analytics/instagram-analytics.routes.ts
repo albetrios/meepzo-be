@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { channelAccountIdParamsDto } from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
@@ -16,7 +17,7 @@ import { instagramAnalyticsQueryDto } from './instagram-analytics.dto.js';
  *
  * @remarks
  * Gate: `instagram-account:read` on all three (N-D6) — Owner, Admin, Editor and Viewer. No plan gate
- * (N-D1). They ride the global limiter, as every plain authenticated read does. The query is strict.
+ * (N-D1). Each sums up to 13 months of day counts, so each carries the organization-scoped limit (100 a minute per member). The query is strict.
  */
 export function instagramAnalyticsRoutes(service: InstagramAnalyticsService): FastifyPluginAsync {
   const controller = createInstagramAnalyticsController(service);
@@ -28,6 +29,7 @@ export function instagramAnalyticsRoutes(service: InstagramAnalyticsService): Fa
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
         schema: {
           summary: 'Get Instagram account analytics',
           description:
@@ -44,6 +46,7 @@ export function instagramAnalyticsRoutes(service: InstagramAnalyticsService): Fa
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
         schema: {
           summary: 'Get automation analytics',
           description:
@@ -60,6 +63,7 @@ export function instagramAnalyticsRoutes(service: InstagramAnalyticsService): Fa
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
         schema: {
           summary: 'Get broadcast analytics',
           description:

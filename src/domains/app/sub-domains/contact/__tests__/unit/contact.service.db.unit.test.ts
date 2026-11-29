@@ -8,6 +8,7 @@ import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
 import { CONTACT_INTERACTION_KIND } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { ContactErasureStep } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
@@ -192,6 +193,44 @@ describe('ContactService (database)', () => {
     it('refuses an Instagram user id that is not digits (a caller bug)', async () => {
       await expect(interact({ instagramUserId: 'abc' })).rejects.toThrow(/digits only/);
     });
+  });
+
+  it("counts a new contact once on the account's day — the same person again adds nothing (AN1, WC-4)", async () => {
+    const countingService = new ContactService(
+      new ContactRepository(),
+      {
+        requireOrganizationByPublicId: async () => organization,
+        resolveUserInternalIdByPublicId: async () => null,
+        resolveUserPublicIdsByInternalIds: async () => new Map(),
+      } as unknown as OrganizationService,
+      [],
+      async () => null,
+      { dayCounts: addAnalyticsDayCounts },
+    );
+    const record = () =>
+      inJob((databaseHandle) =>
+        countingService.recordContactInteraction({
+          databaseHandle,
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          instagramUserId: '17841455500000077',
+          username: 'counted.once',
+          occurredAt: minutesAgo(1),
+          interactionKind: CONTACT_INTERACTION_KIND.COMMENT,
+        }),
+      );
+    expect((await record()).isNewContact).toBe(true);
+    expect((await record()).isNewContact).toBe(false);
+    const counted = await getOperatorDatabase().execute(sql`
+      SELECT coalesce(sum(new_contacts), 0)::int AS new_contacts
+      FROM app.instagram_analytics_day_counts
+      WHERE organization_id = ${organization.id} AND channel_account_id = ${account.channel_account_id}`);
+    const rows = (
+      Array.isArray(counted) ? counted : (counted as { rows: unknown[] }).rows
+    ) as Array<{
+      new_contacts: number;
+    }>;
+    expect(rows[0]?.new_contacts).toBe(1);
   });
 
   describe('the other worker operations (2.10)', () => {

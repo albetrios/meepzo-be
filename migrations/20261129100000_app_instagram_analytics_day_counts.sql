@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS app.instagram_analytics_day_counts (
   CONSTRAINT instagram_analytics_day_counts_organization_id_organizations_id_fk FOREIGN KEY (organization_id) REFERENCES tenancy.organizations (id) ON DELETE CASCADE,
   CONSTRAINT instagram_analytics_day_counts_channel_account_fk FOREIGN KEY (organization_id, channel_account_id) REFERENCES app.channel_accounts (organization_id, id) ON DELETE RESTRICT,
   CONSTRAINT chk_instagram_analytics_day_counts_slot CHECK (slot >= 0 AND slot < 8),
-  CONSTRAINT chk_instagram_analytics_day_counts_media CHECK (instagram_media_id IS NULL OR instagram_media_id ~ '^[0-9]{1,64}$'),
+  CONSTRAINT chk_instagram_analytics_day_counts_instagram_media_id CHECK (instagram_media_id IS NULL OR instagram_media_id ~ '^[0-9]{1,64}$'),
   CONSTRAINT chk_instagram_analytics_day_counts_counts CHECK (
     dms_sent >= 0 AND replies_received >= 0 AND links_tapped >= 0
     AND emails_collected >= 0 AND phones_collected >= 0 AND new_contacts >= 0
@@ -152,6 +152,11 @@ BEGIN
         parent_schema_name, partition_name
       );
       EXECUTE format('ALTER TABLE %I.%I OWNER TO meepzo_be_owner', parent_schema_name, partition_name);
+      -- The day counts are a counter table updated in every source commit: leave room for HOT
+      -- updates, as the other counters (fillfactor 80, 20261124143012).
+      IF parent_schema_name = 'app' AND parent_table_name = 'instagram_analytics_day_counts' THEN
+        EXECUTE format('ALTER TABLE %I.%I SET (fillfactor = 80)', parent_schema_name, partition_name);
+      END IF;
       created_count := created_count + 1;
     END IF;
     partition_month := (partition_month + INTERVAL '1 month')::date;
@@ -167,6 +172,7 @@ REVOKE EXECUTE ON FUNCTION app.fn_create_monthly_partitions (REGCLASS, DATE, DAT
 SELECT app.fn_create_monthly_partitions('app.instagram_analytics_day_counts'::regclass, ((now() AT TIME ZONE 'UTC')::date - INTERVAL '13 months')::date, ((now() AT TIME ZONE 'UTC')::date + INTERVAL '3 months')::date);
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS app.instagram_analytics_day_counts_default PARTITION OF app.instagram_analytics_day_counts DEFAULT;
+ALTER TABLE app.instagram_analytics_day_counts_default SET (fillfactor = 80);
 --> statement-breakpoint
 REVOKE ALL ON TABLE app.instagram_analytics_day_counts_default FROM PUBLIC, meepzo_be_app, meepzo_be_maintenance;
 --> statement-breakpoint

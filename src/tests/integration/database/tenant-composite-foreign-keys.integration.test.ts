@@ -336,6 +336,10 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_analytics_day_counts_channel_account_fk',
   ),
+  // Deliberately not keyed: the day counts' `automation_id`, `broadcast_id` and Meta media id are
+  // copied ids, so a day's history outlives a deleted automation or broadcast (feat-instagram-insights
+  // AS-BUILT R1, the RLS review). Every write takes them from the same organization's unit and every
+  // read filters `organization_id`.
   link(
     'app.instagram_insight_snapshots',
     'channel_account_id',

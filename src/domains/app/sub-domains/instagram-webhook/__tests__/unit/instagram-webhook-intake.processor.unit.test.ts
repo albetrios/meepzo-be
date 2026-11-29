@@ -818,3 +818,59 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     expect(engine.startMentionRun).not.toHaveBeenCalled();
   });
 });
+
+describe('processInstagramWebhookIntakeJob — a story insight (feat-instagram-insights WC-3, ROUTE row R9)', () => {
+  const STORY = '17900000000000006';
+
+  function storyInsightEvent(value: Record<string, unknown>): FakeEvent {
+    return {
+      event_kind: 'story_insight',
+      payload: { field: 'story_insights', value },
+      occurred_at: new Date('2026-11-28T08:00:00.000Z'),
+    };
+  }
+
+  it("stores an ended story's numbers once, at the event's time, in the event's own unit — no contact, no run", async () => {
+    const recordStoryInsight = vi.fn(async () => ({ isNew: true }));
+    Object.assign(services, { instagramStoryInsightService: { recordStoryInsight } });
+    vi.mocked(services.instagramAccountService.findWebhookProcessingAccount).mockResolvedValue({
+      instagramAccount: { organizationId: 7, instagramAccountId: 3 },
+      channelAccountId: 13,
+      instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
+      connectionStatus: 'connected',
+      isAutomationEnabled: true,
+      encryptedAccessToken: 'v1:fake-ciphertext',
+      instagramUserId: '17841400000000001',
+      username: 'acme.shop',
+    } as never);
+    queue.push(storyInsightEvent({ media_id: STORY, reach: 40, replies: 2 }));
+
+    await expect(run()).resolves.toMatchObject({ processedEventCount: 1 });
+
+    expect(recordStoryInsight).toHaveBeenCalledTimes(1);
+    expect(recordStoryInsight).toHaveBeenCalledWith(
+      expect.objectContaining({
+        storyInsight: expect.objectContaining({
+          channelAccount: { organizationId: 7, channelAccountId: 13 },
+          instagramStoryId: STORY,
+          receivedAt: new Date('2026-11-28T08:00:00.000Z'),
+        }),
+      }),
+    );
+    expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+    expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing when the claim was lost (the event already marked) — a retried job never writes twice', async () => {
+    const recordStoryInsight = vi.fn(async () => ({ isNew: true }));
+    Object.assign(services, { instagramStoryInsightService: { recordStoryInsight } });
+    vi.mocked(
+      events.markEventProcessed as (...args: unknown[]) => Promise<boolean>,
+    ).mockResolvedValueOnce(false);
+    queue.push(storyInsightEvent({ media_id: STORY, reach: 40 }));
+
+    await run();
+
+    expect(recordStoryInsight).not.toHaveBeenCalled();
+  });
+});

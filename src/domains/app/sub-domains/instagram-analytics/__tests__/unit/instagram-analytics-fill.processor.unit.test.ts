@@ -10,7 +10,7 @@ const { createInstagramAnalyticsFillTaskHandler } = await import(
 );
 
 describe('createInstagramAnalyticsFillTaskHandler (WC-5)', () => {
-  it('fills the job organization in its job scope through the database slot, logging counts only', async () => {
+  it('fills the job organization in its job scope through its own one-at-a-time limiter (never the shared database slots), logging counts only', async () => {
     const fillOrganizationPastDays = vi.fn().mockResolvedValue({ accountCount: 2, rowCount: 9 });
     const handler = createInstagramAnalyticsFillTaskHandler({
       analyticsService: { fillOrganizationPastDays },
@@ -28,8 +28,29 @@ describe('createInstagramAnalyticsFillTaskHandler (WC-5)', () => {
 
     const [call] = fillOrganizationPastDays.mock.calls[0] ?? [];
     expect(call.scope.organizationPublicId).toBe('org_aaaaaaaaaaaaaaaaaaaaa');
-    await call.runInUnit(async () => 1);
-    expect(runInDatabaseSlot).toHaveBeenCalledTimes(1);
+    // Two units at once run one after the other.
+    const order: string[] = [];
+    let releaseFirst: () => void = () => undefined;
+    const first = call.runInUnit(
+      () =>
+        new Promise<number>((resolve) => {
+          order.push('first:start');
+          releaseFirst = () => {
+            order.push('first:end');
+            resolve(1);
+          };
+        }),
+    );
+    const second = call.runInUnit(async () => {
+      order.push('second:start');
+      return 2;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['first:start']);
+    releaseFirst();
+    await expect(Promise.all([first, second])).resolves.toEqual([1, 2]);
+    expect(order).toEqual(['first:start', 'first:end', 'second:start']);
+    expect(runInDatabaseSlot).not.toHaveBeenCalled();
     expect(infoMock).toHaveBeenCalledWith(
       { organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa', accountCount: 2, rowCount: 9 },
       'app.instagram_analytics.fill_done',

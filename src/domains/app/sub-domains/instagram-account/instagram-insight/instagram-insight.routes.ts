@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { channelAccountIdParamsDto } from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
@@ -18,8 +19,10 @@ import {
  * `…/insights/media/{instagram_media_id}` — read from the daily snapshots, never from Meta.
  *
  * @remarks
- * Gate: `instagram-account:read` on all three — Owner, Admin, Editor and Viewer (IN7). They ride the
- * global limiter, as every plain authenticated read does. The queries are strict.
+ * Gate: `instagram-account:read` on all three — Owner, Admin, Editor and Viewer (IN7). Routes 185 and
+ * 187 ride the global limiter, as every plain authenticated read does; route 186 ranks up to 1,000
+ * posts per request, so it carries the organization-scoped limit (100 a minute per member). The
+ * queries are strict.
  */
 export function instagramInsightRoutes(service: InstagramInsightService): FastifyPluginAsync {
   const controller = createInstagramInsightController(service);
@@ -47,6 +50,7 @@ export function instagramInsightRoutes(service: InstagramInsightService): Fastif
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
         schema: {
           summary: 'List Instagram media insights',
           description:

@@ -14,6 +14,8 @@ import {
   MILLISECONDS_PER_SECOND,
 } from '@/shared/constants/ttl.constants.js';
 import { env } from '@/shared/config/env.config.js';
+import { NotFoundError } from '@/shared/errors/index.js';
+import { CircuitBreakerOpenError } from '@/infrastructure/resilience/circuit-breaker.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   type InstagramMediaGraphItem,
@@ -51,6 +53,8 @@ import type {
 } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.service.js';
 import {
   INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME,
+  INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY,
+  INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY,
   INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_MAX_PAGES,
   INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_PAGE_SIZE,
 } from './instagram-insight-snapshot.constants.js';
@@ -76,14 +80,17 @@ type SnapshotSkipReason =
  * What one account's snapshot did (logged as `app.instagram_insight.snapshot_completed`).
  *
  * @remarks
- * Algorithm: `taken` with how many posts were snapshotted beside the account; `skipped` without a
- * Meta call (not connected, no `instagram_manage_insights`, the day already taken, Meta's usage says
- * wait); `unavailable` — Meta down or busy, nothing stored, the next hour tries again; `broken` — Meta
- * refused the token (code 190). Failure modes: none — a value. Side effects: none.
+ * Algorithm: `taken` with how many posts were snapshotted beside the account; `skipped` (not
+ * connected, no `instagram_manage_insights` — stored or refused by Meta — the day already taken, Meta's
+ * usage says wait), nothing stored; `unavailable` — Meta down or busy, nothing stored, the next hour
+ * tries again; `refused` — Meta refused the account's own read (a metric it does not offer, owner test
+ * NO1), nothing stored; `broken` — Meta refused the token (code 190). Failure modes: none — a value.
+ * Side effects: none.
  */
 export type InstagramInsightSnapshotResult =
   | { outcome: 'skipped'; reason: SnapshotSkipReason }
   | { outcome: 'unavailable' }
+  | { outcome: 'refused' }
   | { outcome: 'broken' }
   | { outcome: 'taken'; snapshotDate: string; mediaCount: number };
 
@@ -133,12 +140,34 @@ const META_READERS: InstagramInsightSnapshotReaders = {
   readMediaInsights: readInstagramMediaInsights,
 };
 
-/** Meta down, busy or the circuit open: nothing stored, the next hour tries again (IN2). */
+/**
+ * Meta down, busy or the circuit open: nothing stored, the next hour tries again (IN2). Any other
+ * error (a token that cannot be decrypted, a missing app secret) is not Meta's and propagates.
+ */
 function isMetaUnavailable(error: unknown): boolean {
-  if (error instanceof MetaGraphApiError) {
-    return error.errorClass === 'outage' || error.errorClass === 'throttled';
+  if (error instanceof CircuitBreakerOpenError) return true;
+  return (
+    error instanceof MetaGraphApiError &&
+    (error.errorClass === 'outage' || error.errorClass === 'throttled')
+  );
+}
+
+/** Meta refusing the insights permission (an `auth` answer that is not the token's code 190). */
+function isMetaPermissionRefused(error: unknown): boolean {
+  return (
+    error instanceof MetaGraphApiError && error.errorClass === 'auth' && !isMetaTokenRefused(error)
+  );
+}
+
+/** Thrown inside one snapshot's reads to stop them early with a skip — never leaves this file. */
+class SnapshotStop extends Error {
+  readonly reason: 'permission_not_granted' | 'usage_wait';
+
+  constructor(reason: 'permission_not_granted' | 'usage_wait') {
+    super(`insight snapshot stopped: ${reason}`);
+    this.name = 'SnapshotStop';
+    this.reason = reason;
   }
-  return true;
 }
 
 /** Everything the Meta reads of one snapshot share. */
@@ -201,9 +230,13 @@ async function prepareSnapshot({
   channelAccountPublicId: string;
   services: InstagramInsightSnapshotServices;
 }): Promise<ReadySnapshot | { outcome: 'skipped'; reason: SnapshotSkipReason }> {
+  // Only a revoked or foreign account (404) skips; a database or context error propagates.
   const access = await services.instagramSendAccessService
     .readSendAccess({ scope, channelAccountPublicId })
-    .catch(() => null);
+    .catch((error: unknown) => {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    });
   if (access?.isSendable !== true || access.encryptedAccessToken === null) {
     return { outcome: 'skipped', reason: 'not_connected' };
   }
@@ -271,18 +304,32 @@ export function chooseInstagramInsightSnapshotMedia({
   return { recent, mediaIds };
 }
 
-/** Each chosen post's numbers; a post Meta refuses (a metric it does not offer for it) is left out. */
+/**
+ * Each chosen post's numbers; a post Meta refuses (a metric it does not offer for it) is left out.
+ * The first permission refusal stops the reads (`permission_not_granted`), and every
+ * {@link INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY} reads Meta's usage is read again — `wait` stops
+ * them (`usage_wait`).
+ */
 async function readMediaSnapshots({
   call,
   mediaIds,
   readers,
+  isPaceWait,
 }: {
   call: SnapshotCall;
   mediaIds: readonly string[];
   readers: InstagramInsightSnapshotReaders;
+  isPaceWait: () => Promise<boolean>;
 }): Promise<SnapshotWriteValues[]> {
   const writes: SnapshotWriteValues[] = [];
-  for (const instagramMediaId of mediaIds) {
+  for (const [index, instagramMediaId] of mediaIds.entries()) {
+    if (
+      index > 0 &&
+      index % INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY === 0 &&
+      (await isPaceWait())
+    ) {
+      throw new SnapshotStop('usage_wait');
+    }
     try {
       const metrics = await readers.readMediaInsights({
         ...call,
@@ -291,7 +338,9 @@ async function readMediaSnapshots({
       });
       writes.push({ subject: 'media', instagramMediaId, metrics, demographics: null });
     } catch (error) {
-      if (isMetaTokenRefused(error) || isMetaUnavailable(error)) throw error;
+      if (isMetaPermissionRefused(error)) throw new SnapshotStop('permission_not_granted');
+      if (!(error instanceof MetaGraphApiError) || isMetaTokenRefused(error)) throw error;
+      if (isMetaUnavailable(error)) throw error;
       logger.info(
         { requestId: call.requestId, instagramMediaId, failure: describeMetaGraphError(error) },
         'app.instagram_insight.media_read_refused',
@@ -310,11 +359,13 @@ async function readSnapshots({
   prepared,
   readers,
   now,
+  isPaceWait,
 }: {
   call: SnapshotCall;
   prepared: ReadySnapshot;
   readers: InstagramInsightSnapshotReaders;
   now: Date;
+  isPaceWait: () => Promise<boolean>;
 }): Promise<{ recent: InstagramMediaGraphItem[]; writes: SnapshotWriteValues[] }> {
   const page = await readers.listMedia({ ...call, limit: INSTAGRAM_INSIGHT_SNAPSHOT_MEDIA_MAX });
   const { recent, mediaIds } = chooseInstagramInsightSnapshotMedia({
@@ -322,7 +373,7 @@ async function readSnapshots({
     automatedMediaIds: prepared.automatedMediaIds,
     now,
   });
-  const writes = await readMediaSnapshots({ call, mediaIds, readers });
+  const writes = await readMediaSnapshots({ call, mediaIds, readers, isPaceWait });
   const accountMetrics = await readers.readAccountInsights({
     ...call,
     metrics: INSTAGRAM_ACCOUNT_INSIGHT_METRICS,
@@ -418,10 +469,19 @@ export async function takeInstagramInsightSnapshot({
     recordUsage: prepared.recordUsage,
   };
   const logFields = { requestId, organizationPublicId, channelAccountPublicId };
+  const isPaceWait = async (): Promise<boolean> => {
+    const pace = await runInDatabaseSlot(() =>
+      services.instagramSendAccessService.readSendPace({ scope, access: prepared.access }),
+    );
+    return pace.pace === 'wait';
+  };
   let read: Awaited<ReturnType<typeof readSnapshots>>;
   try {
-    read = await readSnapshots({ call, prepared, readers, now });
+    read = await readSnapshots({ call, prepared, readers, now, isPaceWait });
   } catch (error) {
+    if (error instanceof SnapshotStop) return { outcome: 'skipped', reason: error.reason };
+    if (isMetaPermissionRefused(error))
+      return { outcome: 'skipped', reason: 'permission_not_granted' };
     if (isMetaTokenRefused(error)) {
       logger.warn(
         { ...logFields, failure: describeMetaGraphError(error) },
@@ -438,12 +498,27 @@ export async function takeInstagramInsightSnapshot({
       );
       return { outcome: 'broken' };
     }
-    if (!isMetaUnavailable(error)) throw error;
-    logger.info(
-      { ...logFields, failure: describeMetaGraphError(error) },
-      'app.instagram_insight.snapshot_unavailable',
+    if (isMetaUnavailable(error)) {
+      logger.info(
+        { ...logFields, failure: describeMetaGraphError(error) },
+        'app.instagram_insight.snapshot_unavailable',
+      );
+      return { outcome: 'unavailable' };
+    }
+    // Meta refused the account's own read (a metric it does not offer — owner test NO1): logged, no
+    // dead letter every hour.
+    if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
+      logger.warn(
+        { ...logFields, failure: describeMetaGraphError(error) },
+        'app.instagram_insight.account_read_refused',
+      );
+      return { outcome: 'refused' };
+    }
+    logger.error(
+      { ...logFields, errorName: error instanceof Error ? error.name : typeof error },
+      'app.instagram_insight.snapshot_failed',
     );
-    return { outcome: 'unavailable' };
+    throw error;
   }
   await storeSnapshots({ scope, prepared, read, services, runInDatabaseSlot });
   return {
@@ -465,8 +540,11 @@ export async function takeInstagramInsightSnapshot({
  *   posts stored, and one unit with every post's row and the account's row last.
  * - **Failure modes:** Meta down, busy or the circuit open → `unavailable`, nothing stored — the next
  *   hourly task tries again within the day (IN2); a day still missing is a gap, never back-filled.
- *   Only Meta's code 190 breaks the account (`login_expired`); a post Meta refuses is left out; the
- *   audience fails open. A database error propagates (the task's retry).
+ *   Only Meta's code 190 breaks the account (`login_expired`); a permission refusal stops the reads
+ *   at once (`skipped · permission_not_granted`); Meta's usage turning `wait` mid-way stops them
+ *   (`skipped · usage_wait`); a post Meta refuses is left out; the account's own read refused →
+ *   `refused`, logged; the audience fails open. A database error or any error that is not Meta's
+ *   propagates (logged at error; the task's dead letter).
  * - **Side effects:** Meta calls on the account's token, each with the connection's usage recorder;
  *   `app.instagram_media` rows refreshed; `app.instagram_insight_snapshots` rows.
  * - **Notes:** ⚠️ the metric names are unverified against Meta (owner test NO1). Logs carry ids and
@@ -537,6 +615,7 @@ async function enqueueSnapshotTasks({
         jobId: `insight-snapshot-${candidate.instagramAccountPublicId}-${String(hour)}`,
         organizationPublicId: candidate.organizationPublicId,
         taskInput: { channelAccountPublicId: candidate.instagramAccountPublicId },
+        priority: INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY,
         delayMilliseconds: (candidate.id % hourSeconds) * MILLISECONDS_PER_SECOND,
       });
       addedCount += 1;
@@ -560,10 +639,11 @@ async function enqueueSnapshotTasks({
  *
  * @remarks
  * - **Algorithm:** off unless `env.SENDING_ENABLED` (the task worker runs only then). Pages of the
- *   connected accounts through the subscription sweep's cross-organization read
- *   (`listConnectedForWebhookSubscriptionSweep` under `runGlobalRetentionWorkerJob`, `USING`-only
- *   sweep arm), then, with the context closed, one task per account keyed by the account and the UTC
- *   hour, delayed by the account's id modulo the hour's seconds.
+ *   connected accounts still without their organization's ended day
+ *   (`listConnectedForInsightSnapshotSweep` under `runGlobalRetentionWorkerJob`, `USING`-only sweep
+ *   arm), then, with the context closed, one task per account keyed by the account and the UTC hour,
+ *   at {@link INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY} (below every other task on the queue), delayed by
+ *   the account's id modulo the hour's seconds.
  * - **Failure modes:** a failed read throws to BullMQ; a failed add is logged
  *   (`app.instagram_insight.snapshot_enqueue_failed`) and the next hour adds the account again.
  *   Reaching the page cap logs `…snapshot_sweep_capped` at error.
@@ -588,7 +668,7 @@ export async function runInstagramInsightSnapshotSweepJob({
     const candidates = await runGlobalRetentionWorkerJob((databaseHandle) =>
       createRetentionInstagramAccountRepository(
         databaseHandle,
-      ).listConnectedForWebhookSubscriptionSweep({
+      ).listConnectedForInsightSnapshotSweep({
         afterId: cursor,
         limit: INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_PAGE_SIZE,
       }),

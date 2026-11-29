@@ -13,7 +13,10 @@ import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
+  INSTAGRAM_INSIGHTS_WEBHOOK_FIELD,
+  INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   instagramWebhookFieldsFor,
+  subscribeInstagramInsightsWebhookField,
   type InstagramIceBreaker,
   type InstagramMessageAccess,
   deleteInstagramIceBreakers,
@@ -877,8 +880,9 @@ export async function processInstagramStarterQuestionSyncTask({
 }
 
 /**
- * One account's webhook subscription check (WC-25, AC-16.22): are all its fields on for our app — the
- * eight, plus `story_insights` with `instagram_manage_insights` (N-D13)?
+ * One account's webhook subscription check (WC-25, AC-16.22): are the eight core fields on for our
+ * app? With `instagram_manage_insights` a missing `story_insights` is added best effort (N-D13) — it
+ * never counts as a lost subscription.
  *
  * @remarks
  * - **The app dashboard:** Meta lets fields differ per app, never per account — every account gets
@@ -940,11 +944,29 @@ export async function processInstagramWebhookSubscriptionCheckTask({
     );
     return { outcome: 'unavailable' };
   }
-  // The account's own fields (N-D13): `story_insights` only with `instagram_manage_insights` — a
-  // permission granted later is missing here and the repair's set-up subscribes it.
-  const expectedFields = instagramWebhookFieldsFor(target.grantedScopes);
-  const missingFields = expectedFields.filter((field) => !subscribedFields.includes(field));
-  const extraFields = subscribedFields.filter((field) => !expectedFields.includes(field));
+  // Only the eight core fields count as lost. `story_insights` (N-D13 — only with
+  // `instagram_manage_insights`, unverified, owner test NO1) is re-added best effort when missing:
+  // never a lost subscription, never a new set-up.
+  const missingFields = INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter(
+    (field) => !subscribedFields.includes(field),
+  );
+  const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
+  const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
+  if (
+    missingFields.length === 0 &&
+    accountFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD) &&
+    !subscribedFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD)
+  ) {
+    const isAdded = await subscribeInstagramInsightsWebhookField({
+      encryptedAccessToken: target.encryptedAccessToken,
+      instagramUserId: target.account.instagram_user_id,
+      requestId: target.requestId,
+    });
+    logger.info(
+      { organizationPublicId, channelAccountPublicId, isAdded },
+      'app.instagram_account.webhook_subscription_check.insights_field_added',
+    );
+  }
   if (extraFields.length > 0) {
     // More fields on than the nine: selected in the app dashboard (Meta subscribes every account
     // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.

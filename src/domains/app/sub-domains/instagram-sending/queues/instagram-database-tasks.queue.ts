@@ -58,12 +58,15 @@ export async function enqueueInstagramDatabaseTask({
   organizationPublicId,
   taskInput,
   priority,
+  delayMilliseconds,
 }: {
   jobName: string;
   jobId: string;
   organizationPublicId: string;
   taskInput: InstagramDatabaseTaskJobData['taskInput'];
   priority?: number;
+  /** Holds the task back this long (the fill's enqueues are spread out). */
+  delayMilliseconds?: number;
 }): Promise<void> {
   const jobData = parseBullMQJobData({
     schema: instagramDatabaseTaskJobDataSchema,
@@ -73,6 +76,7 @@ export async function enqueueInstagramDatabaseTask({
   await getInstagramDatabaseTasksQueue().add(jobName, jobData, {
     jobId,
     ...(priority === undefined ? {} : { priority }),
+    ...(delayMilliseconds === undefined ? {} : { delay: delayMilliseconds }),
   });
 }
 

@@ -167,12 +167,27 @@ describe('app.instagram_analytics_day_counts (database)', () => {
     ]);
   });
 
-  it("fills past days from the stored contacts as absolute values and leaves today's row alone", async () => {
+  it("rebuilds past days month by month from the stored contacts, never counting twice, and leaves today's row alone", async () => {
     await operatorQuery`
       UPDATE app.contacts SET first_seen_at = now() - interval '3 days' WHERE id = ${contactId}`;
-    expect(await repository().fillAccountPastDays({ organizationId, channelAccountId })).toBe(1);
-    // A second run writes the same values.
-    expect(await repository().fillAccountPastDays({ organizationId, channelAccountId })).toBe(1);
+    const months = await repository().listFillMonths(organizationId);
+    // 13 months back, never before the first monthly part, up to (not including) today.
+    expect(months.length).toBeGreaterThanOrEqual(13);
+    expect(months.every((month) => month.fromDay < month.toDay)).toBe(true);
+    const fillAll = async (): Promise<number> => {
+      let written = 0;
+      for (const month of months) {
+        written += await repository().rebuildAccountDays({
+          organizationId,
+          channelAccountId,
+          ...month,
+        });
+      }
+      return written;
+    };
+    expect(await fillAll()).toBe(1);
+    // A second run rebuilds the same rows: deleted first, so nothing is counted twice.
+    expect(await fillAll()).toBe(1);
     const stored = await rows();
     expect(stored).toHaveLength(1);
     expect(stored[0]?.new_contacts).toBe(1);

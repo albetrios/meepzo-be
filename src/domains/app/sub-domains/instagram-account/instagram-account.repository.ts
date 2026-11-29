@@ -25,6 +25,7 @@ import {
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
 import { instagram_accounts } from './instagram-account.schema.js';
+import { instagram_insight_snapshots } from './instagram-insight/instagram-insight.schema.js';
 
 /** `updated_at` for every change of an account — never before the row's `created_at`. */
 const accountUpdatedAtTimestamp = databaseUpdatedAtTimestamp(instagram_accounts.created_at);
@@ -647,6 +648,42 @@ export class InstagramAccountRepository {
           eq(channel_accounts.connection_status, 'connected'),
           isNull(organizations.deleted_at),
           gt(instagram_accounts.id, afterId),
+        ),
+      )
+      .orderBy(asc(instagram_accounts.id))
+      .limit(limit);
+  }
+
+  /**
+   * One page of the `connected` accounts whose organization's ended day (yesterday in its time zone,
+   * K4) has no account snapshot yet — the insight snapshot sweep's cross-organization read (WC-1).
+   * Same retention handle and sweep arm as {@link listConnectedForWebhookSubscriptionSweep}; the
+   * snapshots' policy carries the arm in its `USING` too. An account already taken for the day gets
+   * no task, so the 23 later hours of the day cost one read per page, not one task per account.
+   */
+  async listConnectedForInsightSnapshotSweep({
+    afterId,
+    limit,
+  }: {
+    afterId: number;
+    limit: number;
+  }): Promise<InstagramAccountSweepCandidate[]> {
+    const organizationYesterday = sql`((now() AT TIME ZONE ${organizations.timezone})::date - 1)`;
+    return this.db()
+      .select({
+        id: instagram_accounts.id,
+        instagramAccountPublicId: channel_accounts.public_id,
+        organizationPublicId: organizations.public_id,
+      })
+      .from(instagram_accounts)
+      .innerJoin(channel_accounts, channelAccountJoin)
+      .innerJoin(organizations, eq(organizations.id, instagram_accounts.organization_id))
+      .where(
+        and(
+          eq(channel_accounts.connection_status, 'connected'),
+          isNull(organizations.deleted_at),
+          gt(instagram_accounts.id, afterId),
+          sql`NOT EXISTS (SELECT 1 FROM ${instagram_insight_snapshots} WHERE ${instagram_insight_snapshots.organization_id} = ${instagram_accounts.organization_id} AND ${instagram_insight_snapshots.channel_account_id} = ${instagram_accounts.channel_account_id} AND ${instagram_insight_snapshots.subject} = 'account' AND ${instagram_insight_snapshots.snapshot_date} = ${organizationYesterday})`,
         ),
       )
       .orderBy(asc(instagram_accounts.id))

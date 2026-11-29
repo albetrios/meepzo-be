@@ -35,7 +35,7 @@ import { INSTAGRAM_ANALYTICS_SLOTS } from './instagram-analytics.constants.js';
  *   `instagram_media_id` are copies without a reference, so a deleted automation's history stays.
  *   `slot` is the contact's id mod {@link INSTAGRAM_ANALYTICS_SLOTS}; every read sums the slots.
  * - **Writers:** the source commits add to the row (WC-4, `InstagramAnalyticsService.addDayCounts`
- *   through the channel-neutral port); the one-time fill writes absolute values for past days
+ *   through the channel-neutral port); the one-time fill rebuilds past days month by month (deleted, then rebuilt)
  *   (WC-5). Nothing else changes a row.
  * - **Split by month** of `day_date` (the organization's day, AN3), kept 13 months
  *   (`INSTAGRAM_INSIGHTS_KEEP_DAYS`): the shared partition upkeep makes and drops the parts.
@@ -111,7 +111,7 @@ export const instagram_analytics_day_counts = appSchema
         sql`${table.slot} >= 0 AND ${table.slot} < ${sqlLiteral(INSTAGRAM_ANALYTICS_SLOTS)}`,
       ),
       check(
-        'chk_instagram_analytics_day_counts_media',
+        'chk_instagram_analytics_day_counts_instagram_media_id',
         sql`${table.instagram_media_id} IS NULL OR ${table.instagram_media_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
       ),
       check(

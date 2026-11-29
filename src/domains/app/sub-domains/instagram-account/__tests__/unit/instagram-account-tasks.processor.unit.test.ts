@@ -14,6 +14,7 @@ const {
   connectionRepository: { findByIds: vi.fn() },
   instagramClient: {
     subscribeInstagramWebhookFields: vi.fn(),
+    subscribeInstagramInsightsWebhookField: vi.fn(),
     readInstagramWebhookSubscribedFields: vi.fn(),
     setInstagramIceBreakers: vi.fn(),
     deleteInstagramIceBreakers: vi.fn(),
@@ -558,20 +559,30 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
     expect(taskQueue.enqueueInstagramTask).not.toHaveBeenCalled();
   });
 
-  it('a later instagram_manage_insights grant finds story_insights missing and sets the account up again (N-D13)', async () => {
+  it('a later instagram_manage_insights grant adds story_insights best effort — never a lost subscription or a new set-up (N-D13)', async () => {
     channelAccountRepository.findById.mockResolvedValue({
       scopes: ['instagram_business_basic', 'instagram_manage_insights'],
     });
     instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
       ALL_FIELDS.filter((field) => field !== 'story_insights'),
     );
-    await expect(check()).resolves.toEqual({
-      outcome: 'resubscribing',
-      missingFields: ['story_insights'],
-    });
-    expect(taskQueue.enqueueInstagramTask).toHaveBeenCalledWith(
+    instagramClient.subscribeInstagramInsightsWebhookField.mockResolvedValue(false);
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramInsightsWebhookField).toHaveBeenCalledTimes(1);
+    expect(extensionService.recordWebhookSubscriptionLost).not.toHaveBeenCalled();
+    expect(taskQueue.enqueueInstagramTask).not.toHaveBeenCalledWith(
       expect.objectContaining({ jobName: INSTAGRAM_ACCOUNT_SETUP_JOB_NAME }),
     );
+  });
+
+  it('never asks for story_insights without instagram_manage_insights (N-D13)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
+    instagramClient.subscribeInstagramInsightsWebhookField.mockClear();
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'story_insights'),
+    );
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramInsightsWebhookField).not.toHaveBeenCalled();
   });
 
   it('leaves a not-yet-subscribed account to its set-up tries', async () => {

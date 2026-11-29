@@ -905,8 +905,16 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
   });
 
   describe('the writes', () => {
-    test('subscribed_apps: subscribe posts the eight webhook fields and story_insights with instagram_manage_insights (WC-30, N-D13), unsubscribe deletes, both read success: true', async () => {
+    test('subscribed_apps: subscribe posts the eight webhook fields, then story_insights in its own call with instagram_manage_insights (WC-30, N-D13), unsubscribe deletes, all read success: true', async () => {
       z.object({ success: z.literal(true) }).parse(subscribedAppsSuccessFixture);
+      graphWithAccountToken()
+        .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query({
+          subscribed_fields:
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, subscribedAppsSuccessFixture);
       graphWithAccountToken()
         .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
         .query({

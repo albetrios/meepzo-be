@@ -34,7 +34,9 @@ webhook processing that stores a mention and starts a live `mention` automation.
 - **The text is read once** at intake (`mentioned_media` / `mentioned_comment`, unverified — owner test EO1), with
   the account's usage recorded (skipped when Meta's usage says wait); Meta down or busy is tried again while the
   event has tries left; a refusal (or the last try) stores the row with `is_text_read = false`; only Meta's 190
-  breaks the account.
+  breaks the account. An answer without `mentioned_media` / `mentioned_comment` is "Meta gave nothing": the reader
+  answers `null` and the row is stored `is_text_read = false` with no text (fix-instagram-automation-test-run IA5,
+  WH4).
 - **The `mention` trigger** takes `mention_sources` (`caption` · `comment`, default both — E-D9) and cannot go live
   until owner test EO1 passes (E-D11, `APP_UNTESTED_META_TRIGGER_TYPES`). A run starts only for a person who is
   already a contact, matched by username (E-D12); a caption mention without an open 24-hour window starts nothing and

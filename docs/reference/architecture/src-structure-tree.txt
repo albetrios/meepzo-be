@@ -2993,6 +2993,7 @@ src/
     │   │   │   ├── oauth-access-token.error.response.json
     │   │   │   ├── permissions.success.response.json
     │   │   │   ├── stories.success.response.json
+    │   │   │   ├── subscribed-apps.read.response.json
     │   │   │   ├── subscribed-apps.success.response.json
     │   │   │   ├── unified-login-access-token.success.response.json
     │   │   │   └── user-profile.success.response.json

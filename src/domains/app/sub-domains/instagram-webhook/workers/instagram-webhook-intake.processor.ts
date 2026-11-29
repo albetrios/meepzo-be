@@ -1641,9 +1641,11 @@ async function readMentionUsage(
 
 /**
  * A mention's text, read once from Meta outside any unit (feat-instagram-engage IM2), failing open:
- * `null` when the read failed for good, Meta's usage says wait, the client has no reader or the
- * account no token. Only a refused token (code 190) breaks the account and fails the event (D44) —
- * a permission refusal of this unverified read (owner test EO1) stores the mention without text.
+ * `null` when the read failed for good, Meta's usage says wait, the client has no reader, the
+ * account no token, or Meta's answer lacks `mentioned_media` / `mentioned_comment` (IA5) — so the
+ * mention is stored `is_text_read: false` (WH4). Only a refused token (code 190) breaks the
+ * account and fails the event (D44) — a permission refusal of this unverified read (owner test
+ * EO1) stores the mention without text.
  * Meta down, busy or the circuit open is tried again while the event has tries left.
  */
 async function readMentionText({

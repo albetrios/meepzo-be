@@ -414,11 +414,14 @@ function readInstagramAnswerRecord(answer: unknown): Record<string, unknown> {
   return readAnswerObject(record);
 }
 
+/** Whether `value` is a plain object (not `null`, not a list). */
+function isAnswerObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** `value` as a plain object, else an empty one. */
 function readAnswerObject(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return isAnswerObject(value) ? value : {};
 }
 
 /** A connected Instagram professional account as the Graph API describes it; an absent field is `null`. */
@@ -699,7 +702,8 @@ function readAnswerTime(value: unknown): Date | null {
  *
  * @remarks
  * - **Algorithm:** one call asking `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type}`.
- * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_media` → all `null`.
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_media` → `null` (Meta gave
+ *   nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ the field shape is unverified against Meta under Unified Login (owner test EO1);
  *   the caller fails open — a failed read stores the mention without its text.
@@ -714,8 +718,8 @@ export async function readInstagramMentionedMedia({
   encryptedAccessToken: string;
   instagramUserId: string;
   instagramMediaId: string;
-} & MetaGraphCallTracing): Promise<InstagramMentionGraphText> {
-  const answer = await callMetaGraphWithToken<{ mentioned_media?: Record<string, unknown> }>({
+} & MetaGraphCallTracing): Promise<InstagramMentionGraphText | null> {
+  const answer = await callMetaGraphWithToken<{ mentioned_media?: unknown }>({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
@@ -724,7 +728,8 @@ export async function readInstagramMentionedMedia({
     requestId,
     recordUsage,
   });
-  const media = answer.mentioned_media ?? {};
+  if (!isAnswerObject(answer.mentioned_media)) return null;
+  const media = answer.mentioned_media;
   return {
     text: readAnswerText(media.caption),
     username: readAnswerText(media.username),
@@ -740,7 +745,8 @@ export async function readInstagramMentionedMedia({
  *
  * @remarks
  * - **Algorithm:** one call asking `mentioned_comment.comment_id({comment_id}){text,username,timestamp}`.
- * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → all `null`.
+ * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → `null` (Meta
+ *   gave nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open.
  */
@@ -754,8 +760,8 @@ export async function readInstagramMentionedComment({
   encryptedAccessToken: string;
   instagramUserId: string;
   instagramCommentId: string;
-} & MetaGraphCallTracing): Promise<InstagramMentionGraphText> {
-  const answer = await callMetaGraphWithToken<{ mentioned_comment?: Record<string, unknown> }>({
+} & MetaGraphCallTracing): Promise<InstagramMentionGraphText | null> {
+  const answer = await callMetaGraphWithToken<{ mentioned_comment?: unknown }>({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
@@ -764,7 +770,8 @@ export async function readInstagramMentionedComment({
     requestId,
     recordUsage,
   });
-  const comment = answer.mentioned_comment ?? {};
+  if (!isAnswerObject(answer.mentioned_comment)) return null;
+  const comment = answer.mentioned_comment;
   return {
     text: readAnswerText(comment.text),
     username: readAnswerText(comment.username),
@@ -1205,10 +1212,14 @@ export async function unsubscribeInstagramWebhookFields({
  *
  * @remarks
  * - **Algorithm:** `GET /v27.0/{id}/subscribed_apps` with the token in the `Authorization` header;
- *   Meta answers `{ data: [{ id, name, subscribed_fields: [...] }] }`, one entry per app. The entry
- *   whose `id` is `appId` gives the fields; no such entry → an empty list (nothing subscribed).
+ *   Meta answers `{ data: [{ app_id, subscribed_fields: [...] }] }`, one entry per app (the real
+ *   answer of the 2026-11-27 test run, fix-instagram-automation-test-run IA4). The entry whose
+ *   `app_id` is `appId` gives the fields — an entry without `app_id` is matched by its `id` (the
+ *   Page shape, `{ id, name, subscribed_fields }`); no such entry → an empty list (nothing subscribed).
  * - **Failure modes:** `MetaGraphApiError`; no `data` list → `outage`.
  * - **Side effects:** one Instagram call; nothing is stored.
+ * - **Notes:** matching `id` alone found no entry in Meta's answer, so every check read "all fields
+ *   missing" and raised a false `webhook_subscription_lost` (T4).
  */
 export async function readInstagramWebhookSubscribedFields({
   encryptedAccessToken,
@@ -1231,7 +1242,7 @@ export async function readInstagramWebhookSubscribedFields({
   }
   const ours = answer.data
     .map((entry) => readAnswerObject(entry))
-    .find((entry) => readAnswerId(entry.id) === appId);
+    .find((entry) => (readAnswerId(entry.app_id) ?? readAnswerId(entry.id)) === appId);
   if (ours === undefined || !Array.isArray(ours.subscribed_fields)) return [];
   return ours.subscribed_fields.filter((field): field is string => typeof field === 'string');
 }

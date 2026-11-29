@@ -175,6 +175,10 @@ service.
   `ignored_reason` after the engine (`recordEventIgnoredReason`) — the event stays `processed`,
   e.g. `once_per_day` for a keyword DM the same day, `once_per_story` for a second story reply,
   `once_per_post` for a second comment; route 62 shows it.
+- **A mention Meta gave no text for** (fix-instagram-automation-test-run WH4, R15): the mention
+  readers answer `null` when Meta's answer lacks `mentioned_media` / `mentioned_comment`, so the
+  mention is stored `is_text_read: false` with no text (no username, so no contact and no run; the
+  event stays `processed` with no `ignored_reason`).
 - **Webhook hygiene** (fix-dm-engine-hardening R15, behind `SCALED_SWEEPS_ENABLED`): the flood
   count's window is closed — only her events received up to this one count (WH1); a done event
   keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),

@@ -11,7 +11,8 @@ every other sub-domain (Instagram account, webhook, sending) reach Meta only thr
 sibling folder (`channel-connection-<provider>/`).
 
 - [`meta-graph.client.ts`](meta-graph.client.ts) — every Graph call: the post and story lists, one post, the webhook
-  subscription (`subscribed_apps`), direct messages and private replies (`/messages`), public comment replies
+  subscription (`subscribed_apps` — the read finds our app by each entry's `app_id`, as Meta answers, then by `id`;
+  fix-instagram-automation-test-run IA4), direct messages and private replies (`/messages`), public comment replies
   (`/replies`), a person's profile with the follow check, and the Unified Login reads of a connection's token —
   `GET /me?fields=client_business_id`, `/me/assigned_instagram_accounts`, `/me/permissions` (falling back to
   `/debug_token`'s `scopes` with the app token when it names nothing or Meta refuses it — the one call whose customer

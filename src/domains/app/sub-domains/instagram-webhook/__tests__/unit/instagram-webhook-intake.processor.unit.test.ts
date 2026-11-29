@@ -1041,6 +1041,53 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     expect(mentions.recordMention).toHaveBeenCalledTimes(1);
     expect(engine.startMentionRun).not.toHaveBeenCalled();
   });
+
+  describe.each([false, true])(
+    "Meta's answer without the mentioned field (fix-instagram-automation-test-run WH4) — hardening flags on: %s",
+    (isOn) => {
+      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+
+      beforeEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+      });
+
+      afterEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+      });
+
+      it.each([
+        { kind: 'caption', value: { media_id: MEDIA } },
+        { kind: 'comment', value: { media_id: MEDIA, comment_id: COMMENT } },
+      ])(
+        'a $kind mention whose read answers nothing is stored not read, with no text, no contact and no run; the event is processed with no ignored reason',
+        async ({ value }) => {
+          readCaption.mockResolvedValueOnce(null);
+          readComment.mockResolvedValueOnce(null);
+          queue.push(mentionEvent(value));
+
+          await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
+
+          expect(mentions.recordMention).toHaveBeenCalledWith(
+            expect.objectContaining({
+              mention: expect.objectContaining({
+                text: null,
+                isTextRead: false,
+                mentionedByUsername: null,
+                contactId: null,
+                permalink: null,
+                mediaType: null,
+              }),
+            }),
+          );
+          expect(engine.startMentionRun).not.toHaveBeenCalled();
+          expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+          expect(events.markEventSkipped).not.toHaveBeenCalled();
+          expect(events.recordEventIgnoredReason).not.toHaveBeenCalled();
+          expect(services.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
 });
 
 describe('processInstagramWebhookIntakeJob — a story insight (feat-instagram-insights WC-3, ROUTE row R9)', () => {

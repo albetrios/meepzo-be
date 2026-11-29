@@ -19,6 +19,7 @@ import {
   readInstagramMentionedComment,
   readInstagramMentionedMedia,
   readInstagramUserProfile,
+  readInstagramWebhookSubscribedFields,
   debugMetaToken,
   readMetaBusinessIdentity,
   readMetaGrantedPermissions,
@@ -133,6 +134,9 @@ import permissionsSuccessFixture from './fixtures/meta-graph/permissions.success
 import storiesSuccessFixture from './fixtures/meta-graph/stories.success.response.json' with {
   type: 'json',
 };
+import subscribedAppsReadFixture from './fixtures/meta-graph/subscribed-apps.read.response.json' with {
+  type: 'json',
+};
 import subscribedAppsSuccessFixture from './fixtures/meta-graph/subscribed-apps.success.response.json' with {
   type: 'json',
 };
@@ -167,6 +171,7 @@ registerThirdPartyContractTestIsolationHooks();
  * | `media.first-page` / `.last-page`, `stories.success`, `media-item.success` | IG User `/media` and `/stories` edges and the IG Media node (ISO `+0000` timestamps, `children.data`) — docs/instagram-platform/instagram-graph-api/reference/ig-user/media, …/ig-user/stories; Graph's cursor paging (`paging.cursors`, `paging.next` carrying `access_token` as live answers do) — docs/graph-api/results |
  * | `conversations.success` | IG User `/conversations?platform=instagram&fields=updated_time` on `graph.facebook.com` with the system-user token — newest first, `updated_time` with `+0000`, cursor paging — docs/graph-api/reference/conversation, docs/instagram-platform/webhooks (Unified Login: look up direct messages missed while `messages` webhooks were missing, P358) |
  * | `subscribed-apps.success` | `POST` / `DELETE /{id}/subscribed_apps` → `{ success: true }` — docs/instagram-platform/webhooks |
+ * | `subscribed-apps.read` | `GET /{id}/subscribed_apps` → `data[]`, one entry per app, keyed by `app_id` with its `subscribed_fields` (no `id`, no `name`) — Meta's verbatim answer on the real account in the 2026-11-27 test run (fix-instagram-automation-test-run T4, IA4) |
  * | `messages.success` | Send Messages and Private Replies → `{ recipient_id, message_id }` — docs/messenger-platform/instagram (the Instagram Messaging API on Facebook Login), docs/instagram-platform/private-replies |
  * | `message-attachments.success` | the Attachment Upload API → `{ attachment_id }` for a reusable file (`platform: instagram`, `payload.url`, `is_reusable: true`) — docs/messenger-platform/reference/attachment-upload-api, docs/instagram-platform/instagram-api-with-facebook-login/messaging-api (send a media message by `attachment_id`) |
  * | `comment-replies.success` | IG Comment `/replies` → `{ id }` — docs/instagram-platform/instagram-graph-api/reference/ig-comment/replies |
@@ -790,7 +795,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       });
     });
 
-    test("the mentioned comment is read through the account's mentioned_comment field; no field → all null", async () => {
+    test("the mentioned comment is read through the account's mentioned_comment field; no field → null (IA5)", async () => {
       const fields = 'mentioned_comment.comment_id(17800000000000005){text,username,timestamp}';
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
@@ -822,13 +827,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         permalink: null,
         mediaType: null,
       });
-      expect(await read()).toEqual({
-        text: null,
-        username: null,
-        timestamp: null,
-        permalink: null,
-        mediaType: null,
-      });
+      expect(await read()).toBeNull();
     });
 
     test('the single media read asks for the media fields and keeps the carousel children as sent', async () => {
@@ -929,6 +928,32 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       await expect(readInstagramLatestConversationTime(options)).rejects.toMatchObject({
         errorClass: 'outage',
       });
+    });
+  });
+
+  describe('the webhook subscription read (WC-25)', () => {
+    test("Meta's subscribed_apps answer keys each app by app_id: ours is found and its fields read (fix-instagram-automation-test-run IA4)", async () => {
+      z.object({
+        data: z.array(
+          z.object({
+            app_id: z.string().regex(/^\d+$/),
+            subscribed_fields: z.array(z.string().min(1)),
+          }),
+        ),
+      }).parse(subscribedAppsReadFixture);
+      const [ours] = subscribedAppsReadFixture.data;
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(appSecretProofQuery())
+        .reply(200, subscribedAppsReadFixture);
+
+      await expect(
+        readInstagramWebhookSubscribedFields({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          appId: String(ours?.app_id),
+        }),
+      ).resolves.toEqual(ours?.subscribed_fields);
     });
   });
 

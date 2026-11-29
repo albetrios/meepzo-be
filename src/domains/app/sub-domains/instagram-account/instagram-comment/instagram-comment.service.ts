@@ -37,6 +37,7 @@ import {
   withoutMediaThumbnail,
 } from './instagram-comment.serializer.js';
 import type {
+  InstagramAutomationHideInput,
   InstagramCommentCaller,
   InstagramCommentListInput,
   InstagramCommentOutput,
@@ -169,6 +170,8 @@ type MetaCallOutcome =
  * - **Side effects:** Meta's reply, hide, unhide or delete; the row's reply, hide or delete state.
  * - **Notes:** a reply Meta may have taken (`no_answer`) answers `200` with the row unchanged — the
  *   idempotency key replays it, so it is never sent twice. Comment text never reaches a log (K2).
+ *   The automation's hide reaches the row through {@link InstagramCommentService.recordAutomationHide}
+ *   (no Meta call: the sender already hid it), so route 178 then unhides it on Meta.
  */
 export class InstagramCommentService implements InstagramCommentRecorder {
   private readonly metaClient: InstagramCommentMetaClient;
@@ -353,6 +356,29 @@ export class InstagramCommentService implements InstagramCommentRecorder {
           ? null
           : [...input.text].slice(0, INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS).join(''),
       commented_at: input.commentedAt,
+    });
+  }
+
+  /**
+   * The automation hid this comment (fix-instagram-automation-test-run IA1): the account's live
+   * comment with Meta's comment id is marked hidden at `hiddenAt`, in the caller's unit — so the
+   * list shows it hidden and route 178 unhides it on Meta like any hidden comment.
+   *
+   * @remarks
+   * Algorithm: one guarded update by organization, channel account and Meta's comment id (a still
+   * shown, live comment). Failure modes: a database error fails the caller's unit. Side effects: the
+   * row's `is_hidden`, `hidden_at` and `updated_at`. Notes: a comment not in the inbox (its month
+   * part dropped after 90 days, or never stored) or already hidden (the team's `hidden_at` kept)
+   * changes nothing — answers `false`; no Meta call (the sender made it).
+   */
+  async recordAutomationHide(input: InstagramAutomationHideInput): Promise<boolean> {
+    return createWorkerInstagramCommentRepository(
+      input.databaseHandle,
+    ).markHiddenByInstagramCommentId({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      instagramCommentId: input.instagramCommentId,
+      hiddenAt: input.hiddenAt,
     });
   }
 

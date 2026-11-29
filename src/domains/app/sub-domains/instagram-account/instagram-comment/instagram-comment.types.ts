@@ -89,6 +89,21 @@ export interface InstagramWebhookCommentInput {
 }
 
 /**
+ * The automation's hide of one comment (fix-instagram-automation-test-run IA1), in the caller's
+ * unit: matched by the channel account and Meta's comment id.
+ */
+export interface InstagramAutomationHideInput {
+  /** The caller's unit (the run engine's result commit). */
+  databaseHandle: WorkerDatabaseHandle;
+  organizationId: number;
+  channelAccountId: number;
+  /** Meta's comment id (the run's trigger comment). */
+  instagramCommentId: string;
+  /** When the hide went. */
+  hiddenAt: Date;
+}
+
+/**
  * The comment inbox's writer the webhook intake calls (WC-1) — the narrow port, so the intake never
  * reaches the comment folder's repository.
  */

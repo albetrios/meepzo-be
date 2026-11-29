@@ -20,9 +20,10 @@ the webhook comment processing's write (WC-1).
   the 90-day keep time, the audit resource
 - `instagram-comment.repository.ts` — the keyset page (with the post, the contact and the automation's latest public
   reply from `app.automation_comment_logs`), one live comment, the intake's insert-once, the state update, the
-  contact erase step
+  automation's hide by Meta's comment id, the contact erase step
 - `instagram-comment.service.ts` — route 175's read; routes 176–179: the team check, the account, the comment, the
-  send access (K4), one direct Meta call, the row saved once Meta answered
+  send access (K4), one direct Meta call, the row saved once Meta answered; `recordAutomationHide` — the run
+  engine's hide (fix-instagram-automation-test-run IA1)
 - `instagram-comment.controller.ts` / `.routes.ts` / `.dto.ts` / `.validator.ts` / `.serializer.ts` / `.types.ts` —
   routes 175–179, the audit entries `app.instagram_comment.reply` / `hide` / `unhide` / `delete`
 - `__tests__/unit/` — the table's database suite, the validator, the serializer and the service
@@ -33,6 +34,10 @@ the webhook comment processing's write (WC-1).
 - **One writer per source (K1):** the webhook processing creates the row once per Meta comment id; the routes change
   its reply, hide and delete state; the automation's own reply stays in the comment log and is read beside it —
   `reply_state` stores `none` or `team`, and the list shows `automation` when the log holds a sent public reply.
+- **The automation's hide (IA1):** a hide the automation sent marks the comment hidden (`is_hidden`, `hidden_at`)
+  in the run engine's result commit, matched by the channel account and Meta's comment id; no Meta call (the sender
+  made it). A comment not in the inbox (its month part dropped after 90 days, never stored), deleted or already
+  hidden (the team's `hidden_at` kept) changes nothing. Route 178 then unhides it on Meta like any hidden comment.
 - **Meta first (K4):** nothing changes in the row unless Meta answered; Meta's `190` breaks the connection
   (`409 instagram_not_connected`), Meta down or busy is `503 instagram_unavailable` with `Retry-After`.
 - **Never twice:** a reply Meta may have taken (`no_answer`) answers `200` with the row unchanged — route 176's

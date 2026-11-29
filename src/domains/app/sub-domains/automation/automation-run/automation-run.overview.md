@@ -111,7 +111,11 @@ or a phone) → `completed` (tags added, D45) · `failed` · `cancelled` (`autom
 `wait_expired`, `contact_deleted`, `contact_excluded`, `opted_out`, `expired`, `window_closed`,
 `replaced`). Step order: hello → (comments: public reply, then hide, after the first DM is `sent`) → her
 tap or any text (a nudge after 60 min when she messaged first) → follow check → follow ask → email →
-phone → messages 1–N (`not_before` = its wait) → tags.
+phone → messages 1–N (`not_before` = its wait) → tags. The follow check asks Meta every run — the
+contact's saved answer never skips it (D5) — and its real answer (`following` / `not_following`) is
+saved on her contact (`recordContactProfile`, `follow_checked_at` = the result's time) in the
+result's unit; a check that could not read the follow saves nothing (fix-instagram-automation-test-run
+AR5).
 
 ## Events
 

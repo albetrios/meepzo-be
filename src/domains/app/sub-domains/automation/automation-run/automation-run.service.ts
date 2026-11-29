@@ -2287,8 +2287,9 @@ export class AutomationRunService {
         });
         return true;
       case 'follow':
-        if (followStepOf(steps) === null || unit.contact.is_following_account === true)
-          return false;
+        // Meta is asked every run (fix-instagram-automation-test-run AR5, D5): the saved answer
+        // can be stale, so it never skips the step.
+        if (followStepOf(steps) === null) return false;
         await this.saveFollowCheck({ unit, run, automation });
         return true;
       case 'email':
@@ -2780,7 +2781,12 @@ export class AutomationRunService {
     await this.moveOnAfterSent({ unit, run: moved, automation, step });
   }
 
-  /** A follow check's result: two tries, both failed = "following" (D12); only "not following" asks. */
+  /**
+   * A follow check's result: two tries, both failed = "following" (D12); only "not following" asks.
+   * Meta's real answer (`following` / `not_following`) is saved on her contact with the result's
+   * time, in this unit (fix-instagram-automation-test-run AR5); a check that could not read the
+   * follow saves nothing.
+   */
   private async applyFollowCheckResult({
     unit,
     run,
@@ -2794,6 +2800,15 @@ export class AutomationRunService {
     result: ChannelMessageResultInput['result'];
     reason: string | null;
   }): Promise<void> {
+    if (result === 'sent' && (reason === 'following' || reason === 'not_following')) {
+      await this.dependencies.contactService.recordContactProfile({
+        databaseHandle: unit.databaseHandle,
+        organizationId: unit.organizationId,
+        contactId: unit.contact.id,
+        profile: { isFollowingAccount: reason === 'following' },
+        checkedAt: unit.now,
+      });
+    }
     if (result === 'sent' && reason === 'not_following') {
       const versions = run.version_numbers;
       await this.saveBlockingMessage({

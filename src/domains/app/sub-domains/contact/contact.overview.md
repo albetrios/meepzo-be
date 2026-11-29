@@ -120,6 +120,11 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
   range and automation (`automation_id` — had a run of it), and sorts by last message (default,
   newest first, on the activity row's index), first seen or username (contacts without one last).
+- **The follow status is Meta's last answer** (fix-instagram-automation-test-run CT1, AR5):
+  `is_following_account` + `follow_checked_at` are written through `recordContactProfile` by the
+  profile read (when Meta said true / false) and by a run's follow check (`following` /
+  `not_following`, the result's time); an answer Meta did not give writes nothing, so a known one is
+  never blanked; a never-checked contact matches neither value of the filter.
 - **Personal data stays out of logs (CT4):** `note` joins `phone`, `full_name`, `username` and
   `profile_picture` in `PERSONAL_DATA_KEY_FRAGMENTS`; audit entries carry field names only.
 - **Channel-neutral (CT18, CTC12):** the runtime code of `contact/` imports no `instagram-*`

@@ -101,7 +101,9 @@ service.
   post" automations oldest first, a linked post's missed-comment watch started; the enqueue the
   automations' 15-minute sweep calls
 - `workers/instagram-contact-profile-read.processor.ts` — the `contact-profile` task on
-  `instagram-tasks` (S11): a new contact's Instagram profile, read off intake at the lowest priority
+  `instagram-tasks` (S11): a new contact's Instagram profile, read off intake at the lowest priority;
+  her follow answer too when Meta said it (`is_user_follow_business` true / false, saved with
+  `follow_checked_at`; nothing when Meta said nothing — fix-instagram-automation-test-run CT1)
 - [`instagram-webhook-event/`](instagram-webhook-event/instagram-webhook-event.overview.md) — the
   saved events and their keys, route 62 (`instagram-webhook-event.routes.ts`), the clean-up
 - `__tests__/` — `integration/` (routes 60–62 over HTTP, the Stripe receiver still verifying) and

@@ -404,6 +404,102 @@ describe('AutomationRunService (database, recording sending port)', () => {
   });
 
   describe.each([false, true])(
+    'the follow check’s answer saved on her contact, Meta asked every run (fix-instagram-automation-test-run AR5) — hardening flags on: %s',
+    (isOn) => {
+      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+
+      beforeEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+      });
+
+      afterEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+      });
+
+      const followStep = {
+        follow: {
+          on: true,
+          versions: [
+            {
+              text: 'Follow first',
+              profile_button_title: 'Profile',
+              following_button_title: "I'm following",
+            },
+          ],
+        },
+      } satisfies Partial<AutomationSteps>;
+
+      /** A keyword DM run with the follow step, its hello sent and tapped: the follow check waits. */
+      async function followCheckOf(keyword: string) {
+        const automation = await liveAutomation({
+          trigger_type: 'dm_keyword',
+          keywords: [keyword],
+          steps: stepsWith(followStep),
+        });
+        expect((await directMessage(keyword)).outcome).toBe('run_started');
+        await report('hello', 'sent');
+        const run = (await readRunRows(organization.id)).find(
+          (row) => row.automation_id === automation.id,
+        )!;
+        await tap(run.public_id, automation.public_id);
+        expect(port.steps().at(-1)).toBe('follow_check');
+        return { automation, run };
+      }
+
+      function reportFollow(reason: 'following' | 'not_following', occurredAt: Date) {
+        return reportMessageResult({
+          service,
+          scope: scope(),
+          organizationId: organization.id,
+          message: port.last('follow_check'),
+          result: 'sent',
+          reason,
+          occurredAt,
+        });
+      }
+
+      it('DK02: not following → following saves false, then true, each with the result’s time', async () => {
+        const { automation, run } = await followCheckOf('dk02');
+        const firstCheckAt = new Date(Date.now() - 60_000);
+        await reportFollow('not_following', firstCheckAt);
+        expect(await freshContact()).toMatchObject({
+          is_following_account: false,
+          follow_checked_at: firstCheckAt,
+        });
+        expect(port.steps().at(-1)).toBe('follow');
+
+        await report('follow', 'sent');
+        await tap(run.public_id, automation.public_id);
+        const secondCheckAt = new Date();
+        await reportFollow('following', secondCheckAt);
+        expect(await freshContact()).toMatchObject({
+          is_following_account: true,
+          follow_checked_at: secondCheckAt,
+        });
+        expect(port.steps().at(-1)).toBe('messages#1');
+      });
+
+      it('a run for a contact saved following still checks Meta', async () => {
+        await followCheckOf('first');
+        await reportFollow('following', new Date());
+        expect((await freshContact()).is_following_account).toBe(true);
+
+        await followCheckOf('second');
+        expect(port.steps().filter((step) => step === 'follow_check')).toHaveLength(2);
+      });
+
+      it('a check that could not read the follow saves nothing', async () => {
+        await followCheckOf('dk02');
+        await report('follow_check', 'failed', 'instagram_api:2/0');
+        expect(await freshContact()).toMatchObject({
+          is_following_account: null,
+          follow_checked_at: null,
+        });
+      });
+    },
+  );
+
+  describe.each([false, true])(
     'a public reply’s and a hide’s result whatever the run’s state (fix-instagram-automation-test-run AR1–AR3) — hardening flags on: %s',
     (isOn) => {
       const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));

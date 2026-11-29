@@ -77,7 +77,7 @@ No shape change. Listed so the review sees every table this iteration writes.
 
 | Table | Field | Written by (after) | Finding |
 | --- | --- | --- | --- |
-| `app.contacts` | `is_following_account`, `follow_checked_at` | the profile read and the follow check; the run still checks live ([D5](decisions.md)) | T5 |
+| `app.contacts` | `is_following_account`, `follow_checked_at` | the profile read and the follow check; the run still checks live ([D5](decisions.md)) — **Written (R11):** `recordContactProfile` from `toContactProfile` and `applyFollowCheckResult` ([AS-BUILT](../AS-BUILT.md)) | T5 |
 | `app.instagram_comments` | `is_hidden`, `hidden_at` | the automation's hide step, not only routes 177 / 178 (built: `markHiddenByInstagramCommentId` R8, called on a sent hide R12) | N2 |
 | `app.instagram_mentions` | `is_text_read` | `false` when Meta's answer lacks the field | N5 |
 | `app.broadcast_recipients`, `app.broadcasts` | the `sent` result, `replied_at`, the counts | a DM proved `sent` late (N1); a reply, tap or chat-open on a skipped event (N3, [D6](decisions.md)) | N1, N3 |

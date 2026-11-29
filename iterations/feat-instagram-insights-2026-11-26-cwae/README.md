@@ -9,7 +9,7 @@
 | Opened | 2026-11-26 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | approved |
+| Status | implementing |
 | Summary | Meepzo shows what Instagram automations bring: its own analytics beside Instagram account, post and story insights — opened with a brief, not planned yet |
 | Drop placed | 2026-11-26 |
 | Drop source | _brief-insights |
@@ -22,3 +22,4 @@
 
 - 2026-11-27 · planning → ready-for-approval · — · Claude
 - 2026-11-27 · ready-for-approval → approved · — · Claude
+- 2026-11-29 · approved → implementing · — · Claude

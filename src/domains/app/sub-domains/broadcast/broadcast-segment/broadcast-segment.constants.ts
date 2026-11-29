@@ -1,3 +1,4 @@
+import { DAYS_PER_YEAR } from '@/shared/constants/ttl.constants.js';
 import { RECORD_SHORT_TEXT_MAX_LENGTH } from '@/shared/constants/record-fields.constants.js';
 
 /** The longest segment name, after trim (BC12, `chk_segments_name`). */
@@ -16,7 +17,7 @@ export const SEGMENT_COMMENT_KEYWORD_MAX_LENGTH = 100;
 export const SEGMENT_CAME_IN_REF_MAX_LENGTH = 64;
 
 /** The most days a condition looks back (BC12) — a year. */
-export const SEGMENT_LOOKBACK_MAX_DAYS = 365;
+export const SEGMENT_LOOKBACK_MAX_DAYS = DAYS_PER_YEAR;
 
 /** The most hours `active.last_message_within_hours` looks back — a week. */
 export const SEGMENT_LOOKBACK_MAX_HOURS = 168;

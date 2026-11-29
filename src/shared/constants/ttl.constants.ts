@@ -27,6 +27,16 @@ export const SECONDS_PER_DAY = 86_400;
  */
 export const SEVEN_DAYS = 7;
 
+/**
+ * Days in a (non-leap) year — the one 365 that windows and keep times measured in years share.
+ *
+ * @remarks
+ * Readers: the broadcast segment's longest look-back (`SEGMENT_LOOKBACK_MAX_DAYS`) and the
+ * conversation messages' keep time (`INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS`, feat-instagram-inbox
+ * I-D5). A day more or less in a leap year does not matter to either.
+ */
+export const DAYS_PER_YEAR = 365;
+
 /** Seconds in seven days (BullMQ job history eviction window). */
 export const SEVEN_DAYS_SECONDS = SEVEN_DAYS * SECONDS_PER_DAY;
 

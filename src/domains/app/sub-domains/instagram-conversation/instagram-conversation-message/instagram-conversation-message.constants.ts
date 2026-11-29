@@ -1,3 +1,4 @@
+import { DAYS_PER_YEAR } from '@/shared/constants/ttl.constants.js';
 /**
  * The conversation message's fixed lists and limits (feat-instagram-inbox routes-final § 2.B.3, I-D14):
  * every message both ways, its kind, a team reply's send status, kept 12 months.
@@ -47,4 +48,4 @@ export const INSTAGRAM_CONVERSATION_MESSAGE_FAILURE_REASON_MAX_LENGTH = 50;
  * decreasing → older threads disappear sooner; increasing → more storage, and the upkeep refuses more
  * than 400 days. Last reviewed: 2026-11-27.
  */
-export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = 365;
+export const INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS = DAYS_PER_YEAR;

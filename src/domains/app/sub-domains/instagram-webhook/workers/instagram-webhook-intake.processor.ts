@@ -1780,6 +1780,69 @@ async function takeInStoryInsight({
   return 'processed';
 }
 
+/**
+ * The after-commit steps of one taken-in event (WH12 step 5): her message's files copied, an unsent
+ * message's copied files removed, and the new contact's profile read — each best effort.
+ *
+ * @remarks
+ * Failure modes: an enqueue error is logged and swallowed (the inbox upkeep re-adds a lost copy; a
+ * lost profile read is not recovered); a file removal error propagates to the caller's catch.
+ * Side effects: up to two task enqueues and the removal of copied upload files.
+ */
+async function runAfterCommitSteps({
+  context,
+  account,
+  transaction,
+  enqueueProfileRead,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  transaction: TransactionResult;
+  enqueueProfileRead: InstagramContactProfileReadEnqueue | null;
+}): Promise<void> {
+  const { services, scope } = context;
+  // After the commit: her message's files copied into our storage (WC-6, R11), best effort —
+  // the inbox upkeep adds a lost one.
+  if (transaction.fileCopy != null && services.inboundFileCopyQueue !== undefined) {
+    await services.inboundFileCopyQueue
+      .enqueueInboundFileCopy({
+        organizationPublicId: context.organizationPublicId,
+        ...transaction.fileCopy,
+      })
+      .catch((error: unknown) => {
+        logger.warn(
+          { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
+          'app.instagram_webhook.file_copy_enqueue_failed',
+        );
+      });
+  }
+  // After the commit: an unsent message's copied files removed (feat-instagram-inbox R11).
+  if (
+    transaction.uploadPublicIdsToDelete !== undefined &&
+    transaction.uploadPublicIdsToDelete.length > 0
+  ) {
+    await services.instagramConversationMessageService?.deleteCopiedFiles({
+      scope,
+      organizationId: account.instagramAccount.organizationId,
+      uploadPublicIds: transaction.uploadPublicIdsToDelete,
+      runInDatabaseSlot: context.runInDatabaseSlot,
+    });
+  }
+  // After the commit: the new contact's profile as a low-priority task (S11), best effort.
+  if (transaction.newContactPublicId !== null && enqueueProfileRead !== null) {
+    await enqueueProfileRead({
+      organizationPublicId: context.organizationPublicId,
+      channelAccountPublicId: context.channelAccountPublicId,
+      contactPublicId: transaction.newContactPublicId,
+    }).catch((error: unknown) => {
+      logger.warn(
+        { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
+        'app.instagram_webhook.profile_read_enqueue_failed',
+      );
+    });
+  }
+}
+
 /** WH12 for one claimed event: the account check, the reads, the one transaction, the after-commit. */
 async function takeInClaimedEvent({
   context,
@@ -1840,46 +1903,7 @@ async function takeInClaimedEvent({
       },
       'app.instagram_webhook.event_taken_in',
     );
-    // After the commit: her message's files copied into our storage (WC-6, R11), best effort —
-    // the inbox upkeep adds a lost one.
-    if (transaction.fileCopy != null && services.inboundFileCopyQueue !== undefined) {
-      await services.inboundFileCopyQueue
-        .enqueueInboundFileCopy({
-          organizationPublicId: context.organizationPublicId,
-          ...transaction.fileCopy,
-        })
-        .catch((error: unknown) => {
-          logger.warn(
-            { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
-            'app.instagram_webhook.file_copy_enqueue_failed',
-          );
-        });
-    }
-    // After the commit: an unsent message's copied files removed (feat-instagram-inbox R11).
-    if (
-      transaction.uploadPublicIdsToDelete !== undefined &&
-      transaction.uploadPublicIdsToDelete.length > 0
-    ) {
-      await services.instagramConversationMessageService?.deleteCopiedFiles({
-        scope,
-        organizationId: account.instagramAccount.organizationId,
-        uploadPublicIds: transaction.uploadPublicIdsToDelete,
-        runInDatabaseSlot: context.runInDatabaseSlot,
-      });
-    }
-    // After the commit: the new contact's profile as a low-priority task (S11), best effort.
-    if (transaction.newContactPublicId !== null && enqueueProfileRead !== null) {
-      await enqueueProfileRead({
-        organizationPublicId: context.organizationPublicId,
-        channelAccountPublicId: context.channelAccountPublicId,
-        contactPublicId: transaction.newContactPublicId,
-      }).catch((error: unknown) => {
-        logger.warn(
-          { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
-          'app.instagram_webhook.profile_read_enqueue_failed',
-        );
-      });
-    }
+    await runAfterCommitSteps({ context, account, transaction, enqueueProfileRead });
     return transaction.outcome;
   } catch (error) {
     return settleFailedEvent({ context, error });

@@ -82,7 +82,7 @@ erDiagram
     id organization_id FK
     id channel_account_id FK
     choice subject "account · media"
-    id instagram_media_id "nullable, our media row"
+    string instagram_media_id "nullable, Meta media id (N-D12)"
     date snapshot_date
     json metrics "name → value, as Meta answered"
     json demographics "account only, nullable"

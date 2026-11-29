@@ -48,15 +48,15 @@ insights — read from stored snapshots, never from Meta on screen open. Route r
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | `app.instagram_analytics_day_counts` (monthly, 13 months, upkeep entry) — routes-final § 1.3 (ANC1) | table | — | staged-build prompt (NEW table) | AC-1.4 | — | open |
-| R2 | `app.instagram_insight_snapshots` (monthly, 13 months) — § 2.3 (INC1) | table | — | staged-build prompt (NEW table) | AC-2.1 | — | open |
-| R3 | `app.instagram_story_insights` (monthly, 13 months) — § 2.3 (INC1) | table | — | staged-build prompt (NEW table) | AC-4.1 | — | open |
-| R4 | 1 Instagram analytics: routes 182–184 — § 1 (ANC4) | sub-domain | R1 | `/be-build-requirement` | AC-1.2, AC-1.4 | — | open |
-| R5 | 2 Instagram insight: routes 185–188, route 153's `insights` feature, the optional permission — § 2 (INC2, INC5) | sub-domain | R2, R3 | `/be-build-requirement` | AC-2.2, AC-3.2 | — | open |
-| R6 | Background — the day-count increments in the source commits (WC-4) — AN1, AN3 (ANC2) | background | R1 | `/be-worker-complete` | AC-1.1 | — | open |
-| R7 | Background — the one-time fill (WC-5) — AN4 (ANC3) | background | R6 | `/be-worker-complete` | AC-1.3 | — | open |
-| R8 | Background — the daily snapshot and its Meta reads (WC-1) — IN2, IN3 (INC3) | background | R2, R5 | `/be-worker-complete` | AC-2.1, AC-3.1 | — | open |
-| R9 | Background — `story_insights` subscribed (WC-2) and processed (WC-3) — IN4 (INC4) | background | R3 | `/be-worker-complete` | AC-4.1 | — | open |
+| R1 | `app.instagram_analytics_day_counts` (monthly, 13 months, upkeep entry) — routes-final § 1.3 (ANC1) | table | — | staged-build prompt (NEW table) | AC-1.4 | — | done |
+| R2 | `app.instagram_insight_snapshots` (monthly, 13 months) — § 2.3 (INC1) | table | — | staged-build prompt (NEW table) | AC-2.1 | — | done |
+| R3 | `app.instagram_story_insights` (monthly, 13 months) — § 2.3 (INC1) | table | — | staged-build prompt (NEW table) | AC-4.1 | — | done |
+| R4 | 1 Instagram analytics: routes 182–184 — § 1 (ANC4) | sub-domain | R1 | `/be-build-requirement` | AC-1.2, AC-1.4 | — | done |
+| R5 | 2 Instagram insight: routes 185–188, route 153's `insights` feature, the optional permission — § 2 (INC2, INC5) | sub-domain | R2, R3 | `/be-build-requirement` | AC-2.2, AC-3.2 | — | done |
+| R6 | Background — the day-count increments in the source commits (WC-4) — AN1, AN3 (ANC2) | background | R1 | `/be-worker-complete` | AC-1.1 | — | done |
+| R7 | Background — the one-time fill (WC-5) — AN4 (ANC3) | background | R6 | `/be-worker-complete` | AC-1.3 | — | done |
+| R8 | Background — the daily snapshot and its Meta reads (WC-1) — IN2, IN3 (INC3) | background | R2, R5 | `/be-worker-complete` | AC-2.1, AC-3.1 | — | done |
+| R9 | Background — `story_insights` subscribed (WC-2) and processed (WC-3) — IN4 (INC4) | background | R3 | `/be-worker-complete` | AC-4.1 | — | done |
 | R10 | Flow and close — every route's errors end to end; privacy (organization delete, no Meta text in logs); `docs/routes.txt`, OpenAPI, i18n, `plans/frontend-route-map.md` | flow | R1–R9 | `/be-build-requirement` | BRIEF-1–BRIEF-3, BRIEF-5 | — | open |
 
 ## 6. Requirements index

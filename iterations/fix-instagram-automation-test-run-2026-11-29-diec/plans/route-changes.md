@@ -44,7 +44,7 @@ output fix on an existing route; paths are as built today.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | CHANGED: the counts include changes not yet folded ([D7](decisions.md)) | GET | `/api/v1/app/contact-tags` | contact · read | list tags with counts | N9 | |
+| RC-7 | CHANGED: the counts include changes not yet folded ([D7](decisions.md)) | GET | `/api/v1/app/contact-tags` | contact · read | list tags with counts | N9 | GET `/api/v1/app/contact-tags` unchanged; `ContactRepository.listTagCounts` adds each tag's pending `contact_tag_count_deltas` in one statement — R17 ([AS-BUILT](../AS-BUILT.md)) |
 | RC-8 | CHANGED: `is_following_account` and its filter work ([D5](decisions.md)) | GET | `/api/v1/app/contacts` | contact · read | list contacts | T5 | GET `/api/v1/app/contacts` unchanged; `is_following_account` / `follow_checked_at` now filled by the profile read and the follow check, the filter proved on checked contacts — R11 ([AS-BUILT](../AS-BUILT.md)) |
 
 ## Failed messages

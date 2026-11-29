@@ -1032,9 +1032,11 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check; the account read back inside the organization
-   * (`404 channel_account_not_found`, CTQ1); one index range read of `app.contact_tag_counts`, kept
-   * in every tag commit — so a change shows at once (no cache: S7 replaces CT8's 60 s copy, P123).
-   * Failure modes: as listed. Side effects: none.
+   * (`404 channel_account_not_found`, CTQ1); one statement reading `app.contact_tag_counts` plus
+   * the account's pending `app.contact_tag_count_deltas` (with `BILLING_PERIOD_COUNTERS_ENABLED` a
+   * tag commit only appends a delta, folded within a minute — fix-instagram-automation-test-run
+   * CT3), a tag at 0 or less left out — so a change shows at once, flag on or off (no cache: S7
+   * replaces CT8's 60 s copy, P123). Failure modes: as listed. Side effects: none.
    */
   async listContactTags({
     scope,

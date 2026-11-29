@@ -1316,6 +1316,63 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
 
       expect(dataOf(await tagList())).toEqual([]);
     });
+
+    it.each([false, true])(
+      'shows a new tag and a removal at once, before any fold (fix-instagram-automation-test-run CT3, RC-7; hardening flags on: %s)',
+      async (isOn) => {
+        const hardeningFlags = [
+          'BACKLOG_ALERTS_ENABLED',
+          'BILLING_PERIOD_COUNTERS_ENABLED',
+          'SEND_FENCE_ENABLED',
+          'RESUME_SWEEPS_ENABLED',
+          'SCALED_SWEEPS_ENABLED',
+          'FAIR_SENDING_ENABLED',
+          'META_CALLBACK_VERIFY_ENABLED',
+        ] as const;
+        const flagsBefore = hardeningFlags.map((flag) => env[flag]);
+        for (const flag of hardeningFlags) env[flag] = isOn;
+        try {
+          const jordan = await contactOfTeam();
+          const avery = await contactOfTeam();
+          // The read with no fold first: the counts must already be current.
+          const tagsNow = async () =>
+            dataOf(
+              await injectAuthenticated(app, {
+                method: 'GET',
+                url: `${CONTACT_TAGS_PATH}?channel_account_id=${account.public_id}`,
+                token: team.viewerToken,
+              }),
+            );
+
+          await update({ contactPublicId: jordan.public_id, payload: { add_tags: ['vip'] } });
+          await update({
+            contactPublicId: avery.public_id,
+            payload: { add_tags: ['vip', 'brand-new'] },
+          });
+          expect(await tagsNow()).toEqual([
+            { tag: 'vip', contact_count: 2 },
+            { tag: 'brand-new', contact_count: 1 },
+          ]);
+
+          await update({ contactPublicId: avery.public_id, payload: { remove_tags: ['vip'] } });
+          expect(await tagsNow()).toEqual([
+            { tag: 'brand-new', contact_count: 1 },
+            { tag: 'vip', contact_count: 1 },
+          ]);
+
+          // The fold changes nothing the route shows.
+          await foldPendingTagCountDeltas(team.organization.id);
+          expect(await tagsNow()).toEqual([
+            { tag: 'brand-new', contact_count: 1 },
+            { tag: 'vip', contact_count: 1 },
+          ]);
+        } finally {
+          hardeningFlags.forEach((flag, index) => {
+            env[flag] = flagsBefore[index] as boolean;
+          });
+        }
+      },
+    );
   });
 
   describe('a read-only plan (D27, AC-4.16)', () => {

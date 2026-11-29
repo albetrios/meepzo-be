@@ -73,7 +73,7 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 | R14 | Conversation releases and route 154 wake sending (§ 4 IAC2–IAC3; RC-4–RC-6) | sub-domain | R5 | `/be-build-requirement` · be-route-schema-doc-guard | AC-13, AC-14 | Claude | done |
 | R15 | Meta readers: `subscribed_apps` by `app_id`; the mention readers answer nothing; `is_text_read` (§ 4 IAC4–IAC5, § 3 WHC5) | feature | — | `/be-build-requirement` · be-contract-test-maintainer | AC-4, AC-12 | Claude | done |
 | R16 | Contract fixtures of Meta's documented answers for the listed readers (§ 4 IAC6) | feature | R15 | `/be-build-requirement` · be-contract-test-maintainer | AC-18 | Claude | open |
-| R17 | Tag counts with the pending deltas (§ 5 CTC3; RC-7) | sub-domain | — | `/be-build-requirement` | AC-15 | Claude | open |
+| R17 | Tag counts with the pending deltas (§ 5 CTC3; RC-7) | sub-domain | — | `/be-build-requirement` | AC-15 | Claude | done |
 | R18 | Flag-off tests: each of the 7 hardening flags' user-visible path, and every fix above flag-off (K1, K2) | flow | R3–R17 | `/be-build-requirement` · be-env-schema-add (read only) | AC-17 | Claude | open |
 | R19 | The re-test on the real account: the brief's checklist at production defaults and at `.env.example` (K4), with the owner | flow | R18 | be-kickoff-iteration › verify | AC-1–AC-7, AC-19 | owner + Claude | open |
 | R20 | Close: the gates, `/be-pre-merge-review`, `plans/acceptance.md`, the `AS-BUILT.md` summary, `frontend-route-map.md` | flow | R19 | be-kickoff-iteration › Close | AC-19 | Claude | open |

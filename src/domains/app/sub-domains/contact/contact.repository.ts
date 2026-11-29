@@ -1098,7 +1098,14 @@ export class ContactRepository {
     }
   }
 
-  /** One account's tags with their live-contact counts, most first then A→Z (route 22, S7). */
+  /**
+   * One account's tags with their live-contact counts, most first then A→Z (route 22, S7): each
+   * tag's folded count plus its pending deltas (fix-instagram-automation-test-run CT3) — a tag with
+   * only deltas is listed, a tag whose total is 0 or less is left out. One statement, so one
+   * snapshot: the fold moves a delta into its count in one transaction (`DELETE … RETURNING`), and
+   * this read sees each change exactly once, before or after the fold. With
+   * `BILLING_PERIOD_COUNTERS_ENABLED` off no delta is written and the answer is the counts alone.
+   */
   async listTagCounts({
     organizationId,
     channelAccountId,
@@ -1108,7 +1115,7 @@ export class ContactRepository {
     channelAccountId: number;
     limit: number;
   }): Promise<{ tag: string; contact_count: number }[]> {
-    return this.db()
+    const folded = this.db()
       .select({ tag: contact_tag_counts.tag, contact_count: contact_tag_counts.contact_count })
       .from(contact_tag_counts)
       .where(
@@ -1117,7 +1124,29 @@ export class ContactRepository {
           eq(contact_tag_counts.channel_account_id, channelAccountId),
         ),
       )
-      .orderBy(desc(contact_tag_counts.contact_count), asc(contact_tag_counts.tag))
+      .as('folded');
+    const pending = this.db()
+      .select({
+        tag: contact_tag_count_deltas.tag,
+        change: sql<number>`sum(${contact_tag_count_deltas.change})::integer`.as('change'),
+      })
+      .from(contact_tag_count_deltas)
+      .where(
+        and(
+          eq(contact_tag_count_deltas.organization_id, organizationId),
+          eq(contact_tag_count_deltas.channel_account_id, channelAccountId),
+        ),
+      )
+      .groupBy(contact_tag_count_deltas.tag)
+      .as('pending');
+    const tag = sql<string>`coalesce(${folded.tag}, ${pending.tag})`;
+    const contactCount = sql<number>`(coalesce(${folded.contact_count}, 0) + coalesce(${pending.change}, 0))::integer`;
+    return this.db()
+      .select({ tag: tag.as('tag'), contact_count: contactCount.as('contact_count') })
+      .from(folded)
+      .fullJoin(pending, eq(folded.tag, pending.tag))
+      .where(sql`${contactCount} > 0`)
+      .orderBy(desc(contactCount), asc(tag))
       .limit(limit);
   }
 

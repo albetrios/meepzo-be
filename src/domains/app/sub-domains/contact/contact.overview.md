@@ -103,8 +103,13 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   cursor (`contact-bulk-<token>-<cursor|start>`). The resume duty re-adds a stalled action within
   about 2 minutes; a suspended, archived or erasing organization's action is `failed`.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
-  (`404 channel_account_not_found`), then one index range of `app.contact_tag_counts`, most first —
-  no cache: the table is kept in every tag commit (P123).
+  (`404 channel_account_not_found`), then one statement: each tag's `app.contact_tag_counts` row plus
+  its pending `app.contact_tag_count_deltas` (summed `change`, same account), a tag with only deltas
+  listed and one at 0 or less left out, most first then A→Z, up to the limit
+  (fix-instagram-automation-test-run CT3) — no cache, and current at once flag on or off: with
+  `BILLING_PERIOD_COUNTERS_ENABLED` a tag commit only appends a delta, and the fold moves deltas into
+  the counts in one transaction (`DELETE … RETURNING`), so the one-snapshot read counts each change
+  once, before or after the fold (P123).
 - **Field rules (CT9):** email the strict shape, ≤ 254, plus addresses accepted (P19); phone an
   optional `+` and 10–15 digits; tags 1–50 characters without a comma.
 - **The erase anonymises in place (CT11):** lock, every registered `ContactErasureStep` (her tag

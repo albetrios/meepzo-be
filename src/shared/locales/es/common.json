@@ -77,7 +77,7 @@
   "automationMessages": {
     "emailQuestion": "¡Comparte tu correo electrónico para continuar!",
     "phoneQuestion": "¡Comparte tu número de teléfono para continuar!",
-    "invalidEmail": "Indica un correo electrónico válido. Usa el botón de abajo para compartir tu correo.",
+    "invalidEmail": "Eso no parece un correo electrónico válido. Escribe tu correo de nuevo.",
     "buttonTemplateText": "¿Qué quieres hacer ahora?",
     "linkButtonTitle": "Visitar enlace"
   }

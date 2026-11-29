@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import englishCommon from '@/shared/locales/en/common.json' with { type: 'json' };
+import spanishCommon from '@/shared/locales/es/common.json' with { type: 'json' };
 import type { AutomationSteps } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import {
   composeInstagramMessage,
@@ -188,6 +190,21 @@ describe('composeInstagramMessage', () => {
     expect(built(compose({ message_type: 'invalid_email' }))).toEqual({
       text: 't:common:automationMessages.invalidEmail',
     });
+  });
+
+  it('asks her to type a wrong email again and names no button — Meta disabled the email quick reply (fix-instagram-automation-test-run SN6)', () => {
+    expect(englishCommon.automationMessages.invalidEmail).toBe(
+      "That doesn't look like a valid email address. Please type your email again.",
+    );
+    expect(spanishCommon.automationMessages.invalidEmail).toBe(
+      'Eso no parece un correo electrónico válido. Escribe tu correo de nuevo.',
+    );
+    for (const copy of [
+      englishCommon.automationMessages.invalidEmail,
+      spanishCommon.automationMessages.invalidEmail,
+    ]) {
+      expect(copy).not.toMatch(/button|botón/i);
+    }
   });
 
   it('sends list messages: a text with a default link title, a file by its Meta id, the newest post', () => {

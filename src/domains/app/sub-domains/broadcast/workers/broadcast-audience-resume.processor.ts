@@ -60,11 +60,15 @@ async function cancelInactiveOrganizationBroadcast({
 /**
  * Re-enqueues the audience build of every `sending` broadcast that stalled — no "built" mark and
  * its last piece (or its start) older than 2 minutes — from the cursor its row committed
- * (fix-dm-engine-hardening R12, routes-final § 7 BC1, BC5, WC-11; AC-8).
+ * (fix-dm-engine-hardening R12, routes-final § 7 BC1, BC5, WC-11; AC-8). With
+ * `RESUME_SWEEPS_ENABLED` off only a lost first piece is re-added (fix-instagram-automation-test-run
+ * SN5, D8): a broadcast whose audience was never started, after the same wait.
  *
  * @remarks
- * - **Algorithm:** off unless `RESUME_SWEEPS_ENABLED`; without the queue port nothing is resumed. A
- *   repair duty ({@link runRepairDutyPieces}): each piece reads up to {@link REPAIR_DUTY_PIECE_SIZE}
+ * - **Algorithm:** without the queue port nothing is resumed. Flag off: only the broadcasts whose
+ *   audience was never started (no piece committed, no recipient — `isFirstPieceOnly`), their
+ *   first piece re-added from the start; an inactive organization's is left as it is (its cancel
+ *   stays behind the flag). Flag on: every stalled build, as follows. A repair duty ({@link runRepairDutyPieces}): each piece reads up to {@link REPAIR_DUTY_PIECE_SIZE}
  *   stalled broadcasts across organizations (retention scope, `idx_broadcasts_audience_resume`, the
  *   database clock), the organization resolved first (K12) — an organization suspended, archived
  *   or being erased gets the broadcast `cancelled` · `organization_off` in its own scope (the end
@@ -88,7 +92,9 @@ export async function runBroadcastAudienceResumeDuty({
   resumeQueue: BroadcastAudienceResumeQueuePort | undefined;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
 }): Promise<RepairDutyOutcome> {
-  if (!env.RESUME_SWEEPS_ENABLED || resumeQueue === undefined) return { done: 0, backlog: 0 };
+  if (resumeQueue === undefined) return { done: 0, backlog: 0 };
+  // SN5: a lost first piece is recovered whatever the flag; the cursor resume stays behind it.
+  const isFirstPieceOnly = !env.RESUME_SWEEPS_ENABLED;
   return runRepairDutyPieces<number>({
     context,
     runPiece: async (cursor) => {
@@ -98,6 +104,7 @@ export async function runBroadcastAudienceResumeDuty({
             resumeAfterSeconds: BROADCAST_AUDIENCE_RESUME_AFTER_SECONDS,
             afterBroadcastId: cursor ?? 0,
             limit: REPAIR_DUTY_PIECE_SIZE,
+            isFirstPieceOnly,
           }),
         ),
       );
@@ -105,6 +112,7 @@ export async function runBroadcastAudienceResumeDuty({
       for (const broadcast of stalled) {
         try {
           if (!broadcast.organization_is_active) {
+            if (isFirstPieceOnly) continue;
             if (await cancelInactiveOrganizationBroadcast({ broadcast, runInDatabaseSlot })) {
               done += 1;
             }

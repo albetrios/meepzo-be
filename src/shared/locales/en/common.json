@@ -77,7 +77,7 @@
   "automationMessages": {
     "emailQuestion": "Please share your email to continue!",
     "phoneQuestion": "Please share your phone number to continue!",
-    "invalidEmail": "Please provide a valid email address. Use the button below to share your email.",
+    "invalidEmail": "That doesn't look like a valid email address. Please type your email again.",
     "buttonTemplateText": "What do you want to do next?",
     "linkButtonTitle": "Visit Link"
   }

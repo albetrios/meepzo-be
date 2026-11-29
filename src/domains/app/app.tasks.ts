@@ -264,9 +264,10 @@ async function enqueueQuietly({
  * "send now", or the matched count of a "when her chat opens".
  *
  * @remarks
- * Notes: route 75 already committed the send — an add error is logged, never thrown; with
- * `RESUME_SWEEPS_ENABLED` the audience resume duty (`repair-broadcast-audience-resume`,
- * fix-dm-engine-hardening R12) puts a lost audience job back within about 2 minutes.
+ * Notes: route 75 already committed the send — an add error is logged, never thrown; the
+ * audience resume duty (`repair-broadcast-audience-resume`, fix-dm-engine-hardening R12) puts a
+ * lost first audience job back within about 2 minutes, whatever `RESUME_SWEEPS_ENABLED` says
+ * (fix-instagram-automation-test-run SN5).
  */
 export const broadcastSendQueue: BroadcastSendQueuePort = {
   enqueueBroadcastAudience: ({ organizationPublicId, broadcastPublicId, channelAccountPublicId }) =>

@@ -81,6 +81,12 @@ being added. Both duties resolve the organization first: a suspended, archived o
 organization's active broadcasts become `cancelled` · `organization_off` and are settled as
 cancelled ones.
 
+With `RESUME_SWEEPS_ENABLED` off the resume duty still recovers a lost first piece
+(fix-instagram-automation-test-run SN5, D8): a `sending` broadcast whose audience was never started
+(no piece committed, no recipient) gets its first piece re-added from the start after the same 2
+minutes. The cursor resume, the organization-first cancel and the bulk-action resume stay behind
+the flag.
+
 ## Ports for later rows
 
 - `BroadcastSendQueuePort` (R46) — the audience task (WC-40) and the matched count (WC-39).

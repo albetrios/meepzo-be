@@ -63,7 +63,7 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 | R4 | Wake an idle slow / reply lane on save (§ 1 SNC1) | background | — | `/be-build-requirement` · be-workers-events | AC-1 | Claude | done |
 | R5 | "Wake a contact's held messages" helper (§ 1 SNC7) | background | R3 | `/be-build-requirement` · be-workers-events | AC-13 | Claude | done |
 | R6 | A DM proved sent late reaches its broadcast, the inbox and the day counts (§ 1 SNC4) | background | — | `/be-build-requirement` · be-workers-events | AC-8 | Claude | done |
-| R7 | The audience recovery with `RESUME_SWEEPS_ENABLED` off (§ 1 SNC5) + the wrong-email copy (§ 1 SNC6) | background | — | `/be-build-requirement` · be-workers-events · be-i18n-message-guard | AC-3, AC-17 | Claude | open |
+| R7 | The audience recovery with `RESUME_SWEEPS_ENABLED` off (§ 1 SNC5) + the wrong-email copy (§ 1 SNC6) | background | — | `/be-build-requirement` · be-workers-events · be-i18n-message-guard | AC-3, AC-17 | Claude | done |
 | R8 | The comment service's "the automation hid this comment" write (§ 4 IAC1) | sub-domain | — | `/be-build-requirement` | AC-9 | Claude | open |
 | R9 | Reply / hide results whatever the run state, the sent text, the skip reasons (§ 2 ARC1–ARC3) | sub-domain | R1 | `/be-build-requirement` | AC-6, AC-11 | Claude | open |
 | R10 | Run-start hold reasons by start type, stored and shown on the event (§ 2 ARC4, § 3 WHC2–WHC3; RC-1) | sub-domain | R2 | `/be-build-requirement` · be-api-contract-guard → be-route-schema-doc-guard → be-route-catalog (+ be-openapi-multilingual) | AC-7 | Claude | open |

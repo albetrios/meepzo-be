@@ -614,17 +614,27 @@ export class BroadcastRepository {
    * `idx_broadcasts_audience_resume`): no "built" mark, and the last piece — or the start, before
    * any — older than `resumeAfterSeconds` on the database clock (K13); live, of an organization not
    * soft-deleted, keyset by id, read across organizations on a retention handle. Each row carries
-   * the committed cursor and whether its organization is active (K12).
+   * the committed cursor and whether its organization is active (K12). `isFirstPieceOnly`
+   * (fix-instagram-automation-test-run SN5, `RESUME_SWEEPS_ENABLED` off — no piece commits a
+   * cursor then): only those whose audience was never started — no piece committed and no
+   * recipient yet (a first piece that ran made recipients, or found none and set the mark).
    */
   async listAudienceToResume({
     resumeAfterSeconds,
     afterBroadcastId,
     limit,
+    isFirstPieceOnly = false,
   }: {
     resumeAfterSeconds: number;
     afterBroadcastId: number;
     limit: number;
+    isFirstPieceOnly?: boolean | undefined;
   }): Promise<(BroadcastDutyRow & { audience_cursor: string | null })[]> {
+    const neverStarted = isFirstPieceOnly
+      ? sql`AND b.audience_piece_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM app.broadcast_recipients r
+          WHERE r.organization_id = b.organization_id AND r.broadcast_id = b.id)`
+      : sql``;
     return dutyRowsOf<BroadcastDutyRow & { audience_cursor: string | null }>(
       await this.db().execute(sql`
         SELECT ${BROADCAST_DUTY_COLUMNS}, b.audience_cursor
@@ -632,6 +642,7 @@ export class BroadcastRepository {
         WHERE b.status = 'sending' AND b.audience_built_at IS NULL
           AND COALESCE(b.audience_piece_at, b.started_at)
             < now() - make_interval(secs => ${resumeAfterSeconds})
+          ${neverStarted}
           AND b.deleted_at IS NULL AND o.deleted_at IS NULL AND b.id > ${afterBroadcastId}
         ORDER BY b.id
         LIMIT ${limit}`),

@@ -53,6 +53,12 @@ import { ListUsersDto } from '@/domains/user/user.dto.js';
 import { listMyMembershipInvitationsQueryDto } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.dto.js';
 import { ListInstagramMediaQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.dto.js';
 import { listInstagramMentionsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.dto.js';
+import { instagramAnalyticsQueryDto } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.dto.js';
+import {
+  instagramInsightRangeQueryDto,
+  listInstagramMediaInsightsQueryDto,
+} from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.dto.js';
+import { listInstagramStoryInsightsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.dto.js';
 import { listLimitQuerySchema } from '@/shared/utils/http/pagination.util.js';
 
 export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
@@ -83,8 +89,21 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   // The mention list and the tagged media (feat-instagram-engage routes 180–181).
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/mentions':
     listInstagramMentionsQueryDto,
+  // Our own analytics (feat-instagram-insights routes 182–184): the range and its grouping.
+  'GET /api/v1/app/analytics/channel-accounts/{channel_account_id}': instagramAnalyticsQueryDto,
+  'GET /api/v1/app/analytics/automations/{automation_id}': instagramAnalyticsQueryDto,
+  'GET /api/v1/app/analytics/broadcasts/{broadcast_id}': instagramAnalyticsQueryDto,
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media':
     ListInstagramMediaQueryDto,
+  // Meta's numbers from the stored snapshots and stories (feat-instagram-insights routes 185–188).
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights':
+    instagramInsightRangeQueryDto,
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/media':
+    listInstagramMediaInsightsQueryDto,
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/media/{instagram_media_id}':
+    instagramInsightRangeQueryDto,
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/stories':
+    listInstagramStoryInsightsQueryDto,
   'GET /api/v1/app/social/instagram/webhook-events': ListInstagramWebhookEventsQueryDto,
   'GET /api/v1/app/social/channel-connections/meta/webhooks/instagram':
     InstagramWebhookSubscriptionQueryDto,

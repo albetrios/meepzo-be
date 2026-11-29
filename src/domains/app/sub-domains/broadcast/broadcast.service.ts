@@ -67,8 +67,14 @@ export interface BroadcastUpdateResult {
   changedFields: string[];
 }
 
-/** `404 broadcast_not_found` — absent, deleted or another organization's (7.A.9). */
-function broadcastNotFoundError(): NotFoundError {
+/**
+ * `404 broadcast_not_found` — absent, deleted or another organization's (7.A.9).
+ *
+ * @remarks
+ * Notes: exported so every route about one broadcast answers alike — the analytics read (route 184,
+ * feat-instagram-insights) builds the same error. Pure; side effects none.
+ */
+export function broadcastNotFoundError(): NotFoundError {
   return new NotFoundError('Broadcast').withReason('broadcast_not_found');
 }
 

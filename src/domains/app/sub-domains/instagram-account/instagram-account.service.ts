@@ -14,7 +14,10 @@ import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/org
 import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
-import type { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
+import type {
+  ChannelAccountKey,
+  ChannelAccountRepository,
+} from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import type {
   InstagramAccountBrokenConnectionStatus,
   InstagramAccountConnectionStatus,
@@ -205,6 +208,47 @@ export class InstagramAccountService {
           channelConnectionPublicId: connection?.channelConnectionPublicId ?? null,
           clientBusinessId: connection?.clientBusinessId ?? null,
           encryptedAccessToken: connection?.encryptedAccessToken ?? null,
+        };
+      },
+    });
+  }
+
+  /**
+   * The named Instagram account for a read of its stored history — the insights' routes
+   * (feat-instagram-insights routes-final § 2.5): a revoked account still reads its stored numbers.
+   *
+   * @remarks
+   * Algorithm: one unit of work in the caller's organization scope — the team check
+   * (`404 team_organization_required` on a personal organization), then the channel account by its
+   * public id. Failure modes: `404 channel_account_not_found` when the id is not the organization's or
+   * its channel is not `instagram` — a revoked account is answered, never refused. Side effects:
+   * none — reads only, never Meta; the token is never read.
+   */
+  async findAccountHistoryAccess({
+    scope,
+    channelAccountPublicId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    /** `cha_…` — the route's `{channel_account_id}` (P47). */
+    channelAccountPublicId: string;
+  }): Promise<{ channelAccount: ChannelAccountKey; isRevoked: boolean }> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        assertTeamOrganizationForRead({ organization });
+        const channelAccount = await this.channelAccountRepository.findByPublicId({
+          organizationId: organization.id,
+          channelAccountPublicId,
+        });
+        if (channelAccount === null || channelAccount.channel !== 'instagram') {
+          throw channelAccountNotFoundError();
+        }
+        return {
+          channelAccount: { organizationId: organization.id, channelAccountId: channelAccount.id },
+          isRevoked: channelAccount.connection_status === 'revoked',
         };
       },
     });

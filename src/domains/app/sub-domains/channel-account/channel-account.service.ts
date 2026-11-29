@@ -185,7 +185,10 @@ function checkFeature({
   if (requirement.permission !== null && !inputs.grantedScopes.includes(requirement.permission)) {
     return { isAllowed: false, reason: 'permission_not_granted' };
   }
-  if (!can({ snapshot: inputs.entitlement, key: requirement.planSwitch })) {
+  if (
+    requirement.planSwitch !== null &&
+    !can({ snapshot: inputs.entitlement, key: requirement.planSwitch })
+  ) {
     return { isAllowed: false, reason: 'plan_lacks_feature' };
   }
   if (requirement.isMetaTestRequired && untestedMetaFeatures.has(feature)) {

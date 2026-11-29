@@ -196,6 +196,20 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-resource: Instagram mentions of a channel account',
   'GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media':
     'cross-organization-resource: Instagram tagged media of a channel account',
+  'GET /api/v1/app/analytics/channel-accounts/:channel_account_id':
+    'cross-organization-resource: analytics of a channel account',
+  'GET /api/v1/app/analytics/automations/:automation_id':
+    'cross-organization-resource: analytics of an automation',
+  'GET /api/v1/app/analytics/broadcasts/:broadcast_id':
+    'cross-organization-resource: analytics of a broadcast',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights':
+    'cross-organization-resource: Instagram insights of a channel account',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media':
+    'cross-organization-resource: Instagram media insights of a channel account',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id':
+    'cross-organization-resource: Instagram media insight of a channel account',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/stories':
+    'cross-organization-resource: Instagram story insights of a channel account',
   'PATCH /api/v1/tenancy/organization/notification-policies/:notification_policy_id':
     'cross-organization-mutation: notification policy PATCH',
   'DELETE /api/v1/tenancy/organization/notification-policies/:notification_policy_id':

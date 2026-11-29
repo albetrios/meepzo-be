@@ -40,6 +40,7 @@ export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   unsent: null,
   seen: null,
   mention: null,
+  story_insight: null,
   unknown: null,
 } as const satisfies Record<InstagramWebhookEventKind, ChannelInboundEventKind | null>;
 

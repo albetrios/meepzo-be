@@ -1964,3 +1964,205 @@ export const instagramTaggedMediaExample = {
   permalink: 'https://www.instagram.com/p/Cabc456/',
   timestamp: '2026-11-27T18:20:00.000Z',
 };
+
+/** Our numbers of one period or the whole range (feat-instagram-insights routes-final § 1.6). */
+const instagramAnalyticsNumbersProperties = {
+  dms_sent: { type: 'integer', example: 42 },
+  replies_received: { type: 'integer', example: 17 },
+  links_tapped: { type: 'integer', example: 9 },
+  emails_collected: { type: 'integer', example: 3 },
+  phones_collected: { type: 'integer', example: 1 },
+  new_contacts: { type: 'integer', example: 12 },
+  responses: { type: 'integer', example: 6 },
+  average_response_seconds: { type: 'integer', nullable: true, example: 540 },
+};
+
+/** The analytics object of routes 182–184 (feat-instagram-insights routes-final § 1.6). */
+export const instagramAnalyticsSchema = {
+  type: 'object',
+  properties: {
+    range: {
+      type: 'object',
+      properties: {
+        from: { type: 'string', format: 'date', example: '2026-11-23' },
+        to: { type: 'string', format: 'date', example: '2026-11-29' },
+        time_zone: { type: 'string', example: 'Asia/Kolkata' },
+        group_by: { type: 'string', enum: ['day', 'week', 'month'], example: 'week' },
+      },
+      required: ['from', 'to', 'time_zone', 'group_by'],
+    },
+    totals: {
+      type: 'object',
+      properties: instagramAnalyticsNumbersProperties,
+      required: Object.keys(instagramAnalyticsNumbersProperties),
+    },
+    series: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          period_start: { type: 'string', format: 'date', example: '2026-11-23' },
+          ...instagramAnalyticsNumbersProperties,
+        },
+        required: ['period_start', ...Object.keys(instagramAnalyticsNumbersProperties)],
+      },
+    },
+  },
+  required: ['range', 'totals', 'series'],
+};
+
+/** The numbers of {@link instagramAnalyticsExample}'s one week. */
+const instagramAnalyticsExampleNumbers = {
+  dms_sent: 42,
+  replies_received: 17,
+  links_tapped: 9,
+  emails_collected: 3,
+  phones_collected: 1,
+  new_contacts: 12,
+  responses: 6,
+  average_response_seconds: 540,
+};
+
+/** An example analytics object (routes 182–184): one week. */
+export const instagramAnalyticsExample = {
+  range: { from: '2026-11-23', to: '2026-11-29', time_zone: 'Asia/Kolkata', group_by: 'week' },
+  totals: instagramAnalyticsExampleNumbers,
+  series: [{ period_start: '2026-11-23', ...instagramAnalyticsExampleNumbers }],
+};
+
+// ── Instagram insights (feat-instagram-insights routes 185–188) ──
+// The insight routes' extra meta (§ 2.5): the account's insights status and its fix.
+export const instagramInsightsMetaProperties = {
+  insights_status: { type: 'string', enum: ['available', 'permission_not_granted'] },
+  fix: { type: 'string', nullable: true, enum: ['reconnect', null] },
+};
+
+/** Meta's metrics as answered: name → number (⚠️ names unverified — owner test NO1). */
+const instagramInsightMetricsSchema = {
+  type: 'object',
+  additionalProperties: { type: 'number' },
+};
+
+const instagramInsightSeriesPointSchema = {
+  type: 'object',
+  properties: {
+    snapshot_date: { type: 'string', format: 'date' },
+    metrics: instagramInsightMetricsSchema,
+  },
+};
+
+// Mirrors serializeInstagramAccountInsights key for key.
+export const instagramAccountInsightsSchema = {
+  type: 'object',
+  properties: {
+    insights_status: { type: 'string', enum: ['available', 'permission_not_granted'] },
+    latest: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        snapshot_date: { type: 'string', format: 'date' },
+        metrics: instagramInsightMetricsSchema,
+        demographics: { type: 'object', nullable: true, additionalProperties: true },
+      },
+    },
+    series: { type: 'array', items: instagramInsightSeriesPointSchema },
+  },
+};
+
+export const instagramAccountInsightsExample = {
+  insights_status: 'available',
+  latest: {
+    snapshot_date: '2026-11-28',
+    metrics: { reach: 1240, views: 3100, profile_views: 86, accounts_engaged: 140 },
+    demographics: null,
+  },
+  series: [
+    { snapshot_date: '2026-11-27', metrics: { reach: 1180, views: 2950 } },
+    { snapshot_date: '2026-11-28', metrics: { reach: 1240, views: 3100 } },
+  ],
+};
+
+// Mirrors serializeInstagramInsightMedia key for key.
+const instagramInsightMediaSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: "Meta's media id (digits)." },
+    permalink: { type: 'string', nullable: true },
+    thumbnail_url: { type: 'string', nullable: true },
+    media_type: { type: 'string', nullable: true },
+    posted_at: { type: 'string', format: 'date-time', nullable: true },
+  },
+};
+
+const instagramInsightMediaExample = {
+  id: '17900000000000003',
+  permalink: 'https://www.instagram.com/p/Cxyz123/',
+  thumbnail_url: null,
+  media_type: 'image',
+  posted_at: '2026-11-20T10:00:00.000Z',
+};
+
+export const instagramMediaInsightSchema = {
+  type: 'object',
+  properties: {
+    media: instagramInsightMediaSchema,
+    latest_metrics: { ...instagramInsightMetricsSchema, nullable: true },
+    dms_started: { type: 'integer' },
+    rank_value: { type: 'number', nullable: true },
+  },
+};
+
+export const instagramMediaInsightExample = {
+  media: instagramInsightMediaExample,
+  latest_metrics: { reach: 820, views: 1400, likes: 64 },
+  dms_started: 37,
+  rank_value: 37,
+};
+
+export const instagramMediaInsightDetailSchema = {
+  type: 'object',
+  properties: {
+    media: instagramInsightMediaSchema,
+    series: { type: 'array', items: instagramInsightSeriesPointSchema },
+    dms_started_series: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          day_date: { type: 'string', format: 'date' },
+          dms_started: { type: 'integer' },
+        },
+      },
+    },
+  },
+};
+
+export const instagramMediaInsightDetailExample = {
+  media: instagramInsightMediaExample,
+  series: [{ snapshot_date: '2026-11-28', metrics: { reach: 820, views: 1400 } }],
+  dms_started_series: [{ day_date: '2026-11-28', dms_started: 5 }],
+};
+
+// Mirrors serializeInstagramStoryInsight key for key.
+export const instagramStoryInsightSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', example: 'igsi_k3m9x2p7q4r8s1t5v6w0y' },
+    instagram_story_id: { type: 'string' },
+    permalink: { type: 'string', nullable: true },
+    media_type: { type: 'string', nullable: true },
+    metrics: instagramInsightMetricsSchema,
+    story_posted_at: { type: 'string', format: 'date-time', nullable: true },
+    received_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const instagramStoryInsightExample = {
+  id: 'igsi_k3m9x2p7q4r8s1t5v6w0y',
+  instagram_story_id: '17900000000000006',
+  permalink: null,
+  media_type: null,
+  metrics: { impressions: 52, reach: 40, taps_forward: 12, taps_back: 2, exits: 3, replies: 1 },
+  story_posted_at: null,
+  received_at: '2026-11-28T09:00:00.000Z',
+};

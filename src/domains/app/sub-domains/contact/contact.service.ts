@@ -1,5 +1,6 @@
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
 import {
+  type AnalyticsDayCountPort,
   type ChannelActivityCursor,
   type ChannelFailedMessagesRetry,
   type ChannelSendingPort,
@@ -134,6 +135,8 @@ export interface ContactServicePorts {
   runEventReader?: ContactRunEventReader;
   /** Her conversation's summary (route 19) — the channel inbox's reader (feat-instagram-inbox R7). */
   conversationSummaryReader?: ContactConversationSummaryReader;
+  /** A new contact's `+1` on the account's day (feat-instagram-insights AN1, WC-4), in its commit. */
+  dayCounts?: AnalyticsDayCountPort;
 }
 
 /**
@@ -1171,7 +1174,9 @@ export class ContactService {
    * its message times forward (`greatest`); every kind but `comment` also moves
    * `last_direct_message_received_at`. Failure
    * modes: throws on an Instagram user id that is not digits (a caller bug). Side effects: one
-   * insert or update. An erased contact is never matched — its Instagram user id is gone (CT9).
+   * insert or update; a new contact also adds `new_contacts` to the account's day through the
+   * `dayCounts` port (feat-instagram-insights AN1). An erased contact is never matched — its
+   * Instagram user id is gone (CT9).
    */
   async recordContactInteraction(
     input: RecordContactInteractionInput,
@@ -1189,6 +1194,16 @@ export class ContactService {
       occurredAt: input.occurredAt,
       isDirectMessage: input.interactionKind !== CONTACT_INTERACTION_KIND.COMMENT,
     });
+    if (isInserted) {
+      // A new contact counts once, in the commit that creates her (feat-instagram-insights AN1).
+      await this.ports.dayCounts?.({
+        databaseHandle: input.databaseHandle,
+        organizationId: input.organizationId,
+        channelAccountId: input.channelAccountId,
+        contactId: contact.id,
+        counts: { new_contacts: 1 },
+      });
+    }
     return { contact, isNewContact: isInserted };
   }
 

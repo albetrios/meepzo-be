@@ -7,6 +7,7 @@ import {
   classifyInstagramWebhookItem,
   listInstagramWebhookEntryItems,
   readInstagramWebhookMention,
+  readInstagramWebhookStoryInsight,
   readInstagramWebhookTime,
   readInstagramWebhookUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
@@ -132,18 +133,41 @@ describe('classifyInstagramWebhookItem — changes[] (5.A.10)', () => {
   });
 
   it('any other field is `change:<field>:<SHA-256 of value>`, skipped `unsupported`', () => {
-    // `mentions` is a kind of its own since feat-instagram-engage R6; `story_insights` is not.
-    const value = { media_id: '18000000000000009', impressions: 12 };
-    const event = classifyChange({ field: 'story_insights', value });
+    // `mentions` (feat-instagram-engage R6) and `story_insights` (feat-instagram-insights R9) are
+    // kinds of their own; `ad_insights` is not.
+    const value = { ad_id: '18000000000000009', impressions: 12 };
+    const event = classifyChange({ field: 'ad_insights', value });
 
     expect(event).toEqual({
       eventKind: 'unknown',
-      eventKey: `change:story_insights:${sha256(JSON.stringify(value))}`,
+      eventKey: `change:ad_insights:${sha256(JSON.stringify(value))}`,
       kindSkipReason: 'unsupported',
+      contactInstagramUserId: null,
+      occurredAt: new Date(ENTRY_TIME_SECONDS * 1000),
+      payload: { field: 'ad_insights', value },
+    });
+  });
+
+  it('a `story_insights` change is `story_insight:<media_id>`, received, no contact (feat-instagram-insights IN4)', () => {
+    const value = { media_id: '17900000000000006', reach: 40, impressions: 52, replies: 1 };
+    const event = classifyChange({ field: 'story_insights', value });
+
+    expect(event).toEqual({
+      eventKind: 'story_insight',
+      eventKey: 'story_insight:17900000000000006',
+      kindSkipReason: null,
       contactInstagramUserId: null,
       occurredAt: new Date(ENTRY_TIME_SECONDS * 1000),
       payload: { field: 'story_insights', value },
     });
+    expect(readInstagramWebhookStoryInsight(event.payload)).toEqual({
+      instagramStoryId: '17900000000000006',
+      metrics: { reach: 40, impressions: 52, replies: 1 },
+    });
+    // Without a valid story id the change is not a story insight.
+    expect(classifyChange({ field: 'story_insights', value: { reach: 1 } }).eventKind).toBe(
+      'unknown',
+    );
   });
 
   it('a Live comment is `live_comment:<value.id>`, received, the commenter as contact (WH8)', () => {

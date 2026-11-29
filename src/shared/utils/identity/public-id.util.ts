@@ -67,6 +67,13 @@ export const PUBLIC_ID_PREFIXES = {
   /** One @mention of a connected account (`app.instagram_mentions`, feat-instagram-engage IM1). */
   instagramMention: 'igmn',
   /**
+   * One day's Meta numbers of an account or one of its posts (`app.instagram_insight_snapshots`,
+   * feat-instagram-insights INC1).
+   */
+  instagramInsightSnapshot: 'igis',
+  /** One ended story's final Meta numbers (`app.instagram_story_insights`, feat-instagram-insights INC1). */
+  instagramStoryInsight: 'igsi',
+  /**
    * One past-comments read of an automation (`app.automation_backfills`, feat-instagram-dm-sending
    * AU1; prefix chosen at kickoff, P22).
    */

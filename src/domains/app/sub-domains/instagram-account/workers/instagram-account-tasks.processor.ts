@@ -13,7 +13,7 @@ import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
-  INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+  instagramWebhookFieldsFor,
   type InstagramIceBreaker,
   type InstagramMessageAccess,
   deleteInstagramIceBreakers,
@@ -26,6 +26,9 @@ import {
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { describeMetaGraphError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { createWorkerChannelConnectionTokenRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.repository.js';
+import { createWorkerChannelConnectionRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
+import { createWorkerChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type {
   InstagramSendTicketContext,
   InstagramTaskHandler,
@@ -144,6 +147,11 @@ interface AccountTaskTarget {
   account: InstagramAccountRow;
   key: InstagramAccountKey;
   encryptedAccessToken: string;
+  /**
+   * The account's granted scopes (`account.scopes ?? connection.scopes`, as the feature check) —
+   * which webhook fields it is subscribed to (N-D13).
+   */
+  grantedScopes: readonly string[];
   requestId: string;
 }
 
@@ -159,7 +167,7 @@ type AccountTaskFailure =
  * What one set-up did (WC-30) — the job's return value in Bull Board.
  *
  * @remarks
- * Algorithm: `set_up` — the eight fields subscribed and stamped, `starterQuestions` `set` · `none`
+ * Algorithm: `set_up` — the nine fields subscribed and stamped, `starterQuestions` `set` · `none`
  * (no live starter automation) · `retrying` (their own sync chain took over), `messageAccess` the
  * probe's answer. Failure modes: none — a value. Side effects: none.
  */
@@ -252,7 +260,8 @@ async function readAccountTaskTarget({
           organizationId: account.organization_id,
           channelConnectionId: account.channel_connection_id,
         });
-        return { account, token };
+        const grantedScopes = await readGrantedScopes({ databaseHandle, account });
+        return { account, token, grantedScopes };
       },
     }),
   );
@@ -273,8 +282,34 @@ async function readAccountTaskTarget({
       instagramAccountId: snapshot.account.id,
     },
     encryptedAccessToken: snapshot.token.encryptedAccessToken,
+    grantedScopes: snapshot.grantedScopes,
     requestId,
   };
+}
+
+/**
+ * The account's granted scopes as the feature check reads them: its own (`app.channel_accounts.scopes`)
+ * when set, else its connection's (N-D13 — the webhook fields follow `instagram_manage_insights`).
+ */
+async function readGrantedScopes({
+  databaseHandle,
+  account,
+}: {
+  databaseHandle: WorkerDatabaseHandle;
+  account: InstagramAccountRow;
+}): Promise<readonly string[]> {
+  const channelAccount = await createWorkerChannelAccountRepository(databaseHandle).findById({
+    organizationId: account.organization_id,
+    channelAccountId: account.channel_account_id,
+  });
+  if (channelAccount?.scopes !== null && channelAccount?.scopes !== undefined) {
+    return channelAccount.scopes;
+  }
+  const [connection] = await createWorkerChannelConnectionRepository(databaseHandle).findByIds({
+    organizationId: account.organization_id,
+    channelConnectionIds: [account.channel_connection_id],
+  });
+  return connection?.scopes ?? [];
 }
 
 /**
@@ -657,7 +692,7 @@ async function writeStarterQuestions({
 }
 
 /**
- * The account set-up (WC-30, IA6): subscribe the eight webhook fields and stamp the account, write its
+ * The account set-up (WC-30, IA6): subscribe the nine webhook fields and stamp the account, write its
  * starter questions when it has live ones, probe message access once.
  *
  * @remarks
@@ -699,6 +734,7 @@ export async function processInstagramAccountSetupTask({
     await subscribeInstagramWebhookFields({
       encryptedAccessToken: target.encryptedAccessToken,
       instagramUserId: target.account.instagram_user_id,
+      grantedScopes: target.grantedScopes,
       requestId: target.requestId,
     });
   } catch (error) {
@@ -841,13 +877,14 @@ export async function processInstagramStarterQuestionSyncTask({
 }
 
 /**
- * One account's webhook subscription check (WC-25, AC-16.22): are all eight fields on for our app?
+ * One account's webhook subscription check (WC-25, AC-16.22): are all its fields on for our app — the
+ * eight, plus `story_insights` with `instagram_manage_insights` (N-D13)?
  *
  * @remarks
  * - **The app dashboard:** Meta lets fields differ per app, never per account — every account gets
- *   the fields selected under the app's "Configure webhooks" (Unified Login tab). Select exactly the
- *   eight of `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, with "Include values" on; a field selected there
- *   but not in the eight is logged here (`…webhook_subscription_check.extra_fields`, a warning).
+ *   the fields selected under the app's "Configure webhooks" (Unified Login tab). Select the eight of
+ *   `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS` and `story_insights`, with "Include values" on; a field on
+ *   but not the account's own is logged here (`…webhook_subscription_check.extra_fields`, a warning).
  * - **Algorithm:** the account and token; `GET subscribed_apps`. All on → `subscribed` (an account
  *   not stamped yet is stamped — the set-up's chain lost). A field off
  *   on a **stamped** account → the stamp emptied (shown not subscribed), the team told (the
@@ -903,14 +940,13 @@ export async function processInstagramWebhookSubscriptionCheckTask({
     );
     return { outcome: 'unavailable' };
   }
-  const missingFields = INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter(
-    (field) => !subscribedFields.includes(field),
-  );
-  const extraFields = subscribedFields.filter(
-    (field) => !(INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS as readonly string[]).includes(field),
-  );
+  // The account's own fields (N-D13): `story_insights` only with `instagram_manage_insights` — a
+  // permission granted later is missing here and the repair's set-up subscribes it.
+  const expectedFields = instagramWebhookFieldsFor(target.grantedScopes);
+  const missingFields = expectedFields.filter((field) => !subscribedFields.includes(field));
+  const extraFields = subscribedFields.filter((field) => !expectedFields.includes(field));
   if (extraFields.length > 0) {
-    // More fields on than the eight: selected in the app dashboard (Meta subscribes every account
+    // More fields on than the nine: selected in the app dashboard (Meta subscribes every account
     // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
     logger.warn(
       { organizationPublicId, channelAccountPublicId, extraFields },

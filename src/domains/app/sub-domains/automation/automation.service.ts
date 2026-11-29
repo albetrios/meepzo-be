@@ -38,6 +38,7 @@ import { CHANNEL_FEATURES } from '@/domains/app/sub-domains/channel-account/chan
 import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
+import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import { matchAutomationKeyword } from './automation-run/automation-run-matching.util.js';
 import {
@@ -133,8 +134,14 @@ export interface AutomationServicePorts {
   openBackfills?: AutomationOpenBackfillReader | undefined;
 }
 
-/** `404 automation_not_found` — absent, deleted or another organization's (4.A.9). */
-function automationNotFoundError(): NotFoundError {
+/**
+ * `404 automation_not_found` — absent, deleted or another organization's (4.A.9).
+ *
+ * @remarks
+ * Notes: exported so every route about one automation answers alike — the analytics read (route 183,
+ * feat-instagram-insights) builds the same error. Pure; side effects none.
+ */
+export function automationNotFoundError(): NotFoundError {
   return new NotFoundError('Automation').withReason('automation_not_found');
 }
 
@@ -1464,7 +1471,10 @@ export class AutomationService {
     const turnedOn = listAutomationProFeatures(merged).filter((feature) => !before.has(feature));
     const lacking = turnedOn
       .map((feature) => CHANNEL_FEATURES[feature].planSwitch)
-      .find((planSwitch) => !can({ snapshot: entitlement, key: planSwitch }));
+      .find(
+        (planSwitch): planSwitch is PlanFeatureKey =>
+          planSwitch !== null && !can({ snapshot: entitlement, key: planSwitch }),
+      );
     if (lacking !== undefined)
       throw buildPlanRefusal({ reason: 'plan_lacks_feature', feature: lacking });
   }
@@ -1722,7 +1732,10 @@ export class AutomationService {
     });
     const snapshot = await this.readEntitlement({ scope, entitlement });
     const proPartsOff: ChannelFeature[] = listAutomationProFeatures(toWritableFields(row)).filter(
-      (feature) => !can({ snapshot, key: CHANNEL_FEATURES[feature].planSwitch }),
+      (feature) => {
+        const planSwitch = CHANNEL_FEATURES[feature].planSwitch;
+        return planSwitch !== null && !can({ snapshot, key: planSwitch });
+      },
     );
     const resolvedAccount =
       account === undefined && row.trigger_type === 'ref_link'

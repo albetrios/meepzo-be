@@ -264,15 +264,29 @@ const SEEDED_EVENT_TEMPLATES: readonly SeededEventTemplate[] = [
   },
   {
     eventKind: 'unknown',
-    eventKey: 'change:story_insights:seed',
+    eventKey: 'change:ad_insights:seed',
     status: 'skipped',
     skipReason: 'unsupported',
     errorMessage: null,
     attemptCount: 0,
     namesContact: false,
     buildPayload: () => ({
+      field: 'ad_insights',
+      value: { ad_id: '17900000000000001', impressions: 12 },
+    }),
+  },
+  {
+    // An ended story's final numbers (feat-instagram-insights R9): stored as a story insight, no contact.
+    eventKind: 'story_insight',
+    eventKey: 'story_insight:17900000000000002',
+    status: 'processed',
+    skipReason: null,
+    errorMessage: null,
+    attemptCount: 1,
+    namesContact: false,
+    buildPayload: () => ({
       field: 'story_insights',
-      value: { media_id: '17900000000000001', impressions: 12 },
+      value: { media_id: '17900000000000002', reach: 40, impressions: 52, replies: 1 },
     }),
   },
   {

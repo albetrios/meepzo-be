@@ -210,6 +210,7 @@
     "tool:codemod-import-paths": "tsx src/scripts/tooling/codemod-import-paths.ts",
     "tool:generate-dbdiagram": "tsx src/scripts/codegen/generate-dbdiagram.ts",
     "verify:base": "tsx src/scripts/ops/verify-base.ts",
+    "ops:instagram-analytics-fill": "tsx src/scripts/ops/instagram-analytics-fill.ts",
     "ops:probe-live-api": "tsx src/scripts/ops/probe-live-api.ts",
     "ops:secrets:rotate": "tsx src/scripts/ops/secrets-key-rotate.ts",
     "ops:sending-state": "tsx src/scripts/ops/sending-state.ts",

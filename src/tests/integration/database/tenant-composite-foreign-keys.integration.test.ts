@@ -329,6 +329,27 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_mentions_contact_fk',
   ),
+  link(
+    'app.instagram_analytics_day_counts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_analytics_day_counts_channel_account_fk',
+  ),
+  link(
+    'app.instagram_insight_snapshots',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_insight_snapshots_channel_account_fk',
+  ),
+  link(
+    'app.instagram_story_insights',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_story_insights_channel_account_fk',
+  ),
 ];
 
 /** `pg_constraint.confdeltype` → the `ON DELETE` clause the migration writes. */
@@ -592,6 +613,31 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
       organization.id,
       Number(channelAccount?.id),
       Number(contact?.id),
+    ],
+  );
+  // One day-count row of the account (feat-instagram-insights R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
+     VALUES ($1, $2, current_date, 0, 1)`,
+    [organization.id, Number(channelAccount?.id)],
+  );
+  // One account snapshot and one ended story of the account (feat-instagram-insights R2, R3).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_insight_snapshots (public_id, organization_id, channel_account_id, subject, snapshot_date)
+     VALUES ($1, $2, $3, 'account', current_date)`,
+    [
+      `igis_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_story_insights (public_id, organization_id, channel_account_id, instagram_story_id, received_at)
+     VALUES ($1, $2, $3, '18030000000000011', now())`,
+    [
+      `igsi_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
     ],
   );
   return { id: organization.id };

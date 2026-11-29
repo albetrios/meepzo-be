@@ -44,6 +44,8 @@ export function buildTagDefinitions(
       "The organization's connected Instagram professional accounts — change their settings, and browse their posts and stories",
     'Instagram sending':
       "How an organization's Instagram accounts are sending: an account's sending status (waiting messages, stops, today's results) and the organization's monthly DM meter",
+    'Instagram analytics':
+      'Our own numbers of an Instagram account, automation or broadcast — DMs sent, replies, taps, emails and phones collected, new contacts and team response times — by day, week or month',
     Contact:
       "The people who interacted with the organization's Instagram accounts — list and erase",
     'Instagram Webhook':
@@ -96,6 +98,7 @@ export function buildTagDefinitions(
     'Channel account',
     'Instagram account',
     'Instagram sending',
+    'Instagram analytics',
     'Contact',
     'Instagram conversation',
     'Saved replies',

@@ -20,9 +20,20 @@ import {
 
 describe('the capability list and the plan switches (CA11, P83, P103)', () => {
   it('names exactly the plan switches billing has: the two sets agree (BL12)', () => {
-    const switches = Object.values(CHANNEL_FEATURES).map((requirement) => requirement.planSwitch);
+    const switches = Object.values(CHANNEL_FEATURES)
+      .map((requirement) => requirement.planSwitch)
+      .filter((planSwitch) => planSwitch !== null);
     expect(new Set(switches)).toEqual(new Set(PLAN_FEATURE_KEYS));
-    expect(new Set(CHANNEL_FEATURE_KEYS)).toEqual(new Set(PLAN_FEATURE_KEYS));
+    // `insights` is the one feature open on every plan, with no switch (feat-instagram-insights N-D1).
+    const switchedFeatures = CHANNEL_FEATURE_KEYS.filter(
+      (feature) => CHANNEL_FEATURES[feature].planSwitch !== null,
+    );
+    expect(new Set(switchedFeatures)).toEqual(new Set(PLAN_FEATURE_KEYS));
+    expect(CHANNEL_FEATURES.insights).toEqual({
+      permission: 'instagram_manage_insights',
+      planSwitch: null,
+      isMetaTestRequired: false,
+    });
   });
 
   it('describes every feature and gives every channel an entry', () => {

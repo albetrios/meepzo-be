@@ -28,11 +28,14 @@ TableGroup app {
   app.contacts
   app.instagram_account_settings
   app.instagram_accounts
+  app.instagram_analytics_day_counts
   app.instagram_attachments
   app.instagram_comments
   app.instagram_conversation_messages
   app.instagram_conversation_notes
   app.instagram_conversations
+  app.instagram_insight_snapshots
+  app.instagram_insight_snapshots_default
   app.instagram_media
   app.instagram_mentions
   app.instagram_messages
@@ -41,6 +44,7 @@ TableGroup app {
   app.instagram_send_lanes
   app.instagram_send_minute_counts
   app.instagram_send_stops
+  app.instagram_story_insights
   app.instagram_webhook_event_keys
   app.instagram_webhook_events
   app.message_month_counts
@@ -640,6 +644,30 @@ Note app.instagram_accounts {
   'RLS: enabled\nPolicies: instagram_accounts_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
+Table app.instagram_analytics_day_counts {
+  AND responses
+  automation_id bigint
+  broadcast_id bigint
+  channel_account_id bigint [not null]
+  day_date date [not null]
+  dms_sent >=
+  emails_collected int [not null]
+  instagram_media_id varchar(64)
+  links_tapped int [not null]
+  new_contacts int [not null]
+  organization_id bigint [not null]
+  phones_collected int [not null]
+  replies_received int [not null]
+  response_seconds_total bigint [not null]
+  responses int [not null]
+  slot smallint [not null]
+  updated_at timestamptz [not null]
+}
+
+Note app.instagram_analytics_day_counts {
+  'Partitioned BY RANGE (day_date)\nRLS: enabled\nPolicies: instagram_analytics_day_counts_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
 Table app.instagram_attachments {
   attachment_id varchar(1024) [not null]
   channel_account_id bigint [not null]
@@ -765,6 +793,34 @@ Table app.instagram_conversations {
 
 Note app.instagram_conversations {
   'RLS: enabled\nPolicies: instagram_conversations_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_insight_snapshots {
+  channel_account_id bigint [not null]
+  demographics jsonb
+  id bigint [increment, not null]
+  instagram_media_id varchar(64)
+  metrics jsonb [not null]
+  organization_id bigint [not null]
+  public_id varchar(28) [not null]
+  snapshot_date date [not null]
+  subject varchar(10) [not null]
+  taken_at timestamptz [not null]
+  indexes {
+    (id, snapshot_date) [pk]
+  }
+}
+
+Note app.instagram_insight_snapshots {
+  'Partitioned BY RANGE (snapshot_date)\nRLS: enabled\nPolicies: instagram_insight_snapshots_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_insight_snapshots_default {
+  _unparsed text [note: 'column list not parsed — see migrations']
+}
+
+Note app.instagram_insight_snapshots_default {
+  'Partitioned BY RANGE (received_at)\nRLS: not enabled'
 }
 
 Table app.instagram_media {
@@ -980,6 +1036,27 @@ Table app.instagram_send_stops {
 
 Note app.instagram_send_stops {
   'RLS: enabled\nPolicies: instagram_send_stops_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.instagram_story_insights {
+  channel_account_id bigint [not null]
+  id bigint [increment, not null]
+  instagram_story_id varchar(64) [not null]
+  media_type varchar(20)
+  metrics jsonb [not null]
+  organization_id bigint [not null]
+  permalink text
+  public_id varchar(28) [not null]
+  received_at timestamptz [not null]
+  story_posted_at timestamptz
+  updated_at timestamptz [not null]
+  indexes {
+    (id, received_at) [pk]
+  }
+}
+
+Note app.instagram_story_insights {
+  'RLS: enabled\nPolicies: instagram_story_insights_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.instagram_webhook_event_keys {

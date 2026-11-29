@@ -94,6 +94,10 @@ stays here (`InstagramAccountErasureService`).
 - `instagram-mention/` — nested: @mentions `app.instagram_mentions` (feat-instagram-engage § 2) — stored from Meta's
   `mentions` webhook, routes 180 (the list) and 181 (tagged media, read live), the `mention` trigger
   ([overview](instagram-mention/instagram-mention.overview.md))
+- `instagram-insight/` — nested: Meta's numbers `app.instagram_insight_snapshots` (feat-instagram-insights § 2) — the
+  daily snapshot of the account and its posts, routes 185–187, never read from Meta on a route; with its nested
+  `instagram-story-insight/` — the ended stories' numbers `app.instagram_story_insights` from the `story_insights`
+  webhook, route 188 ([overview](instagram-insight/instagram-insight.overview.md))
 - `instagram-account-error.util.ts` — the shared route errors (`instagram_not_connected`,
   `instagram_reconnect_required`, `instagram_unavailable` with `Retry-After`), built once for the account routes, route 3, the pickers and
   Meta's callbacks

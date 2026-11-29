@@ -1,5 +1,6 @@
 import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { ChannelAccountChannel } from './channel-account.constants.js';
+import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 
 /**
  * The per-channel capability list and the feature catalogue the one feature check reads
@@ -8,8 +9,8 @@ import type { ChannelAccountChannel } from './channel-account.constants.js';
  * @remarks
  * Code constants (P4): a later channel adds its entry to {@link CHANNEL_CAPABILITIES} and nothing
  * else changes. Each feature of {@link CHANNEL_FEATURES} reads exactly one plan switch of billing's
- * `PLAN_FEATURE_KEYS` (P83) — a unit test pins that the two sets agree; a new feature key is a new
- * billing migration (P103).
+ * `PLAN_FEATURE_KEYS` (P83), or none when it is open on every plan (`insights`, N-D1) — a unit test
+ * pins that the sets agree; a new plan switch is a new billing migration (P103).
  */
 
 /** The features an automation, a broadcast or a setting may use (CA11) — one plan switch each (P83). */
@@ -25,6 +26,8 @@ export const CHANNEL_FEATURE_KEYS = [
   'extra_delay',
   'starter_questions',
   'mark_seen',
+  // Meta's account, post and story numbers (feat-instagram-insights IN1) — open on every plan (N-D1).
+  'insights',
 ] as const;
 
 /** One value of {@link CHANNEL_FEATURE_KEYS}. */
@@ -82,8 +85,11 @@ export const CHANNEL_CAPABILITIES: Readonly<Record<ChannelAccountChannel, Channe
 export interface ChannelFeatureRequirement {
   /** The connection permission it needs, or `null` when the connect's own permissions suffice. */
   readonly permission: string | null;
-  /** The plan switch it reads (P83) — one of billing's `PLAN_FEATURE_KEYS`. */
-  readonly planSwitch: PlanFeatureKey;
+  /**
+   * The plan switch it reads (P83) — one of billing's `PLAN_FEATURE_KEYS`; `null` when the feature is
+   * open on every plan (`insights`, feat-instagram-insights N-D1), so the plan step never refuses it.
+   */
+  readonly planSwitch: PlanFeatureKey | null;
   /** Whether Meta's test must have passed first (P36) — checked against the sending settings file's `APP_UNTESTED_META_FEATURES` (P36). */
   readonly isMetaTestRequired: boolean;
 }
@@ -136,6 +142,12 @@ export const CHANNEL_FEATURES: Readonly<Record<ChannelFeature, ChannelFeatureReq
     permission: 'instagram_manage_messages',
     planSwitch: 'mark_seen',
     isMetaTestRequired: true,
+  },
+  // The optional login permission (IN1, N-D2): refused `permission_not_granted`, fix `reconnect`.
+  insights: {
+    permission: META_INSIGHTS_PERMISSION,
+    planSwitch: null,
+    isMetaTestRequired: false,
   },
 };
 

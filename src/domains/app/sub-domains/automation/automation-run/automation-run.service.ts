@@ -6,6 +6,8 @@ import {
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type {
+  AnalyticsDayCountPort,
+  AnalyticsDayCountValues,
   ChannelActivityCursor,
   ChannelAnswerDelay,
   ChannelMessageResultInput,
@@ -156,6 +158,11 @@ export interface AutomationRunServiceDependencies {
    * recipient row when no other run of hers is open. Absent → nothing (unit tests).
    */
   runEndedHook?: AutomationRunEndedHook;
+  /**
+   * A tap, an email or a phone `+1` on the account's day (feat-instagram-insights AN1, WC-4) — in
+   * the commit that saves the run event, with the run's automation and post. Absent → nothing.
+   */
+  dayCounts?: AnalyticsDayCountPort;
 }
 
 /**
@@ -1282,6 +1289,7 @@ export class AutomationRunService {
         await unit.runEvents.insertMany([
           { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'follow_tapped' },
         ]);
+        await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
         await this.updateCommentLog({
           unit,
           run,
@@ -1319,6 +1327,7 @@ export class AutomationRunService {
     await unit.runEvents.insertMany([
       { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'hello_tapped' },
     ]);
+    await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
     return handlingResult({ outcome: 'tap_kept', runPublicIds: [run.public_id] });
   }
 
@@ -1334,6 +1343,30 @@ export class AutomationRunService {
       runKeyOf({ organizationId: unit.organizationId, run }),
     );
     return events.find((event) => event.event_type === 'hello_tapped') ?? null;
+  }
+
+  /**
+   * A run event's `+1` on the account's day (feat-instagram-insights AN1, WC-4): in the unit that
+   * saved the event, with the run's automation and the post it started from.
+   */
+  private async countRunDay({
+    unit,
+    run,
+    counts,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    counts: Partial<AnalyticsDayCountValues>;
+  }): Promise<void> {
+    await this.dependencies.dayCounts?.({
+      databaseHandle: unit.databaseHandle,
+      organizationId: unit.organizationId,
+      channelAccountId: unit.channelAccountId,
+      contactId: unit.contact.id,
+      automationId: run.automation_id,
+      instagramMediaId: run.trigger_instagram_media_id,
+      counts,
+    });
   }
 
   /**
@@ -1413,6 +1446,7 @@ export class AutomationRunService {
       await unit.runEvents.insertMany([
         { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'hello_tapped' },
       ]);
+      await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
     }
     await this.dependencies.countService.increment({
       scope: unit.scope,
@@ -1522,6 +1556,11 @@ export class AutomationRunService {
         eventType: part === 'email' ? 'email_received' : 'phone_received',
       },
     ]);
+    await this.countRunDay({
+      unit,
+      run,
+      counts: part === 'email' ? { emails_collected: 1 } : { phones_collected: 1 },
+    });
     await this.updateCommentLog({
       unit,
       run,

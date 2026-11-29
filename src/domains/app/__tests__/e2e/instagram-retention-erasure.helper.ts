@@ -834,6 +834,21 @@ export async function writeMentionHistory(organizationId: number): Promise<void>
 }
 
 /**
+ * One account snapshot and one ended story's numbers per account (feat-instagram-insights R2, R3) —
+ * so the organization delete is seen removing Meta's numbers too.
+ */
+export async function writeInsightsHistory(organizationId: number): Promise<void> {
+  await operatorQuery`
+    INSERT INTO app.instagram_insight_snapshots (public_id, organization_id, channel_account_id, subject, snapshot_date)
+    SELECT 'igis_' || lpad(id::text, 21, '0'), organization_id, id, 'account', current_date
+      FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
+  await operatorQuery`
+    INSERT INTO app.instagram_story_insights (public_id, organization_id, channel_account_id, instagram_story_id, received_at)
+    SELECT 'igsi_' || lpad(id::text, 21, '0'), organization_id, id, (18030000000000000 + id)::text, now()
+      FROM app.channel_accounts WHERE organization_id = ${organizationId}`;
+}
+
+/**
  * One comment and one caption mention by `person`, linked to her contact, and one caption mention she
  * wrote before she was a contact (feat-instagram-engage R7) — so the contact erase is seen emptying
  * both tables' text and name (IC5, IM5), and only hers.

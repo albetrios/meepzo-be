@@ -192,6 +192,9 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'instagram_comments',
       'instagram_conversation_messages',
       'instagram_mentions',
+      'instagram_analytics_day_counts',
+      'instagram_insight_snapshots',
+      'instagram_story_insights',
       'automation_run_events',
       'automation_runs',
     ]);
@@ -230,6 +233,16 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     const oldConversationMonth = monthStart(-14);
     const oldConversationMonthDay = oldConversationMonth.toISOString().slice(0, 10);
     await operatorQuery`SELECT app.fn_create_monthly_partitions('app.instagram_conversation_messages'::regclass, ${oldConversationMonthDay}::date, ${oldConversationMonthDay}::date)`;
+    // The insights' tables keep 13 months (K3): their old part is 15 months back.
+    const oldInsightsMonth = monthStart(-15);
+    const oldInsightsMonthDay = oldInsightsMonth.toISOString().slice(0, 10);
+    for (const table of [
+      'app.instagram_analytics_day_counts',
+      'app.instagram_insight_snapshots',
+      'app.instagram_story_insights',
+    ]) {
+      await operatorQuery`SELECT app.fn_create_monthly_partitions(${table}::regclass, ${oldInsightsMonthDay}::date, ${oldInsightsMonthDay}::date)`;
+    }
     await makeRunMonthParts(oldMonth);
     const oldDayParts = [
       'instagram_webhook_events',
@@ -243,6 +256,9 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       monthPart('instagram_comments', oldMonth),
       monthPart('instagram_mentions', oldMonth),
       monthPart('instagram_conversation_messages', oldConversationMonth),
+      monthPart('instagram_analytics_day_counts', oldInsightsMonth),
+      monthPart('instagram_insight_snapshots', oldInsightsMonth),
+      monthPart('instagram_story_insights', oldInsightsMonth),
       monthPart('automation_run_events', oldMonth),
       monthPart('automation_runs', oldMonth),
     ];
@@ -425,7 +441,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     expect(await partExists(monthPart('automation_runs', farMonth))).toBe(false);
   });
 
-  it('runs for the maintenance role only, on the ten tables only, with the S17 floors', async () => {
+  it('runs for the maintenance role only, on the thirteen tables only, with the S17 floors', async () => {
     await withOperatorTransaction(async (transaction) => {
       await transaction`SET LOCAL ROLE meepzo_be_app`;
       await expect(

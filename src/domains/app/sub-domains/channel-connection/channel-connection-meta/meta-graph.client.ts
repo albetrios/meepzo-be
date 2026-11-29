@@ -15,6 +15,7 @@ import {
   buildOutboundFetchOptions,
   outboundFetchJsonWithHeaders,
 } from '@/infrastructure/outbound/index.js';
+import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import { getEnv } from '@/shared/config/env.config.js';
 import {
   INSTAGRAM_ID_REGEX,
@@ -35,7 +36,8 @@ export const META_GRAPH_VERSION = 'v27.0';
 export const META_GRAPH_BASE_URL = 'https://graph.facebook.com';
 /**
  * The eight webhook fields every connected account is subscribed to (feat-instagram-dm-sending WC-30,
- * plan §25.7): Meta lets them differ per app, never per account.
+ * plan §25.7) — plus {@link INSTAGRAM_INSIGHTS_WEBHOOK_FIELD} for an account that granted
+ * `instagram_manage_insights` ({@link instagramWebhookFieldsFor}, feat-instagram-insights N-D13).
  */
 export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
   'comments',
@@ -50,6 +52,24 @@ export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
   // WC-2 — ROUTE row R6).
   'mentions',
 ] as const;
+
+/**
+ * An ended story's final numbers (feat-instagram-insights IN4, WC-2 — ROUTE row R9): subscribed only
+ * for an account that granted `instagram_manage_insights` (N-D13) — whether Meta takes the field
+ * without it is unverified (owner test NO1), so an account without it never asks.
+ */
+export const INSTAGRAM_INSIGHTS_WEBHOOK_FIELD = 'story_insights';
+
+/**
+ * The webhook fields one account is subscribed to (WC-30, N-D13): the eight of
+ * {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}, plus `story_insights` when its granted scopes hold
+ * `instagram_manage_insights`. Pure.
+ */
+export function instagramWebhookFieldsFor(grantedScopes: readonly string[]): readonly string[] {
+  return grantedScopes.includes(META_INSIGHTS_PERMISSION)
+    ? [...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS, INSTAGRAM_INSIGHTS_WEBHOOK_FIELD]
+    : INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS;
+}
 
 /** An Instagram professional account's profile fields (the pick's read, the profile refresh). */
 const INSTAGRAM_ACCOUNT_PROFILE_FIELDS =
@@ -712,6 +732,155 @@ export async function readInstagramMentionedComment({
   };
 }
 
+/** One metric of an `/insights` answer: its name and, when Meta sent one, its whole-number value. */
+function readInsightMetricValue(item: Record<string, unknown>): number | null {
+  const total = readAnswerObject(item.total_value).value;
+  if (typeof total === 'number' && Number.isFinite(total)) return total;
+  const values = Array.isArray(item.values) ? item.values : [];
+  const last = readAnswerObject(values.at(-1)).value;
+  return typeof last === 'number' && Number.isFinite(last) ? last : null;
+}
+
+/**
+ * An `/insights` answer as name → number (feat-instagram-insights IN3): each `data[]` item's
+ * `total_value.value`, else its last `values[].value`; an item without a name or a number is left out.
+ */
+function readInsightMetrics(answer: InstagramGraphListAnswer): Record<string, number> {
+  if (!Array.isArray(answer.data)) {
+    throw buildMetaGraphMalformedAnswerError({ operation: '/insights', missing: 'data' });
+  }
+  const metrics: Record<string, number> = {};
+  for (const entry of answer.data) {
+    const item = readAnswerObject(entry);
+    const name = readAnswerText(item.name);
+    const value = readInsightMetricValue(item);
+    if (name !== null && value !== null) metrics[name] = value;
+  }
+  return metrics;
+}
+
+/**
+ * Reads an account's numbers of one day (`GET /{ig-user-id}/insights`, feat-instagram-insights IN2,
+ * IN3) — the daily snapshot's account read.
+ *
+ * @remarks
+ * - **Algorithm:** one call: `metric=<the names>&period=day&metric_type=total_value&since&until` (Unix
+ *   seconds of the day's start and end), the token in the `Authorization` header.
+ * - **Failure modes:** `MetaGraphApiError` (`auth` — the permission or token refused; `throttled` /
+ *   `outage`); no `data` list → `outage`.
+ * - **Side effects:** one Instagram call; nothing is stored here.
+ * - **Notes:** ⚠️ the metric names and periods are unverified against Meta (owner test NO1).
+ */
+export async function readInstagramAccountInsights({
+  encryptedAccessToken,
+  instagramUserId,
+  metrics,
+  since,
+  until,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  metrics: readonly string[];
+  /** The day's start, Unix seconds. */
+  since: number;
+  /** The day's end, Unix seconds. */
+  until: number;
+} & MetaGraphCallTracing): Promise<Record<string, number>> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramUserId)}/insights`,
+    query: {
+      metric: metrics.join(','),
+      period: 'day',
+      metric_type: 'total_value',
+      since: String(since),
+      until: String(until),
+    },
+    requestId,
+    recordUsage,
+  });
+  return readInsightMetrics(answer);
+}
+
+/**
+ * Reads an account's audience (`GET /{ig-user-id}/insights?metric=follower_demographics`,
+ * feat-instagram-insights IN3) — on the account snapshot only.
+ *
+ * @remarks
+ * - **Algorithm:** one call per breakdown would cost four; one call asks every breakdown and the answer's
+ *   `total_value.breakdowns` is kept as Meta sent it, by metric name.
+ * - **Failure modes:** `MetaGraphApiError`; Meta holds the audience back below its follower
+ *   threshold — an answer without data reads as `null`.
+ * - **Side effects:** one Instagram call.
+ * - **Notes:** ⚠️ unverified against Meta (owner test NO1); the caller fails open (no demographics).
+ */
+export async function readInstagramAccountDemographics({
+  encryptedAccessToken,
+  instagramUserId,
+  breakdowns,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramUserId: string;
+  breakdowns: readonly string[];
+} & MetaGraphCallTracing): Promise<Record<string, unknown> | null> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramUserId)}/insights`,
+    query: {
+      metric: 'follower_demographics',
+      period: 'lifetime',
+      metric_type: 'total_value',
+      breakdown: breakdowns.join(','),
+    },
+    requestId,
+    recordUsage,
+  });
+  const demographics: Record<string, unknown> = {};
+  for (const entry of Array.isArray(answer.data) ? answer.data : []) {
+    const item = readAnswerObject(entry);
+    const name = readAnswerText(item.name);
+    const breakdownList = readAnswerObject(item.total_value).breakdowns;
+    if (name !== null && Array.isArray(breakdownList)) demographics[name] = breakdownList;
+  }
+  return Object.keys(demographics).length === 0 ? null : demographics;
+}
+
+/**
+ * Reads one post's or reel's numbers so far (`GET /{media-id}/insights`, feat-instagram-insights IN2,
+ * IN3) — the daily snapshot's post read.
+ *
+ * @remarks
+ * - **Algorithm:** one call: `metric=<the names>`, the token in the `Authorization` header.
+ * - **Failure modes:** `MetaGraphApiError` — a metric Meta does not offer for this media type is a
+ *   `validation` refusal the caller skips; no `data` list → `outage`.
+ * - **Side effects:** one Instagram call.
+ * - **Notes:** ⚠️ the metric names are unverified against Meta (owner test NO1).
+ */
+export async function readInstagramMediaInsights({
+  encryptedAccessToken,
+  instagramMediaId,
+  metrics,
+  requestId,
+  recordUsage,
+}: {
+  encryptedAccessToken: string;
+  instagramMediaId: string;
+  metrics: readonly string[];
+} & MetaGraphCallTracing): Promise<Record<string, number>> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken,
+    path: `${encodeURIComponent(instagramMediaId)}/insights`,
+    query: { metric: metrics.join(',') },
+    requestId,
+    recordUsage,
+  });
+  return readInsightMetrics(answer);
+}
+
 /**
  * Reads one post by its Instagram media id — the post a comment arrived on, stored the first time
  * (WH13, IA17).
@@ -872,13 +1041,14 @@ function assertInstagramSuccessAnswer({
 }
 
 /**
- * Subscribes the account to the eight webhook fields of {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}
- * (`POST /{instagram_user_id}/subscribed_apps`, WC-30, IA8).
+ * Subscribes the account to its webhook fields ({@link instagramWebhookFieldsFor} of its granted
+ * scopes — `POST /{instagram_user_id}/subscribed_apps`, WC-30, IA8, N-D13).
  *
  * @remarks
  * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps?subscribed_fields=comments,live_comments,
- *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions` with the token in the
- *   `Authorization` header; Instagram answers `{ success: true }`.
+ *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions`
+ *   (`,story_insights` with `instagram_manage_insights`) with the token in the `Authorization`
+ *   header; Instagram answers `{ success: true }`.
  * - **Failure modes:** `MetaGraphApiError`; any answer but `success: true` → `outage`.
  * - **Side effects:** one Instagram call — Meta starts sending this account's events.
  * - **Notes:** safe to repeat. The connect logs a failure and never fails on it.
@@ -886,13 +1056,17 @@ function assertInstagramSuccessAnswer({
 export async function subscribeInstagramWebhookFields({
   encryptedAccessToken,
   instagramUserId,
+  grantedScopes,
   requestId,
   recordUsage,
-}: InstagramWebhookSubscriptionOptions): Promise<void> {
+}: InstagramWebhookSubscriptionOptions & {
+  /** The account's granted scopes — `story_insights` only with `instagram_manage_insights` (N-D13). */
+  grantedScopes: readonly string[];
+}): Promise<void> {
   const answer = await callMetaGraphWithToken<{ success?: unknown }>({
     encryptedAccessToken,
     path: `${encodeURIComponent(instagramUserId)}/subscribed_apps`,
-    query: { subscribed_fields: INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.join(',') },
+    query: { subscribed_fields: instagramWebhookFieldsFor(grantedScopes).join(',') },
     method: 'POST',
     requestId,
     recordUsage,

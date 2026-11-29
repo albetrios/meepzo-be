@@ -5,6 +5,9 @@ import { instagramAccountSettingsRoutes } from './sub-domains/instagram-account/
 import { instagramMediaRoutes } from './sub-domains/instagram-account/instagram-media/instagram-media.routes.js';
 import { instagramCommentRoutes } from './sub-domains/instagram-account/instagram-comment/instagram-comment.routes.js';
 import { instagramMentionRoutes } from './sub-domains/instagram-account/instagram-mention/instagram-mention.routes.js';
+import { instagramAnalyticsRoutes } from './sub-domains/instagram-analytics/instagram-analytics.routes.js';
+import { instagramInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-insight.routes.js';
+import { instagramStoryInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.routes.js';
 import { channelConnectionMetaCallbackRoutes } from './sub-domains/channel-connection/channel-connection-meta-callback.routes.js';
 import { contactRoutes } from './sub-domains/contact/contact.routes.js';
 import { instagramWebhookRoutes } from './sub-domains/instagram-webhook/instagram-webhook.routes.js';
@@ -52,6 +55,9 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(instagramMediaRoutes(appDomain.instagramMediaService));
   await app.register(instagramCommentRoutes(appDomain.instagramCommentService));
   await app.register(instagramMentionRoutes(appDomain.instagramMentionService));
+  await app.register(instagramAnalyticsRoutes(appDomain.instagramAnalyticsService));
+  await app.register(instagramInsightRoutes(appDomain.instagramInsightService));
+  await app.register(instagramStoryInsightRoutes(appDomain.instagramStoryInsightService));
   await app.register(instagramSendingRoutes(appDomain.instagramSendingService));
   await app.register(contactRoutes(appDomain.contactService));
   await app.register(automationRoutes({ automationService: appDomain.automationService }));

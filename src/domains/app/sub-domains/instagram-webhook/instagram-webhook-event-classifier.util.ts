@@ -516,9 +516,67 @@ function classifyMentionChange({
   };
 }
 
+/** What a saved `story_insight` event names (feat-instagram-insights IN4): the story and its numbers. */
+export interface InstagramWebhookStoryInsight {
+  instagramStoryId: string;
+  /** Every numeric field of the change's `value` but `media_id` — whole numbers ≥ 0, as sent. */
+  metrics: Record<string, number>;
+}
+
+/** The numeric fields of a `story_insights` value but its id — whole numbers ≥ 0 only. */
+function readStoryInsightMetrics(value: MetaObject): Record<string, number> {
+  const metrics: Record<string, number> = {};
+  for (const [name, metric] of Object.entries(value)) {
+    if (name === 'media_id') continue;
+    if (typeof metric === 'number' && Number.isSafeInteger(metric) && metric >= 0) {
+      metrics[name] = metric;
+    }
+  }
+  return metrics;
+}
+
+/**
+ * Reads a saved `story_insight` event's payload (the `story_insights` change item, WC-3): `null`
+ * without a valid story id. Pure. ⚠️ The payload is unverified against Meta (owner test NO1).
+ */
+export function readInstagramWebhookStoryInsight(
+  payload: unknown,
+): InstagramWebhookStoryInsight | null {
+  const value = asMetaObject(asMetaObject(payload)?.value);
+  const instagramStoryId = readInstagramWebhookUserId(value?.media_id);
+  if (value === null || instagramStoryId === null) return null;
+  return { instagramStoryId, metrics: readStoryInsightMetrics(value) };
+}
+
+/**
+ * A `story_insights` change (feat-instagram-insights IN4): an ended story's final numbers —
+ * `story_insight:<media_id>` `received`, no contact; `null` without a valid story id (the change then
+ * falls to `unknown`).
+ */
+function classifyStoryInsightChange({
+  value,
+  item,
+  occurredAt,
+}: {
+  value: MetaObject | null;
+  item: MetaObject;
+  occurredAt: Date | null;
+}): ClassifiedInstagramWebhookEvent | null {
+  const instagramStoryId = readInstagramWebhookUserId(value?.media_id);
+  if (instagramStoryId === null) return null;
+  return {
+    eventKind: 'story_insight',
+    eventKey: buildInstagramWebhookEventKey({ prefix: 'story_insight', parts: [instagramStoryId] }),
+    kindSkipReason: null,
+    contactInstagramUserId: null,
+    occurredAt,
+    payload: item,
+  };
+}
+
 /**
  * A `changes[]` item: a comment or a Live comment, a `messages` change (a DM, D18), a `mentions`
- * change, or any other field.
+ * change, a `story_insights` change, or any other field.
  */
 function classifyChangeItem({
   item,
@@ -535,6 +593,10 @@ function classifyChangeItem({
   if (field === 'mentions') {
     const mention = classifyMentionChange({ value, item, occurredAt });
     if (mention !== null) return mention;
+  }
+  if (field === 'story_insights') {
+    const storyInsight = classifyStoryInsightChange({ value, item, occurredAt });
+    if (storyInsight !== null) return storyInsight;
   }
   const commentKind = Object.hasOwn(COMMENT_CHANGE_KINDS, field)
     ? COMMENT_CHANGE_KINDS[field]
@@ -576,7 +638,8 @@ function classifyChangeItem({
  *   Unified Login), `live_comments` → `live_comment:<value.id>` (either skipped `own_comment` when `from.id` is the account itself,
  *   P24), `messages` → read as a `messaging[]` item (D18), `mentions` → `mention:<media_id>` or
  *   `mention:<media_id>:<comment_id>` `received`, no contact (feat-instagram-engage IM1; without a
- *   media id it falls to the next rule), any other field →
+ *   media id it falls to the next rule), `story_insights` → `story_insight:<media_id>` `received`, no
+ *   contact (feat-instagram-insights IN4; without a media id it falls to the next rule), any other field →
  *   `change:<field>:<SHA-256 of value>`, skipped `unsupported`. A `messaging[]` item — a read
  *   receipt → `seen:<read.mid>` `received` (feat-instagram-inbox R11; without `read.mid` → `null`); a message (a handoff notice — `admin_text` / `handoff_reason` →
  *   `handoff:<mid>` skipped `unsupported`; `is_echo`, `is_self` or sent by the account → `echo:<mid>`

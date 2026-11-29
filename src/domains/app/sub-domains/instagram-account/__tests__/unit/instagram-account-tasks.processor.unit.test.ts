@@ -1,8 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { accountRepository, tokenRepository, instagramClient, taskQueue } = vi.hoisted(() => ({
+const {
+  accountRepository,
+  tokenRepository,
+  channelAccountRepository,
+  connectionRepository,
+  instagramClient,
+  taskQueue,
+} = vi.hoisted(() => ({
   accountRepository: { findByPublicIdInOrganization: vi.fn() },
   tokenRepository: { findByConnection: vi.fn() },
+  channelAccountRepository: { findById: vi.fn() },
+  connectionRepository: { findByIds: vi.fn() },
   instagramClient: {
     subscribeInstagramWebhookFields: vi.fn(),
     readInstagramWebhookSubscribedFields: vi.fn(),
@@ -50,6 +59,22 @@ vi.mock('@/domains/app/sub-domains/instagram-account/instagram-account.repositor
 vi.mock(
   '@/domains/app/sub-domains/channel-connection/channel-connection-token.repository.js',
   () => ({ createWorkerChannelConnectionTokenRepository: () => tokenRepository }),
+);
+
+vi.mock(
+  '@/domains/app/sub-domains/channel-account/channel-account.repository.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    createWorkerChannelAccountRepository: () => channelAccountRepository,
+  }),
+);
+
+vi.mock(
+  '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    createWorkerChannelConnectionRepository: () => connectionRepository,
+  }),
 );
 
 vi.mock(
@@ -198,6 +223,7 @@ const ALL_FIELDS = [
   'message_reactions',
   'messaging_seen',
   'mentions',
+  'story_insights',
 ];
 
 beforeEach(() => {
@@ -205,6 +231,17 @@ beforeEach(() => {
   isNoticeWired = true;
   accountRepository.findByPublicIdInOrganization.mockResolvedValue(connectedAccount());
   tokenRepository.findByConnection.mockResolvedValue({ encryptedAccessToken: 'v1:ciphertext' });
+  // The account's own scopes unset: the connection's stand for it, `instagram_manage_insights` granted.
+  channelAccountRepository.findById.mockResolvedValue({ scopes: null });
+  connectionRepository.findByIds.mockResolvedValue([
+    {
+      scopes: [
+        'instagram_business_basic',
+        'instagram_manage_messages',
+        'instagram_manage_insights',
+      ],
+    },
+  ]);
   instagramClient.subscribeInstagramWebhookFields.mockResolvedValue(undefined);
   instagramClient.setInstagramIceBreakers.mockResolvedValue(undefined);
   instagramClient.deleteInstagramIceBreakers.mockResolvedValue(undefined);
@@ -217,7 +254,7 @@ beforeEach(() => {
 });
 
 describe('the account set-up (WC-30, AC-1.7)', () => {
-  it('subscribes the eight fields, stamps the account, writes its starter questions and probes once', async () => {
+  it('subscribes the nine fields (story_insights with instagram_manage_insights), stamps the account, writes its starter questions and probes once', async () => {
     listLiveStarterQuestions.mockResolvedValue([
       { automationPublicId: 'aut_one', questions: ['Price?', 'Shipping?'] },
     ]);
@@ -227,6 +264,11 @@ describe('the account set-up (WC-30, AC-1.7)', () => {
       messageAccess: 'on',
     });
     expect(instagramClient.subscribeInstagramWebhookFields).toHaveBeenCalledTimes(1);
+    expect(instagramClient.subscribeInstagramWebhookFields).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grantedScopes: expect.arrayContaining(['instagram_manage_insights']),
+      }),
+    );
     expect(extensionService.recordWebhookSubscribed).toHaveBeenCalledWith({
       scope: { organizationPublicId: ORGANIZATION_PUBLIC_ID, source: 'job' },
       instagramAccount: { organizationId: 7, instagramAccountId: 41 },
@@ -503,6 +545,33 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
       organizationPublicId: ORGANIZATION_PUBLIC_ID,
       channelAccountPublicId: ACCOUNT_PUBLIC_ID,
     });
+  });
+
+  it('without instagram_manage_insights expects the eight fields: story_insights off is all on (N-D13)', async () => {
+    connectionRepository.findByIds.mockResolvedValue([
+      { scopes: ['instagram_business_basic', 'instagram_manage_messages'] },
+    ]);
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'story_insights'),
+    );
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed', recovered: false });
+    expect(taskQueue.enqueueInstagramTask).not.toHaveBeenCalled();
+  });
+
+  it('a later instagram_manage_insights grant finds story_insights missing and sets the account up again (N-D13)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({
+      scopes: ['instagram_business_basic', 'instagram_manage_insights'],
+    });
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'story_insights'),
+    );
+    await expect(check()).resolves.toEqual({
+      outcome: 'resubscribing',
+      missingFields: ['story_insights'],
+    });
+    expect(taskQueue.enqueueInstagramTask).toHaveBeenCalledWith(
+      expect.objectContaining({ jobName: INSTAGRAM_ACCOUNT_SETUP_JOB_NAME }),
+    );
   });
 
   it('leaves a not-yet-subscribed account to its set-up tries', async () => {

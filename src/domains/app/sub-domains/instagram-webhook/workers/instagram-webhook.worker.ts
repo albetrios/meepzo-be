@@ -24,6 +24,8 @@ import { INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME } from './instagram-webhook-reclaim.
 import { runInstagramWebhookReclaimJob } from './instagram-webhook-reclaim.processor.js';
 import { INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME } from './instagram-missed-comment-check.constants.js';
 import { runInstagramMissedCommentSweepJob } from './instagram-missed-comment-check.processor.js';
+import { INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
+import { runInstagramInsightSnapshotSweepJob } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
 import { AUTOMATION_BACKFILL_WATCH_JOB_NAME } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.constants.js';
 import { runAutomationBackfillWatchJob } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.processor.js';
 import { AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.constants.js';
@@ -77,7 +79,9 @@ export interface InstagramWebhookWorkerServices {
  * - **Algorithm:** routes on `job.name` — the pick-up ({@link INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME},
  *   no payload) runs {@link runInstagramWebhookReclaimJob}; the missed-comment sweep
  *   ({@link INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME}, no payload) runs
- *   {@link runInstagramMissedCommentSweepJob}; the watch ({@link AUTOMATION_BACKFILL_WATCH_JOB_NAME})
+ *   {@link runInstagramMissedCommentSweepJob}; the hourly insight snapshot sweep
+ *   ({@link INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME}) runs {@link runInstagramInsightSnapshotSweepJob}
+ *   (feat-instagram-insights WC-1); the watch ({@link AUTOMATION_BACKFILL_WATCH_JOB_NAME})
  *   and the linking sweep ({@link AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME}) run their
  *   channel-neutral processors with Instagram's task enqueues; the owners' problem emails
  *   ({@link INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME}) and the month notices' backup check
@@ -116,6 +120,11 @@ export function createInstagramWebhookWorker({
       // The 30-minute missed-comment sweep rides this queue too; its looks run on `instagram-tasks`.
       if (job.name === INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME) {
         return runInstagramMissedCommentSweepJob();
+      }
+      // The hourly insight snapshot sweep rides this queue too; its snapshots run on
+      // `instagram-tasks` (feat-instagram-insights WC-1).
+      if (job.name === INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME) {
+        return runInstagramInsightSnapshotSweepJob();
       }
       // The automations' two channel-neutral sweeps ride this queue too (R41): the 10-minute
       // past-comments watch (WC-41) and the 15-minute "next post" linking (WC-43); their work runs

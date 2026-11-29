@@ -122,6 +122,27 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": {
     "model": "organization"
   },
+  "GET /api/v1/app/analytics/channel-accounts/:channel_account_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/analytics/automations/:automation_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/analytics/broadcasts/:broadcast_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/stories": {
+    "model": "organization"
+  },
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": {
     "model": "organization"
   },

@@ -173,6 +173,22 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapUncountedPaginated(schemas.instagramStorySchema, [schemas.instagramStoryExample]),
     example: null,
   },
+  // ── Our own analytics (feat-instagram-insights routes 182–184) ──
+  'GET /api/v1/app/analytics/channel-accounts/{channel_account_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramAnalyticsSchema, schemas.instagramAnalyticsExample),
+    example: null,
+  },
+  'GET /api/v1/app/analytics/automations/{automation_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramAnalyticsSchema, schemas.instagramAnalyticsExample),
+    example: null,
+  },
+  'GET /api/v1/app/analytics/broadcasts/{broadcast_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.instagramAnalyticsSchema, schemas.instagramAnalyticsExample),
+    example: null,
+  },
   // ── Mentions and tagged media (feat-instagram-engage routes 180–181) ──
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/mentions': {
     statusCode: 200,
@@ -186,6 +202,44 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapUncountedPaginated(schemas.instagramTaggedMediaSchema, [
       schemas.instagramTaggedMediaExample,
     ]),
+    example: null,
+  },
+  // ── Meta's numbers (feat-instagram-insights routes 185–188), with meta.insights_status ──
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramAccountInsightsSchema,
+      schemas.instagramAccountInsightsExample,
+      schemas.instagramInsightsMetaProperties,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/media': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(
+      schemas.instagramMediaInsightSchema,
+      [schemas.instagramMediaInsightExample],
+      schemas.instagramInsightsMetaProperties,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/media/{instagram_media_id}':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(
+        schemas.instagramMediaInsightDetailSchema,
+        schemas.instagramMediaInsightDetailExample,
+        schemas.instagramInsightsMetaProperties,
+      ),
+      example: null,
+    },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/insights/stories': {
+    statusCode: 200,
+    schema: wrapUncountedPaginated(
+      schemas.instagramStoryInsightSchema,
+      [schemas.instagramStoryInsightExample],
+      schemas.instagramInsightsMetaProperties,
+    ),
     example: null,
   },
   // ── Meta callbacks (PUBLIC, signed_request; route 17 outside the envelope, MC16) ──

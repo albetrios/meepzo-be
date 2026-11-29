@@ -53,6 +53,13 @@ export const META_PERMISSION_NAMES_MAX = 20;
 export const META_ADS_PERMISSION = 'ads_read';
 
 /**
+ * The optional permission of Meta's numbers (feat-instagram-insights IN1, N-D2): the connect works
+ * without it; the capability read (route 153) refuses `insights` with `permission_not_granted` and the
+ * fix `reconnect`, and the daily snapshot makes no call for an account without it.
+ */
+export const META_INSIGHTS_PERMISSION = 'instagram_manage_insights';
+
+/**
  * The ad picker's `meta.ad_access` (MC13): `granted` when the connection holds `ads_read`, `missing`
  * when it does not (or Meta says it does not) — the list is then empty and the screen offers
  * "Connect an ad account", never an error.

@@ -69,6 +69,12 @@ const ORG_SCOPED_TABLES = [
   // The comment inbox (feat-instagram-engage R1): the sweep arm in USING only (K3).
   { schemaName: 'app', tableName: 'instagram_comments' },
   { schemaName: 'app', tableName: 'instagram_mentions' },
+  // Our analytics day counts (feat-instagram-insights R1) carry the same arm but no id column, as
+  // the send counters: their isolation is in instagram-sending-rls.security.test.ts, the policy
+  // shape (WITH CHECK without the arm) in `validate:rls-policies`.
+  // Meta's numbers (feat-instagram-insights R2, R3): the sweep arm in USING only (K3).
+  { schemaName: 'app', tableName: 'instagram_insight_snapshots' },
+  { schemaName: 'app', tableName: 'instagram_story_insights' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

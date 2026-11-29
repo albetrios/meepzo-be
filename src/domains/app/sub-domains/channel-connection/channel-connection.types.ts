@@ -289,7 +289,7 @@ export interface ChannelConnectionAccountPort {
     options: ChannelConnectionAccountScope & { channelConnectionId: number },
   ): Promise<number>;
   /**
-   * After commit: starts each account's set-up at Meta — the eight webhook fields, its starter
+   * After commit: starts each account's set-up at Meta — the nine webhook fields, its starter
    * questions, the message-access probe — as one `instagram-account-setup` task per account
    * (WC-30, AC-1.7). Never throws: a failed add is logged and the account shows as not subscribed.
    */

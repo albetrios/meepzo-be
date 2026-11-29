@@ -262,6 +262,51 @@ export interface ChannelSendingPort {
 /** One sending port per channel — the caller picks it by the account's `channel`. */
 export type ChannelSendingPorts = Partial<Record<ChannelAccountChannel, ChannelSendingPort>>;
 
+/**
+ * The numbers one source commit adds to its day's analytics row (feat-instagram-insights AN1, N-D3):
+ * a DM sent, a reply received, a tap, an email or phone collected, a new contact, a team response
+ * and its seconds.
+ */
+export interface AnalyticsDayCountValues {
+  dms_sent: number;
+  replies_received: number;
+  links_tapped: number;
+  emails_collected: number;
+  phones_collected: number;
+  new_contacts: number;
+  responses: number;
+  response_seconds_total: number;
+}
+
+/**
+ * One add of the analytics day counts (AN1–AN3): the account, the contact (its slot), the automation,
+ * broadcast and post it counts for, and the numbers — written in the caller's commit, so a rolled-back
+ * commit counts nothing.
+ */
+export interface AnalyticsDayCountAdd {
+  /** The source commit's handle — the add rides its transaction. */
+  databaseHandle: ChannelPortDatabaseHandle;
+  organizationId: number;
+  channelAccountId: number;
+  /** Her contact's internal id — the slot is `contactId mod 8`. */
+  contactId: number;
+  automationId?: number | null | undefined;
+  broadcastId?: number | null | undefined;
+  /** Meta's id of the post the run started from, when the caller has it. */
+  instagramMediaId?: string | null | undefined;
+  /** The run whose post to copy when `instagramMediaId` is not given (its `trigger_instagram_media_id`). */
+  automationRun?: { id: number; startedAt: Date } | null | undefined;
+  counts: Partial<AnalyticsDayCountValues>;
+}
+
+/**
+ * The analytics day-count seam (feat-instagram-insights AN1): the contacts, the run engine and the
+ * channels' message writers add to today's numbers through it, so none of them imports the analytics
+ * sub-domain (the channel-neutral rule); `app.container.ts` wires it to
+ * `InstagramAnalyticsService.addDayCounts`.
+ */
+export type AnalyticsDayCountPort = (input: AnalyticsDayCountAdd) => Promise<void>;
+
 /** A summary with nothing failed — the answer for a channel without a sending port. */
 export function emptyFailedMessagesSummary(): ChannelFailedMessagesSummary {
   return {

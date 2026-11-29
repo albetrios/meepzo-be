@@ -70,6 +70,9 @@ const TENANT_CRUD_EXCLUDED_POLICY_SHAPES = new Set([
   // tenantless sending row (P16): their isolation is proven in `instagram-sending-rls.security.test.ts`.
   'app.instagram_send_day_counts',
   'app.instagram_send_minute_counts',
+  // No `id` column — keyed counter rows (feat-instagram-insights § 1.3, R1): their isolation is
+  // proven in `instagram-sending-rls.security.test.ts`.
+  'app.instagram_analytics_day_counts',
   'app.message_month_counts',
   'app.sending_states',
   'billing.plans',

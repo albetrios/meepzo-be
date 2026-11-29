@@ -142,6 +142,17 @@ describe('Channel account capabilities (route 153)', () => {
           reason: 'feature_not_offered',
           fix: 'none',
         });
+      } else if (item.feature === 'insights') {
+        // The optional login permission (feat-instagram-insights IN1, N-D2): the test login does
+        // not grant `instagram_manage_insights`, so the account is asked to reconnect for it.
+        expect(item).toEqual({
+          feature: 'insights',
+          is_allowed: false,
+          reason: 'permission_not_granted',
+          permission: 'instagram_manage_insights',
+          plan_switch: null,
+          fix: 'reconnect',
+        });
       } else {
         expect(item).toEqual({
           feature: item.feature,

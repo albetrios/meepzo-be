@@ -137,7 +137,10 @@
     "broadcastScheduledAtRange": "La hora debe ser futura y como máximo 30 días adelante",
     "passwordComplexity": "La contraseña debe incluir al menos 3 de: minúsculas, mayúsculas, números, símbolos",
     "entitlementOverrideValueInvalid": "Usa true o false para una función, o un número entero dentro del rango del límite del plan para un límite",
-    "entitlementOverrideExpiresAtPast": "El final debe estar en el futuro"
+    "entitlementOverrideExpiresAtPast": "El final debe estar en el futuro",
+    "insightRangeOrder": "Elige una fecha de inicio igual o anterior a la fecha final",
+    "insightRangeTooOld": "Elige fechas de los últimos {{months}} meses",
+    "insightRangeFuture": "Elige fechas hasta hoy"
   },
   "missingSessionCookie": "Falta la cookie de sesión",
   "disposableEmail": "Este dominio de correo no está permitido.",
@@ -326,7 +329,8 @@
     "Instagram conversation": "Conversación de Instagram",
     "Instagram conversation message": "Mensaje de la conversación de Instagram",
     "Instagram conversation note": "Nota de la conversación de Instagram",
-    "Saved reply": "Respuesta guardada"
+    "Saved reply": "Respuesta guardada",
+    "Instagram media": "Publicación de Instagram"
   },
   "emailCodeWrong": "Ese código no es correcto. Revisa el último correo que enviamos e inténtalo de nuevo.",
   "emailCodeExpired": "Ese código ha caducado. Pide un código nuevo.",

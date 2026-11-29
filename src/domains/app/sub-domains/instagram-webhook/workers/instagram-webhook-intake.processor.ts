@@ -37,9 +37,11 @@ import {
   readInstagramMentionedMedia,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import type { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import type { InstagramStoryInsightService } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.service.js';
 import {
   type InstagramWebhookMention,
   readInstagramWebhookMention,
+  readInstagramWebhookStoryInsight,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { isMetaTokenRefused } from '@/domains/app/sub-domains/channel-connection/channel-connection-error.util.js';
@@ -174,6 +176,13 @@ export interface InstagramWebhookIntakeServices {
    * event's unit; absent (older unit tests) → a mention is skipped `unsupported`.
    */
   instagramMentionService?: Pick<InstagramMentionService, 'recordMention'> | undefined;
+  /**
+   * The ended stories' store (feat-instagram-insights WC-3 — ROUTE row R9): one row per story, in the
+   * event's unit; absent (older unit tests) → a story insight is skipped `unsupported`.
+   */
+  instagramStoryInsightService?:
+    | Pick<InstagramStoryInsightService, 'recordStoryInsight'>
+    | undefined;
   /**
    * The mention read's usage (MC19, feat-instagram-engage review): the account's send access, its
    * pace and usage recorder; absent (older unit tests) → the read records no usage.
@@ -399,7 +408,10 @@ function accountSkipReason({
   return null;
 }
 
-/** Whether this kind is taken in with the switch off — inbox, comment, mention (I-D22, IC1, IM1). */
+/**
+ * Whether this kind is taken in with the switch off — inbox, comment, mention, story insight (I-D22,
+ * IC1, IM1, feat-instagram-insights IN4).
+ */
 function isInboxEventKind(eventKind: string): boolean {
   return INSTAGRAM_SWITCH_OFF_TAKEN_IN_EVENT_KINDS.has(eventKind as InstagramWebhookEventKind);
 }
@@ -1516,6 +1528,61 @@ async function takeInMention({
   return 'processed';
 }
 
+/**
+ * The story-insight path (feat-instagram-insights WC-3 — ROUTE row R9, IN4): one unit marks the event
+ * `processed` and stores the story's final numbers once (a repeat refreshes them). No Meta read
+ * (N-D7), no contact, no automation.
+ *
+ * @remarks
+ * Failure modes: a database error propagates to {@link settleFailedEvent} (the caller's catch) — the
+ * unit rolls back whole. Side effects: the event's status and one story-insight row.
+ */
+async function takeInStoryInsight({
+  context,
+  account,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+}): Promise<EventOutcome> {
+  const { scope, services, claim, event } = context;
+  const storyInsight = readInstagramWebhookStoryInsight(event.payload);
+  const storyInsightService = services.instagramStoryInsightService;
+  if (storyInsight === null || storyInsightService === undefined) {
+    return skipClaimedEvent({ context, skipReason: 'unsupported' });
+  }
+  const stored = await context.runInDatabaseSlot(() =>
+    withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle: WorkerDatabaseHandle) => {
+        const isMarked = await services.instagramWebhookEventService.markEventProcessed({
+          scope,
+          claim,
+        });
+        if (!isMarked) return null;
+        return storyInsightService.recordStoryInsight({
+          databaseHandle,
+          storyInsight: {
+            channelAccount: {
+              organizationId: account.instagramAccount.organizationId,
+              channelAccountId: account.channelAccountId,
+            },
+            instagramStoryId: storyInsight.instagramStoryId,
+            metrics: storyInsight.metrics,
+            // The split key is the event's time, never the story's own.
+            receivedAt: event.occurred_at ?? event.created_at,
+          },
+        });
+      },
+    }),
+  );
+  if (stored === null) return 'claim_lost';
+  logger.info(
+    { ...eventLogFields(context), outcome: 'processed', isNew: stored.isNew },
+    'app.instagram_webhook.story_insight_taken_in',
+  );
+  return 'processed';
+}
+
 /** WH12 for one claimed event: the account check, the reads, the one transaction, the after-commit. */
 async function takeInClaimedEvent({
   context,
@@ -1541,6 +1608,9 @@ async function takeInClaimedEvent({
     }
     if (context.event.event_kind === 'mention') {
       return await takeInMention({ context, account });
+    }
+    if (context.event.event_kind === 'story_insight') {
+      return await takeInStoryInsight({ context, account });
     }
     const preparedForAutomations = await context.runInDatabaseSlot(() =>
       prepareEvent({ context, account }),

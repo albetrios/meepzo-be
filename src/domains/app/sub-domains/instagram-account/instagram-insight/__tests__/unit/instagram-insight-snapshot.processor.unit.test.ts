@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from 'vitest';
+
+// The unit of work runs its callback in memory with a fake handle — no database.
+vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/infrastructure/database/contexts/database-context.js')>();
+  return {
+    ...actual,
+    withAppDatabaseContext: ({ callback }: { callback: (handle: unknown) => Promise<unknown> }) =>
+      callback({}),
+  };
+});
+
+import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import {
+  chooseInstagramInsightSnapshotMedia,
+  type InstagramInsightSnapshotReaders,
+  type InstagramInsightSnapshotServices,
+  takeInstagramInsightSnapshot,
+} from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
+
+const NOW = new Date('2026-11-29T01:00:00.000Z');
+const access = {
+  channelAccount: { organizationId: 41, channelAccountId: 7 },
+  channelAccountPublicId: 'cha_aaaaaaaaaaaaaaaaaaaaa',
+  channelConnection: { organizationId: 41, channelConnectionId: 3 },
+  channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
+  clientBusinessId: null,
+  instagramUserId: '17841400000000001',
+  encryptedAccessToken: 'encrypted',
+  isSendable: true,
+};
+
+function buildServices({
+  isAllowed = true,
+  isTaken = false,
+  pace = 'normal',
+}: {
+  isAllowed?: boolean;
+  isTaken?: boolean;
+  pace?: 'normal' | 'wait';
+} = {}) {
+  const recordSnapshot = vi.fn().mockResolvedValue({});
+  const services = {
+    instagramSendAccessService: {
+      readSendAccess: vi.fn().mockResolvedValue(access),
+      readSendPace: vi.fn().mockResolvedValue({ pace, waitUntil: null }),
+      buildUsageRecorder: vi.fn().mockReturnValue(undefined),
+    },
+    channelAccountService: {
+      canChannelAccountUseFeature: vi
+        .fn()
+        .mockResolvedValue(
+          isAllowed ? { isAllowed: true } : { isAllowed: false, reason: 'permission_not_granted' },
+        ),
+      markAccountBroken: vi.fn().mockResolvedValue(undefined),
+    },
+    instagramInsightService: {
+      readSnapshotDay: vi.fn().mockResolvedValue({
+        today: '2026-11-29',
+        timeZone: 'UTC',
+        yesterday: '2026-11-28',
+        yesterdayStartSeconds: 1795737600,
+        todayStartSeconds: 1795824000,
+      }),
+      hasAccountSnapshot: vi.fn().mockResolvedValue(isTaken),
+      recordSnapshot,
+    },
+    instagramMediaService: { upsertFromInstagram: vi.fn().mockResolvedValue(null) },
+    automationService: {
+      listLiveCommentAutomations: vi
+        .fn()
+        .mockResolvedValue([{ target_instagram_media_id: '17900000000000009' }]),
+    },
+  };
+  return { services: services as unknown as InstagramInsightSnapshotServices, raw: services };
+}
+
+function buildReaders(overrides: Partial<InstagramInsightSnapshotReaders> = {}) {
+  return {
+    listMedia: vi.fn().mockResolvedValue({
+      items: [
+        { id: '17900000000000001', timestamp: '2026-11-20T10:00:00+0000' },
+        { id: '17900000000000002', timestamp: '2026-09-01T10:00:00+0000' },
+      ],
+      nextCursor: null,
+    }),
+    readMediaInsights: vi.fn().mockResolvedValue({ reach: 50 }),
+    readAccountInsights: vi.fn().mockResolvedValue({ reach: 1200 }),
+    readAccountDemographics: vi.fn().mockResolvedValue(null),
+    ...overrides,
+  } as unknown as InstagramInsightSnapshotReaders;
+}
+
+function take({
+  services,
+  readers,
+}: {
+  services: InstagramInsightSnapshotServices;
+  readers: InstagramInsightSnapshotReaders;
+}) {
+  return takeInstagramInsightSnapshot({
+    organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa',
+    channelAccountPublicId: access.channelAccountPublicId,
+    requestId: 'job-1',
+    runInDatabaseSlot: (callback) => callback(),
+    services,
+    readers,
+    now: NOW,
+  });
+}
+
+describe('the daily insight snapshot (WC-1)', () => {
+  it("stores the recent and automated posts, then the account's row last, for the ended day", async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders();
+
+    const result = await take({ services, readers });
+
+    expect(result).toEqual({ outcome: 'taken', snapshotDate: '2026-11-28', mediaCount: 2 });
+    expect(readers.readAccountInsights).toHaveBeenCalledWith(
+      expect.objectContaining({ since: 1795737600, until: 1795824000 }),
+    );
+    const written = raw.instagramInsightService.recordSnapshot.mock.calls.map(([call]) => [
+      call.snapshot.subject,
+      call.snapshot.instagramMediaId,
+      call.snapshot.snapshotDate,
+    ]);
+    expect(written).toEqual([
+      ['media', '17900000000000001', '2026-11-28'],
+      ['media', '17900000000000009', '2026-11-28'],
+      ['account', null, '2026-11-28'],
+    ]);
+    // Only the recent post is kept as a stored post (the September one is out of the 30 days).
+    expect(raw.instagramMediaService.upsertFromInstagram).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no Meta call without the permission, for a day already taken, or when Meta says wait', async () => {
+    for (const [options, reason] of [
+      [{ isAllowed: false }, 'permission_not_granted'],
+      [{ isTaken: true }, 'already_taken'],
+      [{ pace: 'wait' as const }, 'usage_wait'],
+    ] as const) {
+      const { services } = buildServices(options);
+      const readers = buildReaders();
+
+      expect(await take({ services, readers })).toEqual({ outcome: 'skipped', reason });
+      expect(readers.listMedia).not.toHaveBeenCalled();
+    }
+  });
+
+  it('stores nothing when Meta is down — the next hour tries again (IN2)', async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders({
+      readAccountInsights: vi.fn().mockRejectedValue(
+        new MetaGraphApiError({
+          errorClass: 'outage',
+          category: 'unknown',
+          httpStatus: 503,
+          fallbackMessage: 'Instagram is down',
+        }),
+      ),
+    });
+
+    expect(await take({ services, readers })).toEqual({ outcome: 'unavailable' });
+    expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('chooses the last 30 days of posts plus the automated ones, without repeats', () => {
+    const chosen = chooseInstagramInsightSnapshotMedia({
+      listed: [
+        { id: '17900000000000001', timestamp: '2026-11-20T10:00:00+0000' },
+        { id: '17900000000000002' },
+      ],
+      automatedMediaIds: ['17900000000000001', '17900000000000009'],
+      now: NOW,
+    });
+
+    expect(chosen.mediaIds).toEqual(['17900000000000001', '17900000000000009']);
+    expect(chosen.recent.map((item) => item.id)).toEqual(['17900000000000001']);
+  });
+});

@@ -124,6 +124,8 @@ export interface RecordSentConversationMessageInput {
   metaMessageId: string | null;
   automationId: number | null;
   automationRunId: number | null;
+  /** The run's split key — the analytics day count copies the run's post (feat-instagram-insights AN2). */
+  automationRunStartedAt?: Date | null | undefined;
   broadcastId: number | null;
   instagramOutgoingMessageId: number;
   sentAt: Date;

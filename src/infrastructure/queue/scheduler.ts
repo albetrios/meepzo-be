@@ -87,6 +87,7 @@ import { APP_TABLE_CLEAN_UP_JOB_NAME } from '@/domains/app/workers/app-table-cle
 import { INSTAGRAM_WEBHOOK_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
 import { INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-reclaim.constants.js';
 import { INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.constants.js';
+import { INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { AUTOMATION_RUN_WAIT_EXPIRY_QUEUE_NAME } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.constants.js';
 import { AUTOMATION_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/app/sub-domains/automation/workers/automation-tombstone-retention.constants.js';
 import { AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.constants.js';
@@ -215,6 +216,13 @@ const DEFAULT_INSTAGRAM_WEBHOOK_RECLAIM_CRON = '* * * * *';
  */
 const DEFAULT_INSTAGRAM_MISSED_COMMENT_SWEEP_CRON = '*/30 * * * *';
 /**
+ * Every hour at minute 17 (feat-instagram-insights WC-1, IN2): one insight snapshot task per connected
+ * account, spread over the hour. An account whose ended day is already taken makes no Meta call, so a
+ * day Meta refused is tried again the next hour — within the day, never twice once stored. A fixed
+ * cadence: hourly reaches each organization's midnight within the hour, whatever its time zone.
+ */
+const DEFAULT_INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_CRON = '17 * * * *';
+/**
  * Every 10 minutes (feat-instagram-dm-sending AU32, worker-changes WC-41): the past-comments watch
  * wakes the read of every account whose read had no new page for 30 minutes or whose queued read's
  * job was lost. A fixed cadence.
@@ -284,7 +292,7 @@ function withSchedulerTimezone({
 }
 
 /**
- * The app domain's clean-ups: the shared partition upkeep of the ten time-split tables (the daily
+ * The app domain's clean-ups: the shared partition upkeep of the thirteen time-split tables (the daily
  * make and the hourly drop, feat-instagram-dm-sending WC-55, P96 — ROUTE row R49; runs, run events,
  * comment logs, messages, send attempts, webhook events and their keys expire by part drops), and
  * launch D8's (routes-final § 3.B AU25, AQ7) hourly 7-day wait cancel and daily deleted-automation
@@ -596,6 +604,17 @@ function getInstagramIntakeSweepScheduledJobs(timezone: string | undefined): Sch
         schedulerId: 'instagram-missed-comment-sweep',
         jobName: INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME,
         cronPattern: DEFAULT_INSTAGRAM_MISSED_COMMENT_SWEEP_CRON,
+      },
+    }),
+    // The hourly insight snapshot sweep rides the same queue (run by its worker); its snapshots go
+    // to `instagram-tasks` (feat-instagram-insights WC-1).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-insight-snapshot-sweep',
+        jobName: INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_CRON,
       },
     }),
     // The automations' past-comments watch and "next post" linking sweep ride the same queue (run by

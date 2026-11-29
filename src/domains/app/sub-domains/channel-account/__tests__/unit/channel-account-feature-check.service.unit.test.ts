@@ -36,7 +36,13 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 const scope: OrganizationPrincipalDatabaseScope = PRINCIPAL_SCOPE.VERIFIED({
   organizationPublicId: 'org_k7x9m2pqr4w8n1v3a1b2c',
 });
-const ALL_SCOPES = ['instagram_basic', 'instagram_manage_messages', 'instagram_manage_comments'];
+const ALL_SCOPES = [
+  'instagram_basic',
+  'instagram_manage_messages',
+  'instagram_manage_comments',
+  // The optional insights permission (feat-instagram-insights IN1).
+  'instagram_manage_insights',
+];
 
 /** The service with only the feature check's inputs stubbed. */
 function serviceWith({
@@ -109,6 +115,14 @@ describe('ChannelAccountService.canChannelAccountUseFeature (CA11, P50, P61)', (
     for (const feature of CHANNEL_FEATURE_KEYS) {
       expect(await check(service, feature)).toEqual({ isAllowed: true });
     }
+  });
+
+  it('refuses insights without the optional permission, on any plan (feat-instagram-insights IN1, N-D1)', async () => {
+    const withoutInsights = serviceWith({ scopes: ALL_SCOPES.slice(0, 3) });
+    expect(await check(withoutInsights, 'insights')).toEqual({
+      isAllowed: false,
+      reason: 'permission_not_granted',
+    });
   });
 
   it('refuses a channel without the feature with channel_lacks_feature', async () => {

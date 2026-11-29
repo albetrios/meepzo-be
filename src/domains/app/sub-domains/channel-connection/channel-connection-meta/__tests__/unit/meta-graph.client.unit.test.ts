@@ -43,6 +43,8 @@ import {
   readInstagramWebhookSubscribedFields,
   setInstagramIceBreakers,
   subscribeInstagramWebhookFields,
+  instagramWebhookFieldsFor,
+  INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   unsubscribeInstagramWebhookFields,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
@@ -453,13 +455,13 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
 });
 
 describe('webhook subscription', () => {
-  it('subscribes the eight fields (WC-30) and unsubscribes', async () => {
+  it('subscribes the nine fields (WC-30) and unsubscribes', async () => {
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
       .query(
         withProof({
           subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions,story_insights',
         }),
       )
       .reply(200, { success: true });
@@ -472,7 +474,12 @@ describe('webhook subscription', () => {
       instagramUserId: APP_USER_ID,
     };
 
-    await expect(subscribeInstagramWebhookFields(options)).resolves.toBeUndefined();
+    await expect(
+      subscribeInstagramWebhookFields({
+        ...options,
+        grantedScopes: ['instagram_business_basic', 'instagram_manage_insights'],
+      }),
+    ).resolves.toBeUndefined();
     await expect(unsubscribeInstagramWebhookFields(options)).resolves.toBeUndefined();
   });
 
@@ -486,8 +493,37 @@ describe('webhook subscription', () => {
       subscribeInstagramWebhookFields({
         encryptedAccessToken: encryptedAccountToken,
         instagramUserId: APP_USER_ID,
+        grantedScopes: [],
       }),
     ).rejects.toMatchObject({ errorClass: 'outage' });
+  });
+
+  it('subscribes the eight fields without story_insights when instagram_manage_insights is not granted (N-D13)', async () => {
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(
+        withProof({
+          subscribed_fields:
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
+        }),
+      )
+      .reply(200, { success: true });
+
+    await expect(
+      subscribeInstagramWebhookFields({
+        encryptedAccessToken: encryptedAccountToken,
+        instagramUserId: APP_USER_ID,
+        grantedScopes: ['instagram_business_basic', 'instagram_manage_messages'],
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('instagramWebhookFieldsFor adds story_insights only with instagram_manage_insights (N-D13)', () => {
+    expect(instagramWebhookFieldsFor([])).toEqual(INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS);
+    expect(instagramWebhookFieldsFor(['instagram_manage_insights'])).toEqual([
+      ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+      'story_insights',
+    ]);
   });
 });
 

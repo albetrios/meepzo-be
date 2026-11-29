@@ -468,6 +468,47 @@ src/
     │   │   │   │   ├── instagram-comment.service.ts
     │   │   │   │   ├── instagram-comment.types.ts
     │   │   │   │   └── instagram-comment.validator.ts
+    │   │   │   ├── instagram-insight/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-insight.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-insight-range.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight-ranking.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight-snapshot.processor.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight.schema.db.unit.test.ts
+    │   │   │   │   │   │   └── instagram-insight.service.unit.test.ts
+    │   │   │   │   ├── instagram-story-insight/
+    │   │   │   │   │   ├── __tests__/
+    │   │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   │   └── instagram-story-insight.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-story-insight.constants.ts
+    │   │   │   │   │   ├── instagram-story-insight.controller.ts
+    │   │   │   │   │   ├── instagram-story-insight.dto.ts
+    │   │   │   │   │   ├── instagram-story-insight.overview.md
+    │   │   │   │   │   ├── instagram-story-insight.repository.ts
+    │   │   │   │   │   ├── instagram-story-insight.routes.ts
+    │   │   │   │   │   ├── instagram-story-insight.schema.ts
+    │   │   │   │   │   ├── instagram-story-insight.serializer.ts
+    │   │   │   │   │   ├── instagram-story-insight.service.ts
+    │   │   │   │   │   ├── instagram-story-insight.types.ts
+    │   │   │   │   │   └── instagram-story-insight.validator.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-insight-snapshot.constants.ts
+    │   │   │   │   │   └── instagram-insight-snapshot.processor.ts
+    │   │   │   │   ├── instagram-insight-range.util.ts
+    │   │   │   │   ├── instagram-insight-ranking.util.ts
+    │   │   │   │   ├── instagram-insight.constants.ts
+    │   │   │   │   ├── instagram-insight.controller.ts
+    │   │   │   │   ├── instagram-insight.dto.ts
+    │   │   │   │   ├── instagram-insight.overview.md
+    │   │   │   │   ├── instagram-insight.repository.ts
+    │   │   │   │   ├── instagram-insight.routes.ts
+    │   │   │   │   ├── instagram-insight.schema.ts
+    │   │   │   │   ├── instagram-insight.serializer.ts
+    │   │   │   │   ├── instagram-insight.service.ts
+    │   │   │   │   ├── instagram-insight.types.ts
+    │   │   │   │   └── instagram-insight.validator.ts
     │   │   │   ├── instagram-media/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
@@ -538,6 +579,31 @@ src/
     │   │   │   ├── instagram-account.service.ts
     │   │   │   ├── instagram-account.types.ts
     │   │   │   └── instagram-messages-webhook-watch.util.ts
+    │   │   ├── instagram-analytics/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── instagram-analytics.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── instagram-analytics-fill.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.service.unit.test.ts
+    │   │   │   │   │   └── instagram-analytics.validator.unit.test.ts
+    │   │   │   ├── queues/
+    │   │   │   │   └── instagram-analytics-fill.job.schema.ts
+    │   │   │   ├── workers/
+    │   │   │   │   └── instagram-analytics-fill.processor.ts
+    │   │   │   ├── instagram-analytics.constants.ts
+    │   │   │   ├── instagram-analytics.controller.ts
+    │   │   │   ├── instagram-analytics.dto.ts
+    │   │   │   ├── instagram-analytics.overview.md
+    │   │   │   ├── instagram-analytics.repository.ts
+    │   │   │   ├── instagram-analytics.routes.ts
+    │   │   │   ├── instagram-analytics.schema.ts
+    │   │   │   ├── instagram-analytics.serializer.ts
+    │   │   │   ├── instagram-analytics.service.ts
+    │   │   │   ├── instagram-analytics.types.ts
+    │   │   │   └── instagram-analytics.validator.ts
     │   │   ├── instagram-conversation/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── factories/
@@ -2540,6 +2606,7 @@ src/
     │   ├── db-prepare.ts
     │   ├── db-restore-smoke.ts
     │   ├── db-sequences-advance.ts
+    │   ├── instagram-analytics-fill.ts
     │   ├── memory-soak.ts
     │   ├── next-migration-prefix.ts
     │   ├── probe-live-api.ts

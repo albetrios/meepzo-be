@@ -62,6 +62,15 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   // The mention list and the tagged media (feat-instagram-engage routes 180–181): plain reads.
   'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/mentions',
   'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/tagged-media',
+  // Our own analytics (feat-instagram-insights routes 182–184): plain reads of the day counts.
+  'src/domains/app/sub-domains/instagram-analytics/instagram-analytics.routes.ts → GET /analytics/channel-accounts/:channel_account_id',
+  'src/domains/app/sub-domains/instagram-analytics/instagram-analytics.routes.ts → GET /analytics/automations/:automation_id',
+  'src/domains/app/sub-domains/instagram-analytics/instagram-analytics.routes.ts → GET /analytics/broadcasts/:broadcast_id',
+  // Meta's numbers from the stored snapshots and stories (feat-instagram-insights routes 185–188): plain reads.
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights/media',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights/stories',
   'src/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.routes.ts → GET /social/instagram/webhook-events',
   'src/domains/app/sub-domains/contact/contact.routes.ts → GET /contacts',
   // The tag list (feat-instagram-dm-sending R10, route 22): a plain authenticated read.

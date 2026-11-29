@@ -1,3 +1,4 @@
+import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import {
   PARAM_NAME_TO_ENTITY,
   PUBLIC_ID_PREFIXES,
@@ -37,6 +38,8 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   instagramConversation: 'Instagram conversation',
   instagramConversationMessage: 'Instagram conversation message',
   instagramMention: 'Instagram mention',
+  instagramInsightSnapshot: 'Instagram insight snapshot',
+  instagramStoryInsight: 'Instagram story insight',
   instagramConversationNote: 'Instagram conversation note',
   instagramComment: 'Instagram comment',
   savedReply: 'saved reply',
@@ -86,6 +89,7 @@ export function getPathParameterExample(parameterName: string): string {
     slug: 'acme-corporation',
     circuit_name: 'stripe',
     payment_method_id: 'pm_1QExampleCardA1b2C3d4',
+    instagram_media_id: '17900000000000001',
   };
   return literals[parameterName] ?? `example-${parameterName}`;
 }
@@ -106,6 +110,7 @@ export function getPathParameterDescription(parameterName: string): string {
     circuit_name: 'Managed circuit breaker name (`stripe` | `s3` | `resend` | `turnstile`)',
     payment_method_id:
       "Stripe's card id (`pm_` and 1–250 letters or digits) — one of the organization's cards",
+    instagram_media_id: "Meta's media id of one of the account's posts or reels (digits)",
   };
   return literals[parameterName] ?? `The ${parameterName} parameter`;
 }
@@ -122,6 +127,9 @@ export function getPathParameterSchema(parameterName: string): Record<string, un
   }
   if (parameterName === 'payment_method_id') {
     return { type: 'string', pattern: PAYMENT_METHOD_ID_PATTERN.source };
+  }
+  if (parameterName === 'instagram_media_id') {
+    return { type: 'string', pattern: INSTAGRAM_ID_REGEX.source };
   }
   return { type: 'string' };
 }

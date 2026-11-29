@@ -202,4 +202,6 @@ export const JOB_PLAN_GATE_OPEN_REASON = {
     'keeps an account already in the plan connected and set up on Meta — sends no message, uses no new plan room',
   READ: 'reads from Meta for an account already in the plan — sends no message',
   PLATFORM: 'platform plumbing (the audit outbox and its archive) — no organization paid work',
+  ANALYTICS:
+    'counts the organization’s own stored numbers — analytics are open on every plan (feat-instagram-insights N-D1)',
 } as const;

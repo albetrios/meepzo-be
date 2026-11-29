@@ -51,6 +51,8 @@ describe('Security: Instagram sending tables RLS', () => {
     'app.instagram_send_minute_counts',
     'app.message_month_counts',
     'app.instagram_send_day_counts',
+    // Our analytics day counts (feat-instagram-insights R1): keyed counter rows too.
+    'app.instagram_analytics_day_counts',
   ])('%s shows an organization only its own rows', async (table) => {
     const organizationA = await createTestOrganization({
       ownerUserId: (await createTestUser()).id,
@@ -75,6 +77,9 @@ describe('Security: Instagram sending tables RLS', () => {
       await operatorQuery`
         INSERT INTO app.instagram_send_day_counts (organization_id, channel_account_id, day_date, sent_count)
         VALUES (${organization.id}, ${account.id}, current_date, 1)`;
+      await operatorQuery`
+        INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
+        VALUES (${organization.id}, ${account.id}, current_date, 0, 1)`;
     }
 
     const visible = await executeAsMeepzoBeAppTenant(organizationA.public_id, (transaction) =>

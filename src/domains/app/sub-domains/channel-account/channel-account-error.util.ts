@@ -59,7 +59,12 @@ export function channelFeatureRefusalError({
   reason: ChannelFeatureRefusalReason;
   feature: ChannelFeature;
 }): AppError {
-  const fields = { feature: CHANNEL_FEATURES[feature].planSwitch };
+  const { planSwitch } = CHANNEL_FEATURES[feature];
+  const fields = { feature: planSwitch ?? feature };
+  // A feature open on every plan (`insights`) is never refused by the plan step (N-D1).
+  if (reason === 'plan_lacks_feature' && planSwitch !== null) {
+    return buildPlanRefusal({ reason, feature: planSwitch });
+  }
   switch (reason) {
     case 'channel_lacks_feature':
       return new UnprocessableEntityError('errors:channelLacksFeature')
@@ -70,7 +75,6 @@ export function channelFeatureRefusalError({
         .withReason(reason)
         .withFields({ ...fields, permission: CHANNEL_FEATURES[feature].permission ?? '' });
     case 'plan_lacks_feature':
-      return buildPlanRefusal({ reason, feature: fields.feature });
     case 'feature_not_offered':
       return new UnprocessableEntityError('errors:featureNotOffered')
         .withReason(reason)

@@ -137,7 +137,10 @@
     "broadcastScheduledAtRange": "The time must be in the future and at most 30 days ahead",
     "passwordComplexity": "Password must include at least 3 of: lowercase, uppercase, number, symbol",
     "entitlementOverrideValueInvalid": "Use true or false for a feature, or a whole number within the plan limit's range for a limit",
-    "entitlementOverrideExpiresAtPast": "The end must be in the future"
+    "entitlementOverrideExpiresAtPast": "The end must be in the future",
+    "insightRangeOrder": "Choose a from date on or before the to date",
+    "insightRangeTooOld": "Choose dates within the last {{months}} months",
+    "insightRangeFuture": "Choose dates up to today"
   },
   "missingSessionCookie": "Missing session cookie",
   "disposableEmail": "This email domain is not allowed.",
@@ -326,7 +329,8 @@
     "Instagram conversation": "Instagram conversation",
     "Instagram conversation message": "Instagram conversation message",
     "Instagram conversation note": "Instagram conversation note",
-    "Saved reply": "Saved reply"
+    "Saved reply": "Saved reply",
+    "Instagram media": "Instagram media"
   },
   "emailCodeWrong": "That code is not right. Check the latest email we sent and try again.",
   "emailCodeExpired": "That code has expired. Ask for a new code.",

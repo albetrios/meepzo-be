@@ -1,3 +1,8 @@
+import type {
+  AnalyticsDayCountAdd,
+  AnalyticsDayCountPort,
+} from '@/domains/app/app.channel-ports.js';
+import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -181,6 +186,11 @@ export interface InstagramConversationMessageServiceDependencies {
   downloadInboundFile?:
     | ((input: { url: string }) => Promise<InstagramInboundFileDownload>)
     | undefined;
+  /**
+   * The analytics day counts (feat-instagram-insights AN1, WC-4): her message, our sent DM and a
+   * team response add to the account's day in the commit that stores them; absent → nothing.
+   */
+  dayCounts?: AnalyticsDayCountPort | undefined;
 }
 
 /** `404 instagram_conversation_not_found` (2.9). */
@@ -363,7 +373,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
     const sentAt = new Date();
     const saved = await withAppDatabaseContext({
       scope,
-      callback: async () => {
+      callback: async (databaseHandle) => {
         const conversationRepository = new InstagramConversationRepository();
         const locked = await conversationRepository.findViewByPublicId({
           organizationId: prepared.organizationId,
@@ -398,6 +408,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         });
         if (message === null) throw new Error('instagram_team_reply_not_saved');
         await this.recordSavedReplyUse({ ...prepared, usedAt: sentAt });
+        await this.countTeamResponse({ databaseHandle, conversation: locked, sentAt });
         await conversationRepository.update({
           organizationId: prepared.organizationId,
           conversationId: locked.id,
@@ -783,6 +794,15 @@ export class InstagramConversationMessageService implements InstagramConversatio
     });
     if (inserted === null) return null;
     const isReaction = input.message.kind === 'reaction';
+    if (!isReaction) {
+      await this.dependencies.dayCounts?.({
+        databaseHandle: input.databaseHandle,
+        organizationId: input.organizationId,
+        channelAccountId: input.channelAccountId,
+        contactId: input.contactId,
+        counts: { replies_received: 1 },
+      });
+    }
     const change: InstagramConversationChange = isReaction
       ? {}
       : {
@@ -953,6 +973,21 @@ export class InstagramConversationMessageService implements InstagramConversatio
       sent_at: input.sentAt,
     });
     if (inserted === null) return;
+    await this.dependencies.dayCounts?.({
+      databaseHandle: input.databaseHandle,
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId: input.contactId,
+      automationId: input.automationId,
+      broadcastId: input.broadcastId,
+      automationRun:
+        input.automationRunId === null ||
+        input.automationRunStartedAt === null ||
+        input.automationRunStartedAt === undefined
+          ? null
+          : { id: input.automationRunId, startedAt: input.automationRunStartedAt },
+      counts: { dms_sent: 1 },
+    });
     await conversations.update({
       organizationId: input.organizationId,
       conversationId: conversation.id,
@@ -1511,6 +1546,36 @@ export class InstagramConversationMessageService implements InstagramConversatio
   }
 
   /** Counts a saved reply's use in the reply's commit (SR4) — nothing when the reply used none. */
+  /**
+   * A team reply answering her (she wrote last) is one response on the account's day, timed from
+   * her newest message (feat-instagram-insights AN1, WC-4) — in the reply's commit.
+   */
+  private async countTeamResponse({
+    databaseHandle,
+    conversation,
+    sentAt,
+  }: {
+    databaseHandle: AnalyticsDayCountAdd['databaseHandle'];
+    conversation: InstagramConversationViewRow;
+    sentAt: Date;
+  }): Promise<void> {
+    if (conversation.last_message_sender_type !== 'contact') return;
+    const waitedMilliseconds = sentAt.getTime() - conversation.last_message_at.getTime();
+    await this.dependencies.dayCounts?.({
+      databaseHandle,
+      organizationId: conversation.organization_id,
+      channelAccountId: conversation.channel_account_id,
+      contactId: conversation.contact_id,
+      counts: {
+        responses: 1,
+        response_seconds_total: Math.max(
+          0,
+          Math.floor(waitedMilliseconds / MILLISECONDS_PER_SECOND),
+        ),
+      },
+    });
+  }
+
   private async recordSavedReplyUse({
     organizationId,
     savedReplyId,

@@ -513,6 +513,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'intake-tag-events': SEND_CLAIM_PLAN_GATE,
       'reclaim-instagram-webhook-events': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'sweep-instagram-missed-comments': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
+      'sweep-instagram-insight-snapshots': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'watch-automation-backfill-reads': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'sweep-next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'check-owner-problem-emails': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
@@ -541,6 +542,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
             inboundFileCopyQueue: instagramInboundFileCopyQueue,
             // The account's @mentions stored once each (feat-instagram-engage WC-3, R6).
             instagramMentionService: appDomain.instagramMentionService,
+            // The ended stories' numbers stored once each (feat-instagram-insights WC-3, R9).
+            instagramStoryInsightService: appDomain.instagramStoryInsightService,
             // The mention read's usage pace and recorder (MC19, the engage pre-merge review).
             instagramSendAccessService: appDomain.instagramSendAccessService,
             instagramAccountService: appDomain.instagramAccountService,
@@ -623,6 +626,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'instagram-account-setup': { open: JOB_PLAN_GATE_OPEN_REASON.ACCOUNT_UPKEEP },
       'instagram-starter-question-sync': { open: JOB_PLAN_GATE_OPEN_REASON.ACCOUNT_UPKEEP },
       'instagram-webhook-subscription-check': { open: JOB_PLAN_GATE_OPEN_REASON.ACCOUNT_UPKEEP },
+      'instagram-insight-snapshot': { open: JOB_PLAN_GATE_OPEN_REASON.ANALYTICS },
       'attachment-upload': {
         open: 'uploads a message file to Meta — the message it belongs to meets the send claim',
       },
@@ -657,6 +661,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'retry-failed': SEND_CLAIM_PLAN_GATE,
       'plan-change': { open: JOB_PLAN_GATE_OPEN_REASON.ENFORCES_PLAN },
       'month-wake': { open: JOB_PLAN_GATE_OPEN_REASON.ENFORCES_PLAN },
+      'instagram-analytics-fill': { open: JOB_PLAN_GATE_OPEN_REASON.ANALYTICS },
     },
     family: 'instagram',
     logLabel: 'Instagram database task worker',
@@ -936,7 +941,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     create: () => createAutomationTombstoneRetentionWorker(),
   }),
   // feat-instagram-dm-sending WC-55 (WHC13, P96, P410 — ROUTE row R49): the shared upkeep of the
-  // ten time-split app tables — parts made 14 days ahead daily and at worker start, expired parts
+  // thirteen time-split app tables — parts made 14 days ahead daily and at worker start, expired parts
   // dropped hourly (webhook events and keys, send attempts, messages, comment logs, run events,
   // runs: WC-48–WC-52; the inbox's conversation messages; the engage comments and mentions).
   // Replaces the launch's daily webhook-event batch delete (WHC15). A pure

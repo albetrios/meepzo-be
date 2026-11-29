@@ -92,6 +92,7 @@ import {
   writeBroadcastHistory,
   writeConversationHistory,
   writeMentionHistory,
+  writeInsightsHistory,
   writeEngageHistoryOf,
   writeSavedReplyHistory,
   writeInstagramCommentHistory,
@@ -743,6 +744,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
         await writeSavedReplyHistory(team.organization.id);
         await writeInstagramCommentHistory(team.organization.id);
         await writeMentionHistory(team.organization.id);
+        await writeInsightsHistory(team.organization.id);
         teams.push(team);
       }
       const [team, otherTeam] = teams as [ConnectedInstagramTeam, ConnectedInstagramTeam];

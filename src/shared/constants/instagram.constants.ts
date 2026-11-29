@@ -4,6 +4,8 @@
  * automations are kept (§ 3).
  */
 
+import { DAYS_PER_YEAR } from './ttl.constants.js';
+
 /**
  * Processing attempts after which an Instagram webhook event is `failed` (WH12, WH14): the 5th
  * failed attempt marks it `failed` with its error and the account's next event runs. Counts only
@@ -218,3 +220,34 @@ export const INSTAGRAM_MESSAGE_ACCESS_STATES = ['on', 'off', 'unknown'] as const
 
 /** One value of {@link INSTAGRAM_MESSAGE_ACCESS_STATES}. */
 export type InstagramMessageAccessState = (typeof INSTAGRAM_MESSAGE_ACCESS_STATES)[number];
+
+/**
+ * Days the insights' stored numbers are kept after their month's part ends (feat-instagram-insights
+ * K3, B:36): the day counts, the daily Meta snapshots and the ended stories' numbers — 13 months
+ * ({@link MESSAGE_MONTH_COUNT_KEEP_MONTHS} months of 365 / 12 days, rounded up: 396), within the
+ * shared partition upkeep's 400-day bound.
+ *
+ * @remarks
+ * Rationale: the brief keeps 13 months of history so a year compares with the one before (B:36).
+ * Consequences of change: increasing → more parts kept (at most 400 days, the upkeep function's
+ * bound); decreasing → the charts show less history. Last reviewed: 2026-11-29.
+ */
+export const INSTAGRAM_INSIGHTS_KEEP_DAYS = Math.ceil(
+  (MESSAGE_MONTH_COUNT_KEEP_MONTHS * DAYS_PER_YEAR) / 12,
+);
+
+/**
+ * The range the insights' reads show when `from` / `to` are not given (feat-instagram-insights
+ * routes-final § 1.5, § 2.8): the last 30 days, today included, in the organization's time zone.
+ *
+ * @remarks
+ * Rationale: the brief's "last 30 days" default view (B:40). Consequences of change: the screens'
+ * first chart covers a different span. Last reviewed: 2026-11-29.
+ */
+export const INSTAGRAM_INSIGHTS_DEFAULT_RANGE_DAYS = 30;
+
+/**
+ * The furthest back an insights read reaches (feat-instagram-insights § 1.5): 13 months before today
+ * — the stored numbers' retention ({@link INSTAGRAM_INSIGHTS_KEEP_DAYS}); older days are gone.
+ */
+export const INSTAGRAM_INSIGHTS_MAX_RANGE_MONTHS = MESSAGE_MONTH_COUNT_KEEP_MONTHS;

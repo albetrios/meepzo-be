@@ -32,6 +32,7 @@ const {
   tagIntakeJobMock,
   runReclaimJobMock,
   runSweepJobMock,
+  runInsightSweepJobMock,
   runWatchJobMock,
   runLinkingSweepMock,
   traceMock,
@@ -43,6 +44,7 @@ const {
   tagIntakeJobMock: vi.fn(),
   runReclaimJobMock: vi.fn(),
   runSweepJobMock: vi.fn(),
+  runInsightSweepJobMock: vi.fn(),
   traceMock: vi.fn(),
 }));
 
@@ -120,6 +122,14 @@ vi.mock(
   '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.js',
   () => ({
     runInstagramMissedCommentSweepJob: (...arguments_: unknown[]) => runSweepJobMock(...arguments_),
+  }),
+);
+
+vi.mock(
+  '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js',
+  () => ({
+    runInstagramInsightSnapshotSweepJob: (...arguments_: unknown[]) =>
+      runInsightSweepJobMock(...arguments_),
   }),
 );
 
@@ -298,6 +308,16 @@ describe('instagram-webhook.worker', () => {
 
     expect(runSweepJobMock).toHaveBeenCalledWith();
     expect(runReclaimJobMock).not.toHaveBeenCalled();
+    expect(parseJobDataMock).not.toHaveBeenCalled();
+  });
+
+  it('routes the insight snapshot sweep on its job name, without a payload (feat-instagram-insights WC-1)', async () => {
+    const job = { id: 'repeat:9', name: 'sweep-instagram-insight-snapshots', data: {} };
+
+    await workerState.processor?.(job);
+
+    expect(runInsightSweepJobMock).toHaveBeenCalledWith();
+    expect(runSweepJobMock).not.toHaveBeenCalled();
     expect(parseJobDataMock).not.toHaveBeenCalled();
   });
 

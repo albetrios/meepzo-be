@@ -35,6 +35,9 @@ import type { InstagramAttachmentUploadQueue } from './sub-domains/instagram-sen
 import type { InstagramAttachmentService } from './sub-domains/instagram-sending/instagram-attachment/instagram-attachment.service.js';
 import type { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import type { InstagramTaskHandler } from './sub-domains/instagram-sending/instagram-sending.types.js';
+import type { InstagramAnalyticsService } from './sub-domains/instagram-analytics/instagram-analytics.service.js';
+import { INSTAGRAM_ANALYTICS_FILL_JOB_NAME } from './sub-domains/instagram-analytics/queues/instagram-analytics-fill.job.schema.js';
+import { createInstagramAnalyticsFillTaskHandler } from './sub-domains/instagram-analytics/workers/instagram-analytics-fill.processor.js';
 import { enqueueInstagramDatabaseTask } from './sub-domains/instagram-sending/queues/instagram-database-tasks.queue.js';
 import { enqueueInstagramTask } from './sub-domains/instagram-sending/queues/instagram-tasks.queue.js';
 import {
@@ -314,6 +317,8 @@ export interface AppTaskServices {
   channelAccountService: Pick<ChannelAccountService, 'applyOrganizationPlanStops'>;
   automationBackfillService: Pick<AutomationBackfillService, 'failOpenBackfillsForPlanFeatureOff'>;
   automationService: Pick<AutomationService, 'countAutomationsWithQuestionStepsOn'>;
+  /** The one-time analytics fill (feat-instagram-insights WC-5). */
+  instagramAnalyticsService: Pick<InstagramAnalyticsService, 'fillOrganizationPastDays'>;
 }
 
 /** The plan change and the month wake (WC-37, WC-38 — ROUTE row R52): one handler, two job names. */
@@ -403,6 +408,10 @@ export function createAppTaskHandlers(
       attachmentService: services.instagramAttachmentService,
     }),
     [INSTAGRAM_PLAN_CHANGE_JOB_NAME]: createInstagramPlanChangeTaskHandler(services),
+    // One organization's one-time analytics fill (feat-instagram-insights WC-5).
+    [INSTAGRAM_ANALYTICS_FILL_JOB_NAME]: createInstagramAnalyticsFillTaskHandler({
+      analyticsService: services.instagramAnalyticsService,
+    }),
     [INSTAGRAM_MONTH_WAKE_JOB_NAME]: createInstagramPlanChangeTaskHandler(services),
     ...(services.instagramConversationMessageService === undefined
       ? {}

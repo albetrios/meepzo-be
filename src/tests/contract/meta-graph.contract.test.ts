@@ -7,6 +7,9 @@ import {
   listInstagramMedia,
   listInstagramStories,
   listInstagramTaggedMedia,
+  readInstagramAccountDemographics,
+  readInstagramAccountInsights,
+  readInstagramMediaInsights,
   listMetaAdAccountAds,
   listMetaAdAccounts,
   listMetaAssignedInstagramAccounts,
@@ -608,6 +611,88 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(storiesPage).toEqual({ items: storiesSuccessFixture.data, nextCursor: null });
     });
 
+    test("an account's day of insights is read as name → value, total_value first (feat-instagram-insights IN3, NO1 unverified)", async () => {
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+        .query({
+          metric: 'reach,views',
+          period: 'day',
+          metric_type: 'total_value',
+          since: '1795737600',
+          until: '1795824000',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, {
+          data: [
+            { name: 'reach', period: 'day', total_value: { value: 1240 } },
+            { name: 'views', period: 'day', values: [{ value: 3100 }] },
+            { name: 'no_value', period: 'day' },
+          ],
+        });
+
+      const metrics = await readInstagramAccountInsights({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        metrics: ['reach', 'views'],
+        since: 1795737600,
+        until: 1795824000,
+      });
+
+      expect(metrics).toEqual({ reach: 1240, views: 3100 });
+    });
+
+    test("an account's audience keeps Meta's breakdowns by metric; none answered reads null (IN3)", async () => {
+      const breakdowns = [{ dimension_keys: ['country'], results: [{ value: 40 }] }];
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+        .query({
+          metric: 'follower_demographics',
+          period: 'lifetime',
+          metric_type: 'total_value',
+          breakdown: 'country',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, { data: [{ name: 'follower_demographics', total_value: { breakdowns } }] });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+        .query(true)
+        .reply(200, { data: [] });
+
+      const answered = await readInstagramAccountDemographics({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        breakdowns: ['country'],
+      });
+      const heldBack = await readInstagramAccountDemographics({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramUserId: APP_USER_ID,
+        breakdowns: ['country'],
+      });
+
+      expect(answered).toEqual({ follower_demographics: breakdowns });
+      expect(heldBack).toBeNull();
+    });
+
+    test("a post's insights are read by its media id (IN3, NO1 unverified)", async () => {
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/17900000000000003/insights`)
+        .query({ metric: 'reach,likes', ...appSecretProofQuery() })
+        .reply(200, {
+          data: [
+            { name: 'reach', values: [{ value: 820 }] },
+            { name: 'likes', values: [{ value: 64 }] },
+          ],
+        });
+
+      const metrics = await readInstagramMediaInsights({
+        encryptedAccessToken: encryptedAccountAccessToken,
+        instagramMediaId: '17900000000000003',
+        metrics: ['reach', 'likes'],
+      });
+
+      expect(metrics).toEqual({ reach: 820, likes: 64 });
+    });
+
     test('tagged media lists with the tagged fields and passes the bare after cursor (feat-instagram-engage IM6)', async () => {
       const taggedPage = {
         data: [
@@ -820,13 +905,13 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
   });
 
   describe('the writes', () => {
-    test('subscribed_apps: subscribe posts the eight webhook fields (WC-30), unsubscribe deletes, both read success: true', async () => {
+    test('subscribed_apps: subscribe posts the eight webhook fields and story_insights with instagram_manage_insights (WC-30, N-D13), unsubscribe deletes, both read success: true', async () => {
       z.object({ success: z.literal(true) }).parse(subscribedAppsSuccessFixture);
       graphWithAccountToken()
         .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
         .query({
           subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
+            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions,story_insights',
           ...appSecretProofQuery(),
         })
         .reply(200, subscribedAppsSuccessFixture);
@@ -849,7 +934,12 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         'messaging_seen',
         'mentions',
       ]);
-      await expect(subscribeInstagramWebhookFields(subscriptionOptions)).resolves.toBeUndefined();
+      await expect(
+        subscribeInstagramWebhookFields({
+          ...subscriptionOptions,
+          grantedScopes: ['instagram_manage_insights'],
+        }),
+      ).resolves.toBeUndefined();
       await expect(unsubscribeInstagramWebhookFields(subscriptionOptions)).resolves.toBeUndefined();
     });
 

@@ -1024,6 +1024,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       metaMessageId: message.instagram_message_id,
       automationId: message.automation_id,
       automationRunId: message.automation_run_id,
+      automationRunStartedAt:
+        message.automation_run_id === null ? null : message.automation_run_started_at,
       broadcastId: message.broadcast_id,
       instagramOutgoingMessageId: message.id,
       sentAt: message.sent_at ?? new Date(),

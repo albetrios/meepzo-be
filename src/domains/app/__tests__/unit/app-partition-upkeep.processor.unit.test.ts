@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The shared partition upkeep's processor (feat-instagram-dm-sending WC-55, WHC13; P92, S17): the
- * ten tables in order under the upkeep's maintenance scope, the gauges, and the alerts.
+ * thirteen tables in order under the upkeep's maintenance scope, the gauges, and the alerts.
  */
 
 const state = vi.hoisted(() => ({
@@ -67,6 +67,9 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 const { runAppPartitionUpkeepJob } = await import(
   '@/domains/app/workers/app-partition-upkeep.processor.js'
 );
+const { APP_PARTITION_UPKEEP_SPECS } = await import(
+  '@/domains/app/workers/app-partition-upkeep.constants.js'
+);
 
 describe('runAppPartitionUpkeepJob', () => {
   beforeEach(() => {
@@ -77,10 +80,10 @@ describe('runAppPartitionUpkeepJob', () => {
     setGaugesMock.mockReset();
   });
 
-  it('visits the ten tables in order — messages and run events before runs — with their keep times', async () => {
+  it('visits the time-split tables in order — messages and run events before runs — with their keep times', async () => {
     const reports = await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(reports).toHaveLength(10);
+    expect(reports).toHaveLength(APP_PARTITION_UPKEEP_SPECS.length);
     expect(state.calls.map(({ table, keepDays, drop }) => [table, keepDays, drop])).toEqual([
       ['app.instagram_webhook_events', 8, true],
       ['app.instagram_webhook_event_keys', 8, true],
@@ -90,6 +93,9 @@ describe('runAppPartitionUpkeepJob', () => {
       ['app.instagram_comments', 90, true],
       ['app.instagram_conversation_messages', 365, true],
       ['app.instagram_mentions', 90, true],
+      ['app.instagram_analytics_day_counts', 396, true],
+      ['app.instagram_insight_snapshots', 396, true],
+      ['app.instagram_story_insights', 396, true],
       ['app.automation_run_events', 98, true],
       ['app.automation_runs', 98, true],
     ]);
@@ -115,7 +121,7 @@ describe('runAppPartitionUpkeepJob', () => {
 
     await runAppPartitionUpkeepJob({ mode: 'drop' });
 
-    expect(setGaugesMock).toHaveBeenCalledTimes(10);
+    expect(setGaugesMock).toHaveBeenCalledTimes(APP_PARTITION_UPKEEP_SPECS.length);
     expect(setGaugesMock).toHaveBeenCalledWith({
       table: 'app.instagram_outgoing_messages',
       readyDays: 26,
@@ -175,6 +181,6 @@ describe('runAppPartitionUpkeepJob', () => {
     await expect(runAppPartitionUpkeepJob({ mode: 'drop' })).rejects.toThrow(
       'app partition upkeep failed for app.instagram_outgoing_messages',
     );
-    expect(state.calls).toHaveLength(10);
+    expect(state.calls).toHaveLength(APP_PARTITION_UPKEEP_SPECS.length);
   });
 });

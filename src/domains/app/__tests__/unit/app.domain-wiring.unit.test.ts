@@ -12,6 +12,8 @@ import { InstagramAccountService } from '@/domains/app/sub-domains/instagram-acc
 import { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 import { InstagramMediaService } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.service.js';
 import { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import { InstagramInsightService } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.service.js';
+import { InstagramStoryInsightService } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.service.js';
 import { ChannelConnectionMetaCallbackService } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta-callback.service.js';
 import { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import { InstagramWebhookService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.service.js';
@@ -72,11 +74,13 @@ describe('app domain wiring', () => {
       'instagramAccountService',
       'instagramAccountSettingsService',
       'instagramAccountTaskSlots',
+      'instagramAnalyticsService',
       'instagramAttachmentService',
       'instagramCommentService',
       'instagramConversationMessageService',
       'instagramConversationNoteService',
       'instagramConversationService',
+      'instagramInsightService',
       'instagramMediaService',
       'instagramMentionService',
       'instagramOutgoingMessageService',
@@ -86,6 +90,7 @@ describe('app domain wiring', () => {
       'instagramSendWork',
       'instagramSendingService',
       'instagramSendingWatchService',
+      'instagramStoryInsightService',
       'instagramWebhookEventService',
       'instagramWebhookService',
       'messageMonthCountService',
@@ -109,6 +114,10 @@ describe('app domain wiring', () => {
     expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toEqual(
       expect.arrayContaining(['automation-backfill-read', 'next-post-linking']),
     );
+    // The one-time analytics fill is a database task (feat-instagram-insights WC-5).
+    expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
+      'instagram-analytics-fill',
+    );
     // Instagram's sending port is its message service (AU35, ROUTE row R19).
     expect(application.appDomain.channelSendingPorts.instagram).toBe(
       application.appDomain.instagramOutgoingMessageService,
@@ -123,6 +132,10 @@ describe('app domain wiring', () => {
     ).toBeInstanceOf(InstagramAccountSettingsService);
     expect(application.appDomain.instagramMediaService).toBeInstanceOf(InstagramMediaService);
     expect(application.appDomain.instagramMentionService).toBeInstanceOf(InstagramMentionService);
+    expect(application.appDomain.instagramInsightService).toBeInstanceOf(InstagramInsightService);
+    expect(application.appDomain.instagramStoryInsightService).toBeInstanceOf(
+      InstagramStoryInsightService,
+    );
     // Tenancy's organization delete calls it through its offboarding port (D54).
     expect(application.appDomain.instagramAccountErasureService).toBeInstanceOf(
       InstagramAccountErasureService,
@@ -160,6 +173,9 @@ describe('app domain wiring', () => {
       `DELETE ${APP_PREFIX}/social/channel-connections/:channel_connection_id`,
       `DELETE ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id`,
       `DELETE ${APP_PREFIX}/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id`,
+      `GET ${APP_PREFIX}/analytics/automations/:automation_id`,
+      `GET ${APP_PREFIX}/analytics/broadcasts/:broadcast_id`,
+      `GET ${APP_PREFIX}/analytics/channel-accounts/:channel_account_id`,
       `GET ${APP_PREFIX}/automations`,
       `GET ${APP_PREFIX}/automations/:automation_id`,
       `GET ${APP_PREFIX}/automations/:automation_id/backfills/:automation_backfill_id`,
@@ -186,6 +202,10 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/social/channel-connections/:provider/connect-options`,
       `GET ${APP_PREFIX}/social/channel-connections/meta/webhooks/instagram`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/comments`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/insights`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/insights/media`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id`,
+      `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/insights/stories`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/media`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/mentions`,
       `GET ${APP_PREFIX}/social/instagram/accounts/:channel_account_id/sending-status`,

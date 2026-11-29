@@ -44,6 +44,16 @@ import { InstagramCommentService } from './sub-domains/instagram-account/instagr
 import { InstagramCommentRepository } from './sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
 import { InstagramMentionRepository } from './sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { InstagramMentionService } from './sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import { InstagramAnalyticsRepository } from './sub-domains/instagram-analytics/instagram-analytics.repository.js';
+import {
+  InstagramAnalyticsService,
+  addAnalyticsDayCounts,
+} from './sub-domains/instagram-analytics/instagram-analytics.service.js';
+import { InstagramInsightRepository } from './sub-domains/instagram-account/instagram-insight/instagram-insight.repository.js';
+import type { InstagramInsightDmsStartedReader } from './sub-domains/instagram-account/instagram-insight/instagram-insight.types.js';
+import { InstagramInsightService } from './sub-domains/instagram-account/instagram-insight/instagram-insight.service.js';
+import { InstagramStoryInsightRepository } from './sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.repository.js';
+import { InstagramStoryInsightService } from './sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.service.js';
 import {
   ChannelConnectionMetaCallbackService,
   channelConnectionMetaCallbackTeamAlert,
@@ -60,6 +70,8 @@ import {
   createInstagramContactProfileReadTaskHandler,
 } from './sub-domains/instagram-webhook/workers/instagram-contact-profile-read.processor.js';
 import { INSTAGRAM_MISSED_COMMENT_CHECK_JOB_NAME } from './sub-domains/instagram-webhook/workers/instagram-missed-comment-check.constants.js';
+import { INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
+import { createInstagramInsightSnapshotTaskHandler } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
 import {
   createInstagramMissedCommentCheckTaskHandler,
   lookForMissedComments,
@@ -198,6 +210,12 @@ export type AppContainer = {
   instagramMediaService: InstagramMediaService;
   /** Routes 180–181 — the mention list and the tagged media (feat-instagram-engage § 2). */
   instagramMentionService: InstagramMentionService;
+  /** Routes 182–184 — our own analytics, and the one-time fill (feat-instagram-insights § 1). */
+  instagramAnalyticsService: InstagramAnalyticsService;
+  /** Routes 185–187 and the daily snapshot's write — Meta's numbers (feat-instagram-insights § 2). */
+  instagramInsightService: InstagramInsightService;
+  /** Route 188 and the `story_insights` write — the ended stories' numbers (feat-instagram-insights § 2.B). */
+  instagramStoryInsightService: InstagramStoryInsightService;
   /** Route 154 — the owner's message-access re-check (feat-meta-connect-flow IG2). */
   instagramAccountMessageAccessService: InstagramAccountMessageAccessService;
   instagramAccountErasureService: InstagramAccountErasureService;
@@ -545,6 +563,8 @@ function createInstagramMediaAndErasureServices(options: {
   lanePort: ChannelConnectionLanePort;
   /** The team inbox's erase (feat-instagram-inbox CV11, I-D6, R13): an account's conversations. */
   conversationErasureService: InstagramConversationErasureService;
+  /** Our day counts by post (feat-instagram-insights IN5): routes 186–187's "DMs started". */
+  dmsStartedReader: InstagramInsightDmsStartedReader;
 }) {
   const instagramMediaService = new InstagramMediaService(
     new InstagramMediaRepository(),
@@ -556,6 +576,18 @@ function createInstagramMediaAndErasureServices(options: {
     new InstagramMentionRepository(),
     options.instagramAccountService,
     instagramMediaService,
+  );
+  // Routes 185–188 (feat-instagram-insights § 2): Meta's numbers from the stored snapshots and
+  // stories. "DMs started from this post" reads sub-domain 1's day counts (IN5) through the port.
+  const instagramInsightService = new InstagramInsightService(
+    new InstagramInsightRepository(),
+    options.instagramAccountService,
+    options.channelAccountService,
+    options.dmsStartedReader,
+  );
+  const instagramStoryInsightService = new InstagramStoryInsightService(
+    new InstagramStoryInsightRepository(),
+    instagramInsightService,
   );
   const instagramAccountErasureService = new InstagramAccountErasureService(
     options.instagramAccountService,
@@ -578,6 +610,8 @@ function createInstagramMediaAndErasureServices(options: {
   return {
     instagramMediaService,
     instagramMentionService,
+    instagramInsightService,
+    instagramStoryInsightService,
     instagramAccountErasureService,
     channelConnectionMetaCallbackService,
   };
@@ -728,6 +762,8 @@ function createContactServices({
           new InstagramConversationRepository(),
           organizationService,
         ).findContactSummary(input),
+      // A new contact's day count (feat-instagram-insights AN1, WC-4).
+      dayCounts: addAnalyticsDayCounts,
     },
   );
   return { contactService, contactTagEventService, contactErasureSteps };
@@ -836,6 +872,8 @@ function createAutomationServices({
     // Plan §27.15 rule 1 (R56): her run's end makes her "when her chat opens" recipient row.
     runEndedHook: (input) =>
       broadcastRecipientService.handleChatOpened({ ...input, isOwnerChatting: false }),
+    // Taps, emails and phones on the account's day (feat-instagram-insights AN1, WC-4).
+    dayCounts: addAnalyticsDayCounts,
   });
   automationOpenRunCancelSteps.push((input) =>
     automationRunService.cancelAutomationOpenRuns(input),
@@ -1045,6 +1083,17 @@ function createInstagramIntakeTaskHandlers(
         instagramWebhookEventService: container.instagramWebhookEventService,
       },
     }),
+    // One account's daily insight snapshot (feat-instagram-insights WC-1, R8) — Meta's numbers of the
+    // ended day, stored once.
+    [INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME]: createInstagramInsightSnapshotTaskHandler({
+      services: {
+        instagramSendAccessService: container.instagramSendAccessService,
+        channelAccountService: container.channelAccountService,
+        instagramInsightService: container.instagramInsightService,
+        instagramMediaService: container.instagramMediaService,
+        automationService: container.automationService,
+      },
+    }),
     // One account's past-comments read (WC-41, R41) — the automation's read row, Instagram's reads.
     [INSTAGRAM_PAST_COMMENT_READ_JOB_NAME]: createInstagramPastCommentReadTaskHandler({
       services: {
@@ -1235,6 +1284,8 @@ function createInstagramConversationServices({
     filePort: messageFilePort ?? { findUsableMessageFile: async () => null },
     settingsService: instagramAccountSettingsService,
     inboundFilePort,
+    // Replies, our sent DMs and team responses on the account's day (feat-instagram-insights AN1).
+    dayCounts: addAnalyticsDayCounts,
   });
   return {
     instagramConversationService: new InstagramConversationService(
@@ -1335,8 +1386,20 @@ export function createAppContainer({
     sending,
     instagramOutgoingMessageService,
   });
+  // Routes 182–184 and the one-time fill (feat-instagram-insights § 1, WC-5); its day counts by post
+  // are the insight sub-domain's "DMs started" (IN5).
+  const instagramAnalyticsService = new InstagramAnalyticsService(
+    {
+      analytics: new InstagramAnalyticsRepository(),
+      channelAccounts: new ChannelAccountRepository(),
+      automations: new AutomationRepository(),
+      broadcasts: new BroadcastRepository(),
+    },
+    organizationService,
+  );
   const mediaAndErasure = createInstagramMediaAndErasureServices({
     conversationErasureService,
+    dmsStartedReader: instagramAnalyticsService,
     instagramAccountService,
     channelConnectionService,
     channelConnectionRepository,
@@ -1413,6 +1476,7 @@ export function createAppContainer({
     instagramOutgoingMessageService,
     ...sendAccess,
     ...conversations,
+    instagramAnalyticsService,
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();

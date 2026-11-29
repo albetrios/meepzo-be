@@ -41,6 +41,8 @@ import { contact_activities } from '@/domains/app/sub-domains/contact/contact-ac
 import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
 import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
+import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
+import { instagram_story_insights } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.schema.js';
 import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.schema.js';
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
@@ -975,6 +977,48 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     mentionIds[side] = mention!.id;
   }
   rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'instagram_mentions' }), mentionIds);
+
+  // Meta's numbers (feat-instagram-insights R2, R3): one account snapshot and one ended story per
+  // channel account.
+  const snapshotIds = { organizationA: 0, organizationB: 0 };
+  const storyInsightIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [snapshot] = await database
+      .insert(instagram_insight_snapshots)
+      .values({
+        public_id: generatePublicId('instagramInsightSnapshot'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        subject: 'account',
+        snapshot_date: new Date().toISOString().slice(0, 10),
+        metrics: { reach: 1 },
+      })
+      .returning();
+    snapshotIds[side] = snapshot!.id;
+    const [storyInsight] = await database
+      .insert(instagram_story_insights)
+      .values({
+        public_id: generatePublicId('instagramStoryInsight'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        instagram_story_id: '17900000000000003',
+        metrics: { reach: 1 },
+        received_at: new Date(),
+      })
+      .returning();
+    storyInsightIds[side] = storyInsight!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_insight_snapshots' }),
+    snapshotIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_story_insights' }),
+    storyInsightIds,
+  );
 
   // Conversation notes (feat-instagram-inbox R4): one note per conversation, by the organization's owner.
   const conversationNoteIds = { organizationA: 0, organizationB: 0 };

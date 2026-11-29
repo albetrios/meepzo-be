@@ -78,5 +78,9 @@ erase of a contact's or an account's conversations with their copied files (CV11
   CHECK` the organization only (K3).
 - **The hand-off hold (R11, CV4):** while a conversation is taken — by a member or by the Instagram app (an echo
   we did not send) — no automation or broadcast DM goes to her: the slow and broadcast picks skip her, the claim
-  refuses `conversation_taken`, a fast ticket comes back in 5 minutes; a release (route 161, the PATCH, or the
-  24-hour idle release) lets the next idle-lane wake send them.
+  refuses `conversation_taken`, a fast ticket comes back in 5 minutes. A release — route 161, the PATCH that
+  unassigns or closes a held one, or the 24-hour idle release — wakes her held messages right after its commit
+  (fix-instagram-automation-test-run IA2): the service's `InstagramConversationHeldMessageWaker` port and the
+  upkeep's `heldMessageWaker` are the send lane service's `wakeContactHeldMessages` (her `delayed` fast tickets
+  promoted, the account's lanes' turns ticketed). A failed wake is logged, never the route's error; the hold's
+  delay and the send repair still send them.

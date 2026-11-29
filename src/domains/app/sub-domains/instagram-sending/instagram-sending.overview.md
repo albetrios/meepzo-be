@@ -64,7 +64,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
   conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`) or
-  re-added under their id, then the account's lane turns (`wakeLaneTurns`); it logs and never throws.
+  re-added under their id, then the account's lane turns (`wakeLaneTurns`); it logs and never throws. Its callers
+  (R14): route 161, route 159's unassign / close and the inbox upkeep's 24-hour idle release. Route 154's `on`
+  answer calls `wakeLaneTurns` (IA3).
   `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
   (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after a slow
   or reply save's commit the lane gets a new turn at the message's `not_before` and its ticket; a lane with a next

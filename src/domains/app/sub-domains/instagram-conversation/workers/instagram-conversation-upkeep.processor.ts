@@ -10,11 +10,14 @@ import {
   type WorkerDatabaseHandle,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import type { InstagramConversationHeldMessageWaker } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { INSTAGRAM_TEAM_REPLY_STUCK_MINUTES } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
 import {
   createRetentionInstagramConversationUpkeepRepository,
   createWorkerInstagramConversationUpkeepRepository,
   type InstagramConversationMessageUpkeepRow,
+  type InstagramConversationReleasedKeys,
   type InstagramConversationUpkeepRow,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-upkeep.repository.js';
 import { InstagramConversationMessageRepository } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.repository.js';
@@ -49,15 +52,20 @@ export interface InstagramConversationUpkeepCopyQueue {
   }): Promise<void>;
 }
 
-/** Runs `change` for each row in its organization's job scope; answers how many changed. */
+/**
+ * Runs `change` for each row in its organization's job scope; answers how many changed. A row that
+ * changed then runs `afterCommit` (its unit committed), its failure logged like the change's.
+ */
 async function changeEachInItsOrganization<Row extends InstagramConversationUpkeepRow>({
   rows,
   change,
+  afterCommit,
   runInDatabaseSlot,
   failureEvent,
 }: {
   rows: readonly Row[];
   change: (input: { row: Row; databaseHandle: WorkerDatabaseHandle }) => Promise<boolean>;
+  afterCommit?: ((row: Row) => Promise<void>) | undefined;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   failureEvent: string;
 }): Promise<number> {
@@ -70,7 +78,10 @@ async function changeEachInItsOrganization<Row extends InstagramConversationUpke
           processor: (databaseHandle) => change({ row, databaseHandle }),
         }),
       );
-      if (isChanged) changed += 1;
+      if (isChanged) {
+        changed += 1;
+        if (afterCommit !== undefined) await runInDatabaseSlot(() => afterCommit(row));
+      }
     } catch (error) {
       logger.warn({ error, organizationPublicId: row.organization_public_id }, failureEvent);
     }
@@ -109,16 +120,22 @@ function pieceOf<Row extends { id: string }>({
  * - **Side effects:** conversation rows (hold, snooze, state), team reply rows (`failed`
  *   `worker_lost`), copy jobs.
  * - **Notes:** safe to run twice — every write is guarded on the state it changes. A released
- *   contact's waiting DMs are picked again once the send repair's idle-lane wake (WC-13) sees them
- *   — within a minute. Every database unit runs through `runInDatabaseSlot`.
+ *   contact's held messages are woken right after the release's commit through
+ *   `heldMessageWaker` (fix-instagram-automation-test-run IA2: her `conversation_taken` fast
+ *   tickets promoted, the account's lanes woken — it never throws); without it, or should the
+ *   wake be lost, the hold's delay and the send repair's idle-lane wake (WC-13) still send them.
+ *   Every database unit runs through `runInDatabaseSlot`.
  */
 export async function runInstagramConversationUpkeepDuty({
   context,
   copyQueue,
+  heldMessageWaker,
   runInDatabaseSlot,
 }: {
   context: RepairDutyContext;
   copyQueue: InstagramConversationUpkeepCopyQueue;
+  /** The send lane service's held-message wake (IA2); absent, a release wakes nothing at once. */
+  heldMessageWaker?: InstagramConversationHeldMessageWaker | undefined;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
 }): Promise<RepairDutyOutcome> {
   const { now } = context;
@@ -138,16 +155,34 @@ export async function runInstagramConversationUpkeepDuty({
       const rows = await readAcross((repository) =>
         repository.listIdleTaken({ now, afterId: cursor ?? 0, limit: REPAIR_DUTY_PIECE_SIZE }),
       );
+      const releasedById = new Map<string, InstagramConversationReleasedKeys>();
       const done = await changeEachInItsOrganization({
         rows,
         runInDatabaseSlot,
         failureEvent: 'app.instagram_conversation.idle_release_failed',
-        change: ({ row, databaseHandle }) =>
-          createWorkerInstagramConversationUpkeepRepository(databaseHandle).releaseIdle({
+        change: async ({ row, databaseHandle }) => {
+          const released = await createWorkerInstagramConversationUpkeepRepository(
+            databaseHandle,
+          ).releaseIdle({
             organizationId: Number(row.organization_id),
             conversationId: Number(row.id),
             now,
-          }),
+          });
+          if (released !== null) releasedById.set(row.id, released);
+          return released !== null;
+        },
+        // IA2: her held messages woken once the release committed.
+        afterCommit: async (row) => {
+          const released = releasedById.get(row.id);
+          if (heldMessageWaker === undefined || released === undefined) return;
+          await heldMessageWaker.wakeContactHeldMessages({
+            scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: row.organization_public_id }),
+            organizationId: Number(row.organization_id),
+            channelAccountId: released.channel_account_id,
+            channelAccountPublicId: released.channel_account_public_id,
+            contactId: released.contact_id,
+          });
+        },
       });
       return pieceOf({ rows, done });
     },

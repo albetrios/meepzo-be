@@ -31,14 +31,14 @@ output fix on an existing route; paths are as built today.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-4 | CHANGED: the release wakes the held DMs | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release` | contact · update | release a conversation | N7 | |
-| RC-5 | CHANGED: unassign / close wakes the held DMs | PATCH | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}` | contact · update | change a conversation | N7 | |
+| RC-4 | CHANGED: the release wakes the held DMs | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release` | contact · update | release a conversation | N7 | POST `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release` unchanged; after the commit `InstagramConversationService` wakes her held messages through `InstagramConversationHeldMessageWaker` (the lane service's `wakeContactHeldMessages`) — R14 ([AS-BUILT](../AS-BUILT.md)) |
+| RC-5 | CHANGED: unassign / close wakes the held DMs | PATCH | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}` | contact · update | change a conversation | N7 | PATCH `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}` unchanged; the same wake when it clears the holder (unassign, or close while held) — R14 |
 
 ## Accounts
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 | |
+| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` unchanged; `on` → `wakeLaneTurns` (port `Pick` swaps `wakeLanes` for it) — R14 |
 
 ## Contacts and tags
 

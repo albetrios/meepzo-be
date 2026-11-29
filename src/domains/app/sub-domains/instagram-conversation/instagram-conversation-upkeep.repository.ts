@@ -20,6 +20,16 @@ export interface InstagramConversationMessageUpkeepRow extends InstagramConversa
   sent_at: string | Date;
 }
 
+/**
+ * A released conversation's keys (fix-instagram-automation-test-run IA2): the account and the
+ * contact whose held messages the upkeep wakes after the release's commit.
+ */
+export interface InstagramConversationReleasedKeys {
+  channel_account_id: number;
+  channel_account_public_id: string;
+  contact_id: number;
+}
+
 /** The rows of a raw `execute` — postgres-js answers an array, node-postgres `{ rows }`. */
 function rowsOf<Row>(result: unknown): Row[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Row[];
@@ -72,7 +82,10 @@ export class InstagramConversationUpkeepRepository {
     );
   }
 
-  /** Releases one idle conversation (WC-11); `false` when it is no longer taken or idle. */
+  /**
+   * Releases one idle conversation (WC-11): its account and contact (IA2's wake), or `null` when it
+   * is no longer taken or idle.
+   */
   async releaseIdle({
     organizationId,
     conversationId,
@@ -81,18 +94,29 @@ export class InstagramConversationUpkeepRepository {
     organizationId: number;
     conversationId: number;
     now: Date;
-  }): Promise<boolean> {
-    return (
-      rowsOf(
-        await this.db().execute(sql`
-          UPDATE app.instagram_conversations c
-          SET taken_by = NULL, taken_by_membership_id = NULL, taken_at = NULL,
-              updated_at = GREATEST(clock_timestamp(), c.created_at)
-          WHERE c.organization_id = ${organizationId} AND c.id = ${conversationId}
-            AND ${idleSince(now)}
-          RETURNING c.id`),
-      ).length > 0
+  }): Promise<InstagramConversationReleasedKeys | null> {
+    const [row] = rowsOf<{
+      channel_account_id: string;
+      channel_account_public_id: string;
+      contact_id: string;
+    }>(
+      await this.db().execute(sql`
+        UPDATE app.instagram_conversations c
+        SET taken_by = NULL, taken_by_membership_id = NULL, taken_at = NULL,
+            updated_at = GREATEST(clock_timestamp(), c.created_at)
+        FROM app.channel_accounts ca
+        WHERE c.organization_id = ${organizationId} AND c.id = ${conversationId}
+          AND ca.organization_id = c.organization_id AND ca.id = c.channel_account_id
+          AND ${idleSince(now)}
+        RETURNING c.channel_account_id::text, ca.public_id AS channel_account_public_id,
+          c.contact_id::text`),
     );
+    if (row === undefined) return null;
+    return {
+      channel_account_id: Number(row.channel_account_id),
+      channel_account_public_id: row.channel_account_public_id,
+      contact_id: Number(row.contact_id),
+    };
   }
 
   /** Snoozed conversations whose time has come (WC-10). */

@@ -1317,6 +1317,8 @@ function createInstagramConversationServices({
       new InstagramConversationRepository(),
       organizationService,
       instagramConversationMessageService,
+      // A release wakes her held DMs (fix-instagram-automation-test-run IA2, SN7).
+      sending.instagramSendLaneService,
     ),
     instagramConversationMessageService,
     // The notes (R9): routes 167–169.

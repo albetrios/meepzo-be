@@ -102,6 +102,7 @@ src/
     │   │   │   │   │   │   ├── events/
     │   │   │   │   │   │       └── worker/
     │   │   │   │   │   │       │   └── automation-run-wait-expiry.worker.unit.test.ts
+    │   │   │   │   │   │   ├── automation-comment-log.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-button-payload.util.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-matching.util.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-seed.db.unit.test.ts

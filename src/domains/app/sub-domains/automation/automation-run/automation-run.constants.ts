@@ -182,20 +182,60 @@ export const AUTOMATION_COMMENT_LOG_ERROR_TYPES = [
 export type AutomationCommentLogErrorType = (typeof AUTOMATION_COMMENT_LOG_ERROR_TYPES)[number];
 
 /**
- * Why a public reply was held back (AU28): the comment already has one (`duplicate`), "Reply like a
- * person" drew no reply (`random`), it was pushed out of the automation's waiting line
- * (`hour_limit`, the reply lane), or the comment is gone or a reply under another comment
- * (`deleted_comment`). Mirrors `chk_automation_comment_logs_public_reply_skip_reason`.
+ * Why a public reply was held back (AU28; fix-instagram-automation-test-run AR3): every reason a
+ * waiting `public_reply` message can end `skipped` with. The engine's own: the comment already has
+ * one (`duplicate`, also the send's reopen and Meta's "already sent"), "Reply like a person" drew
+ * no reply (`random`). The reply lane's: pushed out of the automation's waiting line
+ * (`hour_limit`), the comment gone or a reply under another comment (`deleted_comment`), the
+ * automation or run gone (`automation_deleted`), she was erased (`contact_deleted`), the owner
+ * paused her (`contact_excluded`) or she opted out (`opted_out`), a newer comment replaced her run
+ * (`replaced`), the owner removed the reply's line (`cancelled_by_owner`), Meta refused her
+ * (`person_error`) or answered "window closed" (`window_closed`), and the 7-day expiry behind the
+ * month limit (`plan_limit`). The other expiry reasons (`expired`, `plan_downgrade`,
+ * `reply_too_old`) keep the step `expired`, with no reason. Mirrors
+ * `chk_automation_comment_logs_public_reply_skip_reason`.
  */
 export const AUTOMATION_PUBLIC_REPLY_SKIP_REASONS = [
   'duplicate',
   'random',
   'hour_limit',
   'deleted_comment',
+  'automation_deleted',
+  'contact_deleted',
+  'contact_excluded',
+  'opted_out',
+  'replaced',
+  'cancelled_by_owner',
+  'person_error',
+  'window_closed',
+  'plan_limit',
 ] as const;
 
 /** One value of {@link AUTOMATION_PUBLIC_REPLY_SKIP_REASONS}. */
 export type AutomationPublicReplySkipReason = (typeof AUTOMATION_PUBLIC_REPLY_SKIP_REASONS)[number];
+
+/**
+ * Why a hide was held back (fix-instagram-automation-test-run AR3): every reason a waiting
+ * `hide_comment` message can end `skipped` with — the run already has one (`duplicate`), the
+ * automation or run gone (`automation_deleted`), the comment gone (`deleted_comment`, also Meta's
+ * "gone" answer), she was erased (`contact_deleted`), the owner paused her (`contact_excluded`) or
+ * she opted out (`opted_out`), a newer comment replaced her run (`replaced`), and the 7-day expiry
+ * behind the month limit (`plan_limit`). Any other Meta refusal of a hide is a failure. Mirrors
+ * `chk_automation_comment_logs_hide_skip_reason`.
+ */
+export const AUTOMATION_HIDE_SKIP_REASONS = [
+  'duplicate',
+  'automation_deleted',
+  'deleted_comment',
+  'contact_deleted',
+  'contact_excluded',
+  'opted_out',
+  'replaced',
+  'plan_limit',
+] as const;
+
+/** One value of {@link AUTOMATION_HIDE_SKIP_REASONS}. */
+export type AutomationHideSkipReason = (typeof AUTOMATION_HIDE_SKIP_REASONS)[number];
 
 /**
  * Days a run may wait — for a tap, any message, a follow, an email or a phone — before the hourly

@@ -56,6 +56,11 @@ reader (the contact's "what happened").
 - **Results** (AU25, AU35): `sent` moves the run on; `unknown` is never sent again by itself — the run
   waits for `any` and only her next message or tap sends that step once more; `failed` fails the run;
   `skipped` cancels it with its reason (`window_closed`, `expired`, …) or fails it.
+- **The comment log's skip reasons** (fix-instagram-automation-test-run AR3): a public reply skipped with a
+  reason of `AUTOMATION_PUBLIC_REPLY_SKIP_REASONS` (every reason a waiting reply can end `skipped`
+  with) keeps `skipped` and that reason; any other skip is stored `failed`, an expiry `expired`. A hide
+  has its own list, `AUTOMATION_HIDE_SKIP_REASONS`, for `hide_skip_reason` — set only on a `skipped`
+  hide (`chk_automation_comment_logs_hide_skipped`, one-way).
 - **Counts** (AU27, AC-6.22): `runs_started` at the start, a hello tap `taps`, her first text while the
   run waits for the hello's tap `typed_answers` — per hello version — in the event's commit, through
   `AutomationCountService.increment`; they have no key to a run, so they outlive the part drops.

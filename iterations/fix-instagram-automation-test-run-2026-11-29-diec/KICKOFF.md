@@ -57,7 +57,7 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | `app.automation_comment_logs`: widen `public_reply_skip_reason`, add `hide_skip_reason` (routes-final § 2 ARC3, schema part) | table | — | `/be-build-requirement` · be-schema-generator → be-sql-design-guard → be-db-migration-maintainer → be-rls-tenant-isolation-guard | AC-11 | Claude | open |
+| R1 | `app.automation_comment_logs`: widen `public_reply_skip_reason`, add `hide_skip_reason` (routes-final § 2 ARC3, schema part) | table | — | `/be-build-requirement` · be-schema-generator → be-sql-design-guard → be-db-migration-maintainer → be-rls-tenant-isolation-guard | AC-11 | Claude | done |
 | R2 | `app.instagram_webhook_events`: `ignored_reason` + its CHECKs (§ 3 WHC1) | table | — | `/be-build-requirement` · the schema chain as R1 | AC-7 | Claude | open |
 | R3 | Fast job ids whatever the flag: reopen and retry `asks + 1`, the retry's tickets and lane wake (§ 1 SNC2, SNC3) | background | — | `/be-build-requirement` · be-workers-events | AC-2, AC-16, AC-17 | Claude | open |
 | R4 | Wake an idle slow / reply lane on save (§ 1 SNC1) | background | — | `/be-build-requirement` · be-workers-events | AC-1 | Claude | open |

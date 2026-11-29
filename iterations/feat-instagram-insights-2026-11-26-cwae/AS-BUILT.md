@@ -106,6 +106,18 @@ Close gates: rerun on the closing tree (`pnpm ci:local`, `pnpm test:rls-role`, `
 `be603be`'s parent failed only the contract lane (fixed in `be603be`), `pnpm test:rls-role` passed (2,028 tests) and
 SonarQube found the 6 issues above. The acceptance: [`plans/acceptance.md`](plans/acceptance.md).
 
+Freeze — overlap with the iteration merged meanwhile: `origin/feat/instagram-automation` carried the frozen
+`fix-dm-engine-hardening-2026-11-27-yqjt` (26 commits), merged in `cd40c8e`. Both sides' behaviour kept: the last
+`app.fn_manage_time_partitions` is the hardening review-fix body plus the five engage / insights month tables (fourteen
+time-split tables, one function); `chk_instagram_webhook_events_kind` holds both sides' kinds (`unsend` with `unsent`,
+`seen`, `mention`, `story_insight`); an `unsend` with the hardening flag on also erases the message from the inbox in the
+same unit; the D39 recovery registry lists the inbox file copy, the insight snapshot and the analytics fill. Only our
+unpushed migrations were edited — a local database that ran them before the merge needs `pnpm db:migrate --reset`.
+Final gates on the merged tree: `pnpm ci:local` on `cd40c8e` passed (37 steps; 1,446 test files, 13,082 tests);
+`pnpm test:rls-role` on `cd40c8e` passed (231 files, 2,047 tests); `pnpm sonar:scan` found one S3776 on the merged intake
+processor, fixed in `c378531` (the after-commit steps in their own helper; the intake tests 56/56), then 0 issues and 0
+hotspots on `c378531`.
+
 Decided at kickoff: route 187 and the post snapshots keyed on Meta's media id ([N-D12](plans/decisions.md));
 `story_insights` only with `instagram_manage_insights` ([N-D13](plans/decisions.md), its subscription made best effort in
 round one).

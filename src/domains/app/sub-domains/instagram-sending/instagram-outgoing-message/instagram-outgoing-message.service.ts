@@ -812,8 +812,10 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * with Meta's id yet (WH10, WHQ1 / P62): her direct messages `sending` or `unknown` without an id,
    * changed in the last `withinMinutes`. Exactly one `unknown` → it becomes `sent` with the echo's
    * id and is reported proved sent — its run, or its broadcast recipient, and her conversation
-   * (fix-instagram-automation-test-run SN4) — (`confirmed`); one still `sending` → `in_flight` (the send is being
-   * saved — the echo is ours); otherwise `none` — the owner typed it by hand.
+   * (fix-instagram-automation-test-run SN4) — (`confirmed`); exactly one `sent` without an id (her
+   * tap proved it first and reported it) → the echo's id written, nothing reported again
+   * (`confirmed`); one still `sending` → `in_flight` (the send is being saved — the echo is ours);
+   * otherwise `none` — the owner typed it by hand.
    *
    * @remarks
    * Algorithm: joins intake's open unit (the event's one transaction): one read of at most 2 rows,
@@ -872,12 +874,22 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         if (candidates.some((candidate) => candidate.status === 'sending')) return 'in_flight';
         const [only] = candidates;
         if (only === undefined || candidates.length !== 1) return 'none';
+        const key = {
+          organizationId,
+          publicId: only.public_id,
+          automationRunStartedAt: only.automation_run_started_at,
+        };
+        if (only.status === 'sent') {
+          // Her tap proved it first and reported it: the echo only adds Meta's id, so it is not
+          // taken for a hand-typed message (a second thread copy and her quiet time).
+          const { written } = await repository.writeProviderMessageId({
+            key,
+            providerMessageId: instagramMessageId,
+          });
+          return written === null ? 'none' : 'confirmed';
+        }
         const message = await repository.confirmUnknownAsSent({
-          key: {
-            organizationId,
-            publicId: only.public_id,
-            automationRunStartedAt: only.automation_run_started_at,
-          },
+          key,
           instagramMessageId,
         });
         if (message === null) return 'none';
@@ -1158,7 +1170,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   /**
    * An echo against her attempts with its fingerprint since `since` (SNM4): `none` (no such send),
    * `matched` (one already carries this id), `confirmed` (the only call without an id was `unknown`
-   * — now `sent` with this id), `duplicate` (every such call already has another id), else `open`
+   * — now `sent` with this id — or `sent` by her tap with no id yet — the id written, reported once
+   * by the tap), `duplicate` (every such call already has another id), else `open`
    * with how many calls still have no id.
    */
   private async reconcileEcho({
@@ -1194,7 +1207,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         organizationId: target.organizationId,
         id: only.messageId,
       });
-      if (message?.status === 'unknown') {
+      // `sent` with no Meta id: her tap proved it first — the echo adds the id, reports nothing.
+      const isTapProved = message?.status === 'sent' && message.instagram_message_id === null;
+      if (message?.status === 'unknown' || isTapProved) {
         await attempts.recordProviderMessageId({ key: only.key, providerMessageId });
         const { written, isProvedSent } = await messages.writeProviderMessageId({
           key: {

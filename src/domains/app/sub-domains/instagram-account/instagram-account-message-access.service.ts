@@ -132,10 +132,10 @@ export class InstagramAccountMessageAccessService {
    * or not Instagram) — `connected` with a `connected` connection and a token, else
    * `409 instagram_not_connected`; (2) a check within {@link MESSAGE_ACCESS_RECHECK_MIN_SECONDS} of
    * the last answers the stored result, no Meta call; (3) the probe, outside any unit; (4) the
-   * answer stored; `on` ends the `access_off` stop and starts the lanes' turns — the slow, reply
-   * and broadcast lanes woken (an idle one marked due) with their turn tickets added after the
-   * commit (`wakeLaneTurns`, fix-instagram-automation-test-run IA3; the fast lane keeps its own
-   * spread), `off` starts it on every lane unless a lane already holds it, `unknown` leaves the
+   * answer stored; `on` ends the `access_off` stop and, when that freed a lane, starts the lanes'
+   * turns — the slow, reply and broadcast lanes woken (an idle one marked due) with their turn
+   * tickets added after the commit (`wakeLaneTurns`, fix-instagram-automation-test-run IA3; the
+   * fast lane keeps its own spread), `off` starts it on every lane unless a lane already holds it, `unknown` leaves the
    * stop.
    * Failure modes: `503 instagram_not_configured`; Meta down, throttling or its circuit open →
    * `503 instagram_unavailable`, nothing stored; a refused token → the connection's break, then
@@ -275,8 +275,8 @@ export class InstagramAccountMessageAccessService {
   }
 
   /**
-   * The `access_off` stop as the answer says (IG2): ended on `on` and the lanes' turns started
-   * (IA3), started on `off`, else left.
+   * The `access_off` stop as the answer says (IG2): ended on `on` and, when that freed a lane, the
+   * lanes' turns started (IA3); started on `off`, else left.
    */
   private async applyStop({
     scope,
@@ -291,13 +291,16 @@ export class InstagramAccountMessageAccessService {
   }): Promise<void> {
     const target = { scope, ...access.channelAccount };
     if (status === 'on') {
-      await this.lanePort.endLaneStops({
+      const freed = await this.lanePort.endLaneStops({
         ...target,
         reasons: ['access_off'],
         endedBy: INSTAGRAM_SEND_STOP_ENDED_BY.OWNER,
       });
-      // IA3: the lanes woken and their turn tickets added now, not by the repair 60–120 s later.
-      await this.lanePort.wakeLaneTurns({ ...target, channelAccountPublicId });
+      // IA3: lanes this answer freed are woken and ticketed now, not by the repair 60–120 s later.
+      // An `on` that ended no stop (a repeat check, the stored answer) wakes nothing: an idle lane
+      // has nothing waiting, so a polled check must not hand every lane an empty turn.
+      if (freed.length > 0)
+        await this.lanePort.wakeLaneTurns({ ...target, channelAccountPublicId });
       return;
     }
     if (status !== 'off') return;

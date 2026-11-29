@@ -827,8 +827,9 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * Her direct messages of the account that are `sending` or `unknown` without Meta's id, changed
-   * since `since` — what an echo of the owner's chat may be one of (WH10, P62); at most 2 rows (the
+   * Her direct messages of the account that are `sending`, `unknown` or `sent` without Meta's id
+   * (her tap proved it first — fix-instagram-automation-test-run Close verify), changed since
+   * `since` — what an echo of the owner's chat may be one of (WH10, P62); at most 2 rows (the
    * caller only needs "exactly one").
    */
   async listUnconfirmedDirectMessagesSince({
@@ -857,7 +858,8 @@ export class InstagramOutgoingMessageRepository {
                 AND ${contacts.channel_account_id} = ${channelAccountId}
                 AND ${contacts.instagram_user_id} = ${contactInstagramUserId})`,
           ),
-          inArray(instagram_outgoing_messages.status, ['sending', 'unknown']),
+          // `sent` with no Meta id: her tap proved it before its echo came (the echo writes the id).
+          inArray(instagram_outgoing_messages.status, ['sending', 'unknown', 'sent']),
           inArray(instagram_outgoing_messages.channel, ['direct', 'private_reply']),
           isNull(instagram_outgoing_messages.instagram_message_id),
           gte(instagram_outgoing_messages.updated_at, since),

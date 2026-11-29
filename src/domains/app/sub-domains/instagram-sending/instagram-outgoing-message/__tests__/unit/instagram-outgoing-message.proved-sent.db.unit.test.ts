@@ -413,6 +413,23 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
         expect(await dmsSent()).toBe(1);
       });
 
+      it('her tap proving it before its echo: the echo adds Meta’s id and is ours — one thread copy, reported once (Close verify)', async () => {
+        const message = await unknownAutomationMessage();
+        await insertCall(message);
+
+        expect(await tap(message.public_id)).toBe(true);
+        // Not `none`: the intake would store it as a hand-typed message and start her quiet time.
+        expect(await echo('mid.after-tap')).toBe('confirmed');
+
+        expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.after-tap',
+        });
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
+        expect(await threadMessages()).toHaveLength(1);
+        expect(await dmsSent()).toBe(1);
+      });
+
       it('a stuck send the repair settles sent by Meta’s id, with no text, still reaches the thread and dms_sent', async () => {
         const automation = await insertAutomation({
           organizationId: organization.id,

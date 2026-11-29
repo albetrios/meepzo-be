@@ -223,6 +223,30 @@ describe('Instagram message-access check (route 154)', () => {
           await queue.close();
         }
       });
+
+      it('an `on` answer that ends no stop (a repeat check) leaves idle lanes idle — no empty turn', async () => {
+        const account = await connectOne();
+        const before = await readLaneRows(account.internalId);
+        probe(account.instagramUserId).reply(200, { data: [] });
+
+        expect(dataOf(await check(account.id))).toMatchObject({ status: 'on', is_from_meta: true });
+        // The stored answer within 60 s takes the same path, with no Meta call.
+        expect(dataOf(await check(account.id))).toMatchObject({
+          status: 'on',
+          is_from_meta: false,
+        });
+
+        const after = (await readLaneRows(account.internalId)).filter((row) => row.lane !== 'fast');
+        expect(after.length).toBeGreaterThan(0);
+        for (const lane of after) {
+          const earlier = before.find((row) => row.lane === lane.lane);
+          expect(lane, lane.lane).toMatchObject({
+            state: earlier?.state ?? lane.state,
+            next_run_at: earlier?.next_run_at ?? null,
+            turn_number: earlier?.turn_number ?? lane.turn_number,
+          });
+        }
+      });
     },
   });
 

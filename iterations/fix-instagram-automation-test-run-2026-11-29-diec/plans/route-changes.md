@@ -38,7 +38,7 @@ output fix on an existing route; paths are as built today.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` unchanged; `on` → `wakeLaneTurns` (port `Pick` swaps `wakeLanes` for it) — R14 |
+| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` unchanged; `on` → `wakeLaneTurns` (port `Pick` swaps `wakeLanes` for it) — R14; only when the answer ended an `access_off` stop ([D31](decisions.md)) |
 
 ## Contacts and tags
 

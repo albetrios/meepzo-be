@@ -191,8 +191,21 @@ merged tree, before the commit: `pnpm exec tsc --noEmit`, `pnpm lint`, `pnpm db:
 on an empty database — one 5-argument `app.fn_manage_time_partitions` naming all nine tables, the `provider_message_id`
 columns 1024 wide), `db:migrate:lint` (0 violations), `docs:all`, `routes:catalog:check`, `docs:check`,
 `agent-os:check`, `agent-os:generate:check`, `tsdoc:check`, `validate:domain`, `tool:project-structure-tree:check`,
-`env:catalog:check`, `docs:lint` — all exit 0. The seven test files the first targeted run failed now pass. The full gates
-on the merge commit are recorded below the merge-log once run.
+`env:catalog:check`, `docs:lint` — all exit 0. The seven test files the first targeted run failed now pass.
+
+The full gates ran after two fixes on top of the merge: `aafde245` (the constants gate caught 365 in two files →
+`DAYS_PER_YEAR`) and `bc4a0b9a` (the gate-1 burst test waited 100 ms on Redis under the full suite's load and failed
+open, then met an earlier run's slots → a 5 s wait and its own account id). On `bc4a0b9a`, 2026-11-29 (Asia/Calcutta),
+every gate exit 0:
+
+| Gate | Result |
+| --- | --- |
+| `pnpm ci:local` | every `ci:quality` step, the build; fast lane 910 files / 8244 tests (1 skipped); database lanes 147 / 932, 37 / 323, 191 / 1591 (1 skipped), 101 / 1381, 10 / 24 |
+| `pnpm test:rls-role` | 223 files passed, 5 skipped; 1905 tests passed, 10 skipped |
+| `pnpm test:chaos` (after `chaos:up` + `chaos:provision`) | 20 files / 24 tests |
+| `pnpm sonar:scan` | 0 issues, 0 hotspots |
+
+This commit changes only this record.
 
 ## Revisions to upcoming rows
 

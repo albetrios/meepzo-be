@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
+import { INSTAGRAM_SEND_CORE_SETTINGS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 
 /**
  * Gate 1 as an atomic semaphore on the real Redis (fix-dm-engine-hardening R17 § 6 SN7, SNC4, K9,
@@ -23,17 +25,27 @@ describe('InstagramSendGateService gate 1 — integration (SN7)', () => {
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: 'org_gateonegateonegateone' });
   const input = {
     scope,
-    channelAccountPublicId: 'cha_gateonegateonegateone',
+    // A fresh account per run: gate 1's places live an hour in Redis, so a fixed id would find
+    // the last run's places still taken.
+    channelAccountPublicId: generatePublicId('channelAccount'),
     countGroup: 'fast' as const,
     hourLimit: 3,
   };
 
+  // Gate 1 passes a claim whose Redis answer takes longer than its 100 ms wait (fail-open, SN3).
+  // This file proves the semaphore's atomicity, not that wait: under a full parallel suite a Redis
+  // round trip can pass 100 ms, and every claim would then pass unchecked. A 5 s wait while it runs.
+  const settings = INSTAGRAM_SEND_CORE_SETTINGS as { gateOneTimeoutMilliseconds: number };
+  const productionWait = settings.gateOneTimeoutMilliseconds;
+
   // The app connects the shared Redis client (gate 1's).
   beforeAll(async () => {
+    settings.gateOneTimeoutMilliseconds = 5000;
     ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
+    settings.gateOneTimeoutMilliseconds = productionWait;
     await app.close();
   });
 

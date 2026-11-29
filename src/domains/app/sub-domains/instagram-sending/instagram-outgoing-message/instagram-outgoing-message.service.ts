@@ -426,9 +426,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * R38), before the tap moves the run. Answers whether it moved.
    *
    * @remarks
-   * Algorithm: one guarded update `unknown` → `sent` on the caller's handle. Failure modes: database
-   * errors roll the caller's unit back. Side effects: the row; the engine is not told — her tap is
-   * the engine's own input in the same unit.
+   * Algorithm: one guarded update `unknown` → `sent` on the caller's handle, then, only when it
+   * moved, the proved-sent report (fix-instagram-automation-test-run SN4): a broadcast message's
+   * recipient settles `sent`, a DM is written to her conversation with its `dms_sent`. Failure modes:
+   * database errors roll the caller's unit back. Side effects: the row, the recipient and the
+   * broadcast's numbers (and its next message), the conversation message and the day count; the
+   * engine is not told — her tap is the engine's own input in the same unit. A second tap finds the
+   * row `sent` and changes nothing.
    */
   async markTappedMessageSent({
     databaseHandle,
@@ -443,7 +447,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       organizationId,
       publicId: messagePublicId,
     });
-    return moved !== null;
+    if (moved === null) return false;
+    await this.reportProvedSent({
+      scope: null,
+      databaseHandle: databaseHandle as RequestScopedPostgresDatabase,
+      message: moved,
+    });
+    return true;
   }
 
   /** A run place saved again (SN16, D17): reopen a `sent` question or an `unknown` step once more. */
@@ -801,14 +811,16 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * An echo of the owner's chat to her that may be one of our own messages whose send was not saved
    * with Meta's id yet (WH10, WHQ1 / P62): her direct messages `sending` or `unknown` without an id,
    * changed in the last `withinMinutes`. Exactly one `unknown` → it becomes `sent` with the echo's
-   * id and its run hears `sent` (`confirmed`); one still `sending` → `in_flight` (the send is being
+   * id and is reported proved sent — its run, or its broadcast recipient, and her conversation
+   * (fix-instagram-automation-test-run SN4) — (`confirmed`); one still `sending` → `in_flight` (the send is being
    * saved — the echo is ours); otherwise `none` — the owner typed it by hand.
    *
    * @remarks
    * Algorithm: joins intake's open unit (the event's one transaction): one read of at most 2 rows,
-   * then the guarded `unknown` → `sent` update and the engine's `recordMessageResult` in the same
-   * commit, as the result save does. Failure modes: a database error rolls the event back. Side
-   * effects: the message row and the run's next step. Notes: no message text is stored, so the
+   * then the guarded `unknown` → `sent` update and the proved-sent report in the same commit, as
+   * the result save does. Failure modes: a database error rolls the event back. Side effects: the
+   * message row, the run's next step or the broadcast recipient (its numbers and next message), the
+   * conversation message and its `dms_sent`. Notes: no message text is stored, so the
    * match is by person and time, not by text. With `SEND_FENCE_ENABLED` (fix-dm-engine-hardening
    * WH8, SNM4) the match is by the payload fingerprint instead — a single time-window match is never
    * proof: see {@link matchEchoByFingerprint}.
@@ -869,24 +881,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
           instagramMessageId,
         });
         if (message === null) return 'none';
-        if (message.automation_run_id !== null) {
-          await this.options.recordRunMessageResult({
-            scope,
-            databaseHandle,
-            organizationId,
-            channelAccountId,
-            automationRunId: message.automation_run_id,
-            automationRunStartedAt: message.automation_run_started_at,
-            messagePublicId: message.public_id,
-            step: instagramOutgoingMessageStepOf(
-              message.message_type as Parameters<typeof instagramOutgoingMessageStepOf>[0],
-            ),
-            messageNumber: message.message_number,
-            result: 'sent',
-            reason: null,
-            occurredAt: new Date(),
-          });
-        }
+        await this.reportProvedSent({ scope, databaseHandle, message });
         return 'confirmed';
       },
     });
@@ -971,13 +966,16 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    *
    * @remarks
    * - **Algorithm:** one unit: the id on the attempt (once); on the message when it has none — an
-   *   `unknown` message becomes `sent` and its run hears `sent`; the held echo with this id is
-   *   claimed. A message that already holds **another** id was delivered twice: counted
+   *   `unknown` message becomes `sent` and is reported proved sent — its run, or its broadcast
+   *   recipient, and her conversation (fix-instagram-automation-test-run SN4); the held echo with
+   *   this id is claimed. A message that already holds **another** id was delivered twice: counted
    *   (`net="save"`) and logged; it stays `sent`.
    * - **Failure modes:** a database error propagates (the send core retries it inside the send; a
    *   lost id is still found by the echo, net 2).
-   * - **Side effects:** the attempt, the message, the held echo, the run's next step once (the
-   *   update is guarded and the engine ignores a repeat for a settled step); the duplicate metric.
+   * - **Side effects:** the attempt, the message, the held echo, the run's next step or the
+   *   broadcast recipient (its numbers and next message), the conversation message and its
+   *   `dms_sent` — once (the update is guarded, so a second proof reports nothing); the duplicate
+   *   metric.
    */
   async recordProviderMessageId({
     scope,
@@ -1033,7 +1031,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * Algorithm: one unit: the message's newest unconfirmed call, the held echo with its fingerprint
    * received after the call began, the guarded `waiting` → `sent`, the id on that attempt, the echo
    * claimed, then the settled message's bookkeeping (today's line, the run or the recipient told
-   * `sent`). Failure modes: a database error propagates (the ticket goes back; nothing was sent).
+   * `sent`) and her conversation's copy with its `dms_sent` (fix-instagram-automation-test-run SN4;
+   * no text is stored). Failure modes: a database error propagates (the ticket goes back; nothing was sent).
    * Side effects: as the algorithm; `net="resend"` counts the prevented duplicate.
    */
   async settleProvenResend({
@@ -1084,6 +1083,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
           message: sent,
           databaseHandle,
         });
+        await this.recordConversationMessage({ message: sent, sent: null, databaseHandle });
         countDuplicate({
           net: 'resend',
           organizationId: message.organization_id,
@@ -1208,33 +1208,58 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     return { outcome: 'open', openCount: open.length };
   }
 
-  /** An `unknown` message proved `sent` (an id or an echo): its run hears `sent` in the same unit. */
+  /**
+   * An `unknown` message proved `sent` late — Meta's id, an echo or her tap (fix-instagram-automation-test-run
+   * SN4) — reported in the proof's unit: its run hears `sent` (not for her tap, `scope` `null`: the
+   * tap is the engine's own input), a broadcast message's recipient settles `sent` (message 1 adds
+   * to the broadcast's `sent`; a `sent` message saves the next one), and a DM is written to her
+   * conversation with its `dms_sent`. Only the unit whose guarded write moved the row calls it, and
+   * the conversation is written once per Meta id and the recipient once per status, so a second
+   * proof changes nothing. No text is stored for the message: the thread's copy has none.
+   */
   private async reportProvedSent({
     scope,
     databaseHandle,
     message,
   }: {
-    scope: OrganizationPrincipalDatabaseScope;
+    scope: OrganizationPrincipalDatabaseScope | null;
     databaseHandle: RequestScopedPostgresDatabase;
     message: InstagramOutgoingMessageRow;
   }): Promise<void> {
-    if (message.automation_run_id === null) return;
-    await this.options.recordRunMessageResult({
-      scope,
-      databaseHandle,
-      organizationId: message.organization_id,
-      channelAccountId: message.channel_account_id,
-      automationRunId: message.automation_run_id,
-      automationRunStartedAt: message.automation_run_started_at,
-      messagePublicId: message.public_id,
-      step: instagramOutgoingMessageStepOf(
-        message.message_type as Parameters<typeof instagramOutgoingMessageStepOf>[0],
-      ),
-      messageNumber: message.message_number,
-      result: 'sent',
-      reason: null,
-      occurredAt: new Date(),
-    });
+    const occurredAt = new Date();
+    if (message.automation_run_id !== null) {
+      if (scope !== null) {
+        await this.options.recordRunMessageResult({
+          scope,
+          databaseHandle,
+          organizationId: message.organization_id,
+          channelAccountId: message.channel_account_id,
+          automationRunId: message.automation_run_id,
+          automationRunStartedAt: message.automation_run_started_at,
+          messagePublicId: message.public_id,
+          step: instagramOutgoingMessageStepOf(
+            message.message_type as Parameters<typeof instagramOutgoingMessageStepOf>[0],
+          ),
+          messageNumber: message.message_number,
+          result: 'sent',
+          reason: null,
+          occurredAt,
+        });
+      }
+    } else if (message.broadcast_id !== null && message.message_number !== null) {
+      await this.options.recordBroadcastMessageResult({
+        databaseHandle,
+        organizationId: message.organization_id,
+        broadcastId: message.broadcast_id,
+        contactId: message.contact_id,
+        messagePublicId: message.public_id,
+        messageNumber: message.message_number,
+        result: 'sent',
+        reason: null,
+        occurredAt,
+      });
+    }
+    await this.recordConversationMessage({ message, sent: null, databaseHandle });
   }
 
   /**
@@ -1345,7 +1370,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * contact, the engine or the recipient. Failure modes: a database error rolls the whole save back (the send core
    * retries it inside the send, R42). Side effects: the message, the attempt, the counts (the
    * month's Redis copy tombstoned after commit), the run's next step or the recipient, the
-   * broadcast's numbers and its next message.
+   * broadcast's numbers and its next message; a `sent` DM's conversation copy and its `dms_sent`
+   * (with no text when the save carries none — the repair settling a stuck send by Meta's id,
+   * fix-instagram-automation-test-run SN4).
    */
   async saveSendResult(
     input: InstagramSendResultInput,
@@ -1399,8 +1426,14 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         await this.giveCountsBack({ input, message, databaseHandle });
         if (input.status === 'waiting') return message;
         await this.recordSettledMessage({ input, status: input.status, message, databaseHandle });
-        if (input.status === 'sent' && input.sent !== undefined) {
-          await this.recordConversationMessage({ message, sent: input.sent, databaseHandle });
+        if (input.status === 'sent') {
+          // A send saved without its text (the repair settling a stuck send by Meta's id, SN4)
+          // still reaches the thread.
+          await this.recordConversationMessage({
+            message,
+            sent: input.sent ?? null,
+            databaseHandle,
+          });
         }
         return message;
       },
@@ -1455,7 +1488,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   /**
    * A sent DM written to her conversation (feat-instagram-inbox CVC2): an automation's or a
    * broadcast's direct message only — public replies, hides and follow checks are no messages of
-   * the thread.
+   * the thread. `sent` `null` — a message proved sent late (SN4): no text or file is stored.
    */
   private async recordConversationMessage({
     message,
@@ -1463,7 +1496,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     databaseHandle,
   }: {
     message: InstagramOutgoingMessageRow;
-    sent: NonNullable<InstagramSendResultInput['sent']>;
+    sent: InstagramSendResultInput['sent'] | null;
     databaseHandle: RequestScopedPostgresDatabase;
   }): Promise<void> {
     const record = this.options.recordConversationMessage;
@@ -1480,8 +1513,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       contactId: message.contact_id,
       senderType: message.message_type === 'broadcast' ? 'broadcast' : 'automation',
       kind: CONVERSATION_KIND_OF_MESSAGE_KIND[message.message_kind] ?? 'text',
-      text: sent.text,
-      uploadPublicId: sent.uploadPublicId,
+      text: sent?.text ?? null,
+      uploadPublicId: sent?.uploadPublicId ?? null,
       metaMessageId: message.instagram_message_id,
       automationId: message.automation_id,
       automationRunId: message.automation_run_id,

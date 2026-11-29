@@ -210,7 +210,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   account's 20 `sending` (`sending_count`, − 1 in the result save), 5 audio and the organization's 25 (S21; else back
   in 500 ms). The follow check reads `is_user_follow_business` (2 tries, the second after 2–5 s, then "following").
   Buttons carry `<aut_…>::<run_…>::<igm_…>`; `InstagramOutgoingMessageService.markTappedMessageSent` proves an `unknown`
-  message `sent` (the intake calls it, R38). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
+  message `sent` (the intake calls it, R38) — and, like every late proof, reports it to the broadcast recipient,
+  her thread and `dms_sent` once (fix-instagram-automation-test-run SN4). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
 - `instagram-broadcast-lane.service.ts` — `InstagramBroadcastLaneRules` (R45, WC-8): broadcast messages (PRO) one per
   box of the broadcast hour limit (600, ≤ 2,000; 3600 ÷ limit, a random second, ≥ 1.5 s apart, ×2 at half speed or
   Meta's 80 %), her window closing soonest first across the account's broadcasts, at most 5 picks a turn. Checks

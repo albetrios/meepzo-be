@@ -70,6 +70,14 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   the only open call becomes `sent`; one in flight is held for the id write to claim; every such call
   already holding another id is a second delivery. **resend** — before a reopened message goes again
   (`settleProvenResend`), a held echo with its earlier call's fingerprint proves it `sent`.
+- **A message proved sent late** (fix-instagram-automation-test-run SN4): an `unknown` moved to
+  `sent` by Meta's id written late, by an echo (fence on or off), by her tap, or a stuck send the
+  repair settles by Meta's id, reports as a send's result does, in the proof's unit — its run hears
+  `sent` (not on her tap: the tap is the engine's own input), a broadcast message's `unknown`
+  recipient settles `sent` (message 1 adds to the broadcast's `sent`; the next message is saved),
+  and a DM is written to her inbox thread with its `dms_sent` (no text: none is stored). Only the unit
+  whose guarded write moved the row reports it, the thread is written once per Meta id and the
+  recipient once per status, so a second proof changes nothing.
 - **The lane rule:** a comment's first DM is a slow private reply while her chat is closed, a fast DM
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is
@@ -97,4 +105,7 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   status move, `unknown` never re-sent, the own-echo lookup, the summary and retry verdicts.
 - `../__tests__/unit/instagram-send-fence.db.unit.test.ts` — the fence (R8): compose before the claim,
   the lease before the call, the id written first, the three nets, the fact-based settle, the echo duty.
+- `__tests__/unit/instagram-outgoing-message.proved-sent.db.unit.test.ts` — a DM proved sent late
+  (SN4): a broadcast message by echo, an automation DM by Meta's id and by her tap, the repair's
+  textless `sent` — the broadcast's `sent`, message 2, the thread, `dms_sent`, once; flags off and on.
 - `__tests__/integration/instagram-outgoing-message.integration.test.ts` — routes 24–26 and 36–37 over HTTP.

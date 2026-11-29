@@ -1,0 +1,414 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { env } from '@/shared/config/env.config.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
+import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
+import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
+import {
+  insertContact,
+  insertInstagramAccount,
+} from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
+import {
+  InstagramConversationMessageService,
+  type InstagramConversationMessageServiceDependencies,
+} from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.service.js';
+import { insertLanes } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import {
+  insertInstagramOutgoingMessage,
+  type InstagramOutgoingMessageFixtureRow,
+  readInstagramOutgoingMessages,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
+import { instagram_send_attempts } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-send-attempt.schema.js';
+import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
+import { fingerprintInstagramPayload } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.util.js';
+import type { InstagramOutgoingMessageRunResultPort } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.types.js';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const TEXT = 'Hi Riya, drop 1';
+
+/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
+const HARDENING_FLAGS = [
+  'BACKLOG_ALERTS_ENABLED',
+  'BILLING_PERIOD_COUNTERS_ENABLED',
+  'SEND_FENCE_ENABLED',
+  'RESUME_SWEEPS_ENABLED',
+  'SCALED_SWEEPS_ENABLED',
+  'FAIR_SENDING_ENABLED',
+  'META_CALLBACK_VERIFY_ENABLED',
+] as const;
+
+/**
+ * A DM proved sent late (fix-instagram-automation-test-run SN4, SNC4 — ROUTE row R6, AC-8): an
+ * `unknown` message moved to `sent` by Meta's echo (the fence-off time match, or the fence-on
+ * fingerprint match whose `writeProviderMessageId` moves it), by Meta's id written late
+ * (`recordProviderMessageId`) or by her tap reaches its broadcast recipient (the broadcast's `sent`,
+ * message 2 saved), its run, her inbox thread and the analytics `dms_sent` — once: a second proof
+ * changes nothing. Every case with the hardening flags at their schema default (off) and on. Real
+ * services in the organization's job scope (`test:rls-role` safe).
+ */
+describe('InstagramOutgoingMessageService proved sent late (database)', () => {
+  const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+  let organization: { id: number; public_id: string };
+  let account: Awaited<ReturnType<typeof insertInstagramAccount>>;
+  let contact: Awaited<ReturnType<typeof insertContact>>;
+  let recordRunMessageResult: ReturnType<typeof vi.fn<InstagramOutgoingMessageRunResultPort>>;
+  let messageService: InstagramOutgoingMessageService;
+  let recipients: BroadcastRecipientService;
+
+  const scope = () => PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id });
+  const keyOf = (message: InstagramOutgoingMessageFixtureRow) => ({
+    organizationId: organization.id,
+    publicId: message.public_id,
+    automationRunStartedAt: message.automation_run_started_at,
+  });
+
+  /** A `sending` broadcast to tag `lead` with two text messages, message 2 at once. */
+  async function insertBroadcast() {
+    const [row] = await getOperatorDatabase()
+      .insert(broadcasts)
+      .values({
+        public_id: generatePublicId('broadcast'),
+        organization_id: organization.id,
+        channel_account_id: account.channel_account_id,
+        name: 'Drop',
+        status: 'sending',
+        mode: 'now',
+        conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
+        messages: [1, 2].map((number) => ({
+          kind: 'quick_replies' as const,
+          wait_minutes: 0,
+          text: `Hi {name}, drop ${number}`,
+          replies: ['Yes'],
+        })),
+        started_at: new Date(),
+      })
+      .returning();
+    return row!;
+  }
+
+  /** The real audience piece, then her message 1 and her recipient left `unknown` by its send. */
+  async function unknownBroadcastMessage() {
+    const broadcast = await insertBroadcast();
+    await withAppDatabaseContext({
+      scope: scope(),
+      callback: (databaseHandle) =>
+        recipients.buildAudiencePiece({
+          databaseHandle,
+          broadcastPublicId: broadcast.public_id,
+          afterContactPublicId: null,
+        }),
+    });
+    await operatorQuery`
+      UPDATE app.instagram_outgoing_messages SET status = 'unknown', reason = 'worker_lost'
+      WHERE organization_id = ${organization.id} AND broadcast_id = ${broadcast.id}`;
+    await operatorQuery`
+      UPDATE app.broadcast_recipients SET status = 'unknown'
+      WHERE organization_id = ${organization.id} AND broadcast_id = ${broadcast.id}`;
+    const [message] = await readInstagramOutgoingMessages(organization.id);
+    return { broadcast, message: message! };
+  }
+
+  /** An automation's DM to her left `unknown` by its send. */
+  async function unknownAutomationMessage() {
+    const automation = await insertAutomation({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      status: 'live',
+    });
+    const run = await insertAutomationRun({
+      organizationId: organization.id,
+      automationId: automation.id,
+      contactId: contact.id,
+    });
+    return insertInstagramOutgoingMessage({
+      run,
+      channelAccountId: account.channel_account_id,
+      status: 'unknown',
+      reason: 'worker_lost',
+    });
+  }
+
+  /** The call of the message's send: begun, no Meta id saved, its payload's fingerprint. */
+  async function insertCall(message: InstagramOutgoingMessageFixtureRow) {
+    const [row] = await getOperatorDatabase()
+      .insert(instagram_send_attempts)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: account.channel_account_id,
+        instagram_message_id: message.id,
+        automation_id: message.automation_id,
+        contact_id: contact.id,
+        lane: message.lane,
+        count_group: message.lane === 'broadcast' ? 'broadcast' : 'fast',
+        started_at: new Date(Date.now() - 30_000),
+        call_started_at: new Date(Date.now() - 30_000),
+        payload_fingerprint: fingerprintInstagramPayload({
+          recipientInstagramUserId: contact.instagram_user_id!,
+          text: TEXT,
+          attachmentType: null,
+        }),
+      })
+      .returning();
+    return row!;
+  }
+
+  function echo(providerMessageId: string) {
+    return messageService.matchEchoedMessage({
+      scope: scope(),
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      contactInstagramUserId: contact.instagram_user_id!,
+      instagramMessageId: providerMessageId,
+      withinMinutes: 10,
+      echoText: TEXT,
+      echoAttachmentType: null,
+    });
+  }
+
+  function tap(messagePublicId: string) {
+    return withAppDatabaseContext({
+      scope: scope(),
+      callback: (databaseHandle) =>
+        messageService.markTappedMessageSent({
+          databaseHandle,
+          organizationId: organization.id,
+          messagePublicId,
+        }),
+    });
+  }
+
+  async function readRecipient(broadcastId: number) {
+    const [row] = await getOperatorDatabase()
+      .select()
+      .from(broadcast_recipients)
+      .where(
+        and(
+          eq(broadcast_recipients.organization_id, organization.id),
+          eq(broadcast_recipients.broadcast_id, broadcastId),
+        ),
+      );
+    return row!;
+  }
+
+  async function sentNumber(broadcastId: number): Promise<number> {
+    const [row] = await getOperatorDatabase()
+      .select({ sent: broadcasts.sent })
+      .from(broadcasts)
+      .where(eq(broadcasts.id, broadcastId));
+    return row!.sent;
+  }
+
+  /** Her inbox thread's messages from us. */
+  async function threadMessages() {
+    return operatorQuery<
+      Array<{ sender_type: string; instagram_outgoing_message_id: string; text: string | null }>
+    >`
+      SELECT sender_type, instagram_outgoing_message_id::text, text
+      FROM app.instagram_conversation_messages
+      WHERE organization_id = ${organization.id} AND sender_type <> 'contact'
+      ORDER BY id`;
+  }
+
+  async function dmsSent(): Promise<number> {
+    const [row] = await operatorQuery<Array<{ total: number }>>`
+      SELECT COALESCE(sum(dms_sent), 0)::int AS total FROM app.instagram_analytics_day_counts
+      WHERE organization_id = ${organization.id}`;
+    return row?.total ?? 0;
+  }
+
+  beforeEach(async () => {
+    await cleanupDatabase();
+    organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    account = await insertInstagramAccount({ organizationId: organization.id });
+    await insertLanes({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+    });
+    contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      full_name: 'Riya',
+      tags: ['lead'],
+      last_direct_message_received_at: new Date(),
+    });
+    recordRunMessageResult = vi.fn<InstagramOutgoingMessageRunResultPort>(async () => undefined);
+    const conversations = new InstagramConversationMessageService({
+      dayCounts: addAnalyticsDayCounts,
+    } as unknown as InstagramConversationMessageServiceDependencies);
+    messageService = new InstagramOutgoingMessageService({
+      recordRunMessageResult,
+      recordBroadcastMessageResult: (input) => recipients.recordMessageResult(input),
+      recordConversationMessage: (input) => conversations.recordSentMessage(input),
+    });
+    recipients = new BroadcastRecipientService({ sendingPorts: { instagram: messageService } });
+  });
+
+  afterEach(() => {
+    for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+  });
+
+  describe.each([false, true])('hardening flags on: %s', (isOn) => {
+    beforeEach(() => {
+      for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+    });
+
+    it('a broadcast message 1 proved sent by her echo adds 1 to the broadcast’s sent, saves message 2, reaches the thread and dms_sent; a second proof changes nothing', async () => {
+      const { broadcast, message } = await unknownBroadcastMessage();
+      await insertCall(message);
+
+      expect(await echo('mid.broadcast-echo')).toBe('confirmed');
+
+      const messages = await readInstagramOutgoingMessages(organization.id);
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toMatchObject({
+        status: 'sent',
+        reason: null,
+        instagram_message_id: 'mid.broadcast-echo',
+      });
+      expect(messages[1]).toMatchObject({
+        broadcast_id: broadcast.id,
+        message_number: 2,
+        status: 'waiting',
+      });
+      expect(await readRecipient(broadcast.id)).toMatchObject({ status: 'sent', reason: null });
+      expect((await readRecipient(broadcast.id)).sent_at).not.toBeNull();
+      expect(await sentNumber(broadcast.id)).toBe(1);
+      expect(await threadMessages()).toEqual([
+        {
+          sender_type: 'broadcast',
+          instagram_outgoing_message_id: String(message.id),
+          // No text is stored for a message proved sent late.
+          text: null,
+        },
+      ]);
+      expect(await dmsSent()).toBe(1);
+      expect(recordRunMessageResult).not.toHaveBeenCalled();
+
+      // A second proof — the same echo again, then her tap — changes nothing.
+      await echo('mid.broadcast-echo');
+      expect(await tap(message.public_id)).toBe(false);
+      expect(await readInstagramOutgoingMessages(organization.id)).toHaveLength(2);
+      expect(await sentNumber(broadcast.id)).toBe(1);
+      expect(await threadMessages()).toHaveLength(1);
+      expect(await dmsSent()).toBe(1);
+    });
+
+    it('an automation DM proved sent by Meta’s id written late reaches its run, the thread and dms_sent once (writeProviderMessageId)', async () => {
+      const message = await unknownAutomationMessage();
+      const call = await insertCall(message);
+      const recordId = () =>
+        messageService.recordProviderMessageId({
+          scope: scope(),
+          key: keyOf(message),
+          attempt: { organizationId: organization.id, id: call.id, startedAt: call.started_at },
+          channelAccountId: account.channel_account_id,
+          providerMessageId: 'mid.late-id',
+        });
+
+      expect(await recordId()).toBe('written');
+
+      expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+        status: 'sent',
+        instagram_message_id: 'mid.late-id',
+      });
+      expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+      expect(recordRunMessageResult.mock.calls[0]?.[0]).toMatchObject({
+        messagePublicId: message.public_id,
+        result: 'sent',
+      });
+      expect(await threadMessages()).toEqual([
+        {
+          sender_type: 'automation',
+          instagram_outgoing_message_id: String(message.id),
+          text: null,
+        },
+      ]);
+      expect(await dmsSent()).toBe(1);
+
+      expect(await recordId()).toBe('kept');
+      expect(await echo('mid.late-id')).not.toBe('duplicate');
+      expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+      expect(await threadMessages()).toHaveLength(1);
+      expect(await dmsSent()).toBe(1);
+    });
+
+    it('an automation DM proved sent by her tap reaches the thread and dms_sent, the run is not told; a second tap changes nothing', async () => {
+      const message = await unknownAutomationMessage();
+
+      expect(await tap(message.public_id)).toBe(true);
+
+      expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
+      // Her tap is the engine's own input in the same unit.
+      expect(recordRunMessageResult).not.toHaveBeenCalled();
+      expect(await threadMessages()).toEqual([
+        {
+          sender_type: 'automation',
+          instagram_outgoing_message_id: String(message.id),
+          text: null,
+        },
+      ]);
+      expect(await dmsSent()).toBe(1);
+
+      expect(await tap(message.public_id)).toBe(false);
+      expect(await threadMessages()).toHaveLength(1);
+      expect(await dmsSent()).toBe(1);
+    });
+
+    it('a stuck send the repair settles sent by Meta’s id, with no text, still reaches the thread and dms_sent', async () => {
+      const automation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+      });
+      const run = await insertAutomationRun({
+        organizationId: organization.id,
+        automationId: automation.id,
+        contactId: contact.id,
+      });
+      const message = await insertInstagramOutgoingMessage({
+        run,
+        channelAccountId: account.channel_account_id,
+        status: 'sending',
+        reason: null,
+        sending_at: new Date(Date.now() - 180_000),
+      });
+
+      const saved = await messageService.saveSendResult({
+        scope: scope(),
+        key: keyOf(message),
+        attempt: null,
+        status: 'sent',
+        reason: null,
+        instagramMessageId: 'mid.repair',
+        errorCode: null,
+        errorSubcode: null,
+        resultGroup: 'sent',
+        httpStatus: null,
+        durationMilliseconds: null,
+      });
+
+      expect(saved?.status).toBe('sent');
+      expect(await threadMessages()).toEqual([
+        {
+          sender_type: 'automation',
+          instagram_outgoing_message_id: String(message.id),
+          text: null,
+        },
+      ]);
+      expect(await dmsSent()).toBe(1);
+    });
+  });
+});

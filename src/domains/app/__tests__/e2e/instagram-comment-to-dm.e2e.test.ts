@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import { env } from '@/shared/config/env.config.js';
 import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
@@ -15,6 +16,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { automationActionPath } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { organizationChannelAccountPath } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -32,6 +34,24 @@ const EMAIL_WORDINGS = [
   'Drop your email',
   'Which email is yours?',
 ];
+
+/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
+const HARDENING_FLAGS = [
+  'BACKLOG_ALERTS_ENABLED',
+  'BILLING_PERIOD_COUNTERS_ENABLED',
+  'SEND_FENCE_ENABLED',
+  'RESUME_SWEEPS_ENABLED',
+  'SCALED_SWEEPS_ENABLED',
+  'FAIR_SENDING_ENABLED',
+  'META_CALLBACK_VERIFY_ENABLED',
+] as const;
+
+/** One comment as route 175 answers it — the fields these flows read. */
+interface CommentAnswer {
+  id: string;
+  is_hidden: boolean;
+  automation_reply: { status: string; text: string | null } | null;
+}
 
 /** "Reply like a person" needs three reply lines (AU7, `chk_automations_live_public_reply`). */
 const REPLY_LINES = ['Check your inbox', 'Sent you a DM', 'Look in your DMs'];
@@ -357,6 +377,49 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       ]);
       expect(driver.calls[2]?.body).toMatchObject({ hide: 'true' });
     });
+
+    describe.each([false, true])(
+      'the comment inbox after the automation answered (fix-instagram-automation-test-run) — hardening flags on: %s',
+      (isOn) => {
+        const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+
+        beforeEach(() => {
+          for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+        });
+
+        afterEach(() => {
+          for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+        });
+
+        /** Route 175's page of the connected account. */
+        async function listComments(): Promise<CommentAnswer[]> {
+          const response = await injectAuthenticated(app, {
+            method: 'GET',
+            url: testApiPath(`/app/social/instagram/accounts/${flow.account.publicId}/comments`),
+            token: flow.team.editorToken,
+          });
+          expect(response.statusCode).toBe(200);
+          return (response.json() as { data: CommentAnswer[] }).data;
+        }
+
+        it('the log keeps the reply as it was sent and its time; the inbox shows that text (AR2, RC-2)', async () => {
+          const automation = await hidingGuide();
+          const commentId = await riyaComments('GUIDE');
+
+          // Exactly what Instagram took under her comment.
+          const sent = driver.calls.find((call) => call.kind === 'public_reply')?.body.message;
+          expect(sent).toBe('@riya Check your inbox');
+          expect(await flow.logOf({ commentId, automation })).toMatchObject({
+            public_reply_status: 'sent',
+            public_reply_text: sent,
+            public_reply_at: expect.any(Date),
+            hide_status: 'sent',
+          });
+          const [listed] = await listComments();
+          expect(listed?.automation_reply).toMatchObject({ text: sent });
+        });
+      },
+    );
 
     it('a hide that fails leaves her DM and the public reply as they are (AC-19.8)', async () => {
       const automation = await hidingGuide();

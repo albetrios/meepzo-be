@@ -125,6 +125,12 @@ export interface ChannelMessageResultInput {
   result: ChannelMessageResult;
   reason: string | null;
   occurredAt: Date;
+  /**
+   * What the message said as it was sent (fix-instagram-automation-test-run AR2) — a `sent` public
+   * reply's text, written to the comment log's `public_reply_text`; absent or `null` otherwise (a
+   * result proved late carries none).
+   */
+  text?: string | null | undefined;
 }
 
 /**

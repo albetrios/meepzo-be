@@ -1562,14 +1562,17 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     }
   }
 
-  /** A settled message's day line (S8), opening bookkeeping and engine report, in the save's unit. */
+  /**
+   * A settled message's day line (S8), opening bookkeeping and engine report, in the save's unit — a
+   * `sent` message's text goes with the run's report (the public reply's comment-log copy, AR2).
+   */
   private async recordSettledMessage({
     input,
     status,
     message,
     databaseHandle,
   }: {
-    input: Pick<InstagramSendResultInput, 'scope' | 'reason'>;
+    input: Pick<InstagramSendResultInput, 'scope' | 'reason' | 'sent'>;
     status: Exclude<InstagramSendResultInput['status'], 'waiting'>;
     message: InstagramOutgoingMessageRow;
     databaseHandle: RequestScopedPostgresDatabase;
@@ -1624,6 +1627,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         result: channelResultOf(status),
         reason: input.reason,
         occurredAt,
+        ...(status === 'sent' ? { text: input.sent?.text ?? null } : {}),
       });
     } else if (message.broadcast_id !== null && message.message_number !== null) {
       await this.options.recordBroadcastMessageResult({

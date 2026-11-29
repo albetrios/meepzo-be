@@ -33,6 +33,17 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const LINES = ['Sent you a DM', 'Check your inbox', 'Look in your DMs'];
 
+/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
+const HARDENING_FLAGS = [
+  'BACKLOG_ALERTS_ENABLED',
+  'BILLING_PERIOD_COUNTERS_ENABLED',
+  'SEND_FENCE_ENABLED',
+  'RESUME_SWEEPS_ENABLED',
+  'SCALED_SWEEPS_ENABLED',
+  'FAIR_SENDING_ENABLED',
+  'META_CALLBACK_VERIFY_ENABLED',
+] as const;
+
 /**
  * The reply lane's rules in the real send core (feat-instagram-dm-sending routes-final § 6.10 WC-6;
  * plan §29; D32, D57, P134; ROUTE row R43 — AC-17.7): "Reply like a person" OFF posts at once, ON by
@@ -254,6 +265,42 @@ describe('InstagramReplyLaneRules (database)', () => {
       ['hide_comment', 'sent'],
     ]);
   });
+
+  describe.each([false, true])(
+    'the reply’s text reaches its run (fix-instagram-automation-test-run AR2) — hardening flags on: %s',
+    (isOn) => {
+      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+
+      beforeEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+      });
+
+      afterEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+      });
+
+      it('a sent public reply reports the text Meta was sent; the hide reports none', async () => {
+        const automation = await automationWith({ isLikePerson: false });
+        await setReplyState({ automationId: automation.id, boxStart: null, lastTextNumber: 1 });
+        await waitingReply({
+          automationId: automation.id,
+          commentId: '17900000000000031',
+          withHide: true,
+        });
+        const bodies: unknown[] = [];
+        metaReplies('17900000000000031', bodies);
+        metaHides('17900000000000031');
+        await harness.turn('reply');
+        await harness.turn('reply');
+
+        expect(bodies).toEqual([{ message: '@riya.k Check your inbox' }]);
+        expect(harness.recorded.map((input) => [input.step, input.result, input.text])).toEqual([
+          ['public_reply', 'sent', '@riya.k Check your inbox'],
+          ['hide_comment', 'sent', null],
+        ]);
+      });
+    },
+  );
 
   it('ON: waits for its box second, then posts and moves the box and the gap clock (AC-17.7, D32)', async () => {
     const automation = await automationWith({ isLikePerson: true, hourLimit: 10 });

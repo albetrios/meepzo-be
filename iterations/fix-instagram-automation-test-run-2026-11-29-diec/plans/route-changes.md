@@ -24,7 +24,7 @@ output fix on an existing route; paths are as built today.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-2 | CHANGED: the automation reply's text, `is_hidden` and the skip reasons are filled | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-account · read | the comment inbox | T6, N2, N4 | |
+| RC-2 | CHANGED: the automation reply's text, `is_hidden` and the skip reasons are filled | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-account · read | the comment inbox | T6, N2, N4 || GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` unchanged shape; `automation_reply.text` from the log's `public_reply_text` — R9 |
 | RC-3 | CHANGED: unhides a comment the automation hid | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide` | instagram-comment · manage | unhide a comment | N2 || POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide` unchanged; `InstagramCommentService.recordAutomationHide` marks the comment hidden — R8 ([AS-BUILT](../AS-BUILT.md)) |
 
 ## Conversations

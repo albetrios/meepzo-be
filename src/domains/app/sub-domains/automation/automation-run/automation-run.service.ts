@@ -46,6 +46,7 @@ import type { AutomationReplyStateService } from '@/domains/app/sub-domains/auto
 import {
   AUTOMATION_PUBLIC_REPLY_CHANCE_PERCENT,
   AUTOMATION_PUBLIC_REPLY_CHANCE_SCALE,
+  AUTOMATION_HIDE_SKIP_REASONS,
   AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
   AUTOMATION_RUN_ASK_MAX_COUNT,
   AUTOMATION_RUN_CANCEL_REASONS,
@@ -57,6 +58,7 @@ import {
   AUTOMATION_TAG_CHAIN_MAX,
   type AutomationCommentLogIgnoredReason,
   type AutomationCommentLogStepStatus,
+  type AutomationHideSkipReason,
   type AutomationPublicReplySkipReason,
   type AutomationRunCancelReason,
   type AutomationRunStep,
@@ -634,12 +636,18 @@ export class AutomationRunService {
    * message's final status**. The engine moves the run on: the next step, the public reply and hide
    * after the first DM of a comment, the wait for her tap or answer, completion; an `unknown` waits
    * for `any` (D17); a failed step fails the run; a skipped one cancels it with its reason. A repeat
-   * call for a settled message, or for a run that moved on, does nothing.
+   * call for a settled message, or for a run that moved on, does nothing — except a public reply's or
+   * hide's result, which is written to the comment log for any run that still exists, open or ended
+   * (fix-instagram-automation-test-run AR1): the reply's text and time on `sent` (AR2), `skipped`
+   * with its reason (AR3).
    *
    * @remarks
    * Algorithm: joins the caller's unit (`withAppDatabaseContext` with its scope); her contact, then the
-   * run's automation, then the run locked. Failure modes: a database error rolls the caller's commit
-   * back. Side effects: as the class.
+   * run's automation, then the run locked; a `public_reply` / `hide_comment` result then goes to the
+   * comment log before the open-run check, every other step only for a `running` / `waiting` run.
+   * Failure modes: a database error rolls the caller's commit back. Side effects: as the class; a late
+   * reply or hide result writes the comment log only and never moves the run. Notes: an erased contact
+   * (no live contact) writes nothing — her erase cleared the copies.
    */
   async recordMessageResult(input: ChannelMessageResultInput): Promise<void> {
     await withAppDatabaseContext({
@@ -669,6 +677,17 @@ export class AutomationRunService {
           automationId: runCopy.automation_id,
         });
         if (run === null || automation === null) return;
+        if (input.step === 'public_reply' || input.step === 'hide_comment') {
+          // AR1: a reply's or hide's result reaches the comment log whatever the run's state — a
+          // late result writes the log only and never moves the run.
+          await this.applyCommentStepResult({
+            unit: { ...repositories, organizationId: input.organizationId },
+            run,
+            step: input.step,
+            input,
+          });
+          return;
+        }
         if (run.status !== 'running' && run.status !== 'waiting') return;
         const port = this.dependencies.sendingPorts[automation.channel as ChannelAccountChannel];
         if (port === undefined) return;
@@ -2520,7 +2539,36 @@ export class AutomationRunService {
 
   // ── Results (AU35) ───────────────────────────────────────────────────────────────────────
 
-  /** A result for a run that is still open: the public reply, the hide, the nudge or a blocking step. */
+  /**
+   * A public reply's or hide's result (fix-instagram-automation-test-run AR1): the comment log's
+   * columns for any run that still exists — open, completed, cancelled, failed or expired. It never
+   * moves the run.
+   */
+  private async applyCommentStepResult({
+    unit,
+    run,
+    step,
+    input,
+  }: {
+    unit: Pick<AutomationRunUnit, 'commentLogs' | 'organizationId'>;
+    run: AutomationRunRow;
+    step: 'public_reply' | 'hide_comment';
+    input: ChannelMessageResultInput;
+  }): Promise<void> {
+    await this.updateCommentLog({
+      unit,
+      run,
+      changes: this.replyLogChanges({
+        step,
+        result: input.result,
+        reason: input.reason,
+        at: input.occurredAt,
+        text: input.text ?? null,
+      }),
+    });
+  }
+
+  /** A result for a run that is still open: the nudge or a blocking step. */
   private async applyResult({
     unit,
     run,
@@ -2532,26 +2580,7 @@ export class AutomationRunService {
     automation: AutomationRow;
     input: ChannelMessageResultInput;
   }): Promise<void> {
-    switch (input.step) {
-      case 'public_reply':
-      case 'hide_comment':
-        await this.updateCommentLog({
-          unit,
-          run,
-          changes: this.replyLogChanges({
-            step: input.step,
-            result: input.result,
-            reason: input.reason,
-            at: input.occurredAt,
-          }),
-        });
-        return;
-      case 'nudge':
-      case 'broadcast':
-        return;
-      default:
-        break;
-    }
+    if (input.step === 'nudge' || input.step === 'broadcast') return;
     if (
       run.status !== 'running' ||
       !this.isPendingStep({ run, step: input.step, messageNumber: input.messageNumber })
@@ -2597,36 +2626,48 @@ export class AutomationRunService {
     }
   }
 
-  /** The comment-log columns of a public reply's or hide's result. */
+  /**
+   * The comment-log columns of a public reply's or hide's result (fix-instagram-automation-test-run
+   * AR2, AR3): `sent` writes the time (and a reply's text as it was sent); `skipped` keeps its
+   * reason when the step's list has it (`AUTOMATION_PUBLIC_REPLY_SKIP_REASONS` /
+   * `AUTOMATION_HIDE_SKIP_REASONS`, `plan_limit` included — D22), an expiry (`expired`,
+   * `plan_downgrade`, `reply_too_old`) is `expired`, any other reason is a real failure (`failed`).
+   */
   private replyLogChanges({
     step,
     result,
     reason,
     at,
+    text = null,
   }: {
     step: 'public_reply' | 'hide_comment';
     result: ChannelMessageResultInput['result'];
     reason: string | null;
     at: Date;
+    /** The reply as it was sent — `sent` only; `null` keeps the column. */
+    text?: string | null;
   }): AutomationCommentLogChanges {
+    const reasons: readonly string[] =
+      step === 'public_reply' ? AUTOMATION_PUBLIC_REPLY_SKIP_REASONS : AUTOMATION_HIDE_SKIP_REASONS;
     let status: AutomationCommentLogStepStatus = result;
-    let skipReason: AutomationPublicReplySkipReason | null = null;
+    let skipReason: string | null = null;
     if (result === 'skipped') {
       if (isExpiryReason(reason) || reason === 'reply_too_old') status = 'expired';
-      else if (
-        step === 'public_reply' &&
-        !(AUTOMATION_PUBLIC_REPLY_SKIP_REASONS as readonly string[]).includes(reason ?? '')
-      ) {
-        status = 'failed';
-      } else if (step === 'public_reply') skipReason = reason as AutomationPublicReplySkipReason;
+      else if (reason !== null && reasons.includes(reason)) skipReason = reason;
+      else status = 'failed';
     }
     if (step === 'hide_comment') {
-      return { hide_status: status, ...(result === 'sent' ? { hidden_at: at } : {}) };
+      return {
+        hide_status: status,
+        hide_skip_reason: skipReason as AutomationHideSkipReason | null,
+        ...(result === 'sent' ? { hidden_at: at } : {}),
+      };
     }
     return {
       public_reply_status: status,
-      public_reply_skip_reason: skipReason,
+      public_reply_skip_reason: skipReason as AutomationPublicReplySkipReason | null,
       ...(result === 'sent' ? { public_reply_at: at } : {}),
+      ...(result === 'sent' && text !== null ? { public_reply_text: text } : {}),
     };
   }
 

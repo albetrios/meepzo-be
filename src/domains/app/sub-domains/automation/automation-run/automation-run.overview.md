@@ -58,9 +58,16 @@ reader (the contact's "what happened").
   `skipped` cancels it with its reason (`window_closed`, `expired`, …) or fails it.
 - **The comment log's skip reasons** (fix-instagram-automation-test-run AR3): a public reply skipped with a
   reason of `AUTOMATION_PUBLIC_REPLY_SKIP_REASONS` (every reason a waiting reply can end `skipped`
-  with) keeps `skipped` and that reason; any other skip is stored `failed`, an expiry `expired`. A hide
-  has its own list, `AUTOMATION_HIDE_SKIP_REASONS`, for `hide_skip_reason` — set only on a `skipped`
-  hide (`chk_automation_comment_logs_hide_skipped`, one-way).
+  with) keeps `skipped` and that reason; a hide the same with `AUTOMATION_HIDE_SKIP_REASONS` and
+  `hide_skip_reason` (`chk_automation_comment_logs_hide_skipped`, one-way); an expiry (`expired`,
+  `plan_downgrade`, `reply_too_old`) is `expired`; any other skip and every `failed` is `failed` with
+  no reason. `plan_limit` (the 7-day expiry behind the month limit) stays `skipped` · `plan_limit` (D22).
+- **Reply and hide results whatever the run's state** (AR1, AR2): a `public_reply` / `hide_comment`
+  result reaches the comment log for any run that still exists — open, completed, cancelled, failed or
+  expired — before the open-run check every other step keeps; a late result writes the log only and
+  never moves the run. A `sent` reply writes `public_reply_at` and `public_reply_text` — the text exactly
+  as it was sent, which the channel passes with the result (`ChannelMessageResultInput.text`; a reply
+  proved sent late carries none, so the column stays empty).
 - **Counts** (AU27, AC-6.22): `runs_started` at the start, a hello tap `taps`, her first text while the
   run waits for the hello's tap `typed_answers` — per hello version — in the event's commit, through
   `AutomationCountService.increment`; they have no key to a run, so they outlive the part drops.
@@ -101,7 +108,8 @@ None on the in-process bus. Run events are rows (`app.automation_run_events`).
 
 - A database error propagates: the intake retries the event; nothing of it was written.
 - A channel without a wired sending port throws (`no sending port wired`).
-- A result for a settled message or a run that moved on does nothing.
+- A result for a settled message or a run that moved on does nothing — except a public reply's or hide's,
+  which still writes the comment log (AR1); an erased contact's result writes nothing.
 
 ## Policy constants
 

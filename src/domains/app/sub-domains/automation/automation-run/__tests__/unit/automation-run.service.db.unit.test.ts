@@ -1,5 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   PRINCIPAL_SCOPE,
@@ -17,6 +19,11 @@ import { AutomationReplyStateService } from '@/domains/app/sub-domains/automatio
 import type { AutomationSteps } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
+import {
+  AUTOMATION_HIDE_SKIP_REASONS,
+  AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
+} from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
+import { InstagramCommentRepository } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
 import type { AutomationRunEvent } from '@/domains/app/sub-domains/automation/automation-run/automation-run.types.js';
 import {
   type ContactFixtureRow,
@@ -65,6 +72,17 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  */
 
 const POST = '17900000000000001';
+
+/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
+const HARDENING_FLAGS = [
+  'BACKLOG_ALERTS_ENABLED',
+  'BILLING_PERIOD_COUNTERS_ENABLED',
+  'SEND_FENCE_ENABLED',
+  'RESUME_SWEEPS_ENABLED',
+  'SCALED_SWEEPS_ENABLED',
+  'FAIR_SENDING_ENABLED',
+  'META_CALLBACK_VERIFY_ENABLED',
+] as const;
 const OTHER_POST = '17900000000000002';
 
 /** A hello with a "sends your next step" button, one text message, the given extras. */
@@ -231,6 +249,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
     step: Parameters<RecordingSendingPort['last']>[0],
     result: 'sent' | 'failed' | 'skipped' | 'unknown',
     reason: string | null = null,
+    text?: string | null,
   ) {
     return reportMessageResult({
       service,
@@ -239,6 +258,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
       message: port.last(step),
       result,
       reason,
+      ...(text === undefined ? {} : { text }),
     });
   }
 
@@ -374,6 +394,163 @@ describe('AutomationRunService (database, recording sending port)', () => {
       'status_changed:completed',
     ]);
   });
+
+  describe.each([false, true])(
+    'a public reply’s and a hide’s result whatever the run’s state (fix-instagram-automation-test-run AR1–AR3) — hardening flags on: %s',
+    (isOn) => {
+      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+
+      beforeEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
+      });
+
+      afterEach(() => {
+        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
+      });
+
+      /** A comment run with its public reply and hide waiting after its hello went. */
+      async function replyingRun() {
+        const automation = await liveAutomation({
+          keywords: ['guide'],
+          is_public_reply_enabled: true,
+          public_reply_texts: ['Sent you a DM!'],
+          is_hide_comment_after_direct_message_enabled: true,
+        });
+        const { commentId } = await comment();
+        await report('hello', 'sent');
+        expect(port.steps()).toEqual(['hello', 'public_reply', 'hide_comment']);
+        const [run] = await readRunRows(organization.id);
+        return { automation, commentId, run: run! };
+      }
+
+      async function onlyLog() {
+        const [log] = await readCommentLogRows(organization.id);
+        if (log === undefined) throw new Error('no comment log');
+        return log;
+      }
+
+      it('C03: a reply sent after the run completed fills the text and time; the hide after it is written; the run never moves; the inbox shows the text', async () => {
+        const { automation, commentId, run } = await replyingRun();
+        await tap(run.public_id, automation.public_id);
+        await report('messages', 'sent');
+        expect((await readRunRow(run.id))?.status).toBe('completed');
+        const trail = await readRunEventTrail(run.id);
+
+        await report('public_reply', 'sent', null, '@jordan.lee Sent you a DM!');
+        await report('hide_comment', 'sent');
+
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'sent',
+          public_reply_text: '@jordan.lee Sent you a DM!',
+          public_reply_at: expect.any(Date),
+          public_reply_skip_reason: null,
+          hide_status: 'sent',
+          hidden_at: expect.any(Date),
+          hide_skip_reason: null,
+        });
+        expect(await readRunRow(run.id)).toMatchObject({ status: 'completed' });
+        expect(await readRunEventTrail(run.id)).toEqual(trail);
+
+        // The comment inbox's read (route 175, IC2) shows the automation's reply text.
+        await getOperatorDatabase().execute(sql`
+          INSERT INTO app.instagram_comments
+            (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+             contact_id, commenter_username, text, commented_at)
+          VALUES (${generatePublicId('instagramComment')}, ${organization.id},
+                  ${account.channel_account_id}, ${POST}, ${commentId}, ${contact.id}, 'jordan.lee',
+                  'guide please', now())`);
+        const page = await withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            new InstagramCommentRepository(databaseHandle).list({
+              organizationId: organization.id,
+              channelAccountId: account.channel_account_id,
+              instagramMediaId: undefined,
+              answered: 'any',
+              limit: 10,
+              after: undefined,
+            }),
+        });
+        expect(page.items[0]?.automation_reply).toMatchObject({
+          text: '@jordan.lee Sent you a DM!',
+        });
+      });
+
+      it('a cancelled run: the reply and hide skipped after it ended keep their reasons; the run stays cancelled', async () => {
+        const { run } = await replyingRun();
+        await withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            service.cancelContactOpenRuns({
+              organizationId: organization.id,
+              contactId: contact.id,
+              reason: 'contact_excluded',
+              databaseHandle,
+            }),
+        });
+
+        await report('public_reply', 'skipped', 'contact_excluded');
+        await report('hide_comment', 'skipped', 'contact_excluded');
+
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'contact_excluded',
+          hide_status: 'skipped',
+          hide_skip_reason: 'contact_excluded',
+        });
+        expect(await readRunRow(run.id)).toMatchObject({
+          status: 'cancelled',
+          cancel_reason: 'contact_excluded',
+        });
+      });
+
+      it('stores every listed skip reason; an expiry is expired; a real failure or an unlisted reason stays failed', async () => {
+        await replyingRun();
+        for (const reason of AUTOMATION_PUBLIC_REPLY_SKIP_REASONS) {
+          await report('public_reply', 'skipped', reason);
+          expect(await onlyLog()).toMatchObject({
+            public_reply_status: 'skipped',
+            public_reply_skip_reason: reason,
+          });
+        }
+        for (const reason of AUTOMATION_HIDE_SKIP_REASONS) {
+          await report('hide_comment', 'skipped', reason);
+          expect(await onlyLog()).toMatchObject({
+            hide_status: 'skipped',
+            hide_skip_reason: reason,
+          });
+        }
+        for (const reason of ['expired', 'plan_downgrade', 'reply_too_old']) {
+          await report('public_reply', 'skipped', reason);
+          await report('hide_comment', 'skipped', reason);
+          expect(await onlyLog()).toMatchObject({
+            public_reply_status: 'expired',
+            public_reply_skip_reason: null,
+            hide_status: 'expired',
+            hide_skip_reason: null,
+          });
+        }
+        await report('public_reply', 'failed', 'rejected');
+        await report('hide_comment', 'failed', 'rejected');
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'failed',
+          public_reply_skip_reason: null,
+          hide_status: 'failed',
+          hide_skip_reason: null,
+        });
+        // A reason outside the step's list (a hide never ends `window_closed`) is a failure.
+        await report('hide_comment', 'skipped', 'window_closed');
+        await report('public_reply', 'skipped', 'too_fast');
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'failed',
+          public_reply_skip_reason: null,
+          hide_status: 'failed',
+          hide_skip_reason: null,
+        });
+      });
+    },
+  );
 
   it('counts runs, hello taps and typed answers per hello version in the event commit, and keeps them after the run is gone (AC-6.22)', async () => {
     const automation = await liveAutomation({

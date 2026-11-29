@@ -41,7 +41,8 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
 - `instagram-outgoing-message.service.ts` — the port (`saveWaitingMessage`, `cancelWaitingMessages`,
   `skipWaitingMessages`, `listContactMessages`, `summarizeFailedMessages`, `retryFailedMessages`), the
   claim (`claimMessage`), the one result save (`saveSendResult`, which calls the engine's
-  `recordMessageResult` in its commit), the lane move, the own-echo lookup (`findOwnSentMessageIds`,
+  `recordMessageResult` in its commit, a `sent` message's text with it — the public reply's comment-log
+  copy, fix-instagram-automation-test-run AR2), the lane move, the own-echo lookup (`findOwnSentMessageIds`,
   the webhook receiver's 4th argument) and route 63's sources (`countWaitingByLane`, `findLastRetry`).
 - `instagram-outgoing-message-compose.util.ts` — a waiting message's Meta `message` built from its automation's steps at
   the last moment (ROUTE row R43): the hello and nudge, the follow ask, the email / phone questions as plain

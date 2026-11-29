@@ -109,7 +109,8 @@ export interface InstagramSendResultInput {
   instagramMessageId: string | null;
   /**
    * What a sent DM said and the file it carried (feat-instagram-inbox CVC2) — the save writes it to
-   * her conversation; absent for a refusal, a stop, a public reply or hide.
+   * her conversation; a sent public reply's text goes to its run's result (the comment log's copy,
+   * fix-instagram-automation-test-run AR2); absent for a refusal, a stop or a hide.
    */
   sent?: { text: string | null; uploadPublicId: string | null } | undefined;
   errorCode: number | null;

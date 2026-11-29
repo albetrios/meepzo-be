@@ -69,6 +69,7 @@ erDiagram
 ```
 
 - **Built (R1):** `public_reply_skip_reason` (`varchar(20)`, `chk_automation_comment_logs_public_reply_skip_reason` = `AUTOMATION_PUBLIC_REPLY_SKIP_REASONS`), `hide_skip_reason` (`varchar(20)`, `chk_automation_comment_logs_hide_skip_reason` = `AUTOMATION_HIDE_SKIP_REASONS`, `chk_automation_comment_logs_hide_skipped`). Lists: [AS-BUILT](../AS-BUILT.md) R1, [D16](decisions.md).
+- **Written (R9):** `public_reply_text` (on a `sent` reply, the text as it went), `public_reply_skip_reason` / `hide_skip_reason` (on a listed `skipped`), for any run state. [AS-BUILT](../AS-BUILT.md) R9, [D22](decisions.md).
 
 ## Stage 2 — Columns that exist and are now written
 

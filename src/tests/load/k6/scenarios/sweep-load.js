@@ -89,9 +89,22 @@ export const options = {
 
 /** The value of `name{duty="<duty>"}` in a Prometheus text body, or null when absent. */
 function readDutyGauge({ body, name, duty }) {
-  const pattern = new RegExp(`^${name}\\{[^}]*duty="${duty}"[^}]*\\} ([0-9.eE+-]+)$`, 'm');
-  const match = pattern.exec(body);
-  return match === null ? null : Number(match[1]);
+  const label = `duty="${duty}"`;
+  for (const line of body.split('\n')) {
+    if (!line.startsWith(`${name}{`)) continue;
+    const labelsEnd = line.indexOf('} ');
+    if (
+      labelsEnd === -1 ||
+      !line
+        .slice(name.length + 1, labelsEnd)
+        .split(',')
+        .includes(label)
+    )
+      continue;
+    const value = Number(line.slice(labelsEnd + 2).trim());
+    return Number.isNaN(value) ? null : value;
+  }
+  return null;
 }
 
 function readProbe(sinceSeconds) {

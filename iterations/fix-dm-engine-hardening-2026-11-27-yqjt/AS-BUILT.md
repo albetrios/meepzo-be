@@ -178,6 +178,11 @@ after it change no code.
 The run before it, on `66566118`, failed only `ci:local`'s Constants centralization step (the value 300000 in two
 files); `01768749` fixed it with `5 * MILLISECONDS_PER_MINUTE`, and every gate above re-ran on it.
 
+After the freeze, the pre-push Semgrep step flagged one finding in the k6 load script (not app code): a `RegExp` built
+from a function argument in `sweep-load.js`'s `readDutyGauge`. The commit after the freeze reads the gauge by plain line
+parsing instead, with the same results on a sample Prometheus body. `security:semgrep:push` and Biome are green on it.
+The gates above do not run that script.
+
 ## Revisions to upcoming rows
 
 - #1 (R1): R1 builds the backlog gauges, the duplicate counter and the tiered alert rules; the canary (WC-2, D36) moves to a new row **R8b — the synthetic canary (dry-run sender, one message every 10 min through claim → send → save, one run through expiry, a last-pass gauge)**, after R8, depending on R8 ([D37](plans/decisions.md))

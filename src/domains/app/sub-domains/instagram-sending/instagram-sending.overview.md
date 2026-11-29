@@ -36,13 +36,20 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim, WC-19 the paused cancel,
   WC-20 the send counts) over `instagram-sending-repair.repository.ts` (the cross-organization reads under the
   `app.global_retention_cleanup` arm, each organization's writes in its job scope); `workers/instagram-send-repair-duties.processor.ts`
-  routes the twelve every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
-  and end, 3.B's tag-event pick-up and 4.B's open-run key repair — handed over by `runInstagramSendingRepairDuty`) through
+  routes the seventeen every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
+  and end, 3.B's tag-event pick-up and 4.B's open-run key repair; feat-instagram-inbox R11's inbox upkeep
+  `repair-inbox-upkeep`; fix-dm-engine-hardening R5's tag-count fold, R11's bulk-action resume, R12's broadcast audience
+  resume, R13's 7-day run expiry `repair-run-wait-expiry` and R14's missed-comment sweep `repair-missed-comment-sweep` —
+  handed over by `runInstagramSendingRepairDuty`) through
   `runRepairDutyRound` (`src/infrastructure/queue/worker-runtime/repair-duty.util.ts`: the `mayTakeTickets` gate, the 40 s
   budget, pieces of 500, `repair_duty_round_seconds` / `repair_duty_backlog`). Lost tickets are re-added in one `addBulk`
   per piece by `addMissingInstagramSendLaneTurns` / `addMissingInstagramSendFastMessages` (a ticket still on its way is
   only counted). Waiting messages end through `InstagramOutgoingMessageService.settleWaitingMessages` (the result save's
-  bookkeeping, the engine told); a stuck send through `saveSendResult`.
+  bookkeeping, the engine told); a stuck send through `saveSendResult`. With `SEND_FENCE_ENABLED` (fix-dm-engine-hardening
+  R8) WC-14 settles a stuck send by its attempt's facts (SNM6 / WC-8: Meta's id → `sent`; a claim whose call never
+  began → `waiting`, its counts back; a call begun without an id → `unknown` · `worker_lost`), and the same
+  `repair-stuck-sends` round matches the held echoes again and drops them after 15 minutes (WC-9,
+  `settleHeldEcho`).
 
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and
@@ -59,8 +66,25 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.
 - `message-month-count.schema.ts` / `.repository.ts` / `.service.ts` / `.cache.ts` — `app.message_month_counts`
-  (shared, P43): per organization, month of its time zone and 16 slots. The service is the channel account's plan-stop
-  port (`plan_limit`), the month add (tombstones the copy after commit) and route 64's read through the 10-second
+  (shared, P43): per organization, month of its time zone and 16 slots — with `BILLING_PERIOD_COUNTERS_ENABLED`,
+  billing's quota period instead (`readQuotaPeriod`, keyed by its start's UTC date, D41). A new period's first read
+  or add carries in once what its key's `carry` names (`carryPreviousPeriodInto`; the service picks it from billing's
+  `source` and `hadSubscription`, the repository decides nothing about billing):
+  - **`previous_period`** — a **subscription** period (the cutover, a trial converting to paid, Free → subscribing, an
+    anchor change) takes the slots of the stored period in force just before — the one counted into last (latest
+    `updated_at`), not the latest-starting one, so a re-subscribe after a cancel at once takes the Free window's count,
+    never the cancelled paid one (BP3, D24) — unless a full period (one month from its start)
+    has passed since that previous period began — then it starts at 0.
+  - **`calendar_month`** — the Free signup window of an organization that **never subscribed** (a checkout that
+    expired unpaid, `INCOMPLETE_EXPIRED`, never subscribed — D70) takes only the
+    pre-switch calendar-month row (the 1st of the month the window starts in), once: the switch-on cutover (D8). It stops
+    for good once any period row off the 1st exists, so a later window never takes a calendar row.
+  - **`none`** — the Free window an **ended** subscription (`CANCELED`, `PAUSED`) falls back to
+    takes nothing (D68): cancelled at period end it starts at 0, cancelled at once it keeps the Free rows it had before
+    subscribing, never the paid count.
+
+  A plain roll-forward never carries; a give-back still lands in its claim's period (D42). The service is the channel account's plan-stop
+  port (`plan_limit`), the month add (tombstones the copy after commit; TTL-only with `BILLING_PERIOD_COUNTERS_ENABLED`, R6) and route 64's read through the 10-second
   Redis copy `app:message_month_count:<organization>`.
   The month is a hard cap (owner 2026-11-26, P368/P369): the claim's `guardMonth` takes the organization's
   `pg_advisory_xact_lock` (`MESSAGE_MONTH_LIMIT`) and every send lane row only when the month is within the
@@ -75,7 +99,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-day-count.schema.ts` / `.repository.ts` — one account's results of its organization's day (S8):
   route 63's "today" line.
 - `sending-state.schema.ts` / `.repository.ts` / `.service.ts` — `app.sending_states`, the one tenantless row (P16):
-  the environment id, the settings versions, the all-accounts stop and Meta's app-level usage (S13). Readable and
+  the environment id, the settings versions, the all-accounts stop and Meta's app-level usage (S13); the app-limit
+  sighting keeps its organization (`app_limit_organization_id`, fix-dm-engine-hardening R17, SN9). Readable and
   writable only under `MAINTENANCE_SCOPE.SENDING_STATE`. `checkSending` / `mayTakeTickets` answer whether this server
   may send; `prepareDatabase` creates the row through `pnpm ops:sending-state`.
 - `instagram-sending.{service,controller,routes,serializer,types}.ts` — routes 63–64. Route 63's later parts (waiting
@@ -113,14 +138,50 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-core.service.ts` — `InstagramSendCoreService` (R42, SNC3, SNC4, SNC7): the work behind the
   lane-turn and fast tickets — the turn's claim (or, with its stop over, a test turn under the account's one test
   claim), the account's holds and the all-accounts stop, the pace (95 % → no call, 80 % → boxes doubled), gate 1, the
-  claim, the file, the Meta call outside any unit, the group, the one result save retried inside the send (a deadlock
-  or lock timeout 3 times, a lost connection after 1, 2, 4, 8 s; then the message stays `sending` for the repair, D17),
+  claim, the file, the Meta call outside any unit, the group, Meta's id commit and the one result save retried inside
+  the send (a deadlock or lock timeout 3 times for the save; a lost database — a dropped connection or the database
+  context's cause-less `ServiceUnavailableError` — after 1, 2, 4, 8 s for both, R21; then the message stays `sending`
+  for the repair, D17),
   the stops (lanes by ladder, the connection's break on 190, the account's break, the app limit, "in a row" from the
   attempts — and an automation's 5 refused texts in a row, `bad_text`, stop it through `automationStopPort` and tell
   its owners, R54), the test's end and half speed, the next tickets. Each lane's own rules plug in through
   `InstagramSendLaneRules` (R43–R45; the fast lane's `checkFastMessage` before its claim, R44); a lane without rules
   sends nothing. A test that says nothing about the
   account (that person, that text) tests again up to 3 turns (`testMaxTurns`), then the stop waits its time again.
+  **The fence** (fix-dm-engine-hardening R8, § 6.A SNM1–SNM7, behind `SEND_FENCE_ENABLED`): duplicate net 3 first
+  (`settleProvenResend` — an earlier call's held echo proves the message `sent`, never sent again); the lane's
+  composition (its reads) and the file's upload **before** the claim, so no lease runs while they wait; a message that
+  can never go is skipped from `waiting`; then one leased claim (`runLeasedClaim`,
+  `src/infrastructure/queue/worker-runtime/leased-claim.util.ts`) whose commit also runs the composition's
+  `claimStep` (her erasure, the automation or broadcast gone, the reply lane's line and `waiting_count`) and writes
+  the attempt with `call_started_at` and the payload fingerprint; the lease is checked right before the call (run out
+  → no call, back to `waiting`); Meta's id is written first in its own unfenced commit
+  (`recordProviderMessageId`, duplicate net 1), and the result save is fenced by the attempt's start. **The deploy
+  drain** (R9, K6, SNM8): a worker whose shutdown began takes no ticket (back at once) and no claim (`draining`); the
+  call and its save run as started work (`startWorkUnlessDraining`,
+  `src/infrastructure/queue/worker-runtime/worker-drain.util.ts`) that the shutdown awaits before its pools close,
+  and a claim whose call had not started when the shutdown began goes back to `waiting`, its counts given back — so a
+  deploy leaves no `unknown` for a call that never started (AC-7). With the flag
+  off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save).
+- **Sending fairness** (fix-dm-engine-hardening R17 § 6 SN6–SN10, SN13, R18 K5, K8; all behind
+  `FAIR_SENDING_ENABLED`, read at call time; numbers in `FAIR_SENDING_SETTINGS`): **admission before enqueue** — a fast
+  ticket refused for want of a place (`fast_busy`) finishes and leaves its message `waiting` (parked, no 500 ms loop);
+  each fast send that settles wakes the organization's 2 oldest parked messages (`listParkedFastMessages`,
+  `addMissingInstagramSendFastMessages`); her other message or the month lock (`person_busy`, `month_busy`) waits a
+  full-jitter ≤ 2 s. **Gate 1** is the atomic semaphore: its refusal is a hint, so the claim goes on and Postgres's
+  gate 2 decides; a refused claim or a give-back removes its place. **A sure "not sent"** (`never_connected`) adds to
+  `connection_failures` and waits `computeBackoffDelayMilliseconds` (5 s doubling, full jitter, ≤ 10 min), never past her
+  chat window less 15 minutes (a private reply: its comment's 7 days less 30 minutes) — past it, the lane's fallback
+  applies at once. **The app limit is the organization's** (K7): Meta's code 4 stops every lane of that organization's
+  accounts as `too_fast` for the 15 · 30 · 60-minute ladder (`startOrganizationLaneStop`); a second, different
+  organization within 5 minutes starts the all-accounts stop. **One owned account test** (D18, D19): only the lane
+  holding `testing_lane` ends it; an idle lane taking it hands it on at once (no 60 s push back); a lane meeting
+  another's test parks (no 30 s poll); every test end wakes the account's held lanes that have work, and
+  `repair-lost-turns` wakes them too once the test is free (WC-15) — a stopped lane is no longer re-ticketed just
+  because its stop ended. **Organization first** (K12): a deleted, suspended or erased organization's lanes are held
+  stopped and no duty wakes them. **Database slots by class** (K5): a step after the claim takes the `result` class,
+  the repair duties `repair`, claims `claim`, intake `intake`. **A Meta circuit per class** (K8): sends, reads and
+  token calls trip apart.
 - `instagram-slow-lane.service.ts` — `InstagramSlowLaneRules` (R43, WC-5): opening DMs as private replies, one per
   box (3600 ÷ the opening hour limit — 600, ≤ 700, 150 for a new account's 7 days; doubled at half speed or Meta's
   80 %) at a random millisecond, at least 1.5 s apart (`box_start`, `last_sent_at`, `pick_count` written in the
@@ -159,7 +220,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag).
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped
-  30 s after 3 timeouts) and the claim's **one commit**: the lane row locked, gate 2 over the 61 minute rows, her hour,
+  30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`
+  through `redis-semaphore.util.ts` — `claimGateOne` / `giveBackGateOne`, fix-dm-engine-hardening SN7) and the claim's
+  **one commit**: the lane row locked, gate 2 over the 61 minute rows, her hour,
   the month's 16 slots against the plan's limit, the adds, `sending`, the attempt; the DM that fills the month starts
   `plan_limit` on every account of the organization (the reply lane goes on).
 - `instagram-send-error.util.ts` — Meta's answer → its one group (the code table `INSTAGRAM_SEND_ERROR_CODE_GROUPS` in
@@ -175,10 +238,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   the billing people once "Moved to Free: email and phone steps are off in N automations" when the new plan lacks
   either ask (`subscription.updated`, key `plan-moved-down:<plan>:<day>`; R58, AC-23.8), then
   wakes the accounts whose stop got weaker, spread over 5 minutes. `workers/instagram-sending-repair.*` — the repair
-  queue `instagram-sending-repair` (SN6, one repeat job per duty; R47's twelve (with the inbox upkeep, feat-instagram-inbox R11) and R48's watches beside them): `repair-month-wake` every minute
+  queue `instagram-sending-repair` (SN6, one repeat job per duty; the seventeen every-minute repairs — R47's twelve with feat-instagram-inbox R11's inbox upkeep, and fix-dm-engine-hardening's five — and R48's watches beside them): `repair-month-wake` every minute
   (organizations holding `plan_limit` since before their month turned, their time zone) and `repair-plan-stops` every
   15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
-  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (17 — one place per duty, so a 40 s round never holds another back) duties
+  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (23 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no
   Postgres demand of its own).
 - **The watches (ROUTE row R48)** — `workers/instagram-sending-watch.*` on the repair queue, over
@@ -199,6 +262,17 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `mayTakeTickets` refuses, WC-23) and the "Redis lost" watch every 10 s (`worker-redis-watch.ts` — schedules
   re-registered and gate 1 rebuilt from the minute counts under one lock, WC-21). Readiness's `sending` part adds the
   clock skew, the repair queue's last round and the late lanes (SNC9).
+- **The synthetic DM canary (fix-dm-engine-hardening R8b, D36, WC-2)** — `instagram-canary.util.ts` holds the one
+  dry-run decision: `isInstagramCanaryOrganization` (the message's organization is
+  `INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID`), asked by the send core before every Meta call (`callMeta` answers a
+  synthetic `mid.canary.<uuid>` and records no Meta usage) and every file upload (text only). `InstagramCanaryService`
+  (`instagram-canary.service.ts`, reads in `instagram-canary.repository.ts`) runs as `canary-pass` on the repair queue
+  every 10 minutes while `BACKLOG_ALERTS_ENABLED` is on (the canary organization is resolved inside the pass's job-scoped
+  read — `findTarget` joins `tenancy.organizations` — never by a context-free lookup): the previous pass's message `sent` with a `mid.canary.` id on
+  the message and its attempt → `instagram_canary_last_pass_timestamp_seconds`; then a synthetic DM on the canary
+  contact (`recordInboundContactEvent`, as intake) and the engine's `handleDirectMessage` start the next run, whose
+  message goes the normal way (port → fast ticket → claim → send → save). The run-through-expiry check waits for ROUTE
+  row R13's `endRun()` (deferred; it never blocks a pass). Setup and the alert: the observability runbook.
 - `seed/` — four lanes per seeded account, an ended stop, this minute's and this month's counts.
 
 ## Rules
@@ -209,7 +283,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   them. A plan stop on the account and an error stop on a lane both hold, and both must end.
 - **Sending is off unless switched on and matched** (SN7, D20): `SENDING_ENABLED` (default `false`) and
   `SENDING_ENVIRONMENT_ID` equal to the row's `environment_id`; a server older than the row's minimum compatible
-  settings version takes no tickets, an older but compatible one does (P95).
+  settings version takes no tickets, an older but compatible one does (P95). The fenced send is an incompatible
+  release (R10, SN12): with `SEND_FENCE_ENABLED` a server's versions are both `SEND_FENCE_SETTINGS_VERSION` (2), off
+  they stay 1 (`readSendingSettingsVersions`) — so once a fenced server wrote its version, a server without the fence
+  takes no tickets until the minimum is lowered (`docs/deployment/runbooks/rollback-deploy.md` › Rolling back across
+  the send fence).
 - **A lane step joins its caller's unit of work** (the pick, the disconnect, the swap commit with it); a wake runs after
   commit.
 - **Meta's usage is the connection's** (P51, SN23): every Meta call of this sub-domain reads its pace through

@@ -36,9 +36,13 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
 
 ## Key invariants
 
-- Once per person per broadcast (BC16): a plain table (P33, P96) with the unique
-  `(organization_id, broadcast_id, contact_id)` key; every insert is `ON CONFLICT DO NOTHING`, so a
-  second audience build makes no second row.
+- Once per person per broadcast (BC16): the unique
+  `(organization_id, broadcast_id, contact_id, broadcast_started_at)` key; every insert is
+  `ON CONFLICT DO NOTHING`, so a second audience build makes no second row. The table is split by the
+  ISO week of its broadcast's start since fix-dm-engine-hardening R16 (BC3, AW4): `broadcast_started_at`
+  is a copy of the broadcast's `started_at` (its `created_at` when never started), read once by
+  `insertWaiting` in the insert's commit, so every recipient of a broadcast shares one part and the key
+  stays unique. FORCE RLS on the partitioned parent; the parts carry no grant.
 - A recipient never waits without a message (7.C.10): its first message is saved through the port in
   the same commit; a message the port refuses at once settles the recipient `skipped` with its reason.
 - The status is her first message's result: `waiting` → `sent` (`sent_at`) · `skipped` · `failed`
@@ -57,7 +61,8 @@ waiting ──► skipped (contact_deleted · contact_excluded · opted_out)   h
 waiting ──► skipped (broadcast_cancelled · plan_feature_off)           the end duty's piece (R47)
 skipped · owner_chat ──► waiting (same row, once more)                 her next message (R47)
 sent ──► replied_at set once, replies + 1                              her first reply (R38)
-made + 90 days ──► deleted                                             hourly clean-up (WC-53, R50)
+its week's part + 98 days ──► dropped with the part   partition upkeep (WC-18, SCALED_SWEEPS_ENABLED on)
+made + 90 days ──► deleted                       hourly clean-up (WC-53, R50 — SCALED_SWEEPS_ENABLED off)
 ```
 
 ## Events

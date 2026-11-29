@@ -4,9 +4,17 @@
  * accounts it reads.
  */
 import type { SeedContribution } from '@/scripts/seed/seed-contract.js';
-import { seedInstagramMediaBulk } from './instagram-media.bulk.seed.js';
+import {
+  seedInstagramMediaBulk,
+  seedSweepLoadInstagramMedia,
+} from './instagram-media.bulk.seed.js';
 
 /** Bulk-only contribution that seeds each connected account's stored posts (no reference data). */
 export const instagramMediaSeedContribution: SeedContribution = {
   seedBulk: seedInstagramMediaBulk,
+};
+
+/** The sweep load proof's watched posts (fix-dm-engine-hardening D13): a no-op unless asked for. */
+export const instagramMediaSweepLoadSeedContribution: SeedContribution = {
+  seedBulk: seedSweepLoadInstagramMedia,
 };

@@ -231,7 +231,12 @@ export async function processInstagramTagEventIntakeJob({
   limiter?: WorkerDatabaseSlotLimiter | null | undefined;
 }): Promise<InstagramTagEventIntakeJobResult> {
   const { organizationPublicId, contactPublicIds } = jobData;
-  const runInDatabaseSlot = toDatabaseSlotRunner(limiter);
+  // K5: intake reads are the lowest class, taken in turn by organization.
+  const runInDatabaseSlot = toDatabaseSlotRunner({
+    limiter,
+    priority: 'intake',
+    organizationKey: organizationPublicId,
+  });
   const result: InstagramTagEventIntakeJobResult = {
     doneCount: 0,
     alreadyDoneCount: 0,

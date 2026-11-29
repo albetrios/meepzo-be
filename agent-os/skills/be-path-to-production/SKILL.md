@@ -151,7 +151,11 @@ incompatible release: first lower the minimum on the target environment — `pnp
 --minimum <the rolled-back-to release's SENDING_SETTINGS_VERSION>` with that environment's database
 logins — then roll back. Railway replaces a service's replicas one by one during a deploy, so for a
 short time an old and a new replica run side by side: an old replica keeps sending while it is
-compatible, and stops taking tickets within a minute when a new release raised the minimum.
+compatible, and stops taking tickets within a minute when a new release raised the minimum. The
+fenced send (`SEND_FENCE_ENABLED`, settings version 2) is such a release, and turning its flag off
+counts as rolling back past it: follow
+[Rolling back across the send fence](../../../docs/deployment/runbooks/rollback-deploy.md#rolling-back-across-the-send-fence-sending-pauses)
+(flag off first, then the rollback, then `--minimum 1`).
 
 ## Dependencies
 

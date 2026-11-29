@@ -1,3 +1,4 @@
+import type { MessageQuotaPeriodKey } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import type {
@@ -180,6 +181,13 @@ export interface ChannelAccountPlanStopPort {
   readOrganizationPlanStop(
     options: ChannelAccountPortScope & { entitlement?: EntitlementSnapshot | undefined },
   ): Promise<Exclude<ChannelAccountPlanStopReason, 'plan_downgrade'> | null>;
+  /**
+   * The quota period the month count uses now (fix-dm-engine-hardening R4), read before a unit;
+   * `undefined` = the calendar month. Optional: a port without it reads the calendar month.
+   */
+  readMonthPeriod?(
+    scope: OrganizationPrincipalDatabaseScope,
+  ): Promise<MessageQuotaPeriodKey | undefined>;
 }
 
 /** The one feature check's answer (CA11 (2)): allowed, or the first failing reason. */

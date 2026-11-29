@@ -21,12 +21,20 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   public id `igm_…`, the run key `CASCADE`, the CHECKs of plan §19.1 (lane / channel pairs, one source,
   the DM count, `sending_at` / `sent_at`, the reason list), one row per run place
   (`idx_instagram_outgoing_messages_run_type`, `NULLS NOT DISTINCT`).
-- `instagram-send-attempt.schema.ts` — `app.instagram_send_attempts`, split by UTC day, 8 days.
+- `instagram-send-attempt.schema.ts` — `app.instagram_send_attempts`, split by UTC day, 8 days; the
+  fenced send's facts (`call_started_at`, `provider_message_id`, `payload_fingerprint` — fix-dm-engine-hardening R7).
+- `instagram-unmatched-echo.schema.ts` / `instagram-unmatched-echo.repository.ts` —
+  `app.instagram_unmatched_echoes`: echoes of our sends that matched no message yet, held 15 minutes
+  (`INSTAGRAM_ECHO_HOLD_MINUTES`) for the id write to claim (R7 table, R8 code); the hourly app
+  clean-up deletes any left past 15 minutes (`deleteReceivedBefore` on a retention handle,
+  `RESUME_SWEEPS_ENABLED` — WC-23, R16) behind the sending repair's own drop.
 - `instagram-outgoing-message.constants.ts` — types, kinds, channels, statuses, the reason list, the lane /
   channel pairs, the keep days, the retry piece (500), the 7-day expiries, the person-final Meta
   errors and the retry's "cannot" reasons.
 - `instagram-outgoing-message.util.ts` — the lane rule (`chooseInstagramOutgoingMessagePlace`), her window, the
-  type ↔ step map and the result mapping.
+  type ↔ step map, the result mapping and the payload fingerprint (`fingerprintInstagramPayload`:
+  SHA-256 of her Instagram id, the text and the attachment **type** — the fields Meta's echo carries;
+  our attachment id is never echoed, A3 AMBER).
 - `instagram-outgoing-message.repository.ts` / `instagram-send-attempt.repository.ts` — the guarded writes and
   the reads (own echoes, waiting per lane, last retry, a contact's messages, the failed-message verdict
   SQL and the retry piece).
@@ -51,6 +59,16 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   `waiting` rows with a guarded update.
 - **`unknown` is never sent again by itself** (D17): only the engine's save of the same step on her
   next message or tap reopens the same row; a `sent` question asked again reopens it with `asks` + 1.
+  With `SEND_FENCE_ENABLED` every reopen adds to `asks` (the fast ticket's job id carries it, SNM9) and
+  clears Meta's old id.
+- **The three duplicate nets** (fix-dm-engine-hardening D1, R8 — detected and counted on
+  `duplicate_delivery_total{net}`, never prevented; behind `SEND_FENCE_ENABLED`): **save** — Meta's id
+  is written first (`recordProviderMessageId`); a message already holding another id was delivered
+  twice. **echo** — the webhook intake hands an echo to `matchEchoedMessage`, which matches it by
+  fingerprint against her attempts of the last 15 minutes (never by time alone): an `unknown` with
+  the only open call becomes `sent`; one in flight is held for the id write to claim; every such call
+  already holding another id is a second delivery. **resend** — before a reopened message goes again
+  (`settleProvenResend`), a held echo with its earlier call's fingerprint proves it `sent`.
 - **The lane rule:** a comment's first DM is a slow private reply while her chat is closed, a fast DM
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is
@@ -70,4 +88,6 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
 - `__tests__/unit/instagram-outgoing-message-compose.util.unit.test.ts` — every composed kind, `{name}`, the fallbacks (R43).
 - `__tests__/unit/instagram-outgoing-message.service.db.unit.test.ts` — the engine through the real port, every
   status move, `unknown` never re-sent, the own-echo lookup, the summary and retry verdicts.
+- `../__tests__/unit/instagram-send-fence.db.unit.test.ts` — the fence (R8): compose before the claim,
+  the lease before the call, the id written first, the three nets, the fact-based settle, the echo duty.
 - `__tests__/integration/instagram-outgoing-message.integration.test.ts` — routes 24–26 and 36–37 over HTTP.

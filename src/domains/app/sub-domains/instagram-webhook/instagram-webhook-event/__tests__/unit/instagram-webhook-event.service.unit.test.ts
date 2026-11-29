@@ -17,6 +17,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { NotFoundError } from '@/shared/errors/index.js';
+import { env } from '@/shared/config/env.config.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { InstagramWebhookEventRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import type { InstagramWebhookEventKeyRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event-key.repository.js';
@@ -79,8 +80,10 @@ describe('InstagramWebhookEventService', () => {
     markSkipped: vi.fn(),
     markFailed: vi.fn(),
     releaseClaim: vi.fn(),
+    readDatabaseNow: vi.fn(async () => new Date()),
   };
   const keyRepository = {
+    lockEventKeys: vi.fn(async () => undefined),
     insertNewKeys: vi.fn(),
     findKeysBetweenDays: vi.fn(
       async (): Promise<Array<{ eventKey: string; eventDay: string }>> => [],
@@ -271,11 +274,12 @@ describe('InstagramWebhookEventService', () => {
           retryAfterMinutes: 60,
         }),
       ).resolves.toBeNull();
-      // Comments claim SKIP LOCKED (S11); the other groups keep strict order.
+      // Comments claim SKIP LOCKED (S11); Live keeps the account's strict order.
       expect(repository.claimOldestWaitingEvent).toHaveBeenCalledWith({
         ...channelAccount,
         intakeGroup: 'comments',
-        isSkipLocked: true,
+        claimOrder: 'oldest_free',
+        heldBackContactInstagramUserIds: [],
         maxProcessingAttempts: 5,
         claimLeaseMinutes: 5,
         retryAfterMinutes: 60,
@@ -283,13 +287,46 @@ describe('InstagramWebhookEventService', () => {
       await service.claimNextEvent({
         scope,
         channelAccount,
-        intakeGroup: 'messages',
+        intakeGroup: 'live',
         maxProcessingAttempts: 5,
         claimLeaseMinutes: 5,
         retryAfterMinutes: 60,
       });
       expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
-        expect.objectContaining({ intakeGroup: 'messages', isSkipLocked: false }),
+        expect.objectContaining({ intakeGroup: 'live', claimOrder: 'account_head' }),
+      );
+    });
+
+    it('messages claim a conversation’s head with FAIR_SENDING_ENABLED (WH2), the account’s head without it', async () => {
+      repository.claimOldestWaitingEvent.mockResolvedValue(null);
+      const claimMessages = () =>
+        service.claimNextEvent({
+          scope,
+          channelAccount,
+          intakeGroup: 'messages',
+          heldBackContactInstagramUserIds: ['17841400000000101'],
+          maxProcessingAttempts: 5,
+          claimLeaseMinutes: 5,
+          retryAfterMinutes: 60,
+        });
+
+      await claimMessages();
+      expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          intakeGroup: 'messages',
+          claimOrder: 'conversation_head',
+          heldBackContactInstagramUserIds: ['17841400000000101'],
+        }),
+      );
+      const saved = env.FAIR_SENDING_ENABLED;
+      env.FAIR_SENDING_ENABLED = false;
+      try {
+        await claimMessages();
+      } finally {
+        env.FAIR_SENDING_ENABLED = saved;
+      }
+      expect(repository.claimOldestWaitingEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({ intakeGroup: 'messages', claimOrder: 'account_head' }),
       );
     });
 
@@ -320,10 +357,12 @@ describe('InstagramWebhookEventService', () => {
         true,
       );
 
-      expect(repository.markProcessed).toHaveBeenCalledWith(claim);
+      // No payload given: the body is cleared (fix-dm-engine-hardening WH4 keeps it only when given).
+      expect(repository.markProcessed).toHaveBeenCalledWith({ ...claim, maskedPayload: null });
       expect(repository.markSkipped).toHaveBeenCalledWith({
         ...claim,
         skipReason: 'automation_disabled',
+        maskedPayload: null,
       });
       expect(repository.markFailed).toHaveBeenCalledWith({
         ...claim,
@@ -339,6 +378,73 @@ describe('InstagramWebhookEventService', () => {
         ...claim,
         isAttemptSpent: true,
       });
+    });
+  });
+
+  describe('fix-dm-engine-hardening (SCALED_SWEEPS_ENABLED on in the harness)', () => {
+    const doneClaim = {
+      organizationId: 7,
+      channelAccountId: 3,
+      eventId: 101,
+      claimedAttemptCount: 1,
+    };
+
+    it('a processed event keeps its payload masked (WH4)', async () => {
+      repository.markProcessed.mockResolvedValue(true);
+
+      await service.markEventProcessed({
+        scope,
+        claim: doneClaim,
+        payload: {
+          message: { mid: 'm_1', text: 'mail me at rimeet@gmail.com please, thank you so much' },
+        },
+      });
+
+      const [[written]] = repository.markProcessed.mock.calls as unknown as [
+        [{ maskedPayload: { message: { mid: string; text: string } } }],
+      ];
+      expect(written.maskedPayload.message.mid).toBe('m_1');
+      expect(written.maskedPayload.message.text).not.toContain('rimeet@gmail.com');
+      expect(Array.from(written.maskedPayload.message.text).length).toBeLessThanOrEqual(40);
+    });
+
+    it('locks each new key before the nearby-day look, and reads the received time from the database (WH7, WH9)', async () => {
+      const databaseNow = new Date('2026-11-27T23:59:59.900Z');
+      repository.readDatabaseNow.mockResolvedValueOnce(databaseNow);
+      keyRepository.insertNewKeys.mockResolvedValueOnce([
+        { eventKey: 'message:m_1', eventDay: '2026-11-27' },
+      ]);
+      repository.insertEvents.mockResolvedValueOnce([]);
+
+      await service.recordReceivedEvents({
+        scope,
+        channelAccount: { organizationId: 7, channelAccountId: 3 },
+        requestId: null,
+        events: [
+          {
+            instagramUserId: '9000000000000001',
+            contactInstagramUserId: '17841400000000777',
+            eventKind: 'message',
+            eventKey: 'message:m_1',
+            skipReason: null,
+            payload: {},
+            occurredAt: null,
+          },
+        ],
+      });
+
+      expect(keyRepository.lockEventKeys).toHaveBeenCalledWith({
+        organizationId: 7,
+        channelAccountId: 3,
+        eventKeys: ['message:m_1'],
+      });
+      expect(keyRepository.lockEventKeys.mock.invocationCallOrder[0]).toBeLessThan(
+        keyRepository.findKeysBetweenDays.mock.invocationCallOrder[0] ?? 0,
+      );
+      // A time-less event files under the database's day.
+      expect(keyRepository.insertNewKeys).toHaveBeenCalledWith(
+        expect.objectContaining({ keys: [{ eventKey: 'message:m_1', eventDay: '2026-11-27' }] }),
+      );
     });
   });
 });

@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
@@ -115,6 +116,7 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
   }
 
   async function readTagCount(tag: string): Promise<number | undefined> {
+    await foldPendingTagCountDeltas(organization.id);
     const [row] = await getOperatorDatabase()
       .select({ count: contact_tag_counts.contact_count })
       .from(contact_tag_counts)

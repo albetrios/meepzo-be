@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -417,5 +417,65 @@ describe('InstagramMediaRepository (database)', () => {
     expect(accounts[0]?.organizationPublicId).toBe(organization.public_id);
     expect(accounts[0]?.lastCheckedAt).toBeInstanceOf(Date);
     expect(accounts[1]?.lastCheckedAt).toBeNull();
+  });
+  it('claims only the listed accounts still due and not held by another sweep, moving each on (IA1)', async () => {
+    const second = await connectAccount({ organization, instagramUserId: '17841400000000002' });
+    const held = await connectAccount({ organization, instagramUserId: '17841400000000003' });
+    const later = await connectAccount({ organization, instagramUserId: '17841400000000004' });
+    const foreign = await connectAccount({
+      organization: otherOrganization,
+      instagramUserId: '17841400000000005',
+    });
+    const accountIdOf = async (key: ChannelAccountKey) => {
+      const [row] = await operatorQuery<Array<{ id: string }>>`
+        SELECT id FROM app.instagram_accounts WHERE channel_account_id = ${key.channelAccountId}`;
+      return Number(row!.id);
+    };
+    const ids = {
+      first: await accountIdOf(channelAccount),
+      second: await accountIdOf(second),
+      held: await accountIdOf(held),
+      later: await accountIdOf(later),
+      foreign: await accountIdOf(foreign),
+    };
+    await operatorQuery`
+      UPDATE app.instagram_accounts SET next_comment_check_at = now() - interval '1 minute'`;
+    await operatorQuery`
+      UPDATE app.instagram_accounts SET next_comment_check_at = now() + interval '1 hour'
+      WHERE id = ${ids.later}`;
+
+    const claimed = await withOperatorTransaction(async (transaction) => {
+      // Another sweep holds this account's row until its commit: the claim skips it.
+      await transaction`SELECT id FROM app.instagram_accounts WHERE id = ${ids.held} FOR UPDATE`;
+      return inOrganization(organization, () =>
+        repository.claimCommentChecks({
+          organizationId: organization.id,
+          accountIds: Object.values(ids),
+          cadenceMinutes: 30,
+        }),
+      );
+    });
+
+    expect([...claimed].sort((left, right) => left - right)).toEqual(
+      [ids.first, ids.second].sort((left, right) => left - right),
+    );
+    const rows = await operatorQuery<Array<{ id: string; minutes_ahead: number }>>`
+      SELECT id, round(extract(epoch FROM next_comment_check_at - now()) / 60)::int AS minutes_ahead
+      FROM app.instagram_accounts ORDER BY id`;
+    const minutesAhead = new Map(rows.map((row) => [Number(row.id), row.minutes_ahead]));
+    expect(minutesAhead.get(ids.first)).toBe(30);
+    expect(minutesAhead.get(ids.second)).toBe(30);
+    expect(minutesAhead.get(ids.held)).toBeLessThanOrEqual(0);
+    expect(minutesAhead.get(ids.later)).toBe(60);
+    expect(minutesAhead.get(ids.foreign)).toBeLessThanOrEqual(0);
+    await expect(
+      inOrganization(organization, () =>
+        repository.claimCommentChecks({
+          organizationId: organization.id,
+          accountIds: [],
+          cadenceMinutes: 30,
+        }),
+      ),
+    ).resolves.toEqual([]);
   });
 });

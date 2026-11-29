@@ -5,9 +5,14 @@
  * reference data.
  */
 import type { SeedContribution } from '@/scripts/seed/seed-contract.js';
-import { seedAutomationRunsBulk } from './automation-run.bulk.seed.js';
+import { seedAutomationRunsBulk, seedSweepLoadAutomationRuns } from './automation-run.bulk.seed.js';
 
 /** Bulk-only contribution that seeds the runs, run events and comment logs (no reference data). */
 export const automationRunSeedContribution: SeedContribution = {
   seedBulk: seedAutomationRunsBulk,
+};
+
+/** The sweep load proof's waiting runs (fix-dm-engine-hardening D13): a no-op unless asked for. */
+export const automationRunSweepLoadSeedContribution: SeedContribution = {
+  seedBulk: seedSweepLoadAutomationRuns,
 };

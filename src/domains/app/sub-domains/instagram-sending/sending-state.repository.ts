@@ -148,12 +148,22 @@ export class SendingStateRepository {
     return rows[0] ?? null;
   }
 
-  /** Records one account's app-limit answer (plan §33.6). */
-  async recordAppLimitSeen({ channelAccountId }: { channelAccountId: number }): Promise<void> {
+  /**
+   * Records one account's app-limit answer (plan §33.6) and, with `FAIR_SENDING_ENABLED`, its
+   * organization (fix-dm-engine-hardening SN9; `null` = not recorded).
+   */
+  async recordAppLimitSeen({
+    channelAccountId,
+    organizationId = null,
+  }: {
+    channelAccountId: number;
+    organizationId?: number | null | undefined;
+  }): Promise<void> {
     await this.db()
       .update(sending_states)
       .set({
         app_limit_channel_account_id: channelAccountId,
+        app_limit_organization_id: organizationId,
         app_limit_seen_at: sql`now()`,
         updated_at: sql`now()`,
       })
@@ -170,6 +180,7 @@ export class SendingStateRepository {
         all_stop_count: sql`${sending_states.all_stop_count} + 1`,
         ...NO_ALL_STOP_TEST,
         app_limit_channel_account_id: null,
+        app_limit_organization_id: null,
         app_limit_seen_at: null,
         updated_at: sql`now()`,
       })

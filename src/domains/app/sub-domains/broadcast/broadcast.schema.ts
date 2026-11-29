@@ -67,6 +67,13 @@ const broadcastColumns = {
   started_at: timestamp('started_at', { withTimezone: true }),
   /** When the audience task's last piece committed (WC-40, 7.A.10 — the end duty reads it, R46). */
   audience_built_at: timestamp('audience_built_at', { withTimezone: true }),
+  /**
+   * The contact the last committed audience piece ended on (`con_…`), written with that piece's
+   * recipients (fix-dm-engine-hardening R12, BC1) — the resume duty's restart point.
+   */
+  audience_cursor: varchar('audience_cursor', { length: 28 }),
+  /** When the last audience piece committed (BC1) — the resume duty's clock, with `started_at`. */
+  audience_piece_at: timestamp('audience_piece_at', { withTimezone: true }),
   finished_at: timestamp('finished_at', { withTimezone: true }),
   cancelled_at: timestamp('cancelled_at', { withTimezone: true }),
   cancel_reason: varchar('cancel_reason', { length: 16 }),
@@ -216,6 +223,10 @@ export const broadcasts = appSchema
     index('idx_broadcasts_waiting_ends_at')
       .on(table.ends_at)
       .where(sql`${table.status} = 'waiting_for_chats'`),
+    // The audience resume duty (fix-dm-engine-hardening R12, WC-11).
+    index('idx_broadcasts_audience_resume')
+      .on(table.id)
+      .where(sql`${table.status} = 'sending' AND ${table.audience_built_at} IS NULL`),
     index('idx_broadcasts_to_settle')
       .on(table.organization_id, table.id)
       .where(sql`${table.status} IN ('sending', 'cancelled')`),

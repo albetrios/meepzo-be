@@ -66,6 +66,13 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * owner 2026-11-26 superseding D34's soft cap).
    */
   MESSAGE_MONTH_LIMIT: 0x4d_4d_4f_4e,
+  /**
+   * Per Instagram webhook event key, keyed by `<organization id>:<channel account id>:<event key>`.
+   * ASCII `IWEK`. Not a quota: the store function's nearby-day look and its key insert run under
+   * it, so two writers of one event around UTC midnight never both pass the look
+   * (fix-dm-engine-hardening WH7, F35).
+   */
+  INSTAGRAM_WEBHOOK_EVENT_KEY: 0x49_57_45_4b,
 } as const;
 
 /**

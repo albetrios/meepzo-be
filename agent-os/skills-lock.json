@@ -131,13 +131,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-iteration-planning/SKILL.md",
-      "computedHash": "d0d8fcdcfbb34308aef4e747efcad0f103fb9fc389821e397e2244165c162b5a"
+      "computedHash": "b17f235bfa86b584672fc1ff43b9d5244317cf8a56ce00f58ae2a0b14a7a5dcb"
     },
     "be-kickoff-iteration": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-kickoff-iteration/SKILL.md",
-      "computedHash": "d660229c37b18e7ce13596a8aab08bafef2f0274f5314754aa3879ad01ac5c1f"
+      "computedHash": "9be3a33ee107f8b481f12f84c76e75508d2f8860f9df30f9077d870e38ca4684"
     },
     "be-lint-warnings-handler": {
       "source": "local",
@@ -161,7 +161,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-path-to-production/SKILL.md",
-      "computedHash": "51c7fa5ab03155f601eafe9f64176a378484f76653e430bce71dd9bbae6d1da0"
+      "computedHash": "78ab64e97189a10e0cbca5d8bed5cc1ad6a8cc60f2b07d0266965271f75eb447"
     },
     "be-pr-babysit": {
       "source": "local",
@@ -209,7 +209,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-seed-maintainer/SKILL.md",
-      "computedHash": "787abd75e3329c6a0a8af38410011979874fc04b6fb60465cd6b86a08c8a22da"
+      "computedHash": "cd1798c1b754e69c1595d750c2fe10ed491f90c098fdfb3433521d2110f74aa8"
     },
     "be-skill-index": {
       "source": "local",
@@ -263,7 +263,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-workers-events/SKILL.md",
-      "computedHash": "69ee9a44a34d1722b287174bb54c0728d88ecc86a786d2a33f70e00f4fc790a4"
+      "computedHash": "a8fb246cbfc1586bff6742e95a137b2685521dc698951945a35f49036fb31f28"
     },
     "ponytail": {
       "source": "DietrichGebert/ponytail",

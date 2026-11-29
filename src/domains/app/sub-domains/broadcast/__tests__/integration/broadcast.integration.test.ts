@@ -471,7 +471,7 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
     it('refuses the send on a broken account and at the month limit with 409', async () => {
       const broadcast = await createCompleteDraft();
       await operatorQuery`
-        INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+        INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
         VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 100000),
                (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 100000)
         ON CONFLICT DO NOTHING`;
@@ -489,7 +489,11 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
         detail: 'You used all your DMs this month. Upgrade, or wait until the 1st.',
         limit: CREATOR_PLAN_FEATURES.message_month_limit,
         used: expect.any(Number),
-        resets_on: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+        // The calendar month's 1st with BILLING_PERIOD_COUNTERS_ENABLED off; with it on (the harness)
+        // the billing period's end date (fix-dm-engine-hardening BP4, D45).
+        resets_on: env.BILLING_PERIOD_COUNTERS_ENABLED
+          ? expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)
+          : expect.stringMatching(/^\d{4}-\d{2}-01$/),
         documentation_url: expect.stringMatching(/\/errors\/conflict$/),
       });
       expect(monthRefusal.used).toBeGreaterThanOrEqual(100000);

@@ -11,6 +11,7 @@ import {
   readInstagramWebhookTime,
   readInstagramWebhookUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event-classifier.util.js';
+import { env } from '@/shared/config/env.config.js';
 
 /**
  * The one pure classifier of the Instagram webhook (feat-instagram-dm-sending routes-final § 5.A.10,
@@ -379,15 +380,34 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     });
   });
 
-  it('her unsend is `deleted:<mid>`, kind `unsent`, received for the team inbox (R11)', () => {
+  it('a deleted message (her unsend) is `unsend:<mid>`, kind `unsend`, taken in (fix-dm-engine-hardening WH5)', () => {
     const event = classifyMessaging(fromContact({ message: { mid: 'm_gone', is_deleted: true } }));
 
     expect(event).toMatchObject({
-      eventKind: 'unsent',
-      eventKey: 'deleted:m_gone',
+      eventKind: 'unsend',
+      eventKey: 'unsend:m_gone',
       kindSkipReason: null,
       contactInstagramUserId: CONTACT_ID,
     });
+  });
+
+  it('with SCALED_SWEEPS_ENABLED off, her unsend is `deleted:<mid>`, kind `unsent`, received for the team inbox (R11)', () => {
+    const saved = env.SCALED_SWEEPS_ENABLED;
+    env.SCALED_SWEEPS_ENABLED = false;
+    try {
+      const event = classifyMessaging(
+        fromContact({ message: { mid: 'm_gone', is_deleted: true } }),
+      );
+
+      expect(event).toMatchObject({
+        eventKind: 'unsent',
+        eventKey: 'deleted:m_gone',
+        kindSkipReason: null,
+        contactInstagramUserId: CONTACT_ID,
+      });
+    } finally {
+      env.SCALED_SWEEPS_ENABLED = saved;
+    }
   });
 
   it('a button click is `postback:<mid>`, received', () => {

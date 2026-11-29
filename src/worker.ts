@@ -34,7 +34,7 @@ import {
   stopRssMonitoring,
   closeDeadLetterQueues,
 } from '@/infrastructure/queue/bootstrap.js';
-import { closeWorkerHandle } from '@/infrastructure/queue/worker-runtime/worker-close.util.js';
+import { drainWorkerHandles } from '@/infrastructure/queue/worker-runtime/worker-close.util.js';
 import {
   markWorkerHealthNotReady,
   markWorkerHealthReady,
@@ -140,7 +140,9 @@ async function main() {
        * telemetry.
        */
       await stopWorkerHealthServer();
-      await Promise.allSettled(workers.map((workerHandle) => closeWorkerHandle(workerHandle)));
+      // K6 (fix-dm-engine-hardening): no new job, started provider calls finish (save included),
+      // claimed-but-unstarted sends go back to waiting — all before any queue or pool closes.
+      await drainWorkerHandles(workers);
       await Promise.allSettled([
         closeDeadLetterQueues(),
         closeStripeWebhookQueue(),

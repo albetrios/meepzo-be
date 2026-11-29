@@ -13,12 +13,27 @@ vi.mock('@/infrastructure/resilience/circuit-breaker.js', async (importOriginal)
       failureThreshold: 3,
       resetTimeoutMs: 60_000,
     }),
+    metaGraphSendCircuit: new actual.CircuitBreaker({
+      name: 'meta_send',
+      failureThreshold: 3,
+      resetTimeoutMs: 60_000,
+    }),
+    metaGraphTokenCircuit: new actual.CircuitBreaker({
+      name: 'meta_token',
+      failureThreshold: 3,
+      resetTimeoutMs: 60_000,
+    }),
   };
 });
 
-import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import {
+  metaGraphCircuit,
+  metaGraphSendCircuit,
+  metaGraphTokenCircuit,
+} from '@/infrastructure/resilience/circuit-breaker.js';
 import {
   assertInstagramConfigured,
+  metaGraphCircuitOf,
   META_GRAPH_VERSION,
   META_GRAPH_BASE_URL,
   isMetaConfigured,
@@ -90,6 +105,8 @@ function withProof(query: Record<string, string> = {}): Record<string, string> {
 beforeEach(async () => {
   encryptedAccountToken = encryptFieldSecret(ACCOUNT_TOKEN);
   await metaGraphCircuit.reset();
+  await metaGraphSendCircuit.reset();
+  await metaGraphTokenCircuit.reset();
 });
 
 afterEach(() => {
@@ -1170,5 +1187,102 @@ describe("Meta's usage on every answer (MC19)", () => {
         },
       }),
     ).resolves.toEqual({ clientBusinessId: '5550001234', providerUserId: null });
+  });
+
+  describe('the answer is never held behind the usage write (fix-dm-engine-hardening R6, F3)', () => {
+    const replyWithUsage = () =>
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/me`)
+        .query(true)
+        .reply(
+          200,
+          { client_business_id: '5550001234' },
+          { 'X-Business-Use-Case-Usage': usageHeader },
+        );
+    const stuckRecorder = () => new Promise<void>(() => undefined);
+    const enabled = getEnv().BILLING_PERIOD_COUNTERS_ENABLED;
+
+    afterEach(() => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = enabled;
+    });
+
+    it('with the R6 flag on, a recorder that never settles does not hold the answer', async () => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = true;
+      replyWithUsage();
+      await expect(
+        readMetaBusinessIdentity({
+          encryptedAccessToken: encryptedAccountToken,
+          recordUsage: stuckRecorder,
+        }),
+      ).resolves.toMatchObject({ clientBusinessId: '5550001234' });
+    });
+
+    it('with it off, the answer waits for the recorder (the pre-R6 behaviour)', async () => {
+      getEnv().BILLING_PERIOD_COUNTERS_ENABLED = false;
+      replyWithUsage();
+      const outcome = await Promise.race([
+        readMetaBusinessIdentity({
+          encryptedAccessToken: encryptedAccountToken,
+          recordUsage: stuckRecorder,
+        }),
+        new Promise((resolve) => setTimeout(() => resolve('held'), 200)),
+      ]);
+      expect(outcome).toBe('held');
+    });
+  });
+});
+
+/**
+ * fix-dm-engine-hardening K8, F27 (`FAIR_SENDING_ENABLED` on in the harness): a circuit per Meta
+ * endpoint class — failing sends open the send circuit only, so reads and token checks go on.
+ */
+describe('Meta circuit per endpoint class (K8)', () => {
+  const sendOnce = () =>
+    sendInstagramMessage({
+      encryptedAccessToken: encryptedAccountToken,
+      instagramUserId: APP_USER_ID,
+      recipient: { id: '5550001' },
+      message: { text: 'Hello' },
+    });
+
+  it('names the circuit of each class, and the one circuit with the flag off', () => {
+    expect(metaGraphCircuitOf('send')).toBe(metaGraphSendCircuit);
+    expect(metaGraphCircuitOf('token')).toBe(metaGraphTokenCircuit);
+    expect(metaGraphCircuitOf('read')).toBe(metaGraphCircuit);
+    const env = getEnv();
+    const saved = env.FAIR_SENDING_ENABLED;
+    env.FAIR_SENDING_ENABLED = false;
+    try {
+      expect(metaGraphCircuitOf('send')).toBe(metaGraphCircuit);
+      expect(metaGraphCircuitOf('token')).toBe(metaGraphCircuit);
+    } finally {
+      env.FAIR_SENDING_ENABLED = saved;
+    }
+  });
+
+  it('failing sends open the send circuit only: reads still reach Meta', async () => {
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/messages`)
+      .query(true)
+      .times(3)
+      .reply(503, 'down');
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect(sendOnce()).rejects.toMatchObject({ errorClass: 'outage' });
+    }
+    expect(await metaGraphSendCircuit.getState()).toBe('OPEN');
+    expect(await metaGraphCircuit.getState()).toBe('CLOSED');
+    expect(await metaGraphTokenCircuit.getState()).toBe('CLOSED');
+    // The send class answers before any request leaves; a read still goes out.
+    await expect(sendOnce()).rejects.toMatchObject({ category: 'circuit_open' });
+    graphWithAccountToken()
+      .get(`${VERSION_PATH}/${APP_USER_ID}`)
+      .query(true)
+      .reply(200, { id: APP_USER_ID, username: 'shop' });
+    await expect(
+      readInstagramAccountProfile({
+        encryptedAccessToken: encryptedAccountToken,
+        instagramUserId: APP_USER_ID,
+      }),
+    ).resolves.toBeDefined();
   });
 });

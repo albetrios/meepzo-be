@@ -1,3 +1,4 @@
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { AutomationBackfillOutput } from './automation-backfill/automation-backfill.types.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { RecordDeleteReason } from '@/shared/constants/record-fields.constants.js';
@@ -192,6 +193,8 @@ export interface AutomationDeleteReason {
 export interface AutomationOpenRunCancelInput {
   organizationId: number;
   automationId: number;
+  /** The delete's own handle — the run end's hook writes on it (fix-dm-engine-hardening AU1). */
+  databaseHandle?: WorkerDatabaseHandle | undefined;
 }
 
 /**

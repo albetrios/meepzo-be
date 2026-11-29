@@ -19,10 +19,13 @@ TableGroup app {
   app.broadcast_recipients
   app.broadcasts
   app.channel_accounts
+  app.channel_connection_checks
   app.channel_connection_tokens
   app.channel_connection_usages
   app.channel_connections
   app.contact_activities
+  app.contact_bulk_actions
+  app.contact_tag_count_deltas
   app.contact_tag_counts
   app.contact_tag_events
   app.contacts
@@ -39,12 +42,14 @@ TableGroup app {
   app.instagram_media
   app.instagram_mentions
   app.instagram_messages
+  app.instagram_outgoing_messages
   app.instagram_send_attempts
   app.instagram_send_day_counts
   app.instagram_send_lanes
   app.instagram_send_minute_counts
   app.instagram_send_stops
   app.instagram_story_insights
+  app.instagram_unmatched_echoes
   app.instagram_webhook_event_keys
   app.instagram_webhook_events
   app.message_month_counts
@@ -356,28 +361,18 @@ Note app.automations {
 }
 
 Table app.broadcast_recipients {
-  AND 
-  broadcast_id bigint [not null]
-  channel_account_id bigint [not null]
-  contact_id bigint [not null]
-  created_at timestamptz [not null]
-  id bigint [pk, increment]
-  organization_id bigint [not null]
-  reason varchar(30)
-  replied_at timestamptz
-  sent_at timestamptz
-  status varchar(7) [not null]
-  updated_at timestamptz [not null]
-  version_number smallint
+  _unparsed text [note: 'column list not parsed — see migrations']
 }
 
 Note app.broadcast_recipients {
-  'RLS: enabled\nPolicies: broadcast_recipients_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+  'Partitioned BY RANGE (broadcast_started_at)\nRLS: enabled\nPolicies: broadcast_recipients_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.broadcasts {
   AND 
   audience_built_at timestamptz
+  audience_cursor varchar(28)
+  audience_piece_at timestamptz
   cancel_reason varchar(16)
   cancelled_at timestamptz
   channel varchar(10) [not null]
@@ -442,6 +437,20 @@ Note app.channel_accounts {
   'RLS: enabled\nPolicies: channel_accounts_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
+Table app.channel_connection_checks {
+  channel_connection_id bigint [not null]
+  checked_at timestamptz
+  id bigint [pk, increment]
+  organization_id bigint [not null]
+  reason varchar(20) [not null]
+  requested_at timestamptz [not null]
+  result varchar(10) [not null]
+}
+
+Note app.channel_connection_checks {
+  'RLS: enabled\nPolicies: channel_connection_checks_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
 Table app.channel_connection_tokens {
   channel_connection_id bigint [not null]
   created_at timestamptz [not null]
@@ -493,6 +502,7 @@ Table app.channel_connections {
   scopes text [not null]
   status varchar(10) [not null]
   status_changed_at timestamptz [not null]
+  token_verified_at timestamptz
   updated_at timestamptz [not null]
 }
 
@@ -518,6 +528,40 @@ Table app.contact_activities {
 
 Note app.contact_activities {
   'RLS: enabled\nPolicies: contact_activities_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_bulk_actions {
+  action varchar(20) [not null]
+  actor_user_public_id varchar(28)
+  channel_account_id bigint [not null]
+  cursor varchar(28)
+  done_count int [not null]
+  finished_at timestamptz
+  id bigint [pk, increment]
+  last_piece_at timestamptz [not null]
+  organization_id bigint [not null]
+  selection jsonb [not null]
+  started_at timestamptz [not null]
+  status varchar(10) [not null]
+  tag varchar(50)
+  token varchar(32) [not null, unique]
+}
+
+Note app.contact_bulk_actions {
+  'RLS: enabled\nPolicies: contact_bulk_actions_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
+Table app.contact_tag_count_deltas {
+  change int [not null]
+  channel_account_id bigint [not null]
+  created_at timestamptz [not null]
+  id bigint [pk, increment]
+  organization_id bigint [not null]
+  tag varchar(50) [not null]
+}
+
+Note app.contact_tag_count_deltas {
+  'RLS: enabled\nPolicies: contact_tag_count_deltas_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
 Table app.contact_tag_counts {
@@ -629,6 +673,7 @@ Table app.instagram_accounts {
   message_access_checked_at timestamptz
   messages_webhook_missing_at timestamptz
   messages_webhook_seen_at timestamptz
+  next_comment_check_at timestamptz [not null]
   organization_id bigint [not null]
   profile_erased_at timestamptz
   profile_picture_url text
@@ -923,8 +968,17 @@ Note app.instagram_messages {
   'Partitioned BY RANGE (automation_run_started_at)\nRLS: enabled\nPolicies: instagram_messages_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
+Table app.instagram_outgoing_messages {
+  connection_failures smallint [not null]
+}
+
+Note app.instagram_outgoing_messages {
+  'RLS: not enabled'
+}
+
 Table app.instagram_send_attempts {
   automation_id bigint
+  call_started_at timestamptz
   channel_account_id bigint [not null]
   contact_id bigint [not null]
   count_group varchar(9) [not null]
@@ -936,6 +990,8 @@ Table app.instagram_send_attempts {
   instagram_message_id bigint [not null]
   lane varchar(9) [not null]
   organization_id bigint [not null]
+  payload_fingerprint varchar(64)
+  provider_message_id varchar(1024)
   result_group varchar(20)
   started_at timestamptz [not null]
   indexes {
@@ -1059,6 +1115,20 @@ Note app.instagram_story_insights {
   'RLS: enabled\nPolicies: instagram_story_insights_tenant_isolation\nFORCE ROW LEVEL SECURITY'
 }
 
+Table app.instagram_unmatched_echoes {
+  channel_account_id bigint [not null]
+  contact_id bigint [not null]
+  id bigint [pk, increment]
+  organization_id bigint [not null]
+  payload_fingerprint varchar(64) [not null]
+  provider_message_id varchar(1024) [not null]
+  received_at timestamptz [not null]
+}
+
+Note app.instagram_unmatched_echoes {
+  'RLS: enabled\nPolicies: instagram_unmatched_echoes_tenant_isolation\nFORCE ROW LEVEL SECURITY'
+}
+
 Table app.instagram_webhook_event_keys {
   channel_account_id bigint [not null]
   event_day date [not null]
@@ -1091,6 +1161,7 @@ Table app.instagram_webhook_events {
   occurred_at timestamptz
   organization_id bigint [not null]
   payload jsonb
+  payload_expires_at timestamptz
   processed_at timestamptz
   public_id varchar(28) [not null]
   request_id varchar(128)
@@ -1164,6 +1235,7 @@ Table app.sending_states {
   all_stop_reason varchar(14)
   all_stop_until timestamptz
   app_limit_channel_account_id bigint
+  app_limit_organization_id bigint
   app_limit_seen_at timestamptz
   app_usage_percent smallint
   app_usage_read_at timestamptz

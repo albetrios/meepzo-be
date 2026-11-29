@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PRINCIPAL_SCOPE,
@@ -438,6 +439,7 @@ describe('ContactService (database)', () => {
     const caller = () => ({ scope: scope(), userPublicId: '' });
 
     async function tagCounts() {
+      await foldPendingTagCountDeltas(organization.id);
       return service.listContactTags({
         scope: scope(),
         channelAccountPublicId: account.public_id,

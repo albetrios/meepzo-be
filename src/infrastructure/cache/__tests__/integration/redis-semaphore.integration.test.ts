@@ -4,7 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import {
+  claimRedisSemaphoreSlot,
+  countRedisSemaphoreSlots,
   RedisSemaphoreFullError,
+  releaseRedisSemaphoreSlot,
   withRedisSemaphore,
 } from '@/infrastructure/cache/redis-semaphore.util.js';
 
@@ -68,5 +71,24 @@ describe('withRedisSemaphore — integration (D-4)', () => {
     await expect(
       withRedisSemaphore({ options: { key, limit: 1, ttlSeconds: 30 }, fn: async () => 'in' }),
     ).resolves.toBe('in');
+  });
+
+  /** fix-dm-engine-hardening K9, SN7: the claim outlives one call (sending's gate 1). */
+  it('claims atomically under a burst — never past the limit — and a release gives the slot back', async () => {
+    const key = `test:semaphore:${randomUUID()}`;
+    const nonces = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        claimRedisSemaphoreSlot({ key, limit: 3, ttlMilliseconds: 60_000 }),
+      ),
+    );
+    const held = nonces.filter((nonce): nonce is string => nonce !== null);
+    expect(held).toHaveLength(3);
+    expect(await countRedisSemaphoreSlots({ key })).toBe(3);
+    await releaseRedisSemaphoreSlot({ key, nonce: held[0]! });
+    expect(await countRedisSemaphoreSlots({ key })).toBe(2);
+    expect(
+      await claimRedisSemaphoreSlot({ key, limit: 3, ttlMilliseconds: 60_000 }),
+    ).not.toBeNull();
+    expect(await claimRedisSemaphoreSlot({ key, limit: 3, ttlMilliseconds: 60_000 })).toBeNull();
   });
 });

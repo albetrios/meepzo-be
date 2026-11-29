@@ -9,7 +9,7 @@
  * Idempotency: count-and-resume — an organization that already has an automation is skipped, so a
  * re-run writes nothing twice. No reference data: automations are tenant rows only.
  */
-import { and, asc, count, eq, ne } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
@@ -18,6 +18,8 @@ import type { AutomationSteps } from '@/domains/app/sub-domains/automation/autom
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
+import { splitIntoSeedBatches } from '@/scripts/seed/helpers.js';
+import { listSweepLoadChannelAccounts } from '@/domains/app/sub-domains/channel-account/seed/channel-account.bulk.seed.js';
 import { generateBulkAutomationWords } from './automation.faker.js';
 
 /** A row the seeder inserts, before the ids every row shares. */
@@ -362,5 +364,61 @@ export async function seedAutomationsBulk(context: SeedContext): Promise<void> {
   context.logger.info(
     { organizations: organizations.length, created },
     'seed.bulk.automation: automations seeded',
+  );
+}
+
+/** The name of the one automation every sweep load account carries — also its idempotency key. */
+export const SWEEP_LOAD_AUTOMATION_NAME = 'Sweep load: comment any post';
+
+/**
+ * Seeds one live comment automation on any post for every sweep load account
+ * (fix-dm-engine-hardening D13): it keeps the account's watched post watched (the missed-comment
+ * look reads it) and holds the waiting runs the 7-day expiry ends.
+ *
+ * @remarks
+ * Parents read: the sweep load channel accounts. Algorithm: count-and-resume — accounts that
+ * already carry {@link SWEEP_LOAD_AUTOMATION_NAME} are skipped; the rest get one in batched inserts.
+ * Side effects: inserts into `app.automations`. Failure modes: propagates database errors.
+ */
+export async function seedSweepLoadAutomations(context: SeedContext): Promise<void> {
+  const accounts = await listSweepLoadChannelAccounts(context);
+  if (accounts.length === 0) return;
+  const database = getRequestDatabase();
+  const existing = await database
+    .select({ channelAccountId: automations.channel_account_id })
+    .from(automations)
+    .where(
+      and(
+        inArray(
+          automations.organization_id,
+          context.registry.organizations.map((organization) => organization.id),
+        ),
+        eq(automations.name, SWEEP_LOAD_AUTOMATION_NAME),
+      ),
+    );
+  const seeded = new Set(existing.map((row) => row.channelAccountId));
+  const rows = accounts
+    .filter((account) => !seeded.has(account.channelAccountId))
+    .map((account) => ({
+      public_id: generatePublicId('automation'),
+      organization_id: account.organizationId,
+      channel_account_id: account.channelAccountId,
+      name: SWEEP_LOAD_AUTOMATION_NAME,
+      status: 'live',
+      trigger_type: 'comment',
+      keywords: ['shop'],
+      steps: seededSteps({
+        openingText: 'Here is the link you asked for',
+        finalText: 'Enjoy the shop',
+        tags: [],
+        isHelloOn: true,
+      }),
+    }));
+  for (const batch of splitIntoSeedBatches({ rows })) {
+    await database.insert(automations).values(batch);
+  }
+  context.logger.info(
+    { accounts: accounts.length, created: rows.length },
+    'seed.bulk.automation: sweep load automations seeded',
   );
 }

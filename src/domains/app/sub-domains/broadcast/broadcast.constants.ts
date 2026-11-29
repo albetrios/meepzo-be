@@ -61,8 +61,18 @@ export const BROADCAST_STATUS_BY_MODE: Readonly<Record<BroadcastMode, BroadcastS
   when_chat_opens: 'waiting_for_chats',
 };
 
-/** Why a broadcast was cancelled (BC9, BC11): the owner, or a move down (6's plan-change task). */
-export const BROADCAST_CANCEL_REASONS = ['owner', 'plan_feature_off'] as const;
+/**
+ * Why a broadcast was cancelled (BC9, BC11): the owner, a move down (6's plan-change task), or its
+ * organization no longer active — suspended, archived or being erased (fix-dm-engine-hardening R12,
+ * K12, BC5: the resume and end duties).
+ */
+export const BROADCAST_CANCEL_REASONS = ['owner', 'plan_feature_off', 'organization_off'] as const;
+
+/**
+ * How long a `sending` broadcast's last audience piece (or its start) may be old before the resume
+ * duty re-enqueues its audience build (fix-dm-engine-hardening R12, BC1): 2 minutes.
+ */
+export const BROADCAST_AUDIENCE_RESUME_AFTER_SECONDS = 120;
 
 /** One of {@link BROADCAST_CANCEL_REASONS}. */
 export type BroadcastCancelReason = (typeof BROADCAST_CANCEL_REASONS)[number];

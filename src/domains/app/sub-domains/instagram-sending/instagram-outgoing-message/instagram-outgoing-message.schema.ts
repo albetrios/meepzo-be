@@ -71,6 +71,8 @@ const instagramOutgoingMessageColumns = {
   trigger_occurred_at: timestamp('trigger_occurred_at', { withTimezone: true }),
   tries: smallint('tries').notNull().default(0),
   asks: smallint('asks').notNull().default(0),
+  /** Connection failures before the call reached Meta — the backoff counter; `tries` counts real attempts (R7, SN8). */
+  connection_failures: smallint('connection_failures').notNull().default(0),
   /** Meta's `mid` once sent — the own-echo lookup (WHQ1) and a tap's proof. */
   instagram_message_id: varchar('instagram_message_id', {
     length: INSTAGRAM_OPAQUE_ID_MAX_LENGTH,
@@ -159,6 +161,10 @@ function instagramOutgoingMessageChecks(table: InstagramOutgoingMessageTableColu
     check(
       'chk_instagram_outgoing_messages_counters',
       sql`${table.tries} >= 0 AND ${table.asks} >= 0`,
+    ),
+    check(
+      'chk_instagram_outgoing_messages_connection_failures',
+      sql`${table.connection_failures} >= 0`,
     ),
     check(
       'chk_instagram_outgoing_messages_error',

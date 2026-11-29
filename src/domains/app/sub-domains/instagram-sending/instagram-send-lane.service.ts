@@ -348,6 +348,48 @@ export class InstagramSendLaneService
   }
 
   /**
+   * Starts one error stop on every lane of every account of the organization
+   * (fix-dm-engine-hardening SN9, K7: Meta's app limit met by one of its accounts stops that
+   * organization, never the platform). Answers how many accounts took it.
+   *
+   * @remarks
+   * Algorithm: one unit — the organization's accounts with lanes, then {@link startLaneStop}'s
+   * guarded update and history for each (a stronger stop on a lane wins). Failure modes: none of
+   * its own. Side effects: the lane and history rows.
+   */
+  async startOrganizationLaneStop({
+    scope,
+    organizationId,
+    reason,
+    stopUntil,
+    errorCode = null,
+    errorSubcode = null,
+  }: Omit<InstagramSendLaneStopInput, 'channelAccountId' | 'lanes'>): Promise<number> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const channelAccountIds =
+          await this.laneRepository.listOrganizationChannelAccountIds(organizationId);
+        let stoppedAccounts = 0;
+        for (const channelAccountId of channelAccountIds) {
+          const stopped = await this.startLaneStop({
+            scope,
+            organizationId,
+            channelAccountId,
+            lanes: 'all',
+            reason,
+            stopUntil,
+            errorCode,
+            errorSubcode,
+          });
+          if (stopped.length > 0) stoppedAccounts += 1;
+        }
+        return stoppedAccounts;
+      },
+    });
+  }
+
+  /**
    * Ends an account's error stops of these groups (a reconnect, a passed test, the stop's time) and
    * stamps their history; returns the lanes it freed.
    *

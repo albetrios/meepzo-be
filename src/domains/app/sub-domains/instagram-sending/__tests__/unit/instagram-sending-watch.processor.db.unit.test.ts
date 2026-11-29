@@ -366,9 +366,11 @@ describe('instagram sending watches (database)', () => {
       INSERT INTO app.instagram_send_minute_counts (organization_id, channel_account_id, count_group, minute_start, count)
       VALUES (${organization.id}, ${account.channel_account_id}, 'open', date_trunc('minute', now()), 3)`;
     const written: Array<{ key: string; members: number }> = [];
+    const scores: number[] = [];
     const fakeRedis = {
       zadd: async (key: string, ...members: (string | number)[]) => {
         written.push({ key, members: members.length / 2 });
+        scores.push(...members.filter((_, index) => index % 2 === 0).map(Number));
         return members.length / 2;
       },
       pexpire: async () => 1,
@@ -385,11 +387,14 @@ describe('instagram sending watches (database)', () => {
       runInDatabaseSlot: (callback) => callback(),
     });
     expect(keys).toBe(1);
+    // fix-dm-engine-hardening SN7 (FAIR_SENDING_ENABLED on in the harness): gate 1 is the
+    // semaphore — its own key, each place scored with when it lapses (its minute plus an hour).
     expect(written).toEqual([
       {
-        key: `app:instagram_send_gate:${organization.public_id}:${account.public_id}:open`,
+        key: `app:instagram_send_gate_slot:${organization.public_id}:${account.public_id}:open`,
         members: 3,
       },
     ]);
+    expect(Math.min(...scores)).toBeGreaterThan(Date.now() + 58 * 60_000);
   });
 });

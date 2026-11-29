@@ -143,8 +143,23 @@ export const INSTAGRAM_MISSED_COMMENT_ROUND_USAGE_STOP_PERCENT = 80;
 /** The full pass stops while the connection's Meta usage is at this percentage or more (P93). */
 export const INSTAGRAM_MISSED_COMMENT_FULL_PASS_USAGE_STOP_PERCENT = 60;
 
-/** Most accounts one sweep hands a look to (the read is capped; more come next round). */
+/**
+ * Most accounts one sweep hands a look to (the read is capped; more come next round) — the path
+ * while `SCALED_SWEEPS_ENABLED` is off; the due-date sweep has no cap (fix-dm-engine-hardening IA1).
+ */
 export const INSTAGRAM_MISSED_COMMENT_SWEEP_ACCOUNT_LIMIT = 5000;
+
+/**
+ * A webhook gap (fix-dm-engine-hardening R14, IA2): a normally busy account with no comment webhook
+ * for this many minutes gets its missed-comment check brought forward.
+ */
+export const INSTAGRAM_MISSED_COMMENT_GAP_MINUTES = 10;
+
+/**
+ * "Normally busy" for the gap rule (IA2): a watched post of the account saw a comment within this
+ * many minutes.
+ */
+export const INSTAGRAM_MISSED_COMMENT_BUSY_WINDOW_MINUTES = 60;
 
 /** The normal round's job priority on `instagram-tasks` — the low priority of every background read. */
 export const INSTAGRAM_MISSED_COMMENT_ROUND_PRIORITY = INSTAGRAM_INTAKE_LOW_PRIORITY;
@@ -154,3 +169,23 @@ export const INSTAGRAM_MISSED_COMMENT_ROUND_PRIORITY = INSTAGRAM_INTAKE_LOW_PRIO
  * sends, profile reads and account jobs go first.
  */
 export const INSTAGRAM_MISSED_COMMENT_FULL_PASS_PRIORITY = 2 * INSTAGRAM_INTAKE_LOW_PRIORITY;
+
+/**
+ * How long a processed event keeps its masked payload (fix-dm-engine-hardening WH4, D7, WC-17):
+ * `payload_expires_at` = processed + this many hours; the hourly app clean-up then removes it, and
+ * the operator replay (`pnpm ops:instagram-webhook:replay`) sends a **skipped** event (except
+ * `erased` / `unsent`) back to intake inside the window (a failed one keeps its body and is replayable too; a processed one never is).
+ */
+export const INSTAGRAM_WEBHOOK_EVENT_MASKED_PAYLOAD_KEEP_HOURS = 72;
+
+/**
+ * How long an unsend's marker keeps her later-arriving message from starting anything
+ * (fix-dm-engine-hardening WH5), in hours.
+ */
+export const INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS = 24;
+
+/**
+ * Most events one operator replay sends back to intake (fix-dm-engine-hardening WH4) — a larger
+ * window is replayed in several runs.
+ */
+export const INSTAGRAM_WEBHOOK_EVENT_REPLAY_MAX_EVENTS = 5000;

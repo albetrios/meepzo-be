@@ -73,13 +73,21 @@ calls Meta, and the only code that decrypts a Meta token).
   `retention_cleanup_oldest_overdue_seconds` gauge (`runTimeBudgetedCleanUp`). Contacts are never
   removed by age.
 - **The shared partition upkeep** (`workers/app-partition-upkeep.*`, feat-instagram-dm-sending WC-55,
-  R49, P410) — the domain's one root `workers/` folder, family `retention`: the thirteen time-split
-  tables (webhook events and keys, send attempts by day; messages by week; comment logs, run events
-  and runs by month) get their parts 14 days ahead (daily at 02:23 UTC and at worker start) and lose
-  the expired ones every hour, through `app.fn_manage_time_partitions` (SECURITY DEFINER, the
-  maintenance role only, `MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP`); an alert on fewer than 7 ready
-  days, any DEFAULT-part row, a runs part held by an open run, or a part over a day late. It replaces
-  the launch's daily webhook-event, run and comment-log batch deletes.
+  R49, P410) — the domain's one root `workers/` folder, family `retention`: the fourteen time-split
+  tables (webhook events and keys, send attempts by day; messages and broadcast recipients by week;
+  comment logs, conversation messages, comments, mentions, analytics day counts, insight snapshots,
+  story insights, run events and runs by month) get their parts 14 days ahead (daily at 02:23 UTC and
+  at worker start) and lose the expired ones every hour, through `app.fn_manage_time_partitions`
+  (SECURITY DEFINER, the maintenance role only, `MAINTENANCE_SCOPE.APP_PARTITION_UPKEEP`); an alert
+  on fewer than 7 ready days, any DEFAULT-part row, a runs part held by an open run, or a part over a
+  day late. It replaces the launch's daily webhook-event, run and comment-log batch deletes. With
+  `SCALED_SWEEPS_ENABLED` (fix-dm-engine-hardening R16 — AW1, AW2, AW4, WC-16, WC-18) the parts are
+  made 60 days ahead, each part is made or dropped in its own short commit (a webhook insert waits for
+  at most one), and the recipients' parts are dropped 98 days after their week (their batch delete
+  stops); with the flag off the recipients' parts are made but the hourly batch delete keeps them 90
+  days. Whatever the flags the hourly clean-up also clears the masked webhook payloads 72 h after
+  processing (WC-17) and removes held echoes after 15 minutes, finished bulk actions and decided token
+  checks after 90 days (WC-23) — rows a flag wrote while on still expire after it is turned off.
 - **A read-only plan stops go-live and the broadcast send only** (P10, change-plan-gates RG3): the
   two routes declare `read_only` in `config.planGate`, and the one route hook in `src/routes.ts` puts
   the entitlement module's plan guard (`403 organization_read_only`) first on them; every other app

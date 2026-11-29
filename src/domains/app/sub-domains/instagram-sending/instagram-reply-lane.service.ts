@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -28,6 +29,8 @@ import {
 } from './instagram-send-pace.util.js';
 import { REPLY_LANE_SETTINGS, SLOW_LANE_SETTINGS } from './instagram-sending.constants.js';
 import type {
+  InstagramSendCall,
+  InstagramSendClaimStep,
   InstagramSendComposition,
   InstagramSendLaneRules,
   InstagramSendLaneTarget,
@@ -40,6 +43,83 @@ import type {
 
 /** The request id the reply lane's Meta calls carry. */
 const REPLY_REQUEST_ID = 'instagram-reply';
+
+/** A hide's composition: the comment hidden (a gone one checked), no Meta id, the claim's check. */
+function hideCommentComposition({
+  commentId,
+  claimStep,
+}: {
+  commentId: string;
+  claimStep: InstagramSendClaimStep | undefined;
+}): InstagramSendComposition {
+  return {
+    kind: 'send',
+    uploadPublicId: null,
+    claimStep,
+    call: async ({ access, recordUsage }) => {
+      await callWithCommentCheck({
+        access,
+        instagramCommentId: commentId,
+        recordUsage,
+        call: () =>
+          hideInstagramComment({
+            encryptedAccessToken: access.encryptedAccessToken ?? '',
+            instagramCommentId: commentId,
+            requestId: REPLY_REQUEST_ID,
+            recordUsage,
+          }),
+      });
+      return { instagramMessageId: null };
+    },
+  };
+}
+
+/** A public reply's call: its text (picked by the claim step) under the comment, a gone one checked. */
+function replyCallOf({
+  commentId,
+  textOf,
+}: {
+  commentId: string;
+  textOf: () => string;
+}): InstagramSendCall {
+  return async ({ access, recordUsage }) => {
+    const reply = await callWithCommentCheck({
+      access,
+      instagramCommentId: commentId,
+      recordUsage,
+      call: () =>
+        replyToInstagramComment({
+          encryptedAccessToken: access.encryptedAccessToken ?? '',
+          instagramCommentId: commentId,
+          text: textOf(),
+          requestId: REPLY_REQUEST_ID,
+          recordUsage,
+        }),
+    });
+    return { instagramMessageId: reply.instagramCommentReplyId };
+  };
+}
+
+/**
+ * Why a reply's composition is skipped, in order: its automation gone (or its run), its contact
+ * erased, its comment gone — `null` when it can be sent.
+ */
+function replySkipReasonOf({
+  automation,
+  run,
+  contact,
+}: {
+  automation: { deleted_at: Date | null } | null;
+  run: { trigger_instagram_comment_id: string | null } | null;
+  contact: unknown;
+}): 'automation_deleted' | 'contact_deleted' | 'deleted_comment' | null {
+  if (automation === null || automation.deleted_at !== null || run === null) {
+    return 'automation_deleted';
+  }
+  if (contact === null) return 'contact_deleted';
+  if (run.trigger_instagram_comment_id === null) return 'deleted_comment';
+  return null;
+}
 
 /** A reply candidate and whether its send is paced ("Reply like a person" ON). */
 interface ReplyChoice {
@@ -394,10 +474,13 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
    * The claimed reply's or hide's call (see the class).
    *
    * @remarks
-   * Algorithm: one unit reads the automation, run and her and, for a reply, picks the line and
-   * writes the reply state; the call outside it. Failure modes: database errors propagate. Side
-   * effects: the reply state. Notes: she erased after the claim → `skipped` · `contact_deleted`
-   * with no call (a reply counted out, its line kept).
+   * Algorithm: one read unit (the automation, run and her); a message that can never go is skipped
+   * — a reply counted out first, its line picked as before (kept when she is erased). A reply's line
+   * is picked and its state written by the composition's claim step (fix-dm-engine-hardening SNM1:
+   * inside the claim's commit when the fence is on, else in its own unit right after compose), which
+   * also checks again that she is not erased. Failure modes: database errors propagate. Side
+   * effects: the reply state. Notes: she erased after the read → `skipped` · `contact_deleted` with
+   * no call (a reply counted out, its line kept).
    */
   async composeMessage({
     scope,
@@ -408,113 +491,96 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
     }
     const automationId = message.automation_id;
     const runId = message.automation_run_id;
+    const organizationId = message.organization_id;
+    const channelAccountId = message.channel_account_id;
     const isOffered = await this.isReplyLikePersonOffered({
       scope,
-      organizationId: message.organization_id,
-      channelAccountId: message.channel_account_id,
+      organizationId,
+      channelAccountId,
     });
     const read = await withAppDatabaseContext({
       scope,
-      callback: async () => {
-        const organizationId = message.organization_id;
-        const automation = await new AutomationRepository().findByIdIncludingDeleted({
+      callback: async () => ({
+        automation: await new AutomationRepository().findByIdIncludingDeleted({
           organizationId,
           automationId,
-        });
-        const run = await new AutomationRunRepository().findByKey({
+        }),
+        run: await new AutomationRunRepository().findByKey({
           organizationId,
           runId,
           runStartedAt: message.automation_run_started_at,
-        });
-        const contact = await new ContactRepository().findLiveById({
+        }),
+        contact: await new ContactRepository().findLiveById({
           organizationId,
           contactId: message.contact_id,
-        });
-        if (message.message_type !== 'public_reply' || automation === null) {
-          return { automation, run, contact, lineNumber: null };
-        }
-        if (contact === null) {
-          // Erased after the pick's check: counted out with its line kept, as that check ends it.
-          await this.countReplyOut({
-            scope,
-            organizationId,
-            automationId,
-            channelAccountId: message.channel_account_id,
-          });
-          return { automation, run, contact, lineNumber: null };
-        }
-        const key = { organizationId, automationId };
-        const state = await this.dependencies.replyStateService.lockReplyState({ scope, key });
-        const lineNumber = pickReplyLineNumber({
-          lineCount: automation.public_reply_texts.length,
-          lastLineNumber: state?.last_text_number ?? null,
-          isFirstLineOnly: !isOffered,
-          random: this.random,
-        });
-        await this.countReplyOut({
-          scope,
-          organizationId,
-          automationId,
-          channelAccountId: message.channel_account_id,
-          lastTextNumber: lineNumber,
-        });
-        return { automation, run, contact, lineNumber };
-      },
+        }),
+      }),
     });
     const { automation, run, contact } = read;
-    if (automation === null || automation.deleted_at !== null || run === null) {
-      return { kind: 'skip', reason: 'automation_deleted' };
+    const isReply = message.message_type === 'public_reply';
+    const countOut = (lastTextNumber?: number) =>
+      this.countReplyOut({ scope, organizationId, automationId, channelAccountId, lastTextNumber });
+    const pickLine = async (): Promise<number> => {
+      const state = await this.dependencies.replyStateService.lockReplyState({
+        scope,
+        key: { organizationId, automationId },
+      });
+      return pickReplyLineNumber({
+        lineCount: automation?.public_reply_texts.length ?? 0,
+        lastLineNumber: state?.last_text_number ?? null,
+        isFirstLineOnly: !isOffered,
+        random: this.random,
+      });
+    };
+    const skipReason = replySkipReasonOf({ automation, run, contact });
+    if (skipReason !== null) {
+      if (isReply && automation !== null) {
+        // Counted out as the reply ends: her erasure keeps the line, any other end uses one.
+        await withAppDatabaseContext({
+          scope,
+          callback: async () => (contact === null ? countOut() : countOut(await pickLine())),
+        });
+      }
+      return { kind: 'skip', reason: skipReason };
     }
-    if (contact === null) return { kind: 'skip', reason: 'contact_deleted' };
-    const commentId = run.trigger_instagram_comment_id;
-    if (commentId === null) return { kind: 'skip', reason: 'deleted_comment' };
+    const commentId = run!.trigger_instagram_comment_id!;
+    const isContactErased = async () =>
+      (await new ContactRepository().findLiveById({
+        organizationId,
+        contactId: message.contact_id,
+      })) === null;
     if (message.message_type === 'hide_comment') {
-      return {
-        kind: 'send',
-        uploadPublicId: null,
-        call: async ({ access, recordUsage }) => {
-          await callWithCommentCheck({
-            access,
-            instagramCommentId: commentId,
-            recordUsage,
-            call: () =>
-              hideInstagramComment({
-                encryptedAccessToken: access.encryptedAccessToken ?? '',
-                instagramCommentId: commentId,
-                requestId: REPLY_REQUEST_ID,
-                recordUsage,
-              }),
-          });
-          return { instagramMessageId: null };
-        },
-      };
+      return hideCommentComposition({
+        commentId,
+        claimStep: env.SEND_FENCE_ENABLED
+          ? async () => ((await isContactErased()) ? 'contact_deleted' : null)
+          : undefined,
+      });
     }
-    const line = automation.public_reply_texts[(read.lineNumber ?? 1) - 1];
-    if (line === undefined) return { kind: 'skip', reason: 'cancelled_by_owner' };
-    const username = contact?.username ?? null;
-    const text =
-      automation.is_public_reply_mention_enabled && username !== null
-        ? `@${username} ${line}`
-        : line;
+    let text: string | null = null;
     return {
       kind: 'send',
       uploadPublicId: null,
-      call: async ({ access, recordUsage }) => {
-        const reply = await callWithCommentCheck({
-          access,
-          instagramCommentId: commentId,
-          recordUsage,
-          call: () =>
-            replyToInstagramComment({
-              encryptedAccessToken: access.encryptedAccessToken ?? '',
-              instagramCommentId: commentId,
-              text,
-              requestId: REPLY_REQUEST_ID,
-              recordUsage,
-            }),
-        });
-        return { instagramMessageId: reply.instagramCommentReplyId };
+      claimStep: async () => {
+        if (await isContactErased()) {
+          if (isReply) await countOut();
+          return 'contact_deleted';
+        }
+        let lineNumber = 1;
+        if (isReply) {
+          lineNumber = await pickLine();
+          await countOut(lineNumber);
+        }
+        const line = automation!.public_reply_texts[lineNumber - 1];
+        if (line === undefined) return 'cancelled_by_owner';
+        const username = contact?.username ?? null;
+        text =
+          automation!.is_public_reply_mention_enabled && username !== null
+            ? `@${username} ${line}`
+            : line;
+        return null;
       },
+      call: replyCallOf({ commentId, textOf: () => text ?? '' }),
     };
   }
 

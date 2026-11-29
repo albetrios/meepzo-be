@@ -91,7 +91,7 @@ async function seedSendingForOrganization(organization: SeededOrg): Promise<numb
       .insert(message_month_counts)
       .values({
         organization_id: organization.id,
-        month_start: sql`(SELECT date_trunc('month', now() AT TIME ZONE ${organizations.timezone})::date
+        period_start: sql`(SELECT date_trunc('month', now() AT TIME ZONE ${organizations.timezone})::date
           FROM ${organizations} WHERE ${organizations.id} = ${organization.id})`,
         slot: account.id % MESSAGE_MONTH_COUNT_SLOTS,
         count: SEEDED_MONTH_COUNT_PER_ACCOUNT,

@@ -32,6 +32,7 @@ import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
 import { channel_connection_tokens } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.schema.js';
+import { channel_connection_checks } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.schema.js';
 import { channel_connection_usages } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.schema.js';
 import { instagram_account_settings } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.schema.js';
 import { instagram_media } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.schema.js';
@@ -47,6 +48,9 @@ import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagra
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
 import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
+import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.schema.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { automation_counts } from '@/domains/app/sub-domains/automation/automation-count.schema.js';
@@ -645,6 +649,7 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const channelConnectionIds = { organizationA: 0, organizationB: 0 };
   const channelConnectionTokenIds = { organizationA: 0, organizationB: 0 };
   const channelConnectionUsageIds = { organizationA: 0, organizationB: 0 };
+  const channelConnectionCheckIds = { organizationA: 0, organizationB: 0 };
   const channelAccountIds = { organizationA: 0, organizationB: 0 };
   const instagramAccountIds = { organizationA: 0, organizationB: 0 };
   const instagramSettingsIds = { organizationA: 0, organizationB: 0 };
@@ -683,6 +688,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
         read_at: new Date(),
       })
       .returning();
+    // One pending callback token check (fix-dm-engine-hardening R20).
+    const [connectionCheck] = await database
+      .insert(channel_connection_checks)
+      .values({
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        reason: 'deauthorize',
+      })
+      .returning();
+    channelConnectionCheckIds[side] = connectionCheck!.id;
     // The channel account (R5) the Instagram account extends, 1:1.
     const [channelAccount] = await database
       .insert(channel_accounts)
@@ -752,6 +767,10 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'channel_connections' }),
     channelConnectionIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connection_checks' }),
+    channelConnectionCheckIds,
   );
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'channel_connection_tokens' }),
@@ -839,6 +858,9 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const contactActivityIds = { organizationA: 0, organizationB: 0 };
   const contactTagCountIds = { organizationA: 0, organizationB: 0 };
   const contactTagEventIds = { organizationA: 0, organizationB: 0 };
+  const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
+  const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
+  const bulkActionIds = { organizationA: 0, organizationB: 0 };
   for (const [side, organization] of [
     ['organizationA', organizationA],
     ['organizationB', organizationB],
@@ -888,7 +910,54 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
       })
       .returning();
     contactTagEventIds[side] = tagEvent!.id;
+    // Tag-count deltas (fix-dm-engine-hardening R5) and held echoes (R7): one row each.
+    const [tagCountDelta] = await database
+      .insert(contact_tag_count_deltas)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        tag: 'vip',
+        change: 1,
+      })
+      .returning();
+    contactTagCountDeltaIds[side] = tagCountDelta!.id;
+    const [heldEcho] = await database
+      .insert(instagram_unmatched_echoes)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        contact_id: contact!.id,
+        provider_message_id: `mid.rls-${side}`,
+        payload_fingerprint: 'a'.repeat(64),
+      })
+      .returning();
+    unmatchedEchoIds[side] = heldEcho!.id;
+    // Bulk actions (fix-dm-engine-hardening R11): one running action each.
+    const [bulkAction] = await database
+      .insert(contact_bulk_actions)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        token: side === 'organizationA' ? 'rlsbulkactiona' : 'rlsbulkactionb',
+        action: 'add_tag',
+        tag: 'vip',
+        selection: { contactPublicIds: [contact!.public_id], filter: null },
+      })
+      .returning();
+    bulkActionIds[side] = bulkAction!.id;
   }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_tag_count_deltas' }),
+    contactTagCountDeltaIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_unmatched_echoes' }),
+    unmatchedEchoIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_bulk_actions' }),
+    bulkActionIds,
+  );
   rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contacts' }), contactIds);
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_activities' }),
@@ -1300,6 +1369,8 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
         channel_account_id: channelAccountIds[side],
         broadcast_id: broadcastIds[side],
         contact_id: contactIds[side],
+        // The week split key (BC3, fix-dm-engine-hardening R16): a draft's creation time.
+        broadcast_started_at: drizzleSql`(SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = ${broadcastIds[side]})`,
       })
       .returning();
     broadcastRecipientIds[side] = recipient!.id;

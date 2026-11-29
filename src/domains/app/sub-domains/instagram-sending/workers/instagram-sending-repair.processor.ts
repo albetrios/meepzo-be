@@ -1,4 +1,5 @@
 import { UnrecoverableError } from 'bullmq';
+import { env } from '@/shared/config/env.config.js';
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { CHANNEL_ACCOUNT_PLAN_STOP_REASON } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
@@ -109,7 +110,9 @@ export async function runInstagramSendingRepairDuty({
           reason: isMonthWake
             ? CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT
             : CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_ENDED,
-          isMonthTurned: isMonthWake,
+          // Period mode (fix-dm-engine-hardening R4): every holder is handed to the wake task,
+          // which reads its own quota period's count and lifts the stop only when the period turned.
+          isMonthTurned: isMonthWake && !env.BILLING_PERIOD_COUNTERS_ENABLED,
           afterOrganizationId,
           limit: INSTAGRAM_REPAIR_PAGE_SIZE,
         }),

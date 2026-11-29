@@ -11,7 +11,7 @@ import {
   RedisLockUnavailableError,
   withRedisLock,
 } from '@/infrastructure/cache/redis-lock.util.js';
-import { addMonths } from './subscription-period.util.js';
+import { addMonths, type QuotaPeriod, resolveQuotaPeriod } from './subscription-period.util.js';
 import { INACTIVE_SUBSCRIPTION_STATUSES } from './subscription.repository.js';
 import {
   BILLING_SEAT_SYNC_ENABLED,
@@ -665,6 +665,41 @@ export class SubscriptionService {
       return this.planService.getFreePlanSeatCeiling();
     }
     return seatState?.plan_included_seats ?? null;
+  }
+
+  /**
+   * The organization's DM quota period now (fix-dm-engine-hardening BP1, D2, D24): a monthly window
+   * from its billing subscription's period start, else from its creation day.
+   *
+   * @remarks
+   * - **Algorithm:** one read in the caller's organization scope (its creation time, the
+   *   database clock, whether it ever had a subscription and its most recent cycle-billing
+   *   subscription), then
+   *   {@link resolveQuotaPeriod}. The window rolls forward on its own, so a late Stripe webhook
+   *   never holds the count in an ended period (BP2).
+   * - **Failure modes:** a database error propagates; an unknown organization throws
+   *   `NotFoundError` (it cannot have a quota).
+   * - **Side effects:** none.
+   * - **Notes:** the app's month count reads this (fix-dm-engine-hardening R4) behind
+   *   `BILLING_PERIOD_COUNTERS_ENABLED`; the carry-over (a trial → paid anchor change, BP3; the
+   *   switch-on cutover for a never-subscribed organization, D8; none after a subscription ends,
+   *   D68) is the counter's rule, picked from `source` and `hadSubscription`. The scope is the caller's own (a request's or a job's) — billing mints
+   *   none from a bare id here.
+   */
+  async readQuotaPeriod(scope: OrganizationPrincipalDatabaseScope): Promise<QuotaPeriod> {
+    const subject = await withAppDatabaseContext({
+      scope,
+      callback: () => this.repository.findQuotaPeriodSubject(scope.organizationPublicId),
+    });
+    if (subject === null) {
+      throw new NotFoundError('Organization');
+    }
+    return resolveQuotaPeriod({
+      subscription: subject.subscription,
+      organizationCreatedAt: subject.organization_created_at,
+      now: subject.database_now,
+      hadSubscription: subject.had_subscription,
+    });
   }
 
   /**

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   ChannelMessageResult,
   ChannelMessageStep,
@@ -141,4 +142,41 @@ export function drawInstagramExtraDelayMilliseconds({
   const seconds =
     minimumSeconds + ((maximumSeconds - minimumSeconds) * (firstRandom + secondRandom)) / 2;
   return Math.round(seconds * 1000);
+}
+
+/**
+ * The fields of one sent payload the duplicate nets compare (fix-dm-engine-hardening SNM4, A3): the
+ * person it went to, its text and its attachment's type — the fields both our send and Meta's echo
+ * of it carry.
+ */
+export interface InstagramPayloadFingerprintFields {
+  /** Her Instagram-scoped id: the send's recipient, the echo's `recipient.id`. */
+  recipientInstagramUserId: string;
+  /** The message's `text`; `null` when it has none (a file, a card, a button template). */
+  text: string | null;
+  /** The attachment's type (`image`, `template`, …); `null` when it has none. */
+  attachmentType: string | null;
+}
+
+/**
+ * The payload fingerprint of a send or an echo (fix-dm-engine-hardening SNM4, A3 AMBER): SHA-256
+ * hex of the recipient, the text and the lower-cased attachment type.
+ *
+ * @remarks
+ * Pure. The fields are the ones Meta's echo reproduces: our attachment id is never echoed (the echo
+ * carries Meta's own CDN URL), so only the attachment's **type** is used. A3 stays open for buttons,
+ * templates and shared posts — when Meta echoes them with other fields the fingerprints differ and
+ * the nets simply see no match (never a false duplicate). A quick reply refused and sent again as
+ * plain text keeps its first form's fingerprint.
+ */
+export function fingerprintInstagramPayload(fields: InstagramPayloadFingerprintFields): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        fields.recipientInstagramUserId,
+        fields.text,
+        fields.attachmentType === null ? null : fields.attachmentType.toLowerCase(),
+      ]),
+    )
+    .digest('hex');
 }

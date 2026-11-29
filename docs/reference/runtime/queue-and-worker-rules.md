@@ -93,8 +93,13 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    error leaves the row pending — never marks it failed — and a sweep re-enqueues rows still pending
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
    `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
-   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`). Table: [When Redis refuses the
-   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue).
+   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`, `repair-bulk-action-resume`,
+   `repair-broadcast-audience-resume`). Work chained in pieces commits its cursor with each piece, so
+   the sweep re-adds the next piece from the row (`app.contact_bulk_actions.cursor`,
+   `app.broadcasts.audience_cursor`). Table: [When Redis refuses the
+   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue). **(test)**
+   `enqueue-recovery.global.test.ts` — every producer and every job name not itself scheduled names
+   its sweep or the reason it is not recovered.
 7. A queue may set a **rate limiter** only for a real provider limit (mail:
    `RESEND_MAX_REQUESTS_PER_SECOND`, counted across every replica). Put urgent work ahead with
    `priority` lanes (sign-in mail before bulk), not with a second queue.
@@ -165,7 +170,11 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    — no worker or connection budget of its own.
 3. **Bounded and idempotent**: a fixed batch per run, oldest first, safe to run twice; a delete runs
    in batches with a per-run cap (`deleteInBatchesByCondition`, `BATCH_DELETE_MAX_BATCHES_PER_RUN`)
-   and a savepoint per batch, so one blocked row never aborts the run.
+   and a savepoint per batch, so one blocked row never aborts the run. A sweep that must keep up with
+   every row uses the **due-date queue** (`due-date-queue.util.ts`, fix-dm-engine-hardening K11): rows
+   due by the database's clock, oldest first after a `(due, id)` cursor, each organization's piece
+   re-checked and taken `FOR UPDATE SKIP LOCKED` in its own context, pieces until the repair duty's
+   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`).
 4. **A cross-tenant sweep reads under `runGlobalRetentionWorkerJob`** and adds its jobs after the
    context closes.
 5. **Keep `SCHEDULER_ENABLED=true` on every worker service.** Each process registers only the crons
@@ -179,7 +188,7 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
 | --- | --- | --- |
 | `WORKER_CONCURRENCY` (+ `_MAIL`, `_NOTIFY`, `_WEBHOOK`, `_STRIPE`, `_INSTAGRAM`) | 4 | Per worker per process; replicas multiply it |
 | `WORKER_CONCURRENCY_INSTAGRAM_SEND_SLOW` / `_SEND_FAST` / `_TASKS` | 50 / 100 / 20 | Job places of the Instagram send and task queues (max 200) — they wait on Meta and cost no connection |
-| `WORKER_INSTAGRAM_DATABASE_SLOTS` | 3 | The in-process database limiter those queues share (`databaseSlotLimiterName`): the budget counts it once per process; a unit of work waiting 2 s for a slot puts its ticket back, no try used |
+| `WORKER_INSTAGRAM_DATABASE_SLOTS` | 3 | The in-process database limiter those queues share (`databaseSlotLimiterName`): the budget counts it once per process; a unit of work waiting 2 s for a slot puts its ticket back, no try used. With `FAIR_SENDING_ENABLED` slots go by priority class (result › repair › claim › intake), round-robin by organization inside a class, the last one never to a claim or intake (K5) |
 | `WORKER_QUEUE_FAMILIES` | `all` | Split services by family; every family's sweeps run with it (the Instagram send queues are family `instagram`, in the one `worker`) |
 | `SCHEDULER_ENABLED` | `true` | `true` on every worker service (§7) |
 | `RESEND_MAX_REQUESTS_PER_SECOND` | 10 | Your Resend plan's limit; shared by every replica |

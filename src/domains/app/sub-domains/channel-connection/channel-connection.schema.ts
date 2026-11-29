@@ -49,7 +49,9 @@ export const channel_connections = appSchema
       /**
        * The Meta system user the token belongs to — the `/me` `id` of the latest connect or
        * reconnect (fix-meta-unified-login F3); digits; `null` for rows connected before it, or when
-       * Meta named none. Internal: never serialized.
+       * Meta named none. Internal: never serialized. Meta's deauthorize / data-deletion callbacks
+       * match it first (fix-dm-engine-hardening CC3, `idx_channel_connections_provider_user`); a
+       * data-deletion request for that user clears it (CC2).
        */
       provider_user_id: varchar('provider_user_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
       /** The login configuration used (`META_CONFIG_ID` at the time); not secret. */
@@ -75,6 +77,8 @@ export const channel_connections = appSchema
       last_check_error: varchar('last_check_error', { length: 500 }),
       /** Set exactly while `revoked`. */
       disconnected_at: timestamp('disconnected_at', { withTimezone: true }),
+      /** When a token check last found the token valid (`debug_token`, CC1, CC3). */
+      token_verified_at: timestamp('token_verified_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
@@ -93,6 +97,10 @@ export const channel_connections = appSchema
         table.provider,
         table.client_business_id,
       ),
+      // Meta's callbacks matched by the person who made the connection (fix-dm-engine-hardening CC3).
+      index('idx_channel_connections_provider_user')
+        .on(table.provider, table.provider_user_id)
+        .where(sql`${table.provider_user_id} IS NOT NULL`),
       // The daily token check's sweep across organizations (MC10).
       index('idx_channel_connections_check_due')
         .on(table.last_checked_at)

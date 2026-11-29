@@ -24,7 +24,10 @@ Built: the nested `instagram-webhook-event/` — the day-split events and their 
 (R16) — and, at this folder root, the receiver (routes 60–61, R17; launch R13), intake per kind and
 the tag intake (R38) with the stuck-event pick-up — its 1-minute pass and the hourly retry of a
 `failed` event (R39) — and the missed-comment look: a 30-minute sweep, one look per watched account
-and the full pass after an outage (R39, WH17). The root holds no table of its own and writes the events only through the nested sub-domain's
+and the full pass after an outage (R39, WH17); with `SCALED_SWEEPS_ENABLED` the every-minute due-date
+sweep `repair-missed-comment-sweep` instead (fix-dm-engine-hardening R14, WC-14: every account by its
+`next_comment_check_at`, no 5,000 cap, a webhook gap bringing a busy account forward, the look held to
+20 % of the connection's calls). The root holds no table of its own and writes the events only through the nested sub-domain's
 service.
 
 ## Layout
@@ -74,7 +77,10 @@ service.
   `next_attempt_at` is due → back to `received` with its tries from 0 while its trigger is under
   7 days old, else its retry time emptied — WH17, WH21) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
-  `sweep-instagram-missed-comments`, WC-26)
+  `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
+  `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on
+  `instagram-sending-repair`: the gap pass, then the due-date queue over `app.instagram_accounts`
+  claimed and moved on 30 minutes, each look added at once — fix-dm-engine-hardening R14, IA1–IA2)
 - `workers/instagram-missed-comment-check.processor.ts` — also the `missed-comment-check` task on
   `instagram-tasks` (one account's look: its watched posts — the due ones for the round, every one
   for the full pass after two missed rounds — at most 25, comments of the last 7 days, newest first
@@ -162,11 +168,44 @@ service.
   transaction** whose first statement locks her live contact `FOR UPDATE`, then marks the event
   final while it still waits (0 rows → another job did it: stop; an erase that held her went first,
   and the event starts her afresh, CT9); its messages are saved `waiting` through the engine and `ChannelSendingPort`.
+- **Webhook hygiene** (fix-dm-engine-hardening R15, behind `SCALED_SWEEPS_ENABLED`): the flood
+  count's window is closed — only her events received up to this one count (WH1); a done event
+  keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),
+  and `pnpm ops:instagram-webhook:replay` (`workers/instagram-webhook-event-replay.processor.ts`,
+  audited) sends the window's **skipped** events (except `erased` / `unsent` — those skips are final)
+  still holding it, and its **failed** events (their body is kept, WH22), back to intake (WH4) — never a **processed** one (owner decision: the run
+  engine's "already handled" check matches only a run's last event key, so a second pass could send
+  a DM twice; its masked payload stays readable through route 62 for the 72 h); her unsend (`is_deleted`, kind
+  `unsend`, key `unsend:<mid>`) ends the open runs her message last moved (`cancelled · unsent`,
+  their waiting replies `cancelled · unsent`) — and when the unsend came first, its key keeps the
+  message from starting anything for 24 h (`skipped unsent`, WH5); under her contact's lock an event
+  whose Meta time is before her erasure (the `erased:<id>` key the erase writes) is `skipped erased`
+  and never recreates her (WH6); the store function takes a transaction-scoped advisory lock per
+  key before its nearby-day look (WH7) and reads the received time from the database (WH9); the
+  pick-up reads each group's oldest waiting event by an index skip scan and exports its age,
+  `instagram_webhook_intake_oldest_waiting_seconds` (WH10).
+- **Per conversation, and a fair store** (fix-dm-engine-hardening R19, behind `FAIR_SENDING_ENABLED`,
+  read at each claim and each delivery): DM intake claims one head per **conversation** (account,
+  contact; events without a contact are one conversation) instead of one per account — the oldest
+  waiting message that no older waiting message of hers precedes and no run holds
+  (`conversation_head`, probed through `idx_instagram_webhook_events_waiting_conversation`), so a
+  stuck head holds back only her conversation and hers stay in order (WH2, WC-22). Her temporary
+  failure releases her head as before, the job holds her conversation back for the rest of its run,
+  takes the account's other conversations, then fails for its backoff retry (no follow-up beside
+  it); the pick-up looks past a leased message head to another conversation waiting over a minute.
+  Comments and Live are as before. The store (WH3, D20) resolves the organization first — the
+  lookup in a slot of its own process-wide limiter (`instagram-webhook-organization-lookup`, as many
+  slots as the store, no per-organization cap), so lookups waiting for store slots never hold more
+  connections than that — then each store unit takes a slot of the process's store limiter — 8, at
+  most a quarter of the HTTP pool (`DATABASE_POOL_MAX / 4`), **at most 2 per organization**
+  (`INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS`), organizations in turn; a lookup or a unit still
+  without its slot after 2 s is a `503` with `Retry-After` (Meta delivers again).
 - **One lock order in every intake path** (WH26, P47 F5): her contact (`recordInboundContactEvent`'s
   upsert) → the automation → the runs — the comment, message, Live and tag paths alike; two groups'
   jobs racing on one contact never deadlock (the DB test races them).
 - **Per kind group** (WH11): a failing comment holds back only the comment group; messages and Live
-  keep strict order (the head, never skipped); comments claim the oldest free row `SKIP LOCKED`, up to
+  keep strict order (the head, never skipped — messages per conversation with `FAIR_SENDING_ENABLED`,
+  WH2); comments claim the oldest free row `SKIP LOCKED`, up to
   four jobs per account (S11). After 25 events a follow-up job.
 - **Before the transaction, no lock held** (WH12 step 2): the account again (gone or `revoked` →
   `skipped account_disconnected`, the switch off → `skipped automation_disabled`; an `error` account
@@ -209,8 +248,10 @@ stateDiagram-v2
   missing, malformed or wrong → `400 invalid_webhook_signature` (missing: before the body is read),
   or `429` once that address sent over 1,200 such requests a minute (validly signed ones are never
   counted); over 5 MB → `413`; not `application/json` → `415`; an entry whose store unit ran past
-  3 s → `503`; Postgres down → `503`; any other store failure → `500` — each after the other entries
-  are saved (Meta delivers again).
+  3 s → `503`; an entry that found no store slot within 2 s (the store full, or with
+  `FAIR_SENDING_ENABLED` its organization holding its 2 or the organization lookups' limiter full)
+  → `503`; Postgres down → `503`; any other
+  store failure → `500` — each after the other entries are saved (Meta delivers again).
 - Route 62's are in the nested overview.
 - Intake: a deadlock or lock timeout retries the transaction (3 times); Postgres unreachable gives
   the claim back without a try; any other failure is retried by the group's job (5 attempts, from

@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const redisSet = vi.fn().mockResolvedValue('OK');
 const redisGet = vi.fn().mockResolvedValue(null);
+const redisEval = vi.fn().mockResolvedValue(1);
 
 vi.mock('@/infrastructure/cache/redis.client.js', () => ({
   redisConnection: {
     set: (...args: unknown[]) => redisSet(...args),
     get: (...args: unknown[]) => redisGet(...args),
+    eval: (...args: unknown[]) => redisEval(...args),
   },
 }));
 
@@ -89,6 +91,45 @@ describe('redis-tombstone-cache — populate', () => {
     const { populateTombstonedCacheEntry } = await importUtil();
     await expect(
       populateTombstonedCacheEntry({ key: KEY, value: '7', ttlSeconds: 60, metricName: METRIC }),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ key: KEY }),
+      'thing_cache.cache.set.failed',
+    );
+  });
+
+  it('with a version, populates NX and stamps the sibling version key in one script (K10)', async () => {
+    const { populateTombstonedCacheEntry } = await importUtil();
+    await populateTombstonedCacheEntry({
+      key: KEY,
+      value: '7',
+      ttlSeconds: 60,
+      metricName: METRIC,
+      version: 1_700_000_000_000,
+    });
+    expect(redisSet).not.toHaveBeenCalled();
+    expect(redisEval).toHaveBeenCalledWith(
+      expect.stringContaining("redis.call('EXISTS', KEYS[1]) == 1"),
+      2,
+      KEY,
+      `${KEY}:version`,
+      '7',
+      '1700000000000',
+      '60',
+    );
+  });
+
+  it('with a version, swallows a Redis failure too', async () => {
+    redisEval.mockRejectedValueOnce(new Error('NOSCRIPT'));
+    const { populateTombstonedCacheEntry } = await importUtil();
+    await expect(
+      populateTombstonedCacheEntry({
+        key: KEY,
+        value: '7',
+        ttlSeconds: 60,
+        metricName: METRIC,
+        version: 5,
+      }),
     ).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ key: KEY }),

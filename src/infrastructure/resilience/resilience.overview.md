@@ -19,11 +19,21 @@ which adds the per-attempt timeout and the error classification.
   constants in `circuit-breaker.ts` (Stripe 5 / 30 s, S3 3 / 15 s, Resend 5 / 60 s, Turnstile 5 / 30 s,
   Meta (`meta`, the Instagram calls) 5 / 30 s);
   half-open lets up to two probe failures through before re-opening.
+- **Meta has a circuit per endpoint class** (fix-dm-engine-hardening K8, F27; `FAIR_SENDING_ENABLED`):
+  `metaGraphSendCircuit` (`meta_send` — messages, comment replies and hides, attachment uploads),
+  `metaGraphTokenCircuit` (`meta_token` — the login exchange, `debug_token`, `/me`, permissions) and
+  `metaGraphCircuit` (`meta`, the reads), same thresholds; the Meta client picks one per call
+  (`metaGraphCircuitOf`) and passes it as the outbound fetch's `circuit`. Failing reads never stop sends.
+  Flag off, `meta` guards every call. All three are managed (ops reset, the `/readyz` body).
 - **A refusal is not a failure**: an error the upstream answered on purpose (a declined card, a missing
   object, a rejected email, a dead Instagram token or an Instagram throttle) carries `countsAsCircuitFailure: false` and counts as a success, so a burst
   of bad requests can never open the circuit for everyone.
 - **Jitter on retry**: every queue backoff and `retryWithBackoff` adds up to 20% random jitter
   (`addRetryJitter`) so a brief outage doesn't end in a synchronized retry storm.
+  `computeBackoffDelayMilliseconds` is the one backoff formula (fix-dm-engine-hardening K4): the capped
+  exponential step, spread by a ratio or by **full jitter**, and never past a **deadline** — the sending
+  core reads it for a ticket put back after a sure "not sent" (capped by her chat window), and
+  `retryWithBackoff` takes the same `jitter` and `deadlineAt`.
 - **Timeouts are explicit and per attempt**: `outboundCall` gives every attempt its own timeout signal;
   the Node fetch default (no timeout) is never relied on.
 - **Customer webhooks are different**: they use a per-process [`opossum`](https://nodeshift.dev/opossum/)

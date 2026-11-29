@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -268,6 +269,16 @@ export class InstagramFastLaneRules implements InstagramSendLaneRules {
     return {
       kind: 'send',
       uploadPublicId: null,
+      // SNM1: her erasure since compose, checked again inside the claim (the fence on only).
+      claimStep: env.SEND_FENCE_ENABLED
+        ? async () =>
+            (await new ContactRepository().findLiveById({
+              organizationId: message.organization_id,
+              contactId: message.contact_id,
+            })) === null
+              ? 'contact_deleted'
+              : null
+        : undefined,
       call: async ({ access, recordUsage }) => {
         const profile = await readInstagramUserProfile({
           encryptedAccessToken: access.encryptedAccessToken ?? '',

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -35,12 +36,18 @@ describe('Instagram sending notices (R53)', () => {
   let app: FastifyInstance;
   let team: InstagramTeamFixture;
 
+  // The notices are driven by calendar-month count rows (the factory); the billing-period count has
+  // its own tests (fix-dm-engine-hardening R4).
+  const billingPeriodCounters = env.BILLING_PERIOD_COUNTERS_ENABLED;
+
   beforeAll(async () => {
+    env.BILLING_PERIOD_COUNTERS_ENABLED = false;
     ({ app } = await createTestApp());
   });
 
   afterAll(async () => {
     await app.close();
+    env.BILLING_PERIOD_COUNTERS_ENABLED = billingPeriodCounters;
   });
 
   beforeEach(async () => {

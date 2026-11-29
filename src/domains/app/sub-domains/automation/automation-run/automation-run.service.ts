@@ -4,12 +4,14 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type {
   AnalyticsDayCountPort,
   AnalyticsDayCountValues,
   ChannelActivityCursor,
   ChannelAnswerDelay,
+  ChannelInboundBacklogPorts,
   ChannelMessageResultInput,
   ChannelMessageStep,
   ChannelSendingPort,
@@ -51,6 +53,7 @@ import {
   AUTOMATION_RUN_ERROR_MESSAGE_MAX_LENGTH,
   AUTOMATION_RUN_NUDGE_AFTER_MILLISECONDS,
   AUTOMATION_RUN_PART_DROP_AFTER_DAYS,
+  AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
   AUTOMATION_TAG_CHAIN_MAX,
   type AutomationCommentLogIgnoredReason,
   type AutomationCommentLogStepStatus,
@@ -163,6 +166,12 @@ export interface AutomationRunServiceDependencies {
    * the commit that saves the run event, with the run's automation and post. Absent → nothing.
    */
   dayCounts?: AnalyticsDayCountPort;
+  /**
+   * The channels' inbound backlog ports (fix-dm-engine-hardening AU3): an answer of hers that
+   * arrived in time but still waits to be processed holds her run's 7-day expiry. Absent for a
+   * channel → nothing holds it.
+   */
+  inboundBacklogPorts?: ChannelInboundBacklogPorts;
 }
 
 /**
@@ -234,6 +243,40 @@ type AutomationRunEnd =
   | { status: 'completed' }
   | { status: 'failed'; errorMessage: string }
   | { status: 'cancelled'; reason: AutomationRunCancelReason };
+
+/**
+ * Which runs one {@link AutomationRunService.endRun} ends (fix-dm-engine-hardening AU1): one locked
+ * run, or the open runs of an automation (its delete) or of a contact (her erase or pause), or the
+ * hourly 7-day cancel's runs (the pre-`SCALED_SWEEPS_ENABLED` path).
+ */
+type AutomationRunEndSelection =
+  | { kind: 'run'; run: AutomationRunRow }
+  | { kind: 'automation'; automationId: number }
+  | {
+      kind: 'contact';
+      contactId: number;
+      reason: 'contact_deleted' | 'contact_excluded' | 'opted_out';
+    }
+  | { kind: 'expired'; runIds: readonly number[]; waitingSinceBefore: Date };
+
+/**
+ * What {@link AutomationRunService.endRun} works on: the repositories of the caller's unit, the
+ * organization, its clock and — for the end hook — the database handle and the run's account.
+ */
+interface AutomationRunEndUnit
+  extends Pick<
+    AutomationRunRepositories,
+    'runs' | 'runEvents' | 'commentLogs' | 'openKeys' | 'automations'
+  > {
+  /** Absent inside a route's own unit that passed none — the end hook is then skipped. */
+  databaseHandle?: WorkerDatabaseHandle | undefined;
+  organizationId: number;
+  /** The run's account for the end hook of one run; a bulk end reads each run's automation. */
+  channelAccountId?: number | undefined;
+  /** For the log line only. */
+  scope?: OrganizationPrincipalDatabaseScope | undefined;
+  now: Date;
+}
 
 /** A message the engine asks its channel to save (AU35): its step and content by reference. */
 interface AutomationWaitingMessage {
@@ -680,36 +723,35 @@ export class AutomationRunService {
   /**
    * The automation delete's open-run cancel (AU29) — registered with the automation service by the
    * app container; runs inside route 31's unit, which holds the automation `FOR UPDATE`. Cancels its
-   * open runs (`automation_deleted`), deletes their open keys, writes their events and logs.
-   * Answers how many. (The waiting messages are cancelled by the automation service through the
-   * port.)
+   * open runs (`automation_deleted`) through {@link endRun}: their open keys deleted, their events and
+   * logs written and — with `SCALED_SWEEPS_ENABLED` — the end hook per contact on the unit's handle
+   * (fix-dm-engine-hardening AU1, F31). Answers how many. (The waiting messages are cancelled by the
+   * automation service through the port.)
    *
    * @remarks
-   * Algorithm: one update joining the route's unit. Failure modes: a database error rolls the delete
-   * back. Side effects: the runs, keys, events and logs.
+   * Algorithm: one guarded update joining the route's unit, then the end's records. Failure modes: a
+   * database error rolls the delete back. Side effects: the runs, keys, events, logs and the hook's
+   * broadcast recipients.
    */
   async cancelAutomationOpenRuns({
     organizationId,
     automationId,
+    databaseHandle,
   }: AutomationOpenRunCancelInput): Promise<number> {
     const repositories = this.bindRouteRepositories();
-    const cancelled = await repositories.runs.cancelOpenRunsOfAutomation({
-      organizationId,
-      automationId,
-    });
-    await this.recordEndedRuns({
-      repositories,
-      organizationId,
-      ended: cancelled,
-      status: 'cancelled',
+    const cancelled = await this.endRun({
+      unit: { ...repositories, databaseHandle, organizationId, now: new Date() },
+      selection: { kind: 'automation', automationId },
+      end: { status: 'cancelled', reason: 'automation_deleted' },
     });
     return cancelled.length;
   }
 
   /**
    * The contact erase's step (AU29, CT8) — runs inside route 23's unit, before the contact is
-   * anonymised: her open runs `cancelled` · `contact_deleted` (keys deleted, events and logs written),
-   * then every comment log's personal copies cleared (her free text is never on a run, D46).
+   * anonymised: her open runs `cancelled` · `contact_deleted` through {@link endRun} (keys deleted,
+   * events and logs written), then every comment log's personal copies cleared (her free text is
+   * never on a run, D46).
    *
    * @remarks
    * Algorithm: the automations of her open runs locked `FOR KEY SHARE` (D47), the cancel, the erase.
@@ -732,7 +774,8 @@ export class AutomationRunService {
   /**
    * The contact pause step (AU29, CTC4, D71, D49) — runs inside the commit that pauses her
    * automations (`contact_excluded`) or records her stop word (`opted_out`): her open runs `cancelled`
-   * with that reason, keys deleted, events and logs written; on the job's handle when one is given.
+   * with that reason through {@link endRun}, keys deleted, events and logs written; on the job's
+   * handle when one is given.
    *
    * @remarks
    * Algorithm: as the erase's cancel. Failure modes: a database error rolls the pause back. Side
@@ -748,19 +791,27 @@ export class AutomationRunService {
       databaseHandle === undefined
         ? this.bindRouteRepositories()
         : this.bindRepositories(databaseHandle);
-    await this.cancelOpenRunsOfContact({ repositories, organizationId, contactId, reason });
+    await this.cancelOpenRunsOfContact({
+      repositories,
+      organizationId,
+      contactId,
+      reason,
+      databaseHandle,
+    });
   }
 
   /**
-   * The 7-day wait's cancel (WC-45, CHANGED — P99, P100): one organization's runs the hourly scan
-   * found, in its job's unit — each still waiting since before the cutoff is `cancelled` ·
-   * `wait_expired`, **its open key deleted in the same commit**, its event and log written, its
+   * The hourly 7-day wait's cancel (WC-45, CHANGED — P99, P100) — the path while
+   * `SCALED_SWEEPS_ENABLED` is off: one organization's runs the hourly scan found, in its job's unit —
+   * each still waiting since before the cutoff is `cancelled` · `wait_expired` through
+   * {@link endRun}, **its open key deleted in the same commit**, its event and log written, its
    * waiting messages cancelled through its channel's port. Answers how many.
    *
    * @remarks
    * Algorithm: one conditional update (`SKIP LOCKED` — a run another transaction holds stays due the
    * next hour), then the keys, events, logs and the port. Failure modes: a database error rolls the
-   * organization's cancel back. Side effects: as described. Safe to repeat.
+   * organization's cancel back. Side effects: as described. Safe to repeat. Notes: replaced by
+   * {@link expireWaitingRuns} (the every-minute repair duty) once the flag is on.
    */
   async cancelExpiredWaitingRuns({
     databaseHandle,
@@ -774,35 +825,182 @@ export class AutomationRunService {
     waitingSinceBefore: Date;
   }): Promise<number> {
     const repositories = this.bindRepositories(databaseHandle);
-    const cancelled = await repositories.runs.cancelExpiredWaitingRuns({
-      organizationId,
-      runIds,
-      waitingSinceBefore,
-    });
-    await this.recordEndedRuns({
-      repositories,
-      organizationId,
-      ended: cancelled,
-      status: 'cancelled',
+    const cancelled = await this.endRun({
+      unit: { ...repositories, organizationId, now: new Date() },
+      selection: { kind: 'expired', runIds, waitingSinceBefore },
+      end: { status: 'cancelled', reason: 'wait_expired' },
     });
     for (const run of cancelled) {
-      const automation = await repositories.automations.findByIdIncludingDeleted({
-        organizationId,
-        automationId: run.automation_id,
-      });
-      const port =
-        automation === null
-          ? undefined
-          : this.dependencies.sendingPorts[automation.channel as ChannelAccountChannel];
-      await port?.cancelWaitingMessages({
-        databaseHandle,
-        organizationId,
-        by: 'run',
-        id: run.id,
-        reason: 'wait_expired',
-      });
+      await this.cancelWaitingMessagesOfEndedRun({ repositories, organizationId, run });
     }
     return cancelled.length;
+  }
+
+  /**
+   * The 7-day expiry duty's work for one organization (fix-dm-engine-hardening AU1–AU3, WC-13): each
+   * listed run that still waits and whose 7 days have passed by the database's clock is ended
+   * `cancelled` · `wait_expired` through {@link endRun} — unless an answer of hers that happened
+   * before its deadline still waits to be processed. Answers how many it ended.
+   *
+   * @remarks
+   * Algorithm: per run, in the job's one unit: the run read (unlocked) for her and its automation;
+   * her contact `FOR KEY SHARE`, its automation `FOR KEY SHARE`, then the run `FOR UPDATE SKIP LOCKED`
+   * with the wait re-checked by `now()` (D47's order); the channel's inbound backlog asked for an
+   * unprocessed event of hers at or before `waiting_since_at + 7 days` (held → left waiting); then
+   * the end — status, event, log, open key, the end hook — and its waiting messages cancelled
+   * through the channel's sending port. Failure modes: a database error rolls the organization's
+   * piece back (the duty logs it; the runs stay due). Side effects: as described. Notes: a run
+   * another transaction holds, or one answered in between, is left for the next round.
+   */
+  async expireWaitingRuns({
+    databaseHandle,
+    organizationId,
+    runs,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    organizationId: number;
+    runs: readonly { id: number; startedAt: Date }[];
+  }): Promise<number> {
+    const repositories = this.bindRepositories(databaseHandle);
+    let expired = 0;
+    for (const candidate of runs) {
+      const key = { organizationId, runId: candidate.id, runStartedAt: candidate.startedAt };
+      const seen = await repositories.runs.findByKey(key);
+      if (seen === null || seen.status !== 'waiting') continue;
+      await this.dependencies.contactService.lockLiveContact({
+        databaseHandle,
+        organizationId,
+        contactId: seen.contact_id,
+      });
+      await repositories.automations.lockForRunChanges({
+        organizationId,
+        automationIds: [seen.automation_id],
+      });
+      const run = await repositories.runs.lockExpiredWaitingRun({
+        ...key,
+        waitLimitMilliseconds: AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
+      });
+      if (run === null) continue;
+      const isExpired = await this.expireRun({
+        repositories,
+        organizationId,
+        run,
+        waitLimitMilliseconds: AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
+        eventOccurredAt: null,
+      });
+      if (isExpired) expired += 1;
+    }
+    return expired;
+  }
+
+  /**
+   * Her waiting runs whose wait of `waitLimitMilliseconds` has passed, ended `wait_expired` through
+   * the expiry on read (fix-dm-engine-hardening AU4) in her organization's scope — the synthetic
+   * canary's run-through-expiry check (D36, D50) passes `0`, so its run waiting since its last pass
+   * goes the real expiry way. Answers how many it ended.
+   *
+   * @remarks
+   * Algorithm: one unit: her contact `FOR KEY SHARE` (none live → 0), the automations of her open
+   * runs `FOR KEY SHARE`, then each expired waiting run `FOR UPDATE` and its end as
+   * {@link expireWaitingRuns} does (the late-answer hold included). Failure modes: a database error
+   * propagates. Side effects: the ended runs, their keys, events, logs, hook and waiting messages.
+   */
+  async expireContactWaitingRuns({
+    scope,
+    organizationId,
+    contactId,
+    waitLimitMilliseconds = AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    contactId: number;
+    waitLimitMilliseconds?: number;
+  }): Promise<number> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async (databaseHandle) => {
+        const repositories = this.bindRepositories(databaseHandle);
+        const contact = await this.dependencies.contactService.lockLiveContact({
+          databaseHandle,
+          organizationId,
+          contactId,
+        });
+        if (contact === null) return 0;
+        await repositories.automations.lockForRunChanges({
+          organizationId,
+          automationIds: await repositories.openKeys.listAutomationIdsOfContact({
+            organizationId,
+            contactId,
+          }),
+        });
+        return this.expireRunsOfContact({
+          repositories,
+          organizationId,
+          contactId,
+          waitLimitMilliseconds,
+          eventOccurredAt: null,
+        });
+      },
+    });
+  }
+
+  /**
+   * Her unsend (fix-dm-engine-hardening WH5, F28), in intake's unit: every open run of hers that
+   * the taken-back message last moved (`last_instagram_event_key` = its key) is ended `cancelled` ·
+   * `unsent` through {@link endRun}, and its waiting messages — the reply it waits to send — are
+   * cancelled `unsent` through its channel's port. Answers how many runs it ended.
+   *
+   * @remarks
+   * Algorithm: her contact is already locked by intake; the automations of her open runs
+   * `FOR KEY SHARE`, then the matching runs `FOR UPDATE` (D47's order), each ended with its
+   * account's end hook rules and its messages cancelled. Failure modes: a database error rolls
+   * intake's unit back (the event is tried again). Side effects: the ended runs, their keys, events,
+   * logs and cancelled messages. Notes: a run a later message of hers moved on is not this message's
+   * any more, and stays.
+   */
+  async endUnsentMessageRuns({
+    databaseHandle,
+    scope,
+    organizationId,
+    contactId,
+    eventKey,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    contactId: number;
+    /** The taken-back message's own event key (`message:<mid>`). */
+    eventKey: string;
+  }): Promise<number> {
+    const repositories = this.bindRepositories(databaseHandle);
+    await repositories.automations.lockForRunChanges({
+      organizationId,
+      automationIds: await repositories.openKeys.listAutomationIdsOfContact({
+        organizationId,
+        contactId,
+      }),
+    });
+    const now = new Date();
+    const runs = await repositories.runs.lockOpenRunsMovedByEvent({
+      organizationId,
+      contactId,
+      eventKey,
+      since: new Date(now.getTime() - AUTOMATION_RUN_WAIT_MAX_MILLISECONDS - MILLISECONDS_PER_DAY),
+    });
+    for (const run of runs) {
+      await this.endRun({
+        unit: { ...repositories, organizationId, scope, now },
+        selection: { kind: 'run', run },
+        end: { status: 'cancelled', reason: 'unsent' },
+      });
+      await this.cancelWaitingMessagesOfEndedRun({
+        repositories,
+        organizationId,
+        run,
+        reason: 'unsent',
+      });
+    }
+    return runs.length;
   }
 
   /**
@@ -823,6 +1021,127 @@ export class AutomationRunService {
   }): Promise<number> {
     return createRetentionAutomationRunOpenKeyRepository(databaseHandle).deleteKeysOfEndedRuns({
       limit,
+    });
+  }
+
+  // ── Expiry ───────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Her expired waiting runs, locked `FOR UPDATE` and ended (AU4) — the caller holds her contact
+   * and the automations of her open runs. Answers how many it ended.
+   */
+  private async expireRunsOfContact({
+    repositories,
+    organizationId,
+    contactId,
+    waitLimitMilliseconds,
+    eventOccurredAt,
+  }: {
+    repositories: AutomationRunRepositories;
+    organizationId: number;
+    contactId: number;
+    waitLimitMilliseconds: number;
+    /** The event being taken in (lazy expiry) — one that happened by the deadline answers in time. */
+    eventOccurredAt: Date | null;
+  }): Promise<number> {
+    const runs = await repositories.runs.lockExpiredWaitingRunsOfContact({
+      organizationId,
+      contactId,
+      waitLimitMilliseconds,
+    });
+    let expired = 0;
+    for (const run of runs) {
+      const isExpired = await this.expireRun({
+        repositories,
+        organizationId,
+        run,
+        waitLimitMilliseconds,
+        eventOccurredAt,
+      });
+      if (isExpired) expired += 1;
+    }
+    return expired;
+  }
+
+  /**
+   * One locked waiting run past its wait (AU3): left waiting when an answer of hers by its deadline
+   * is being or still waits to be taken in; else ended `wait_expired` through {@link endRun}, its
+   * waiting messages cancelled through the channel's port. Answers whether it ended.
+   */
+  private async expireRun({
+    repositories,
+    organizationId,
+    run,
+    waitLimitMilliseconds,
+    eventOccurredAt,
+  }: {
+    repositories: AutomationRunRepositories;
+    organizationId: number;
+    run: AutomationRunRow;
+    waitLimitMilliseconds: number;
+    eventOccurredAt: Date | null;
+  }): Promise<boolean> {
+    const waitingSince = run.waiting_since_at ?? run.started_at;
+    const deadline = new Date(waitingSince.getTime() + waitLimitMilliseconds);
+    if (eventOccurredAt !== null && eventOccurredAt.getTime() <= deadline.getTime()) return false;
+    const automation = await repositories.automations.findByIdIncludingDeleted({
+      organizationId,
+      automationId: run.automation_id,
+    });
+    const channel = automation?.channel as ChannelAccountChannel | undefined;
+    const backlog =
+      channel === undefined ? undefined : this.dependencies.inboundBacklogPorts?.[channel];
+    const isAnswerWaiting =
+      (await backlog?.hasWaitingContactEventBefore({
+        databaseHandle: repositories.databaseHandle,
+        organizationId,
+        contactId: run.contact_id,
+        occurredBefore: deadline,
+      })) ?? false;
+    if (isAnswerWaiting) return false;
+    await this.endRun({
+      unit: {
+        ...repositories,
+        organizationId,
+        channelAccountId: automation?.channel_account_id,
+        now: new Date(),
+      },
+      selection: { kind: 'run', run },
+      end: { status: 'cancelled', reason: 'wait_expired' },
+    });
+    await this.cancelWaitingMessagesOfEndedRun({ repositories, organizationId, run });
+    return true;
+  }
+
+  /**
+   * An ended run's waiting messages, cancelled through its channel's port with the end's reason —
+   * `wait_expired` (the 7-day expiry) or `unsent` (fix-dm-engine-hardening WH5).
+   */
+  private async cancelWaitingMessagesOfEndedRun({
+    repositories,
+    organizationId,
+    run,
+    reason = 'wait_expired',
+  }: {
+    repositories: AutomationRunRepositories;
+    organizationId: number;
+    run: Pick<AutomationEndedRun, 'id' | 'automation_id'>;
+    reason?: 'wait_expired' | 'unsent';
+  }): Promise<void> {
+    const automation = await repositories.automations.findByIdIncludingDeleted({
+      organizationId,
+      automationId: run.automation_id,
+    });
+    const port =
+      automation === null
+        ? undefined
+        : this.dependencies.sendingPorts[automation.channel as ChannelAccountChannel];
+    await port?.cancelWaitingMessages({
+      databaseHandle: repositories.databaseHandle,
+      organizationId,
+      by: 'run',
+      id: run.id,
+      reason,
     });
   }
 
@@ -866,7 +1185,8 @@ export class AutomationRunService {
   /**
    * An event's one unit: the account read once (this organization's connected account, the contact
    * of that account), the plan's switches once, then the work with her contact locked and the
-   * automations of her open runs locked (D47).
+   * automations of her open runs locked (D47) — and, with `SCALED_SWEEPS_ENABLED`, her runs past
+   * their 7 days ended first (the expiry on read, fix-dm-engine-hardening AU4).
    */
   private async withEventUnit({
     input,
@@ -917,6 +1237,17 @@ export class AutomationRunService {
             contactId: contact.id,
           }),
         });
+        if (env.SCALED_SWEEPS_ENABLED) {
+          // AU4: a run of hers past its 7 days ends first, so this event is taken in as new — unless
+          // it happened by the deadline (a late answer is honoured, AU3).
+          await this.expireRunsOfContact({
+            repositories,
+            organizationId: account.organizationId,
+            contactId: contact.id,
+            waitLimitMilliseconds: AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
+            eventOccurredAt: input.event.occurredAt,
+          });
+        }
         return work({
           ...repositories,
           scope: input.scope,
@@ -1792,7 +2123,11 @@ export class AutomationRunService {
     }
     if (!isReplaceAllowed) return { kind: 'held', reason: 'run_in_progress' };
     if (openRun !== null && (openRun.status === 'running' || openRun.status === 'waiting')) {
-      await this.endRun({ unit, run: openRun, end: { status: 'cancelled', reason: 'replaced' } });
+      await this.endRun({
+        unit,
+        selection: { kind: 'run', run: openRun },
+        end: { status: 'cancelled', reason: 'replaced' },
+      });
       await unit.port.skipWaitingMessages({
         databaseHandle: unit.databaseHandle,
         organizationId,
@@ -2180,7 +2515,7 @@ export class AutomationRunService {
         chainNumber: isTagStart ? (versions.tag_chain ?? 0) + 1 : 0,
       });
     }
-    await this.endRun({ unit, run, end: { status: 'completed' } });
+    await this.endRun({ unit, selection: { kind: 'run', run }, end: { status: 'completed' } });
   }
 
   // ── Results (AU35) ───────────────────────────────────────────────────────────────────────
@@ -2416,7 +2751,7 @@ export class AutomationRunService {
     });
     await this.endRun({
       unit,
-      run,
+      selection: { kind: 'run', run },
       end:
         cancelReason === null
           ? {
@@ -2687,13 +3022,82 @@ export class AutomationRunService {
     });
   }
 
-  /** Ends a run (AU21): its status, its event, its log and — in the same commit — its open key (AU37). */
+  /**
+   * The one end of a run (AU21; fix-dm-engine-hardening AU1, F31): the only place a run's ended
+   * status is written. One locked run, or a bulk selection, in the caller's commit: the status, the
+   * `status_changed` events, the comment logs, the open keys deleted (AU37) and the end hook.
+   *
+   * @remarks
+   * Algorithm: one run → its status (with its time, reason or error), its event, its open key, the
+   * end hook when her chat may still take a broadcast (completed, or cancelled by her wait, its
+   * expiry or the automation's delete), its log, a log line. A bulk selection → one guarded
+   * statement, then the keys, events and logs of the runs it ended, and — with
+   * `SCALED_SWEEPS_ENABLED` — the end hook once per contact for the hook's reasons (before R13 the
+   * bulk path never fired it). Lock order is the caller's: her contact, then the automations, then
+   * the runs (D47); the automation delete holds its automation `FOR UPDATE` instead. Answers the runs
+   * it ended.
+   */
   private async endRun({
+    unit,
+    selection,
+    end,
+  }: {
+    unit: AutomationRunEndUnit;
+    selection: AutomationRunEndSelection;
+    end: AutomationRunEnd;
+  }): Promise<AutomationEndedRun[]> {
+    if (selection.kind === 'run') {
+      await this.endOneRun({ unit, run: selection.run, end });
+      return [
+        {
+          id: selection.run.id,
+          started_at: selection.run.started_at,
+          automation_id: selection.run.automation_id,
+          contact_id: selection.run.contact_id,
+        },
+      ];
+    }
+    const organizationId = unit.organizationId;
+    let ended: AutomationEndedRun[];
+    switch (selection.kind) {
+      case 'automation':
+        ended = await unit.runs.cancelOpenRunsOfAutomation({
+          organizationId,
+          automationId: selection.automationId,
+        });
+        break;
+      case 'contact':
+        ended = await unit.runs.cancelOpenRunsOfContact({
+          organizationId,
+          contactId: selection.contactId,
+          reason: selection.reason,
+        });
+        break;
+      default:
+        ended = await unit.runs.cancelExpiredWaitingRuns({
+          organizationId,
+          runIds: selection.runIds,
+          waitingSinceBefore: selection.waitingSinceBefore,
+        });
+    }
+    await this.recordEndedRuns({ unit, ended });
+    if (
+      env.SCALED_SWEEPS_ENABLED &&
+      end.status === 'cancelled' &&
+      RUN_END_HOOK_CANCEL_REASONS.has(end.reason)
+    ) {
+      await this.runEndHookOfEndedRuns({ unit, ended });
+    }
+    return ended;
+  }
+
+  /** One locked run's end ({@link endRun}): status, event, key, hook, log, log line. */
+  private async endOneRun({
     unit,
     run,
     end,
   }: {
-    unit: AutomationRunUnit;
+    unit: AutomationRunEndUnit;
     run: AutomationRunRow;
     end: AutomationRunEnd;
   }): Promise<void> {
@@ -2707,7 +3111,7 @@ export class AutomationRunService {
       ...(end.status === 'failed' ? { failed_at: unit.now, error_message: end.errorMessage } : {}),
       ...(end.status === 'cancelled' ? { cancelled_at: unit.now, cancel_reason: end.reason } : {}),
     };
-    await unit.runs.update({ ...key, changes });
+    await unit.runs.writeEnd({ ...key, changes });
     await unit.runEvents.insertMany([{ ...key, eventType: 'status_changed', status: end.status }]);
     await unit.openKeys.deleteForRuns({
       organizationId: unit.organizationId,
@@ -2716,13 +3120,23 @@ export class AutomationRunService {
     const isChatStillHers =
       end.status === 'completed' ||
       (end.status === 'cancelled' && RUN_END_HOOK_CANCEL_REASONS.has(end.reason));
-    if (isChatStillHers) {
-      await this.dependencies.runEndedHook?.({
-        databaseHandle: unit.databaseHandle,
-        organizationId: unit.organizationId,
-        channelAccountId: unit.channelAccountId,
-        contactId: run.contact_id,
-      });
+    if (isChatStillHers && unit.databaseHandle !== undefined) {
+      const channelAccountId =
+        unit.channelAccountId ??
+        (
+          await unit.automations.findByIdIncludingDeleted({
+            organizationId: unit.organizationId,
+            automationId: run.automation_id,
+          })
+        )?.channel_account_id;
+      if (channelAccountId !== undefined) {
+        await this.dependencies.runEndedHook?.({
+          databaseHandle: unit.databaseHandle,
+          organizationId: unit.organizationId,
+          channelAccountId,
+          contactId: run.contact_id,
+        });
+      }
     }
     await this.updateCommentLog({
       unit,
@@ -2735,13 +3149,50 @@ export class AutomationRunService {
     });
     logger.info(
       {
-        organizationPublicId: unit.scope.organizationPublicId,
+        organizationPublicId: unit.scope?.organizationPublicId ?? null,
         runPublicId: run.public_id,
         status: end.status,
         cancelReason: end.status === 'cancelled' ? end.reason : null,
       },
       'app.automation_run.ended',
     );
+  }
+
+  /**
+   * The end hook of a bulk end (fix-dm-engine-hardening AU1, F31): once per contact and account of
+   * the ended runs, on the unit's handle — none without one.
+   */
+  private async runEndHookOfEndedRuns({
+    unit,
+    ended,
+  }: {
+    unit: AutomationRunEndUnit;
+    ended: readonly AutomationEndedRun[];
+  }): Promise<void> {
+    const databaseHandle = unit.databaseHandle;
+    const hook = this.dependencies.runEndedHook;
+    if (databaseHandle === undefined || hook === undefined || ended.length === 0) return;
+    const accountOfAutomation = new Map<number, number | null>();
+    const told = new Set<string>();
+    for (const run of ended) {
+      if (!accountOfAutomation.has(run.automation_id)) {
+        const automation = await unit.automations.findByIdIncludingDeleted({
+          organizationId: unit.organizationId,
+          automationId: run.automation_id,
+        });
+        accountOfAutomation.set(run.automation_id, automation?.channel_account_id ?? null);
+      }
+      const channelAccountId = accountOfAutomation.get(run.automation_id) ?? null;
+      const contactKey = `${channelAccountId}:${run.contact_id}`;
+      if (channelAccountId === null || told.has(contactKey)) continue;
+      told.add(contactKey);
+      await hook({
+        databaseHandle,
+        organizationId: unit.organizationId,
+        channelAccountId,
+        contactId: run.contact_id,
+      });
+    }
   }
 
   /** Writes a comment run's log changes (a comment way only); nothing to write is a no-op. */
@@ -2767,11 +3218,13 @@ export class AutomationRunService {
     organizationId,
     contactId,
     reason,
+    databaseHandle,
   }: {
     repositories: Omit<AutomationRunRepositories, 'databaseHandle'>;
     organizationId: number;
     contactId: number;
     reason: 'contact_deleted' | 'contact_excluded' | 'opted_out';
+    databaseHandle?: WorkerDatabaseHandle | undefined;
   }): Promise<void> {
     await repositories.automations.lockForRunChanges({
       organizationId,
@@ -2780,42 +3233,33 @@ export class AutomationRunService {
         contactId,
       }),
     });
-    const cancelled = await repositories.runs.cancelOpenRunsOfContact({
-      organizationId,
-      contactId,
-      reason,
-    });
-    await this.recordEndedRuns({
-      repositories,
-      organizationId,
-      ended: cancelled,
-      status: 'cancelled',
+    await this.endRun({
+      unit: { ...repositories, databaseHandle, organizationId, now: new Date() },
+      selection: { kind: 'contact', contactId, reason },
+      end: { status: 'cancelled', reason },
     });
   }
 
   /** The keys, `status_changed` events and logs of runs a bulk statement just ended. */
   private async recordEndedRuns({
-    repositories,
-    organizationId,
+    unit,
     ended,
-    status,
   }: {
-    repositories: Pick<AutomationRunRepositories, 'runEvents' | 'commentLogs' | 'openKeys'>;
-    organizationId: number;
+    unit: Pick<AutomationRunEndUnit, 'runEvents' | 'commentLogs' | 'openKeys' | 'organizationId'>;
     ended: readonly AutomationEndedRun[];
-    status: 'cancelled';
   }): Promise<void> {
     if (ended.length === 0) return;
-    await repositories.openKeys.deleteForRuns({ organizationId, runs: ended });
+    const organizationId = unit.organizationId;
+    await unit.openKeys.deleteForRuns({ organizationId, runs: ended });
     const events: AutomationRunEventValues[] = ended.map((run) => ({
       organizationId,
       runId: run.id,
       runStartedAt: run.started_at,
       eventType: 'status_changed',
-      status,
+      status: 'cancelled',
     }));
-    await repositories.runEvents.insertMany(events);
-    await repositories.commentLogs.markRunsCancelled({
+    await unit.runEvents.insertMany(events);
+    await unit.commentLogs.markRunsCancelled({
       organizationId,
       runIds: ended.map((run) => run.id),
     });

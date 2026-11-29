@@ -186,8 +186,8 @@ export const INSTAGRAM_WEBHOOK_MESSAGE_CHANGE_EVENT_KINDS = ['edit', 'unsent', '
  *
  * @remarks
  * - **Algorithm:** the messaging item (a `messages` change's `value`, D18); `edit` reads
- *   `message_edit.mid` and its new `text` (cut as a message's text); `unsent` reads `message.mid`
- *   (`is_deleted`); `seen` reads `read.mid` — the newest message she read.
+ *   `message_edit.mid` and its new `text` (cut as a message's text); `unsent` (and `unsend`,
+ *   fix-dm-engine-hardening WH5) reads `message.mid` (`is_deleted`); `seen` reads `read.mid` — the newest message she read.
  * - **Failure modes:** none — an id past 1,024 characters is dropped (`null`).
  * - **Side effects:** none; pure. Never logs — the payload holds personal data (K2).
  * - **Notes:** ⚠️ the read receipt's `read.mid` (Instagram, not Messenger's watermark) is owner test
@@ -210,7 +210,8 @@ export function readInstagramWebhookConversationMessageChange({
       ? null
       : { type: 'edit', metaMessageId, text: readMessageText(edit?.text) };
   }
-  if (eventKind === 'unsent') {
+  // `unsend` is the same `is_deleted` item, taken in with SCALED_SWEEPS_ENABLED on (WH5).
+  if (eventKind === 'unsent' || eventKind === 'unsend') {
     const metaMessageId = readOpaqueId(asMetaObject(item.message)?.mid);
     return metaMessageId === null ? null : { type: 'unsent', metaMessageId };
   }

@@ -169,9 +169,51 @@ export const INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY = 8;
  *
  * @remarks
  * One limiter per API process (`getWorkerDatabaseSlotLimiter`); every delivery in flight takes its
- * slots, so a burst of Meta deliveries cannot take the whole HTTP pool.
+ * slots, so a burst of Meta deliveries cannot take the whole HTTP pool. With `FAIR_SENDING_ENABLED`
+ * (fix-dm-engine-hardening WH3) it is capped at a quarter of that pool
+ * ({@link INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR}) and gives one organization at most
+ * {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS} slots at once.
  */
 export const INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME = 'instagram-webhook-store';
+
+/**
+ * The name of the process-wide database slot limiter the webhook store's organization lookups
+ * share with `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening WH3): the lookup that names an
+ * entry's organization runs before the entry takes its store slot, so it takes a slot of this one.
+ *
+ * @remarks
+ * Sized as {@link INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME} is, with no per-organization cap (the
+ * organization is what the lookup finds out); a lookup that finds no slot within the limiter's
+ * wait fails its entry with the store's `503`, so Meta delivers it again. Flag off, the whole
+ * entry — lookup included — already runs inside one store slot, and this limiter is not used.
+ */
+export const INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME =
+  'instagram-webhook-organization-lookup';
+
+/**
+ * The most webhook-store slots one organization holds at once with `FAIR_SENDING_ENABLED`
+ * (fix-dm-engine-hardening WH3, D20): one viral tenant's deliveries never take the whole store.
+ *
+ * @remarks
+ * Its further entries wait for one of its own slots (the limiter's 2 s), then answer `503` so Meta
+ * delivers them again; every other organization's entries go past them. Rationale:
+ * `src/POLICIES.md`.
+ */
+export const INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS = 2;
+
+/**
+ * With `FAIR_SENDING_ENABLED` the webhook store holds at most this fraction's denominator of the
+ * HTTP pool (fix-dm-engine-hardening WH3, D20): `min(8, floor(DATABASE_POOL_MAX / 4))` slots, at
+ * least 1 — a quarter of the pool.
+ *
+ * @remarks
+ * With the default pool of 80 the cap stays 8 ({@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY});
+ * a smaller pool lowers it, so the store never takes more than a quarter of the connections the UI
+ * shares; the organization lookups before the store units are capped at the same number in their
+ * own limiter ({@link INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME}). Read once, when the
+ * process first stores an entry. Rationale: `src/POLICIES.md`.
+ */
+export const INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR = 4;
 
 /**
  * The longest opaque Meta id the database stores: a message id (`mid`) and a message file's

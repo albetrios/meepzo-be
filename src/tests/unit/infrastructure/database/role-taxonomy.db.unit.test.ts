@@ -22,7 +22,7 @@ async function queryRows<T extends Record<string, unknown>>(
  * WC-55, P410) makes and drops the time-split tables' parts as its owner.
  */
 const MAINTENANCE_ONLY_DEFINER_FUNCTIONS: readonly string[] = [
-  'app.fn_manage_time_partitions(regclass,integer,integer,boolean)',
+  'app.fn_manage_time_partitions(regclass,integer,integer,boolean,integer)',
 ];
 
 describe('role taxonomy (owner / operator / migrator / app / maintenance)', () => {

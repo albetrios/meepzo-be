@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -483,6 +484,15 @@ describe('ContactService', () => {
   });
 
   describe('startBulkAction (route 21)', () => {
+    // The flag-off path (no action row); the row-backed path is the database test
+    // `contact-bulk-action-resume.db.unit.test.ts` (fix-dm-engine-hardening R11).
+    const resumeSweeps = env.RESUME_SWEEPS_ENABLED;
+    beforeEach(() => {
+      env.RESUME_SWEEPS_ENABLED = false;
+    });
+    afterEach(() => {
+      env.RESUME_SWEEPS_ENABLED = resumeSweeps;
+    });
     const caller = { scope, userPublicId: 'usr_owner' };
     const input = {
       channelAccountPublicId: 'cha_k7x9m2pqr4w8n1v3a1b2c',

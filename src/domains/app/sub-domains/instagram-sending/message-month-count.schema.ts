@@ -15,12 +15,14 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 
 /**
  * `app.message_month_counts` — messages sent into people's chats by one organization in one
- * calendar month of its time zone, across every channel (feat-instagram-dm-sending routes-final
+ * quota period (a monthly window from billing's `readQuotaPeriod`, fix-dm-engine-hardening D2, D41;
+ * the calendar month of its time zone while `BILLING_PERIOD_COUNTERS_ENABLED` is off), across every channel (feat-instagram-dm-sending routes-final
  * § 6.A.3, SN8, D34, P43 — shared, the plan's `message_month_limit` spans channels), split into 16
  * slots by channel account so accounts never wait on each other's row lock.
  *
  * @remarks
- * - `month_start` is the 1st of the month in `tenancy.organizations.timezone`; `slot` is the channel
+ * - `period_start` is the quota period's start date (the 1st of the month in
+ *   `tenancy.organizations.timezone` in calendar mode, renamed from `month_start` by D41); `slot` is the channel
  *   account's internal id modulo 16. Raised in the send's claim commit (R42), never recounted; the
  *   month's `used` is the sum of its slots. Kept 13 months (WC-54).
  * - Hot counter rows: the migration sets `fillfactor = 80`. No account column (P6), no `id`.
@@ -34,7 +36,7 @@ export const message_month_counts = appSchema
       organization_id: bigint('organization_id', { mode: 'number' })
         .notNull()
         .references(() => organizations.id, { onDelete: 'cascade' }),
-      month_start: date('month_start', { mode: 'string' }).notNull(),
+      period_start: date('period_start', { mode: 'string' }).notNull(),
       /** 0–15, from the channel account's internal id. */
       slot: smallint('slot').notNull(),
       count: integer('count').notNull().default(0),
@@ -43,16 +45,12 @@ export const message_month_counts = appSchema
     (table) => [
       primaryKey({
         name: 'message_month_counts_pkey',
-        columns: [table.organization_id, table.month_start, table.slot],
+        columns: [table.organization_id, table.period_start, table.slot],
       }),
       // The 13-month delete (WC-54).
-      index('idx_message_month_counts_month').on(table.month_start),
+      index('idx_message_month_counts_period').on(table.period_start),
       check('chk_message_month_counts_slot', sql`${table.slot} BETWEEN 0 AND 15`),
       check('chk_message_month_counts_count', sql`${table.count} >= 0`),
-      check(
-        'chk_message_month_counts_month_start',
-        sql`extract(day FROM ${table.month_start}) = 1`,
-      ),
       pgPolicy('message_month_counts_tenant_isolation', {
         as: 'permissive',
         for: 'all',

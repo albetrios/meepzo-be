@@ -101,6 +101,29 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   // The repair duties' cross-organization joins (WC-17, WC-18 — migration 20261125210000).
   'app.contact_activities': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   'app.contact_tag_counts': ['app.current_organization_public_id'],
+  // Tag-count deltas (fix-dm-engine-hardening R5): organization-scoped, plus the fold duty's arm
+  // that lists the organizations with pending deltas.
+  'app.contact_tag_count_deltas': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Callback token checks (fix-dm-engine-hardening R20): organization-scoped, plus the paced duty's
+  // and the 90-day clean-up's arm.
+  'app.channel_connection_checks': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Bulk actions (fix-dm-engine-hardening R11): organization-scoped, plus the resume duty's and the
+  // 90-day clean-up's arm.
+  'app.contact_bulk_actions': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Held echoes (fix-dm-engine-hardening R7): organization-scoped, plus the 15-minute clean-up's arm.
+  'app.instagram_unmatched_echoes': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
   // Segments (feat-instagram-dm-sending R21): organization-scoped, plus the purge's sweep arm (7.3).
   'app.segments': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // Broadcasts (feat-instagram-dm-sending R22): organization-scoped, plus the duties' and the

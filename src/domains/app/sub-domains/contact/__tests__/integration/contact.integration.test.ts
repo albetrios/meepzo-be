@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { Queue } from 'bullmq';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -738,13 +739,15 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
   }
 
   /** Route 22 of the team's account unless another is named. */
-  function tagList({
+  async function tagList({
     accountPublicId = account.public_id,
     token = team.ownerToken,
   }: {
     accountPublicId?: string | null;
     token?: string;
   } = {}): Promise<InjectHttpResult> {
+    // The counts move through deltas folded every minute (fix-dm-engine-hardening R5): fold first.
+    await foldPendingTagCountDeltas(team.organization.id);
     return injectAuthenticated(app, {
       method: 'GET',
       url:

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { ExternalServiceError } from '@/infrastructure/outbound/outbound-error.js';
 import {
   type MetaGraphApiError,
@@ -198,20 +199,61 @@ describe('instagram send error groups (SNC4)', () => {
         tries: 0,
       }),
     ).toMatchObject({ status: 'unknown', isGivenBack: false });
-    expect(
+    const saved = env.FAIR_SENDING_ENABLED;
+    env.FAIR_SENDING_ENABLED = false;
+    try {
+      expect(
+        decideInstagramSendOutcome({
+          reading: reading('never_connected'),
+          lane: 'fast',
+          messageType: 'message',
+          channel: 'direct',
+          tries: 0,
+        }),
+      ).toMatchObject({
+        status: 'waiting',
+        isTryUsed: false,
+        isGivenBack: true,
+        notBeforeDelayMilliseconds: 5000,
+      });
+    } finally {
+      env.FAIR_SENDING_ENABLED = saved;
+    }
+  });
+
+  /** fix-dm-engine-hardening SN8, K4, AC-13 (`FAIR_SENDING_ENABLED` on in the harness). */
+  it('backs a sure "not sent" off with full jitter by its connection failures, never past her window (SN8)', () => {
+    const now = Date.parse('2026-11-28T10:00:00.000Z');
+    const decide = (connectionFailures: number, retryDeadlineAt: Date | null = null) =>
       decideInstagramSendOutcome({
         reading: reading('never_connected'),
         lane: 'fast',
         messageType: 'message',
         channel: 'direct',
         tries: 0,
-      }),
-    ).toMatchObject({
-      status: 'waiting',
-      isTryUsed: false,
-      isGivenBack: true,
-      notBeforeDelayMilliseconds: 5000,
-    });
+        connectionFailures,
+        retryDeadlineAt,
+        now,
+      });
+    for (let failures = 0; failures < 12; failures += 1) {
+      const outcome = decide(failures);
+      expect(outcome).toMatchObject({
+        status: 'waiting',
+        isTryUsed: false,
+        isGivenBack: true,
+        isConnectionFailure: true,
+      });
+      expect(outcome.notBeforeDelayMilliseconds).toBeGreaterThanOrEqual(0);
+      expect(outcome.notBeforeDelayMilliseconds).toBeLessThanOrEqual(
+        Math.min(5_000 * 2 ** failures, 10 * 60_000),
+      );
+    }
+    // Spread: callers that failed together come back at different times (no 5 s lockstep).
+    const delays = new Set(Array.from({ length: 40 }, () => decide(6).notBeforeDelayMilliseconds));
+    expect(delays.size).toBeGreaterThan(5);
+    // The window's margin caps the wait; past it, the lane's fallback applies at once.
+    expect(decide(9, new Date(now + 1_500)).notBeforeDelayMilliseconds).toBeLessThanOrEqual(1_500);
+    expect(decide(9, new Date(now - 1)).notBeforeDelayMilliseconds).toBe(0);
   });
 
   it('tries a follow check twice — a time-out too — the second try after 2–5 s, then "following" (AC-17.14, plan §30.9)', () => {
@@ -259,6 +301,26 @@ describe('instagram send error groups (SNC4)', () => {
     expect(tryLater(2)).toMatchObject({ status: 'waiting', notBeforeDelayMilliseconds: 900_000 });
     expect(tryLater(3)).toMatchObject({ status: 'failed', reason: 'tries_used_up' });
     expect(tryLater(0, 'message')).toMatchObject({ status: 'unknown' });
+  });
+
+  it('saves an opening private reply that met a 5xx as unknown with the fence on, tries it later with it off (fix-dm-engine-hardening SNM7)', () => {
+    const fiveHundred = () =>
+      decideInstagramSendOutcome({
+        reading: { ...reading('try_later'), httpStatus: 502 },
+        lane: 'slow',
+        messageType: 'opening_message',
+        channel: 'private_reply',
+        tries: 0,
+      });
+    const isFenced = env.SEND_FENCE_ENABLED;
+    try {
+      env.SEND_FENCE_ENABLED = true;
+      expect(fiveHundred()).toMatchObject({ status: 'unknown', reason: null, isGivenBack: false });
+      env.SEND_FENCE_ENABLED = false;
+      expect(fiveHundred()).toMatchObject({ status: 'waiting', isTryUsed: true });
+    } finally {
+      env.SEND_FENCE_ENABLED = isFenced;
+    }
   });
 
   it('uploads a refused file 3 times, then fails it, never counted', () => {

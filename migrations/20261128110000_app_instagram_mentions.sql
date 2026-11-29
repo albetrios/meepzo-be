@@ -3,7 +3,7 @@
 -- Reference: docs/reference/data/migrations.md
 -- migration-safety: allow create_index_without_concurrently reason="new empty table created in this file"
 -- migration-safety: allow add_check_without_not_valid reason="app.automations' trigger-type CHECK is replaced by a wider one in the same transaction (one more value, none removed) and chk_automations_mention_sources lands on a column added here with its default; the new table's CHECKs are on an empty table"
--- migration-safety: allow drop_table reason="the DROP TABLE is inside fn_manage_time_partitions' body, copied unchanged from 20261127030000_app_instagram_conversation_messages.sql (the upkeep's part drop past the keep days); this migration drops nothing"
+-- migration-safety: allow drop_table reason="the DROP TABLE is inside fn_manage_time_partitions' body, copied unchanged from 20261128100000_app_instagram_comments.sql (the upkeep's part drop past the keep days); this migration drops nothing"
 --
 -- feat-instagram-engage-2026-11-26-suzw, ROUTE row R2 (routes-final § 2.3, IM1–IM5, E-D3, E-D4): every
 -- @mention of a connected account in another account's caption or comment, split by month of
@@ -107,13 +107,14 @@ ALTER TABLE app.instagram_mentions_default OWNER TO meepzo_be_owner;
 --> statement-breakpoint
 
 -- The partition upkeep visits it as a month table: the body below is
--- 20261127030000_app_instagram_conversation_messages.sql's, with the one entry added; CREATE OR REPLACE
--- keeps its owner and grants.
+-- 20261128100000_app_instagram_comments.sql's (the five-argument one of 20261127180100), with the one
+-- entry added; CREATE OR REPLACE keeps its owner and grants.
 CREATE OR REPLACE FUNCTION app.fn_manage_time_partitions (
   parent_table_param REGCLASS,
   make_ahead_days_param INTEGER,
   keep_days_param INTEGER,
-  drop_parts_param BOOLEAN
+  drop_parts_param BOOLEAN,
+  part_change_limit_param INTEGER
 ) RETURNS JSONB
 LANGUAGE plpgsql
 VOLATILE
@@ -152,6 +153,11 @@ DECLARE
   default_row_count BIGINT := 0;
   overdue_seconds BIGINT := 0;
   part_record RECORD;
+  -- AW2: with a limit, at most that many parts are made or dropped in this call (this transaction),
+  -- each drop tried once; the parts left are counted for the caller's next call.
+  is_limited BOOLEAN := part_change_limit_param IS NOT NULL;
+  drop_attempts INTEGER := CASE WHEN part_change_limit_param IS NULL THEN 3 ELSE 1 END;
+  remaining_count INTEGER := 0;
 BEGIN
   SELECT class.relname, attribute.attname, attribute.atttypid::regtype
     INTO parent_table_name, partition_key_name, partition_key_type
@@ -168,6 +174,7 @@ BEGIN
     WHEN 'instagram_webhook_event_keys' THEN 'day'
     WHEN 'instagram_send_attempts' THEN 'day'
     WHEN 'instagram_outgoing_messages' THEN 'week'
+    WHEN 'broadcast_recipients' THEN 'week'
     WHEN 'automation_comment_logs' THEN 'month'
     WHEN 'instagram_conversation_messages' THEN 'month'
     WHEN 'instagram_comments' THEN 'month'
@@ -184,6 +191,9 @@ BEGIN
   END IF;
   IF keep_days_param IS NULL OR keep_days_param < 8 OR keep_days_param > 400 THEN
     RAISE EXCEPTION 'fn_manage_time_partitions: keep_days % refused', keep_days_param;
+  END IF;
+  IF part_change_limit_param IS NOT NULL AND (part_change_limit_param < 1 OR part_change_limit_param > 400) THEN
+    RAISE EXCEPTION 'fn_manage_time_partitions: part_change_limit % refused', part_change_limit_param;
   END IF;
   default_part_name := parent_table_name || '_default';
   is_referenced := EXISTS (
@@ -209,7 +219,11 @@ BEGIN
       ELSE to_char(unit_start, 'YYYYMM')
     END;
     part_name := parent_table_name || '_p' || part_suffix;
-    IF to_regclass(format('app.%I', part_name)) IS NULL THEN
+    IF to_regclass(format('app.%I', part_name)) IS NULL
+       AND is_limited AND created_count + dropped_count >= part_change_limit_param THEN
+      -- AW2: this call's part is spent; the caller's next call (its own transaction) makes it.
+      remaining_count := remaining_count + 1;
+    ELSIF to_regclass(format('app.%I', part_name)) IS NULL THEN
       BEGIN
         PERFORM CASE part_unit
           WHEN 'day' THEN app.fn_create_daily_partitions(parent_table_param, unit_start, unit_start)
@@ -315,6 +329,11 @@ BEGIN
         END IF;
       END IF;
 
+      IF is_limited AND created_count + dropped_count >= part_change_limit_param THEN
+        remaining_count := remaining_count + 1;
+        CONTINUE;
+      END IF;
+
       attempt_number := 1;
       LOOP
         BEGIN
@@ -325,7 +344,7 @@ BEGIN
         EXCEPTION
           WHEN lock_not_available THEN
             lock_timeout_count := lock_timeout_count + 1;
-            IF attempt_number >= 3 THEN
+            IF attempt_number >= drop_attempts THEN
               failed_drops := failed_drops || part_record.name::TEXT;
               EXIT;
             END IF;
@@ -409,7 +428,8 @@ BEGIN
     'lock_timeouts', lock_timeout_count,
     'ready_days', ready_until - today_date,
     'default_rows', default_row_count,
-    'oldest_overdue_seconds', overdue_seconds
+    'oldest_overdue_seconds', overdue_seconds,
+    'remaining_parts', remaining_count
   );
 END;
 $$;

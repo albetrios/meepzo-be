@@ -6,6 +6,7 @@ import {
   foreignKey,
   index,
   pgPolicy,
+  primaryKey,
   smallint,
   timestamp,
   uniqueIndex,
@@ -37,16 +38,23 @@ function organizationArm(organizationId: unknown): ReturnType<typeof sql> {
  * id, no soft delete, no `*_by_user_id` (7.C.3); never listed — read through the broadcast's numbers.
  *
  * @remarks
- * - **Plain, with a real "once per person" key (P33, P96):** unique
- *   `(organization_id, broadcast_id, contact_id)` — a second row for her is impossible; a `skipped` ·
- *   `owner_chat` row is put back to `waiting` instead (plan §20.10).
+ * - **Split by the ISO week of its broadcast's start** (fix-dm-engine-hardening BC3, AW4, R16):
+ *   `broadcast_started_at` is a copy of the broadcast's `started_at` (its `created_at` when never
+ *   started), so every recipient of a broadcast shares one part and the "once per person" key stays a
+ *   real unique key — `(organization_id, broadcast_id, contact_id, broadcast_started_at)`: a second
+ *   row for her is impossible; a `skipped` · `owner_chat` row is put back to `waiting` instead (plan
+ *   §20.10). `20261127180000_app_broadcast_recipients_split.sql` makes the weekly parts
+ *   (`app.fn_create_weekly_partitions`) and a DEFAULT part; Drizzle declares the parent only.
+ *   Primary key `(id, broadcast_started_at)`.
  * - **Keys:** composite with `organization_id` — the broadcast (`ON DELETE CASCADE`, so the purge
  *   takes its recipients) and the contact (`ON DELETE RESTRICT`: contacts are erased in place).
  *   `channel_account_id` is a copy for the lane's pick, without a key of its own.
  * - **Checks:** the status list; a reason exactly with `skipped` and `failed` (an `unknown` may keep
  *   the channel's), none with `waiting` or `sent`; `sent_at` exactly when `sent`; the version 1–3.
- * - **Kept 90 days** after it was made (BC16, P92): the hourly, time-budgeted clean-up (WC-53, ROUTE
- *   row R50) through `idx_broadcast_recipients_created_at`.
+ * - **Kept 90 days** (BC16, P75): with `SCALED_SWEEPS_ENABLED` the shared partition upkeep drops a
+ *   part 98 days after its week ends (WC-18, `BROADCAST_RECIPIENT_PART_DROP_AFTER_DAYS`);
+ *   with it off the hourly, time-budgeted clean-up (WC-53, ROUTE row R50) deletes rows made more than
+ *   90 days ago through `idx_broadcast_recipients_created_at`.
  * - **RLS:** the organization policy, plus the retention sweep arm in `USING` only (the clean-up reads
  *   across organizations).
  */
@@ -54,7 +62,7 @@ export const broadcast_recipients = appSchema
   .table(
     'broadcast_recipients',
     {
-      id: bigserial('id', { mode: 'number' }).primaryKey(),
+      id: bigserial('id', { mode: 'number' }).notNull(),
       organization_id: bigint('organization_id', { mode: 'number' })
         .notNull()
         .references(() => organizations.id, { onDelete: 'cascade' }),
@@ -62,6 +70,11 @@ export const broadcast_recipients = appSchema
       channel_account_id: bigint('channel_account_id', { mode: 'number' }).notNull(),
       broadcast_id: bigint('broadcast_id', { mode: 'number' }).notNull(),
       contact_id: bigint('contact_id', { mode: 'number' }).notNull(),
+      /**
+       * The week split key (BC3): the broadcast's `started_at` (its `created_at` when never started),
+       * the same for every recipient of the broadcast.
+       */
+      broadcast_started_at: timestamp('broadcast_started_at', { withTimezone: true }).notNull(),
       status: varchar('status', { length: 7 }).notNull().default('waiting'),
       /** Set exactly with `skipped` and `failed` (an `unknown` may carry the channel's). */
       reason: varchar('reason', { length: 30 }),
@@ -75,6 +88,10 @@ export const broadcast_recipients = appSchema
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
+      primaryKey({
+        name: 'broadcast_recipients_pkey',
+        columns: [table.id, table.broadcast_started_at],
+      }),
       foreignKey({
         name: 'broadcast_recipients_broadcast_fk',
         columns: [table.organization_id, table.broadcast_id],
@@ -85,11 +102,13 @@ export const broadcast_recipients = appSchema
         columns: [table.organization_id, table.contact_id],
         foreignColumns: [contacts.organization_id, contacts.id],
       }).onDelete('restrict'),
-      // Once per person per broadcast (BC16) — also the broadcast key's cascade.
+      // Once per person per broadcast (BC16) — the split key is the broadcast's own; also the
+      // broadcast key's cascade.
       uniqueIndex('idx_broadcast_recipients_broadcast_contact').on(
         table.organization_id,
         table.broadcast_id,
         table.contact_id,
+        table.broadcast_started_at,
       ),
       // The end duty and the numbers (R47).
       index('idx_broadcast_recipients_broadcast_status').on(
@@ -99,7 +118,7 @@ export const broadcast_recipients = appSchema
       ),
       // The contact key, her erasure and pause, her reply.
       index('idx_broadcast_recipients_contact').on(table.organization_id, table.contact_id),
-      // The 90-day clean-up (WC-53, R50).
+      // The 90-day batch clean-up while SCALED_SWEEPS_ENABLED is off (WC-53, R50).
       index('idx_broadcast_recipients_created_at').on(table.created_at),
       check(
         'chk_broadcast_recipients_status',

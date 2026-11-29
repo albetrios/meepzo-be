@@ -1,8 +1,14 @@
-import { and, between, eq, inArray } from 'drizzle-orm';
+import { and, between, eq, gte, inArray, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import {
+  RESOURCE_QUOTA_LOCK_NAMESPACE,
+  acquireResourceQuotaLock,
+} from '@/infrastructure/database/resource-quota-lock.util.js';
+import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX } from './instagram-webhook-event.constants.js';
 import { instagram_webhook_event_keys } from './instagram-webhook-event-key.schema.js';
 
 /** One key the store function claims: the event key and the UTC day of Meta's time (`YYYY-MM-DD`). */
@@ -14,9 +20,10 @@ export interface InstagramWebhookEventKeyDay {
 }
 
 /**
- * Drizzle access to `app.instagram_webhook_event_keys` (routes-final § 5.B.3, WH20, WHC12): the one
- * write — claim a delivery's keys, so only the new ones get an event row — and the one read, the
- * same keys on nearby days (a repeat whose day moved). No routes, no reads by id, no updates; the keys go with their day part (the shared upkeep, ROUTE R49).
+ * Drizzle access to `app.instagram_webhook_event_keys` (routes-final § 5.B.3, WH20, WHC12): the
+ * write — claim a delivery's keys, so only the new ones get an event row — the read of the same keys
+ * on nearby days (a repeat whose day moved), and (fix-dm-engine-hardening) the per-key advisory
+ * lock around both (WH7), the marker reads (unsend WH5, erasure WH6) and the erasure marker's write. No routes, no reads by id, no updates; the keys go with their day part (the shared upkeep, ROUTE R49).
  *
  * @remarks
  * - **Algorithm:** one `INSERT … ON CONFLICT DO NOTHING RETURNING` on the primary key
@@ -72,6 +79,102 @@ export class InstagramWebhookEventKeyRepository {
           between(instagram_webhook_event_keys.event_day, fromDay, toDay),
         ),
       );
+  }
+
+  /**
+   * Takes a transaction-scoped advisory lock per event key of one account (fix-dm-engine-hardening
+   * WH7, F35), in sorted order so two deliveries never wait on each other in a circle: the store
+   * function's nearby-day look and its key insert then run one writer at a time per key — the second
+   * writer around UTC midnight sees the first one's key.
+   */
+  async lockEventKeys({
+    organizationId,
+    channelAccountId,
+    eventKeys,
+  }: {
+    /** `tenancy.organizations.id`. */
+    organizationId: number;
+    /** `app.channel_accounts.id`. */
+    channelAccountId: number;
+    eventKeys: readonly string[];
+  }): Promise<void> {
+    const sortedEventKeys = [...new Set(eventKeys)].sort((left, right) =>
+      left.localeCompare(right),
+    );
+    for (const eventKey of sortedEventKeys) {
+      await acquireResourceQuotaLock({
+        namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.INSTAGRAM_WEBHOOK_EVENT_KEY,
+        key: `${organizationId}:${channelAccountId}:${eventKey}`,
+        databaseHandle: this.db(),
+      });
+    }
+  }
+
+  /**
+   * When a marker key of one account was last saved since `sinceDay` (inclusive): the latest
+   * `received_at` of `eventKey` — the unsend marker (WH5) or her erasure marker (WH6) — or `null`
+   * when none.
+   */
+  async findLatestKeyReceivedAt({
+    organizationId,
+    channelAccountId,
+    eventKey,
+    sinceDay,
+  }: {
+    /** `tenancy.organizations.id`. */
+    organizationId: number;
+    /** `app.channel_accounts.id`. */
+    channelAccountId: number;
+    eventKey: string;
+    /** `YYYY-MM-DD`: the first day part read. */
+    sinceDay: string;
+  }): Promise<Date | null> {
+    const [row] = await this.db()
+      .select({
+        receivedAt: sql<Date | string | null>`max(${instagram_webhook_event_keys.received_at})`,
+      })
+      .from(instagram_webhook_event_keys)
+      .where(
+        and(
+          eq(instagram_webhook_event_keys.organization_id, organizationId),
+          eq(instagram_webhook_event_keys.channel_account_id, channelAccountId),
+          eq(instagram_webhook_event_keys.event_key, eventKey),
+          gte(instagram_webhook_event_keys.event_day, sinceDay),
+        ),
+      );
+    return row?.receivedAt == null ? null : new Date(row.receivedAt);
+  }
+
+  /**
+   * Saves her erasure marker (fix-dm-engine-hardening WH6, F30) in the erase's unit:
+   * `erased:<her Instagram id>` on her contact's account, filed under today's UTC day with
+   * `received_at` = now (a second erase the same day moves it). Her id stays only as long as her
+   * stored events keep it (8 days, the day part).
+   */
+  async insertErasureMarker({
+    organizationId,
+    contactId,
+    instagramUserId,
+  }: {
+    /** `tenancy.organizations.id`. */
+    organizationId: number;
+    /** `app.contacts.id` of the contact being erased. */
+    contactId: number;
+    /** Her Instagram id, still on the contact while the erase's steps run. */
+    instagramUserId: string;
+  }): Promise<void> {
+    await this.db().execute(sql`
+      INSERT INTO ${instagram_webhook_event_keys}
+        (organization_id, channel_account_id, event_key, event_day, received_at)
+      SELECT ${contacts.organization_id}, ${contacts.channel_account_id},
+             ${`${INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX}:${instagramUserId}`},
+             (now() AT TIME ZONE 'UTC')::date, now()
+        FROM ${contacts}
+       WHERE ${contacts.organization_id} = ${organizationId}
+         AND ${contacts.id} = ${contactId}
+      ON CONFLICT (organization_id, channel_account_id, event_key, event_day)
+      DO UPDATE SET received_at = excluded.received_at
+    `);
   }
 
   /**

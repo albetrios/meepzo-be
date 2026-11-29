@@ -4,6 +4,7 @@ import {
   readTombstonedCacheEntry,
 } from '@/infrastructure/cache/redis-tombstone-cache.util.js';
 import { recordReadCacheRequest } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   CACHE_INVALIDATION_TOMBSTONE_TTL_SECONDS,
   MESSAGE_MONTH_COUNT_CACHE_TTL_SECONDS,
@@ -122,8 +123,8 @@ export async function setCachedMessageMonthCount({
  * - **Failure modes:** swallowed and logged; the old count then expires with the 10 s TTL. A meter a
  *   few seconds behind authorizes nothing (the claim reads the slots), so no Sentry report.
  * - **Side effects:** one short-lived Redis key.
- * - **Notes:** the one writer is `MessageMonthCountService.addMessages` (the send's claim, ROUTE row
- *   R42). The 13-month delete (WC-54) removes past months only, which no copy holds.
+ * - **Notes:** called through {@link settleCachedMessageMonthCountAfterWrite} by the writers
+ *   (`MessageMonthCountService.addMessages`, the send's claim, ROUTE row R42, and the give-back). The 13-month delete (WC-54) removes past months only, which no copy holds.
  */
 export async function invalidateCachedMessageMonthCount(
   organizationPublicId: string,
@@ -133,4 +134,25 @@ export async function invalidateCachedMessageMonthCount(
     ttlSeconds: CACHE_INVALIDATION_TOMBSTONE_TTL_SECONDS,
     metricName: MESSAGE_MONTH_COUNT_CACHE_NAME,
   });
+}
+
+/**
+ * What a month-count write does to the cached copy after its commit (fix-dm-engine-hardening R6,
+ * SN5, D45): tombstone it while `BILLING_PERIOD_COUNTERS_ENABLED` is off; leave it to its 10 s TTL
+ * once it is on.
+ *
+ * @remarks
+ * - **Algorithm:** {@link invalidateCachedMessageMonthCount} when the flag is off, else nothing.
+ * - **Failure modes:** as {@link invalidateCachedMessageMonthCount} — swallowed.
+ * - **Side effects:** at most one short-lived Redis key.
+ * - **Notes:** the meter is a display and gate-1 hint; the cap stays exact in Postgres (the claim
+ *   reads the slots), so a copy up to {@link MESSAGE_MONTH_COUNT_CACHE_TTL_SECONDS} s behind
+ *   authorizes nothing. A tombstone on every claim and give-back made every busy organization's
+ *   next read a Postgres read. Callers: the claim, the give-back and `addMessages`.
+ */
+export async function settleCachedMessageMonthCountAfterWrite(
+  organizationPublicId: string,
+): Promise<void> {
+  if (env.BILLING_PERIOD_COUNTERS_ENABLED) return;
+  await invalidateCachedMessageMonthCount(organizationPublicId);
 }

@@ -31,8 +31,28 @@ import {
 } from './instagram-outgoing-message.constants.js';
 import { instagram_outgoing_messages } from './instagram-outgoing-message.schema.js';
 
+/**
+ * The fenced result save's guard (fix-dm-engine-hardening SNM2): the claim stamps `sending_at` and
+ * its attempt's `started_at` from one `now()`, so a save whose attempt start no longer matches
+ * `sending_at` (to the millisecond) belongs to an older claim — the repair settled it and a new
+ * claim took the row — and changes nothing. `null` = unfenced (the flag off, the repair).
+ */
+function sendingFenceCondition(fence: Date | null): SQL | undefined {
+  if (fence === null) return undefined;
+  return sql`date_trunc('milliseconds', ${instagram_outgoing_messages.sending_at}) = ${fence.toISOString()}::timestamptz`;
+}
+
 /** One `app.instagram_outgoing_messages` row as Drizzle reads it. */
 export type InstagramOutgoingMessageRow = typeof instagram_outgoing_messages.$inferSelect;
+
+/** One parked fast message to wake (fix-dm-engine-hardening SN6): what its ticket names. */
+export interface InstagramParkedFastMessageRow {
+  public_id: string;
+  channel_account_public_id: string;
+  automation_run_started_at: Date;
+  tries: number;
+  asks: number;
+}
 
 /** A message's key: its public id and its split key (tickets carry both, SN17). */
 export interface InstagramOutgoingMessageKey {
@@ -340,6 +360,7 @@ export class InstagramOutgoingMessageRepository {
     row,
     values,
     isAskedAgain,
+    isFenced = false,
   }: {
     row: InstagramOutgoingMessageRow;
     values: Pick<
@@ -347,6 +368,12 @@ export class InstagramOutgoingMessageRepository {
       'lane' | 'channel' | 'notBefore' | 'versionNumber' | 'wordingNumber'
     >;
     isAskedAgain: boolean;
+    /**
+     * The fenced send (fix-dm-engine-hardening SNM2, SNM9): every reopen adds to `asks` — the reopen
+     * counter a fast ticket's job id carries — and Meta's old id is cleared, so the new send's id
+     * write is never mistaken for a second delivery.
+     */
+    isFenced?: boolean | undefined;
   }): Promise<InstagramOutgoingMessageRow | null> {
     const [updated] = await this.db()
       .update(instagram_outgoing_messages)
@@ -360,9 +387,11 @@ export class InstagramOutgoingMessageRepository {
         wording_number: values.wordingNumber,
         sent_at: null,
         tries: 0,
-        asks: isAskedAgain
-          ? sql`${instagram_outgoing_messages.asks} + 1`
-          : instagram_outgoing_messages.asks,
+        asks:
+          isAskedAgain || isFenced
+            ? sql`${instagram_outgoing_messages.asks} + 1`
+            : instagram_outgoing_messages.asks,
+        ...(isFenced ? { instagram_message_id: null } : {}),
         updated_at: sql`now()`,
       })
       .where(
@@ -489,6 +518,7 @@ export class InstagramOutgoingMessageRepository {
     instagramMessageId,
     errorCode,
     errorSubcode,
+    fence = null,
   }: {
     key: InstagramOutgoingMessageKey;
     status: InstagramOutgoingMessageFinalStatus;
@@ -496,13 +526,19 @@ export class InstagramOutgoingMessageRepository {
     instagramMessageId: string | null;
     errorCode: number | null;
     errorSubcode: number | null;
+    /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
+    fence?: Date | null | undefined;
   }): Promise<InstagramOutgoingMessageRow | null> {
     const [row] = await this.db()
       .update(instagram_outgoing_messages)
       .set({
         status,
         reason,
-        instagram_message_id: instagramMessageId,
+        // Fenced: Meta's id was written first (SNM2) and is never cleared by the save.
+        instagram_message_id:
+          fence === null
+            ? instagramMessageId
+            : sql`coalesce(${instagram_outgoing_messages.instagram_message_id}, ${instagramMessageId})`,
         error_code: errorCode,
         error_subcode: errorSubcode,
         sending_at: null,
@@ -515,6 +551,7 @@ export class InstagramOutgoingMessageRepository {
           eq(instagram_outgoing_messages.public_id, key.publicId),
           eq(instagram_outgoing_messages.automation_run_started_at, key.automationRunStartedAt),
           eq(instagram_outgoing_messages.status, 'sending'),
+          sendingFenceCondition(fence),
         ),
       )
       .returning();
@@ -542,12 +579,18 @@ export class InstagramOutgoingMessageRepository {
     notBefore,
     errorCode,
     errorSubcode,
+    fence = null,
+    isConnectionFailure = false,
   }: {
     key: InstagramOutgoingMessageKey;
     isTryUsed: boolean;
     notBefore: Date;
     errorCode: number | null;
     errorSubcode: number | null;
+    /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
+    fence?: Date | null | undefined;
+    /** A sure "not sent" (fix-dm-engine-hardening SN8): `connection_failures` + 1, the backoff's count. */
+    isConnectionFailure?: boolean | undefined;
   }): Promise<InstagramOutgoingMessageRow | null> {
     const [row] = await this.db()
       .update(instagram_outgoing_messages)
@@ -559,12 +602,102 @@ export class InstagramOutgoingMessageRepository {
         tries: isTryUsed
           ? sql`${instagram_outgoing_messages.tries} + 1`
           : instagram_outgoing_messages.tries,
+        connection_failures: isConnectionFailure
+          ? sql`least(${instagram_outgoing_messages.connection_failures} + 1, 32767)`
+          : instagram_outgoing_messages.connection_failures,
         error_code: errorCode,
         error_subcode: errorSubcode,
         updated_at: sql`now()`,
       })
-      .where(and(this.whereKey(key), eq(instagram_outgoing_messages.status, 'sending')))
+      .where(
+        and(
+          this.whereKey(key),
+          eq(instagram_outgoing_messages.status, 'sending'),
+          sendingFenceCondition(fence),
+        ),
+      )
       .returning();
+    return row ?? null;
+  }
+
+  /**
+   * Meta's id written first, in its own commit (fix-dm-engine-hardening SNM2) — never fenced: a
+   * message without an id takes it; an `unknown` one becomes `sent` with it. Answers the row when it
+   * changed, else `null` (an id already there — the caller compares it, net 1 — or a message that
+   * went back to waiting or ended otherwise).
+   */
+  async writeProviderMessageId({
+    key,
+    providerMessageId,
+  }: {
+    key: InstagramOutgoingMessageKey;
+    providerMessageId: string;
+  }): Promise<InstagramOutgoingMessageRow | null> {
+    const isUnknown = sql`${instagram_outgoing_messages.status} = 'unknown'`;
+    const [row] = await this.db()
+      .update(instagram_outgoing_messages)
+      .set({
+        instagram_message_id: providerMessageId,
+        status: sql`CASE WHEN ${isUnknown} THEN 'sent' ELSE ${instagram_outgoing_messages.status} END`,
+        reason: sql`CASE WHEN ${isUnknown} THEN NULL ELSE ${instagram_outgoing_messages.reason} END`,
+        sent_at: sql`CASE WHEN ${isUnknown} THEN now() ELSE ${instagram_outgoing_messages.sent_at} END`,
+        updated_at: sql`now()`,
+      })
+      .where(
+        and(
+          this.whereKey(key),
+          isNull(instagram_outgoing_messages.instagram_message_id),
+          inArray(instagram_outgoing_messages.status, ['sending', 'sent', 'unknown']),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  /**
+   * A waiting message proved delivered by a held echo of its earlier send (SNM5, net 3): `sent` with
+   * the echo's id, never sent again. Answers the row, or `null` when it no longer waits.
+   */
+  async markWaitingSent({
+    key,
+    instagramMessageId,
+  }: {
+    key: InstagramOutgoingMessageKey;
+    instagramMessageId: string;
+  }): Promise<InstagramOutgoingMessageRow | null> {
+    const [row] = await this.db()
+      .update(instagram_outgoing_messages)
+      .set({
+        status: 'sent',
+        reason: null,
+        instagram_message_id: instagramMessageId,
+        not_before: null,
+        sent_at: sql`now()`,
+        updated_at: sql`now()`,
+      })
+      .where(and(this.whereKey(key), eq(instagram_outgoing_messages.status, 'waiting')))
+      .returning();
+    return row ?? null;
+  }
+
+  /** One message of the organization by its internal id (an attempt names it), or `null`. */
+  async findById({
+    organizationId,
+    id,
+  }: {
+    organizationId: number;
+    id: number;
+  }): Promise<InstagramOutgoingMessageRow | null> {
+    const [row] = await this.db()
+      .select()
+      .from(instagram_outgoing_messages)
+      .where(
+        and(
+          eq(instagram_outgoing_messages.organization_id, organizationId),
+          eq(instagram_outgoing_messages.id, id),
+        ),
+      )
+      .limit(1);
     return row ?? null;
   }
 
@@ -1422,6 +1555,83 @@ export class InstagramOutgoingMessageRepository {
       contactId: Number(row.contact_id),
       messageNumber: Number(row.message_number ?? 1),
       broadcastStatus: String(row.broadcast_status),
+    }));
+  }
+
+  /**
+   * Which of these lanes of the account have a waiting message that may go now
+   * (fix-dm-engine-hardening SN10: only a held lane with work is woken, so two idle lanes never
+   * hand the test to each other in a loop). One probe per lane on `idx_instagram_outgoing_messages_pick`.
+   */
+  async listLanesWithDueWork({
+    organizationId,
+    channelAccountId,
+    lanes,
+    now,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    lanes: readonly InstagramSendLane[];
+    now: Date;
+  }): Promise<InstagramSendLane[]> {
+    if (lanes.length === 0) return [];
+    const rows = await this.db()
+      .selectDistinct({ lane: instagram_outgoing_messages.lane })
+      .from(instagram_outgoing_messages)
+      .where(
+        and(
+          eq(instagram_outgoing_messages.organization_id, organizationId),
+          eq(instagram_outgoing_messages.channel_account_id, channelAccountId),
+          inArray(instagram_outgoing_messages.lane, [...lanes]),
+          eq(instagram_outgoing_messages.status, 'waiting'),
+          sql`(${instagram_outgoing_messages.not_before} IS NULL OR ${instagram_outgoing_messages.not_before} <= ${now.toISOString()}::timestamptz)`,
+        ),
+      );
+    return rows.map((row) => row.lane as InstagramSendLane);
+  }
+
+  /**
+   * The organization's oldest fast messages that wait and may go now, across its free accounts whose
+   * fast lane holds no stop or a stop already over (fix-dm-engine-hardening SN6, WC-20) — the ones a refused fast ticket
+   * left parked, woken when a fast place comes free. At most `limit`, oldest `not_before` first.
+   *
+   * @remarks
+   * One lateral read per fast lane over `idx_instagram_outgoing_messages_pick` (account, lane, `not_before`,
+   * waiting rows only), so the cost is the organization's accounts, never its message history.
+   */
+  async listParkedFastMessages({
+    organizationId,
+    now,
+    limit,
+  }: {
+    organizationId: number;
+    now: Date;
+    limit: number;
+  }): Promise<InstagramParkedFastMessageRow[]> {
+    const result = await this.db().execute(sql`
+      SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
+        m.tries, m.asks
+      FROM app.instagram_send_lanes l
+      JOIN app.channel_accounts a
+        ON a.organization_id = l.organization_id AND a.id = l.channel_account_id
+      CROSS JOIN LATERAL (
+        SELECT w.public_id, w.automation_run_started_at, w.tries, w.asks, w.not_before
+        FROM ${instagram_outgoing_messages} AS w
+        WHERE w.organization_id = l.organization_id AND w.channel_account_id = l.channel_account_id
+          AND w.lane = 'fast' AND w.status = 'waiting'
+          AND (w.not_before IS NULL OR w.not_before <= ${now.toISOString()}::timestamptz)
+        ORDER BY w.not_before
+        LIMIT ${limit}) m
+      WHERE l.organization_id = ${organizationId} AND l.lane = 'fast'
+        AND (l.stop_reason IS NULL OR l.stop_until <= ${now.toISOString()}::timestamptz)
+        AND a.paused_at IS NULL AND a.suspended_at IS NULL AND a.plan_stop_reason IS NULL
+      ORDER BY m.not_before
+      LIMIT ${limit}`);
+    return rowsOf<InstagramParkedFastMessageRow>(result).map((row) => ({
+      ...row,
+      automation_run_started_at: new Date(row.automation_run_started_at),
+      tries: Number(row.tries),
+      asks: Number(row.asks),
     }));
   }
 

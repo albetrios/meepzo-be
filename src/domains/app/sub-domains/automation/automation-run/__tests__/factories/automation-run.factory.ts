@@ -1,9 +1,12 @@
 import { asc, eq } from 'drizzle-orm';
+import type { RepairDutyOutcome } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { automation_run_events } from '@/domains/app/sub-domains/automation/automation-run/automation-run-event.schema.js';
 import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
 import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
+import type { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
+import { runAutomationRunWaitExpiryDuty } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 
 /** One `app.automation_runs` row as the fixtures write and read it. */
@@ -190,4 +193,27 @@ export async function readOpenRunKeys(organizationId: number): Promise<string[]>
     .where(eq(automation_run_open_keys.organization_id, organizationId))
     .orderBy(asc(automation_run_open_keys.automation_id), asc(automation_run_open_keys.contact_id));
   return rows.map((row) => `${row.automation_id}:${row.contact_id}:${row.automation_run_id}`);
+}
+
+/**
+ * One round of the every-minute wait-expiry duty with an unlimited budget, as the repair worker runs
+ * it (fix-dm-engine-hardening R13, AU2) — it ends the runs whose wait passed 7 days by the database's
+ * `now()`, so a test ages the wait ({@link ageRunWait}) instead of moving the clock.
+ */
+export function runWaitExpiryDutyRound(
+  runService: Pick<AutomationRunService, 'expireWaitingRuns'>,
+): Promise<RepairDutyOutcome> {
+  return runAutomationRunWaitExpiryDuty({
+    context: { now: new Date(), isBudgetSpent: () => false },
+    runService,
+    runInDatabaseSlot: (callback) => callback(),
+  });
+}
+
+/** Moves a run's wait start `days` days into the past, as the operator. */
+export async function ageRunWait({ runId, days }: { runId: number; days: number }): Promise<void> {
+  await getOperatorDatabase()
+    .update(automation_runs)
+    .set({ waiting_since_at: new Date(Date.now() - days * 24 * 60 * 60 * 1000) })
+    .where(eq(automation_runs.id, runId));
 }

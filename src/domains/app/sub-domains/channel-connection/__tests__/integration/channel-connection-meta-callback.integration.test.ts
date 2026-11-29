@@ -4,7 +4,7 @@ import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
-import { getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
+import { env, getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { META_CALLBACK_BODY_LIMIT_BYTES } from '@/shared/constants/limits.constants.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -120,14 +120,19 @@ describe('Meta callbacks (deauthorize, data deletion)', () => {
   let app: FastifyInstance;
   let team: InstagramTeamFixture;
   let appSecret: string;
+  // The launch's direct revoke: pinned to META_CALLBACK_VERIFY_ENABLED off — the verify-before-
+  // revoke path (fix-dm-engine-hardening R20) has its own suite.
+  const savedCallbackVerify = env.META_CALLBACK_VERIFY_ENABLED;
 
   beforeAll(async () => {
+    env.META_CALLBACK_VERIFY_ENABLED = false;
     ({ app } = await createTestApp());
     appSecret = getEnv().META_APP_SECRET as string;
     expect(appSecret).toBeTruthy();
   });
 
   afterAll(async () => {
+    env.META_CALLBACK_VERIFY_ENABLED = savedCallbackVerify;
     await app.close();
   });
 

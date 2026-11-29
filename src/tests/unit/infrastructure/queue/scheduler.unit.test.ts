@@ -54,7 +54,7 @@ describe('infrastructure queue scheduler', () => {
   it('getScheduledJobs returns audit, session, stripe retention, audit export, tombstone retention, membership invitation expiry, idempotency, dlq depth, mail sweeper, upload pending sweep, stripe reclaim, webhook delivery reclaim, and audit-outbox drain jobs', async () => {
     const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const scheduledJobs = getScheduledJobs();
-    expect(scheduledJobs).toHaveLength(63);
+    expect(scheduledJobs).toHaveLength(70);
     expect(scheduledJobs.map((job) => job.queueName)).toEqual([
       'audit-retention',
       'audit-outbox-drain',
@@ -69,6 +69,9 @@ describe('infrastructure queue scheduler', () => {
       'channel-connection-token-check',
       // feat-instagram-dm-sending WC-25 (R40): the 10-minute webhook subscription sweep rides it too
       // (job `sweep-instagram-webhook-subscriptions`; the launch daily check is retired).
+      'channel-connection-token-check',
+      // fix-dm-engine-hardening CC4 (WC-21): the every-minute paced callback checks ride it too
+      // (job `work-channel-connection-checks`).
       'channel-connection-token-check',
       // feat-instagram-dm-sending WC-55 (R49): the partition upkeep's daily make and hourly drop —
       // webhook events and keys, attempts, messages, comment logs, run events and runs expire by
@@ -127,14 +130,31 @@ describe('infrastructure queue scheduler', () => {
       'instagram-webhook',
       'notification',
       // feat-instagram-dm-sending R47 (SN6, P94): the repair duties, one scheduler each, every
-      // minute, all twelve on the repair queue (the R47 × R48 merge; feat-instagram-inbox R11 added
-      // the inbox upkeep).
-      ...Array.from({ length: 12 }, () => 'instagram-sending-repair'),
+      // minute, all on the repair queue (the R47 × R48 merge) — R47's eleven, fix-dm-engine-hardening
+      // R5's fold, R11's bulk-action resume, R12's audience resume, R13's 7-day run expiry and R14's
+      // missed-comment sweep, and feat-instagram-inbox R11's inbox upkeep.
+      ...Array.from({ length: 17 }, () => 'instagram-sending-repair'),
       // feat-instagram-dm-sending R48: the watches on the repair queue — the outage watch every
-      // 10 s, the Live check every minute, the waiting estimate every 10 minutes.
+      // 10 s, the Live check every minute, the waiting estimate every 10 minutes; then the
+      // synthetic DM canary's pass every 10 minutes (fix-dm-engine-hardening R8b, WC-2).
       'instagram-sending-repair',
       'instagram-sending-repair',
       'instagram-sending-repair',
+      'instagram-sending-repair',
+    ]);
+  });
+
+  it('runs the synthetic DM canary every 10 minutes on the repair queue (fix-dm-engine-hardening R8b, WC-2)', async () => {
+    const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
+    const canary = getScheduledJobs().filter(
+      (scheduledJob) => scheduledJob.jobName === 'canary-pass',
+    );
+    expect(canary).toEqual([
+      expect.objectContaining({
+        queueName: 'instagram-sending-repair',
+        schedulerId: 'instagram-canary-pass',
+        cronPattern: '*/10 * * * *',
+      }),
     ]);
   });
 
@@ -160,7 +180,12 @@ describe('infrastructure queue scheduler', () => {
         ['instagram-sending-repair', 'repair-broadcast-start'],
         ['instagram-sending-repair', 'repair-broadcast-end'],
         ['instagram-sending-repair', 'repair-tag-event-pickup'],
+        ['instagram-sending-repair', 'repair-tag-count-fold'],
         ['instagram-sending-repair', 'repair-open-run-keys'],
+        ['instagram-sending-repair', 'repair-bulk-action-resume'],
+        ['instagram-sending-repair', 'repair-broadcast-audience-resume'],
+        ['instagram-sending-repair', 'repair-run-wait-expiry'],
+        ['instagram-sending-repair', 'repair-missed-comment-sweep'],
         ['instagram-sending-repair', 'repair-inbox-upkeep'],
       ].map(([queueName, jobName]) => [queueName, jobName, `instagram-${jobName}`, '* * * * *']),
     );
@@ -438,21 +463,24 @@ describe('infrastructure queue scheduler', () => {
   it('registerScheduledJobs registers one repeatable job per cleanup queue when enabled', async () => {
     const { registerScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const schedulerHandle = await registerScheduledJobs();
-    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(63);
-    // Each scheduled job opens one Queue for upsert (61) + the reconcile pass opens one Queue per
+    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(70);
+    // Each scheduled job opens one Queue for upsert (70) + the reconcile pass opens one Queue per
     // unique queue name (37 — the channel connection token-check sweep (with the 10-minute webhook
-    // subscription sweep, R40), the plan-state check, the export reclaim, the weekly summary's sweep
+    // subscription sweep, R40, and the paced callback checks of fix-dm-engine-hardening R20), the plan-state check, the export reclaim, the weekly summary's sweep
     // on the notification queue (R53) and the Instagram stuck-event pick-up ride queues no other
     // cron uses; the missed-comment sweep, the past-comments watch, the "next post" linking sweep,
-    // the owners' problem emails, the month notices' check, the team inbox's window-closing check and the insight snapshot sweep (feat-instagram-insights WC-1)
-    // (feat-instagram-inbox R12) ride the pick-up's queue; the sending
-    // repair queue carries seventeen duties (R52's two, R48's three watches, R47's twelve); the
+    // the owners' problem emails, the month notices' check, the team inbox's window-closing check
+    // (feat-instagram-inbox R12) and the insight snapshot sweep (feat-instagram-insights WC-1) ride
+    // the pick-up's queue; the sending repair queue carries twenty-three duties (R52's two, R48's
+    // three watches, R47's eleven, the tag-count fold of fix-dm-engine-hardening R5, the canary of
+    // R8b, the bulk-action resume of R11, the audience resume of R12, the 7-day run expiry of R13,
+    // the missed-comment sweep of R14 and the inbox upkeep of feat-instagram-inbox R11); the
     // partition upkeep's make and drop and the plain-table clean-up share one queue, R49 and R50), each closed in its own loop
     // iteration. The upsert queues are closed as soon as registration ends — not held open for the
     // life of the process.
-    expect(queueCloseMock).toHaveBeenCalledTimes(100);
+    expect(queueCloseMock).toHaveBeenCalledTimes(107);
     await schedulerHandle.close();
-    expect(queueCloseMock).toHaveBeenCalledTimes(100);
+    expect(queueCloseMock).toHaveBeenCalledTimes(107);
   });
 
   it('registerScheduledJobs does not instantiate queues when SCHEDULER_ENABLED is false', async () => {

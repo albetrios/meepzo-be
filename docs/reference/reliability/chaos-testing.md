@@ -85,6 +85,25 @@ flowchart LR
   Api --> RedisListen --> Redis
 ```
 
+## DM send engine scenarios (fix-dm-engine-hardening D13, AC-5)
+
+Three files prove the send engine's fence under faults. Each turns on `SEND_FENCE_ENABLED`,
+`FAIR_SENDING_ENABLED` and `BILLING_PERIOD_COUNTERS_ENABLED` on the parsed `env` (the chaos
+bootstrap leaves them to the env file) and restores them after; Meta is always nock, never a real
+host. Shared fixtures live in
+[`src/tests/chaos/helpers/instagram-send-chaos.ts`](../../../src/tests/chaos/helpers/instagram-send-chaos.ts);
+the real send core comes from the domain's `buildLaneHarness`.
+
+| File | Fault | What it proves |
+| --- | --- | --- |
+| `instagram-send-deploy-drain.chaos.test.ts` | The real slow-lane BullMQ worker shut down as `src/worker.ts` does (`startShutdownBudget()` + `drainWorkerHandles()`, a 4 s budget), then the Postgres listener disabled (the pools close) | A call in flight finishes and is saved; a committed claim whose call had not begun, a compose and a late ticket stay `waiting` (no `unknown`, AC-7); a call that outlives the budget is settled `unknown` by the repair and proved `sent` by Meta's echo; the next deploy sends the rest — each DM once, counted once |
+| `instagram-send-postgres-failover.chaos.test.ts` | Postgres cut from inside the faked Meta call (after Meta got it, before its answer is saved) | A failover inside the 1, 2, 4, 8 s ladder: Meta's id is recorded on the attempt and the message, no second send, no Meta circuit class opens (D59). A longer one: `sending` → `unknown` at the lease's end, the held echo records the id (net 2), nothing resent |
+| `instagram-send-redis-loss.chaos.test.ts` | Redis cut after gate 1 took a DM's place, then Redis back empty | The DM goes; with Redis away gate 1 fails open and Postgres's gate 2 holds the hour limit; the "Redis lost" watch (`runWorkerRedisWatchTick`) rebuilds gate 1's semaphore from Postgres's minute counts (D58) |
+
+`instagram-send-deploy-drain` obliterates the `instagram-send-slow` queue under the harness's own
+`<product>:test:` prefix before and after it runs; `instagram-send-redis-loss` empties the cache
+client's test namespace with `cleanupTestRedis()` (BullMQ keys stay) to stand for a replaced Redis.
+
 ## Log signals to watch
 
 | Area                    | Log message (Pino)                                   |
@@ -95,6 +114,9 @@ flowchart LR
 | Idempotency cardinality | `idempotency.cache.cardinality.high` / `.critical`   |
 | Circuit breaker Redis   | `circuit-breaker.redis.(get\|set).failed`            |
 | Webhook delivery worker | `webhook.delivery.completed` / BullMQ retry counters |
+| Send engine drain       | `worker.shutdown.started_work`, `app.instagram_send.drained_before_call`, `app.instagram_send.ticket_drained` |
+| Send engine saves       | `app.instagram_send.step_failed` (`what: meta id`), `app.instagram_send.result_save_failed` |
+| Gate 1 / Redis lost     | `app.instagram_send.gate_one_failed`, `worker.redis_watch.rebuilt`, `app.instagram_watch.gate_one_rebuilt` |
 
 ## Commands summary
 

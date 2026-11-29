@@ -70,7 +70,10 @@ export interface MessageMonthLineResult {
 export class MessageMonthNoticeService {
   constructor(
     private readonly monthCountRepository: MessageMonthCountRepository,
-    private readonly monthCountService: Pick<MessageMonthCountService, 'readMonthLimit'>,
+    private readonly monthCountService: Pick<
+      MessageMonthCountService,
+      'readMonthLimit' | 'readMonthPeriod'
+    >,
     private readonly organizationService: Pick<OrganizationService, 'findOrganizationByPublicId'>,
   ) {}
 
@@ -87,6 +90,8 @@ export class MessageMonthNoticeService {
   }): Promise<MessageMonthLineResult> {
     const limit = await this.monthCountService.readMonthLimit(scope);
     if (limit === null) return { line: null, notifiedCount: 0 };
+    // The period is read before the unit (billing opens its own context), D42.
+    const period = await this.monthCountService.readMonthPeriod(scope);
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -94,7 +99,7 @@ export class MessageMonthNoticeService {
           scope.organizationPublicId,
         );
         if (!organization) return { line: null, notifiedCount: 0 };
-        const month = await this.monthCountRepository.readMonth(organization.id);
+        const month = await this.monthCountRepository.readMonth(organization.id, period);
         if (month === null) return { line: null, notifiedCount: 0 };
         const line = decideMessageMonthLine({ used: month.used, limit });
         if (line === null) return { line, notifiedCount: 0 };

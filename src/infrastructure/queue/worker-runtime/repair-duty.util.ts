@@ -1,4 +1,8 @@
-import { recordRepairDutyRound } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
+import {
+  endRepairDutyRound,
+  recordRepairDutyRound,
+  startRepairDutyRound,
+} from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 /**
@@ -61,12 +65,15 @@ export interface RepairDutyGate {
  *
  * @remarks
  * - **Algorithm:** (1) when `gate` is given, `mayTakeTickets()` — refused → the round is skipped
- *   (the next minute asks again); (2) the duty runs with the round's `now` and a budget check; (3)
- *   the round time and backlog go to `repair_duty_round_seconds` / `repair_duty_backlog`, and a
- *   round that changed something logs its counts (ids and counts only, never text).
+ *   (the next minute asks again); (2) the round's start is noted for `repair_duty_seconds_behind`
+ *   (fix-dm-engine-hardening R1 — it grows at each scrape while the round runs, so a hung round is
+ *   seen), then the duty runs with the round's `now` and a budget check; (3) the round time and
+ *   backlog go to `repair_duty_round_seconds` / `repair_duty_backlog` and its end to the lag
+ *   gauge, and a round that changed something logs its counts (ids and counts only, never text).
  * - **Failure modes:** the duty's error propagates (BullMQ records the failed run; the next minute's
- *   run starts afresh) — a duty never retries inside the round.
- * - **Side effects:** the duty's; the two metrics; one log line.
+ *   run starts afresh) — a duty never retries inside the round; a failed round counts as behind on
+ *   the lag gauge.
+ * - **Side effects:** the duty's; the three metrics; one log line.
  * - **Notes:** idempotent by construction of each duty — a second run right after the first finds
  *   nothing due. `clock` and `budgetMilliseconds` are injectable for tests.
  */
@@ -87,12 +94,31 @@ export async function runRepairDutyRound({
   if (gate !== null && !(await gate.mayTakeTickets())) {
     return { duty, done: 0, backlog: 0, roundMilliseconds: 0, skipped: 'not_allowed' };
   }
-  const outcome = await run({
-    now: new Date(startedAt),
-    isBudgetSpent: () => clock() - startedAt >= budgetMilliseconds,
-  });
+  // R1: the lag gauge grows while this round runs, so a round that hangs is seen at the scrape.
+  startRepairDutyRound({ duty, nowMilliseconds: startedAt });
+  let outcome: RepairDutyOutcome;
+  try {
+    outcome = await run({
+      now: new Date(startedAt),
+      isBudgetSpent: () => clock() - startedAt >= budgetMilliseconds,
+    });
+  } catch (error) {
+    // A failed round did not catch up: its duty counts as behind from this round's start on.
+    endRepairDutyRound({
+      duty,
+      isCaughtUp: false,
+      roundStartedAtMilliseconds: startedAt,
+      nowMilliseconds: clock(),
+    });
+    throw error;
+  }
   const roundMilliseconds = clock() - startedAt;
-  recordRepairDutyRound({ duty, roundSeconds: roundMilliseconds / 1000, backlog: outcome.backlog });
+  recordRepairDutyRound({
+    duty,
+    roundSeconds: roundMilliseconds / 1000,
+    backlog: outcome.backlog,
+    nowMilliseconds: clock(),
+  });
   if (outcome.done > 0 || outcome.backlog > 0) {
     logger.info(
       { duty, done: outcome.done, backlog: outcome.backlog, roundMilliseconds },

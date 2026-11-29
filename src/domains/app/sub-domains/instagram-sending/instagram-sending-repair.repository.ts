@@ -1,11 +1,15 @@
+import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import { sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import { env } from '@/shared/config/env.config.js';
+import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   INSTAGRAM_SENDING_REPAIR_SETTINGS,
+  INSTAGRAM_TESTABLE_STOP_REASONS,
   type InstagramSendLane,
 } from './instagram-sending.constants.js';
 import type { InstagramOutgoingMessageType } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
@@ -13,6 +17,26 @@ import type { InstagramOutgoingMessageType } from './instagram-outgoing-message/
 /** The rows of a raw `execute` — postgres-js answers an array, node-postgres `{ rows }`. */
 function rowsOf<Row>(result: unknown): Row[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Row[];
+}
+
+/**
+ * A message `sending` past its lease with the facts of its claim's attempt (fix-dm-engine-hardening
+ * SNM6): the attempt's key, whether its Meta call began and Meta's id. Attempt columns are `null`
+ * when the claim wrote no attempt row the read can find.
+ */
+export interface InstagramRepairStuckMessageRow extends InstagramRepairMessageRow {
+  attempt_id: number | null;
+  attempt_started_at: Date | null;
+  count_group: string | null;
+  call_started_at: Date | null;
+  provider_message_id: string | null;
+}
+
+/** One held echo the echo duty works (fix-dm-engine-hardening WC-9). */
+export interface InstagramRepairHeldEchoRow {
+  id: number;
+  organization_id: number;
+  organization_public_id: string;
 }
 
 /** One lane a repair read found, with the public ids its ticket names (K8). */
@@ -38,6 +62,8 @@ export interface InstagramRepairMessageRow {
   automation_run_started_at: Date;
   message_type: InstagramOutgoingMessageType;
   tries: number;
+  /** The reopen counter (fix-dm-engine-hardening SNM9: the fast ticket's job id). */
+  asks: number;
   instagram_message_id: string | null;
   /** The account's plan stop, when the read asks for it (the 7-day expiry's `plan_limit`). */
   plan_stop_reason: string | null;
@@ -81,11 +107,25 @@ const ACCOUNT_JOIN = sql`
 const LANE_COLUMNS = sql`
   l.id AS lane_id, l.organization_id, o.public_id AS organization_public_id, l.channel_account_id,
   a.public_id AS channel_account_public_id, l.lane, l.turn_number, l.working_turn`;
-const ACCOUNT_FREE = sql`a.paused_at IS NULL AND a.suspended_at IS NULL AND o.deleted_at IS NULL`;
+const ACCOUNT_FREE_TODAY = sql`a.paused_at IS NULL AND a.suspended_at IS NULL AND o.deleted_at IS NULL`;
+
+/**
+ * A free account of a workable organization — with `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening
+ * SN13, K12, read at call time) the organization must also be active and not being erased, so the
+ * duties never wake or re-ticket a suspended, deleted or erased organization's lanes.
+ */
+function accountFree(): ReturnType<typeof sql> {
+  return env.FAIR_SENDING_ENABLED
+    ? sql`${ACCOUNT_FREE_TODAY} AND ${ORGANIZATION_ACTIVE_CONDITION}`
+    : ACCOUNT_FREE_TODAY;
+}
+
+/** The testable stop groups as a Postgres text array (constants, never input). */
+const TESTABLE_STOP_REASONS_ARRAY = sql`ARRAY[${sqlLiteralList(INSTAGRAM_TESTABLE_STOP_REASONS)}]::varchar[]`;
 const MESSAGE_COLUMNS = sql`
   m.id, m.public_id, m.organization_id, o.public_id AS organization_public_id, m.channel_account_id,
   a.public_id AS channel_account_public_id, m.automation_run_started_at, m.message_type, m.tries,
-  m.instagram_message_id`;
+  m.asks, m.instagram_message_id`;
 
 /**
  * The repair duties' reads and writes over the send tables (feat-instagram-dm-sending § 6 SN6,
@@ -117,7 +157,10 @@ export class InstagramSendingRepairRepository {
 
   /**
    * Slow, reply and broadcast lanes whose turn is over a minute late (WC-13): free and due, or
-   * stopped with a stop that ended — of an account neither paused nor suspended.
+   * stopped with a stop that ended — of an account neither paused nor suspended. With
+   * `FAIR_SENDING_ENABLED` a stopped lane is left to {@link listHeldLanesToWake} (only with work and
+   * the account's test free, fix-dm-engine-hardening SN10), so an idle held lane is never re-ticketed
+   * every minute.
    */
   async listLateLanes({
     lateBefore,
@@ -131,11 +174,47 @@ export class InstagramSendingRepairRepository {
     return this.rows<InstagramRepairLaneRow>(sql`
       SELECT ${LANE_COLUMNS}
       FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
-      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${ACCOUNT_FREE}
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND ((l.state IN ('ready', 'sleeping') AND l.stop_reason IS NULL
               AND l.next_run_at <= ${lateBefore.toISOString()}::timestamptz)
-          OR (l.state = 'stopped' AND l.stop_reason IS NOT NULL
+          OR (${env.FAIR_SENDING_ENABLED ? sql`false` : sql`true`}
+              AND l.state = 'stopped' AND l.stop_reason IS NOT NULL
               AND l.stop_until <= ${lateBefore.toISOString()}::timestamptz))
+      ORDER BY l.id
+      LIMIT ${limit}`);
+  }
+
+  /**
+   * Held lanes to wake (fix-dm-engine-hardening SN10, WC-15, D18): slow, reply and broadcast lanes
+   * stopped by a testable stop whose time is over, of a free account of a workable organization
+   * whose one test is free (no claim, or its time ran out), with a waiting message that may go now —
+   * the account's test is then taken by a lane that has something to send.
+   */
+  async listHeldLanesToWake({
+    now,
+    afterLaneId,
+    limit,
+  }: {
+    now: Date;
+    afterLaneId: number;
+    limit: number;
+  }): Promise<InstagramRepairLaneRow[]> {
+    const at = sql`${now.toISOString()}::timestamptz`;
+    return this.rows<InstagramRepairLaneRow>(sql`
+      SELECT ${LANE_COLUMNS}
+      FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
+      JOIN app.instagram_send_lanes t
+        ON t.organization_id = l.organization_id AND t.channel_account_id = l.channel_account_id
+       AND t.lane = 'slow'
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
+        AND l.state = 'stopped' AND l.stop_reason = ANY(${TESTABLE_STOP_REASONS_ARRAY})
+        AND l.stop_until <= ${at}
+        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND (t.testing_until IS NULL OR t.testing_until <= ${at})
+        AND EXISTS (
+          SELECT 1 FROM app.instagram_outgoing_messages m
+          WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane
+            AND m.status = 'waiting' AND (m.not_before IS NULL OR m.not_before <= ${at}))
       ORDER BY l.id
       LIMIT ${limit}`);
   }
@@ -156,7 +235,7 @@ export class InstagramSendingRepairRepository {
     return this.rows<InstagramRepairLaneRow>(sql`
       SELECT ${LANE_COLUMNS}
       FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
-      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${ACCOUNT_FREE}
+      WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND l.state IN ('ready', 'sleeping') AND l.next_run_at IS NULL AND l.stop_reason IS NULL
         AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
         AND EXISTS (
@@ -206,7 +285,7 @@ export class InstagramSendingRepairRepository {
       ${ACCOUNT_JOIN}
       WHERE m.status = 'waiting' AND m.lane = 'fast' AND m.id > ${afterId}
         AND coalesce(m.not_before, m.created_at) <= ${lateBefore.toISOString()}::timestamptz
-        AND ${ACCOUNT_FREE} AND a.plan_stop_reason IS NULL
+        AND ${accountFree()} AND a.plan_stop_reason IS NULL
         AND (l.stop_reason IS NULL OR l.stop_until <= ${now.toISOString()}::timestamptz)
       ORDER BY m.id
       LIMIT ${limit}`);
@@ -241,15 +320,43 @@ export class InstagramSendingRepairRepository {
     sendingBefore: Date;
     afterId: number;
     limit: number;
-  }): Promise<InstagramRepairMessageRow[]> {
-    return this.rows<InstagramRepairMessageRow>(sql`
-      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until
+  }): Promise<InstagramRepairStuckMessageRow[]> {
+    // The claim's attempt started at the same `now()` as `sending_at` (to the millisecond): one
+    // day part read through `idx_instagram_send_attempts_message` (SNM6).
+    return this.rows<InstagramRepairStuckMessageRow>(sql`
+      SELECT ${MESSAGE_COLUMNS}, NULL::varchar AS plan_stop_reason, NULL::timestamptz AS stop_until,
+        f.id AS attempt_id, f.started_at AS attempt_started_at, f.count_group,
+        f.call_started_at, f.provider_message_id
       FROM app.instagram_outgoing_messages m
       JOIN app.channel_accounts a ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       JOIN tenancy.organizations o ON o.id = m.organization_id
+      LEFT JOIN LATERAL (
+        SELECT sa.id, sa.started_at, sa.count_group, sa.call_started_at, sa.provider_message_id
+        FROM app.instagram_send_attempts sa
+        WHERE sa.organization_id = m.organization_id AND sa.instagram_message_id = m.id
+          AND sa.started_at = date_trunc('milliseconds', m.sending_at)
+        ORDER BY sa.id DESC
+        LIMIT 1) f ON true
       WHERE m.status = 'sending' AND m.sending_at < ${sendingBefore.toISOString()}::timestamptz
         AND m.id > ${afterId}
       ORDER BY m.id
+      LIMIT ${limit}`);
+  }
+
+  /** Held echoes after `afterId`, oldest id first (WC-9) — the duty matches each in its organization. */
+  async listHeldEchoes({
+    afterId,
+    limit,
+  }: {
+    afterId: number;
+    limit: number;
+  }): Promise<InstagramRepairHeldEchoRow[]> {
+    return this.rows<InstagramRepairHeldEchoRow>(sql`
+      SELECT e.id, e.organization_id, o.public_id AS organization_public_id
+      FROM app.instagram_unmatched_echoes e
+      JOIN tenancy.organizations o ON o.id = e.organization_id
+      WHERE e.id > ${afterId}
+      ORDER BY e.id
       LIMIT ${limit}`);
   }
 
@@ -434,20 +541,20 @@ export class InstagramSendingRepairRepository {
     limit: number;
   }): Promise<InstagramRepairMonthCheckRow[]> {
     return this.rows<InstagramRepairMonthCheckRow>(sql`
-      SELECT k.organization_id, o.public_id AS organization_public_id, k.month_start::text AS month_start,
+      SELECT k.organization_id, o.public_id AS organization_public_id, k.period_start::text AS month_start,
         k.counted,
         (SELECT count(*)::int FROM app.instagram_outgoing_messages m
           WHERE m.organization_id = k.organization_id AND m.is_counted_as_direct_message
             AND m.status IN ('sent', 'unknown', 'sending')
             AND coalesce(m.sent_at, m.sending_at, m.updated_at)
-              >= (k.month_start::timestamp AT TIME ZONE o.timezone)) AS tried
+              >= (k.period_start::timestamp AT TIME ZONE o.timezone)) AS tried
       FROM (
-        SELECT organization_id, month_start, sum(count)::int AS counted
+        SELECT organization_id, period_start, sum(count)::int AS counted
         FROM app.message_month_counts
         WHERE organization_id > ${afterOrganizationId}
-          AND month_start = (SELECT max(month_start) FROM app.message_month_counts x
+          AND period_start = (SELECT max(period_start) FROM app.message_month_counts x
                              WHERE x.organization_id = message_month_counts.organization_id)
-        GROUP BY organization_id, month_start) k
+        GROUP BY organization_id, period_start) k
       JOIN tenancy.organizations o ON o.id = k.organization_id
       ORDER BY k.organization_id
       LIMIT ${limit}`);

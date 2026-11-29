@@ -8,10 +8,17 @@
  * real Instagram id), so a re-run finds the same account; the insert is `ON CONFLICT DO NOTHING`.
  * An organization without its seeded channel account is left untouched.
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
-import { seededProviderAccountId } from '@/domains/app/sub-domains/channel-account/seed/channel-account.bulk.seed.js';
+import {
+  listSweepLoadChannelAccounts,
+  SWEEP_LOAD_PROVIDER_ACCOUNT_ID_PREFIX,
+  seededProviderAccountId,
+  sweepLoadProviderAccountId,
+} from '@/domains/app/sub-domains/channel-account/seed/channel-account.bulk.seed.js';
+import { INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
+import { splitIntoSeedBatches } from '@/scripts/seed/helpers.js';
 import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
 import { generateBulkInstagramAccountProfile } from './instagram-account.faker.js';
@@ -89,5 +96,74 @@ export async function seedInstagramAccountsBulk(context: SeedContext): Promise<v
   context.logger.info(
     { organizations: organizations.length, created },
     'seed.bulk.instagram-account: connected accounts seeded',
+  );
+}
+
+/**
+ * How far before the seed the first sweep load account falls due, in seconds: the first round finds
+ * work at once, and the rest fall due one by one over the next cadence.
+ */
+const SWEEP_LOAD_FIRST_DUE_SECONDS_AGO = 60;
+
+/**
+ * Seeds the Instagram extension of every sweep load account (fix-dm-engine-hardening D13) and
+ * spreads their missed-comment checks over one cadence from now.
+ *
+ * @remarks
+ * Parents read: the sweep load channel accounts ({@link listSweepLoadChannelAccounts}). Algorithm:
+ * batched inserts, `ON CONFLICT DO NOTHING` (one extension per channel account); then one update
+ * re-arms every sweep load account's `next_comment_check_at` to `now() - 1 min + (slot - 1) / count
+ * × 30 min` — so each run of the k6 proof starts from the same steady spread (a repeat re-arms to
+ * the same shape, never adds rows). Side effects: inserts and updates `app.instagram_accounts`.
+ * Failure modes: propagates database errors.
+ */
+export async function seedSweepLoadInstagramAccounts(context: SeedContext): Promise<void> {
+  const accounts = await listSweepLoadChannelAccounts(context);
+  if (accounts.length === 0) return;
+  const database = getRequestDatabase();
+  const connectedAt = new Date();
+  let created = 0;
+  for (const batch of splitIntoSeedBatches({ rows: accounts })) {
+    const inserted = await database
+      .insert(instagram_accounts)
+      .values(
+        batch.map((account) => ({
+          organization_id: account.organizationId,
+          channel_account_id: account.channelAccountId,
+          instagram_user_id: sweepLoadProviderAccountId(account.slot),
+          username: `sweep_load_${account.slot}`,
+          account_type: 'business',
+          webhook_subscribed_at: connectedAt,
+          profile_synced_at: connectedAt,
+        })),
+      )
+      .onConflictDoNothing()
+      .returning({ id: instagram_accounts.id });
+    created += inserted.length;
+  }
+  const count = context.counts.sweepLoadAccounts;
+  const cadenceSeconds = INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES * 60;
+  const rearmed = await database
+    .update(instagram_accounts)
+    .set({
+      next_comment_check_at: sql`now() - make_interval(secs => ${SWEEP_LOAD_FIRST_DUE_SECONDS_AGO})
+        + make_interval(secs => (substring(${instagram_accounts.instagram_user_id} from 2)::bigint - 1)
+          * ${cadenceSeconds}::double precision / ${count})`,
+      updated_at: sql`now()`,
+    })
+    .where(
+      and(
+        inArray(
+          instagram_accounts.organization_id,
+          context.registry.organizations.map((organization) => organization.id),
+        ),
+        like(instagram_accounts.instagram_user_id, `${SWEEP_LOAD_PROVIDER_ACCOUNT_ID_PREFIX}%`),
+        sql`length(${instagram_accounts.instagram_user_id}) = 16`,
+      ),
+    )
+    .returning({ id: instagram_accounts.id });
+  context.logger.info(
+    { accounts: accounts.length, created, rearmed: rearmed.length },
+    'seed.bulk.instagram-account: sweep load accounts seeded and their checks spread',
   );
 }

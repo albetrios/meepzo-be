@@ -14,6 +14,7 @@ import {
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { INSTAGRAM_OPAQUE_ID_MAX_LENGTH } from '@/shared/constants/instagram.constants.js';
 import { INSTAGRAM_SEND_LANES } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
   INSTAGRAM_SEND_ATTEMPT_COUNT_GROUPS,
@@ -24,7 +25,8 @@ import {
  * `app.instagram_send_attempts` — one call to Meta for a message (feat-instagram-dm-sending
  * routes-final § 6.B.3, SN19; plan §19.2): written in the claim's commit (`started_at`, lane, count
  * group), finished by the result save (`result_group`, HTTP status, codes, duration). The source of
- * "in a row", "30 % bad" and the outage check (SN5).
+ * "in a row", "30 % bad" and the outage check (SN5). fix-dm-engine-hardening R7 adds the facts the
+ * fence settles by: when the call began, Meta's id and the payload fingerprint.
  *
  * @remarks
  * - **Split by the UTC day of `started_at`**, kept 8 days (P33, D16): parts made by
@@ -60,6 +62,14 @@ export const instagram_send_attempts = appSchema
       error_code: integer('error_code'),
       error_subcode: integer('error_subcode'),
       duration_milliseconds: integer('duration_milliseconds'),
+      /** When the Meta call began, written with the claim (fix-dm-engine-hardening R7, SNM1, SNM6). */
+      call_started_at: timestamp('call_started_at', { withTimezone: true }),
+      /** Meta's id, written first in its own commit, never fenced (R7, SNM2). */
+      provider_message_id: varchar('provider_message_id', {
+        length: INSTAGRAM_OPAQUE_ID_MAX_LENGTH,
+      }),
+      /** SHA-256 hex of the recipient, text and attachment id — the duplicate nets 2 and 3 (R7, SNM4). */
+      payload_fingerprint: varchar('payload_fingerprint', { length: 64 }),
     },
     (table) => [
       primaryKey({ name: 'instagram_send_attempts_pkey', columns: [table.id, table.started_at] }),
@@ -73,6 +83,19 @@ export const instagram_send_attempts = appSchema
         table.started_at.desc(),
       ),
       index('idx_instagram_send_attempts_started').on(table.started_at),
+      // The fact-based settle and the id write: a message's attempts, newest first (R7).
+      index('idx_instagram_send_attempts_message').on(
+        table.instagram_message_id,
+        table.started_at.desc(),
+      ),
+      check(
+        'chk_instagram_send_attempts_payload_fingerprint',
+        sql`${table.payload_fingerprint} ~ '^[0-9a-f]{64}$'`,
+      ),
+      check(
+        'chk_instagram_send_attempts_provider_message',
+        sql`${table.provider_message_id} IS NULL OR ${table.call_started_at} IS NOT NULL`,
+      ),
       check(
         'chk_instagram_send_attempts_lane',
         sql`${table.lane} IN (${sqlLiteralList(INSTAGRAM_SEND_LANES)})`,

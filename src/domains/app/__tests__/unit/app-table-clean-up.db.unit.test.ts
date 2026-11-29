@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { asc, eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { asc, eq, sql } from 'drizzle-orm';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
@@ -13,11 +13,16 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  insertTestInstagramWebhookEvent,
+  readTestInstagramWebhookEvent,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/__tests__/factories/instagram-webhook-event.factory.js';
 import { runAppTableCleanUpJob } from '@/domains/app/workers/app-table-clean-up.processor.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { env } from '@/shared/config/env.config.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -28,7 +33,11 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * segments 90 days after their delete (a broadcast with its recipients; a segment only once no
  * live broadcast points at it), recipients and ended stops after 90 days, tag events after 8 days,
  * month counts after 13 months; contacts never by age (AC-18.4); each table's oldest-row gauge;
- * a second run changes nothing (BCC3, BCC9). Runs under the retention context.
+ * a second run changes nothing (BCC3, BCC9). Runs under the retention context. fix-dm-engine-hardening
+ * R16: with `SCALED_SWEEPS_ENABLED` on (the harness) the recipients leave by part instead (WC-18);
+ * whatever the flags, held echoes go after 15 minutes, finished bulk actions and decided token checks
+ * after 90 days (WC-23, AW3), and expired masked webhook payloads are cleared (WC-17) — each only once
+ * expired.
  */
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -107,6 +116,8 @@ describe('runAppTableCleanUpJob (database)', () => {
         channel_account_id: channelAccountId,
         broadcast_id: broadcastId,
         contact_id: contact.id,
+        // The week split key (BC3): the broadcast's start, or its creation when never started.
+        broadcast_started_at: sql`(SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = ${broadcastId})`,
         created_at: createdAt,
         updated_at: createdAt,
       })
@@ -152,6 +163,13 @@ describe('runAppTableCleanUpJob (database)', () => {
   }
 
   let instagramAccountId: number;
+  const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+  const savedResumeSweeps = env.RESUME_SWEEPS_ENABLED;
+
+  afterEach(() => {
+    env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+    env.RESUME_SWEEPS_ENABLED = savedResumeSweeps;
+  });
 
   beforeEach(async () => {
     await cleanupDatabase();
@@ -215,7 +233,7 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(segmentReport?.oldestOverdueSeconds).toBe(0);
   });
 
-  it('deletes recipients and ended stops after 90 days, tag events after 8 days and month counts after 13 months; keeps contacts whatever their age (AC-18.4, AC-18.7)', async () => {
+  it('deletes ended stops after 90 days, tag events after 8 days and month counts after 13 months; leaves recipients to the partition upkeep; keeps contacts whatever their age (AC-18.4, AC-18.7, WC-18)', async () => {
     const liveBroadcast = await insertBroadcast({ deletedAt: null });
     const oldRecipient = await insertRecipient({
       broadcastId: liveBroadcast,
@@ -233,9 +251,9 @@ describe('runAppTableCleanUpJob (database)', () => {
     await getOperatorDatabase()
       .insert(message_month_counts)
       .values([
-        { organization_id: organizationId, month_start: monthStartBefore(14), slot: 0, count: 3 },
-        { organization_id: organizationId, month_start: monthStartBefore(14), slot: 1, count: 4 },
-        { organization_id: organizationId, month_start: monthStartBefore(12), slot: 0, count: 5 },
+        { organization_id: organizationId, period_start: monthStartBefore(14), slot: 0, count: 3 },
+        { organization_id: organizationId, period_start: monthStartBefore(14), slot: 1, count: 4 },
+        { organization_id: organizationId, period_start: monthStartBefore(12), slot: 0, count: 5 },
       ]);
 
     const reports = await runAppTableCleanUpJob({ now });
@@ -250,12 +268,6 @@ describe('runAppTableCleanUpJob (database)', () => {
     ).toEqual([
       { table: 'app.broadcasts', deletedCount: 0, stoppedBy: 'done', oldestOverdueSeconds: 0 },
       { table: 'app.segments', deletedCount: 0, stoppedBy: 'done', oldestOverdueSeconds: 0 },
-      {
-        table: 'app.broadcast_recipients',
-        deletedCount: 1,
-        stoppedBy: 'done',
-        oldestOverdueSeconds: 0,
-      },
       {
         table: 'app.instagram_send_stops',
         deletedCount: 1,
@@ -274,6 +286,20 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
+      // fix-dm-engine-hardening WC-17: the masked webhook payloads — none expired here (the
+      // hygiene suite clears one).
+      {
+        table: 'app.instagram_webhook_events',
+        deletedCount: 0,
+        stoppedBy: 'done',
+        oldestOverdueSeconds: 0,
+      },
+      // fix-dm-engine-hardening WC-23: none of these tables holds a row here.
+      ...[
+        'app.instagram_unmatched_echoes',
+        'app.contact_bulk_actions',
+        'app.channel_connection_checks',
+      ].map((table) => ({ table, deletedCount: 0, stoppedBy: 'done', oldestOverdueSeconds: 0 })),
     ]);
     const database = getOperatorDatabase();
     const recipientIds = (
@@ -282,8 +308,8 @@ describe('runAppTableCleanUpJob (database)', () => {
         .from(broadcast_recipients)
         .orderBy(asc(broadcast_recipients.id))
     ).map((row) => row.id);
-    expect(recipientIds).toEqual([newRecipient]);
-    expect(recipientIds).not.toContain(oldRecipient);
+    // WC-18: the recipients leave by part (the partition upkeep drops a whole week), never here.
+    expect(recipientIds).toEqual([oldRecipient, newRecipient]);
     const stopIds = (
       await database
         .select({ id: instagram_send_stops.id })
@@ -298,7 +324,7 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(tagEventIds).toEqual([newTagEvent]);
     expect(tagEventIds).not.toContain(oldTagEvent);
     const months = await database
-      .select({ monthStart: message_month_counts.month_start })
+      .select({ monthStart: message_month_counts.period_start })
       .from(message_month_counts);
     expect(months).toEqual([{ monthStart: monthStartBefore(12) }]);
     // A contact made 400 days ago is never removed by age.
@@ -360,5 +386,145 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(left.map((row) => row.uploadPublicId).sort()).toEqual(
       [shared, ofYoungDelete, unrelated].sort(),
     );
+  });
+  it('with SCALED_SWEEPS_ENABLED off, still deletes recipients made more than 90 days ago by batch, and still clears expired masked webhook payloads (WC-53, WC-17)', async () => {
+    env.SCALED_SWEEPS_ENABLED = false;
+    const liveBroadcast = await insertBroadcast({ deletedAt: null });
+    const oldRecipient = await insertRecipient({
+      broadcastId: liveBroadcast,
+      createdAt: daysBefore(91),
+    });
+    const newRecipient = await insertRecipient({
+      broadcastId: liveBroadcast,
+      createdAt: daysBefore(89),
+    });
+    // A done event whose masked payload was kept while the flag was on, its 72 h now over.
+    const [accountRow] = await operatorQuery<{ instagram_user_id: string }[]>`
+      SELECT instagram_user_id FROM app.instagram_accounts WHERE id = ${instagramAccountId}`;
+    const maskedEvent = await insertTestInstagramWebhookEvent({
+      organizationId,
+      account: { id: instagramAccountId, instagramUserId: accountRow!.instagram_user_id },
+      status: 'processed',
+    });
+    await operatorQuery`
+      UPDATE app.instagram_webhook_events
+         SET payload = '{"field":"comments","value":{"text":"Price pl…"}}'::jsonb,
+             payload_expires_at = now() - interval '1 minute'
+       WHERE id = ${maskedEvent.id}`;
+
+    const reports = await runAppTableCleanUpJob({ now });
+
+    expect(reports.map((report) => report.table)).toContain('app.broadcast_recipients');
+    // Payloads masked while the flag was on still expire after it is turned off.
+    expect(reports.map((report) => report.table)).toContain('app.instagram_webhook_events');
+    expect(reports.find((report) => report.table === 'app.broadcast_recipients')).toMatchObject({
+      deletedCount: 1,
+      stoppedBy: 'done',
+    });
+    const recipientIds = (
+      await getOperatorDatabase()
+        .select({ id: broadcast_recipients.id })
+        .from(broadcast_recipients)
+        .orderBy(asc(broadcast_recipients.id))
+    ).map((row) => row.id);
+    expect(recipientIds).toEqual([newRecipient]);
+    expect(recipientIds).not.toContain(oldRecipient);
+    expect(reports.find((report) => report.table === 'app.instagram_webhook_events')).toMatchObject(
+      { deletedCount: 1, stoppedBy: 'done' },
+    );
+    expect(await readTestInstagramWebhookEvent(maskedEvent.id)).toMatchObject({
+      status: 'processed',
+      payload: null,
+      payload_expires_at: null,
+    });
+  });
+
+  it('removes only the expired rows of the new tables: held echoes after 15 minutes, finished bulk actions 90 days after finishing, decided token checks 90 days after they were asked for (WC-23, AW3, D23)', async () => {
+    const minutesBefore = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+    const fingerprint = 'a'.repeat(64);
+    const insertEcho = async (receivedAt: Date, providerMessageId: string) => {
+      const [row] = await operatorQuery<{ id: number }[]>`
+        INSERT INTO app.instagram_unmatched_echoes
+          (organization_id, channel_account_id, contact_id, provider_message_id, payload_fingerprint, received_at)
+        VALUES (${organizationId}, ${channelAccountId}, ${contactId}, ${providerMessageId}, ${fingerprint}, ${receivedAt})
+        RETURNING id::int AS id`;
+      return row!.id;
+    };
+    const oldEcho = await insertEcho(minutesBefore(16), 'mid.old');
+    const youngEcho = await insertEcho(minutesBefore(14), 'mid.young');
+
+    const insertBulkAction = async (token: string, finishedAt: Date | null) => {
+      const [row] = await operatorQuery<{ id: number }[]>`
+        INSERT INTO app.contact_bulk_actions
+          (organization_id, channel_account_id, token, action, selection, status, started_at, last_piece_at, finished_at)
+        VALUES (${organizationId}, ${channelAccountId}, ${token}, 'pause_automations', '{}'::jsonb,
+          ${finishedAt === null ? 'running' : 'done'}, ${daysBefore(200)}, ${daysBefore(200)}, ${finishedAt})
+        RETURNING id::int AS id`;
+      return row!.id;
+    };
+    const oldBulkAction = await insertBulkAction('oldaction1', daysBefore(91));
+    const youngBulkAction = await insertBulkAction('youngaction1', daysBefore(89));
+    const runningBulkAction = await insertBulkAction('runningaction1', null);
+
+    const [account] = await operatorQuery<{ channel_connection_id: number }[]>`
+      SELECT channel_connection_id::int AS channel_connection_id FROM app.channel_accounts
+       WHERE id = ${channelAccountId}`;
+    const insertCheck = async (requestedAt: Date, result: string) => {
+      const [row] = await operatorQuery<{ id: number }[]>`
+        INSERT INTO app.channel_connection_checks
+          (organization_id, channel_connection_id, reason, result, requested_at, checked_at)
+        VALUES (${organizationId}, ${account!.channel_connection_id}, 'deauthorize', ${result},
+          ${requestedAt}, ${result === 'pending' ? null : requestedAt})
+        RETURNING id::int AS id`;
+      return row!.id;
+    };
+    const oldCheck = await insertCheck(daysBefore(91), 'valid');
+    const youngCheck = await insertCheck(daysBefore(89), 'invalid');
+    const oldPendingCheck = await insertCheck(daysBefore(95), 'pending');
+
+    const reports = await runAppTableCleanUpJob({ now });
+
+    const deletedBy = Object.fromEntries(
+      reports.map((report) => [report.table, report.deletedCount]),
+    );
+    expect(deletedBy).toMatchObject({
+      'app.instagram_unmatched_echoes': 1,
+      'app.contact_bulk_actions': 1,
+      'app.channel_connection_checks': 1,
+    });
+    const idsLeft = async (table: string) =>
+      (
+        await operatorQuery.unsafe<{ id: number }[]>(
+          `SELECT id::int AS id FROM ${table} WHERE organization_id = $1 ORDER BY id`,
+          [organizationId],
+        )
+      ).map((row) => row.id);
+    expect(await idsLeft('app.instagram_unmatched_echoes')).toEqual([youngEcho]);
+    expect(await idsLeft('app.instagram_unmatched_echoes')).not.toContain(oldEcho);
+    expect(await idsLeft('app.contact_bulk_actions')).toEqual([youngBulkAction, runningBulkAction]);
+    expect(await idsLeft('app.contact_bulk_actions')).not.toContain(oldBulkAction);
+    // A check still pending is never removed: the paced duty has yet to ask Meta.
+    expect(await idsLeft('app.channel_connection_checks')).toEqual([youngCheck, oldPendingCheck]);
+    expect(await idsLeft('app.channel_connection_checks')).not.toContain(oldCheck);
+
+    // With RESUME_SWEEPS_ENABLED (and SCALED_SWEEPS_ENABLED) off the clean-up still empties the
+    // three tables: rows written while a flag was on expire after it is turned off.
+    env.RESUME_SWEEPS_ENABLED = false;
+    env.SCALED_SWEEPS_ENABLED = false;
+    const off = await runAppTableCleanUpJob({
+      now: new Date(now.getTime() + 365 * DAY_MILLISECONDS),
+    });
+    const offDeletedBy = Object.fromEntries(
+      off.map((report) => [report.table, report.deletedCount]),
+    );
+    expect(offDeletedBy).toMatchObject({
+      'app.instagram_unmatched_echoes': 1,
+      'app.contact_bulk_actions': 1,
+      'app.channel_connection_checks': 1,
+    });
+    expect(await idsLeft('app.instagram_unmatched_echoes')).toEqual([]);
+    expect(await idsLeft('app.contact_bulk_actions')).toEqual([runningBulkAction]);
+    // A pending check is still never removed, however old.
+    expect(await idsLeft('app.channel_connection_checks')).toEqual([oldPendingCheck]);
   });
 });

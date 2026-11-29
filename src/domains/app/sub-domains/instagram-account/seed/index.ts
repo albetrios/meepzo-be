@@ -6,9 +6,15 @@
  * Viewer roles are tenancy's.
  */
 import { instagramAccountSettingsSeedContribution } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/seed/index.js';
-import { instagramMediaSeedContribution } from '@/domains/app/sub-domains/instagram-account/instagram-media/seed/index.js';
+import {
+  instagramMediaSeedContribution,
+  instagramMediaSweepLoadSeedContribution,
+} from '@/domains/app/sub-domains/instagram-account/instagram-media/seed/index.js';
 import { composeContributions, type SeedContribution } from '@/scripts/seed/seed-contract.js';
-import { seedInstagramAccountsBulk } from './instagram-account.bulk.seed.js';
+import {
+  seedInstagramAccountsBulk,
+  seedSweepLoadInstagramAccounts,
+} from './instagram-account.bulk.seed.js';
 
 /** The accounts first, then their settings and posts (ordered by {@link composeContributions}). */
 const instagramAccountOwnContribution: SeedContribution = {
@@ -20,4 +26,13 @@ export const instagramAccountSeedContribution: SeedContribution = composeContrib
   instagramAccountOwnContribution,
   instagramAccountSettingsSeedContribution,
   instagramMediaSeedContribution,
+);
+
+/**
+ * The sweep load proof's Instagram extensions, then their watched posts (fix-dm-engine-hardening
+ * D13): a no-op unless `BULK_SWEEP_LOAD_ACCOUNTS` is set.
+ */
+export const instagramAccountSweepLoadSeedContribution: SeedContribution = composeContributions(
+  { seedBulk: seedSweepLoadInstagramAccounts },
+  instagramMediaSweepLoadSeedContribution,
 );

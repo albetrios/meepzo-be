@@ -168,7 +168,16 @@ export interface InstagramSendingCaller {
  */
 export interface InstagramSendTicketContext {
   jobId: string;
+  /**
+   * Runs one unit of work in a slot of the process's Instagram database limiter, for the ticket's
+   * organization, in the `claim` class (fix-dm-engine-hardening K5).
+   */
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
+  /**
+   * The same in the `result` class — a step after the claim, once Meta may have answered
+   * (fix-dm-engine-hardening K5); absent = {@link InstagramSendTicketContext.runInDatabaseSlot}.
+   */
+  runInResultSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
   /**
    * Puts this ticket back `delayMilliseconds` later with no try used (BullMQ's `DelayedError`) — a
    * fast message whose connection waits on Meta's usage, or a surely-unsent call (R42). Only before
@@ -192,6 +201,8 @@ export interface InstagramSendFastMessageTicket {
   instagramMessagePublicId: string;
   automationRunStartedAt: string;
   tries: number;
+  /** The message's reopen counter (its `asks`, fix-dm-engine-hardening SNM9). */
+  reopenCount?: number | undefined;
 }
 
 /**
@@ -329,7 +340,29 @@ export type InstagramSendCall = (input: {
  */
 export type InstagramSendComposition =
   | { kind: 'skip'; reason: InstagramOutgoingMessageReason }
-  | { kind: 'send'; uploadPublicId: string | null; call: InstagramSendCall };
+  | {
+      kind: 'send';
+      uploadPublicId: string | null;
+      call: InstagramSendCall;
+      /**
+       * The composition's last-moment checks and writes (fix-dm-engine-hardening SNM1): run inside
+       * the claim's commit when the fence is on, else in their own unit right after compose. A
+       * reason = the message is skipped with it and never sent. Absent = nothing to check or write.
+       */
+      claimStep?: InstagramSendClaimStep | undefined;
+      /**
+       * The payload fingerprint the attempt keeps (SNM4, `fingerprintInstagramPayload`); `null` or
+       * absent for a send Meta never echoes (a public reply, a hide, a follow check).
+       */
+      payloadFingerprint?: string | null | undefined;
+    };
+
+/**
+ * A composition's step inside the claim (SNM1): re-checks what may have changed since compose (her
+ * erasure, the automation or broadcast gone) and writes compose's own rows (the reply lane's state).
+ * Joins the open unit; answers the skip reason, or `null` to send.
+ */
+export type InstagramSendClaimStep = () => Promise<InstagramOutgoingMessageReason | null>;
 
 /** The limits a lane reads for one send (the account's settings, `resolveInstagramEffectiveLimits`). */
 export interface InstagramSendLimits {
@@ -364,7 +397,17 @@ export type InstagramSendResult =
          * Her conversation is taken in the team inbox (feat-instagram-inbox CV4, WC-14): every DM to
          * her waits until it is released.
          */
-        | 'conversation_taken';
+        | 'conversation_taken'
+        /**
+         * The fenced send's composition failed before its claim (fix-dm-engine-hardening SNM1):
+         * nothing was claimed, the message keeps waiting.
+         */
+        | 'not_composed'
+        /**
+         * The fenced send met this worker's shutdown before its claim (fix-dm-engine-hardening K6,
+         * SNM8): nothing was claimed, the ticket goes back for another server.
+         */
+        | 'draining';
     }
   | {
       kind: 'done';

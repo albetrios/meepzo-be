@@ -35,11 +35,12 @@ interface InstagramWebhookEventSerializableRow {
  *   `created_at` (one instant, one column — WH16); timestamps as ISO 8601; `payload` through
  *   {@link maskInstagramWebhookEventPayload} — message and comment text cut to 40 characters,
  *   emails and phone numbers masked, links replaced (WH17); a done event's body is already cleared
- *   (WH22), so its `payload` is `null`.
+ *   (WH22), so its `payload` is `null` — or, with `SCALED_SWEEPS_ENABLED`, its stored masked copy
+ *   for 72 h (fix-dm-engine-hardening WH4), masked again here (idempotent).
  * - **Failure modes:** none — a pure mapping. The value-list columns are typed as their lists: the
  *   table's CHECKs admit nothing else (D19).
- * - **Side effects:** none; the stored payload is never changed — the masking runs here only
- *   (4.B.10).
+ * - **Side effects:** none; the stored payload is never changed here — a waiting event's raw body
+ *   is masked only on the way out (4.B.10).
  * - **Notes:** the internal ids, `last_attempted_at` (the claim's lease) and `request_id` stay
  *   inside.
  */

@@ -16,9 +16,19 @@ import {
   BROADCAST_START_DUTY_JOB_NAME,
   runBroadcastStartDuty,
 } from '@/domains/app/sub-domains/broadcast/workers/broadcast-start.processor.js';
-import type { BroadcastSendQueuePort } from '@/domains/app/sub-domains/broadcast/broadcast.types.js';
+import type {
+  BroadcastAudienceResumeQueuePort,
+  BroadcastSendQueuePort,
+} from '@/domains/app/sub-domains/broadcast/broadcast.types.js';
+import {
+  BROADCAST_AUDIENCE_RESUME_DUTY_JOB_NAME,
+  runBroadcastAudienceResumeDuty,
+} from '@/domains/app/sub-domains/broadcast/workers/broadcast-audience-resume.processor.js';
 import { INSTAGRAM_SENDING_REPAIR_SETTINGS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
-import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
+import {
+  type InstagramSendingRepairDependencies,
+  InstagramSendingRepairService,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
 import type { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { addMissingInstagramSendFastMessages } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
@@ -31,6 +41,10 @@ import {
   runAutomationRunOpenKeyRepairDuty,
 } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-open-key-repair.processor.js';
 import {
+  AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
+  runAutomationRunWaitExpiryDuty,
+} from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.js';
+import {
   INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
   type InstagramConversationUpkeepCopyQueue,
   runInstagramConversationUpkeepDuty,
@@ -40,14 +54,30 @@ import {
   runContactTagEventPickupDuty,
 } from '@/domains/app/sub-domains/contact/contact-tag-event/workers/contact-tag-event-pickup.processor.js';
 import type { ContactTagEventIntakeQueue } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.types.js';
+import {
+  CONTACT_TAG_COUNT_FOLD_JOB_NAME,
+  runContactTagCountFoldDuty,
+} from '@/domains/app/sub-domains/contact/workers/contact-tag-count-fold.processor.js';
+import {
+  CONTACT_BULK_ACTION_RESUME_JOB_NAME,
+  runContactBulkActionResumeDuty,
+} from '@/domains/app/sub-domains/contact/workers/contact-bulk-action-resume.processor.js';
+import type { ContactBulkActionQueue } from '@/domains/app/sub-domains/contact/contact.types.js';
+import {
+  INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
+  runInstagramMissedCommentSweepDuty,
+} from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.js';
 
 /**
  * ROUTE row R47's repair duties on the sending repair queue `instagram-sending-repair`
  * (feat-instagram-dm-sending § 6 SN6, SNC5; P94), each its own repeat job, by job name: WC-13 lost
  * turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim,
  * WC-19 the paused cancel, WC-20 the send counts, 7's broadcast start and end (WC-28, WC-29), the
- * tag events' pick-up (WC-27), the open-run key repair (WC-67) and the team inbox's upkeep
- * (feat-instagram-inbox WC-6, WC-10–WC-12).
+ * tag events' pick-up (WC-27) and the open-run key repair (WC-67); the team inbox's upkeep
+ * (feat-instagram-inbox WC-6, WC-10–WC-12); fix-dm-engine-hardening R5's tag-count fold, R11's
+ * bulk-action resume (WC-12), R12's audience resume (WC-11), R13's 7-day run expiry (WC-13, moved
+ * here from its hourly queue) and R14's due-date missed-comment sweep (WC-14, moved here from the
+ * intake queue's 30-minute job).
  *
  * @remarks
  * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
@@ -65,22 +95,33 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   BROADCAST_START: BROADCAST_START_DUTY_JOB_NAME,
   BROADCAST_END: BROADCAST_END_DUTY_JOB_NAME,
   TAG_EVENT_PICKUP: CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
+  TAG_COUNT_FOLD: CONTACT_TAG_COUNT_FOLD_JOB_NAME,
   OPEN_RUN_KEYS: AUTOMATION_RUN_OPEN_KEY_REPAIR_JOB_NAME,
+  BULK_ACTION_RESUME: CONTACT_BULK_ACTION_RESUME_JOB_NAME,
+  BROADCAST_AUDIENCE_RESUME: BROADCAST_AUDIENCE_RESUME_DUTY_JOB_NAME,
+  RUN_WAIT_EXPIRY: AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
+  MISSED_COMMENT_SWEEP: INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
   /** The team inbox's upkeep (feat-instagram-inbox WC-6, WC-10–WC-12 — ROUTE row R11). */
   INBOX_UPKEEP: INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
 } as const;
 
 /**
- * The duties that work no send ticket (the tag pick-up, the open-run keys, the inbox upkeep): they run with sending
- * off too, so their round skips the sending gate.
+ * The duties that work no send ticket (the tag pick-up, the tag-count fold, the open-run keys, the
+ * bulk-action resume, the 7-day run expiry, the missed-comment sweep — whose looks ask the gate
+ * themselves — and the inbox upkeep): they run with sending off too, so their round skips the
+ * sending gate.
  *
  * @remarks
  * Notes: every other duty asks `mayTakeTickets` first (R37).
  */
 const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_EVENT_PICKUP,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.INBOX_UPKEEP,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP,
 ]);
 
 /**
@@ -97,7 +138,7 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAME_SET: ReadonlySet<string> = new 
  * The cron of every one of them: every minute (SN6).
  *
  * @remarks
- * Notes: one cron for all twelve.
+ * Notes: one cron for all of them.
  */
 export const INSTAGRAM_SEND_REPAIR_DUTY_CRON = '* * * * *';
 
@@ -112,9 +153,14 @@ export interface InstagramSendRepairDutyServices {
   sendingGate: RepairDutyGate;
   repairService: InstagramSendingRepairService;
   broadcastSendQueue?: BroadcastSendQueuePort | undefined;
+  /** R12's audience resume port (`app.tasks.ts`) — absent, the audience resume resumes nothing. */
+  broadcastAudienceResumeQueue?: BroadcastAudienceResumeQueuePort | undefined;
   broadcastEnd: BroadcastEndDutyServices;
   tagIntakeQueue: ContactTagEventIntakeQueue;
-  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  /** The run engine's key repair and the 7-day expiry (fix-dm-engine-hardening R13). */
+  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys' | 'expireWaitingRuns'>;
+  /** R46's bulk-action port (`app.tasks.ts`) — the resume duty's re-add (fix-dm-engine-hardening R11). */
+  bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   /** The inbox upkeep's re-add of a late file copy (WC-6, R11). */
   inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
@@ -158,6 +204,13 @@ function dutyWork({
           sendQueue: services.broadcastSendQueue,
           runInDatabaseSlot: services.broadcastEnd.runInDatabaseSlot,
         });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BROADCAST_AUDIENCE_RESUME:
+      return (context) =>
+        runBroadcastAudienceResumeDuty({
+          context,
+          resumeQueue: services.broadcastAudienceResumeQueue,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BROADCAST_END:
       return (context) => runBroadcastEndDuty({ context, services: services.broadcastEnd });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_EVENT_PICKUP:
@@ -174,11 +227,34 @@ function dutyWork({
           copyQueue: services.inboxCopyQueue,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD:
+      return (context) =>
+        runContactTagCountFoldDuty({ context, runInDatabaseSlot: services.runInDatabaseSlot });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.OPEN_RUN_KEYS:
       return (context) =>
         runAutomationRunOpenKeyRepairDuty({
           context,
           runService: services.openKeyRunService,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY:
+      return (context) =>
+        runAutomationRunWaitExpiryDuty({
+          context,
+          runService: services.openKeyRunService,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP:
+      return (context) =>
+        runInstagramMissedCommentSweepDuty({
+          context,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME:
+      return (context) =>
+        runContactBulkActionResumeDuty({
+          context,
+          queue: services.bulkActionQueue,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
     default:
@@ -234,22 +310,35 @@ export function createInstagramSendRepairDutyServices({
   recipientService,
   sendingPorts,
   broadcastSendQueue,
+  broadcastAudienceResumeQueue,
   tagIntakeQueue,
   openKeyRunService,
+  bulkActionQueue,
   inboxCopyQueue,
   runInDatabaseSlot,
+  readMonthPeriod,
 }: {
   sendingGate: RepairDutyGate;
-  messageService: Pick<InstagramOutgoingMessageService, 'saveSendResult' | 'settleWaitingMessages'>;
+  messageService: Pick<
+    InstagramOutgoingMessageService,
+    'saveSendResult' | 'settleWaitingMessages' | 'settleHeldEcho'
+  >;
   /** The container's gate service (gate 1's count read, WC-20). */
   gateService: Pick<InstagramSendGateService, 'readGateOneCount'>;
   recipientService: Pick<BroadcastRecipientService, 'skipBroadcastWaitingRecipients'>;
   sendingPorts: ChannelSendingPorts;
   broadcastSendQueue?: BroadcastSendQueuePort | undefined;
+  /** R12's audience resume port (`app.tasks.ts`). */
+  broadcastAudienceResumeQueue?: BroadcastAudienceResumeQueuePort | undefined;
   tagIntakeQueue: ContactTagEventIntakeQueue;
-  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys'>;
+  /** The run engine's key repair and the 7-day expiry (fix-dm-engine-hardening R13). */
+  openKeyRunService: Pick<AutomationRunService, 'repairOpenRunKeys' | 'expireWaitingRuns'>;
+  /** R46's bulk-action port — the bulk-action resume (fix-dm-engine-hardening R11). */
+  bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  /** The quota period now (`MessageMonthCountService.readMonthPeriod`, fix-dm-engine-hardening SNM6). */
+  readMonthPeriod?: InstagramSendingRepairDependencies['readMonthPeriod'];
 }): InstagramSendRepairDutyServices {
   return {
     sendingGate,
@@ -260,11 +349,14 @@ export function createInstagramSendRepairDutyServices({
       addFastMessages: addMissingInstagramSendFastMessages,
       runInDatabaseSlot,
       jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+      readMonthPeriod,
     }),
     broadcastSendQueue,
+    broadcastAudienceResumeQueue,
     broadcastEnd: { recipientService, sendingPorts, runInDatabaseSlot },
     tagIntakeQueue,
     openKeyRunService,
+    bulkActionQueue,
     inboxCopyQueue,
     runInDatabaseSlot,
   };

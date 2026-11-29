@@ -65,6 +65,8 @@ describe('Instagram lane-turn tickets on instagram-send-slow (SN2 — ROUTE row 
       context: {
         jobId: 'ticket-1',
         runInDatabaseSlot: expect.any(Function),
+        // fix-dm-engine-hardening K5: the `result` class for the steps after a claim.
+        runInResultSlot: expect.any(Function),
         returnTicket: expect.any(Function),
       },
     });

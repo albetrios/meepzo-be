@@ -1,12 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 
 /**
  * The 7-day wait check's processor (routes-final § 3.B AU25, WC-13, D8) with the database mocked:
  * the scan runs under the retention context with the 500 batch and the cutoff `now - 7 days`, each
  * organization's cancel runs in its own job scope through the run service with its own runs, a
  * failing organization is counted and reported while the others go on. The SQL is in
- * `automation-run-wait-expiry.processor.db.unit.test.ts`.
+ * `automation-run-wait-expiry.processor.db.unit.test.ts`. Pinned to `SCALED_SWEEPS_ENABLED` off — the
+ * hourly path; with the flag on the every-minute repair duty owns the expiry (fix-dm-engine-hardening
+ * R13, `automation-run-wait-expiry-duty.db.unit.test.ts`).
  */
+
+const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+afterAll(() => {
+  env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+});
 
 const { scan, runOrganizationJob, runRetentionJob, captureException, loggerInfo } = vi.hoisted(
   () => ({
@@ -44,6 +52,7 @@ const cancelExpiredWaitingRuns = vi.fn();
 const runService = { cancelExpiredWaitingRuns };
 
 beforeEach(() => {
+  env.SCALED_SWEEPS_ENABLED = false;
   scan.mockReset();
   cancelExpiredWaitingRuns.mockReset();
   captureException.mockReset();
@@ -60,6 +69,17 @@ beforeEach(() => {
 });
 
 describe('runAutomationRunWaitExpiryJob', () => {
+  it('does nothing once SCALED_SWEEPS_ENABLED is on (the repair duty owns the expiry)', async () => {
+    env.SCALED_SWEEPS_ENABLED = true;
+    const { runAutomationRunWaitExpiryJob } = await import(PROCESSOR_MODULE);
+    await expect(runAutomationRunWaitExpiryJob({ runService, now: NOW })).resolves.toEqual({
+      scanned: 0,
+      cancelled: 0,
+      failedOrganizationCount: 0,
+    });
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it('scans 500 at most from `now - 7 days`, then cancels each organization in its own job scope', async () => {
     scan.mockResolvedValueOnce([
       { runId: 1, organizationId: 10, organizationPublicId: 'org_a' },

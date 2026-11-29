@@ -1,3 +1,4 @@
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { createMailWorker } from '@/infrastructure/mail/workers/mail.worker.js';
 import {
   JOB_PLAN_GATE_OPEN_REASON,
@@ -81,6 +82,7 @@ import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscri
 import { createSubscriptionPlanStateCheckWorker } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.worker.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import { createInstagramSendingRepairWorker } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.worker.js';
+import { InstagramCanaryService } from '@/domains/app/sub-domains/instagram-sending/instagram-canary.service.js';
 import { INSTAGRAM_SENDING_REPAIR_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.constants.js';
 import { rebuildInstagramGateOneFromPostgres } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.processor.js';
 import { registerWorkerRedisRebuildStep } from '@/infrastructure/queue/worker-runtime/worker-redis-watch.js';
@@ -93,7 +95,12 @@ import {
   enqueueInstagramTagEventIntake,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
 } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
-import { broadcastSendQueue, instagramInboundFileCopyQueue } from '@/domains/app/app.tasks.js';
+import {
+  broadcastAudienceResumeQueue,
+  broadcastSendQueue,
+  contactBulkActionQueue,
+  instagramInboundFileCopyQueue,
+} from '@/domains/app/app.tasks.js';
 import { createAppPartitionUpkeepWorker } from '@/domains/app/workers/app-partition-upkeep.worker.js';
 import { APP_PARTITION_UPKEEP_QUEUE_NAME } from '@/domains/app/workers/app-partition-upkeep.constants.js';
 import { createNotificationRetentionWorker } from '@/domains/notify/sub-domains/notification/workers/notification-retention.worker.js';
@@ -793,7 +800,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
   }),
   // feat-instagram-dm-sending MC10 (WC-34): the channel connection's daily token check — the hourly
   // sweep and one check per due connection ride one queue (it replaced the launch's daily
-  // Instagram account check, IA8), with the 10-minute webhook subscription sweep (WC-25, R40). Never paused (F3): a check that meets
+  // Instagram account check, IA8), with the 10-minute webhook subscription sweep (WC-25, R40) and
+  // the every-minute paced callback checks (fix-dm-engine-hardening CC4). Never paused (F3): a check that meets
   // Meta down returns `deferred` and the next sweep adds it again. Every Meta call runs between two
   // short organization contexts, never inside one. Off until the Meta app is configured.
   retentionDefinition({
@@ -802,6 +810,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'sweep-due-channel-connections': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'sweep-instagram-webhook-subscriptions': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'check-channel-connection-token': { open: JOB_PLAN_GATE_OPEN_REASON.ACCOUNT_UPKEEP },
+      'work-channel-connection-checks': { open: JOB_PLAN_GATE_OPEN_REASON.ACCOUNT_UPKEEP },
     },
     family: 'retention',
     logLabel: 'channel connection token check worker',
@@ -812,6 +821,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         connectionService: workerContainers.appDomain.channelConnectionService,
         accountPort: workerContainers.appDomain.channelAccountService,
         usageService: workerContainers.appDomain.channelConnectionUsageService,
+        // fix-dm-engine-hardening CC4 (WC-21): the paced callback checks revoke through it.
+        metaCallbackService: workerContainers.appDomain.channelConnectionMetaCallbackService,
         // WC-25 (R40): the 10-minute webhook subscription sweep rides this queue since the launch
         // daily check was retired (R40 × R51 merge).
         webhookSubscriptionSweep: () => runInstagramWebhookSubscriptionCheckSweep(),
@@ -865,6 +876,12 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'outage-check': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
       'live-check': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
       'waiting-estimate': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
+      'repair-tag-count-fold': { open: 'keeps the tag counts true — no paid work' },
+      'repair-bulk-action-resume': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
+      'repair-broadcast-audience-resume': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
+      'repair-run-wait-expiry': { open: PLAN_GATE_OPEN_REASON.REMOVING },
+      'repair-missed-comment-sweep': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
+      'canary-pass': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
     },
     family: 'instagram',
     logLabel: 'Instagram sending repair worker',
@@ -880,6 +897,9 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         limiter.runInSlot({
           callback,
           waitMilliseconds: INSTAGRAM_REPAIR_DATABASE_SLOT_WAIT_MILLISECONDS,
+          // fix-dm-engine-hardening K5: the duties' class — above claims and intake, and the one
+          // slot those never take is theirs.
+          priority: 'repair',
         });
       // WC-21: after Redis was lost, gate 1's counts come back from Postgres (the watch's step).
       registerWorkerRedisRebuildStep({
@@ -902,15 +922,28 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           sendingPorts: appDomain.channelSendingPorts,
           // R46's `BroadcastSendQueuePort` (`app.tasks.ts`) — the start duty's audience task.
           broadcastSendQueue,
+          // R12's audience resume port — the stalled audience build's re-add.
+          broadcastAudienceResumeQueue,
           tagIntakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
           openKeyRunService: appDomain.automationRunService,
+          // R46's bulk-action port — the resume duty's re-add (fix-dm-engine-hardening R11).
+          bulkActionQueue: contactBulkActionQueue,
+          // The inbox upkeep's lost file-copy re-add (feat-instagram-inbox WC-6, R11).
           inboxCopyQueue: instagramInboundFileCopyQueue,
           runInDatabaseSlot,
+          readMonthPeriod: (scope) => appDomain.messageMonthCountService.readMonthPeriod(scope),
         }),
         watch: {
           watchService: workerContainers.appDomain.instagramSendingWatchService,
           runInDatabaseSlot,
         },
+        // fix-dm-engine-hardening R8b (WC-2): the synthetic canary's pass every 10 minutes.
+        canary: new InstagramCanaryService({
+          contactService: appDomain.contactService,
+          automationRunService: appDomain.automationRunService,
+          jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+          runInDatabaseSlot,
+        }),
       });
     },
   },
@@ -941,9 +974,11 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     create: () => createAutomationTombstoneRetentionWorker(),
   }),
   // feat-instagram-dm-sending WC-55 (WHC13, P96, P410 — ROUTE row R49): the shared upkeep of the
-  // thirteen time-split app tables — parts made 14 days ahead daily and at worker start, expired parts
-  // dropped hourly (webhook events and keys, send attempts, messages, comment logs, run events,
-  // runs: WC-48–WC-52; the inbox's conversation messages; the engage comments and mentions).
+  // fourteen time-split app tables — parts made 14 days ahead (60, one part per commit, with
+  // SCALED_SWEEPS_ENABLED — fix-dm-engine-hardening AW1, AW2) daily and at worker start, expired parts
+  // dropped hourly (webhook events and keys, send attempts, messages, broadcast recipients with the
+  // flag on, comment logs, conversation messages, run events, runs: WC-48–WC-52, WC-18; the engage
+  // comments and mentions; the insights' day counts, snapshots and story insights).
   // Replaces the launch's daily webhook-event batch delete (WHC15). A pure
   // database pass under its own maintenance scope; no `isEnabled` — the parts must keep coming
   // whatever is configured.

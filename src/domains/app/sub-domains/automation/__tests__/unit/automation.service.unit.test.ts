@@ -399,7 +399,11 @@ describe('AutomationService.deleteAutomation (route 31)', () => {
     const result = await service.deleteAutomation(deletion);
 
     expect(order).toEqual(['first', 'second']);
-    expect(first).toHaveBeenCalledWith({ organizationId: ORGANIZATION_ID, automationId: 11 });
+    expect(first).toHaveBeenCalledWith({
+      organizationId: ORGANIZATION_ID,
+      automationId: 11,
+      databaseHandle: expect.anything(),
+    });
     expect(result).toEqual({ automationPublicId: AUTOMATION_PUBLIC_ID, cancelledRunCount: 5 });
   });
 

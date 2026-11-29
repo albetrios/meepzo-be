@@ -41,6 +41,28 @@ let bullmqProviderOutageParkedJobsTotal: Counter<'queue' | 'provider' | 'reason'
 let instagramWebhookUnknownAccountEntriesTotal: Counter | null = null;
 let repairDutyRoundSeconds: Histogram<'duty'> | null = null;
 let repairDutyBacklog: Gauge<'duty'> | null = null;
+let duplicateDeliveryTotal: Counter<'net'> | null = null;
+let instagramCanaryLastPassTimestampSeconds: Gauge | null = null;
+let instagramWebhookIntakeOldestWaitingSeconds: Gauge<'intake_group'> | null = null;
+
+/**
+ * One repair duty's lag state in this process (feeds `repair_duty_seconds_behind`, read at each
+ * scrape): since when it has been behind, the rounds running now and the earliest of their starts,
+ * and the value its last finished round left.
+ */
+interface RepairDutyLagState {
+  /** The start of the first round of its current behind streak; none while it keeps up. */
+  behindSinceMilliseconds: number | undefined;
+  /** Rounds of the duty running in this process now. */
+  runningRoundCount: number;
+  /** The earliest start among the rounds running now. */
+  runningSinceMilliseconds: number | undefined;
+  /** Seconds behind as its last finished round left it (0 when that round caught up). */
+  lastRoundSecondsBehind: number;
+}
+
+/** Each repair duty's lag state, per process. */
+const repairDutyLagStates = new Map<string, RepairDutyLagState>();
 let appPartitionReadyDays: Gauge<'table'> | null = null;
 let appPartitionDefaultRows: Gauge<'table'> | null = null;
 let appPartitionOldestOverdueSeconds: Gauge<'table'> | null = null;
@@ -135,6 +157,45 @@ function registerQueueMetrics(registry: Registry): void {
     name: 'repair_duty_backlog',
     help: 'Rows a scheduled repair duty left due at the end of its last round, by duty (0 = it caught up; otherwise at least this many, its last piece). A backlog that stays above 0 for several minutes is the alert (P94)',
     labelNames: ['duty'],
+    registers: [registry],
+  });
+
+  // Read at each scrape through `collect` — no handle is kept (fix-dm-engine-hardening R1): the
+  // registry holds the gauge (registered here, not through `registers`, which would add it again).
+  registry.registerMetric(
+    new Gauge({
+      name: 'repair_duty_seconds_behind',
+      help: 'Seconds a scheduled repair duty has been behind, by duty, computed at each scrape (fix-dm-engine-hardening R1, D14): since the start of the first round of its current behind streak (a round that left a backlog or failed); a round still running keeps it growing, so a hung round is seen; 0 while it keeps up. The tiered alerts read it: sends warn 2 min / page 5 min, repairs and sweeps 10 / 30 min, expiry and clean-ups 1 h / 6 h. Per process: alert on the max across instances',
+      labelNames: ['duty'],
+      registers: [],
+      collect() {
+        this.reset();
+        for (const [duty, secondsBehind] of readRepairDutySecondsBehind({
+          nowMilliseconds: Date.now(),
+        })) {
+          this.set({ duty }, secondsBehind);
+        }
+      },
+    }),
+  );
+
+  instagramCanaryLastPassTimestampSeconds = new Gauge({
+    name: 'instagram_canary_last_pass_timestamp_seconds',
+    help: 'Unix time (seconds) of the last full pass of the synthetic DM canary: the previous canary message went claim → send → save to sent with its synthetic mid.canary. id (fix-dm-engine-hardening R8b, D36). Per process; the page alert fires when time() minus the max across instances exceeds 1800 for 5 minutes',
+    registers: [registry],
+  });
+
+  instagramWebhookIntakeOldestWaitingSeconds = new Gauge({
+    name: 'instagram_webhook_intake_oldest_waiting_seconds',
+    help: 'Age in seconds of the oldest Instagram webhook event still waiting for intake, by kind group (comments | live | messages), as the stuck-event pick-up read it at its last minute (fix-dm-engine-hardening WH10, F22); 0 when none waits. The intake tier alerts read it: warn 2 min, page 5 min. Per process: alert on the max across instances',
+    labelNames: ['intake_group'],
+    registers: [registry],
+  });
+
+  duplicateDeliveryTotal = new Counter({
+    name: 'duplicate_delivery_total',
+    help: 'Direct messages Meta delivered twice, or a resend prevented, by the net that caught it (save | echo | resend) (fix-dm-engine-hardening D1). Alert above 0.1 % of an hour of sends, or on a spike for one organization in the logs',
+    labelNames: ['net'],
     registers: [registry],
   });
 
@@ -328,6 +389,13 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
     'repair_duty_round_seconds',
   ) as Histogram<'duty'>;
   repairDutyBacklog = registry.getSingleMetric('repair_duty_backlog') as Gauge<'duty'>;
+  duplicateDeliveryTotal = registry.getSingleMetric('duplicate_delivery_total') as Counter<'net'>;
+  instagramCanaryLastPassTimestampSeconds = registry.getSingleMetric(
+    'instagram_canary_last_pass_timestamp_seconds',
+  ) as Gauge;
+  instagramWebhookIntakeOldestWaitingSeconds = registry.getSingleMetric(
+    'instagram_webhook_intake_oldest_waiting_seconds',
+  ) as Gauge<'intake_group'>;
   readCacheRequestsTotal = registry.getSingleMetric('read_cache_requests_total') as Counter<
     'cache' | 'result'
   >;
@@ -625,24 +693,198 @@ export function setAppPartitionUpkeepGauges({
   appPartitionOldestOverdueSeconds?.set({ table }, oldestOverdueSeconds);
 }
 
+/** The duty's lag state in this process, created on first use. */
+function repairDutyLagStateOf(duty: string): RepairDutyLagState {
+  let state = repairDutyLagStates.get(duty);
+  if (state === undefined) {
+    state = {
+      behindSinceMilliseconds: undefined,
+      runningRoundCount: 0,
+      runningSinceMilliseconds: undefined,
+      lastRoundSecondsBehind: 0,
+    };
+    repairDutyLagStates.set(duty, state);
+  }
+  return state;
+}
+
+/** Whole seconds from `fromMilliseconds` to `nowMilliseconds`, never below 0. */
+function secondsBetween({
+  fromMilliseconds,
+  nowMilliseconds,
+}: {
+  fromMilliseconds: number;
+  nowMilliseconds: number;
+}): number {
+  return Math.max(0, Math.round((nowMilliseconds - fromMilliseconds) / 1000));
+}
+
 /**
- * Records one round of a scheduled repair duty (feat-instagram-dm-sending P94): its time on
- * `repair_duty_round_seconds{duty}` and what it left due on `repair_duty_backlog{duty}`. No-op when
- * metrics are disabled; the duty still logs its counts.
+ * Notes that a round of a scheduled repair duty started in this process (fix-dm-engine-hardening
+ * R1): from now until it ends, `repair_duty_seconds_behind{duty}` grows at each scrape, so a round
+ * that hangs is seen even when its duty was caught up before.
+ *
+ * @remarks
+ * Notes: pure apart from the per-process map; call {@link endRepairDutyRound} when the round ends,
+ * however it ends. `nowMilliseconds` is injectable for tests.
+ */
+export function startRepairDutyRound({
+  duty,
+  nowMilliseconds = Date.now(),
+}: {
+  duty: string;
+  nowMilliseconds?: number;
+}): void {
+  const state = repairDutyLagStateOf(duty);
+  state.runningRoundCount += 1;
+  state.runningSinceMilliseconds ??= nowMilliseconds;
+}
+
+/**
+ * Notes that a round of a scheduled repair duty ended in this process (fix-dm-engine-hardening
+ * R1): caught up (backlog 0) ends its behind streak; a backlog or a failure starts one at the
+ * round's start, or keeps the one it is in.
+ *
+ * @remarks
+ * - **Algorithm:** the streak starts at the start of the first round that did not catch up — a
+ *   lower bound that never counts the time before this process saw the duty behind, so a process
+ *   that ran no round of a duty for a while (another instance did) never reports that gap; the
+ *   value left is the seconds from the streak's start to this round's end.
+ * - **Notes:** pure apart from the per-process map; `roundStartedAtMilliseconds` defaults to the
+ *   earliest running round's start. `nowMilliseconds` is injectable for tests.
+ */
+export function endRepairDutyRound({
+  duty,
+  isCaughtUp,
+  roundStartedAtMilliseconds,
+  nowMilliseconds = Date.now(),
+}: {
+  duty: string;
+  isCaughtUp: boolean;
+  roundStartedAtMilliseconds?: number | undefined;
+  nowMilliseconds?: number;
+}): void {
+  const state = repairDutyLagStateOf(duty);
+  const startedAt = roundStartedAtMilliseconds ?? state.runningSinceMilliseconds ?? nowMilliseconds;
+  state.runningRoundCount = Math.max(0, state.runningRoundCount - 1);
+  if (state.runningRoundCount === 0) state.runningSinceMilliseconds = undefined;
+  if (isCaughtUp) {
+    state.behindSinceMilliseconds = undefined;
+    state.lastRoundSecondsBehind = 0;
+    return;
+  }
+  state.behindSinceMilliseconds ??= startedAt;
+  state.lastRoundSecondsBehind = secondsBetween({
+    fromMilliseconds: state.behindSinceMilliseconds,
+    nowMilliseconds,
+  });
+}
+
+/**
+ * Each repair duty's seconds behind now, as `repair_duty_seconds_behind{duty}` reports it at a
+ * scrape (fix-dm-engine-hardening R1) — only the duties this process has run.
+ *
+ * @remarks
+ * - **Algorithm:** a duty with a round running here: the seconds since its behind streak started,
+ *   or — caught up before — since the running round started (a hung round grows past the alert);
+ *   otherwise the value its last round left (0 when it caught up). Between rounds it does not
+ *   grow, so a process whose duty another instance now runs never drifts upward.
+ * - **Notes:** pure apart from the per-process map; exported for its unit test.
+ */
+export function readRepairDutySecondsBehind({
+  nowMilliseconds,
+}: {
+  nowMilliseconds: number;
+}): Map<string, number> {
+  const secondsByDuty = new Map<string, number>();
+  for (const [duty, state] of repairDutyLagStates) {
+    const runningFrom = state.behindSinceMilliseconds ?? state.runningSinceMilliseconds;
+    secondsByDuty.set(
+      duty,
+      state.runningRoundCount > 0 && runningFrom !== undefined
+        ? secondsBetween({ fromMilliseconds: runningFrom, nowMilliseconds })
+        : state.lastRoundSecondsBehind,
+    );
+  }
+  return secondsByDuty;
+}
+
+/**
+ * Records one finished round of a scheduled repair duty (feat-instagram-dm-sending P94): its time on
+ * `repair_duty_round_seconds{duty}`, what it left due on `repair_duty_backlog{duty}`, and its end on
+ * the lag state `repair_duty_seconds_behind{duty}` reads at each scrape (fix-dm-engine-hardening
+ * R1, {@link endRepairDutyRound}). The lag state moves even when metrics are disabled; the duty
+ * still logs its counts.
+ *
+ * @remarks
+ * Notes: pair it with {@link startRepairDutyRound} at the round's start. `nowMilliseconds` is
+ * injectable for tests.
  */
 export function recordRepairDutyRound({
   duty,
   roundSeconds,
   backlog,
+  nowMilliseconds = Date.now(),
 }: {
   duty: string;
   roundSeconds: number;
   backlog: number;
+  nowMilliseconds?: number;
 }): void {
+  endRepairDutyRound({ duty, isCaughtUp: backlog <= 0, nowMilliseconds });
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   repairDutyRoundSeconds?.observe({ duty }, roundSeconds);
   repairDutyBacklog?.set({ duty }, backlog);
+}
+
+/**
+ * Counts one duplicate delivery, or one prevented resend, on `duplicate_delivery_total{net}`
+ * (fix-dm-engine-hardening D1: detect and alert, never prevent). No-op when metrics are disabled.
+ */
+export function recordDuplicateDelivery({ net }: { net: 'save' | 'echo' | 'resend' }): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  duplicateDeliveryTotal?.inc({ net });
+}
+
+/**
+ * Records one full pass of the synthetic DM canary on
+ * `instagram_canary_last_pass_timestamp_seconds` (fix-dm-engine-hardening R8b, D36): the Unix time
+ * in seconds of the pass. No-op when metrics are disabled — the canary still logs its pass.
+ *
+ * @remarks
+ * Notes: only a full pass sets it (the canary decides); a failed or skipped pass leaves the last
+ * value, so the alert's age grows. `nowMilliseconds` is injectable for tests.
+ */
+export function recordInstagramCanaryPass({
+  nowMilliseconds = Date.now(),
+}: {
+  nowMilliseconds?: number;
+} = {}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  instagramCanaryLastPassTimestampSeconds?.set(Math.floor(nowMilliseconds / 1000));
+}
+
+/**
+ * Sets `instagram_webhook_intake_oldest_waiting_seconds{intake_group}` (fix-dm-engine-hardening
+ * WH10, F22): the age of the oldest Instagram webhook event still waiting for intake, per kind
+ * group, from the stuck-event pick-up's indexed scan; a group with nothing waiting is set to 0.
+ * No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: the queue depth stays flat while events pile up in Postgres — this gauge is the backlog's
+ * visible age; the D14 intake tier alerts on it (warn 2 min, page 5 min).
+ */
+export function setInstagramWebhookIntakeOldestWaitingSeconds(
+  oldestWaitingSecondsByGroup: Readonly<Record<string, number>>,
+): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  for (const [intakeGroup, seconds] of Object.entries(oldestWaitingSecondsByGroup)) {
+    instagramWebhookIntakeOldestWaitingSeconds?.set({ intake_group: intakeGroup }, seconds);
+  }
 }
 
 /**

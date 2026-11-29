@@ -60,7 +60,7 @@ stateDiagram-v2
   waiting_for_chats --> done: end duty at ends_at (R47)
   draft --> cancelled: route 76
   scheduled --> cancelled: route 76 or plan_feature_off
-  sending --> cancelled: route 76
+  sending --> cancelled: route 76 or organization_off (R12)
   waiting_for_chats --> cancelled: route 76 or plan_feature_off
 ```
 
@@ -69,6 +69,17 @@ adds the `broadcast-audience` task for `now` (`bcaud-<brc_…>-1`; each piece ch
 last sets `audience_built_at`, the end duty's mark) and the `segment-count` task for a waiting
 broadcast's `matched`; a failed add is logged, the send stays committed. A cancelled broadcast's waiting recipients and messages are
 settled by the end duty (R47).
+
+With `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R12, BC1, BC2, BC5) the broadcast row is the
+audience build's outbox: each piece commits `audience_cursor` / `audience_piece_at` with its
+recipients and starts at the committed cursor (job ids `bcaud-<brc_…>-<cursor|start>`), and
+`workers/broadcast-audience-resume.processor.ts` (`repair-broadcast-audience-resume`, WC-11) re-adds
+the build of a `sending` broadcast with no `audience_built_at` whose last piece — or start — is
+older than 2 minutes. A "chat opened" add holds the broadcast `FOR SHARE` and re-checks `ends_at`;
+the end duty's `markDone` locks it `FOR UPDATE` first, so a broadcast never ends while someone is
+being added. Both duties resolve the organization first: a suspended, archived or erasing
+organization's active broadcasts become `cancelled` · `organization_off` and are settled as
+cancelled ones.
 
 ## Ports for later rows
 

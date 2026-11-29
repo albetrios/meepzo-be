@@ -7,7 +7,10 @@ import type { ChannelMessageResultInput } from '@/domains/app/app.channel-ports.
 import type { MetaUsageDecision } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import type { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
-import { InstagramSendCoreService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
+import {
+  type InstagramSendCoreDependencies,
+  InstagramSendCoreService,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-send-core.service.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
@@ -54,6 +57,14 @@ export interface LaneHarness {
     tries: number;
     delayMilliseconds?: number | undefined;
   }>;
+  /**
+   * The tickets the core woke (fix-dm-engine-hardening SN6, SN10): held lane turns and parked fast
+   * messages re-added.
+   */
+  woken: {
+    laneTurns: Array<{ lane: string; turnNumber: number }>;
+    fastMessages: Array<{ instagramMessagePublicId: string; tries: number }>;
+  };
   /** Works one fast message's ticket (its current tries); a returned ticket throws {@link LaneHarnessTicketReturned}. */
   fast(message: {
     public_id: string;
@@ -72,6 +83,7 @@ export function buildLaneHarness({
   account,
   laneRules,
   messageServiceOptions = {},
+  coreDependencies = {},
 }: {
   organization: { id: number; public_id: string };
   account: LaneHarnessAccount;
@@ -80,10 +92,16 @@ export function buildLaneHarness({
   ) => Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
   /** The message service's other ports (a broadcast test passes the real recipients, R45). */
   messageServiceOptions?: Partial<ConstructorParameters<typeof InstagramOutgoingMessageService>[0]>;
+  /**
+   * The core's dependencies to replace (the chaos suite passes gate 1 on the real Redis, the real
+   * BullMQ producers or a timed wait between save tries — fix-dm-engine-hardening R21).
+   */
+  coreDependencies?: Partial<InstagramSendCoreDependencies>;
 }): LaneHarness {
   const recorded: ChannelMessageResultInput[] = [];
   const enqueued: LaneHarness['enqueued'] = [];
   const fastTickets: LaneHarness['fastTickets'] = [];
+  const woken: LaneHarness['woken'] = { laneTurns: [], fastMessages: [] };
   const pace = { value: { pace: 'normal', waitUntil: null } as MetaUsageDecision };
   const beforeCompose: LaneHarness['beforeCompose'] = { value: null };
   const laneService = new InstagramSendLaneService(
@@ -137,8 +155,17 @@ export function buildLaneHarness({
       enqueueFastMessage: async (input) => {
         fastTickets.push(input);
       },
+      addLaneTurns: async (tickets) => {
+        woken.laneTurns.push(...tickets);
+        return { added: tickets.length, present: 0 };
+      },
+      addFastMessages: async (tickets) => {
+        woken.fastMessages.push(...tickets);
+        return { added: tickets.length, present: 0 };
+      },
     },
     sleep: async () => {},
+    ...coreDependencies,
   });
   const context: InstagramSendTicketContext = {
     jobId: 'lane-test-ticket',
@@ -156,6 +183,7 @@ export function buildLaneHarness({
     messageService,
     beforeCompose,
     fastTickets,
+    woken,
     fast: async (message) => {
       await core.sendFastMessage({
         ticket: {

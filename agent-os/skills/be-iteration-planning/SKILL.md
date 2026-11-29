@@ -418,6 +418,10 @@ Run `pnpm iteration:list` and show:
 
 - Eligible = Status `planning`. Recommend the earliest-opened eligible iteration (the launch always
   comes first). If the user named one, check it against the rule.
+- **Push policy** — unless `plans/decisions.md` already has its row, ask once (AskUserQuestion):
+  push during the build, or commit locally after every green row and push once after the freeze
+  (recommended; also the answer when the user declines to push). Record it as a `RED` decision row;
+  `be-kickoff-iteration` follows it and never asks again.
 - **Incremental — only when the user names a Baseline** ("build on <iteration>"): record it with
   `pnpm iteration:baseline <iteration> <baseline>` (it needs a complete `intake-files/`). Never
   suggest or ask for one: without one the iteration is from scratch (MODE initial).

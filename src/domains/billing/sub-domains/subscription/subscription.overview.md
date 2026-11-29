@@ -55,6 +55,26 @@ stateDiagram-v2
 - **One query** (`SubscriptionRepository.findPlanAccessSubject`): the organization LEFT JOIN its subscriptions LEFT JOIN the plan LEFT JOIN the Free plan (the active plan priced zero, a scalar subquery), live row first then newest, `LIMIT 1`, under the organization's own context — inside `GET /auth/me/context` it shares that call's transaction. No cache: the read is indexed and a write already costs more.
 - **Nothing is stored and nobody is suspended**: paying (an ACTIVE paid row) lifts read-only on the next request. Billing, auth, user, tenancy and upload never check it.
 
+## The quota period (fix-dm-engine-hardening BP1–BP3, ROUTE rows R3, R4)
+
+- **What it is.** `SubscriptionService.readQuotaPeriod(scope)` answers the organization's monthly DM-quota window
+  `{ start, end, source, hadSubscription }` (`resolveQuotaPeriod` / `monthlyQuotaWindow` in `subscription-period.util.ts`, pure, the
+  database clock): anchored on the latest cycle-billing subscription's `current_period_start` (`ACTIVE`, `TRIALING`,
+  `PAST_DUE`, `UNPAID`), else on the organization's creation day (D24), the day clamped in short months; past the
+  stored period end it rolls forward without waiting for the webhook (BP2). The app's month count reads it behind
+  `BILLING_PERIOD_COUNTERS_ENABLED`.
+- **A trial converting to paid** (BP3) moves the anchor to Stripe's new period start. This read just answers the new
+  window; the count's carry is the app's (`MessageMonthCountRepository.carryPreviousPeriodInto`): a new `subscription`
+  period starts with the `used` of the stored period in force just before (the one counted into last) unless a full
+  period has passed since that one began. An upgrade keeps the anchor.
+- **`hadSubscription`** — whether the organization has any subscription row that billed a cycle: any status outside
+  `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED` — a checkout whose first payment is pending
+  or never landed, D70), live or ended; an `EXISTS` in the read's own organization statement. The app's month count
+  uses it with `source` to pick its carry: a `signup` window of an organization that never subscribed takes its
+  pre-switch calendar month once (the switch-on cutover, D8); a subscription that ends (`CANCELED`, `PAUSED`) falls
+  back to the `signup` Free window, which takes nothing (D68): it counts only its own Free messages, never the paid
+  usage.
+
 ## The trial and the move down (feat-instagram-dm-sending § 8.B, ROUTE row R24)
 
 - **Route 102 over the local Free row** (P502): an organization whose one live row is its local Free row (no Stripe subscription, a free plan — after an unpaid trial end or a move to Free) may subscribe to a paid plan or start its first trial; that row ends `CANCELED` in the create commit. A Free target or a Stripe-backed live row is still `409`.

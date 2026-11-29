@@ -51,6 +51,12 @@ export const CONTACT_BULK_ACTIONS = [
 /** One of {@link CONTACT_BULK_ACTIONS}. */
 export type ContactBulkAction = (typeof CONTACT_BULK_ACTIONS)[number];
 
+/**
+ * Days a finished bulk action's row (`app.contact_bulk_actions`) is kept after `finished_at`
+ * (fix-dm-engine-hardening D23, WC-23) — the hourly clean-up removes older ones; a running one stays.
+ */
+export const CONTACT_BULK_ACTION_KEEP_DAYS = 90;
+
 /** The tag list's page size: default and most (route 22, CT8). */
 export const CONTACT_TAG_LIST_MAX_COUNT = 1000;
 

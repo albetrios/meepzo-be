@@ -88,6 +88,7 @@ export async function exchangeMetaLoginCode({
       query: { client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code },
     }),
     requestId,
+    callClass: 'token',
   });
   const accessToken = readAnswerText(answer.access_token);
   if (accessToken === null) {

@@ -4,19 +4,26 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
+import { env } from '@/shared/config/env.config.js';
 import {
   INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS,
   INSTAGRAM_WEBHOOK_EVENT_KEY_NEARBY_DAYS,
 } from '@/shared/constants/instagram.constants.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
-import type {
-  InstagramWebhookEventIntakeGroup,
-  InstagramWebhookEventSkipReason,
+import type { ContactErasureStepInput } from '@/domains/app/sub-domains/contact/contact.types.js';
+import { INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
+import {
+  INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX,
+  INSTAGRAM_WEBHOOK_UNSEND_KEY_PREFIX,
+  type InstagramWebhookEventIntakeGroup,
+  type InstagramWebhookEventSkipReason,
 } from './instagram-webhook-event.constants.js';
+import { maskInstagramWebhookEventPayload } from './instagram-webhook-event-payload-masking.util.js';
 import { InstagramWebhookEventKeyRepository } from './instagram-webhook-event-key.repository.js';
 import type {
   InstagramWebhookEventAccountKey,
   InstagramWebhookEventClaimKey,
+  InstagramWebhookEventClaimOrder,
   InstagramWebhookEventClaimResult,
   InstagramWebhookEventRepository,
   InstagramWebhookEventRow,
@@ -42,8 +49,6 @@ export interface InstagramWebhookEventAccountTarget {
   /** The organization and the channel account the events belong to (§ 5.B.3). */
   channelAccount: InstagramWebhookEventAccountKey;
 }
-
-/** Milliseconds in one day. */
 
 /**
  * The UTC day (`YYYY-MM-DD`) an event's key is filed under (WH20): the day of Meta's own time for
@@ -87,6 +92,37 @@ export function isInstagramWebhookEventReplay({
 }
 
 /**
+ * A done event's stored payload (fix-dm-engine-hardening WH4): given, it is kept masked for 72 h
+ * with `SCALED_SWEEPS_ENABLED`; absent (or the flag off), the body is cleared as before.
+ */
+interface DoneEventPayload {
+  payload?: unknown;
+}
+
+/** The masked copy to keep (WH4, D7), or `null` to clear the body. */
+/**
+ * The claim order of a kind group (WH11, S11; fix-dm-engine-hardening WH2): comments the oldest free
+ * row; messages a conversation's head with `FAIR_SENDING_ENABLED` (read at each call), else — and
+ * Live always — the account's head.
+ *
+ * @remarks
+ * Algorithm: the group, then the flag — the one place the message claim order is decided (intake's
+ * claim and the stuck-event pick-up both read it). Failure modes: none. Side effects: none.
+ */
+export function instagramWebhookEventClaimOrder(
+  intakeGroup: InstagramWebhookEventIntakeGroup,
+): InstagramWebhookEventClaimOrder {
+  if (intakeGroup === 'comments') return 'oldest_free';
+  if (intakeGroup === 'messages' && env.FAIR_SENDING_ENABLED) return 'conversation_head';
+  return 'account_head';
+}
+
+function maskedPayloadOf(payload: unknown): Record<string, unknown> | null {
+  if (!env.SCALED_SWEEPS_ENABLED || payload === null || payload === undefined) return null;
+  return maskInstagramWebhookEventPayload(payload);
+}
+
+/**
  * The organization scope and the claim a processing write acts on (WH12–WH14).
  *
  * @remarks
@@ -117,9 +153,10 @@ export interface InstagramWebhookEventClaimTarget {
  * - The write methods return `null` / `false` / `0` when the rows are not in the state they need.
  *
  * Side effects:
- * - Writes `app.instagram_webhook_events` only. No audit entry — events are not team actions
- *   (WH6). A contact erase registers no erasure step here: the person's events wait for the 30-day
- *   clean-up (WH18, contacts CQ1).
+ * - Writes `app.instagram_webhook_events` and its key table only. No audit entry — events are not
+ *   team actions (WH6). A contact erase's step here saves only her erasure marker
+ *   (fix-dm-engine-hardening WH6, with `SCALED_SWEEPS_ENABLED`): her stored events go with their day
+ *   part (WH18, contacts CQ1), and intake skips the ones from before the erasure.
  *
  * Notes:
  * - Which kind, key and status an event gets (WH9, WH10) and when it is claimed or marked (WH12–
@@ -175,8 +212,10 @@ export class InstagramWebhookEventService {
    * one write path of the webhook, the missed-comment check and a past-comments read.
    *
    * @remarks
-   * Algorithm: in one unit of the caller's organization scope — drop the replays
-   * ({@link isInstagramWebhookEventReplay}); file each key under its Meta day
+   * Algorithm: in one unit of the caller's organization scope — the received time (the database's
+   * `now()` with `SCALED_SWEEPS_ENABLED`, WH9); drop the replays
+   * ({@link isInstagramWebhookEventReplay}); with the flag, an advisory lock per key (WH7); file
+   * each key under its Meta day
    * ({@link instagramWebhookEventDay}, computed here once for every path); drop the keys already
    * saved on a nearby day (± {@link INSTAGRAM_WEBHOOK_EVENT_KEY_NEARBY_DAYS} — a comment's day is
    * Meta's send time, which a retry moves); insert the keys into
@@ -190,22 +229,37 @@ export class InstagramWebhookEventService {
     channelAccount,
     requestId,
     events,
-    now = new Date(),
+    now: givenNow,
   }: InstagramWebhookEventAccountTarget & {
     requestId: string | null;
     events: readonly NewInstagramWebhookEvent[];
-    /** The received time the replay guard and a time-less event's day read; defaults to now. */
+    /**
+     * The received time the replay guard and a time-less event's day read; defaults to now — the
+     * database's `now()` with `SCALED_SWEEPS_ENABLED` (WH9), else this server's clock.
+     */
     now?: Date;
   }): Promise<InstagramWebhookEventRow[]> {
-    const fresh = events.filter(
-      (event) => !isInstagramWebhookEventReplay({ occurredAt: event.occurredAt, now }),
-    );
-    if (fresh.length === 0) return [];
-    const dayOf = (event: NewInstagramWebhookEvent) =>
-      instagramWebhookEventDay({ occurredAt: event.occurredAt, receivedAt: now });
+    if (events.length === 0) return [];
+    const isScaled = env.SCALED_SWEEPS_ENABLED;
     return withAppDatabaseContext({
       scope,
       callback: async () => {
+        const now =
+          givenNow ?? (isScaled ? await this.eventRepository.readDatabaseNow() : new Date());
+        const fresh = events.filter(
+          (event) => !isInstagramWebhookEventReplay({ occurredAt: event.occurredAt, now }),
+        );
+        if (fresh.length === 0) return [];
+        const dayOf = (event: NewInstagramWebhookEvent) =>
+          instagramWebhookEventDay({ occurredAt: event.occurredAt, receivedAt: now });
+        if (isScaled) {
+          // WH7: one writer at a time per key, so a second writer around UTC midnight sees the
+          // first one's key in the nearby-day look.
+          await this.eventKeyRepository.lockEventKeys({
+            ...channelAccount,
+            eventKeys: fresh.map((event) => event.eventKey),
+          });
+        }
         const unseen = await this.dropKeysSeenNearby({ channelAccount, events: fresh, dayOf });
         const newKeys = await this.eventKeyRepository.insertNewKeys({
           ...channelAccount,
@@ -286,19 +340,25 @@ export class InstagramWebhookEventService {
    * (strict order) another run holds its head.
    *
    * @remarks
-   * Algorithm: the repository's `MATERIALIZED` CTE claim — the head for `messages` and `live`, the
-   * oldest free row `SKIP LOCKED` for `comments` (S11) — in one short unit. Failure modes: none of
-   * its own. Side effects: updates at most one row.
+   * Algorithm: the repository's `MATERIALIZED` CTE claim — the head for `live` (and `messages` with
+   * `FAIR_SENDING_ENABLED` off), the head of a conversation for `messages` with it on
+   * (fix-dm-engine-hardening WH2, read at each claim: one head per (account, contact), the
+   * conversations in `heldBackContactInstagramUserIds` left out), the oldest free row `SKIP LOCKED`
+   * for `comments` (S11) — in one short unit. Failure modes: none of its own. Side effects: updates
+   * at most one row.
    */
   async claimNextEvent({
     scope,
     channelAccount,
     intakeGroup,
+    heldBackContactInstagramUserIds,
     maxProcessingAttempts,
     claimLeaseMinutes,
     retryAfterMinutes,
   }: InstagramWebhookEventAccountTarget & {
     intakeGroup: InstagramWebhookEventIntakeGroup;
+    /** The conversations (by contact) the job leaves for its retry (WH2; per-conversation only). */
+    heldBackContactInstagramUserIds?: readonly (string | null)[] | undefined;
     maxProcessingAttempts: number;
     claimLeaseMinutes: number;
     retryAfterMinutes: number;
@@ -309,7 +369,8 @@ export class InstagramWebhookEventService {
         this.eventRepository.claimOldestWaitingEvent({
           ...channelAccount,
           intakeGroup,
-          isSkipLocked: intakeGroup === 'comments',
+          claimOrder: instagramWebhookEventClaimOrder(intakeGroup),
+          heldBackContactInstagramUserIds: heldBackContactInstagramUserIds ?? [],
           maxProcessingAttempts,
           claimLeaseMinutes,
           retryAfterMinutes,
@@ -330,9 +391,12 @@ export class InstagramWebhookEventService {
     channelAccount,
     contactInstagramUserId,
     since,
+    before,
   }: InstagramWebhookEventAccountTarget & {
     contactInstagramUserId: string;
     since: Date;
+    /** The window's exclusive end (fix-dm-engine-hardening WH1); absent — no end. */
+    before?: Date | undefined;
   }): Promise<number> {
     return withAppDatabaseContext({
       scope,
@@ -341,7 +405,95 @@ export class InstagramWebhookEventService {
           ...channelAccount,
           contactInstagramUserId,
           since,
+          before,
         }),
+    });
+  }
+
+  /**
+   * Whether she took this message back in the last
+   * {@link INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS} hours (fix-dm-engine-hardening WH5): the unsend's
+   * key `unsend:<mid>` saved on the account since then — the marker that keeps a message arriving
+   * after its unsend from starting anything.
+   *
+   * @remarks
+   * Algorithm: one read of the key table's latest `received_at` for that key over the days the
+   * window spans, compared with the database's clock. Failure modes: none of its own. Side
+   * effects: none.
+   */
+  async hasRecentUnsend({
+    scope,
+    channelAccount,
+    instagramMessageId,
+  }: InstagramWebhookEventAccountTarget & { instagramMessageId: string }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const now = await this.eventRepository.readDatabaseNow();
+        const since = new Date(now.getTime() - INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS * 3_600_000);
+        const receivedAt = await this.eventKeyRepository.findLatestKeyReceivedAt({
+          ...channelAccount,
+          eventKey: `${INSTAGRAM_WEBHOOK_UNSEND_KEY_PREFIX}:${instagramMessageId}`,
+          sinceDay: since.toISOString().slice(0, 10),
+        });
+        return receivedAt !== null && receivedAt.getTime() >= since.getTime();
+      },
+    });
+  }
+
+  /**
+   * When her contact on the account was last erased, within the events' keep time
+   * ({@link INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS} days) — her erasure marker's `received_at`
+   * (fix-dm-engine-hardening WH6), or `null` when she was not erased.
+   *
+   * @remarks
+   * Algorithm: one read of the key table for `erased:<her id>`. Failure modes: none of its own.
+   * Side effects: none.
+   */
+  async findContactErasedAt({
+    scope,
+    channelAccount,
+    contactInstagramUserId,
+  }: InstagramWebhookEventAccountTarget & {
+    contactInstagramUserId: string;
+  }): Promise<Date | null> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const now = await this.eventRepository.readDatabaseNow();
+        return this.eventKeyRepository.findLatestKeyReceivedAt({
+          ...channelAccount,
+          eventKey: `${INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX}:${contactInstagramUserId}`,
+          sinceDay: new Date(
+            now.getTime() - INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS * MILLISECONDS_PER_DAY,
+          )
+            .toISOString()
+            .slice(0, 10),
+        });
+      },
+    });
+  }
+
+  /**
+   * The contact erase's step (CT11, `ContactErasureStep`; fix-dm-engine-hardening WH6, F30): with
+   * `SCALED_SWEEPS_ENABLED`, saves her erasure marker in the erase's unit, so intake skips every
+   * event of hers whose Meta time is before the erasure (`erased`) instead of starting her afresh.
+   *
+   * @remarks
+   * Algorithm: one insert into the key table on the request's unit (`erased:<her id>`, today's day,
+   * `received_at` now). Failure modes: a database error throws and rolls the whole erase back. Side
+   * effects: one key row; her id is kept no longer than her stored events keep it (8 days).
+   */
+  async recordContactErasure({
+    organizationId,
+    contactId,
+    instagramUserId,
+  }: ContactErasureStepInput): Promise<void> {
+    if (!env.SCALED_SWEEPS_ENABLED) return;
+    await this.eventKeyRepository.insertErasureMarker({
+      organizationId,
+      contactId,
+      instagramUserId,
     });
   }
 
@@ -397,21 +549,28 @@ export class InstagramWebhookEventService {
   }
 
   /**
-   * Marks a claimed event `processed` (WH12 step 4); `false` when the claim no longer holds.
+   * Marks a claimed event `processed` (WH12 step 4); `false` when the claim no longer holds. With
+   * `SCALED_SWEEPS_ENABLED` and its `payload` given, the body is kept masked for 72 h (WH4, D7).
    *
    * @remarks
    * Algorithm: one guarded update. Failure modes: none of its own. Side effects: updates one row.
    */
-  async markEventProcessed({ scope, claim }: InstagramWebhookEventClaimTarget): Promise<boolean> {
+  async markEventProcessed({
+    scope,
+    claim,
+    payload = null,
+  }: InstagramWebhookEventClaimTarget & DoneEventPayload): Promise<boolean> {
     return withAppDatabaseContext({
       scope,
-      callback: () => this.eventRepository.markProcessed(claim),
+      callback: () =>
+        this.eventRepository.markProcessed({ ...claim, maskedPayload: maskedPayloadOf(payload) }),
     });
   }
 
   /**
    * Marks a claimed event `skipped` with its reason (WH12 step 2); `false` when the claim no longer
-   * holds.
+   * holds. With `SCALED_SWEEPS_ENABLED` and its `payload` given, the body is kept masked for 72 h
+   * (WH4, D7).
    *
    * @remarks
    * Algorithm: one guarded update. Failure modes: none of its own. Side effects: updates one row.
@@ -420,12 +579,19 @@ export class InstagramWebhookEventService {
     scope,
     claim,
     skipReason,
-  }: InstagramWebhookEventClaimTarget & {
-    skipReason: InstagramWebhookEventSkipReason;
-  }): Promise<boolean> {
+    payload = null,
+  }: InstagramWebhookEventClaimTarget &
+    DoneEventPayload & {
+      skipReason: InstagramWebhookEventSkipReason;
+    }): Promise<boolean> {
     return withAppDatabaseContext({
       scope,
-      callback: () => this.eventRepository.markSkipped({ ...claim, skipReason }),
+      callback: () =>
+        this.eventRepository.markSkipped({
+          ...claim,
+          skipReason,
+          maskedPayload: maskedPayloadOf(payload),
+        }),
     });
   }
 

@@ -1,3 +1,4 @@
+import { WorkerDatabaseSlotUnavailableError } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import { ServiceUnavailableError, ValidationError } from '@/shared/errors/index.js';
 import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
 
@@ -14,14 +15,21 @@ const STORE_TIMEOUT_RETRY_AFTER_SECONDS = 1;
  * The webhook's answer for an entry whose store unit ran past its time (WH2, WHC2): a statement
  * cancelled by the unit's `statement_timeout` (SQLSTATE 57014) or a lock wait cancelled by
  * `lock_timeout` (55P03) — on the error or its `cause` chain (Drizzle wraps the driver's) — becomes a `503` with `Retry-After`, so Meta delivers again — the other
- * routes keep the error handler's `504` / `409` for those. Any other error is returned as it is
- * (the handler already answers a lost or refused connection `503`).
+ * routes keep the error handler's `504` / `409` for those. So does an entry that found no store
+ * slot within the limiter's wait (fix-dm-engine-hardening WH3: the store full, or its
+ * organization at its 2). Any other error is returned as it is (the handler already answers a lost
+ * or refused connection `503`).
  *
  * @remarks
  * The 503 carries no `reason` (the internal signal is its `logReason`,
- * `instagram_webhook_store_timeout`): Meta reads only the status.
+ * `instagram_webhook_store_timeout` or `instagram_webhook_store_full`): Meta reads only the status.
  */
 export function toInstagramWebhookStoreFailure(error: unknown): unknown {
+  if (error instanceof WorkerDatabaseSlotUnavailableError) {
+    return new ServiceUnavailableError()
+      .withLogReason('instagram_webhook_store_full')
+      .withRetryAfter(STORE_TIMEOUT_RETRY_AFTER_SECONDS);
+  }
   const sqlState = getPostgresErrorCode(error);
   if (sqlState === undefined || !STORE_TIMEOUT_SQLSTATES.has(sqlState)) return error;
   return new ServiceUnavailableError()

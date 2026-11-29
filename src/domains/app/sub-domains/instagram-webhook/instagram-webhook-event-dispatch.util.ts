@@ -22,7 +22,8 @@ type MetaObject = Record<string, unknown>;
  * what intake calls contacts and the run engine with. `edit`, `unsent`, `seen`, `mention` and
  * `unknown` never cross (`null`): `unknown` is saved `skipped`; the three message changes go to the
  * team inbox's own path (feat-instagram-inbox R11), and a mention to its own (feat-instagram-engage
- * WC-3) — never to contacts or the run engine through this seam.
+ * WC-3) — never to contacts or the run engine through this seam. `unsend` (fix-dm-engine-hardening
+ * WH5, `SCALED_SWEEPS_ENABLED` on) does cross: it ends the runs her message started.
  */
 export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   comment: 'comment',
@@ -37,6 +38,7 @@ export const INSTAGRAM_INBOUND_EVENT_KIND_OF = {
   reaction: 'reaction',
   echo: 'owner_message',
   edit: null,
+  unsend: 'unsend',
   unsent: null,
   seen: null,
   mention: null,
@@ -129,7 +131,22 @@ export type InstagramWebhookEventDispatch =
       carriedMessage: InstagramWebhookCarriedMessage | null;
     }
   | { inboundKind: 'reaction'; contactInstagramUserId: string }
-  | { inboundKind: 'owner_message'; contactInstagramUserId: string; instagramMessageId: string };
+  | {
+      inboundKind: 'owner_message';
+      contactInstagramUserId: string;
+      instagramMessageId: string;
+      /** The echo's text — its payload fingerprint (fix-dm-engine-hardening WH8, A3); `null` when none. */
+      echoText: string | null;
+      /** The echo's first attachment's type (`image`, …); `null` when none. */
+      echoAttachmentType: string | null;
+    }
+  | {
+      /** She took a message back (`is_deleted`, fix-dm-engine-hardening WH5). */
+      inboundKind: 'unsend';
+      contactInstagramUserId: string;
+      /** The `mid` of the message she took back. */
+      instagramMessageId: string;
+    };
 
 /** What a message hands on beside its kind: her text, the quick reply's payload, an email. */
 export interface InstagramWebhookCarriedMessage {
@@ -435,7 +452,14 @@ function readOwnerMessage({
   const message = asMetaObject(readMessagingItem(payload).message);
   const instagramMessageId = readOptionalId(message?.mid);
   if (instagramMessageId === null) throw invalidPayload('echo_mid_missing');
-  return { inboundKind: 'owner_message', contactInstagramUserId, instagramMessageId };
+  const [attachment] = message === null ? [] : readAttachments(message);
+  return {
+    inboundKind: 'owner_message',
+    contactInstagramUserId,
+    instagramMessageId,
+    echoText: readText(message?.text),
+    echoAttachmentType: readText(attachment?.type),
+  };
 }
 
 /**
@@ -451,8 +475,8 @@ function readOwnerMessage({
  * - **Failure modes:** throws {@link InstagramWebhookEventPermanentError}
  *   (`event_payload_invalid:<reason>`) for an event no retry can handle: no person, a comment
  *   without its digits-only id or post, a message without `message`, a story reply without its
- *   story id, a postback without `postback`, a referral without `referral`, an echo without `mid`,
- *   or a kind that never crosses the seam (`edit`, `unknown`).
+ *   story id, a postback without `postback`, a referral without `referral`, an echo or an unsend
+ *   without `mid`, or a kind that never crosses the seam (`edit`, `unknown`).
  * - **Side effects:** none; pure. Never logs — the payload holds personal data (WH6).
  * - **Notes:** an Instagram id must be digits, as the run and comment-log columns require.
  */
@@ -485,6 +509,11 @@ export function readInstagramWebhookEventDispatch({
       return { inboundKind: 'reaction', contactInstagramUserId: person };
     case 'owner_message':
       return readOwnerMessage(read);
+    case 'unsend': {
+      const instagramMessageId = readOptionalId(asMetaObject(readMessagingItem(item).message)?.mid);
+      if (instagramMessageId === null) throw invalidPayload('unsend_mid_missing');
+      return { inboundKind: 'unsend', contactInstagramUserId: person, instagramMessageId };
+    }
     default:
       throw invalidPayload(`unhandled_kind:${eventKind}`);
   }

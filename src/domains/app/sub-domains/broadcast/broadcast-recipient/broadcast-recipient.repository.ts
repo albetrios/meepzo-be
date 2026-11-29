@@ -153,6 +153,84 @@ export class BroadcastRecipientRepository {
   }
 
   /**
+   * Where a broadcast's audience build stands (fix-dm-engine-hardening R12, BC1): the committed
+   * cursor, its time and the "built" mark — read after {@link lockLiveBroadcastByPublicId} locked
+   * the row, in the piece's unit.
+   */
+  async readAudienceProgress({
+    organizationId,
+    broadcastId,
+  }: {
+    organizationId: number;
+    broadcastId: number;
+  }): Promise<{
+    audience_cursor: string | null;
+    audience_piece_at: Date | null;
+    audience_built_at: Date | null;
+  } | null> {
+    const [row] = await this.db()
+      .select({
+        audience_cursor: broadcasts.audience_cursor,
+        audience_piece_at: broadcasts.audience_piece_at,
+        audience_built_at: broadcasts.audience_built_at,
+      })
+      .from(broadcasts)
+      .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * An audience piece's cursor (fix-dm-engine-hardening R12, BC1): the contact it ended on and
+   * `audience_piece_at` now, in the commit of its recipients, while the broadcast is `sending`.
+   */
+  async commitAudiencePiece({
+    organizationId,
+    broadcastId,
+    cursor,
+  }: {
+    organizationId: number;
+    broadcastId: number;
+    cursor: string | null;
+  }): Promise<void> {
+    await this.db()
+      .update(broadcasts)
+      .set({ audience_cursor: cursor, audience_piece_at: sql`now()` })
+      .where(
+        and(
+          eq(broadcasts.organization_id, organizationId),
+          eq(broadcasts.id, broadcastId),
+          eq(broadcasts.status, 'sending'),
+        ),
+      );
+  }
+
+  /**
+   * A broadcast for a "chat opened" add, locked `FOR SHARE` (fix-dm-engine-hardening R12, BC2):
+   * the end duty's `markDone` takes the row `FOR UPDATE` first, so the two take turns — an add
+   * never commits a waiting recipient on a broadcast that just ended. `is_within_end` re-checks
+   * `ends_at` under the lock, on the database clock (K13).
+   */
+  async lockBroadcastForChatOpened({
+    organizationId,
+    broadcastId,
+  }: {
+    organizationId: number;
+    broadcastId: number;
+  }): Promise<(BroadcastRecipientParentRow & { is_within_end: boolean }) | null> {
+    const [row] = await this.db()
+      .select({
+        ...PARENT_COLUMNS,
+        is_within_end: sql<boolean>`(${broadcasts.ends_at} IS NULL OR ${broadcasts.ends_at} > now())`,
+      })
+      .from(broadcasts)
+      .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
+      .for('share')
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
    * The "audience built" mark (7.A.10, WC-40): set once, in the commit of the audience build's last
    * piece, while the broadcast is `sending` — the end duty (WC-29) ends it only after.
    */
@@ -274,7 +352,10 @@ export class BroadcastRecipientRepository {
 
   /**
    * `waiting` rows for the contacts (BC17 — `INSERT … ON CONFLICT DO NOTHING`): answers the rows
-   * made; a contact who already has one for this broadcast is left out.
+   * made; a contact who already has one for this broadcast is left out. Each row carries the
+   * broadcast's split key (BC3: its `started_at`, its `created_at` when never started), read once in
+   * this statement's commit and passed back as text so its microseconds survive — every recipient of
+   * the broadcast lands in one week part under one unique key. No row when the broadcast is gone.
    */
   async insertWaiting({
     organizationId,
@@ -288,6 +369,15 @@ export class BroadcastRecipientRepository {
     contactIds: readonly number[];
   }): Promise<BroadcastRecipientRow[]> {
     if (contactIds.length === 0) return [];
+    const [parent] = await this.db()
+      .select({
+        splitKey: sql<string>`COALESCE(${broadcasts.started_at}, ${broadcasts.created_at})::text`,
+      })
+      .from(broadcasts)
+      .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
+      .limit(1);
+    if (parent === undefined) return [];
+    const broadcastStartedAt = sql`${parent.splitKey}::timestamptz`;
     return this.db()
       .insert(broadcast_recipients)
       .values(
@@ -296,6 +386,7 @@ export class BroadcastRecipientRepository {
           channel_account_id: channelAccountId,
           broadcast_id: broadcastId,
           contact_id: contactId,
+          broadcast_started_at: broadcastStartedAt,
         })),
       )
       .onConflictDoNothing({
@@ -303,6 +394,7 @@ export class BroadcastRecipientRepository {
           broadcast_recipients.organization_id,
           broadcast_recipients.broadcast_id,
           broadcast_recipients.contact_id,
+          broadcast_recipients.broadcast_started_at,
         ],
       })
       .returning();

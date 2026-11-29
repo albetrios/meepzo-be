@@ -54,12 +54,23 @@ export const sending_states = appSchema
        */
       app_limit_channel_account_id: bigint('app_limit_channel_account_id', { mode: 'number' }),
       app_limit_seen_at: timestamp('app_limit_seen_at', { withTimezone: true }),
+      /**
+       * The organization of that sighting (fix-dm-engine-hardening R17, SN9, K7): with
+       * `FAIR_SENDING_ENABLED` a code 4 stops only that organization's lanes, and a second, different
+       * organization within the window stops every account. No foreign key — a sighting, like the
+       * account id beside it.
+       */
+      app_limit_organization_id: bigint('app_limit_organization_id', { mode: 'number' }),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
       check(
         'chk_sending_states_app_limit_seen',
         sql`(${table.app_limit_channel_account_id} IS NULL) = (${table.app_limit_seen_at} IS NULL)`,
+      ),
+      check(
+        'chk_sending_states_app_limit_organization',
+        sql`${table.app_limit_organization_id} IS NULL OR ${table.app_limit_seen_at} IS NOT NULL`,
       ),
       check('chk_sending_states_single_row', sql`${table.id} = 1`),
       check('chk_sending_states_environment_id', sql`length(${table.environment_id}) > 0`),

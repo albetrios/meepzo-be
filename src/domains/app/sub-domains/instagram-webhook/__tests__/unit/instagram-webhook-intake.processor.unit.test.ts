@@ -65,6 +65,7 @@ let engine: {
   handleDirectMessage: ReturnType<typeof vi.fn>;
   handleButtonClick: ReturnType<typeof vi.fn>;
   startMentionRun?: ReturnType<typeof vi.fn>;
+  endUnsentMessageRuns: ReturnType<typeof vi.fn>;
 };
 let messages: {
   findOwnSentMessageIds: ReturnType<typeof vi.fn>;
@@ -106,11 +107,14 @@ beforeEach(() => {
     countContactMessageEventsSince: vi.fn(async () => 0),
     listEchoMessageIdsSince: vi.fn(async () => []),
     countWaitingEvents: vi.fn(async () => 0),
+    hasRecentUnsend: vi.fn(async () => false),
+    findContactErasedAt: vi.fn(async () => null),
   };
   engine = {
     startCommentRun: vi.fn(async () => ({ outcome: 'run_started', runPublicIds: ['run_1'] })),
     handleDirectMessage: vi.fn(async () => ({ outcome: 'run_started', runPublicIds: [] })),
     handleButtonClick: vi.fn(async () => ({ outcome: 'run_continued', runPublicIds: [] })),
+    endUnsentMessageRuns: vi.fn(async () => 0),
   };
   messages = {
     findOwnSentMessageIds: vi.fn(async () => new Set<string>()),
@@ -137,7 +141,7 @@ beforeEach(() => {
     },
     instagramWebhookEventService: events,
     contactService: {
-      lockInboundContact: vi.fn(async () => true),
+      lockInboundContact: vi.fn(async () => 1),
       recordInboundContactEvent: vi.fn(async () => ({
         contact: CONTACT,
         isNewContact,

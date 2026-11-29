@@ -39,6 +39,8 @@ src/
     │   │   │       │   └── app-partition-upkeep.worker.unit.test.ts
     │   │   │   ├── app-partition-upkeep.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.processor.unit.test.ts
+    │   │   │   ├── app-query-plans.db.unit.test.ts
+    │   │   │   ├── app-sweep-load-seed.db.unit.test.ts
     │   │   │   ├── app-table-clean-up.db.unit.test.ts
     │   │   │   ├── app-updated-at.db.unit.test.ts
     │   │   │   └── app.domain-wiring.unit.test.ts
@@ -104,6 +106,7 @@ src/
     │   │   │   │   │   │   ├── automation-run-matching.util.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-seed.db.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-step.util.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-wait-expiry-duty.db.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-wait-expiry.processor.db.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-wait-expiry.processor.unit.test.ts
     │   │   │   │   │   │   ├── automation-run.repository.db.unit.test.ts
@@ -165,6 +168,7 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── broadcast.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── broadcast-audience-resume.db.unit.test.ts
     │   │   │   │   │   ├── broadcast-channel-seam.policy.unit.test.ts
     │   │   │   │   │   ├── broadcast-duties.db.unit.test.ts
     │   │   │   │   │   ├── broadcast.repository.db.unit.test.ts
@@ -175,6 +179,7 @@ src/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── broadcast-audience.processor.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-recipient-split.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-recipient.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-recipient.service.db.unit.test.ts
     │   │   │   │   │   │   └── broadcast-recipient.service.unit.test.ts
@@ -193,6 +198,7 @@ src/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   ├── broadcast-segment-count-cache.integration.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
     │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── broadcast-segment.repository.db.unit.test.ts
@@ -222,6 +228,7 @@ src/
     │   │   │   │   ├── broadcast.bulk.seed.ts
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
+    │   │   │   │   ├── broadcast-audience-resume.processor.ts
     │   │   │   │   ├── broadcast-end.processor.ts
     │   │   │   │   └── broadcast-start.processor.ts
     │   │   │   ├── broadcast.constants.ts
@@ -275,6 +282,7 @@ src/
     │   │   │   │   │   └── channel-connection.factory.ts
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── channel-connection-ad-picker.integration.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback-verify.integration.test.ts
     │   │   │   │   │   ├── channel-connection-meta-callback.integration.test.ts
     │   │   │   │   │   ├── channel-connection-token-check.integration.test.ts
     │   │   │   │   │   └── channel-connection.integration.test.ts
@@ -287,7 +295,9 @@ src/
     │   │   │   │   │   ├── channel-connection-token-check.processor.unit.test.ts
     │   │   │   │   │   ├── channel-connection-token-isolation.policy.unit.test.ts
     │   │   │   │   │   ├── channel-connection-token.service.db.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage-meter.unit.test.ts
     │   │   │   │   │   ├── channel-connection-usage.repository.db.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage.service.metered.unit.test.ts
     │   │   │   │   │   ├── channel-connection-usage.service.unit.test.ts
     │   │   │   │   │   ├── channel-connection.serializer.unit.test.ts
     │   │   │   │   │   ├── channel-connection.service.unit.test.ts
@@ -316,6 +326,9 @@ src/
     │   │   │   │   ├── channel-connection-token-check.constants.ts
     │   │   │   │   ├── channel-connection-token-check.processor.ts
     │   │   │   │   └── channel-connection-token-check.worker.ts
+    │   │   │   ├── channel-connection-check.constants.ts
+    │   │   │   ├── channel-connection-check.repository.ts
+    │   │   │   ├── channel-connection-check.schema.ts
     │   │   │   ├── channel-connection-error.util.ts
     │   │   │   ├── channel-connection-meta-callback-confirmation-code.util.ts
     │   │   │   ├── channel-connection-meta-callback-ingress.plugin.ts
@@ -330,6 +343,7 @@ src/
     │   │   │   ├── channel-connection-token.repository.ts
     │   │   │   ├── channel-connection-token.schema.ts
     │   │   │   ├── channel-connection-token.service.ts
+    │   │   │   ├── channel-connection-usage-meter.ts
     │   │   │   ├── channel-connection-usage.cache.ts
     │   │   │   ├── channel-connection-usage.repository.ts
     │   │   │   ├── channel-connection-usage.schema.ts
@@ -355,11 +369,20 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
     │   │   │   │   │   ├── contact-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-tag-count-fold.db.unit.test.ts
     │   │   │   │   │   ├── contact.repository.db.unit.test.ts
     │   │   │   │   │   ├── contact.serializer.unit.test.ts
     │   │   │   │   │   ├── contact.service.db.unit.test.ts
     │   │   │   │   │   ├── contact.service.unit.test.ts
     │   │   │   │   │   └── contact.validator.unit.test.ts
+    │   │   │   ├── contact-bulk-action/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── contact-bulk-action-resume.db.unit.test.ts
+    │   │   │   │   ├── contact-bulk-action.overview.md
+    │   │   │   │   ├── contact-bulk-action.repository.ts
+    │   │   │   │   ├── contact-bulk-action.schema.ts
+    │   │   │   │   └── contact-bulk-action.types.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
@@ -384,8 +407,11 @@ src/
     │   │   │   │   ├── contact.faker.ts
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
-    │   │   │   │   └── contact-bulk-action.processor.ts
+    │   │   │   │   ├── contact-bulk-action-resume.processor.ts
+    │   │   │   │   ├── contact-bulk-action.processor.ts
+    │   │   │   │   └── contact-tag-count-fold.processor.ts
     │   │   │   ├── contact-activity.schema.ts
+    │   │   │   ├── contact-tag-count-delta.schema.ts
     │   │   │   ├── contact-tag-count.schema.ts
     │   │   │   ├── contact.constants.ts
     │   │   │   ├── contact.controller.ts
@@ -701,6 +727,7 @@ src/
     │   │   │   │   │   └── instagram-sending.factory.ts
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── instagram-plan-change.integration.test.ts
+    │   │   │   │   │   ├── instagram-send-gate-one.integration.test.ts
     │   │   │   │   │   ├── instagram-sending-notices.integration.test.ts
     │   │   │   │   │   └── instagram-sending.integration.test.ts
     │   │   │   │   └── unit/
@@ -711,6 +738,8 @@ src/
     │   │   │   │   │       └── instagram-plan-change.event-handlers.unit.test.ts
     │   │   │   │   │   ├── instagram-attachment-upload.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-broadcast-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.service.unit.test.ts
     │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
     │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
@@ -719,12 +748,15 @@ src/
     │   │   │   │   │   ├── instagram-send-error.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-estimate.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fast.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-pace.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-slow.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-send-ticket.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending-repair.month-wake-period.unit.test.ts
     │   │   │   │   │   ├── instagram-sending-repair.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-sending-watch.processor.db.unit.test.ts
     │   │   │   │   │   ├── instagram-sending.constants.unit.test.ts
@@ -732,7 +764,11 @@ src/
     │   │   │   │   │   ├── instagram-sending.service.unit.test.ts
     │   │   │   │   │   ├── instagram-slow-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-tasks.processor.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.cache.settle.unit.test.ts
     │   │   │   │   │   ├── message-month-count.month-edge.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.period.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.service.period.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.trial-conversion.db.unit.test.ts
     │   │   │   │   │   ├── sending-state.all-accounts-test.db.unit.test.ts
     │   │   │   │   │   ├── sending-state.clock.unit.test.ts
     │   │   │   │   │   ├── sending-state.decide.unit.test.ts
@@ -762,7 +798,8 @@ src/
     │   │   │   │   │   │   ├── instagram-outgoing-message.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.service.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.service.unit.test.ts
-    │   │   │   │   │   │   └── instagram-outgoing-message.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.util.unit.test.ts
+    │   │   │   │   │   │   └── instagram-send-facts.schema.db.unit.test.ts
     │   │   │   │   ├── instagram-outgoing-message-compose.util.ts
     │   │   │   │   ├── instagram-outgoing-message.constants.ts
     │   │   │   │   ├── instagram-outgoing-message.overview.md
@@ -772,7 +809,9 @@ src/
     │   │   │   │   ├── instagram-outgoing-message.types.ts
     │   │   │   │   ├── instagram-outgoing-message.util.ts
     │   │   │   │   ├── instagram-send-attempt.repository.ts
-    │   │   │   │   └── instagram-send-attempt.schema.ts
+    │   │   │   │   ├── instagram-send-attempt.schema.ts
+    │   │   │   │   ├── instagram-unmatched-echo.repository.ts
+    │   │   │   │   └── instagram-unmatched-echo.schema.ts
     │   │   │   ├── queues/
     │   │   │   │   ├── instagram-attachment-upload.job.schema.ts
     │   │   │   │   ├── instagram-database-tasks.job.schema.ts
@@ -811,6 +850,9 @@ src/
     │   │   │   │   ├── message-month-notice-check.constants.ts
     │   │   │   │   └── message-month-notice-check.processor.ts
     │   │   │   ├── instagram-broadcast-lane.service.ts
+    │   │   │   ├── instagram-canary.repository.ts
+    │   │   │   ├── instagram-canary.service.ts
+    │   │   │   ├── instagram-canary.util.ts
     │   │   │   ├── instagram-fast-lane.service.ts
     │   │   │   ├── instagram-reply-lane.service.ts
     │   │   │   ├── instagram-send-access.service.ts
@@ -861,6 +903,7 @@ src/
     │   │   │   │   │       └── worker/
     │   │   │   │   │       │   └── instagram-webhook.worker.unit.test.ts
     │   │   │   │   │   ├── instagram-missed-comment-check.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-missed-comment-sweep-duty.db.unit.test.ts
     │   │   │   │   │   ├── instagram-next-post-linking.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-past-comment-read.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-tag-event-intake.processor.db.unit.test.ts
@@ -868,6 +911,7 @@ src/
     │   │   │   │   │   ├── instagram-webhook-conversation-message.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-classifier.util.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-event-dispatch.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-hygiene.db.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-inbound-seam.policy.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-ingress.plugin.unit.test.ts
     │   │   │   │   │   ├── instagram-webhook-intake.processor.db.unit.test.ts
@@ -918,7 +962,9 @@ src/
     │   │   │   │   ├── instagram-next-post-linking.processor.ts
     │   │   │   │   ├── instagram-past-comment-read.processor.ts
     │   │   │   │   ├── instagram-tag-event-intake.processor.ts
+    │   │   │   │   ├── instagram-webhook-event-replay.processor.ts
     │   │   │   │   ├── instagram-webhook-intake.processor.ts
+    │   │   │   │   ├── instagram-webhook-payload-clean-up.processor.ts
     │   │   │   │   ├── instagram-webhook-reclaim.constants.ts
     │   │   │   │   ├── instagram-webhook-reclaim.processor.ts
     │   │   │   │   └── instagram-webhook.worker.ts
@@ -968,6 +1014,7 @@ src/
     │   │   ├── app-partition-upkeep.worker.ts
     │   │   ├── app-table-clean-up.constants.ts
     │   │   └── app-table-clean-up.processor.ts
+    │   ├── app-organization-active.repository.ts
     │   ├── app.channel-ports.ts
     │   ├── app.container.ts
     │   ├── app.failed-messages.serializer.ts
@@ -1449,6 +1496,7 @@ src/
     │   │   │       │   ├── subscription-period.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-change.util.unit.test.ts
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
+    │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.processor.unit.test.ts
@@ -2292,7 +2340,8 @@ src/
     ├── cache/
     │   ├── __tests__/
     │   │   ├── integration/
-    │   │   │   └── redis-semaphore.integration.test.ts
+    │   │   │   ├── redis-semaphore.integration.test.ts
+    │   │   │   └── redis-versioned-write-through.integration.test.ts
     │   │   └── unit/
     │   │   │   ├── assert-redis-eviction-policy.unit.test.ts
     │   │   │   ├── assert-redis-tls-safety.unit.test.ts
@@ -2416,6 +2465,7 @@ src/
     │   │   └── unit/
     │   │   │   ├── bullmq-trace-propagation.unit.test.ts
     │   │   │   ├── posthog.unit.test.ts
+    │   │   │   ├── repair-duty-seconds-behind.unit.test.ts
     │   │   │   ├── sentry-integrations.unit.test.ts
     │   │   │   ├── sentry.unit.test.ts
     │   │   │   ├── trace-context.util.unit.test.ts
@@ -2509,6 +2559,8 @@ src/
     │   ├── worker-runtime/
     │   │   ├── __tests__/
     │   │   │   └── unit/
+    │   │   │   │   ├── due-date-queue.util.unit.test.ts
+    │   │   │   │   ├── leased-claim.util.unit.test.ts
     │   │   │   │   ├── provider-outage-pause.util.unit.test.ts
     │   │   │   │   ├── registry-scheduler-consistency.unit.test.ts
     │   │   │   │   ├── repair-duty.util.unit.test.ts
@@ -2516,11 +2568,14 @@ src/
     │   │   │   │   ├── time-budgeted-clean-up.util.unit.test.ts
     │   │   │   │   ├── worker-connection-budget.unit.test.ts
     │   │   │   │   ├── worker-database-slot-limiter.unit.test.ts
+    │   │   │   │   ├── worker-drain.util.unit.test.ts
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
     │   │   │   │   ├── worker-organization-group.util.unit.test.ts
     │   │   │   │   ├── worker-queue-family.util.unit.test.ts
     │   │   │   │   ├── worker-redis-watch.unit.test.ts
     │   │   │   │   └── worker-registration.registry.unit.test.ts
+    │   │   ├── due-date-queue.util.ts
+    │   │   ├── leased-claim.util.ts
     │   │   ├── provider-outage-pause.util.ts
     │   │   ├── provider-pause.util.ts
     │   │   ├── repair-duty.util.ts
@@ -2531,6 +2586,7 @@ src/
     │   │   ├── worker-close.util.ts
     │   │   ├── worker-connection-budget.ts
     │   │   ├── worker-database-slot-limiter.ts
+    │   │   ├── worker-drain.util.ts
     │   │   ├── worker-failure-sanitizer.util.ts
     │   │   ├── worker-health.server.ts
     │   │   ├── worker-options.ts
@@ -2607,6 +2663,7 @@ src/
     │   ├── db-restore-smoke.ts
     │   ├── db-sequences-advance.ts
     │   ├── instagram-analytics-fill.ts
+    │   ├── instagram-webhook-replay.ts
     │   ├── memory-soak.ts
     │   ├── next-migration-prefix.ts
     │   ├── probe-live-api.ts
@@ -2873,6 +2930,7 @@ src/
     ├── chaos/
     │   ├── helpers/
     │   │   ├── chaos-app.ts
+    │   │   ├── instagram-send-chaos.ts
     │   │   └── toxiproxy.client.ts
     │   ├── bootstrap-env.ts
     │   ├── chaos.constants.ts
@@ -2881,6 +2939,9 @@ src/
     │   ├── combined-postgres-redis-degradation.chaos.test.ts
     │   ├── database-pool-exhaustion.chaos.test.ts
     │   ├── global-setup.ts
+    │   ├── instagram-send-deploy-drain.chaos.test.ts
+    │   ├── instagram-send-postgres-failover.chaos.test.ts
+    │   ├── instagram-send-redis-loss.chaos.test.ts
     │   ├── mail-outbox-sweeper-recovery.chaos.test.ts
     │   ├── postgres-cold-pool-acquire-deadline.chaos.test.ts
     │   ├── postgres-health.chaos.test.ts
@@ -3031,8 +3092,10 @@ src/
     │   ├── audit-surface-pinning.global.test.ts
     │   ├── authz-model-coverage.global.test.ts
     │   ├── authz-runtime-coverage.global.test.ts
+    │   ├── automation-run-end-path.global.test.ts
     │   ├── bullmq-key-prefix.global.test.ts
     │   ├── domain-consistency.global.test.ts
+    │   ├── enqueue-recovery.global.test.ts
     │   ├── ensure-openapi-spec.global-setup.ts
     │   ├── event-wiring-parity.global.test.ts
     │   ├── external-sdk-coverage.global.test.ts
@@ -3232,16 +3295,22 @@ src/
     │   │   │   ├── rls-concurrency-beyond-pool.js
     │   │   │   ├── session-refresh-journey.js
     │   │   │   ├── stripe-webhook-ingest.js
+    │   │   │   ├── sweep-load.js
     │   │   │   ├── tenancy-role-write.js
     │   │   │   ├── upload-list.js
     │   │   │   ├── user-data-export.js
     │   │   │   ├── user-journey.js
     │   │   │   └── webhooks.js
+    │   │   ├── sweep-load/
+    │   │   │   ├── meta-graph-fake.preload.ts
+    │   │   │   ├── sweep-load-local-guard.ts
+    │   │   │   └── sweep-load-probe.ts
     │   │   ├── COMPREHENSIVE-JOURNEY.md
     │   │   ├── README.md
     │   │   ├── check-prereqs.mjs
     │   │   ├── export-load-test-credentials.sh
     │   │   ├── run-journey.sh
+    │   │   ├── run-sweep-load.sh
     │   │   └── setup-loadtest.sh
     │   └── load.overview.md
     ├── performance/
@@ -3583,6 +3652,7 @@ src/
     │   │   ├── instagram-webhook-metrics.unit.test.ts
     │   │   ├── observability-workers.unit.test.ts
     │   │   ├── redis-saturation.service.unit.test.ts
+    │   │   ├── repair-duty-seconds-behind-metrics.unit.test.ts
     │   │   ├── sentry-capture-policy.unit.test.ts
     │   │   └── sentry-redaction.unit.test.ts
     │   ├── property-based/
@@ -3703,6 +3773,7 @@ src/
     │   │   ├── script.unit.test.ts
     │   │   ├── selector-misses.unit.test.ts
     │   │   ├── sonar-gate.unit.test.ts
+    │   │   ├── sweep-load-local-guard.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts

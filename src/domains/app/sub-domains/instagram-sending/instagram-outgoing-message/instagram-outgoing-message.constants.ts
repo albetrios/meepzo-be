@@ -110,7 +110,8 @@ export type InstagramOutgoingMessageFinalStatus = (typeof INSTAGRAM_MESSAGE_FINA
  * Every `reason` of a message, one place (plan §19.1 "All reason values", plus P35's `replaced`, the
  * engine's 7-day wait cancel `wait_expired` (R14), a follow check's `following` /
  * `not_following` on its `sent` result (P130) and the 7-day expiry's `plan_downgrade` behind that
- * plan stop (P265)). Mirrors `chk_instagram_outgoing_messages_reason`.
+ * plan stop (P265), and `unsent` — she took back the message the run answered
+ * (fix-dm-engine-hardening WH5)). Mirrors `chk_instagram_outgoing_messages_reason`.
  */
 export const INSTAGRAM_MESSAGE_REASONS = [
   'opted_out',
@@ -146,6 +147,7 @@ export const INSTAGRAM_MESSAGE_REASONS = [
   'assumed_following',
   'following',
   'not_following',
+  'unsent',
 ] as const;
 
 /** One value of {@link INSTAGRAM_MESSAGE_REASONS}. */
@@ -187,6 +189,12 @@ export const INSTAGRAM_MESSAGE_WORDING_MAX = 10;
 
 /** Messages are kept about this many days — "what happened" and the retry read them (D50, P13). */
 export const INSTAGRAM_MESSAGE_KEEP_DAYS = 30;
+
+/**
+ * How long an unmatched echo of one of our sends is held, and how far back the duplicate nets look
+ * for a send with its fingerprint (fix-dm-engine-hardening D23, SNM4, SNM5), in minutes.
+ */
+export const INSTAGRAM_ECHO_HOLD_MINUTES = 15;
 
 /** Send attempts are kept this many days (D16, P33). */
 export const INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS = 8;

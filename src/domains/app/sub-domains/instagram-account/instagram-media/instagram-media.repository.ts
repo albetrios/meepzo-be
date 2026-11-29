@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -12,11 +12,15 @@ import {
 import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
 import type { InstagramMediaProductType, InstagramMediaType } from './instagram-media.constants.js';
 import { instagram_media } from './instagram-media.schema.js';
 
 /** `updated_at` for every change of a stored post — never before the row's `created_at`. */
 const mediaUpdatedAtTimestamp = databaseUpdatedAtTimestamp(instagram_media.created_at);
+
+/** `updated_at` for every change of an Instagram account row — never before its `created_at`. */
+const accountUpdatedAtTimestamp = databaseUpdatedAtTimestamp(instagram_accounts.created_at);
 
 /** One `app.instagram_media` row as Drizzle reads it. */
 export type InstagramMediaRow = typeof instagram_media.$inferSelect;
@@ -70,6 +74,40 @@ export interface InstagramMediaWatchedAccount {
   /** A watched post's `comments_next_check_at` has passed. */
   isDue: boolean;
 }
+
+/**
+ * One connected Instagram account whose missed-comment check is due (fix-dm-engine-hardening R14,
+ * IA1): the due-date queue's row (its `app.instagram_accounts` id and due time) with what its look
+ * needs — the public ids, and its watched posts' state.
+ */
+export interface InstagramCommentCheckDueRow {
+  /** `app.instagram_accounts.id`. */
+  id: number;
+  /** `next_comment_check_at`. */
+  dueAt: Date;
+  organizationId: number;
+  organizationPublicId: string;
+  channelAccountId: number;
+  channelAccountPublicId: string;
+  /** The newest `comments_checked_at` of its watched posts; `null` when none was read yet. */
+  lastCheckedAt: Date | null;
+  /** A watched post's `comments_next_check_at` has passed. */
+  isDue: boolean;
+}
+
+/** One account the webhook-gap pass brings forward (IA2): its row and organization. */
+export interface InstagramCommentCheckGapRow {
+  id: number;
+  organizationId: number;
+  organizationPublicId: string;
+}
+
+/** A connected Instagram channel account of a live organization — the sweep's join (IA1, IA2). */
+const CONNECTED_INSTAGRAM_ACCOUNT = and(
+  eq(channel_accounts.channel, 'instagram'),
+  eq(channel_accounts.connection_status, 'connected'),
+  isNull(organizations.deleted_at),
+);
 
 /** The one stored post of an account, by its Instagram media id — every statement names the organization. */
 function storedMediaWhere({
@@ -236,6 +274,205 @@ export class InstagramMediaRepository {
       lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt),
       isDue: row.isDue === true,
     }));
+  }
+
+  /**
+   * Up to `limit` connected Instagram accounts of live organizations whose missed-comment check is
+   * due by the database's clock (`next_comment_check_at <= now()`), oldest due first, after `after` in
+   * `(next_comment_check_at, id)` order — the sweep's due-date read (fix-dm-engine-hardening R14,
+   * IA1, IAC2; `idx_instagram_accounts_next_comment_check`), each with its watched posts' state for
+   * the look's mode. Runs only on a retention handle ({@link createRetentionInstagramMediaRepository}).
+   */
+  async listCommentChecksDue({
+    after,
+    limit,
+  }: {
+    after: { dueAt: Date; id: number } | null;
+    limit: number;
+  }): Promise<InstagramCommentCheckDueRow[]> {
+    const watched = sql`app.instagram_media AS watched
+       WHERE watched.organization_id = ${instagram_accounts.organization_id}
+         AND watched.channel_account_id = ${instagram_accounts.channel_account_id}
+         AND watched.comments_next_check_at IS NOT NULL`;
+    const rows = await this.db()
+      .select({
+        id: instagram_accounts.id,
+        dueAt: instagram_accounts.next_comment_check_at,
+        organizationId: instagram_accounts.organization_id,
+        organizationPublicId: organizations.public_id,
+        channelAccountId: instagram_accounts.channel_account_id,
+        channelAccountPublicId: channel_accounts.public_id,
+        lastCheckedAt: sql<
+          string | null
+        >`(SELECT max(watched.comments_checked_at) FROM ${watched})`,
+        isDue: sql<boolean>`EXISTS (SELECT 1 FROM ${watched} AND watched.comments_next_check_at <= now())`,
+      })
+      .from(instagram_accounts)
+      .innerJoin(
+        channel_accounts,
+        and(
+          eq(channel_accounts.organization_id, instagram_accounts.organization_id),
+          eq(channel_accounts.id, instagram_accounts.channel_account_id),
+        ),
+      )
+      .innerJoin(organizations, eq(organizations.id, instagram_accounts.organization_id))
+      .where(
+        and(
+          lte(instagram_accounts.next_comment_check_at, sql`now()`),
+          CONNECTED_INSTAGRAM_ACCOUNT,
+          after === null
+            ? undefined
+            : sql`(${instagram_accounts.next_comment_check_at}, ${instagram_accounts.id}) > (${after.dueAt.toISOString()}::timestamptz, ${after.id})`,
+        ),
+      )
+      .orderBy(asc(instagram_accounts.next_comment_check_at), asc(instagram_accounts.id))
+      .limit(limit);
+    return rows.map((row) => ({
+      ...row,
+      lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt),
+      isDue: row.isDue === true,
+    }));
+  }
+
+  /**
+   * Claims the organization's listed accounts still due (IA1): each taken `FOR UPDATE SKIP LOCKED`
+   * (one another sweep holds is left), its next check set `cadenceMinutes` on by the database's
+   * clock. Returns the ids it claimed. The locking pick is a `WITH … AS MATERIALIZED` CTE joined in
+   * the `UPDATE` — never a locking `IN (…)` subquery, which an RLS-subject plan can rescan per
+   * target row, locking more rows each time (the RLS guard's locking-subquery rule).
+   */
+  async claimCommentChecks({
+    organizationId,
+    accountIds,
+    cadenceMinutes,
+  }: {
+    organizationId: number;
+    accountIds: readonly number[];
+    cadenceMinutes: number;
+  }): Promise<number[]> {
+    if (accountIds.length === 0) return [];
+    const accountIdList = sql.join(
+      accountIds.map((accountId) => sql`${accountId}`),
+      sql`, `,
+    );
+    const result = await this.db().execute(sql`
+      WITH due AS MATERIALIZED (
+        SELECT ${instagram_accounts.id} AS id
+        FROM ${instagram_accounts}
+        WHERE ${instagram_accounts.organization_id} = ${organizationId}
+          AND ${instagram_accounts.id} IN (${accountIdList})
+          AND ${instagram_accounts.next_comment_check_at} <= now()
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${instagram_accounts}
+      SET next_comment_check_at = now() + make_interval(mins => ${cadenceMinutes}),
+          updated_at = ${accountUpdatedAtTimestamp}
+      FROM due
+      WHERE ${instagram_accounts.organization_id} = ${organizationId}
+        AND ${instagram_accounts.id} = due.id
+      RETURNING ${instagram_accounts.id} AS id`);
+    const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+    return (rows as { id: number | string }[]).map((row) => Number(row.id));
+  }
+
+  /**
+   * The connected accounts a webhook gap looks missed on (fix-dm-engine-hardening R14, IA2): normally
+   * busy — a watched post saw a comment in the last `busyWindowMinutes` — yet no comment webhook in
+   * the last `gapMinutes`, and their last check older than the gap (their next one more than
+   * `cadenceMinutes - gapMinutes` away is a check made inside the gap). At most `limit`, soonest due
+   * first. Runs only on a retention handle.
+   */
+  async listCommentCheckGaps({
+    gapMinutes,
+    busyWindowMinutes,
+    cadenceMinutes,
+    limit,
+  }: {
+    gapMinutes: number;
+    busyWindowMinutes: number;
+    cadenceMinutes: number;
+    limit: number;
+  }): Promise<InstagramCommentCheckGapRow[]> {
+    return this.db()
+      .select({
+        id: instagram_accounts.id,
+        organizationId: instagram_accounts.organization_id,
+        organizationPublicId: organizations.public_id,
+      })
+      .from(instagram_accounts)
+      .innerJoin(
+        channel_accounts,
+        and(
+          eq(channel_accounts.organization_id, instagram_accounts.organization_id),
+          eq(channel_accounts.id, instagram_accounts.channel_account_id),
+        ),
+      )
+      .innerJoin(organizations, eq(organizations.id, instagram_accounts.organization_id))
+      .where(
+        and(
+          gt(instagram_accounts.next_comment_check_at, sql`now()`),
+          lte(
+            instagram_accounts.next_comment_check_at,
+            sql`now() + make_interval(mins => ${cadenceMinutes - gapMinutes})`,
+          ),
+          CONNECTED_INSTAGRAM_ACCOUNT,
+          sql`EXISTS (
+            SELECT 1 FROM app.instagram_media AS watched
+             WHERE watched.organization_id = ${instagram_accounts.organization_id}
+               AND watched.channel_account_id = ${instagram_accounts.channel_account_id}
+               AND watched.comments_next_check_at IS NOT NULL
+               AND watched.last_comment_at >= now() - make_interval(mins => ${busyWindowMinutes}))`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM app.instagram_webhook_events AS event
+             WHERE event.organization_id = ${instagram_accounts.organization_id}
+               AND event.channel_account_id = ${instagram_accounts.channel_account_id}
+               AND event.intake_group = 'comments'
+               AND event.created_at >= now() - make_interval(mins => ${gapMinutes}))`,
+        ),
+      )
+      .orderBy(asc(instagram_accounts.next_comment_check_at), asc(instagram_accounts.id))
+      .limit(limit);
+  }
+
+  /**
+   * Brings the organization's accounts' missed-comment check forward to now (IA2) — the account and
+   * its watched posts, so the look reads them all; an account already due is left. Returns how many
+   * accounts it moved.
+   */
+  async bringCommentChecksForward({
+    organizationId,
+    accountIds,
+  }: {
+    organizationId: number;
+    accountIds: readonly number[];
+  }): Promise<number> {
+    if (accountIds.length === 0) return 0;
+    const moved = await this.db()
+      .update(instagram_accounts)
+      .set({ next_comment_check_at: sql`now()`, updated_at: accountUpdatedAtTimestamp })
+      .where(
+        and(
+          eq(instagram_accounts.organization_id, organizationId),
+          inArray(instagram_accounts.id, [...accountIds]),
+          gt(instagram_accounts.next_comment_check_at, sql`now()`),
+        ),
+      )
+      .returning({ channelAccountId: instagram_accounts.channel_account_id });
+    if (moved.length === 0) return 0;
+    await this.db()
+      .update(instagram_media)
+      .set({ comments_next_check_at: sql`now()`, updated_at: mediaUpdatedAtTimestamp })
+      .where(
+        and(
+          eq(instagram_media.organization_id, organizationId),
+          inArray(
+            instagram_media.channel_account_id,
+            moved.map((row) => row.channelAccountId),
+          ),
+          gt(instagram_media.comments_next_check_at, sql`now()`),
+        ),
+      );
+    return moved.length;
   }
 
   /**

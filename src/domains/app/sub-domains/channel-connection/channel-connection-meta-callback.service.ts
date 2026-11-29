@@ -5,7 +5,7 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { MetaSignedRequestPayload } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-signature.js';
 import { readMetaAppSecret } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
-import { getEnv } from '@/shared/config/env.config.js';
+import { env, getEnv } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -24,9 +24,13 @@ import type {
   MetaDeauthorizeResult,
 } from './channel-connection-meta-callback.types.js';
 import type {
+  ChannelConnectionCallbackMatch,
+  ChannelConnectionKey,
   ChannelConnectionRepository,
   ChannelConnectionRow,
 } from './channel-connection.repository.js';
+import type { ChannelConnectionCheckReason } from './channel-connection-check.constants.js';
+import { ChannelConnectionCheckRepository } from './channel-connection-check.repository.js';
 import type {
   ChannelConnectionAccountPort,
   ChannelConnectionLanePort,
@@ -42,11 +46,18 @@ function isConnectedAfterRequest({
   connection,
   issuedAt,
 }: {
-  connection: ChannelConnectionRow;
+  connection: Pick<ChannelConnectionRow, 'connected_at'>;
   issuedAt: number | null;
 }): boolean {
   if (issuedAt === null) return false;
   return Math.floor(connection.connected_at.getTime() / MILLISECONDS_PER_SECOND) > issuedAt;
+}
+
+/** A callback's resolved match (fix-dm-engine-hardening CC1): how, and the organizations named. */
+interface MetaCallbackCheckResolution {
+  matchKind: MetaCallbackMatchKind;
+  match: ChannelConnectionCallbackMatch;
+  organizationPublicIds: string[];
 }
 
 /** The organizations a signed id names, and how it was matched (MC15). */
@@ -113,6 +124,7 @@ export class ChannelConnectionMetaCallbackService {
     private readonly erasureService: InstagramAccountErasureService,
     private readonly lanePort: Pick<ChannelConnectionLanePort, 'stopLanes'>,
     private readonly teamAlertPort?: ChannelConnectionMetaCallbackTeamAlertPort | undefined,
+    private readonly checkRepository: ChannelConnectionCheckRepository = new ChannelConnectionCheckRepository(),
   ) {}
 
   /**
@@ -130,6 +142,14 @@ export class ChannelConnectionMetaCallbackService {
     signedRequest,
     requestId,
   }: MetaCallbackInput): Promise<MetaDeauthorizeResult> {
+    if (env.META_CALLBACK_VERIFY_ENABLED) {
+      return this.queueCallbackChecks({
+        provider,
+        signedRequest,
+        requestId,
+        callback: 'deauthorize',
+      });
+    }
     const { matchKind, changes } = await this.changeEveryOrganization({
       provider,
       signedRequest,
@@ -168,6 +188,25 @@ export class ChannelConnectionMetaCallbackService {
       signedRequest,
       appSecret: readMetaAppSecret(),
     });
+    const answer = serializeMetaDataDeletionAnswer({
+      confirmation_code: confirmationCode,
+      frontend_url: getEnv().FRONTEND_URL ?? DEFAULT_FRONTEND_URL,
+    });
+    if (env.META_CALLBACK_VERIFY_ENABLED) {
+      const queued = await this.queueCallbackChecks({
+        provider,
+        signedRequest,
+        requestId,
+        callback: 'data_deletion',
+        confirmationCode,
+      });
+      const changes = await this.erasePersonData({
+        provider,
+        providerUserId: signedRequest.userId,
+        changes: queued.changes,
+      });
+      return { matchKind: queued.matchKind, changes, answer };
+    }
     const { matchKind, changes } = await this.changeEveryOrganization({
       provider,
       signedRequest,
@@ -182,11 +221,248 @@ export class ChannelConnectionMetaCallbackService {
         requestId,
       });
     }
-    const answer = serializeMetaDataDeletionAnswer({
-      confirmation_code: confirmationCode,
-      frontend_url: getEnv().FRONTEND_URL ?? DEFAULT_FRONTEND_URL,
-    });
     return { matchKind, changes, answer };
+  }
+
+  /**
+   * A token check found the connection's token invalid (fix-dm-engine-hardening CC1, WC-21) — the
+   * one place a Meta callback revokes: the connection's not-revoked accounts revoked (and, for a
+   * data-deletion check, their profiles and stored posts erased — the business's data goes only
+   * now, D3), their lanes stopped, and the connection revoked with its token once no account is
+   * left. Answers what changed, or `null` when nothing was left to revoke.
+   *
+   * @remarks
+   * Algorithm: one unit in the caller's organization scope (the paced duty's job scope), as the
+   * launch's business match: the erase for the connection's accounts
+   * ({@link InstagramAccountErasureService.eraseForMeta}, the stop of each revoked account's
+   * lanes), then the connection revoked with its token when it has no live account. Failure modes:
+   * a database failure propagates (the check stays pending and is worked again). Side effects: as
+   * {@link ChannelConnectionMetaCallbackService.deauthorize} with the flag off, for one connection.
+   */
+  async revokeConfirmedInvalidConnection({
+    scope,
+    channelConnection,
+    channelConnectionPublicId,
+    shouldEraseData,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    channelConnection: ChannelConnectionKey;
+    channelConnectionPublicId: string;
+    shouldEraseData: boolean;
+  }): Promise<MetaCallbackOrganizationChange | null> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const accountChange = await this.erase({
+          scope,
+          match: {
+            kind: 'provider_business',
+            channelConnectionIds: [channelConnection.channelConnectionId],
+          },
+          issuedAt: null,
+          shouldEraseData,
+        });
+        const liveCount = await this.accountPort.countLiveAccountsOfConnection({
+          scope,
+          ...channelConnection,
+        });
+        // Revoked by its last account in the erase above, or live with no account (a login never
+        // picked) — revoked with its token now; either way it was live before this check.
+        const isRevoked = liveCount === 0;
+        if (isRevoked) await this.tokenService.revokeConnection({ scope, channelConnection });
+        if (accountChange === null && !isRevoked) return null;
+        return {
+          organizationPublicId: scope.organizationPublicId,
+          channelAccountPublicIds: accountChange?.channelAccountPublicIds ?? [],
+          revokedChannelConnectionPublicIds: isRevoked ? [channelConnectionPublicId] : [],
+          erasedPostCount: accountChange?.erasedPostCount ?? 0,
+        };
+      },
+    });
+  }
+
+  /**
+   * CC1, CC3: the person first (`provider_user_id`), then a channel account's provider id, then
+   * the business — else nothing matched, and every live connection is checked (paced).
+   */
+  private async resolveCallbackMatch({
+    provider,
+    providerId,
+  }: {
+    provider: ChannelConnectionProvider;
+    providerId: string;
+  }): Promise<MetaCallbackCheckResolution> {
+    const byUser = await this.connectionRepository.resolveOrganizationPublicIdsForProviderUser({
+      provider,
+      providerUserId: providerId,
+    });
+    if (byUser.length > 0) {
+      return {
+        matchKind: 'provider_user',
+        match: { kind: 'provider_user', providerUserId: providerId },
+        organizationPublicIds: byUser,
+      };
+    }
+    const { matchKind, organizationPublicIds } = await this.resolveOrganizations({
+      provider,
+      providerId,
+    });
+    if (matchKind === 'provider_account') {
+      return {
+        matchKind,
+        match: { kind: 'provider_account', providerAccountId: providerId },
+        organizationPublicIds,
+      };
+    }
+    if (matchKind === 'provider_business') {
+      return {
+        matchKind,
+        match: { kind: 'provider_business', clientBusinessId: providerId },
+        organizationPublicIds,
+      };
+    }
+    return {
+      matchKind: 'none',
+      match: { kind: 'live' },
+      organizationPublicIds:
+        await this.connectionRepository.resolveOrganizationPublicIdsWithLiveProviderConnections({
+          provider,
+        }),
+    };
+  }
+
+  /**
+   * Verify before revoke (fix-dm-engine-hardening CC1, RC-3, RC-4): the callback revokes nothing —
+   * it queues one token check per connection its signed id names, in each organization's verified
+   * scope; when it names none, the team is alerted as before and every live Meta connection gets a
+   * `scheduled` check, worked off at the paced rate. A connection connected after Meta signed the
+   * request (D53) or already revoked is left alone. Answers the match and, per matched organization,
+   * how many checks wait (none for the unmatched sweep — those organizations are not named in an
+   * audit entry).
+   */
+  private async queueCallbackChecks({
+    provider,
+    signedRequest,
+    requestId,
+    callback,
+    confirmationCode,
+  }: MetaCallbackInput & {
+    callback: 'deauthorize' | 'data_deletion';
+    confirmationCode?: string;
+  }): Promise<MetaDeauthorizeResult> {
+    const { matchKind, match, organizationPublicIds } = await this.resolveCallbackMatch({
+      provider,
+      providerId: signedRequest.userId,
+    });
+    if (matchKind === 'none') {
+      await this.alertTeam({
+        callback,
+        provider,
+        providerId: signedRequest.userId,
+        ...(confirmationCode === undefined ? {} : { confirmationCode }),
+        requestId,
+      });
+    }
+    const reason: ChannelConnectionCheckReason = matchKind === 'none' ? 'scheduled' : callback;
+    const changes: MetaCallbackOrganizationChange[] = [];
+    for (const organizationPublicId of organizationPublicIds) {
+      // Named by a SECURITY DEFINER resolver for the id Meta signed (MC14) — VERIFIED (ledgered).
+      const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId });
+      const queuedCheckCount = await withAppDatabaseContext({
+        scope,
+        callback: async () => {
+          const targets = (
+            await this.connectionRepository.listCallbackTargets({
+              organizationPublicId,
+              provider,
+              match,
+            })
+          ).filter(
+            (target) =>
+              target.status !== 'revoked' &&
+              !isConnectedAfterRequest({
+                connection: { connected_at: target.connectedAt },
+                issuedAt: signedRequest.issuedAt,
+              }),
+          );
+          const organizationId = targets[0]?.organizationId;
+          if (organizationId === undefined) return 0;
+          return this.checkRepository.insertPendingChecks({
+            organizationId,
+            channelConnectionIds: targets.map((target) => target.id),
+            reason,
+          });
+        },
+      });
+      if (matchKind !== 'none' && queuedCheckCount > 0) {
+        changes.push({
+          organizationPublicId,
+          channelAccountPublicIds: [],
+          revokedChannelConnectionPublicIds: [],
+          erasedPostCount: 0,
+          queuedCheckCount,
+        });
+      }
+    }
+    logger.info(
+      {
+        requestId,
+        callback,
+        provider,
+        matchKind,
+        organizationCount: organizationPublicIds.length,
+        queuedOrganizationCount: changes.length,
+      },
+      'app.channel_connection.meta_callback.checks_queued',
+    );
+    return { matchKind, changes };
+  }
+
+  /**
+   * A person's data-deletion request (fix-dm-engine-hardening CC2, RC-4, D3): what we hold under
+   * the signed Meta id — the person id on the connections they made — erased in every organization,
+   * each in its verified scope. Instagram contacts are stored by their Instagram-scoped id, which is
+   * never this id, so none is touched; the business's data goes only when a check confirms its
+   * token invalid. Answers the callback's changes with each organization's erased count merged in.
+   */
+  private async erasePersonData({
+    provider,
+    providerUserId,
+    changes,
+  }: {
+    provider: ChannelConnectionProvider;
+    providerUserId: string;
+    changes: MetaCallbackOrganizationChange[];
+  }): Promise<MetaCallbackOrganizationChange[]> {
+    const organizationPublicIds =
+      await this.connectionRepository.resolveOrganizationPublicIdsForProviderUser({
+        provider,
+        providerUserId,
+      });
+    const merged = new Map(changes.map((change) => [change.organizationPublicId, change]));
+    for (const organizationPublicId of organizationPublicIds) {
+      const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId });
+      const erasedPersonConnectionCount = await withAppDatabaseContext({
+        scope,
+        callback: () =>
+          this.connectionRepository.clearProviderUserId({
+            organizationPublicId,
+            provider,
+            providerUserId,
+          }),
+      });
+      if (erasedPersonConnectionCount === 0) continue;
+      merged.set(organizationPublicId, {
+        ...(merged.get(organizationPublicId) ?? {
+          organizationPublicId,
+          channelAccountPublicIds: [],
+          revokedChannelConnectionPublicIds: [],
+          erasedPostCount: 0,
+        }),
+        erasedPersonConnectionCount,
+      });
+    }
+    return [...merged.values()];
   }
 
   /** The account resolver, else the business resolver (MC15, P56). */

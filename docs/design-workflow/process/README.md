@@ -119,7 +119,7 @@ credentials out of records. The user review contains the same concise informatio
   frozen at approval.
 - **Status moves through one command** — `pnpm iteration:status`, one step at a time (or back to
   `planning` with `--reason`); it signs the README's History.
-- **Agents never push, open a PR or merge.** You raise the PR.
+- **Agents never open a PR or merge, and push only as the push policy says** — by default once, after the freeze, on your yes (be-iteration-planning › Step 0). You raise the PR.
 
 ## Related
 

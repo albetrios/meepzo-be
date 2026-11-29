@@ -391,7 +391,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const automationId = await createDraft();
       await usePlan(FREE_PLAN_FEATURES);
       await operatorQuery`
-        INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+        INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
         VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 1000),
                (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 1000)
         ON CONFLICT DO NOTHING`;

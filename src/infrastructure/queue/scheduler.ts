@@ -53,6 +53,8 @@ import {
   SUBSCRIPTION_PLAN_STATE_CHECK_SWEEP_JOB_NAME,
 } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.constants.js';
 import {
+  INSTAGRAM_CANARY_PASS_CRON,
+  INSTAGRAM_CANARY_PASS_JOB_NAME,
   INSTAGRAM_REPAIR_MONTH_WAKE_CRON,
   INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME,
   INSTAGRAM_REPAIR_PLAN_STOPS_CRON,
@@ -74,6 +76,7 @@ import { STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME } from '@/domains/billing/sub-d
 import { STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-retention.constants.js';
 import { AUDIT_EXPORT_QUEUE_NAME } from '@/domains/audit/workers/audit-export.constants.js';
 import { CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME } from '@/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.js';
+import { CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import {
   CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME,
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
@@ -269,6 +272,11 @@ const DEFAULT_CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_CRON = '0 * * * *';
  */
 const DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON = '*/10 * * * *';
 /**
+ * fix-dm-engine-hardening CC4 (WC-21): every minute, the paced callback-check duty works the token
+ * checks Meta's callbacks queued — at most N a minute, by Meta's app-wide usage. A fixed cadence.
+ */
+const DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON = '* * * * *';
+/**
  * Launch D8 (routes-final § 3.B AU25, WC-13): every hour, cancel the runs that have waited more
  * than 7 days. A fixed cadence, not a setting.
  */
@@ -292,9 +300,11 @@ function withSchedulerTimezone({
 }
 
 /**
- * The app domain's clean-ups: the shared partition upkeep of the thirteen time-split tables (the daily
+ * The app domain's clean-ups: the shared partition upkeep of the fourteen time-split tables (the daily
  * make and the hourly drop, feat-instagram-dm-sending WC-55, P96 — ROUTE row R49; runs, run events,
- * comment logs, messages, send attempts, webhook events and their keys expire by part drops), and
+ * comment logs, messages, send attempts, webhook events and their keys — and, with
+ * `SCALED_SWEEPS_ENABLED`, broadcast recipients (fix-dm-engine-hardening WC-18) — expire by part
+ * drops), and
  * launch D8's (routes-final § 3.B AU25, AQ7) hourly 7-day wait cancel and daily deleted-automation
  * removal.
  */
@@ -859,6 +869,16 @@ export function getScheduledJobs(): ScheduledJob[] {
         cronPattern: DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON,
       },
     }),
+    // The paced callback checks ride the same queue (fix-dm-engine-hardening CC4, WC-21).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME,
+        schedulerId: 'channel-connection-callback-checks',
+        jobName: CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON,
+      },
+    }),
     ...getAutomationCleanupScheduledJobs(timezone),
     ...getTombstoneRetentionScheduledJobs(timezone),
     ...getOperationalSweepScheduledJobs(timezone),
@@ -872,7 +892,9 @@ export function getScheduledJobs(): ScheduledJob[] {
 /**
  * feat-instagram-dm-sending SN6, SNC5 (P94 — ROUTE row R48): the sending watches on the repair
  * queue, one scheduler each — the outage watch every 10 seconds (`everyMilliseconds`, WC-22), the
- * Live check every minute (WC-16) and the waiting estimate every 10 minutes (WC-24).
+ * Live check every minute (WC-16) and the waiting estimate every 10 minutes (WC-24); and the
+ * synthetic DM canary's pass every 10 minutes (fix-dm-engine-hardening WC-2, ROUTE row R8b — a
+ * no-op while `BACKLOG_ALERTS_ENABLED` is off or no canary organization is named).
  */
 function getInstagramSendingWatchScheduledJobs(timezone: string | undefined): ScheduledJob[] {
   return [
@@ -898,6 +920,15 @@ function getInstagramSendingWatchScheduledJobs(timezone: string | undefined): Sc
         schedulerId: 'instagram-watch-waiting-estimate',
         jobName: INSTAGRAM_WATCH_WAITING_ESTIMATE_JOB_NAME,
         cronPattern: INSTAGRAM_WATCH_WAITING_ESTIMATE_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-canary-pass',
+        jobName: INSTAGRAM_CANARY_PASS_JOB_NAME,
+        cronPattern: INSTAGRAM_CANARY_PASS_CRON,
       },
     }),
   ];

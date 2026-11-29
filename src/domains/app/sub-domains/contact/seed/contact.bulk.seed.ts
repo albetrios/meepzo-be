@@ -10,7 +10,7 @@
  * (digits behind a `6`, never a real Instagram id), so a re-run hits the upsert index and every
  * insert is `ON CONFLICT DO NOTHING`. No reference data: contacts are tenant rows only.
  */
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, ne, sql } from 'drizzle-orm';
 import type { Faker } from '@faker-js/faker';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
@@ -19,6 +19,8 @@ import { contact_activities } from '@/domains/app/sub-domains/contact/contact-ac
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { SeedContext, SeededOrg } from '@/scripts/seed/seed-contract.js';
+import { splitIntoSeedBatches } from '@/scripts/seed/helpers.js';
+import { listSweepLoadChannelAccounts } from '@/domains/app/sub-domains/channel-account/seed/channel-account.bulk.seed.js';
 import { generateBulkContactProfile } from './contact.faker.js';
 
 /** How many contacts each seeded Instagram account gets. */
@@ -171,4 +173,112 @@ export async function seedContactsBulk(context: SeedContext): Promise<void> {
     { organizations: organizations.length, created },
     'seed.bulk.contact: contacts seeded',
   );
+}
+
+/** How many contacts each sweep load account gets — one waiting run each (D13). */
+export const SWEEP_LOAD_CONTACTS_PER_ACCOUNT = 3;
+
+/** The digit every sweep load contact's Instagram user id starts with (the demo ones take `6`). */
+export const SWEEP_LOAD_CONTACT_ID_PREFIX = '4';
+
+/**
+ * A sweep load contact's Instagram user id: `4`, the account's slot in 13 digits, the contact's
+ * place in 2 — 16 digits, never a real Instagram id.
+ */
+export function sweepLoadContactInstagramUserId({
+  slot,
+  place,
+}: {
+  slot: number;
+  place: number;
+}): string {
+  return `${SWEEP_LOAD_CONTACT_ID_PREFIX}${String(slot).padStart(13, '0')}${String(place).padStart(2, '0')}`;
+}
+
+/** One sweep load contact as the run seeder reads it. */
+export interface SweepLoadContact {
+  organizationId: number;
+  channelAccountId: number;
+  contactId: number;
+  /** Its place in the whole sweep load set, 0 to accounts × contacts − 1 (the deadline spread's). */
+  position: number;
+}
+
+/**
+ * Seeds {@link SWEEP_LOAD_CONTACTS_PER_ACCOUNT} contacts on every sweep load account
+ * (fix-dm-engine-hardening D13).
+ *
+ * @remarks
+ * Parents read: the sweep load channel accounts. Algorithm: batched inserts, `ON CONFLICT DO
+ * NOTHING` on the upsert index (organization, account, Instagram user id), so a re-run writes
+ * nothing new. No activity or tag rows — the 7-day expiry reads neither. Side effects: inserts into
+ * `app.contacts`. Failure modes: propagates database errors.
+ */
+export async function seedSweepLoadContacts(context: SeedContext): Promise<void> {
+  const accounts = await listSweepLoadChannelAccounts(context);
+  if (accounts.length === 0) return;
+  const database = getRequestDatabase();
+  const firstSeenAt = new Date(Date.now() - 8 * MILLISECONDS_PER_DAY);
+  const rows = accounts.flatMap((account) =>
+    Array.from({ length: SWEEP_LOAD_CONTACTS_PER_ACCOUNT }, (_unused, place) => ({
+      public_id: generatePublicId('contact'),
+      organization_id: account.organizationId,
+      channel_account_id: account.channelAccountId,
+      instagram_user_id: sweepLoadContactInstagramUserId({ slot: account.slot, place }),
+      username: `sweep_contact_${account.slot}_${place}`,
+      first_seen_at: firstSeenAt,
+    })),
+  );
+  let created = 0;
+  for (const batch of splitIntoSeedBatches({ rows })) {
+    const inserted = await database
+      .insert(contacts)
+      .values(batch)
+      .onConflictDoNothing()
+      .returning({ id: contacts.id });
+    created += inserted.length;
+  }
+  context.logger.info(
+    { accounts: accounts.length, created },
+    'seed.bulk.contact: sweep load contacts seeded',
+  );
+}
+
+/**
+ * The sweep load contacts of the registry organizations, each with its place in the set.
+ *
+ * @remarks
+ * Algorithm: the contacts whose Instagram user id carries the sweep load prefix (16 digits), their
+ * place read back from the id (`(slot − 1) × contacts per account + place`). Side effects: none.
+ * Failure modes: propagates database errors.
+ */
+export async function listSweepLoadContacts(context: SeedContext): Promise<SweepLoadContact[]> {
+  const organizationIds = context.registry.organizations.map((organization) => organization.id);
+  if (organizationIds.length === 0 || context.counts.sweepLoadAccounts === 0) return [];
+  const rows = await getRequestDatabase()
+    .select({
+      organizationId: contacts.organization_id,
+      channelAccountId: contacts.channel_account_id,
+      contactId: contacts.id,
+      instagramUserId: contacts.instagram_user_id,
+    })
+    .from(contacts)
+    .where(
+      and(
+        inArray(contacts.organization_id, organizationIds),
+        like(contacts.instagram_user_id, `${SWEEP_LOAD_CONTACT_ID_PREFIX}%`),
+        sql`length(${contacts.instagram_user_id}) = 16`,
+      ),
+    );
+  return rows.map((row) => {
+    const digits = (row.instagramUserId ?? '').slice(SWEEP_LOAD_CONTACT_ID_PREFIX.length);
+    const slot = Number(digits.slice(0, 13));
+    const place = Number(digits.slice(13));
+    return {
+      organizationId: row.organizationId,
+      channelAccountId: row.channelAccountId,
+      contactId: row.contactId,
+      position: (slot - 1) * SWEEP_LOAD_CONTACTS_PER_ACCOUNT + place,
+    };
+  });
 }

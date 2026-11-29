@@ -1,4 +1,5 @@
 import { DelayedError, type Job } from 'bullmq';
+import { getEnv } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 /**
@@ -30,9 +31,33 @@ export class WorkerDatabaseSlotUnavailableError extends Error {
   }
 }
 
+/**
+ * The priority classes of a database slot, highest first (fix-dm-engine-hardening K5): `result` —
+ * a save after an outside effect (a sent message's result); `repair` — repair duties and sweeps;
+ * `claim` — a claim and the reads before it (the default); `intake` — intake reads.
+ */
+export const WORKER_DATABASE_SLOT_PRIORITIES = ['result', 'repair', 'claim', 'intake'] as const;
+
+/** One value of {@link WORKER_DATABASE_SLOT_PRIORITIES}. */
+export type WorkerDatabaseSlotPriority = (typeof WORKER_DATABASE_SLOT_PRIORITIES)[number];
+
+/** The classes that may not take the last free slot of a limiter larger than one (K5). */
+const BELOW_REPAIR_PRIORITIES: ReadonlySet<WorkerDatabaseSlotPriority> = new Set([
+  'claim',
+  'intake',
+]);
+
 interface SlotWaiter {
   readonly grant: () => void;
   timer: ReturnType<typeof setTimeout> | undefined;
+  readonly priority: WorkerDatabaseSlotPriority;
+  readonly organizationKey: string;
+}
+
+/** One class's waiters, by organization, with the organizations in their round-robin order. */
+interface SlotClassLine {
+  readonly byOrganization: Map<string, SlotWaiter[]>;
+  readonly rotation: string[];
 }
 
 /**
@@ -42,9 +67,18 @@ interface SlotWaiter {
  * {@link size} connections however many jobs run side by side.
  *
  * @remarks
- * - **Algorithm:** a counter and a FIFO of waiters. `runInSlot` takes a free slot at once, or waits
- *   in line up to `waitMilliseconds`; a released slot goes straight to the oldest waiter (no
- *   barging), so a long line drains in order. A waiter whose time ran out leaves the line.
+ * - **Algorithm:** a counter and a line of waiters. `runInSlot` takes a free slot at once, or waits
+ *   in line up to `waitMilliseconds`; a released slot goes straight to the next waiter (no
+ *   barging), so a long line drains in order. A waiter whose time ran out leaves the line. With
+ *   `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening K5, read at each call) the line is per
+ *   {@link WorkerDatabaseSlotPriority}: a slot goes to the highest class waiting (strict), and
+ *   inside a class round-robin by organization (`organizationKey`) — one organization's burst never
+ *   holds another's work back; `claim` and `intake` never take the last free slot of a limiter
+ *   larger than one, so a repair duty or a result save always finds one; and a limiter built with
+ *   an `organizationLimit` (fix-dm-engine-hardening WH3, D20 — the webhook store's 2) never lets one
+ *   organization hold more slots at once — its further units wait for one of its own slots while
+ *   other organizations' units go past them. Flag off: one first-come line, every class alike, no
+ *   per-organization cap.
  * - **Failure modes:** {@link WorkerDatabaseSlotUnavailableError} when the wait ran out; the
  *   callback's errors propagate after the slot is released.
  * - **Side effects:** none outside the process — the slots are memory, one limiter per name a
@@ -54,15 +88,33 @@ interface SlotWaiter {
  */
 export class WorkerDatabaseSlotLimiter {
   private held = 0;
-  private readonly waiters: SlotWaiter[] = [];
+  private waiterCount = 0;
+  /** Slots held now per organization key (every unit; the cap reads it only when fair). */
+  private readonly heldByOrganization = new Map<string, number>();
+  /** The most slots one organization may hold at once with `FAIR_SENDING_ENABLED` (WH3); none — no cap. */
+  public readonly organizationLimit: number | undefined;
+  private readonly lines = new Map<WorkerDatabaseSlotPriority, SlotClassLine>(
+    WORKER_DATABASE_SLOT_PRIORITIES.map((priority) => [
+      priority,
+      { byOrganization: new Map(), rotation: [] },
+    ]),
+  );
 
   constructor(
     public readonly name: string,
     public readonly size: number,
+    { organizationLimit }: { organizationLimit?: number | undefined } = {},
   ) {
     if (!Number.isInteger(size) || size < 1) {
       throw new Error(`database slot limiter ${name} needs a size of at least 1`);
     }
+    if (
+      organizationLimit !== undefined &&
+      (!Number.isInteger(organizationLimit) || organizationLimit < 1)
+    ) {
+      throw new Error(`database slot limiter ${name} needs an organization limit of at least 1`);
+    }
+    this.organizationLimit = organizationLimit;
   }
 
   /** Slots held now. */
@@ -72,14 +124,16 @@ export class WorkerDatabaseSlotLimiter {
 
   /** Units of work waiting in line now. */
   get waiting(): number {
-    return this.waiters.length;
+    return this.waiterCount;
   }
 
   /**
    * Runs `callback` while holding one slot; waits up to `waitMilliseconds` for it.
    *
    * @remarks
-   * - **Algorithm:** take a free slot, else join the line; the slot is released in a `finally`.
+   * - **Algorithm:** take a free slot this class (and, with an `organizationLimit`, this
+   *   organization) may use, else join the line (its class and organization with
+   *   `FAIR_SENDING_ENABLED`); the slot is released in a `finally`.
    * - **Failure modes:** {@link WorkerDatabaseSlotUnavailableError} after the wait; the callback's
    *   own errors propagate.
    * - **Side effects:** the callback's.
@@ -87,21 +141,104 @@ export class WorkerDatabaseSlotLimiter {
   async runInSlot<T>({
     callback,
     waitMilliseconds = WORKER_DATABASE_SLOT_WAIT_MILLISECONDS,
+    priority = 'claim',
+    organizationKey = '',
   }: {
     callback: () => Promise<T>;
     waitMilliseconds?: number;
+    /** The unit's class (K5); `claim` by default. */
+    priority?: WorkerDatabaseSlotPriority | undefined;
+    /** The organization the unit works for — the round-robin key inside a class (K5). */
+    organizationKey?: string | undefined;
   }): Promise<T> {
-    await this.acquire(waitMilliseconds);
+    const isFair = getEnv().FAIR_SENDING_ENABLED === true;
+    const unitOrganizationKey = isFair ? organizationKey : '';
+    await this.acquire({
+      waitMilliseconds,
+      priority: isFair ? priority : 'claim',
+      organizationKey: unitOrganizationKey,
+      isFair,
+    });
     try {
       return await callback();
     } finally {
-      this.release();
+      this.release({ isFair, organizationKey: unitOrganizationKey });
     }
   }
 
-  private acquire(waitMilliseconds: number): Promise<void> {
-    if (this.held < this.size && this.waiters.length === 0) {
-      this.held += 1;
+  /** Whether a unit of `priority` may take a slot now (K5: the last one is kept for repair). */
+  private canTake({
+    priority,
+    isFair,
+  }: {
+    priority: WorkerDatabaseSlotPriority;
+    isFair: boolean;
+  }): boolean {
+    const isReserveKept = isFair && this.size > 1 && BELOW_REPAIR_PRIORITIES.has(priority);
+    return this.held < (isReserveKept ? this.size - 1 : this.size);
+  }
+
+  /** Whether the organization is below its cap (WH3) — always, without a cap or the flag. */
+  private isOrganizationBelowLimit({
+    organizationKey,
+    isFair,
+  }: {
+    organizationKey: string;
+    isFair: boolean;
+  }): boolean {
+    if (!isFair || this.organizationLimit === undefined) return true;
+    return (this.heldByOrganization.get(organizationKey) ?? 0) < this.organizationLimit;
+  }
+
+  /**
+   * Whether anyone of this class or a higher one waits who could take a slot (no barging past
+   * them) — a waiter whose organization holds its cap (WH3) is not in the way.
+   */
+  private hasWaiterAtOrAbove({
+    priority,
+    isFair,
+  }: {
+    priority: WorkerDatabaseSlotPriority;
+    isFair: boolean;
+  }): boolean {
+    for (const candidate of WORKER_DATABASE_SLOT_PRIORITIES) {
+      const line = this.lines.get(candidate);
+      const hasEligible =
+        line?.rotation.some((organizationKey) =>
+          this.isOrganizationBelowLimit({ organizationKey, isFair }),
+        ) ?? false;
+      if (hasEligible) return true;
+      if (candidate === priority) return false;
+    }
+    return false;
+  }
+
+  /** Counts one slot taken by the organization. */
+  private holdFor(organizationKey: string): void {
+    this.held += 1;
+    this.heldByOrganization.set(
+      organizationKey,
+      (this.heldByOrganization.get(organizationKey) ?? 0) + 1,
+    );
+  }
+
+  private acquire({
+    waitMilliseconds,
+    priority,
+    organizationKey,
+    isFair,
+  }: {
+    waitMilliseconds: number;
+    priority: WorkerDatabaseSlotPriority;
+    organizationKey: string;
+    isFair: boolean;
+  }): Promise<void> {
+    if (
+      this.canTake({ priority, isFair }) &&
+      this.isOrganizationBelowLimit({ organizationKey, isFair }) &&
+      !this.hasWaiterAtOrAbove({ priority, isFair })
+    ) {
+      this.holdFor(organizationKey);
       return Promise.resolve();
     }
     return new Promise<void>((resolve, reject) => {
@@ -111,45 +248,112 @@ export class WorkerDatabaseSlotLimiter {
           resolve();
         },
         timer: undefined,
+        priority,
+        organizationKey,
       };
       waiter.timer = setTimeout(() => {
-        const index = this.waiters.indexOf(waiter);
-        if (index !== -1) this.waiters.splice(index, 1);
-        reject(new WorkerDatabaseSlotUnavailableError(this.name, waitMilliseconds));
+        if (this.removeWaiter(waiter)) {
+          reject(new WorkerDatabaseSlotUnavailableError(this.name, waitMilliseconds));
+        }
       }, waitMilliseconds);
-      this.waiters.push(waiter);
+      this.addWaiter(waiter);
     });
   }
 
-  private release(): void {
-    const next = this.waiters.shift();
-    if (next !== undefined) {
-      // The slot passes straight to the oldest waiter: `held` stays the same.
-      next.grant();
-      return;
+  private addWaiter(waiter: SlotWaiter): void {
+    const line = this.lines.get(waiter.priority);
+    if (line === undefined) return;
+    const queue = line.byOrganization.get(waiter.organizationKey);
+    if (queue === undefined) {
+      line.byOrganization.set(waiter.organizationKey, [waiter]);
+      line.rotation.push(waiter.organizationKey);
+    } else {
+      queue.push(waiter);
     }
+    this.waiterCount += 1;
+  }
+
+  /** Takes a waiter out of its line; answers whether it was still there. */
+  private removeWaiter(waiter: SlotWaiter): boolean {
+    const line = this.lines.get(waiter.priority);
+    const queue = line?.byOrganization.get(waiter.organizationKey);
+    const index = queue?.indexOf(waiter) ?? -1;
+    if (line === undefined || queue === undefined || index === -1) return false;
+    queue.splice(index, 1);
+    if (queue.length === 0) {
+      line.byOrganization.delete(waiter.organizationKey);
+      line.rotation.splice(line.rotation.indexOf(waiter.organizationKey), 1);
+    }
+    this.waiterCount -= 1;
+    return true;
+  }
+
+  /**
+   * The next waiter: the highest class waiting, its next organization in turn (oldest first) —
+   * passing over an organization that holds its cap (WH3).
+   */
+  private nextWaiter(isFair: boolean): SlotWaiter | undefined {
+    for (const priority of WORKER_DATABASE_SLOT_PRIORITIES) {
+      const line = this.lines.get(priority);
+      const organizationKey = line?.rotation.find((candidate) =>
+        this.isOrganizationBelowLimit({ organizationKey: candidate, isFair }),
+      );
+      if (line === undefined || organizationKey === undefined) continue;
+      return line.byOrganization.get(organizationKey)?.[0];
+    }
+    return undefined;
+  }
+
+  /** Hands a waiter its slot and moves its organization to the end of its class's turn. */
+  private grantNext(waiter: SlotWaiter): void {
+    this.removeWaiter(waiter);
+    const line = this.lines.get(waiter.priority);
+    if (line?.byOrganization.has(waiter.organizationKey) === true) {
+      line.rotation.splice(line.rotation.indexOf(waiter.organizationKey), 1);
+      line.rotation.push(waiter.organizationKey);
+    }
+    waiter.grant();
+  }
+
+  private release({ isFair, organizationKey }: { isFair: boolean; organizationKey: string }): void {
     this.held -= 1;
+    const organizationHeld = (this.heldByOrganization.get(organizationKey) ?? 1) - 1;
+    if (organizationHeld <= 0) this.heldByOrganization.delete(organizationKey);
+    else this.heldByOrganization.set(organizationKey, organizationHeld);
+    for (;;) {
+      const next = this.nextWaiter(isFair);
+      if (next === undefined || !this.canTake({ priority: next.priority, isFair })) return;
+      // The slot passes straight to the next waiter.
+      this.holdFor(next.organizationKey);
+      this.grantNext(next);
+    }
   }
 }
 
 const limitersByName = new Map<string, WorkerDatabaseSlotLimiter>();
 
 /**
- * The process's one limiter of `name`, created at `size` on first use (SN24: one semaphore per
- * worker process, shared by every queue that names it).
+ * The process's one limiter of `name`, created at `size` (and its `organizationLimit`, WH3) on
+ * first use (SN24: one semaphore per worker process, shared by every queue that names it).
  *
  * @remarks
- * - **Algorithm:** a process-wide map; a later call with another size keeps the first limiter and
- *   logs the mismatch (the size is an env setting read once at boot).
- * - **Failure modes:** a size below 1 throws on first use.
- * - **Side effects:** the map entry; a warn log on a size mismatch.
+ * - **Algorithm:** a process-wide map; a later call with another size or another organization
+ *   limit keeps the first limiter and logs each mismatch (the size is an env setting read once at
+ *   boot; so is the organization limit).
+ * - **Failure modes:** a size or an organization limit below 1 throws on first use.
+ * - **Side effects:** the map entry; a warn log on a size mismatch
+ *   (`worker.database_slot_limiter.size_mismatch`) and on an organization-limit mismatch
+ *   (`worker.database_slot_limiter.organization_limit_mismatch`).
  */
 export function getWorkerDatabaseSlotLimiter({
   name,
   size,
+  organizationLimit,
 }: {
   name: string;
   size: number;
+  /** The most slots one organization may hold at once with `FAIR_SENDING_ENABLED` (WH3). */
+  organizationLimit?: number | undefined;
 }): WorkerDatabaseSlotLimiter {
   const existing = limitersByName.get(name);
   if (existing !== undefined) {
@@ -159,9 +363,19 @@ export function getWorkerDatabaseSlotLimiter({
         'worker.database_slot_limiter.size_mismatch',
       );
     }
+    if (existing.organizationLimit !== organizationLimit) {
+      logger.warn(
+        {
+          limiterName: name,
+          organizationLimit: existing.organizationLimit ?? null,
+          requestedOrganizationLimit: organizationLimit ?? null,
+        },
+        'worker.database_slot_limiter.organization_limit_mismatch',
+      );
+    }
     return existing;
   }
-  const limiter = new WorkerDatabaseSlotLimiter(name, size);
+  const limiter = new WorkerDatabaseSlotLimiter(name, size, { organizationLimit });
   limitersByName.set(name, limiter);
   return limiter;
 }
@@ -242,12 +456,20 @@ export async function returnTicketWithoutTry({
  * slots, or run as it is when there is none (a test or a caller without the limiter).
  *
  * @remarks
- * Algorithm: `limiter.runInSlot({ callback })`, else `callback()`. Failure modes: the limiter's
- * (`WorkerDatabaseSlotUnavailableError` after its wait). Side effects: none of its own.
+ * Algorithm: `limiter.runInSlot({ callback, priority, organizationKey })`, else `callback()` — the
+ * class and organization of every unit the runner takes (fix-dm-engine-hardening K5, e.g. intake's
+ * `intake` for its organization). Failure modes: the limiter's (`WorkerDatabaseSlotUnavailableError`
+ * after its wait). Side effects: none of its own.
  */
-export function toDatabaseSlotRunner(
-  limiter: WorkerDatabaseSlotLimiter | null | undefined,
-): <T>(callback: () => Promise<T>) => Promise<T> {
+export function toDatabaseSlotRunner({
+  limiter,
+  priority,
+  organizationKey,
+}: {
+  limiter: WorkerDatabaseSlotLimiter | null | undefined;
+  priority?: WorkerDatabaseSlotPriority | undefined;
+  organizationKey?: string | undefined;
+}): <T>(callback: () => Promise<T>) => Promise<T> {
   if (limiter === null || limiter === undefined) return (callback) => callback();
-  return (callback) => limiter.runInSlot({ callback });
+  return (callback) => limiter.runInSlot({ callback, priority, organizationKey });
 }

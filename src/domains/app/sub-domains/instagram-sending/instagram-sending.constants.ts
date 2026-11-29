@@ -101,6 +101,16 @@ export const SENDING_SETTINGS_VERSION = '1';
  */
 export const SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION = '1';
 
+/**
+ * The fenced send's settings version (fix-dm-engine-hardening § 6 SN12, D9): an incompatible
+ * release. A server with `SEND_FENCE_ENABLED` on writes it as both its settings version and the
+ * minimum compatible version, so every server without the fence — an older build, or this build
+ * with the flag off — takes no tickets once it is written. Off, the two values above stay (today's).
+ * A rollback across it pauses sending until the minimum is lowered
+ * (`docs/deployment/runbooks/rollback-deploy.md` › Rolling back across the send fence).
+ */
+export const SEND_FENCE_SETTINGS_VERSION = '2';
+
 /** The four lanes of an account (SN12, D4): opening DMs, public replies and hides, every other DM, broadcasts. */
 export const INSTAGRAM_SEND_LANES = ['slow', 'reply', 'fast', 'broadcast'] as const;
 
@@ -152,6 +162,20 @@ export const INSTAGRAM_SEND_STOP_REASONS = [
 
 /** One value of {@link INSTAGRAM_SEND_STOP_REASONS}. */
 export type InstagramSendStopReason = (typeof INSTAGRAM_SEND_STOP_REASONS)[number];
+
+/**
+ * The error stops an account test may end (plan §33.4 rule 5: never the owner's or the team's) —
+ * the send core's test turns and the held-lane wake (fix-dm-engine-hardening SN10, WC-15) read the
+ * one list.
+ */
+export const INSTAGRAM_TESTABLE_STOP_REASONS: readonly InstagramSendStopReason[] = [
+  'too_fast',
+  'instagram_down',
+  'access_off',
+  'app_not_approved',
+  'account_flagged',
+  'blocked',
+];
 
 /**
  * Each stop group's strength: its place in {@link INSTAGRAM_SEND_STOP_REASONS}. A stop the owner
@@ -388,7 +412,7 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   gateOneSkipMilliseconds: 30_000,
   /** A result save that met a deadlock or a lock timeout is tried this many more times (SN4). */
   saveLockRetries: 3,
-  /** A result save that lost its connection waits these seconds before each next try (SN4). */
+  /** Meta's id commit or a result save that lost its database waits these seconds before each next try (SN4, SNM2). */
   saveConnectionRetrySeconds: [1, 2, 4, 8],
   /** `too_fast` stops its lane this many minutes when Meta names no longer time (plan §33.1). */
   tooFastStopMinutes: [15, 30, 60, 120, 240, 360],
@@ -433,10 +457,36 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   tryLaterMinutes: [1, 5, 15],
   /** A surely-not-sent call ("never connected") comes back after these seconds (plan §33.1). */
   neverConnectedRetrySeconds: [5, 15, 60],
+  /**
+   * With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening SN8, K4): "never connected" backs off from
+   * this base, doubling by the message's `connection_failures`, full jitter, at most the maximum —
+   * and never past her window's margin.
+   */
+  neverConnectedBackoff: { baseMilliseconds: 5_000, maximumMilliseconds: 10 * 60_000 },
   /** A follow check that could not read the follow tries once more, then counts as following (§30.9). */
   followCheckTries: 1,
   /** A lane turn with nothing to send looks again after this many seconds. */
   idleTurnSeconds: 60,
+} as const;
+
+/**
+ * Sending fairness's numbers (fix-dm-engine-hardening § 6 SN6–SN10, `FAIR_SENDING_ENABLED`), one
+ * place.
+ *
+ * @remarks
+ * Consequences of change: none for older servers — the flag gates every reader.
+ */
+export const FAIR_SENDING_SETTINGS = {
+  /**
+   * Parked fast messages woken each time a fast place comes free (SN6, WC-20): the organization's
+   * oldest due ones; a ticket still on its way is skipped, so two cover one place.
+   */
+  parkedWakeBatch: 2,
+  /**
+   * A refused fast ticket that waits for her other message or a near-limit month lock (SN6) comes
+   * back after a full-jitter wait of at most this long — never a fixed 500 ms loop.
+   */
+  busyRetryMaximumMilliseconds: 2_000,
 } as const;
 
 /**

@@ -14,7 +14,8 @@ export type ForceRlsTableRef = {
  * @remarks
  * - Includes partitioned parents (`audit.logs`, `notify.notifications`, `app.instagram_webhook_events`,
  *   `app.instagram_webhook_event_keys`, `app.automation_runs`, `app.automation_run_events`,
- *   `app.automation_comment_logs`, `app.instagram_outgoing_messages`, `app.instagram_send_attempts`): PostgreSQL records
+ *   `app.automation_comment_logs`, `app.instagram_outgoing_messages`, `app.instagram_send_attempts`,
+ *   `app.broadcast_recipients` — split since fix-dm-engine-hardening R16): PostgreSQL records
  *   `relforcerowsecurity` on the parent (`relkind = 'p'`), and the policy cascades to partitions.
  * - Keep alphabetical within each schema for reviewability.
  */
@@ -28,11 +29,14 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'automation_runs' },
   { schemaName: 'app', tableName: 'automations' },
   { schemaName: 'app', tableName: 'channel_accounts' },
+  { schemaName: 'app', tableName: 'channel_connection_checks' },
   { schemaName: 'app', tableName: 'channel_connection_tokens' },
   { schemaName: 'app', tableName: 'channel_connection_usages' },
   { schemaName: 'app', tableName: 'channel_connections' },
   { schemaName: 'app', tableName: 'contact_activities' },
+  { schemaName: 'app', tableName: 'contact_bulk_actions' },
   { schemaName: 'app', tableName: 'contact_tag_counts' },
+  { schemaName: 'app', tableName: 'contact_tag_count_deltas' },
   { schemaName: 'app', tableName: 'contact_tag_events' },
   { schemaName: 'app', tableName: 'contacts' },
   { schemaName: 'app', tableName: 'instagram_account_settings' },
@@ -53,6 +57,7 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'app', tableName: 'instagram_send_minute_counts' },
   { schemaName: 'app', tableName: 'instagram_send_stops' },
   { schemaName: 'app', tableName: 'instagram_story_insights' },
+  { schemaName: 'app', tableName: 'instagram_unmatched_echoes' },
   { schemaName: 'app', tableName: 'instagram_webhook_event_keys' },
   { schemaName: 'app', tableName: 'instagram_webhook_events' },
   { schemaName: 'app', tableName: 'message_month_counts' },

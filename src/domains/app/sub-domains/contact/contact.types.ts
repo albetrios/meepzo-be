@@ -233,7 +233,7 @@ export interface RecordInboundContactEventInput extends ContactWorkerTarget {
   /** The provider's id of the person (Instagram's `sender.id` / `from.id`) — digits. */
   providerUserId: string;
   /** The normalized kind (WH27); `owner_message` never reaches contacts. */
-  kind: Exclude<ChannelInboundEventKind, 'owner_message'>;
+  kind: Exclude<ChannelInboundEventKind, 'owner_message' | 'unsend'>;
   /** The event's own time. */
   occurredAt: Date;
   /** The username the event carried, when it carried one. */
@@ -351,6 +351,23 @@ export interface ContactBulkActionJobInput {
   filter: ContactBulkActionFilter | null;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
+  /**
+   * The action row's token (fix-dm-engine-hardening R11, `RESUME_SWEEPS_ENABLED`): its jobs' handle;
+   * absent, the port draws a fresh one (no row).
+   */
+  bulkActionToken?: string;
+}
+
+/**
+ * A stalled action's next piece as the resume duty hands it back to the queue (fix-dm-engine-hardening
+ * R11, CT2): the row's action, selection and cursor, under its token.
+ */
+export interface ContactBulkActionResumeInput extends ContactBulkActionJobInput {
+  bulkActionToken: string;
+  /** The row's committed cursor (`con_…`); `null` before the first piece. */
+  afterContactPublicId: string | null;
+  /** The duty round's time — one resume job per action and round (its job id). */
+  resumedAt: Date;
 }
 
 /**
@@ -367,6 +384,11 @@ export interface ContactBulkActionPieceInput {
   actorUserPublicId: string;
   /** The contact the previous piece ended on (`con_…`); `null` for the first piece. */
   afterContactPublicId: string | null;
+  /**
+   * The action row's token (fix-dm-engine-hardening R11): with `RESUME_SWEEPS_ENABLED` and a row,
+   * the piece reads its cursor from the row and commits the next one with its contacts.
+   */
+  bulkActionToken?: string;
 }
 
 /** What one bulk piece did (WC-36): how many contacts changed, the cursor, whether it was the last. */
@@ -391,6 +413,11 @@ export type ContactBulkActionFilter = Omit<
  */
 export interface ContactBulkActionQueue {
   enqueueContactBulkAction(input: ContactBulkActionJobInput): Promise<void>;
+  /**
+   * Re-adds a stalled action's next piece (fix-dm-engine-hardening R11, CT2): a job id unique to
+   * the round, deduplicated by the action, so one resume per action is live at a time.
+   */
+  resumeContactBulkAction(input: ContactBulkActionResumeInput): Promise<void>;
 }
 
 /**

@@ -115,6 +115,14 @@ export interface SegmentBackgroundCountPort {
   readCount(key: SegmentBackgroundCountKey): Promise<SegmentAudienceCount | null>;
   /** Enqueues the task, deduplicated by the account and the hash. */
   requestCount(key: SegmentBackgroundCountKey): Promise<void>;
+  /**
+   * Runs the inline count once at a time for this key and keeps its result (R6, BC4) — `null`
+   * while another viewer counts it.
+   */
+  countOnce?(options: {
+    key: SegmentBackgroundCountKey;
+    count: () => Promise<SegmentAudienceCount>;
+  }): Promise<SegmentAudienceCount | null>;
 }
 
 /**

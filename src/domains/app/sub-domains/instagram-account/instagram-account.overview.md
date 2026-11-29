@@ -38,7 +38,9 @@ stays here (`InstagramAccountErasureService`).
 ## Layout
 
 - `instagram-account.schema.ts` — `app.instagram_accounts`: the 1:1 extension of a channel account,
-  one row per organization and Instagram account, so a pick brings a revoked one back with its settings
+  one row per organization and Instagram account, so a pick brings a revoked one back with its settings; `next_comment_check_at` (fix-dm-engine-hardening R14, IA1) is the missed-comment sweep's due time
+  (`now()` at connect, `idx_instagram_accounts_next_comment_check`), read and moved by the media
+  repository's due-date sweep
 - `instagram-account.repository.ts` — the live accounts (joined to the channel account), the pick's
   upsert, the webhook stamp and its clearing, the profile erase (once), the locked accounts of one
   provider account id or of named connections (Meta's callbacks, MC15) and of the whole organization

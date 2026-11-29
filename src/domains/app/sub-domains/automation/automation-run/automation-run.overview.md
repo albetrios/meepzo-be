@@ -35,7 +35,7 @@ reader (the contact's "what happened").
 | `automation-run-step.util.ts` | once keys (AU22), PRO switches (AU26), versions and wordings (AU27) |
 | `automation-run-button-payload.util.ts` | `<aut_…>::<run_…>::<igm_…>` — the payload our buttons carry back (the message part since R44; a two-part one still reads) |
 | `automation-run.constants.ts`, `automation-run.types.ts` | value lists (mirror the CHECKs) and the seam's input shapes |
-| `workers/automation-run-wait-expiry.*` | WC-45 — the hourly 7-day wait cancel |
+| `workers/automation-run-wait-expiry.*` | WC-45 — the hourly 7-day wait cancel (off with `SCALED_SWEEPS_ENABLED`); `runAutomationRunWaitExpiryDuty` — the every-minute `repair-run-wait-expiry` on `instagram-sending-repair` (fix-dm-engine-hardening R13, WC-13): a due-date queue (`due-date-queue.util.ts`) over the runs past their 7 days by the database's clock, each organization's piece through `expireWaitingRuns` |
 | `workers/automation-run-open-key-repair.processor.ts` | WC-67 — the every-minute open-run key repair on `instagram-sending-repair` (R47; each piece in an `instagram-database` limiter slot): `repairOpenRunKeys` in pieces of 500 until its 40 s budget |
 | `seed/` | demo runs in every status with their events, logs and open keys |
 
@@ -64,6 +64,17 @@ reader (the contact's "what happened").
   it once — `taps` counted, the run on, no wait and no nudge. A second early tap keeps nothing more.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
+- **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended
+  status — one locked run, or the bulk ends of the automation delete, the contact erase / pause and
+  the hourly expiry — with its event, comment log, open-key delete and the end hook in one commit;
+  with `SCALED_SWEEPS_ENABLED` the bulk ends fire the hook too (once per contact). The repository's
+  plain `update` refuses an ended status; `automation-run-end-path.global.test.ts` pins the writers.
+- **The 7-day expiry** (AU2–AU4, `SCALED_SWEEPS_ENABLED`): a run waiting past `waiting_since_at + 7
+  days` by the database's `now()` is ended `wait_expired` — by the every-minute duty (her contact →
+  the automation → the run `FOR UPDATE SKIP LOCKED`), or first thing when intake takes in an event of
+  hers (the expiry on read, so the event is taken as new). An answer of hers that happened by the
+  deadline is honoured: the event being taken in, or one still waiting in the channel's intake
+  (`ChannelInboundBacklogPort`, Instagram's stored webhook events), keeps the run waiting.
 - **Channel-neutral** (AUC13): no import of an `instagram-*` folder — the account and its rules come from
   `ChannelAccountService.readAutomationRunAccount`, the sending through the port
   (`automation-channel-neutral.policy.unit.test.ts`).

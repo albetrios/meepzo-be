@@ -1,3 +1,4 @@
+import { env } from '@/shared/config/env.config.js';
 import type {
   ChannelBroadcastMessageResultInput,
   ChannelPortDatabaseHandle,
@@ -190,8 +191,13 @@ export class BroadcastRecipientService {
    * last piece; the cursor's contact resolved (its public id → id; gone → from the start); its copy
    * of the conditions resolved against the account's automations; the piece read, inserted on
    * conflict, the messages saved, the numbers moved; a short piece is the last — the "audience
-   * built" mark (7.A.10) set in the same commit (R46). Failure modes: no sending port for its channel
-   * throws. Side effects: recipients, messages, `matched`, `skipped`, `audience_built_at`.
+   * built" mark (7.A.10) set in the same commit (R46). With `RESUME_SWEEPS_ENABLED`
+   * (fix-dm-engine-hardening R12, BC1) the row is the outbox: a broadcast already built gives an
+   * empty last piece; once a piece has committed, the row's `audience_cursor` replaces the job's (a
+   * resumed or repeated piece starts where the last commit ended and redoes nothing); the piece
+   * commits `audience_cursor` and `audience_piece_at` with its recipients. Failure modes: no sending
+   * port for its channel throws. Side effects: recipients, messages, `matched`, `skipped`,
+   * `audience_built_at`; with the flag, `audience_cursor` and `audience_piece_at`.
    */
   async buildAudiencePiece({
     databaseHandle,
@@ -209,12 +215,30 @@ export class BroadcastRecipientService {
         channelAccount: null,
       };
     }
+    const isRowBacked = env.RESUME_SWEEPS_ENABLED;
+    const progress = isRowBacked
+      ? await repository.readAudienceProgress({
+          organizationId: broadcast.organization_id,
+          broadcastId: broadcast.id,
+        })
+      : null;
+    if (progress?.audience_built_at != null) {
+      return {
+        createdCount: 0,
+        skippedCount: 0,
+        lastContactPublicId: progress.audience_cursor,
+        isLastPiece: true,
+        channelAccount: null,
+      };
+    }
+    const startAfterContactPublicId =
+      progress?.audience_piece_at != null ? progress.audience_cursor : afterContactPublicId;
     const afterContactId =
-      afterContactPublicId === null
+      startAfterContactPublicId === null
         ? 0
         : ((await repository.findContactIdByPublicId({
             organizationId: broadcast.organization_id,
-            contactPublicId: afterContactPublicId,
+            contactPublicId: startAfterContactPublicId,
           })) ?? 0);
     const automationIds = await new BroadcastSegmentRepository(
       databaseHandle,
@@ -244,6 +268,14 @@ export class BroadcastRecipientService {
       change: { matched: recipients.length, skipped: skippedCount },
     });
     const isLastPiece = contacts.length < BROADCAST_AUDIENCE_PIECE_SIZE;
+    const lastContactPublicId = contacts.at(-1)?.public_id ?? startAfterContactPublicId;
+    if (isRowBacked) {
+      await repository.commitAudiencePiece({
+        organizationId: broadcast.organization_id,
+        broadcastId: broadcast.id,
+        cursor: lastContactPublicId,
+      });
+    }
     if (isLastPiece) {
       await repository.markAudienceBuilt({
         organizationId: broadcast.organization_id,
@@ -253,7 +285,7 @@ export class BroadcastRecipientService {
     return {
       createdCount: recipients.length,
       skippedCount,
-      lastContactPublicId: contacts.at(-1)?.public_id ?? afterContactPublicId,
+      lastContactPublicId,
       isLastPiece,
       channelAccount: {
         organizationId: broadcast.organization_id,
@@ -269,8 +301,10 @@ export class BroadcastRecipientService {
    * otherwise is left as it is.
    *
    * @remarks
-   * Algorithm: the broadcast read; not active → `unchanged`; the insert on conflict, else the
-   * reopen (`skipped` − 1). Failure modes: no sending port throws. Side effects: the row, its
+   * Algorithm: the broadcast read — with `RESUME_SWEEPS_ENABLED` locked `FOR SHARE` and its
+   * `ends_at` re-checked under the lock (fix-dm-engine-hardening R12, BC2: the end duty's `markDone`
+   * locks it `FOR UPDATE` first, so a broadcast never ends while she is being added); not active, or
+   * past its end → `unchanged`; the insert on conflict, else the reopen (`skipped` − 1). Failure modes: no sending port throws. Side effects: the row, its
    * message, `skipped`. Notes: the reopened recipient's message is a new row — the port reuses a
    * place only for a run's messages; the `owner_chat` message stays `skipped`.
    */
@@ -283,10 +317,13 @@ export class BroadcastRecipientService {
     databaseHandle: ChannelPortDatabaseHandle;
   }): Promise<BroadcastChatOpenedOutcome> {
     const repository = new BroadcastRecipientRepository(databaseHandle);
-    const broadcast = await repository.findBroadcast({ organizationId, broadcastId });
+    const broadcast = env.RESUME_SWEEPS_ENABLED
+      ? await repository.lockBroadcastForChatOpened({ organizationId, broadcastId })
+      : await repository.findBroadcast({ organizationId, broadcastId });
     if (
       broadcast === null ||
-      !(BROADCAST_ACTIVE_STATUSES as readonly string[]).includes(broadcast.status)
+      !(BROADCAST_ACTIVE_STATUSES as readonly string[]).includes(broadcast.status) ||
+      ('is_within_end' in broadcast && !broadcast.is_within_end)
     ) {
       return 'unchanged';
     }

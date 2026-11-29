@@ -43,6 +43,8 @@ export class InstagramSendAttemptRepository {
     contactId,
     lane,
     countGroup,
+    isCallStarting = false,
+    payloadFingerprint = null,
   }: {
     organizationId: number;
     channelAccountId: number;
@@ -52,6 +54,10 @@ export class InstagramSendAttemptRepository {
     contactId: number;
     lane: InstagramSendLane;
     countGroup: InstagramSendAttemptCountGroup;
+    /** The fenced claim: Meta's call follows this commit at once, so it begins now (SNM1, SNM6). */
+    isCallStarting?: boolean | undefined;
+    /** The payload fingerprint of the send (SNM4); `null` for one Meta never echoes. */
+    payloadFingerprint?: string | null | undefined;
   }): Promise<InstagramSendAttemptKey> {
     const [row] = await this.db()
       .insert(instagram_send_attempts)
@@ -64,6 +70,8 @@ export class InstagramSendAttemptRepository {
         lane,
         count_group: countGroup,
         started_at: sql`date_trunc('milliseconds', now())`,
+        call_started_at: isCallStarting ? sql`date_trunc('milliseconds', now())` : null,
+        payload_fingerprint: payloadFingerprint,
       })
       .returning({
         id: instagram_send_attempts.id,
@@ -199,5 +207,133 @@ export class InstagramSendAttemptRepository {
         ),
       );
     return Number(row?.count ?? 0);
+  }
+
+  /**
+   * Meta's id on the attempt whose call began (fix-dm-engine-hardening SNM2): written once, first,
+   * in its own commit — never fenced. Answers whether it was written (`false`: already there).
+   */
+  async recordProviderMessageId({
+    key,
+    providerMessageId,
+  }: {
+    key: InstagramSendAttemptKey;
+    providerMessageId: string;
+  }): Promise<boolean> {
+    const written = await this.db()
+      .update(instagram_send_attempts)
+      .set({ provider_message_id: providerMessageId })
+      .where(
+        and(
+          eq(instagram_send_attempts.organization_id, key.organizationId),
+          eq(instagram_send_attempts.id, key.id),
+          eq(instagram_send_attempts.started_at, key.startedAt),
+          isNull(instagram_send_attempts.provider_message_id),
+          isNotNull(instagram_send_attempts.call_started_at),
+        ),
+      )
+      .returning({ id: instagram_send_attempts.id });
+    return written.length > 0;
+  }
+
+  /**
+   * Her attempts of the account whose call began since `since` with one payload fingerprint — what
+   * an echo with that fingerprint can belong to (SNM4, the duplicate nets): our message's id, its
+   * attempt key and Meta's id when written. At most 20, newest first.
+   */
+  async listFingerprintMatches({
+    organizationId,
+    channelAccountId,
+    contactId,
+    payloadFingerprint,
+    since,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactId: number;
+    payloadFingerprint: string;
+    since: Date;
+  }): Promise<
+    { key: InstagramSendAttemptKey; messageId: number; providerMessageId: string | null }[]
+  > {
+    const rows = await this.db()
+      .select({
+        id: instagram_send_attempts.id,
+        started_at: instagram_send_attempts.started_at,
+        instagram_message_id: instagram_send_attempts.instagram_message_id,
+        provider_message_id: instagram_send_attempts.provider_message_id,
+      })
+      .from(instagram_send_attempts)
+      .where(
+        and(
+          eq(instagram_send_attempts.organization_id, organizationId),
+          eq(instagram_send_attempts.channel_account_id, channelAccountId),
+          eq(instagram_send_attempts.contact_id, contactId),
+          eq(instagram_send_attempts.payload_fingerprint, payloadFingerprint),
+          gte(instagram_send_attempts.started_at, since),
+          isNotNull(instagram_send_attempts.call_started_at),
+        ),
+      )
+      .orderBy(desc(instagram_send_attempts.started_at), desc(instagram_send_attempts.id))
+      .limit(20);
+    return rows.map((row) => ({
+      key: { organizationId, id: row.id, startedAt: row.started_at },
+      messageId: row.instagram_message_id,
+      providerMessageId: row.provider_message_id,
+    }));
+  }
+
+  /**
+   * The newest attempt of one message since `since` whose call began without Meta's id — the send a
+   * reopened message may already have delivered (SNM5, net 3): its key, its fingerprint and its
+   * contact. `null` when none.
+   */
+  async findLatestUnconfirmedCall({
+    organizationId,
+    messageId,
+    since,
+  }: {
+    organizationId: number;
+    messageId: number;
+    since: Date;
+  }): Promise<{
+    key: InstagramSendAttemptKey;
+    payloadFingerprint: string;
+    channelAccountId: number;
+    contactId: number;
+    callStartedAt: Date;
+  } | null> {
+    const [row] = await this.db()
+      .select({
+        id: instagram_send_attempts.id,
+        started_at: instagram_send_attempts.started_at,
+        payload_fingerprint: instagram_send_attempts.payload_fingerprint,
+        channel_account_id: instagram_send_attempts.channel_account_id,
+        contact_id: instagram_send_attempts.contact_id,
+        call_started_at: instagram_send_attempts.call_started_at,
+      })
+      .from(instagram_send_attempts)
+      .where(
+        and(
+          eq(instagram_send_attempts.organization_id, organizationId),
+          eq(instagram_send_attempts.instagram_message_id, messageId),
+          gte(instagram_send_attempts.started_at, since),
+          isNotNull(instagram_send_attempts.call_started_at),
+          isNotNull(instagram_send_attempts.payload_fingerprint),
+          isNull(instagram_send_attempts.provider_message_id),
+        ),
+      )
+      .orderBy(desc(instagram_send_attempts.started_at), desc(instagram_send_attempts.id))
+      .limit(1);
+    if (row?.payload_fingerprint == null || row.call_started_at === null) {
+      return null;
+    }
+    return {
+      key: { organizationId, id: row.id, startedAt: row.started_at },
+      payloadFingerprint: row.payload_fingerprint,
+      channelAccountId: row.channel_account_id,
+      contactId: row.contact_id,
+      callStartedAt: row.call_started_at,
+    };
   }
 }

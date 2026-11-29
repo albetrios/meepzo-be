@@ -45,6 +45,12 @@ interface CircuitBreakerOptions {
 
 const CIRCUIT_KEY_PREFIX = 'circuit:';
 
+/**
+ * The most often one circuit reports a local fallback — the first at once, then once per interval
+ * with the count since (fix-dm-engine-hardening F34).
+ */
+const CIRCUIT_FALLBACK_REPORT_INTERVAL_MS = MILLISECONDS_PER_MINUTE;
+
 const circuitMutateLua = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'lua', 'circuit-mutate.lua'),
   'utf8',
@@ -123,6 +129,31 @@ export class CircuitBreaker {
 
   /** In-memory fallback when Redis get/set fails (e.g. connection error). */
   private localState: CircuitStateData = { ...DEFAULT_STATE };
+
+  /**
+   * Per Redis failure kind (the state read, the state write): when this circuit last reported it
+   * and how many happened since — folded into the next report (F34: no flood while Redis is down).
+   */
+  private readonly redisFailureReports = new Map<
+    'read' | 'write',
+    { lastReportAtMs: number; unreportedCount: number }
+  >();
+
+  /**
+   * Counts one Redis failure of `kind`; returns how many to report now (this one included) — the
+   * first at once, then at most once per {@link CIRCUIT_FALLBACK_REPORT_INTERVAL_MS} — or `null`.
+   */
+  private takeRedisFailureReport(kind: 'read' | 'write'): number | null {
+    const nowMs = Date.now();
+    const report = this.redisFailureReports.get(kind) ?? { lastReportAtMs: 0, unreportedCount: 0 };
+    report.unreportedCount += 1;
+    this.redisFailureReports.set(kind, report);
+    if (nowMs - report.lastReportAtMs < CIRCUIT_FALLBACK_REPORT_INTERVAL_MS) return null;
+    const count = report.unreportedCount;
+    report.lastReportAtMs = nowMs;
+    report.unreportedCount = 0;
+    return count;
+  }
 
   constructor(options: CircuitBreakerOptions) {
     this.name = options.name;
@@ -204,7 +235,13 @@ export class CircuitBreaker {
       if (!raw) return null;
       return this.syncLocalFromRedis(raw);
     } catch (error) {
-      logger.warn({ error, circuit: this.name }, 'circuit-breaker.redis.get.failed');
+      const failureCount = this.takeRedisFailureReport('read');
+      if (failureCount !== null) {
+        logger.warn(
+          { error, circuit: this.name, failureCount },
+          'circuit-breaker.redis.get.failed',
+        );
+      }
       return null;
     }
   }
@@ -212,23 +249,43 @@ export class CircuitBreaker {
   private reportMutateMetrics({
     latencyMs,
     fallbackLocal,
+    error,
+    command,
   }: {
     latencyMs: number;
     fallbackLocal: boolean;
+    error?: unknown;
+    command?: CircuitMutateCommand;
   }): void {
-    logger.info(
-      { circuit: this.name, latencyMs, fallbackLocal },
-      fallbackLocal ? 'circuit.mutate.fallback_local_count' : 'circuit.mutate.latency_ms',
-    );
-    if (fallbackLocal) {
-      captureMessage({
-        message: `Circuit breaker "${this.name}" fell back to local state`,
-        options: {
-          level: 'warning',
-          extra: { circuit: this.name, latencyMs, metric: 'circuit.mutate.fallback_local_count' },
-        },
-      });
+    if (!fallbackLocal) {
+      logger.info({ circuit: this.name, latencyMs, fallbackLocal }, 'circuit.mutate.latency_ms');
+      return;
     }
+    // While Redis is down every call falls back: report the first, then at most once a minute
+    // per circuit with how many fell back since — never one Sentry event per call
+    // (fix-dm-engine-hardening F34).
+    const fallbackCount = this.takeRedisFailureReport('write');
+    if (fallbackCount === null) return;
+    logger.warn(
+      { error, circuit: this.name, command, fallbackCount },
+      'circuit-breaker.redis.unavailable.fallback_local',
+    );
+    logger.info(
+      { circuit: this.name, latencyMs, fallbackLocal, fallbackCount },
+      'circuit.mutate.fallback_local_count',
+    );
+    captureMessage({
+      message: `Circuit breaker "${this.name}" fell back to local state`,
+      options: {
+        level: 'warning',
+        extra: {
+          circuit: this.name,
+          latencyMs,
+          fallbackCount,
+          metric: 'circuit.mutate.fallback_local_count',
+        },
+      },
+    });
   }
 
   /**
@@ -255,12 +312,13 @@ export class CircuitBreaker {
       this.reportMutateMetrics({ latencyMs: Date.now() - startedAt, fallbackLocal: false });
       return next;
     } catch (error) {
-      logger.warn(
-        { error, circuit: this.name, command },
-        'circuit-breaker.redis.unavailable.fallback_local',
-      );
       const next = this.applyLocalMutation(command);
-      this.reportMutateMetrics({ latencyMs: Date.now() - startedAt, fallbackLocal: true });
+      this.reportMutateMetrics({
+        latencyMs: Date.now() - startedAt,
+        fallbackLocal: true,
+        error,
+        command,
+      });
       return next;
     }
   }
@@ -418,15 +476,40 @@ export const turnstileCircuit = new CircuitBreaker({
   resetTimeoutMs: TURNSTILE_CIRCUIT_RESET_TIMEOUT_MS,
 });
 /**
- * The one circuit breaker of the Meta provider (routes-final § 1 MC2 — one per provider): every
- * Graph call of the Meta adapter (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/`)
- * — trips after 5 failures, half-opens after 30s. Meta refusing one request (a bad code, a dead
- * token, a throttle) is not a failure: `MetaGraphApiError` carries `countsAsCircuitFailure: false`.
- * Only provider calls check it, never a whole queue (P47 F3); the per-call-class backstop of the
- * scale review (S14) is ROUTE row R42's.
+ * The circuit breaker of the Meta provider (routes-final § 1 MC2): every Graph call of the Meta
+ * adapter (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/`) — trips after 5
+ * failures, half-opens after 30s. Meta refusing one request (a bad code, a dead token, a throttle) is
+ * not a failure: `MetaGraphApiError` carries `countsAsCircuitFailure: false`. Only provider calls
+ * check it, never a whole queue (P47 F3). With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening K8,
+ * F27) it guards the **read** class only, and {@link metaGraphSendCircuit} and
+ * {@link metaGraphTokenCircuit} guard the other two, so failing reads never stop sends.
  */
 export const metaGraphCircuit = new CircuitBreaker({
   name: 'meta',
+  redis: redisConnection,
+  failureThreshold: 5,
+  resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
+});
+
+/**
+ * The Meta **send** class's circuit (fix-dm-engine-hardening K8, `FAIR_SENDING_ENABLED`): messages,
+ * comment replies and hides, message attachment uploads — the same thresholds as
+ * {@link metaGraphCircuit}, its own state.
+ */
+export const metaGraphSendCircuit = new CircuitBreaker({
+  name: 'meta_send',
+  redis: redisConnection,
+  failureThreshold: 5,
+  resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
+});
+
+/**
+ * The Meta **token** class's circuit (fix-dm-engine-hardening K8, `FAIR_SENDING_ENABLED`): the login
+ * exchange, `debug_token`, `/me` and the granted permissions — the same thresholds as
+ * {@link metaGraphCircuit}, its own state.
+ */
+export const metaGraphTokenCircuit = new CircuitBreaker({
+  name: 'meta_token',
   redis: redisConnection,
   failureThreshold: 5,
   resetTimeoutMs: META_GRAPH_CIRCUIT_RESET_TIMEOUT_MS,
@@ -439,6 +522,8 @@ export const MANAGED_CIRCUIT_BREAKERS = {
   resend: resendCircuit,
   turnstile: turnstileCircuit,
   meta: metaGraphCircuit,
+  meta_send: metaGraphSendCircuit,
+  meta_token: metaGraphTokenCircuit,
 } as const;
 
 /** Union of circuit breaker names exposed on ops admin endpoints. */
@@ -452,7 +537,7 @@ export type ManagedCircuitBreakerSnapshot = {
 
 /**
  * Reads the current state of every managed external circuit breaker (Stripe, S3, Resend,
- * Turnstile, Meta) in parallel.
+ * Turnstile, Meta and its send and token classes) in parallel.
  *
  * @remarks
  * Surfaces external-dependency health without issuing any outbound call — state is read from the

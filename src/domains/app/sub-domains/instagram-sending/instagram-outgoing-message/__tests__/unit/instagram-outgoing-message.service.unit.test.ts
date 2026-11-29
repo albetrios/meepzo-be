@@ -69,7 +69,7 @@ vi.mock('@/domains/app/sub-domains/instagram-sending/message-month-count.reposit
   }),
 }));
 vi.mock('@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js', () => ({
-  invalidateCachedMessageMonthCount: vi.fn(),
+  settleCachedMessageMonthCountAfterWrite: vi.fn(),
 }));
 
 import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';

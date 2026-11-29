@@ -3,6 +3,7 @@ import {
   invalidateTombstonedCacheEntry,
   populateTombstonedCacheEntry,
   readTombstonedCacheEntry,
+  writeThroughVersionedCacheEntry,
 } from '@/infrastructure/cache/redis-tombstone-cache.util.js';
 import { recordReadCacheRequest } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import {
@@ -84,6 +85,18 @@ function parseCachedEntries(cached: string): ChannelConnectionUsageEntry[] | nul
   }
 }
 
+/** The entries as the cache stores them — dates as epoch milliseconds. */
+function serializeEntries(entries: readonly ChannelConnectionUsageEntry[]): string {
+  const stored: StoredChannelConnectionUsageEntry[] = entries.map((entry) => ({
+    asset_id: entry.assetId,
+    type: entry.type,
+    usage_percent: entry.usagePercent,
+    wait_until_ms: entry.waitUntil === null ? null : entry.waitUntil.getTime(),
+    read_at_ms: entry.readAt.getTime(),
+  }));
+  return JSON.stringify(stored);
+}
+
 /**
  * Returns a connection's cached Meta usage entries, or `null` on a miss (routes-final § 1 MC19).
  *
@@ -113,13 +126,23 @@ export async function getCachedChannelConnectionUsage(key: {
 }
 
 /**
+ * The version a set of entries carries on the write-through's scale (K10): its newest reading's
+ * time in epoch milliseconds — 0 for none.
+ */
+function versionOfEntries(entries: readonly ChannelConnectionUsageEntry[]): number {
+  return entries.reduce((newest, entry) => Math.max(newest, entry.readAt.getTime()), 0);
+}
+
+/**
  * Caches a connection's usage entries read from Postgres.
  *
  * @remarks
  * - **Algorithm:** `SET … EX … NX` via the shared protocol, so a usage write's tombstone wins over a
- *   populate that read before the write landed.
+ *   populate that read before the write landed — versioned with the entries' newest reading time
+ *   (fix-dm-engine-hardening K10), so a later write-through of an older reading
+ *   ({@link writeThroughCachedChannelConnectionUsage}) cannot replace what was populated.
  * - **Failure modes:** swallowed — the caller already has the entries.
- * - **Side effects:** one short-lived Redis key.
+ * - **Side effects:** one short-lived Redis key and its `:version` sibling.
  * - **Notes:** TTL is {@link CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS} (≤ 60 s, P5); dates are
  *   stored as epoch milliseconds.
  */
@@ -132,18 +155,12 @@ export async function setCachedChannelConnectionUsage({
   channelConnectionPublicId: string;
   entries: readonly ChannelConnectionUsageEntry[];
 }): Promise<void> {
-  const stored: StoredChannelConnectionUsageEntry[] = entries.map((entry) => ({
-    asset_id: entry.assetId,
-    type: entry.type,
-    usage_percent: entry.usagePercent,
-    wait_until_ms: entry.waitUntil === null ? null : entry.waitUntil.getTime(),
-    read_at_ms: entry.readAt.getTime(),
-  }));
   await populateTombstonedCacheEntry({
     key: buildChannelConnectionUsageCacheKey({ organizationPublicId, channelConnectionPublicId }),
-    value: JSON.stringify(stored),
+    value: serializeEntries(entries),
     ttlSeconds: CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS,
     metricName: CHANNEL_CONNECTION_USAGE_CACHE_NAME,
+    version: versionOfEntries(entries),
   });
 }
 
@@ -168,6 +185,40 @@ export async function invalidateCachedChannelConnectionUsage(key: {
   await invalidateTombstonedCacheEntry({
     key: buildChannelConnectionUsageCacheKey(key),
     ttlSeconds: CACHE_INVALIDATION_TOMBSTONE_TTL_SECONDS,
+    metricName: CHANNEL_CONNECTION_USAGE_CACHE_NAME,
+  });
+}
+
+/**
+ * Writes a connection's usage entries straight into the cache after a usage write — the newer
+ * reading wins (fix-dm-engine-hardening R6, K10).
+ *
+ * @remarks
+ * - **Algorithm:** {@link writeThroughVersionedCacheEntry} with `version` = the reading's time in
+ *   epoch milliseconds: a slower process that read Meta earlier and writes later cannot put its
+ *   older entries back, and a tombstone is replaced. Replaces the tombstone the recorder wrote
+ *   while `BILLING_PERIOD_COUNTERS_ENABLED` is off, so the next read is a hit, not a Postgres read.
+ * - **Failure modes:** swallowed and logged by the shared util (`false`); the entry then expires
+ *   with its TTL and the next read goes to Postgres.
+ * - **Side effects:** the value key and its `:version` sibling, both with the usage TTL.
+ * - **Notes:** the one writer is the usage service's recorder, on a flush the usage meter allows.
+ */
+export async function writeThroughCachedChannelConnectionUsage({
+  organizationPublicId,
+  channelConnectionPublicId,
+  entries,
+  version,
+}: {
+  organizationPublicId: string;
+  channelConnectionPublicId: string;
+  entries: readonly ChannelConnectionUsageEntry[];
+  version: number;
+}): Promise<boolean> {
+  return writeThroughVersionedCacheEntry({
+    key: buildChannelConnectionUsageCacheKey({ organizationPublicId, channelConnectionPublicId }),
+    value: serializeEntries(entries),
+    version,
+    ttlSeconds: CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS,
     metricName: CHANNEL_CONNECTION_USAGE_CACHE_NAME,
   });
 }

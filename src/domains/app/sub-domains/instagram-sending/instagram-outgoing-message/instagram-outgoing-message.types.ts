@@ -2,6 +2,7 @@ import type {
   ChannelBroadcastMessageResultInput,
   ChannelMessageResultInput,
 } from '@/domains/app/app.channel-ports.js';
+import type { MessageQuotaPeriodKey } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { InstagramSendLane } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import type {
@@ -102,10 +103,23 @@ export interface InstagramSendResultInput {
   /** Back to `waiting` only: when it may go again (default now). */
   notBefore?: Date | undefined;
   /**
+   * Back to `waiting` only: a sure "not sent" (`never_connected`) — `connection_failures` + 1, the
+   * count its jittered backoff grows by (fix-dm-engine-hardening SN8, `FAIR_SENDING_ENABLED`).
+   */
+  isConnectionFailure?: boolean | undefined;
+  /**
    * The claim's counts to give back in this commit (SN4: a sure "not sent") — the attempt's count
    * group and when the claim added it; the month only for a counted DM.
    */
-  giveBack?: { countGroup: InstagramSendAttemptCountGroup; claimedAt: Date } | null | undefined;
+  giveBack?:
+    | {
+        countGroup: InstagramSendAttemptCountGroup;
+        claimedAt: Date;
+        /** The quota period the claim counted in (fix-dm-engine-hardening D42); absent = the calendar month. */
+        monthPeriod?: MessageQuotaPeriodKey | undefined;
+      }
+    | null
+    | undefined;
 }
 
 /**

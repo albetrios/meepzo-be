@@ -23,6 +23,7 @@ export const PROFILES: Record<BulkProfile, ResolvedCounts> = {
     auditMonths: 3,
     auditPerOrgPerMonth: 5,
     edgeCases: false,
+    sweepLoadAccounts: 0,
   },
   edge: {
     organizations: 25,
@@ -36,6 +37,7 @@ export const PROFILES: Record<BulkProfile, ResolvedCounts> = {
     auditMonths: 4,
     auditPerOrgPerMonth: 6,
     edgeCases: true,
+    sweepLoadAccounts: 0,
   },
   load: {
     organizations: 1000,
@@ -49,11 +51,17 @@ export const PROFILES: Record<BulkProfile, ResolvedCounts> = {
     auditMonths: 6,
     auditPerOrgPerMonth: 15,
     edgeCases: true,
+    sweepLoadAccounts: 0,
   },
 };
 
 /** Upper bound that keeps a run within the tens-of-thousands band (COPY path is out of scope). */
-export const HARD_CAP = { organizations: 5000, auditRows: 500_000 } as const;
+export const HARD_CAP = {
+  organizations: 5000,
+  auditRows: 500_000,
+  /** The sweep load proof's accounts (D13 asks for ten thousand; set-based inserts keep it viable). */
+  sweepLoadAccounts: 50_000,
+} as const;
 
 /** Resolved run configuration: the chosen profile, the scale multiplier, and concrete counts. */
 export interface ResolvedConfig {
@@ -83,11 +91,12 @@ function positiveIntegerFromEnvironment({
 /**
  * Resolves the run config from the environment: `BULK_PROFILE` (default `demo`), `SCALE`
  * (default 1; multiplies organizations and audit rows), and per-knob overrides
- * (`BULK_ORGS`, `BULK_USERS_PER_ORG`, `BULK_AUDIT_MONTHS`, `BULK_AUDIT_PER_ORG_PER_MONTH`).
+ * (`BULK_ORGS`, `BULK_USERS_PER_ORG`, `BULK_AUDIT_MONTHS`, `BULK_AUDIT_PER_ORG_PER_MONTH`,
+ * `BULK_SWEEP_LOAD_ACCOUNTS` — the sweep load proof's extra accounts, never scaled).
  *
  * @remarks
  * Failure modes: throws on an unknown profile, an invalid integer, or when the projected
- * organization / audit-row totals exceed {@link HARD_CAP}. Side effects: none.
+ * organization / audit-row / sweep-account totals exceed {@link HARD_CAP}. Side effects: none.
  */
 export function resolveCounts(environment: NodeJS.ProcessEnv): ResolvedConfig {
   const profileName = (environment.BULK_PROFILE ?? 'demo') as BulkProfile;
@@ -114,6 +123,10 @@ export function resolveCounts(environment: NodeJS.ProcessEnv): ResolvedConfig {
       value: environment.BULK_AUDIT_PER_ORG_PER_MONTH,
       fallback: base.auditPerOrgPerMonth * scale,
     }),
+    sweepLoadAccounts: positiveIntegerFromEnvironment({
+      value: environment.BULK_SWEEP_LOAD_ACCOUNTS,
+      fallback: base.sweepLoadAccounts,
+    }),
   };
 
   if (environment.BULK_USERS_PER_ORG !== undefined) {
@@ -129,6 +142,12 @@ export function resolveCounts(environment: NodeJS.ProcessEnv): ResolvedConfig {
     throw new Error(
       `Resolved organizations (${counts.organizations}) exceeds the bulk-seeder cap ` +
         `(${HARD_CAP.organizations}). The COPY-based load path is out of scope for this tool.`,
+    );
+  }
+  if (counts.sweepLoadAccounts > HARD_CAP.sweepLoadAccounts) {
+    throw new Error(
+      `Resolved sweep load accounts (${counts.sweepLoadAccounts}) exceeds the bulk-seeder cap ` +
+        `(${HARD_CAP.sweepLoadAccounts}).`,
     );
   }
   if (projectedAuditRows > HARD_CAP.auditRows) {

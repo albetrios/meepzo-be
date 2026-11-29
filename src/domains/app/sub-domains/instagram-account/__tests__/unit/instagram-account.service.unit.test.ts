@@ -129,6 +129,7 @@ function accountRow(overrides: Partial<InstagramAccountRow> = {}): InstagramAcco
     is_automation_enabled: true,
     profile_synced_at: NOW,
     profile_erased_at: null,
+    next_comment_check_at: NOW,
     created_at: NOW,
     updated_at: NOW,
     ...overrides,

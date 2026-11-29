@@ -9,6 +9,8 @@ import {
   type OutboundIntegrationName,
 } from '@/infrastructure/outbound/outbound-defaults.js';
 
+import type { CircuitBreaker } from '@/infrastructure/resilience/circuit-breaker.js';
+
 const REQUEST_ID_HEADER = 'X-Request-Id';
 
 /** Fetch-compatible callable; defaults to `globalThis.fetch` and is overridden in tests. */
@@ -26,6 +28,11 @@ export interface OutboundFetchOptions {
   fetchImplementation?: OutboundFetchImplementation;
   expectedStatus?: number | number[];
   classifyResponseError?: (response: Response, body: string) => Error | undefined;
+  /**
+   * The circuit this call checks instead of the integration's default (`null` = none) — one
+   * integration with a circuit per call class (Meta's send, read and token, fix-dm-engine-hardening K8).
+   */
+  circuit?: CircuitBreaker | null;
 }
 
 /**
@@ -41,6 +48,7 @@ export type OutboundFetchOptionsInput = {
   fetchImplementation?: OutboundFetchImplementation | undefined;
   expectedStatus?: number | number[] | undefined;
   classifyResponseError?: ((response: Response, body: string) => Error | undefined) | undefined;
+  circuit?: CircuitBreaker | null | undefined;
 };
 
 /** Strips `undefined` keys from {@link OutboundFetchOptionsInput} to produce {@link OutboundFetchOptions}. */
@@ -108,7 +116,8 @@ async function runOutboundFetch<T>({
     buildOutboundCallOptions({
       name: fetchOptions.name,
       timeoutMs: defaults.timeoutMs,
-      circuit: defaults.circuit ?? null,
+      circuit:
+        fetchOptions.circuit !== undefined ? fetchOptions.circuit : (defaults.circuit ?? null),
       requestId: fetchOptions.requestId,
       operation: async (signal) => {
         const response = await fetchImplementation(fetchOptions.url, {

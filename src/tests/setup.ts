@@ -55,6 +55,14 @@ process.env.LAPSED_PLAN_READ_ONLY_ENABLED = 'false';
 // plain assignment: no suite sends, and the suites that cover the switch set it per test. The
 // environment id is the harness's own.
 process.env.SENDING_ENABLED = 'false';
+// The DM engine hardening steps run on in tests, so every new path is exercised (fix-dm-engine-hardening D9).
+process.env.BACKLOG_ALERTS_ENABLED = 'true';
+process.env.BILLING_PERIOD_COUNTERS_ENABLED = 'true';
+process.env.SEND_FENCE_ENABLED = 'true';
+process.env.RESUME_SWEEPS_ENABLED = 'true';
+process.env.SCALED_SWEEPS_ENABLED = 'true';
+process.env.FAIR_SENDING_ENABLED = 'true';
+process.env.META_CALLBACK_VERIFY_ENABLED = 'true';
 process.env.SENDING_ENVIRONMENT_ID = 'test';
 // Category-B security flags now default to their HARDENED value everywhere; the harness sets the
 // relaxed values explicitly (previously implied by the non-production runtime) so e2e behaves as

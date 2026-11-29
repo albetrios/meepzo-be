@@ -8,6 +8,7 @@ import type {
 const { repository } = vi.hoisted(() => ({
   repository: {
     findBroadcast: vi.fn(),
+    lockBroadcastForChatOpened: vi.fn(),
     insertWaiting: vi.fn(),
     reopenOwnerChat: vi.fn(),
     settleWaiting: vi.fn(),
@@ -88,6 +89,12 @@ describe('BroadcastRecipientService', () => {
     } as unknown as ChannelSendingPort;
     service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
     repository.findBroadcast.mockResolvedValue(BROADCAST);
+    // With RESUME_SWEEPS_ENABLED the chat-opened add reads its broadcast FOR SHARE (fix-dm-engine-
+    // hardening R12, BC2): the same row, inside its end.
+    repository.lockBroadcastForChatOpened.mockImplementation(async (key: unknown) => {
+      const row = await repository.findBroadcast(key);
+      return row === null ? null : { ...row, is_within_end: true };
+    });
     repository.settleWaiting.mockResolvedValue({ ...RECIPIENT, status: 'sent' });
     repository.find.mockResolvedValue(RECIPIENT);
   });

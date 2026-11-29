@@ -338,6 +338,95 @@ const PASSWORD_ROUTE_VARS = {
 } satisfies Record<string, EnvVarSpec>;
 
 /**
+ * The DM engine hardening steps (fix-dm-engine-hardening D9, D22): one switch per build step, each
+ * turning on exactly one step's behaviour. Category-A: the static default `false` keeps today's
+ * behaviour, the production-safe value; the development value ships active in `.env.example` and the
+ * test harness. A step is turned on in production after its gauges look right. Runtime code reads one
+ * flag alone, never combined with another (CLAUDE.md env rule 2).
+ */
+const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
+  BACKLOG_ALERTS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 0 of the DM engine hardening: the backlog alert duties (repair-duty age reporting beyond the metrics, the canary). Off keeps the previous behaviour.',
+    },
+  }),
+  BILLING_PERIOD_COUNTERS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
+    },
+  }),
+  SEND_FENCE_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain, and settings version 2 so servers without the fence take no tickets). Off keeps the previous behaviour.',
+    },
+  }),
+  RESUME_SWEEPS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 3 of the DM engine hardening: resuming broadcasts and bulk contact actions from their row. Off keeps the previous behaviour.',
+    },
+  }),
+  SCALED_SWEEPS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 4 of the DM engine hardening: the budgeted 7-day expiry, the due-date comment sweep, webhook hygiene and the partition safety changes. Off keeps the previous behaviour.',
+    },
+  }),
+  FAIR_SENDING_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 5 of the DM engine hardening: admission before enqueue, jittered backoff, the organization-scoped app-limit stop, per-conversation intake and the fair webhook store. Off keeps the previous behaviour.',
+    },
+  }),
+  META_CALLBACK_VERIFY_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 6 of the DM engine hardening: verifying a Meta deauthorize or data-deletion callback with a token check before revoking anything. Off keeps the previous behaviour.',
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The synthetic canary's organization (fix-dm-engine-hardening D36, ROUTE row R8b): the `org_…`
+ * public id of an ordinary organization whose one Instagram account sends through the dry-run
+ * sender — no Meta call, a synthetic `mid.canary.<uuid>` id — and which the canary duty drives every
+ * 10 minutes while `BACKLOG_ALERTS_ENABLED` is on. Configuration, not a behaviour flag: unset (the
+ * production-safe static default) means no organization is the canary and the duty does nothing.
+ * Category-A: naming an organization loosens no guard — its messages only stop reaching Meta.
+ */
+const INSTAGRAM_CANARY_VARS = {
+  INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID: envVar({
+    schema: z
+      .string()
+      .regex(/^org_[a-z0-9]{21}$/)
+      .optional(),
+    meta: {
+      allowed:
+        'an organization public id (`org_` + 21 lower-case letters or digits); unset by default',
+      description:
+        "The synthetic canary's organization (fix-dm-engine-hardening R8b): its Instagram messages go through the dry-run sender (no Meta call, a `mid.canary.<uuid>` id), and the canary duty sends one message every 10 minutes through it while BACKLOG_ALERTS_ENABLED is on, setting instagram_canary_last_pass_timestamp_seconds on each full pass. Unset, no organization is the canary.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
  * The sending switch and the environment id (feat-instagram-dm-sending routes-final § 6 SN7, D20, P4,
  * P74). `SENDING_ENABLED` is the one flag for "this deployment may send": off, the send workers, the
  * tasks that call Meta and the repair duties are not registered and nothing is sent (the webhook
@@ -918,6 +1007,9 @@ const envSchemaBase = z.object({
 
   // Instagram sending — the SENDING_VARS registry (the switch and the environment id).
   ...toSchemaShape(SENDING_VARS),
+  // DM engine hardening — one switch per build step (fix-dm-engine-hardening D22).
+  ...toSchemaShape(DIRECT_MESSAGE_ENGINE_STEP_VARS),
+  ...toSchemaShape(INSTAGRAM_CANARY_VARS),
 
   // Test harness lanes — the TEST_HARNESS_VARS registry (database suffix and Redis database).
   ...toSchemaShape(TEST_HARNESS_VARS),
@@ -2392,6 +2484,8 @@ export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...PASSWORD_ROUTE_VARS,
   ...META_VARS,
   ...SENDING_VARS,
+  ...DIRECT_MESSAGE_ENGINE_STEP_VARS,
+  ...INSTAGRAM_CANARY_VARS,
   ...TEST_HARNESS_VARS,
 };
 

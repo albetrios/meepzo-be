@@ -72,7 +72,7 @@ describe('Security: Instagram sending tables RLS', () => {
         INSERT INTO app.instagram_send_minute_counts (organization_id, channel_account_id, count_group, minute_start, count)
         VALUES (${organization.id}, ${account.id}, 'fast', date_trunc('minute', now()), 1)`;
       await operatorQuery`
-        INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+        INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
         VALUES (${organization.id}, date_trunc('month', now())::date, 0, 1)`;
       await operatorQuery`
         INSERT INTO app.instagram_send_day_counts (organization_id, channel_account_id, day_date, sent_count)

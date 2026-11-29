@@ -659,7 +659,7 @@ export async function writeSendingHistory(organizationId: number): Promise<void>
     SELECT organization_id, id, current_date, 1 FROM app.channel_accounts
     WHERE organization_id = ${organizationId}`;
   await operatorQuery`
-    INSERT INTO app.message_month_counts (organization_id, month_start, slot, count)
+    INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
     VALUES (${organizationId}, date_trunc('month', now())::date, 0, 1)`;
   // One message file uploaded to Meta per account (feat-instagram-dm-sending R20, § 6.C.3).
   await operatorQuery`
@@ -761,8 +761,8 @@ export async function writeBroadcastHistory(organizationId: number): Promise<voi
       FROM app.segments WHERE organization_id = ${organizationId}`;
   // Every live contact of the account as a recipient of its broadcast (R23).
   await operatorQuery`
-    INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id)
-    SELECT b.organization_id, b.channel_account_id, b.id, c.id
+    INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at)
+    SELECT b.organization_id, b.channel_account_id, b.id, c.id, COALESCE(b.started_at, b.created_at)
       FROM app.broadcasts b
       JOIN app.contacts c
         ON c.organization_id = b.organization_id AND c.channel_account_id = b.channel_account_id

@@ -3,7 +3,7 @@ import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
-import { getEnv } from '@/shared/config/env.config.js';
+import { env, getEnv } from '@/shared/config/env.config.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import {
   META_GRAPH_BASE_URL,
@@ -138,6 +138,8 @@ interface Harness {
   watches: Array<{ instagramMediaId: string; watch: Record<string, unknown> }>;
   listWatchedPosts: ReturnType<typeof vi.fn>;
   readUsagePercent: ReturnType<typeof vi.fn>;
+  isSweepShareSpent: ReturnType<typeof vi.fn>;
+  buildUsageRecorder: ReturnType<typeof vi.fn>;
   enqueueIntake: ReturnType<typeof vi.fn<InstagramWebhookIntakeEnqueue>>;
 }
 
@@ -156,6 +158,8 @@ function harness({
   const watches: Harness['watches'] = [];
   const listWatchedPosts = vi.fn(async ({ limit }: { limit: number }) => posts.slice(0, limit));
   const readUsagePercent = vi.fn(async () => usagePercent);
+  const isSweepShareSpent = vi.fn(() => false);
+  const buildUsageRecorder = vi.fn(() => undefined);
   const enqueueIntake = vi.fn<InstagramWebhookIntakeEnqueue>(async () => undefined);
   const services = {
     instagramAccountService: {
@@ -180,7 +184,8 @@ function harness({
         isSendable: true,
       })),
       readUsagePercent,
-      buildUsageRecorder: vi.fn(() => undefined),
+      buildUsageRecorder,
+      isSweepShareSpent,
     },
     instagramAccountSettingsService: {
       findSettings: vi.fn(async () => ({
@@ -202,7 +207,16 @@ function harness({
       }),
     },
   } as unknown as InstagramMissedCommentCheckServices;
-  return { services, saved, watches, listWatchedPosts, readUsagePercent, enqueueIntake };
+  return {
+    services,
+    saved,
+    watches,
+    listWatchedPosts,
+    readUsagePercent,
+    isSweepShareSpent,
+    buildUsageRecorder,
+    enqueueIntake,
+  };
 }
 
 const CONTEXT: InstagramSendTicketContext = {
@@ -309,6 +323,25 @@ describe('the missed-comment look (WC-26)', () => {
     expect(testHarness.watches.map((entry) => entry.instagramMediaId)).toEqual([
       post(1).instagram_media_id,
     ]);
+  });
+
+  it('yields to sends once the sweep made its 20 % share of the connection’s calls (fix-dm-engine-hardening IA3)', async () => {
+    const testHarness = harness({ posts: [post(1), post(2)] });
+    testHarness.isSweepShareSpent.mockReturnValueOnce(false).mockReturnValue(true);
+    graph()
+      .get(`/${META_GRAPH_VERSION}/${post(1).instagram_media_id}/comments`)
+      .query(true)
+      .reply(200, { data: [] });
+
+    await runLook(testHarness, 'round');
+
+    expect(testHarness.watches.map((entry) => entry.instagramMediaId)).toEqual([
+      post(1).instagram_media_id,
+    ]);
+    // Its calls are recorded as the sweep's.
+    expect(testHarness.buildUsageRecorder).toHaveBeenCalledWith(
+      expect.objectContaining({ isSweep: true }),
+    );
   });
 
   it('round: goes on at 70 % but is skipped at 80 % (P51)', async () => {
@@ -454,6 +487,27 @@ describe('the missed-comment look (WC-26)', () => {
 });
 
 describe('the missed-comment sweep (WC-26)', () => {
+  // The 30-minute path: pinned to `SCALED_SWEEPS_ENABLED` off (R14 moved the sweep to a due-date
+  // repair duty — `instagram-missed-comment-sweep-duty.db.unit.test.ts`).
+  const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+  beforeEach(() => {
+    env.SCALED_SWEEPS_ENABLED = false;
+  });
+  afterEach(() => {
+    env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+  });
+
+  it('does nothing once SCALED_SWEEPS_ENABLED is on (the due-date duty owns the sweep)', async () => {
+    env.SCALED_SWEEPS_ENABLED = true;
+    await expect(runInstagramMissedCommentSweepJob({ now: NOW })).resolves.toEqual({
+      listedCount: 0,
+      roundCount: 0,
+      fullPassCount: 0,
+      failedAddCount: 0,
+    });
+    expect(mediaRetentionRepository.listAccountsWithCommentWatches).not.toHaveBeenCalled();
+  });
+
   it('chooses the round, the full pass after two missed rounds, or nothing when nothing is due', () => {
     const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
     expect(

@@ -6,6 +6,7 @@ import {
 import { withSavepoint } from '@/infrastructure/database/transaction.js';
 import {
   type WorkerDatabaseSlotLimiter,
+  WorkerDatabaseSlotUnavailableError,
   toDatabaseSlotRunner,
 } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import {
@@ -19,6 +20,7 @@ import {
   isPostgresLockTimeout,
 } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { env } from '@/shared/config/env.config.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramCommentRecorder } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.types.js';
@@ -67,7 +69,10 @@ import type {
   InstagramWebhookEventClaimKey,
   InstagramWebhookEventRow,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
-import type { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
+import {
+  type InstagramWebhookEventService,
+  instagramWebhookEventClaimOrder,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import {
   type InstagramWebhookEventDispatch,
   readInstagramWebhookEventDispatch,
@@ -154,6 +159,8 @@ export interface InstagramWebhookIntakeServices {
     | 'countContactMessageEventsSince'
     | 'listEchoMessageIdsSince'
     | 'countWaitingEvents'
+    | 'hasRecentUnsend'
+    | 'findContactErasedAt'
   >;
   contactService: Pick<
     ContactService,
@@ -169,7 +176,11 @@ export interface InstagramWebhookIntakeServices {
   automationService: Pick<AutomationService, 'linkNextPostAutomations'>;
   automationRunService: Pick<
     AutomationRunService,
-    'startCommentRun' | 'handleDirectMessage' | 'handleButtonClick' | 'startMentionRun'
+    | 'startCommentRun'
+    | 'handleDirectMessage'
+    | 'handleButtonClick'
+    | 'startMentionRun'
+    | 'endUnsentMessageRuns'
   >;
   /**
    * The mention store (feat-instagram-engage WC-3 — ROUTE row R6): one row per mention, in the
@@ -322,12 +333,20 @@ type EventOutcome = 'processed' | 'skipped' | 'failed' | 'claim_lost';
 /** What the event's one transaction did, for the log line and the after-commit steps. */
 interface TransactionResult {
   outcome: EventOutcome;
-  handling: AutomationRunHandlingOutcome | 'opted_out' | 'owner_message' | 'reaction' | null;
+  handling:
+    | AutomationRunHandlingOutcome
+    | 'opted_out'
+    | 'owner_message'
+    | 'reaction'
+    | 'unsent'
+    | null;
   runPublicIds: string[];
   /** A contact this event created — her profile is read by a low-priority task after commit. */
   newContactPublicId: string | null;
   /** Her message's files to copy after commit (WC-6, R11). */
   fileCopy?: InboundConversationMessageFileCopy | null;
+  /** An unsent message's copied files, removed after commit (feat-instagram-inbox R11, WH5). */
+  uploadPublicIdsToDelete?: string[];
 }
 
 /** Thrown inside the transaction when the engine found the account gone (`account_unavailable`). */
@@ -532,6 +551,7 @@ async function prepareEvent({
   }
   if (
     dispatch.inboundKind !== 'owner_message' &&
+    dispatch.inboundKind !== 'unsend' &&
     dispatch.inboundKind !== 'comment' &&
     dispatch.inboundKind !== 'live_comment'
   ) {
@@ -540,6 +560,9 @@ async function prepareEvent({
       channelAccount,
       contactInstagramUserId: dispatch.contactInstagramUserId,
       since: new Date(event.created_at.getTime() - ONE_MINUTE_MILLISECONDS),
+      // WH1 (F11): a closed window — only events received up to this one count, so a late event
+      // never counts the messages saved after it. `+ 1 ms`: the row's time has microseconds.
+      before: env.SCALED_SWEEPS_ENABLED ? new Date(event.created_at.getTime() + 1) : undefined,
     });
     if (recentCount > INSTAGRAM_INBOUND_FLOOD_PER_MINUTE) {
       decision = { status: 'skipped', skipReason: 'flood' };
@@ -895,13 +918,83 @@ function markEventFinal({
   decision: IntakeDecision;
 }): Promise<boolean> {
   const { scope, services, claim } = context;
+  // WH4: the payload is kept masked for 72 h (with `SCALED_SWEEPS_ENABLED`), for the replay.
+  const payload = context.event.payload;
   return decision.status === 'processed'
-    ? services.instagramWebhookEventService.markEventProcessed({ scope, claim })
+    ? services.instagramWebhookEventService.markEventProcessed({ scope, claim, payload })
     : services.instagramWebhookEventService.markEventSkipped({
         scope,
         claim,
         skipReason: decision.skipReason,
+        payload,
       });
+}
+
+/** The event kinds that record her contact — the ones an erasure must not undo (WH6). */
+const CONTACT_RECORDING_KINDS: ReadonlySet<string> = new Set([
+  'comment',
+  'live_comment',
+  'message',
+  'story_reply',
+  'story_mention',
+  'shared_post',
+  'postback',
+  'starter_question',
+  'referral',
+  'reaction',
+]);
+
+/** The message kinds keyed `message:<mid>` — the ones an earlier unsend keeps from starting (WH5). */
+const UNSENDABLE_MESSAGE_KINDS: ReadonlySet<string> = new Set([
+  'message',
+  'story_reply',
+  'story_mention',
+  'shared_post',
+]);
+
+/** The prefix of a message's event key (`message:<mid>`). */
+const MESSAGE_EVENT_KEY_PREFIX = 'message:';
+
+/**
+ * The skip intake decides under her contact's lock (fix-dm-engine-hardening, with
+ * `SCALED_SWEEPS_ENABLED`): `erased` — the event happened (Meta's time) before her contact's
+ * erasure (WH6, F30), so it never starts her afresh; `unsent` — she took this message back before
+ * it was taken in (WH5, F28), so it starts nothing. `null` — take it in.
+ */
+async function readLockedSkipReason({
+  context,
+  prepared,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+}): Promise<InstagramWebhookEventSkipReason | null> {
+  const { dispatch } = prepared;
+  if (!(env.SCALED_SWEEPS_ENABLED && CONTACT_RECORDING_KINDS.has(dispatch.inboundKind))) {
+    return null;
+  }
+  const { scope, services, event } = context;
+  const channelAccount = {
+    organizationId: prepared.account.instagramAccount.organizationId,
+    channelAccountId: prepared.account.channelAccountId,
+  };
+  const erasedAt = await services.instagramWebhookEventService.findContactErasedAt({
+    scope,
+    channelAccount,
+    contactInstagramUserId: dispatch.contactInstagramUserId,
+  });
+  if (erasedAt !== null && prepared.occurredAt.getTime() < erasedAt.getTime()) return 'erased';
+  if (
+    UNSENDABLE_MESSAGE_KINDS.has(dispatch.inboundKind) &&
+    event.event_key.startsWith(MESSAGE_EVENT_KEY_PREFIX)
+  ) {
+    const isUnsent = await services.instagramWebhookEventService.hasRecentUnsend({
+      scope,
+      channelAccount,
+      instagramMessageId: event.event_key.slice(MESSAGE_EVENT_KEY_PREFIX.length),
+    });
+    if (isUnsent) return 'unsent';
+  }
+  return null;
 }
 
 /**
@@ -1066,39 +1159,26 @@ async function runEventTransaction({
       callback: async (databaseHandle: WorkerDatabaseHandle): Promise<TransactionResult> => {
         const empty = { handling: null, runPublicIds: [], newContactPublicId: null };
         // Lock order (WH26): her contact first, before the mark — two intake jobs of one person
-        // queue here; an erase holding her goes first and the event then starts her afresh (CT9).
-        await services.contactService.lockInboundContact({
+        // queue here; an erase holding her goes first and the event then starts her afresh (CT9) —
+        // or, with `SCALED_SWEEPS_ENABLED`, is skipped `erased` when it happened before (WH6).
+        const lockedContactId = await services.contactService.lockInboundContact({
           databaseHandle,
           organizationId,
           channelAccountId: account.channelAccountId,
           providerUserId: dispatch.contactInstagramUserId,
         });
-        if (!(await markEventFinal({ context, decision }))) {
-          return { outcome: 'claim_lost', ...empty };
+        const early = await markLockedEvent({
+          context,
+          prepared,
+          databaseHandle,
+          lockedContactId,
+        });
+        // An unsend is handled whole in `markLockedEvent` (it returns), so it never gets here.
+        if (early !== null || dispatch.inboundKind === 'unsend') {
+          return early ?? { outcome: decision.status, ...empty, handling: 'unsent' };
         }
         if (dispatch.inboundKind === 'owner_message') {
-          // WH10: our own message whose send was not saved with Meta's id yet → `sent`; else the
-          // owner typed it — the quiet time reads this processed echo (6 hours).
-          const echoMatch = await services.instagramOutgoingMessageService.matchEchoedMessage({
-            scope,
-            organizationId,
-            channelAccountId: account.channelAccountId,
-            contactInstagramUserId: dispatch.contactInstagramUserId,
-            instagramMessageId: dispatch.instagramMessageId,
-            withinMinutes: INSTAGRAM_ECHO_MATCH_MINUTES,
-          });
-          if (echoMatch === 'none') {
-            // Typed in the Instagram app (CV4): the inbox keeps it as the account's own message.
-            await services.instagramConversationMessageService?.recordInstagramAppMessage({
-              databaseHandle,
-              organizationId,
-              channelAccountId: account.channelAccountId,
-              contactInstagramUserId: dispatch.contactInstagramUserId,
-              metaMessageId: dispatch.instagramMessageId,
-              text: readInstagramWebhookEchoText(context.event.payload),
-              sentAt: prepared.occurredAt,
-            });
-          }
+          await takeInOwnerEcho({ context, prepared, dispatch, databaseHandle });
           return { outcome: decision.status, ...empty, handling: 'owner_message' };
         }
         // Lock order (WH26): her contact first — the upsert locks her row.
@@ -1155,6 +1235,118 @@ async function runEventTransaction({
   );
 }
 
+/**
+ * The account's own message (an echo) inside the event's unit (WH10, CV4): our send whose Meta id
+ * was not saved yet becomes `sent`; else the owner typed it in the Instagram app and the team inbox
+ * keeps it as the account's own message.
+ *
+ * @remarks
+ * Algorithm: match the echo with the account's recent sends (with the fence on, fix-dm-engine-hardening
+ * WH8, an echo of a send still in flight is held, never dropped); only a `none` answer records the
+ * Instagram-app message. Failure modes: a database error propagates (the event's unit rolls back).
+ * Side effects: the matched send's status, or one conversation message.
+ */
+async function takeInOwnerEcho({
+  context,
+  prepared,
+  dispatch,
+  databaseHandle,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  dispatch: Extract<InstagramWebhookEventDispatch, { inboundKind: 'owner_message' }>;
+  databaseHandle: WorkerDatabaseHandle;
+}): Promise<void> {
+  const { scope, services } = context;
+  const { account } = prepared;
+  const organizationId = account.instagramAccount.organizationId;
+  // WH10: our own message whose send was not saved with Meta's id yet → `sent`; else the owner
+  // typed it — the quiet time reads this processed echo (6 hours).
+  const echoMatch = await services.instagramOutgoingMessageService.matchEchoedMessage({
+    scope,
+    organizationId,
+    channelAccountId: account.channelAccountId,
+    contactInstagramUserId: dispatch.contactInstagramUserId,
+    instagramMessageId: dispatch.instagramMessageId,
+    withinMinutes: INSTAGRAM_ECHO_MATCH_MINUTES,
+    echoText: dispatch.echoText,
+    echoAttachmentType: dispatch.echoAttachmentType,
+  });
+  if (echoMatch !== 'none') return;
+  // Typed in the Instagram app (CV4): the inbox keeps it as the account's own message.
+  await services.instagramConversationMessageService?.recordInstagramAppMessage({
+    databaseHandle,
+    organizationId,
+    channelAccountId: account.channelAccountId,
+    contactInstagramUserId: dispatch.contactInstagramUserId,
+    metaMessageId: dispatch.instagramMessageId,
+    text: readInstagramWebhookEchoText(context.event.payload),
+    sentAt: prepared.occurredAt,
+  });
+}
+
+/**
+ * The steps right after her lock (WH12 step 3; fix-dm-engine-hardening WH5, WH6): a skip decided
+ * under the lock (`erased`, `unsent`), else the event marked final — and an unsend handled whole.
+ * Answers the transaction's result when it ends here, else `null` (the mark held: go on).
+ */
+async function markLockedEvent({
+  context,
+  prepared,
+  databaseHandle,
+  lockedContactId,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  databaseHandle: WorkerDatabaseHandle;
+  lockedContactId: number | null;
+}): Promise<TransactionResult | null> {
+  const empty = { handling: null, runPublicIds: [], newContactPublicId: null };
+  const { dispatch, decision } = prepared;
+  const lockedSkipReason = await readLockedSkipReason({ context, prepared });
+  if (lockedSkipReason !== null) {
+    // Decided under her lock, so an erase or an unsend that committed first is seen.
+    const skipped = { status: 'skipped', skipReason: lockedSkipReason } as const;
+    const isMarked = await markEventFinal({ context, decision: skipped });
+    return { outcome: isMarked ? 'skipped' : 'claim_lost', ...empty };
+  }
+  if (!(await markEventFinal({ context, decision }))) return { outcome: 'claim_lost', ...empty };
+  if (dispatch.inboundKind !== 'unsend') return null;
+  // WH5: her unsend ends the runs the message started and cancels their waiting replies; its own
+  // key is the marker for the message, should that arrive after it.
+  if (lockedContactId !== null) {
+    await context.services.automationRunService.endUnsentMessageRuns({
+      databaseHandle,
+      scope: context.scope,
+      organizationId: prepared.account.instagramAccount.organizationId,
+      contactId: lockedContactId,
+      eventKey: `${MESSAGE_EVENT_KEY_PREFIX}${dispatch.instagramMessageId}`,
+    });
+  }
+  // The team inbox erases the message too (feat-instagram-inbox R11, WC-2), in this unit — as the
+  // `unsent` kind does with the flag off; its copied files go after the commit.
+  const change = readInstagramWebhookConversationMessageChange({
+    eventKind: context.event.event_kind,
+    payload: context.event.payload,
+  });
+  const applied =
+    change === null
+      ? undefined
+      : await context.services.instagramConversationMessageService?.applyMessageChange({
+          databaseHandle,
+          organizationId: prepared.account.instagramAccount.organizationId,
+          channelAccountId: prepared.account.channelAccountId,
+          change,
+          occurredAt: prepared.occurredAt,
+        });
+  return {
+    outcome: decision.status,
+    ...empty,
+    handling: 'unsent',
+    uploadPublicIdsToDelete: applied?.uploadPublicIdsToDelete ?? [],
+  };
+}
+
 /** The engine's event (4.B.10): its key, its own id (the "every time" once key, D65), its time. */
 function runEventOf({
   context,
@@ -1204,7 +1396,12 @@ async function skipClaimedEvent({
 }): Promise<EventOutcome> {
   const { services, scope, claim } = context;
   const isMarked = await context.runInDatabaseSlot(() =>
-    services.instagramWebhookEventService.markEventSkipped({ scope, claim, skipReason }),
+    services.instagramWebhookEventService.markEventSkipped({
+      scope,
+      claim,
+      skipReason,
+      payload: context.event.payload,
+    }),
   );
   logger.info(
     { ...eventLogFields(context), skipReason, isMarked },
@@ -1658,6 +1855,18 @@ async function takeInClaimedEvent({
           );
         });
     }
+    // After the commit: an unsent message's copied files removed (feat-instagram-inbox R11).
+    if (
+      transaction.uploadPublicIdsToDelete !== undefined &&
+      transaction.uploadPublicIdsToDelete.length > 0
+    ) {
+      await services.instagramConversationMessageService?.deleteCopiedFiles({
+        scope,
+        organizationId: account.instagramAccount.organizationId,
+        uploadPublicIds: transaction.uploadPublicIdsToDelete,
+        runInDatabaseSlot: context.runInDatabaseSlot,
+      });
+    }
     // After the commit: the new contact's profile as a low-priority task (S11), best effort.
     if (transaction.newContactPublicId !== null && enqueueProfileRead !== null) {
       await enqueueProfileRead({
@@ -1746,6 +1955,18 @@ function logExhaustedEvent({
   );
 }
 
+/**
+ * Whether a claimed event's failure may wait for the job's retry while the job goes on with the
+ * account's other conversations (fix-dm-engine-hardening WH2): its temporary failure, already
+ * released with its try kept — never Postgres unreachable or no database slot, which every
+ * conversation would meet alike (those end the job as before).
+ */
+function isConversationFailure(error: unknown): boolean {
+  return !(
+    isDatabaseUnavailableError(error) || error instanceof WorkerDatabaseSlotUnavailableError
+  );
+}
+
 /** One claimed event's outcome added to the job's counts. */
 function countEventOutcome({
   result,
@@ -1779,7 +2000,13 @@ function countEventOutcome({
  *   through the engine's sending port); an echo instead matches our own unconfirmed message (6) or
  *   starts the quiet time; (4) after the commit, a new contact's profile read as a low-priority
  *   task (S11). After the batch, one follow-up job (comments: every slot, the lowest priority while
- *   over 500 wait).
+ *   over 500 wait). **Per conversation** (`messages` with `FAIR_SENDING_ENABLED`,
+ *   fix-dm-engine-hardening WH2, WC-22, read at each claim): step (1) takes the oldest head of a
+ *   conversation (account, contact) no run holds, so a stuck head (leased by a run that stalled)
+ *   holds back only her conversation; an event's temporary failure releases it as before, but the
+ *   job holds her conversation back for the rest of its run and goes on with the others, then
+ *   throws that first failure at the end (no follow-up), so the job's backoff retry takes her
+ *   head again — her events stay in order, the account's other conversations do not wait.
  * - **Failure modes:** a deadlock or lock timeout retries the transaction 3 times; Postgres
  *   unreachable gives the claim back without a try and rethrows (the job's backoff); a permanent
  *   refusal (an unreadable payload) fails the event at once; the 5th failed try fails it with
@@ -1820,7 +2047,12 @@ export async function processInstagramWebhookIntakeJob({
 }): Promise<InstagramWebhookIntakeJobResult> {
   const { organizationPublicId, channelAccountPublicId, intakeKind } = jobData;
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId });
-  const runInDatabaseSlot = toDatabaseSlotRunner(limiter);
+  // K5: intake reads are the lowest class, taken in turn by organization.
+  const runInDatabaseSlot = toDatabaseSlotRunner({
+    limiter,
+    priority: 'intake',
+    organizationKey: organizationPublicId,
+  });
   const result: InstagramWebhookIntakeJobResult = {
     outcome: 'drained',
     processedEventCount: 0,
@@ -1844,20 +2076,27 @@ export async function processInstagramWebhookIntakeJob({
     channelAccountId: account.channelAccountId,
   };
 
+  // WH2: the conversations this run leaves for its retry, and the first failure that made it so.
+  const isPerConversation = instagramWebhookEventClaimOrder(intakeKind) === 'conversation_head';
+  const heldBackContactInstagramUserIds: (string | null)[] = [];
+  let conversationFailure: { error: unknown } | null = null;
+  let isDrained = false;
+
   for (let handledCount = 0; handledCount < INSTAGRAM_WEBHOOK_EVENTS_PER_JOB; handledCount += 1) {
     const claimed = await runInDatabaseSlot(() =>
       services.instagramWebhookEventService.claimNextEvent({
         scope,
         channelAccount,
         intakeGroup: intakeKind,
+        ...(isPerConversation ? { heldBackContactInstagramUserIds } : {}),
         maxProcessingAttempts: INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS,
         claimLeaseMinutes: INSTAGRAM_WEBHOOK_EVENT_STUCK_AFTER_MINUTES,
         retryAfterMinutes: INSTAGRAM_WEBHOOK_EVENT_RETRY_AFTER_MINUTES,
       }),
     );
     if (claimed === null) {
-      logger.info({ ...logFields, ...result }, 'app.instagram_webhook.intake_job_completed');
-      return result;
+      isDrained = true;
+      break;
     }
     if (claimed.outcome === 'exhausted') {
       result.failedEventCount += 1;
@@ -1865,7 +2104,7 @@ export async function processInstagramWebhookIntakeJob({
       continue;
     }
     const { event } = claimed;
-    const outcome = await takeInClaimedEvent({
+    const takeIn = takeInClaimedEvent({
       context: {
         scope,
         organizationPublicId,
@@ -1881,7 +2120,34 @@ export async function processInstagramWebhookIntakeJob({
       },
       enqueueProfileRead,
     });
+    let outcome: EventOutcome;
+    try {
+      outcome = await takeIn;
+    } catch (error) {
+      if (!(isPerConversation && isConversationFailure(error))) throw error;
+      // WH2: her conversation waits for the job's retry; the account's others go on now.
+      heldBackContactInstagramUserIds.push(event.contact_instagram_user_id);
+      conversationFailure ??= { error };
+      continue;
+    }
     countEventOutcome({ result, outcome });
+  }
+
+  if (conversationFailure !== null) {
+    // The retry (the job's backoff) is the continuation — no follow-up job beside it.
+    logger.warn(
+      {
+        ...logFields,
+        ...result,
+        heldBackConversationCount: heldBackContactInstagramUserIds.length,
+      },
+      'app.instagram_webhook.intake_job_conversations_held_back',
+    );
+    throw conversationFailure.error;
+  }
+  if (isDrained) {
+    logger.info({ ...logFields, ...result }, 'app.instagram_webhook.intake_job_completed');
+    return result;
   }
 
   // WH12: the batch is done — yield the slot, and let a follow-up job go on with the group.

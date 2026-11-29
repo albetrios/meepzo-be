@@ -32,8 +32,12 @@ sibling folder (`channel-connection-<provider>/`).
   account's profile is read by its id on `graph.facebook.com` (`readInstagramAccountProfile`, the pick and the daily
   refresh).
 - **On the outbound pattern**: every call is `outboundFetchJsonWithHeaders` on the `meta-graph` integration — a 10 s
-  timeout per attempt and `metaGraphCircuit` (5 failures / 30 s), one circuit for the provider (MC2). The scale review's
-  per-call-class backstop (S14) is ROUTE row R42's.
+  timeout per attempt and `metaGraphCircuit` (5 failures / 30 s), one circuit for the provider (MC2). With
+  `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening K8, F27) each call names its endpoint class (`callClass`: `send` for
+  messages, comment replies, hides and message attachments; `token` for the login exchange, `debug_token`, `/me` and
+  the granted permissions; `read` for everything else) and `metaGraphCircuitOf` gives it its class's circuit —
+  `metaGraphSendCircuit`, `metaGraphTokenCircuit`, or `metaGraphCircuit` for reads — so a failing class opens only
+  its own.
 - **The plain token lives only here (MC9)**: every call takes the encrypted token, decrypts it right before the
   request, and returns new tokens already encrypted. A token that does not decrypt is our failure (a 500), never read
   as Meta being down.
@@ -80,7 +84,8 @@ sibling folder (`channel-connection-<provider>/`).
 
 ## Failure modes
 
-- **Meta down, slow or failing** → `outage`; five in a row open `metaGraphCircuit`.
+- **Meta down, slow or failing** → `outage`; five in a row open `metaGraphCircuit` (with `FAIR_SENDING_ENABLED`,
+  the circuit of that call's class).
 - **A dead or under-permitted token** → `auth`.
 - **Throttled** → `throttled` with `retryAfterMs`, and the usage reading of that answer reaches the recorder.
 - **Settings unset** → 503 before any call.

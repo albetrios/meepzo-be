@@ -213,9 +213,10 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
         enqueueLaneTurn: async () => undefined,
       });
 
+      // Only this test's own job is asserted: other suites can leave jobs on the shared test queue.
       const job = await queue.getJob(jobId);
       expect(await job?.getState()).toBe('waiting');
-      expect(await queue.getJobCounts('waiting', 'delayed')).toMatchObject({ delayed: 0 });
+      expect((await queue.getDelayed()).map((delayed) => delayed.id)).not.toContain(jobId);
       await job?.remove();
     } finally {
       await queue.close();

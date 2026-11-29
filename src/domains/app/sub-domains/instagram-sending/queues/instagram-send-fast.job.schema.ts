@@ -18,7 +18,8 @@ export const instagramSendFastJobDataSchema = z
     tries: z.number().int().min(0),
     /**
      * How many times the message was reopened (its `asks`, fix-dm-engine-hardening SNM9): part of
-     * the job id with the fence on, so a reopened message's ticket is never the old one's.
+     * the job id whatever the flags (fix-instagram-automation-test-run SN2), so a reopened message's
+     * ticket is never the old one's.
      */
     reopenCount: z.number().int().min(0).optional(),
   })

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import {
@@ -10,7 +11,13 @@ import {
 } from '@/infrastructure/queue/connection.js';
 import { INSTAGRAM_DATABASE_TASKS_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-database-tasks.queue.js';
 import { INSTAGRAM_RETRY_FAILED_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-retry-failed.job.schema.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { INSTAGRAM_SEND_FAST_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import { INSTAGRAM_SEND_SLOW_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
+import {
+  insertLanes,
+  readLaneRows,
+} from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
   injectAuthenticated,
@@ -408,5 +415,94 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
       const viewer = await retry({ url: `${path}/retry`, token: team.viewerToken });
       expect(viewer.statusCode).toBe(403);
     });
+  });
+
+  describe('the retried messages leave at once (fix-instagram-automation-test-run SN3; RC-9, RC-10, AC-16)', () => {
+    const isFenced = env.SEND_FENCE_ENABLED;
+
+    afterEach(() => {
+      env.SEND_FENCE_ENABLED = isFenced;
+    });
+
+    async function ticketsOf(jobIds: { fast: string; slow: string }) {
+      const fast = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      const slow = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      try {
+        const fastJob = await fast.getJob(jobIds.fast);
+        const slowJob = await slow.getJob(jobIds.slow);
+        const found = {
+          fast: fastJob === undefined ? null : await fastJob.getState(),
+          slow: slowJob === undefined ? null : await slowJob.getState(),
+        };
+        await fastJob?.remove();
+        await slowJob?.remove();
+        return found;
+      } finally {
+        await fast.close();
+        await slow.close();
+      }
+    }
+
+    it.each([
+      { owner: 'automation' as const, isFenceOn: false },
+      { owner: 'automation' as const, isFenceOn: true },
+      { owner: 'contact' as const, isFenceOn: false },
+      { owner: 'contact' as const, isFenceOn: true },
+    ])(
+      'the $owner retry adds the fast ticket under a new id and the slow lane its turn, no repair (SEND_FENCE_ENABLED $isFenceOn)',
+      async ({ owner, isFenceOn }) => {
+        env.SEND_FENCE_ENABLED = isFenceOn;
+        await insertLanes({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        const channelAccountId = account.channel_account_id;
+        // The slow lane sleeps until a later turn (its pace): the retry brings its turn to now.
+        // An idle `ready` lane with no next run is not woken by `wakeLaneTurns` (SN1, ROUTE row R4).
+        await operatorQuery`
+          UPDATE app.instagram_send_lanes
+          SET state = 'sleeping', next_run_at = now() + interval '10 minutes'
+          WHERE channel_account_id = ${channelAccountId} AND lane = 'slow'`;
+        const fast = await insertInstagramOutgoingMessage({ run, channelAccountId });
+        const slow = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId,
+          message_type: 'opening_message',
+          message_number: null,
+          lane: 'slow',
+          channel: 'private_reply',
+          trigger_occurred_at: new Date(Date.now() - HOUR),
+        });
+        const url = `${owner === 'automation' ? automationFailed() : contactFailed()}/retry`;
+        const response = await retry({ url, token: team.editorToken });
+        expect((response.json() as { data: unknown }).data).toEqual({
+          expected_retry_count: 2,
+          is_queued: true,
+        });
+        expect(await runQueuedRetries()).toBe(1);
+        const rows = await readInstagramOutgoingMessages(team.organization.id);
+        expect(rows.map((row) => [row.public_id, row.status, row.tries, row.asks])).toEqual([
+          [fast.public_id, 'waiting', 0, 1],
+          [slow.public_id, 'waiting', 0, 1],
+        ]);
+        const slowLane = (await readLaneRows(channelAccountId)).find(
+          (lane) => lane.lane === 'slow',
+        );
+        expect(slowLane).toMatchObject({ state: 'ready', turn_number: '1' });
+        expect(slowLane!.next_run_at!.getTime()).toBeLessThanOrEqual(Date.now());
+        const found = await ticketsOf({
+          fast: `fast-${fast.public_id}-r1-0`,
+          slow: `slow-${account.public_id}-${slowLane!.turn_number}`,
+        });
+        expect(found.fast).not.toBeNull();
+        expect(found.slow).not.toBeNull();
+      },
+    );
   });
 });

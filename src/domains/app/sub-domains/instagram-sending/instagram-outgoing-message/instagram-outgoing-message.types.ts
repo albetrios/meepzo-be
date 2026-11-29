@@ -57,12 +57,32 @@ export type InstagramOutgoingMessageRunReopenPort = (input: {
 }) => Promise<number>;
 
 /**
+ * One committed piece of the owner's retry (WC-42, fix-instagram-automation-test-run SN3): the
+ * accounts it touched and its fast messages' ticket fields — what the retry task tickets at once.
+ */
+export interface InstagramOutgoingMessageRetriedPiece {
+  /** Each touched account, with its public id (`null` when its row is gone — no lane ticket). */
+  channelAccounts: ReadonlyArray<{
+    channelAccountId: number;
+    channelAccountPublicId: string | null;
+  }>;
+  /** The retried fast-lane messages, each named as its ticket names it (a new `asks`, a new id). */
+  fastMessages: ReadonlyArray<{
+    channelAccountPublicId: string;
+    instagramMessagePublicId: string;
+    automationRunStartedAt: string;
+    tries: number;
+    reopenCount: number;
+  }>;
+}
+
+/**
  * What the retry's work takes besides its owner (WC-42): each piece's database slot (the task's) and
- * what to do after each piece's commit (wake the accounts' lanes).
+ * what to do after each piece's commit (ticket its fast messages, wake its accounts' lanes).
  */
 export interface InstagramOutgoingMessageRetryOptions {
   runInDatabaseSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
-  afterPiece?: ((input: { channelAccountIds: readonly number[] }) => Promise<void>) | undefined;
+  afterPiece?: ((input: InstagramOutgoingMessageRetriedPiece) => Promise<void>) | undefined;
 }
 
 /** The claim's message and attempt parts (SN3 (d)) — the lanes' commit adds the gates (R42). */

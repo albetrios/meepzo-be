@@ -58,9 +58,10 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   `cancelled` · `expired`. Only `saveSendResult` changes a claimed row; every other writer touches
   `waiting` rows with a guarded update.
 - **`unknown` is never sent again by itself** (D17): only the engine's save of the same step on her
-  next message or tap reopens the same row; a `sent` question asked again reopens it with `asks` + 1.
-  With `SEND_FENCE_ENABLED` every reopen adds to `asks` (the fast ticket's job id carries it, SNM9) and
-  clears Meta's old id.
+  next message or tap reopens the same row; a `sent` question asked again reopens it too. Every reopen
+  — and every owner's retry — adds 1 to `asks`, whatever the flags (the fast ticket's job id carries
+  it, SNM9; fix-instagram-automation-test-run SN2, SN3); with `SEND_FENCE_ENABLED` a reopen also clears
+  Meta's old id.
 - **The three duplicate nets** (fix-dm-engine-hardening D1, R8 — detected and counted on
   `duplicate_delivery_total{net}`, never prevented; behind `SEND_FENCE_ENABLED`): **save** — Meta's id
   is written first (`recordProviderMessageId`); a message already holding another id was delivered
@@ -79,7 +80,9 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   stopped for a refused text, nor while her automation and person hold another run's open key (it
   stays `failed`, unmarked). The press queues the `retry-failed` job on `instagram-database-tasks`
   (R46; `is_queued: true`), which works 500 per commit, reopens each retried message's `failed` run
-  with its open key (`reopenRetriedRuns`, plan §33.10 rule 4) and wakes the accounts' lanes; without
+  with its open key (`reopenRetriedRuns`, plan §33.10 rule 4) and, after each commit, adds the
+  retried fast messages' tickets (a new id: `asks` + 1) and the accounts' lane turns
+  (`wakeLaneTurns`; fix-instagram-automation-test-run SN3) — the repair is only the safety net; without
   the queue (a unit test) it runs in the request and answers `is_queued: false`.
 
 ## Tests

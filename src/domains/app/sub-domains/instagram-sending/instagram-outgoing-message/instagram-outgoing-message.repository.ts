@@ -45,8 +45,11 @@ function sendingFenceCondition(fence: Date | null): SQL | undefined {
 /** One `app.instagram_outgoing_messages` row as Drizzle reads it. */
 export type InstagramOutgoingMessageRow = typeof instagram_outgoing_messages.$inferSelect;
 
-/** One parked fast message to wake (fix-dm-engine-hardening SN6): what its ticket names. */
-export interface InstagramParkedFastMessageRow {
+/**
+ * One waiting fast message's ticket fields — what its ticket names: a parked one to wake
+ * (fix-dm-engine-hardening SN6) or one the owner's retry put back (fix-instagram-automation-test-run SN3).
+ */
+export interface InstagramFastTicketRow {
   public_id: string;
   channel_account_public_id: string;
   automation_run_started_at: Date;
@@ -353,13 +356,14 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * One run place saved again (SN16): a `sent` question asked again (`asks` + 1) or an `unknown`
-   * step on her next action (D17) goes back to `waiting` with its new lane, channel and time.
+   * One run place saved again (SN16): a `sent` question asked again or an `unknown` step on her
+   * next action (D17) goes back to `waiting` with its new lane, channel and time. Every reopen adds
+   * 1 to `asks` — the reopen counter a fast ticket's job id carries — whatever the flags
+   * (fix-instagram-automation-test-run SN2, D2).
    */
   async reopenAsWaiting({
     row,
     values,
-    isAskedAgain,
     isFenced = false,
   }: {
     row: InstagramOutgoingMessageRow;
@@ -367,10 +371,8 @@ export class InstagramOutgoingMessageRepository {
       InstagramOutgoingMessageWaitingValues,
       'lane' | 'channel' | 'notBefore' | 'versionNumber' | 'wordingNumber'
     >;
-    isAskedAgain: boolean;
     /**
-     * The fenced send (fix-dm-engine-hardening SNM2, SNM9): every reopen adds to `asks` — the reopen
-     * counter a fast ticket's job id carries — and Meta's old id is cleared, so the new send's id
+     * The fenced send (fix-dm-engine-hardening SNM2): Meta's old id is cleared, so the new send's id
      * write is never mistaken for a second delivery.
      */
     isFenced?: boolean | undefined;
@@ -387,10 +389,7 @@ export class InstagramOutgoingMessageRepository {
         wording_number: values.wordingNumber,
         sent_at: null,
         tries: 0,
-        asks:
-          isAskedAgain || isFenced
-            ? sql`${instagram_outgoing_messages.asks} + 1`
-            : instagram_outgoing_messages.asks,
+        asks: sql`${instagram_outgoing_messages.asks} + 1`,
         ...(isFenced ? { instagram_message_id: null } : {}),
         updated_at: sql`now()`,
       })
@@ -1132,7 +1131,9 @@ export class InstagramOutgoingMessageRepository {
    * in contact order, their contacts locked first (`FOR UPDATE` — the lock order), back to `waiting`
    * now with `owner_retry_at` = `retriedAt` and no try used. A message whose automation and person
    * hold another run's open key (rule 2's last line) is left `failed` and unmarked — a later press,
-   * once that run ended, retries it. Answers how many, the accounts touched and the runs of the
+   * once that run ended, retries it. Each retried row adds 1 to `asks`, so its fast ticket's id is
+   * new (fix-instagram-automation-test-run SN3). Answers how many, the accounts touched (with their
+   * public ids, for the lane tickets), the retried fast messages' ticket fields and the runs of the
    * retried messages (the caller reopens the ones that ended `failed`).
    */
   async retryFailedPiece({
@@ -1145,7 +1146,8 @@ export class InstagramOutgoingMessageRepository {
     retriedAt: Date;
   }): Promise<{
     count: number;
-    channelAccountIds: number[];
+    channelAccounts: Array<{ channelAccountId: number; channelAccountPublicId: string | null }>;
+    fastMessages: InstagramFastTicketRow[];
     runs: Array<{ runId: number; runStartedAt: Date }>;
   }> {
     const result = await this.db().execute(sql`
@@ -1171,8 +1173,8 @@ export class InstagramOutgoingMessageRepository {
         FOR UPDATE
       )
       UPDATE ${instagram_outgoing_messages} AS m
-      SET status = 'waiting', reason = NULL, tries = 0, owner_retry_at = ${retriedAt},
-          not_before = now(), updated_at = now()
+      SET status = 'waiting', reason = NULL, tries = 0, asks = m.asks + 1,
+          owner_retry_at = ${retriedAt}, not_before = now(), updated_at = now()
       FROM picked
       WHERE m.organization_id = ${owner.organizationId}
         AND m.id = picked.id
@@ -1181,12 +1183,21 @@ export class InstagramOutgoingMessageRepository {
         AND m.owner_retry_at IS NULL
         -- The contacts' locks are taken before any row changes (the scalar read runs the CTE once).
         AND (SELECT count(*) FROM locked) >= 0
-      RETURNING m.channel_account_id, m.automation_run_id, m.automation_run_started_at
+      RETURNING m.channel_account_id, m.automation_run_id, m.automation_run_started_at,
+        m.public_id, m.lane, m.tries, m.asks,
+        (SELECT a.public_id FROM app.channel_accounts AS a
+          WHERE a.organization_id = m.organization_id AND a.id = m.channel_account_id)
+          AS channel_account_public_id
     `);
     const rows = rowsOf<{
       channel_account_id: number;
+      channel_account_public_id: string | null;
       automation_run_id: number | null;
       automation_run_started_at: Date | string;
+      public_id: string;
+      lane: string;
+      tries: number;
+      asks: number;
     }>(result);
     const runs = new Map<string, { runId: number; runStartedAt: Date }>();
     for (const row of rows) {
@@ -1197,9 +1208,29 @@ export class InstagramOutgoingMessageRepository {
         runStartedAt,
       });
     }
+    const channelAccounts = new Map<number, string | null>();
+    for (const row of rows) {
+      channelAccounts.set(Number(row.channel_account_id), row.channel_account_public_id);
+    }
     return {
       count: rows.length,
-      channelAccountIds: [...new Set(rows.map((row) => Number(row.channel_account_id)))],
+      channelAccounts: [...channelAccounts].map(([channelAccountId, channelAccountPublicId]) => ({
+        channelAccountId,
+        channelAccountPublicId,
+      })),
+      fastMessages: rows.flatMap((row) =>
+        row.lane !== 'fast' || row.channel_account_public_id === null
+          ? []
+          : [
+              {
+                public_id: row.public_id,
+                channel_account_public_id: row.channel_account_public_id,
+                automation_run_started_at: new Date(row.automation_run_started_at),
+                tries: Number(row.tries),
+                asks: Number(row.asks),
+              },
+            ],
+      ),
       runs: [...runs.values()],
     };
   }
@@ -1607,7 +1638,7 @@ export class InstagramOutgoingMessageRepository {
     organizationId: number;
     now: Date;
     limit: number;
-  }): Promise<InstagramParkedFastMessageRow[]> {
+  }): Promise<InstagramFastTicketRow[]> {
     const result = await this.db().execute(sql`
       SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
         m.tries, m.asks
@@ -1627,7 +1658,7 @@ export class InstagramOutgoingMessageRepository {
         AND a.paused_at IS NULL AND a.suspended_at IS NULL AND a.plan_stop_reason IS NULL
       ORDER BY m.not_before
       LIMIT ${limit}`);
-    return rowsOf<InstagramParkedFastMessageRow>(result).map((row) => ({
+    return rowsOf<InstagramFastTicketRow>(result).map((row) => ({
       ...row,
       automation_run_started_at: new Date(row.automation_run_started_at),
       tries: Number(row.tries),

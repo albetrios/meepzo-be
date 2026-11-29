@@ -501,7 +501,6 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         versionNumber: input.versionNumber,
         wordingNumber: input.wordingNumber,
       },
-      isAskedAgain: existing.status === 'sent',
       isFenced: env.SEND_FENCE_ENABLED,
     });
     return reopened === null
@@ -659,10 +658,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * Algorithm: pieces until one comes back short; every piece of one press shares its time. In each
    * piece's commit a retried message's run that ended `failed` is reopened, its open key back
    * (`reopenRetriedRuns`, plan §33.10 rule 4 — R46); a message whose automation and person hold
-   * another open run stays `failed`. After each commit, `options.afterPiece` (the job wakes the
-   * accounts' lanes). Each piece runs in `options.runInDatabaseSlot` when given (the job's slot).
+   * another open run stays `failed`. Each retried row adds 1 to `asks`, so its fast ticket's id is
+   * new (fix-instagram-automation-test-run SN3). After each commit, `options.afterPiece` with the
+   * piece's accounts and fast messages (the job tickets them at once). Each piece runs in
+   * `options.runInDatabaseSlot` when given (the job's slot).
    * Failure modes: a database error stops it (committed pieces stay; a repeat retries only the rest).
-   * Side effects: the rows, the runs, their keys and events. Notes: the lanes pick them up (R37).
+   * Side effects: the rows, the runs, their keys and events. Notes: without `afterPiece` (the
+   * in-request retry of a unit test) the repair tickets them (WC-13, R47).
    */
   async retryAllowedFailedMessages({
     target,
@@ -698,7 +700,16 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       );
       total += piece.count;
       if (piece.count > 0 && options.afterPiece !== undefined) {
-        await options.afterPiece({ channelAccountIds: piece.channelAccountIds });
+        await options.afterPiece({
+          channelAccounts: piece.channelAccounts,
+          fastMessages: piece.fastMessages.map((message) => ({
+            channelAccountPublicId: message.channel_account_public_id,
+            instagramMessagePublicId: message.public_id,
+            automationRunStartedAt: message.automation_run_started_at.toISOString(),
+            tries: message.tries,
+            reopenCount: message.asks,
+          })),
+        });
       }
       if (piece.count < INSTAGRAM_MESSAGE_RETRY_PIECE_SIZE) return total;
     }

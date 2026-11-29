@@ -16,43 +16,43 @@ output fix on an existing route; paths are as built today.
 
 ## Webhook events
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED: output adds `ignored_reason` ([D4](decisions.md)) | GET | `/api/v1/app/social/instagram/webhook-events` | instagram-webhook-event · read | list webhook events | T7, `BRIEF.md:23` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED: output adds `ignored_reason` ([D4](decisions.md)) | GET | `/api/v1/app/social/instagram/webhook-events` | instagram-webhook-event · read | list webhook events | T7, `BRIEF.md:23` | |
 
 ## Comments
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-2 | CHANGED: the automation reply's text, `is_hidden` and the skip reasons are filled | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-account · read | the comment inbox | T6, N2, N4 |
-| RC-3 | CHANGED: unhides a comment the automation hid | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide` | instagram-comment · manage | unhide a comment | N2 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-2 | CHANGED: the automation reply's text, `is_hidden` and the skip reasons are filled | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-account · read | the comment inbox | T6, N2, N4 | |
+| RC-3 | CHANGED: unhides a comment the automation hid | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/unhide` | instagram-comment · manage | unhide a comment | N2 | |
 
 ## Conversations
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-4 | CHANGED: the release wakes the held DMs | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release` | contact · update | release a conversation | N7 |
-| RC-5 | CHANGED: unassign / close wakes the held DMs | PATCH | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}` | contact · update | change a conversation | N7 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-4 | CHANGED: the release wakes the held DMs | POST | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}/release` | contact · update | release a conversation | N7 | |
+| RC-5 | CHANGED: unassign / close wakes the held DMs | PATCH | `/api/v1/app/social/instagram/conversations/{instagram_conversation_id}` | contact · update | change a conversation | N7 | |
 
 ## Accounts
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-6 | CHANGED: an `on` answer starts the lanes' next turn | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks` | instagram-account · manage | check message access | N8 | |
 
 ## Contacts and tags
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | CHANGED: the counts include changes not yet folded ([D7](decisions.md)) | GET | `/api/v1/app/contact-tags` | contact · read | list tags with counts | N9 |
-| RC-8 | CHANGED: `is_following_account` and its filter work ([D5](decisions.md)) | GET | `/api/v1/app/contacts` | contact · read | list contacts | T5 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-7 | CHANGED: the counts include changes not yet folded ([D7](decisions.md)) | GET | `/api/v1/app/contact-tags` | contact · read | list tags with counts | N9 | |
+| RC-8 | CHANGED: `is_following_account` and its filter work ([D5](decisions.md)) | GET | `/api/v1/app/contacts` | contact · read | list contacts | T5 | |
 
 ## Failed messages
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-9 | CHANGED: the retry sends at once on every lane | POST | `/api/v1/app/automations/{automation_id}/failed-messages/retry` | automation · update | retry failed messages | N10 |
-| RC-10 | CHANGED: the same | POST | `/api/v1/app/contacts/{contact_id}/failed-messages/retry` | contact · update | retry a contact's failed messages | N10 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-9 | CHANGED: the retry sends at once on every lane | POST | `/api/v1/app/automations/{automation_id}/failed-messages/retry` | automation · update | retry failed messages | N10 | POST `/api/v1/app/automations/{automation_id}/failed-messages/retry` unchanged; the `retry-failed` task tickets its fast messages and lane turns — R3 ([AS-BUILT](../AS-BUILT.md)) |
+| RC-10 | CHANGED: the same | POST | `/api/v1/app/contacts/{contact_id}/failed-messages/retry` | contact · update | retry a contact's failed messages | N10 | POST `/api/v1/app/contacts/{contact_id}/failed-messages/retry` unchanged; the same task — R3 |
 
 ## Before → after
 

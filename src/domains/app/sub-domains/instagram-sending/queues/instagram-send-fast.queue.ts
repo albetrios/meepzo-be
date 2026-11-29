@@ -7,7 +7,6 @@ import { DEFAULT_JOB_RETENTION_COUNT } from '@/infrastructure/queue/queue.consta
 import { captureTraceContextForPropagation } from '@/infrastructure/observability/tracing/trace-context.util.js';
 import { SEVEN_DAYS_SECONDS } from '@/shared/constants/ttl.constants.js';
 import { parseBullMQJobData } from '@/shared/utils/validation/bullmq-job-validation.util.js';
-import { env } from '@/shared/config/env.config.js';
 import {
   type InstagramSendFastJobData,
   instagramSendFastJobDataSchema,
@@ -49,13 +48,17 @@ function getInstagramSendFastQueue(): Queue<InstagramSendFastJobData> {
 }
 
 /**
- * The ticket id of one fast message's try (SN2): `fast-<igm_…>-<tries>` — one job per try; with the
- * fence on and a reopened message, `fast-<igm_…>-r<reopens>-<tries>` (fix-dm-engine-hardening SNM9).
+ * The ticket id of one fast message's try (SN2): `fast-<igm_…>-<tries>` — one job per try; a
+ * reopened message's is `fast-<igm_…>-r<reopens>-<tries>` (fix-dm-engine-hardening SNM9), whatever
+ * `SEND_FENCE_ENABLED` says (fix-instagram-automation-test-run SN2, D2).
  *
  * @remarks
- * Pure but for the flag. A new try has a new number, so a retained completed ticket never blocks
- * the next one; a reopen sets `tries` back to 0, so without the reopen counter its ticket would reuse
- * `fast-<igm_…>-0` and BullMQ would drop the add.
+ * Pure. A new try has a new number, so a retained completed ticket never blocks the next one; a
+ * reopen (her question asked again, her next action after an `unknown`, the owner's retry) sets
+ * `tries` back to 0 and adds 1 to `asks`, so without the reopen counter its ticket would reuse
+ * `fast-<igm_…>-0` and BullMQ would drop the add. Every producer (the after-commit add, the fast
+ * processor's next try, the slow lane's move, the parked wake, the repair, the owner's retry)
+ * passes the row's `asks`, so all compute the same id.
  */
 export function instagramSendFastMessageJobId({
   instagramMessagePublicId,
@@ -66,7 +69,7 @@ export function instagramSendFastMessageJobId({
   tries: number;
   reopenCount?: number | undefined;
 }): string {
-  if (env.SEND_FENCE_ENABLED && reopenCount !== undefined && reopenCount > 0) {
+  if (reopenCount !== undefined && reopenCount > 0) {
     return `fast-${instagramMessagePublicId}-r${String(reopenCount)}-${String(tries)}`;
   }
   return `fast-${instagramMessagePublicId}-${String(tries)}`;

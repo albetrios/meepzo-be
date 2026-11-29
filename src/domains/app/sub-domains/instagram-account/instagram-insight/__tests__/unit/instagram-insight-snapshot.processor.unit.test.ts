@@ -163,6 +163,13 @@ describe('the daily insight snapshot (WC-1)', () => {
     expect(readers.readAccountInsights).toHaveBeenCalledWith(
       expect.objectContaining({ since: 1795737600, until: 1795824000 }),
     );
+    // The audience over Meta's documented window, the snapshot's 30 days (fix-instagram-automation-test-run R21, D26).
+    expect(readers.readAccountDemographics).toHaveBeenCalledWith(
+      expect.objectContaining({
+        breakdowns: ['age', 'gender', 'country', 'city'],
+        timeframe: 'last_30_days',
+      }),
+    );
     const written = raw.instagramInsightService.recordSnapshot.mock.calls.map(([call]) => [
       call.snapshot.subject,
       call.snapshot.instagramMediaId,

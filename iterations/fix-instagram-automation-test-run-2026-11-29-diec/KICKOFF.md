@@ -75,8 +75,8 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 | R16 | Contract fixtures of Meta's documented answers for the listed readers (§ 4 IAC6) | feature | R15 | `/be-build-requirement` · be-contract-test-maintainer | AC-18 | Claude | done |
 | R17 | Tag counts with the pending deltas (§ 5 CTC3; RC-7) | sub-domain | — | `/be-build-requirement` | AC-15 | Claude | done |
 | R18 | Flag-off tests: each of the 7 hardening flags' user-visible path, and every fix above flag-off (K1, K2) | flow | R3–R17 | `/be-build-requirement` · be-env-schema-add (read only) | AC-17 | Claude | done |
-| R19 | The re-test on the real account: the brief's checklist at production defaults and at `.env.example` (K4), with the owner | flow | R18 | be-kickoff-iteration › verify | AC-1–AC-7, AC-19 | owner + Claude | open |
-| R20 | Close: the gates, `/be-pre-merge-review`, `plans/acceptance.md`, the `AS-BUILT.md` summary, `frontend-route-map.md` | flow | R19 | be-kickoff-iteration › Close | AC-19 | Claude | open |
+| R19 | The re-test on the real account: the brief's checklist at production defaults and at `.env.example` (K4), with the owner | flow | R18 | be-kickoff-iteration › verify | AC-1–AC-7, AC-19 | owner + Claude | deferred — revised → AS-BUILT #19 (D24) |
+| R20 | Close: the gates, `/be-pre-merge-review`, `plans/acceptance.md`, the `AS-BUILT.md` summary, `frontend-route-map.md` | flow | R19 | be-kickoff-iteration › Close | AC-19 | Claude | open — R21 added before it, AS-BUILT #21 (D25) |
 
 Rows without a dependency between them (R1–R4, R6–R8, R11, R13, R15, R17) may run in parallel lanes only under a `/goal`
 or your go (be-kickoff-iteration › Parallel lanes), each lane in separate files.

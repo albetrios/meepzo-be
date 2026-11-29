@@ -42,6 +42,7 @@ import type {
 } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 import {
   INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS,
+  INSTAGRAM_ACCOUNT_DEMOGRAPHIC_TIMEFRAME,
   INSTAGRAM_ACCOUNT_INSIGHT_METRICS,
   INSTAGRAM_INSIGHT_RECENT_MEDIA_DAYS,
   INSTAGRAM_INSIGHT_SNAPSHOT_MEDIA_MAX,
@@ -384,7 +385,11 @@ async function readSnapshots({
   const writes = await readMediaSnapshots({ call, mediaIds, readers, isPaceWait });
   // The audience fails open: Meta holds it back below its follower threshold (IN3).
   const demographics = await readers
-    .readAccountDemographics({ ...call, breakdowns: INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS })
+    .readAccountDemographics({
+      ...call,
+      breakdowns: INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS,
+      timeframe: INSTAGRAM_ACCOUNT_DEMOGRAPHIC_TIMEFRAME,
+    })
     .catch((error: unknown) => {
       if (isMetaTokenRefused(error)) throw error;
       return null;

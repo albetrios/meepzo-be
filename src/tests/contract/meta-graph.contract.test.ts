@@ -235,7 +235,7 @@ registerThirdPartyContractTestIsolationHooks();
  * | `ad-creative.success` | `GET /{ad-id}?fields=creative{effective_instagram_media_id}` — https://developers.facebook.com/docs/marketing-api/reference/ad-creative: `effective_instagram_media_id`, a numeric string, "The ID of an Instagram post to use in an ad" |
  * | `media-insights.success` | `GET /{ig-media-id}/insights` — `reference/instagram-media/insights.md`: `data[]` of `name`, `period` `lifetime`, `values: [{ value }]`, `title`, `description`, `total_value { value, breakdowns: [{ dimension_keys, results: [{ dimension_values, value }] }] }`, `id`; no `metric_type`, no `end_time` |
  * | `account-insights.success` | `GET /{ig-user-id}/insights` — `api-reference/instagram-user/insights.md`: `metric_type` `time_series` \| `total_value`, breakdowns only with `total_value`; `data[]` of `name`, `period`, `title`, `description`, `total_value { value, breakdowns: [{ dimension_keys, results: [{ dimension_values, value, end_time }] }] }`, `id`; `paging { previous, next }`. **Unverified:** a `values[]` list (the page shows no `values: [{ value, end_time }]` for the account read; the reader still takes one) |
- * | `follower-demographics.success` | the same page, metric `follower_demographics`: `period` `lifetime`, `timeframe` required (`last_14_days`, `last_30_days`, `last_90_days`, `prev_month`, `this_month`, `this_week`), breakdowns age / city / country / gender, nothing under 100 followers, top 45 only. **Unverified:** the page has no JSON for it — the fixture follows its only demographic example (`engaged_audience_demographics`: `dimension_keys ["timeframe","country"]`, `dimension_values ["LAST_90_DAYS","AR"]`) |
+ * | `follower-demographics.success` | the same page, metric `follower_demographics`: `period` `lifetime`, `timeframe` required (`last_14_days`, `last_30_days`, `last_90_days`, `prev_month`, `this_month`, `this_week`; the reader sends the snapshot's `last_30_days` since fix-instagram-automation-test-run R21, D26), breakdowns age / city / country / gender, nothing under 100 followers, top 45 only. **Unverified:** the page has no JSON for it — the fixture follows its only demographic example (`engaged_audience_demographics`: `dimension_keys ["timeframe","country"]`, `dimension_values ["LAST_90_DAYS","AR"]`) |
  * | `graph-error.message-access-disabled`, `graph-error.messaging-unavailable` | the message-access probe's `off` answers: code `200` (subcode `2534041`, the intake plan's `CODES_ACCESS_OFF`, "(#200) … disabled access to Instagram Direct") and code `10` / subcode `2534077`, in Graph's error envelope (docs/graph-api/guides/error-handling). **Unverified:** observed / not in Meta's docs — `error-codes.md` and `messaging-api.md` (read 2026-11-29) name neither; the messages are this suite's |
  */
 describe('Meta outbound contract (`meta-graph.client`)', () => {
@@ -750,40 +750,6 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(metrics).toEqual({ views: 3100 });
     });
 
-    test("an account's audience keeps Meta's breakdowns by metric; none answered reads null (IN3, IA6 unverified shape)", async () => {
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
-        .query({
-          metric: 'follower_demographics',
-          period: 'lifetime',
-          metric_type: 'total_value',
-          breakdown: 'country',
-          ...appSecretProofQuery(),
-        })
-        .reply(200, followerDemographicsSuccessFixture);
-      // Under 100 followers Meta returns nothing for it.
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
-        .query(true)
-        .reply(200, { data: [] });
-
-      const answered = await readInstagramAccountDemographics({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramUserId: APP_USER_ID,
-        breakdowns: ['country'],
-      });
-      const heldBack = await readInstagramAccountDemographics({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramUserId: APP_USER_ID,
-        breakdowns: ['country'],
-      });
-
-      expect(answered).toEqual({
-        follower_demographics: followerDemographicsSuccessFixture.data[0]?.total_value.breakdowns,
-      });
-      expect(heldBack).toBeNull();
-    });
-
     test("a post's insights are read by its media id from Meta's documented answer: values[{ value }], total_value first (IN3, IA6)", async () => {
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/17900000000000003/insights`)
@@ -962,6 +928,49 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         isUserFollowingBusiness: false,
       });
     });
+  });
+
+  describeWithHardeningFlags({
+    title:
+      'the follower-demographics read sends the documented timeframe (fix-instagram-automation-test-run R21, D26)',
+    body: () => {
+      test("an account's audience is asked with Meta's required timeframe, keeps Meta's breakdowns by metric; none answered reads null (IN3, IA6 unverified shape)", async () => {
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+          .query({
+            metric: 'follower_demographics',
+            period: 'lifetime',
+            timeframe: 'last_30_days',
+            metric_type: 'total_value',
+            breakdown: 'country',
+            ...appSecretProofQuery(),
+          })
+          .reply(200, followerDemographicsSuccessFixture);
+        // Under 100 followers Meta returns nothing for it.
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+          .query(true)
+          .reply(200, { data: [] });
+
+        const answered = await readInstagramAccountDemographics({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          breakdowns: ['country'],
+          timeframe: 'last_30_days',
+        });
+        const heldBack = await readInstagramAccountDemographics({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          breakdowns: ['country'],
+          timeframe: 'last_30_days',
+        });
+
+        expect(answered).toEqual({
+          follower_demographics: followerDemographicsSuccessFixture.data[0]?.total_value.breakdowns,
+        });
+        expect(heldBack).toBeNull();
+      });
+    },
   });
 
   describeWithHardeningFlags({

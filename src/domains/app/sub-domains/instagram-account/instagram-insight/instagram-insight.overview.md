@@ -40,7 +40,9 @@ numbers are the nested [`instagram-story-insight/`](instagram-story-insight/inst
   still missing is a gap (IN2).
 - **Without `instagram_manage_insights`** the task makes no call and the routes answer empty data with
   `meta.insights_status: permission_not_granted` and `meta.fix: reconnect` (§ 2.5).
-- **Only Meta's code 190 breaks the account**; a post Meta refuses is left out; the audience fails open.
+- **Only Meta's code 190 breaks the account**; a post Meta refuses is left out; the audience fails open. The audience
+  is Meta's over the last 30 days (`follower_demographics`' required `timeframe`, `last_30_days` — the snapshot's own
+  post window; fix-instagram-automation-test-run R21, D26).
 - **A post is Meta's media id** (`app.instagram_media` has no public id — as route 175, E-D13).
 - **Retention:** monthly parts dropped by the shared partition upkeep after 13 months (K3).
 - **RLS:** the organization policy, plus the retention sweep arm in `USING` only.

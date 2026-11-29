@@ -868,31 +868,48 @@ export async function readInstagramAccountInsights({
 }
 
 /**
+ * The `timeframe` values Meta documents for `follower_demographics` (`instagram-user/insights`, read
+ * 2026-11-29): the parameter is required for that metric.
+ */
+export type InstagramFollowerDemographicsTimeframe =
+  | 'last_14_days'
+  | 'last_30_days'
+  | 'last_90_days'
+  | 'prev_month'
+  | 'this_month'
+  | 'this_week';
+
+/**
  * Reads an account's audience (`GET /{ig-user-id}/insights?metric=follower_demographics`,
  * feat-instagram-insights IN3) — on the account snapshot only.
  *
  * @remarks
- * - **Algorithm:** one call per breakdown would cost four; one call asks every breakdown and the answer's
- *   `total_value.breakdowns` is kept as Meta sent it, by metric name.
+ * - **Algorithm:** one call per breakdown would cost four; one call asks every breakdown, over the
+ *   caller's `timeframe`, and the answer's `total_value.breakdowns` is kept as Meta sent it, by metric
+ *   name.
  * - **Failure modes:** `MetaGraphApiError`; Meta holds the audience back below its follower
  *   threshold — an answer without data reads as `null`.
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ unverified against Meta (owner test NO1); the caller fails open (no demographics).
  *   Meta's page (`instagram-user/insights`, read 2026-11-29, IA6) documents `follower_demographics`
- *   with a **required `timeframe`** this read does not send, nothing under 100 followers and the top
- *   45 only, and shows no JSON for it — the contract fixture `follower-demographics.success` follows
- *   its `engaged_audience_demographics` example, so the answer shape is **unverified**.
+ *   with `period=lifetime`, a **required `timeframe`** (sent since fix-instagram-automation-test-run
+ *   R21, D26 — the snapshot asks `last_30_days`), nothing under 100 followers and the top 45 only, and
+ *   shows no JSON for it — the contract fixture `follower-demographics.success` follows its
+ *   `engaged_audience_demographics` example, so the answer shape is **unverified**.
  */
 export async function readInstagramAccountDemographics({
   encryptedAccessToken,
   instagramUserId,
   breakdowns,
+  timeframe,
   requestId,
   recordUsage,
 }: {
   encryptedAccessToken: string;
   instagramUserId: string;
   breakdowns: readonly string[];
+  /** The window Meta counts the audience over — required for `follower_demographics`. */
+  timeframe: InstagramFollowerDemographicsTimeframe;
 } & MetaGraphCallTracing): Promise<Record<string, unknown> | null> {
   const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
     encryptedAccessToken,
@@ -900,6 +917,7 @@ export async function readInstagramAccountDemographics({
     query: {
       metric: 'follower_demographics',
       period: 'lifetime',
+      timeframe,
       metric_type: 'total_value',
       breakdown: breakdowns.join(','),
     },

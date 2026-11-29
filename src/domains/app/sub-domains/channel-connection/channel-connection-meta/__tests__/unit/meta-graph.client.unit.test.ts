@@ -46,6 +46,7 @@ import {
   readMetaGrantedPermissions,
   listInstagramMedia,
   listInstagramStories,
+  readInstagramAccountDemographics,
   readInstagramAccountProfile,
   readMetaAppSecret,
   readInstagramMediaItem,
@@ -756,6 +757,44 @@ describe('sends', () => {
       }),
     ).resolves.toEqual({ instagramCommentReplyId: '17850000000000002' });
   });
+});
+
+describeWithHardeningFlags({
+  title: 'the follower-demographics read (fix-instagram-automation-test-run R21, D26)',
+  body: () => {
+    it("sends Meta's required timeframe with the breakdowns, period lifetime and total_value", async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/insights`)
+        .query(
+          withProof({
+            metric: 'follower_demographics',
+            period: 'lifetime',
+            timeframe: 'last_30_days',
+            metric_type: 'total_value',
+            breakdown: 'age,country',
+          }),
+        )
+        .reply(200, {
+          data: [
+            {
+              name: 'follower_demographics',
+              total_value: { breakdowns: [{ dimension_keys: ['age'], results: [] }] },
+            },
+          ],
+        });
+
+      await expect(
+        readInstagramAccountDemographics({
+          encryptedAccessToken: encryptedAccountToken,
+          instagramUserId: APP_USER_ID,
+          breakdowns: ['age', 'country'],
+          timeframe: 'last_30_days',
+        }),
+      ).resolves.toEqual({
+        follower_demographics: [{ dimension_keys: ['age'], results: [] }],
+      });
+    });
+  },
 });
 
 describeWithHardeningFlags({

@@ -6,11 +6,13 @@ import {
   INSTAGRAM_MESSAGE_KEEP_DAYS,
   INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
-import { INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS } from '@/shared/constants/instagram.constants.js';
+import {
+  INSTAGRAM_INSIGHTS_KEEP_DAYS,
+  INSTAGRAM_WEBHOOK_EVENT_KEEP_DAYS,
+} from '@/shared/constants/instagram.constants.js';
 import { INSTAGRAM_MENTION_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.js';
 import { INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.constants.js';
 import { INSTAGRAM_COMMENT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.js';
-import { INSTAGRAM_INSIGHTS_KEEP_DAYS } from '@/shared/constants/instagram.constants.js';
 import { INSTAGRAM_INSIGHT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.constants.js';
 import { INSTAGRAM_STORY_INSIGHT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.constants.js';
 

@@ -351,8 +351,9 @@ async function readMediaSnapshots({
 }
 
 /**
- * Meta's numbers of the day (outside any database context): every chosen post, then the account —
- * read last, so a failure before it stores nothing and the next hour starts over.
+ * Meta's numbers of the day (outside any database context): the account first — Meta refusing it
+ * stops the run before any post read — then every chosen post and the audience; nothing is stored
+ * until every read is done, so a failure stores nothing and the next hour starts over.
  */
 async function readSnapshots({
   call,
@@ -367,6 +368,13 @@ async function readSnapshots({
   now: Date;
   isPaceWait: () => Promise<boolean>;
 }): Promise<{ recent: InstagramMediaGraphItem[]; writes: SnapshotWriteValues[] }> {
+  // The account's own read first: Meta refusing it stops the run before any post read.
+  const accountMetrics = await readers.readAccountInsights({
+    ...call,
+    metrics: INSTAGRAM_ACCOUNT_INSIGHT_METRICS,
+    since: prepared.since,
+    until: prepared.until,
+  });
   const page = await readers.listMedia({ ...call, limit: INSTAGRAM_INSIGHT_SNAPSHOT_MEDIA_MAX });
   const { recent, mediaIds } = chooseInstagramInsightSnapshotMedia({
     listed: page.items,
@@ -374,12 +382,6 @@ async function readSnapshots({
     now,
   });
   const writes = await readMediaSnapshots({ call, mediaIds, readers, isPaceWait });
-  const accountMetrics = await readers.readAccountInsights({
-    ...call,
-    metrics: INSTAGRAM_ACCOUNT_INSIGHT_METRICS,
-    since: prepared.since,
-    until: prepared.until,
-  });
   // The audience fails open: Meta holds it back below its follower threshold (IN3).
   const demographics = await readers
     .readAccountDemographics({ ...call, breakdowns: INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS })

@@ -1504,34 +1504,7 @@ export class AutomationRunService {
       await this.proceed({ unit, run, automation, from: nextStage });
       return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
     }
-    const answer =
-      part === 'email'
-        ? pickEmailAnswer({
-            quickReplyPayload: input.quickReplyPayload,
-            attachmentEmail: input.attachmentEmail,
-            text: input.text,
-          })
-        : pickPhoneAnswer({ quickReplyPayload: input.quickReplyPayload, text: input.text });
-    const target = {
-      databaseHandle: unit.databaseHandle,
-      organizationId: unit.organizationId,
-      contactId: unit.contact.id,
-      collectedAt: unit.now,
-    };
-    let saved: ContactCollectedValueResult | null;
-    if (answer === null) {
-      saved = { outcome: 'invalid' };
-    } else if (part === 'email') {
-      saved = await this.dependencies.contactService.recordContactEmail({
-        ...target,
-        email: answer,
-      });
-    } else {
-      saved = await this.dependencies.contactService.recordContactPhone({
-        ...target,
-        phone: answer,
-      });
-    }
+    const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
     if (saved === null) return handlingResult({ outcome: 'ignored' });
     if (saved.outcome === 'invalid') {
       const versions = run.version_numbers;
@@ -1542,6 +1515,55 @@ export class AutomationRunService {
       }
       return handlingResult({ outcome: 'answer_invalid', runPublicIds: [run.public_id] });
     }
+    await this.recordAcceptedAnswer({ unit, run, part, answer: answer ?? '' });
+    await this.proceed({ unit, run, automation, from: nextStage });
+    return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
+  }
+
+  /** Picks the email or phone out of her message and saves it on her contact (plan §14). */
+  private async saveQuestionAnswer({
+    unit,
+    part,
+    input,
+  }: {
+    unit: AutomationRunUnit;
+    part: 'email' | 'phone';
+    input: AutomationDirectMessageInput;
+  }): Promise<{ answer: string | null; saved: ContactCollectedValueResult | null }> {
+    const answer =
+      part === 'email'
+        ? pickEmailAnswer({
+            quickReplyPayload: input.quickReplyPayload,
+            attachmentEmail: input.attachmentEmail,
+            text: input.text,
+          })
+        : pickPhoneAnswer({ quickReplyPayload: input.quickReplyPayload, text: input.text });
+    if (answer === null) return { answer, saved: { outcome: 'invalid' } };
+    const target = {
+      databaseHandle: unit.databaseHandle,
+      organizationId: unit.organizationId,
+      contactId: unit.contact.id,
+      collectedAt: unit.now,
+    };
+    const saved =
+      part === 'email'
+        ? await this.dependencies.contactService.recordContactEmail({ ...target, email: answer })
+        : await this.dependencies.contactService.recordContactPhone({ ...target, phone: answer });
+    return { answer, saved };
+  }
+
+  /** A saved answer's side of the run: the grouped note, the run event, the day count, the log. */
+  private async recordAcceptedAnswer({
+    unit,
+    run,
+    part,
+    answer,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    part: 'email' | 'phone';
+    answer: string;
+  }): Promise<void> {
     // The grouped "new contact details" note (UN13): one per account and hour, after this commit.
     await this.dependencies.contactService.noteContactDetailsLeft({
       databaseHandle: unit.databaseHandle,
@@ -1569,8 +1591,6 @@ export class AutomationRunService {
           ? { email_status: 'done', email_at: unit.now, email_received: answer, waiting_for: null }
           : { phone_status: 'done', phone_at: unit.now, phone_received: answer, waiting_for: null },
     });
-    await this.proceed({ unit, run, automation, from: nextStage });
-    return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
   }
 
   // ── Starting a run ───────────────────────────────────────────────────────────────────────

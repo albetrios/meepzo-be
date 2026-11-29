@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
+import { INSTAGRAM_INTAKE_LOW_PRIORITY } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 
 /**
  * Job name of one organization's one-time analytics fill (feat-instagram-insights WC-5, AN4, N-D4)
@@ -37,3 +38,10 @@ export function instagramAnalyticsFillJobId({
  * never starts every organization's fill at once (each fill unit also runs one at a time per process).
  */
 export const INSTAGRAM_ANALYTICS_FILL_ENQUEUE_SPACING_MILLISECONDS = 5 * MILLISECONDS_PER_SECOND;
+
+/**
+ * BullMQ priority of a fill task on `instagram-database-tasks` — below the queue's other tasks (twice
+ * the intake's low priority; a larger number runs later), so a plan change, a month wake, a retry or
+ * a bulk contact task never waits behind more than one fill that already started.
+ */
+export const INSTAGRAM_ANALYTICS_FILL_PRIORITY = 2 * INSTAGRAM_INTAKE_LOW_PRIORITY;

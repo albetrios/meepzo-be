@@ -575,6 +575,42 @@ function classifyStoryInsightChange({
 }
 
 /**
+ * A `comments` or `live_comments` change with a comment id → its event (skipped `own_comment` when the
+ * account wrote it, WH8, P24); `null` for any other field or a change without its comment id.
+ */
+function classifyCommentChange({
+  field,
+  value,
+  item,
+  accountIds,
+  occurredAt,
+}: {
+  field: string;
+  value: MetaObject | null;
+  item: MetaObject;
+  accountIds: ItemClassification['accountIds'];
+  occurredAt: Date | null;
+}): ClassifiedInstagramWebhookEvent | null {
+  const commentKind = Object.hasOwn(COMMENT_CHANGE_KINDS, field)
+    ? COMMENT_CHANGE_KINDS[field]
+    : undefined;
+  if (value === null || commentKind === undefined) return null;
+  const commentId = readInstagramWebhookCommentId(value);
+  if (commentId === null) return null;
+  const fromId = readNestedUserId({ object: value, key: 'from' });
+  // The account's own comment — its public reply comes back as a comment change (WH8, P24).
+  const isOwnComment = isAccountItself({ instagramId: fromId, accountIds });
+  return {
+    eventKind: commentKind,
+    eventKey: buildInstagramWebhookEventKey({ prefix: commentKind, parts: [commentId] }),
+    kindSkipReason: isOwnComment ? 'own_comment' : null,
+    contactInstagramUserId: isOwnComment ? null : fromId,
+    occurredAt,
+    payload: item,
+  };
+}
+
+/**
  * A `changes[]` item: a comment or a Live comment, a `messages` change (a DM, D18), a `mentions`
  * change, a `story_insights` change, or any other field.
  */
@@ -598,23 +634,8 @@ function classifyChangeItem({
     const storyInsight = classifyStoryInsightChange({ value, item, occurredAt });
     if (storyInsight !== null) return storyInsight;
   }
-  const commentKind = Object.hasOwn(COMMENT_CHANGE_KINDS, field)
-    ? COMMENT_CHANGE_KINDS[field]
-    : undefined;
-  const commentId = commentKind === undefined ? null : readInstagramWebhookCommentId(value);
-  if (value !== null && commentKind !== undefined && commentId !== null) {
-    const fromId = readNestedUserId({ object: value, key: 'from' });
-    // The account's own comment — its public reply comes back as a comment change (WH8, P24).
-    const isOwnComment = isAccountItself({ instagramId: fromId, accountIds });
-    return {
-      eventKind: commentKind,
-      eventKey: buildInstagramWebhookEventKey({ prefix: commentKind, parts: [commentId] }),
-      kindSkipReason: isOwnComment ? 'own_comment' : null,
-      contactInstagramUserId: isOwnComment ? null : fromId,
-      occurredAt,
-      payload: item,
-    };
-  }
+  const comment = classifyCommentChange({ field, value, item, accountIds, occurredAt });
+  if (comment !== null) return comment;
   return {
     eventKind: 'unknown',
     eventKey: buildInstagramWebhookEventKey({

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import { InstagramAccountRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import { InstagramInsightRepository } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.repository.js';
 import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
 import { InstagramStoryInsightRepository } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.repository.js';
@@ -93,6 +94,28 @@ describe('app.instagram_insight_snapshots and app.instagram_story_insights (data
         ),
       ),
     ).toBe('chk_instagram_insight_snapshots_demographics');
+  });
+
+  it("lists for the snapshot sweep only the connected accounts without their organization's ended day", async () => {
+    const accounts = new InstagramAccountRepository(operatorHandle());
+    const taken = await insertInstagramAccount({ organizationId });
+    await insertInstagramAccount({ organizationId, connectionStatus: 'revoked' });
+    const [yesterday] = await operatorQuery<{ day: string }[]>`
+      SELECT ((now() AT TIME ZONE o.timezone)::date - 1)::text AS day
+      FROM tenancy.organizations o WHERE o.id = ${organizationId}`;
+    if (yesterday === undefined) throw new Error('the organization has no time zone row');
+    await new InstagramInsightRepository(operatorHandle()).upsertSnapshot(
+      snapshot({ channel_account_id: taken.channel_account_id, snapshot_date: yesterday.day }),
+    );
+
+    const listed = await accounts.listConnectedForInsightSnapshotSweep({ afterId: 0, limit: 10 });
+
+    expect(listed.map((row) => row.id)).toEqual(
+      (
+        await operatorQuery<{ id: number }[]>`
+          SELECT id::int AS id FROM app.instagram_accounts WHERE channel_account_id = ${channelAccountId}`
+      ).map((row) => row.id),
+    );
   });
 
   it("splits by the snapshot's month: this month's part exists for the date key", async () => {

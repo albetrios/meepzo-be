@@ -57,11 +57,10 @@ function subjectCondition(subject: InstagramAnalyticsSubject): SQL {
 }
 
 /** `sum(c.<counter>)` for every counter, zero when the period has no row. */
-const SUMMED_COUNTERS = sql.join(
+const SUMMED_COUNTERS = sql.raw(
   INSTAGRAM_ANALYTICS_COUNTERS.map(
-    (counter) => sql`coalesce(sum(${sql.raw(`c.${counter}`)}), 0)::bigint AS ${sql.raw(counter)}`,
-  ),
-  sql`, `,
+    (counter) => 'coalesce(sum(c.' + counter + '), 0)::bigint AS ' + counter,
+  ).join(', '),
 );
 
 /** The column list of every counter (the insert's and the update's). */
@@ -73,6 +72,21 @@ const ADDED_COUNTERS = sql.raw(
     (counter) => `${counter} = c.${counter} + excluded.${counter}`,
   ).join(', '),
 );
+
+/**
+ * The post a source commit's add is counted on: the caller's media id, else the run's post read in
+ * the same statement (AN2), else none.
+ */
+function addedMediaId(input: Omit<AnalyticsDayCountAdd, 'databaseHandle'>): SQL {
+  if (input.instagramMediaId !== undefined && input.instagramMediaId !== null) {
+    return sql`${input.instagramMediaId}::varchar`;
+  }
+  if (input.automationRun === undefined || input.automationRun === null) return sql`NULL::varchar`;
+  return sql`(SELECT r.trigger_instagram_media_id FROM app.automation_runs r
+    WHERE r.organization_id = ${input.organizationId}
+      AND r.id = ${input.automationRun.id}
+      AND r.started_at = ${input.automationRun.startedAt.toISOString()}::timestamptz)`;
+}
 
 /** The upsert's target — `idx_instagram_analytics_day_counts_once` (NULLS NOT DISTINCT). */
 const ONCE_TARGET = sql.raw(
@@ -101,20 +115,15 @@ export class InstagramAnalyticsRepository {
     return resolveRepositoryDatabaseHandle(this.databaseHandle);
   }
 
-  /** Adds one source commit's numbers to today's row of the account (AN1). Nothing to add → no write. */
-  async addToToday(input: Omit<AnalyticsDayCountAdd, 'databaseHandle'>): Promise<void> {
+  /**
+   * Adds one source commit's numbers to today's row of the account (AN1). Nothing to add → no write,
+   * `true`; `false` only when the statement wrote no row (the organization row not visible).
+   */
+  async addToToday(input: Omit<AnalyticsDayCountAdd, 'databaseHandle'>): Promise<boolean> {
     const values = INSTAGRAM_ANALYTICS_COUNTERS.map((counter) => input.counts[counter] ?? 0);
-    if (values.every((value) => value === 0)) return;
-    const mediaId =
-      input.instagramMediaId !== undefined && input.instagramMediaId !== null
-        ? sql`${input.instagramMediaId}::varchar`
-        : input.automationRun === undefined || input.automationRun === null
-          ? sql`NULL::varchar`
-          : sql`(SELECT r.trigger_instagram_media_id FROM app.automation_runs r
-              WHERE r.organization_id = ${input.organizationId}
-                AND r.id = ${input.automationRun.id}
-                AND r.started_at = ${input.automationRun.startedAt.toISOString()}::timestamptz)`;
-    await this.db().execute(sql`
+    if (values.every((value) => value === 0)) return true;
+    const mediaId = addedMediaId(input);
+    const result = await this.db().execute(sql`
       INSERT INTO app.instagram_analytics_day_counts AS c
         (organization_id, channel_account_id, day_date, automation_id, broadcast_id, instagram_media_id, slot, ${COUNTER_COLUMNS})
       SELECT ${input.organizationId}::bigint, ${input.channelAccountId}::bigint,
@@ -131,7 +140,9 @@ export class InstagramAnalyticsRepository {
       WHERE o.id = ${input.organizationId}
       ON CONFLICT ${ONCE_TARGET}
       DO UPDATE SET ${ADDED_COUNTERS}, updated_at = greatest(c.updated_at, now())
+      RETURNING 1
     `);
+    return rowsOf(result).length > 0;
   }
 
   /**
@@ -326,7 +337,9 @@ export class InstagramAnalyticsRepository {
    *   `new_contacts`. Each day is the organization's.
    * - **Concurrency:** the insert adds to a row a source commit wrote meanwhile (`c.x + excluded.x`),
    *   so a commit that started just before the organization's midnight and lands on a rebuilt day is
-   *   kept, not overwritten.
+   *   kept, not overwritten. The delete and the insert run at read committed (the context wrapper
+   *   takes no isolation level), so such a commit landing between the two is counted twice on that
+   *   day — a seconds-wide window right after the organization's midnight; the fill runs away from it.
    * - **Failure modes:** a database error propagates — the caller's unit rolls back the month.
    * - **Side effects:** deletes and inserts day-count rows of one account and one month.
    */

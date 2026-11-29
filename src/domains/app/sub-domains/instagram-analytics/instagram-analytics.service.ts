@@ -2,6 +2,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -49,16 +50,28 @@ export interface InstagramAnalyticsServiceRepositories {
  *
  * @remarks
  * Algorithm: one upsert ({@link InstagramAnalyticsRepository.addToToday}). Failure modes: a database
- * error propagates and rolls the source commit back with it — a count never outlives its event. Side
+ * error propagates and rolls the source commit back with it — a count never outlives its event; a
+ * statement that wrote no row (its organization not visible to the handle) logs
+ * `app.instagram_analytics.day_count_not_written` at error, ids only. Side
  * effects: one day-count row. Notes: stateless, so the container wires it without a service instance.
  */
 export const addAnalyticsDayCounts: AnalyticsDayCountPort = async ({
   databaseHandle,
   ...input
 }) => {
-  await createWorkerInstagramAnalyticsRepository(databaseHandle as WorkerDatabaseHandle).addToToday(
-    input,
-  );
+  const isWritten = await createWorkerInstagramAnalyticsRepository(
+    databaseHandle as WorkerDatabaseHandle,
+  ).addToToday(input);
+  if (!isWritten) {
+    logger.error(
+      {
+        event: 'app.instagram_analytics.day_count_not_written',
+        organizationId: input.organizationId,
+        channelAccountId: input.channelAccountId,
+      },
+      'A source commit added nothing to the day counts: its organization row was not visible',
+    );
+  }
 };
 
 /**
@@ -165,7 +178,8 @@ export class InstagramAnalyticsService {
    * ({@link InstagramAnalyticsRepository.rebuildAccountDays} — the month's rows deleted, the rebuilt
    * ones inserted), each run in `runInUnit` (the fill's own one-at-a-time limiter). Failure modes: a
    * database error propagates — that month rolls back, the months before it stay rebuilt, and a new
-   * run rebuilds every month again (never counts twice). Side effects: day-count rows.
+   * run rebuilds every month again (never counts twice, but for the seconds after an organization's
+   * midnight — see `rebuildAccountDays`). Side effects: day-count rows.
    */
   async fillOrganizationPastDays({
     scope,

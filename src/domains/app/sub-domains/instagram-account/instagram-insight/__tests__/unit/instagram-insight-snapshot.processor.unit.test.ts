@@ -11,6 +11,35 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
   };
 });
 
+// The sweep's account read: a fake listing of connected accounts, no maintenance context.
+const sweepListing = vi.hoisted(() => ({ listConnectedForInsightSnapshotSweep: vi.fn() }));
+vi.mock(
+  '@/infrastructure/queue/worker-runtime/worker-processor.util.js',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/infrastructure/queue/worker-runtime/worker-processor.util.js')
+      >();
+    return {
+      ...actual,
+      runGlobalRetentionWorkerJob: (callback: (handle: unknown) => Promise<unknown>) =>
+        callback({}),
+    };
+  },
+);
+vi.mock(
+  '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/domains/app/sub-domains/instagram-account/instagram-account.repository.js')
+      >();
+    return { ...actual, createRetentionInstagramAccountRepository: () => sweepListing };
+  },
+);
+
+import { env } from '@/shared/config/env.config.js';
+import { INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { NotFoundError } from '@/shared/errors/index.js';
 
@@ -28,6 +57,7 @@ import {
   chooseInstagramInsightSnapshotMedia,
   type InstagramInsightSnapshotReaders,
   type InstagramInsightSnapshotServices,
+  runInstagramInsightSnapshotSweepJob,
   takeInstagramInsightSnapshot,
 } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
 
@@ -189,18 +219,20 @@ describe('the daily insight snapshot (WC-1)', () => {
       reason: 'permission_not_granted',
     });
     expect(readers.readMediaInsights).toHaveBeenCalledTimes(1);
-    expect(readers.readAccountInsights).not.toHaveBeenCalled();
+    expect(readers.readAccountInsights).toHaveBeenCalledTimes(1);
     expect(raw.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
   });
 
-  it("answers refused, logged, when Meta refuses the account's own read — never a throw", async () => {
+  it("answers refused, logged, when Meta refuses the account's own read — before any post read, never a throw", async () => {
     const { services, raw } = buildServices();
     const readers = buildReaders({
       readAccountInsights: vi.fn().mockRejectedValue(metaError('refused', 100)),
     });
 
     expect(await take({ services, readers })).toEqual({ outcome: 'refused' });
+    expect(readers.listMedia).not.toHaveBeenCalled();
+    expect(readers.readMediaInsights).not.toHaveBeenCalled();
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
   });
 
@@ -258,5 +290,53 @@ describe('the daily insight snapshot (WC-1)', () => {
 
     expect(chosen.mediaIds).toEqual(['17900000000000001', '17900000000000009']);
     expect(chosen.recent.map((item) => item.id)).toEqual(['17900000000000001']);
+  });
+});
+
+describe('runInstagramInsightSnapshotSweepJob — the hourly sweep', () => {
+  it('lists nothing and adds nothing while this deployment may not send', async () => {
+    const isSendingEnabled = env.SENDING_ENABLED;
+    const enqueue = vi.fn();
+    try {
+      env.SENDING_ENABLED = false;
+      await expect(runInstagramInsightSnapshotSweepJob({ now: NOW, enqueue })).resolves.toEqual({
+        outcome: 'skipped',
+        reason: 'sending_disabled',
+      });
+    } finally {
+      env.SENDING_ENABLED = isSendingEnabled;
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(sweepListing.listConnectedForInsightSnapshotSweep).not.toHaveBeenCalled();
+  });
+
+  it('hands every listed account its task of the hour, at the snapshot priority', async () => {
+    const isSendingEnabled = env.SENDING_ENABLED;
+    sweepListing.listConnectedForInsightSnapshotSweep.mockResolvedValueOnce([
+      {
+        id: 12,
+        organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa',
+        instagramAccountPublicId: 'cha_aaaaaaaaaaaaaaaaaaaaa',
+      },
+    ]);
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    try {
+      env.SENDING_ENABLED = true;
+      await expect(runInstagramInsightSnapshotSweepJob({ now: NOW, enqueue })).resolves.toEqual({
+        outcome: 'swept',
+        listedCount: 1,
+        addedCount: 1,
+        capped: false,
+      });
+    } finally {
+      env.SENDING_ENABLED = isSendingEnabled;
+    }
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa',
+        taskInput: { channelAccountPublicId: 'cha_aaaaaaaaaaaaaaaaaaaaa' },
+        priority: INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY,
+      }),
+    );
   });
 });

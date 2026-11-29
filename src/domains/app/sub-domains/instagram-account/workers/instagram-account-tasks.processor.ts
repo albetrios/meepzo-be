@@ -170,7 +170,7 @@ type AccountTaskFailure =
  * What one set-up did (WC-30) — the job's return value in Bull Board.
  *
  * @remarks
- * Algorithm: `set_up` — the nine fields subscribed and stamped, `starterQuestions` `set` · `none`
+ * Algorithm: `set_up` — the eight core fields (nine with `instagram_manage_insights`) subscribed and stamped, `starterQuestions` `set` · `none`
  * (no live starter automation) · `retrying` (their own sync chain took over), `messageAccess` the
  * probe's answer. Failure modes: none — a value. Side effects: none.
  */
@@ -695,7 +695,7 @@ async function writeStarterQuestions({
 }
 
 /**
- * The account set-up (WC-30, IA6): subscribe the nine webhook fields and stamp the account, write its
+ * The account set-up (WC-30, IA6): subscribe the eight core webhook fields (nine with `instagram_manage_insights`) and stamp the account, write its
  * starter questions when it has live ones, probe message access once.
  *
  * @remarks

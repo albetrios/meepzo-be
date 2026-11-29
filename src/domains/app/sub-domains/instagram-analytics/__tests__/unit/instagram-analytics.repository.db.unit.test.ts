@@ -52,12 +52,14 @@ describe('app.instagram_analytics_day_counts (database)', () => {
   }
 
   it("adds to one row of the organization's today — an empty automation, broadcast and post count as equal", async () => {
-    await repository().addToToday({
-      organizationId,
-      channelAccountId,
-      contactId,
-      counts: { new_contacts: 1 },
-    });
+    await expect(
+      repository().addToToday({
+        organizationId,
+        channelAccountId,
+        contactId,
+        counts: { new_contacts: 1 },
+      }),
+    ).resolves.toBe(true);
     await repository().addToToday({
       organizationId,
       channelAccountId,
@@ -74,6 +76,18 @@ describe('app.instagram_analytics_day_counts (database)', () => {
       slot: contactId % 8,
       automation_id: null,
     });
+  });
+
+  it('answers false when the organization row is not there to read (the add wrote no row)', async () => {
+    await expect(
+      repository().addToToday({
+        organizationId: organizationId + 1_000_000,
+        channelAccountId,
+        contactId,
+        counts: { new_contacts: 1 },
+      }),
+    ).resolves.toBe(false);
+    expect(await rows()).toHaveLength(0);
   });
 
   it('writes nothing when every number is zero', async () => {

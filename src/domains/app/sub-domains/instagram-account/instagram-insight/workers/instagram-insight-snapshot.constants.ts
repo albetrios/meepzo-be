@@ -28,11 +28,12 @@ export const INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_MAX_PAGES =
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_MAX_PAGES;
 
 /**
- * BullMQ priority of a snapshot task on `instagram-tasks` — below every other task there (twice the
- * intake's low priority; a larger number runs later), so the hour after an organization's midnight
- * never holds up an attachment upload, an account set-up or a profile read.
+ * BullMQ priority of a snapshot task on `instagram-tasks` — below every other task there, the missed-
+ * comment full pass (twice the intake's low priority) included (three times it; a larger number runs
+ * later), so the hour after an organization's midnight never holds up an attachment upload, an
+ * account set-up or a profile read.
  */
-export const INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY = 2 * INSTAGRAM_INTAKE_LOW_PRIORITY;
+export const INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY = 3 * INSTAGRAM_INTAKE_LOW_PRIORITY;
 
 /**
  * Post reads between two looks at Meta's usage during one snapshot: when the pace turns `wait`

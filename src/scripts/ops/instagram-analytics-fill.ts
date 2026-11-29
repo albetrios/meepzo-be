@@ -39,6 +39,7 @@ export async function runInstagramAnalyticsFillCommand(): Promise<string> {
   );
   const {
     INSTAGRAM_ANALYTICS_FILL_ENQUEUE_SPACING_MILLISECONDS,
+    INSTAGRAM_ANALYTICS_FILL_PRIORITY,
     INSTAGRAM_ANALYTICS_FILL_JOB_NAME,
     instagramAnalyticsFillJobId,
   } = await import(
@@ -76,6 +77,7 @@ export async function runInstagramAnalyticsFillCommand(): Promise<string> {
           jobId: instagramAnalyticsFillJobId({ organizationPublicId, runNonce }),
           organizationPublicId,
           taskInput: {},
+          priority: INSTAGRAM_ANALYTICS_FILL_PRIORITY,
           delayMilliseconds: index * INSTAGRAM_ANALYTICS_FILL_ENQUEUE_SPACING_MILLISECONDS,
         });
         addedCount += 1;

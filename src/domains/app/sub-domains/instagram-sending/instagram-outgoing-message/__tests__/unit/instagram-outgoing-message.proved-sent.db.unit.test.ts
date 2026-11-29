@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { and, eq } from 'drizzle-orm';
-import { env } from '@/shared/config/env.config.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -39,17 +39,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const TEXT = 'Hi Riya, drop 1';
 
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
-
 /**
  * A DM proved sent late (fix-instagram-automation-test-run SN4, SNC4 — ROUTE row R6, AC-8): an
  * `unknown` message moved to `sent` by Meta's echo (the fence-off time match, or the fence-on
@@ -60,7 +49,6 @@ const HARDENING_FLAGS = [
  * services in the organization's job scope (`test:rls-role` safe).
  */
 describe('InstagramOutgoingMessageService proved sent late (database)', () => {
-  const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
   let organization: { id: number; public_id: string };
   let account: Awaited<ReturnType<typeof insertInstagramAccount>>;
   let contact: Awaited<ReturnType<typeof insertContact>>;
@@ -256,159 +244,154 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
     recipients = new BroadcastRecipientService({ sendingPorts: { instagram: messageService } });
   });
 
-  afterEach(() => {
-    for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-  });
+  describeWithHardeningFlags({
+    title: 'proved sent late',
+    body: () => {
+      it('a broadcast message 1 proved sent by her echo adds 1 to the broadcast’s sent, saves message 2, reaches the thread and dms_sent; a second proof changes nothing', async () => {
+        const { broadcast, message } = await unknownBroadcastMessage();
+        await insertCall(message);
 
-  describe.each([false, true])('hardening flags on: %s', (isOn) => {
-    beforeEach(() => {
-      for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-    });
+        expect(await echo('mid.broadcast-echo')).toBe('confirmed');
 
-    it('a broadcast message 1 proved sent by her echo adds 1 to the broadcast’s sent, saves message 2, reaches the thread and dms_sent; a second proof changes nothing', async () => {
-      const { broadcast, message } = await unknownBroadcastMessage();
-      await insertCall(message);
+        const messages = await readInstagramOutgoingMessages(organization.id);
+        expect(messages).toHaveLength(2);
+        expect(messages[0]).toMatchObject({
+          status: 'sent',
+          reason: null,
+          instagram_message_id: 'mid.broadcast-echo',
+        });
+        expect(messages[1]).toMatchObject({
+          broadcast_id: broadcast.id,
+          message_number: 2,
+          status: 'waiting',
+        });
+        expect(await readRecipient(broadcast.id)).toMatchObject({ status: 'sent', reason: null });
+        expect((await readRecipient(broadcast.id)).sent_at).not.toBeNull();
+        expect(await sentNumber(broadcast.id)).toBe(1);
+        expect(await threadMessages()).toEqual([
+          {
+            sender_type: 'broadcast',
+            instagram_outgoing_message_id: String(message.id),
+            // No text is stored for a message proved sent late.
+            text: null,
+          },
+        ]);
+        expect(await dmsSent()).toBe(1);
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
 
-      expect(await echo('mid.broadcast-echo')).toBe('confirmed');
-
-      const messages = await readInstagramOutgoingMessages(organization.id);
-      expect(messages).toHaveLength(2);
-      expect(messages[0]).toMatchObject({
-        status: 'sent',
-        reason: null,
-        instagram_message_id: 'mid.broadcast-echo',
+        // A second proof — the same echo again, then her tap — changes nothing.
+        await echo('mid.broadcast-echo');
+        expect(await tap(message.public_id)).toBe(false);
+        expect(await readInstagramOutgoingMessages(organization.id)).toHaveLength(2);
+        expect(await sentNumber(broadcast.id)).toBe(1);
+        expect(await threadMessages()).toHaveLength(1);
+        expect(await dmsSent()).toBe(1);
       });
-      expect(messages[1]).toMatchObject({
-        broadcast_id: broadcast.id,
-        message_number: 2,
-        status: 'waiting',
+
+      it('an automation DM proved sent by Meta’s id written late reaches its run, the thread and dms_sent once (writeProviderMessageId)', async () => {
+        const message = await unknownAutomationMessage();
+        const call = await insertCall(message);
+        const recordId = () =>
+          messageService.recordProviderMessageId({
+            scope: scope(),
+            key: keyOf(message),
+            attempt: { organizationId: organization.id, id: call.id, startedAt: call.started_at },
+            channelAccountId: account.channel_account_id,
+            providerMessageId: 'mid.late-id',
+          });
+
+        expect(await recordId()).toBe('written');
+
+        expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.late-id',
+        });
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+        expect(recordRunMessageResult.mock.calls[0]?.[0]).toMatchObject({
+          messagePublicId: message.public_id,
+          result: 'sent',
+        });
+        expect(await threadMessages()).toEqual([
+          {
+            sender_type: 'automation',
+            instagram_outgoing_message_id: String(message.id),
+            text: null,
+          },
+        ]);
+        expect(await dmsSent()).toBe(1);
+
+        expect(await recordId()).toBe('kept');
+        expect(await echo('mid.late-id')).not.toBe('duplicate');
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+        expect(await threadMessages()).toHaveLength(1);
+        expect(await dmsSent()).toBe(1);
       });
-      expect(await readRecipient(broadcast.id)).toMatchObject({ status: 'sent', reason: null });
-      expect((await readRecipient(broadcast.id)).sent_at).not.toBeNull();
-      expect(await sentNumber(broadcast.id)).toBe(1);
-      expect(await threadMessages()).toEqual([
-        {
-          sender_type: 'broadcast',
-          instagram_outgoing_message_id: String(message.id),
-          // No text is stored for a message proved sent late.
-          text: null,
-        },
-      ]);
-      expect(await dmsSent()).toBe(1);
-      expect(recordRunMessageResult).not.toHaveBeenCalled();
 
-      // A second proof — the same echo again, then her tap — changes nothing.
-      await echo('mid.broadcast-echo');
-      expect(await tap(message.public_id)).toBe(false);
-      expect(await readInstagramOutgoingMessages(organization.id)).toHaveLength(2);
-      expect(await sentNumber(broadcast.id)).toBe(1);
-      expect(await threadMessages()).toHaveLength(1);
-      expect(await dmsSent()).toBe(1);
-    });
+      it('an automation DM proved sent by her tap reaches the thread and dms_sent, the run is not told; a second tap changes nothing', async () => {
+        const message = await unknownAutomationMessage();
 
-    it('an automation DM proved sent by Meta’s id written late reaches its run, the thread and dms_sent once (writeProviderMessageId)', async () => {
-      const message = await unknownAutomationMessage();
-      const call = await insertCall(message);
-      const recordId = () =>
-        messageService.recordProviderMessageId({
-          scope: scope(),
-          key: keyOf(message),
-          attempt: { organizationId: organization.id, id: call.id, startedAt: call.started_at },
+        expect(await tap(message.public_id)).toBe(true);
+
+        expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
+        // Her tap is the engine's own input in the same unit.
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
+        expect(await threadMessages()).toEqual([
+          {
+            sender_type: 'automation',
+            instagram_outgoing_message_id: String(message.id),
+            text: null,
+          },
+        ]);
+        expect(await dmsSent()).toBe(1);
+
+        expect(await tap(message.public_id)).toBe(false);
+        expect(await threadMessages()).toHaveLength(1);
+        expect(await dmsSent()).toBe(1);
+      });
+
+      it('a stuck send the repair settles sent by Meta’s id, with no text, still reaches the thread and dms_sent', async () => {
+        const automation = await insertAutomation({
+          organizationId: organization.id,
           channelAccountId: account.channel_account_id,
-          providerMessageId: 'mid.late-id',
+          status: 'live',
+        });
+        const run = await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+        const message = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          status: 'sending',
+          reason: null,
+          sending_at: new Date(Date.now() - 180_000),
         });
 
-      expect(await recordId()).toBe('written');
+        const saved = await messageService.saveSendResult({
+          scope: scope(),
+          key: keyOf(message),
+          attempt: null,
+          status: 'sent',
+          reason: null,
+          instagramMessageId: 'mid.repair',
+          errorCode: null,
+          errorSubcode: null,
+          resultGroup: 'sent',
+          httpStatus: null,
+          durationMilliseconds: null,
+        });
 
-      expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
-        status: 'sent',
-        instagram_message_id: 'mid.late-id',
+        expect(saved?.status).toBe('sent');
+        expect(await threadMessages()).toEqual([
+          {
+            sender_type: 'automation',
+            instagram_outgoing_message_id: String(message.id),
+            text: null,
+          },
+        ]);
+        expect(await dmsSent()).toBe(1);
       });
-      expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
-      expect(recordRunMessageResult.mock.calls[0]?.[0]).toMatchObject({
-        messagePublicId: message.public_id,
-        result: 'sent',
-      });
-      expect(await threadMessages()).toEqual([
-        {
-          sender_type: 'automation',
-          instagram_outgoing_message_id: String(message.id),
-          text: null,
-        },
-      ]);
-      expect(await dmsSent()).toBe(1);
-
-      expect(await recordId()).toBe('kept');
-      expect(await echo('mid.late-id')).not.toBe('duplicate');
-      expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
-      expect(await threadMessages()).toHaveLength(1);
-      expect(await dmsSent()).toBe(1);
-    });
-
-    it('an automation DM proved sent by her tap reaches the thread and dms_sent, the run is not told; a second tap changes nothing', async () => {
-      const message = await unknownAutomationMessage();
-
-      expect(await tap(message.public_id)).toBe(true);
-
-      expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
-      // Her tap is the engine's own input in the same unit.
-      expect(recordRunMessageResult).not.toHaveBeenCalled();
-      expect(await threadMessages()).toEqual([
-        {
-          sender_type: 'automation',
-          instagram_outgoing_message_id: String(message.id),
-          text: null,
-        },
-      ]);
-      expect(await dmsSent()).toBe(1);
-
-      expect(await tap(message.public_id)).toBe(false);
-      expect(await threadMessages()).toHaveLength(1);
-      expect(await dmsSent()).toBe(1);
-    });
-
-    it('a stuck send the repair settles sent by Meta’s id, with no text, still reaches the thread and dms_sent', async () => {
-      const automation = await insertAutomation({
-        organizationId: organization.id,
-        channelAccountId: account.channel_account_id,
-        status: 'live',
-      });
-      const run = await insertAutomationRun({
-        organizationId: organization.id,
-        automationId: automation.id,
-        contactId: contact.id,
-      });
-      const message = await insertInstagramOutgoingMessage({
-        run,
-        channelAccountId: account.channel_account_id,
-        status: 'sending',
-        reason: null,
-        sending_at: new Date(Date.now() - 180_000),
-      });
-
-      const saved = await messageService.saveSendResult({
-        scope: scope(),
-        key: keyOf(message),
-        attempt: null,
-        status: 'sent',
-        reason: null,
-        instagramMessageId: 'mid.repair',
-        errorCode: null,
-        errorSubcode: null,
-        resultGroup: 'sent',
-        httpStatus: null,
-        durationMilliseconds: null,
-      });
-
-      expect(saved?.status).toBe('sent');
-      expect(await threadMessages()).toEqual([
-        {
-          sender_type: 'automation',
-          instagram_outgoing_message_id: String(message.id),
-          text: null,
-        },
-      ]);
-      expect(await dmsSent()).toBe(1);
-    });
+    },
   });
 });

@@ -1,6 +1,7 @@
 import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import {
   eraseContactRow,
@@ -228,29 +229,28 @@ describe('InstagramFastLaneRules (database)', () => {
   });
 
   it.each([false, true])(
-    'two tickets for one waiting message (an old-format id and a new one) send it once: the claim takes the row once (fix-instagram-automation-test-run routes-final § 1.10; SEND_FENCE_ENABLED %s)',
-    async (isFenceOn) => {
-      const isFenced = env.SEND_FENCE_ENABLED;
-      env.SEND_FENCE_ENABLED = isFenceOn;
-      try {
-        const contact = await contactWith();
-        const message = await waitingFast({ contactId: contact.id, message: { asks: 1 } });
-        // One Meta answer only: a second send would find no nock and fail the test.
-        const meta = metaSends([{ status: 200, body: { message_id: 'mid.once' } }]);
-        await harness.fast(message);
-        await harness.fast(message);
-        expect(meta.isDone()).toBe(true);
-        expect(await messageOf(message.public_id)).toMatchObject({ status: 'sent' });
-        const [attempts] = await operatorQuery<{ count: number }[]>`
+    'two tickets for one waiting message (an old-format id and a new one) send it once: the claim takes the row once (fix-instagram-automation-test-run routes-final § 1.10; hardening flags on: %s)',
+    async (isOn) => {
+      await withHardeningFlags({
+        isOn,
+        run: async () => {
+          const contact = await contactWith();
+          const message = await waitingFast({ contactId: contact.id, message: { asks: 1 } });
+          // One Meta answer only: a second send would find no nock and fail the test.
+          const meta = metaSends([{ status: 200, body: { message_id: 'mid.once' } }]);
+          await harness.fast(message);
+          await harness.fast(message);
+          expect(meta.isDone()).toBe(true);
+          expect(await messageOf(message.public_id)).toMatchObject({ status: 'sent' });
+          const [attempts] = await operatorQuery<{ count: number }[]>`
           SELECT count(*)::int AS count FROM app.instagram_send_attempts
           WHERE organization_id = ${organization.id}`;
-        expect(attempts?.count).toBe(1);
-        expect(harness.recorded).toEqual([
-          expect.objectContaining({ step: 'messages', result: 'sent' }),
-        ]);
-      } finally {
-        env.SEND_FENCE_ENABLED = isFenced;
-      }
+          expect(attempts?.count).toBe(1);
+          expect(harness.recorded).toEqual([
+            expect.objectContaining({ step: 'messages', result: 'sent' }),
+          ]);
+        },
+      });
     },
   );
 

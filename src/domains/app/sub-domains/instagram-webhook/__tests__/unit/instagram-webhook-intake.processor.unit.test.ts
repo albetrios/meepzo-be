@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 
 const { contextCalls } = vi.hoisted(() => ({ contextCalls: { count: 0 } }));
 
@@ -30,7 +31,6 @@ import {
 import { InstagramWebhookEventPermanentError } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS } from '@/shared/constants/instagram.constants.js';
-import { env } from '@/shared/config/env.config.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 
 /**
@@ -475,21 +475,10 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
   });
 });
 
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
-
-describe.each([false, true])(
-  'processInstagramWebhookIntakeJob — a skipped event of hers still counts for her broadcast (fix-instagram-automation-test-run WH3) — hardening flags on: %s',
-  (isOn) => {
-    const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+describeWithHardeningFlags({
+  title:
+    'processInstagramWebhookIntakeJob — a skipped event of hers still counts for her broadcast (fix-instagram-automation-test-run WH3)',
+  body: (isOn) => {
     const broadcastPublicId = generatePublicId('broadcast');
     const messagePublicId = generatePublicId('instagramMessage');
     let broadcasts: {
@@ -501,7 +490,6 @@ describe.each([false, true])(
     let markTappedMessageSent: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
-      for (const flag of HARDENING_FLAGS) env[flag] = isOn;
       broadcasts = {
         recordContactReply: vi.fn(async () => 1),
         handleChatOpened: vi.fn(async () => 1),
@@ -514,10 +502,6 @@ describe.each([false, true])(
         broadcastRecipientService: broadcasts,
         instagramOutgoingMessageService: { ...messages, markTappedMessageSent },
       } as unknown as InstagramWebhookIntakeServices;
-    });
-
-    afterEach(() => {
-      for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
     });
 
     function switchAutomationsOff() {
@@ -660,7 +644,7 @@ describe.each([false, true])(
       },
     );
   },
-);
+});
 
 describe('processInstagramWebhookIntakeJob — around the transaction (WH12, S11, WH25)', () => {
   it('a new contact’s profile read is handed to a task after the commit, never read here', async () => {
@@ -1042,19 +1026,9 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     expect(engine.startMentionRun).not.toHaveBeenCalled();
   });
 
-  describe.each([false, true])(
-    "Meta's answer without the mentioned field (fix-instagram-automation-test-run WH4) — hardening flags on: %s",
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title: "Meta's answer without the mentioned field (fix-instagram-automation-test-run WH4)",
+    body: () => {
       it.each([
         { kind: 'caption', value: { media_id: MEDIA } },
         { kind: 'comment', value: { media_id: MEDIA, comment_id: COMMENT } },
@@ -1087,7 +1061,7 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
         },
       );
     },
-  );
+  });
 });
 
 describe('processInstagramWebhookIntakeJob — a story insight (feat-instagram-insights WC-3, ROUTE row R9)', () => {

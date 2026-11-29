@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
-import { env } from '@/shared/config/env.config.js';
 import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
@@ -34,17 +34,6 @@ const EMAIL_WORDINGS = [
   'Drop your email',
   'Which email is yours?',
 ];
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /** One comment as route 175 answers it — the fields these flows read. */
 interface CommentAnswer {
@@ -378,19 +367,9 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       expect(driver.calls[2]?.body).toMatchObject({ hide: 'true' });
     });
 
-    describe.each([false, true])(
-      'the comment inbox after the automation answered (fix-instagram-automation-test-run) — hardening flags on: %s',
-      (isOn) => {
-        const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-        beforeEach(() => {
-          for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-        });
-
-        afterEach(() => {
-          for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-        });
-
+    describeWithHardeningFlags({
+      title: 'the comment inbox after the automation answered (fix-instagram-automation-test-run)',
+      body: () => {
         /** Route 175's page of the connected account. */
         async function listComments(): Promise<CommentAnswer[]> {
           const response = await injectAuthenticated(app, {
@@ -447,7 +426,7 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
           expect(shown).toMatchObject({ is_hidden: false });
         });
       },
-    );
+    });
 
     it('a hide that fails leaves her DM and the public reply as they are (AC-19.8)', async () => {
       const automation = await hidingGuide();

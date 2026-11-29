@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { env } from '@/shared/config/env.config.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   META_GRAPH_BASE_URL,
@@ -36,17 +36,6 @@ import {
   InstagramCommentService,
   type InstagramCommentServiceDependencies,
 } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /** The comment object as the routes answer it (routes-final § 1.6). */
 interface CommentAnswer {
@@ -410,19 +399,9 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     ).toHaveLength(1);
   });
 
-  describe.each([false, true])(
-    'the automation hid it (fix-instagram-automation-test-run IA1) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title: 'the automation hid it (fix-instagram-automation-test-run IA1)',
+    body: () => {
       /** The comment service's automation hide, in the organization's own job unit. */
       function recordAutomationHide({
         instagramCommentId,
@@ -504,7 +483,7 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
         expect(await readComment(deleted.publicId)).toMatchObject({ is_hidden: false });
       });
     },
-  );
+  });
 
   it('deletes through Meta, leaves the list, and answers 404 after (179)', async () => {
     const comment = await insertComment();

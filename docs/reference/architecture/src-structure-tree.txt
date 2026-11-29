@@ -3152,12 +3152,14 @@ src/
     ├── helpers/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── hardening-flags.helper.unit.test.ts
     │   │   │   ├── test-api-prefix.helper.unit.test.ts
     │   │   │   └── test-http-inject.helper.unit.test.ts
     │   ├── audit-log-partition.helper.ts
     │   ├── database-context-mock.helper.ts
     │   ├── fast-check-property.util.ts
     │   ├── git-repository.helper.ts
+    │   ├── hardening-flags.helper.ts
     │   ├── harness-provider-env.ts
     │   ├── idempotency-entry.helper.ts
     │   ├── iteration-repository.helper.ts

@@ -61,6 +61,7 @@ import {
 } from '@/shared/utils/security/sensitive-redaction.util.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { z } from 'zod';
 
 import accountInsightsSuccessFixture from './fixtures/meta-graph/account-insights.success.response.json' with {
@@ -963,213 +964,217 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
     });
   });
 
-  describe("Meta's documented answers for the comment, Live, message-access and ad readers (fix-instagram-automation-test-run IA6)", () => {
-    const COMMENT_FIELDS = 'id,text,timestamp,username,from,parent_id';
-    /** An IG Comment as Meta's pages print it: a digit id, an ISO 8601 `+0000` time. */
-    const CommentNodeContractSchema = z
-      .object({
-        id: z.string().regex(/^\d+$/),
-        timestamp: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+0000$/),
-      })
-      .loose();
-
-    test("a post's comments page is Meta's sample verbatim: the items as sent, no paging (unverified) → no next page", async () => {
-      z.object({ data: z.array(CommentNodeContractSchema) })
-        .strict()
-        .parse(mediaCommentsSuccessFixture);
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
-        .query({
-          fields: COMMENT_FIELDS,
-          limit: String(INSTAGRAM_COMMENT_PAGE_SIZE),
-          ...appSecretProofQuery(),
+  describeWithHardeningFlags({
+    title:
+      "Meta's documented answers for the comment, Live, message-access and ad readers (fix-instagram-automation-test-run IA6)",
+    body: () => {
+      const COMMENT_FIELDS = 'id,text,timestamp,username,from,parent_id';
+      /** An IG Comment as Meta's pages print it: a digit id, an ISO 8601 `+0000` time. */
+      const CommentNodeContractSchema = z
+        .object({
+          id: z.string().regex(/^\d+$/),
+          timestamp: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+0000$/),
         })
-        .reply(200, mediaCommentsSuccessFixture);
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
-        .query({
-          fields: `${COMMENT_FIELDS},replies{${COMMENT_FIELDS}}`,
-          limit: '50',
+        .loose();
+
+      test("a post's comments page is Meta's sample verbatim: the items as sent, no paging (unverified) → no next page", async () => {
+        z.object({ data: z.array(CommentNodeContractSchema) })
+          .strict()
+          .parse(mediaCommentsSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
+          .query({
+            fields: COMMENT_FIELDS,
+            limit: String(INSTAGRAM_COMMENT_PAGE_SIZE),
+            ...appSecretProofQuery(),
+          })
+          .reply(200, mediaCommentsSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
+          .query({
+            fields: `${COMMENT_FIELDS},replies{${COMMENT_FIELDS}}`,
+            limit: '50',
+            after: 'QVFIUmNvbW1lbnRz',
+            ...appSecretProofQuery(),
+          })
+          .reply(200, { data: [{ text: 'no id' }, ...mediaCommentsSuccessFixture.data] });
+
+        const firstPage = await listInstagramMediaComments({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramMediaId: '17895695668004550',
+          isRepliesIncluded: false,
+        });
+        const repliesPage = await listInstagramMediaComments({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramMediaId: '17895695668004550',
+          isRepliesIncluded: true,
           after: 'QVFIUmNvbW1lbnRz',
+        });
+
+        // No username, from or parent_id in Meta's sample: the item is kept as sent.
+        expect(firstPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
+        // An item without an id is dropped.
+        expect(repliesPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
+      });
+
+      test("one comment's time is read from Meta's IG Comment answer; no timestamp reads null", async () => {
+        CommentNodeContractSchema.parse(commentSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
+          .query({ fields: 'timestamp', ...appSecretProofQuery() })
+          .reply(200, commentSuccessFixture)
+          .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
+          .query({ fields: 'timestamp', ...appSecretProofQuery() })
+          .reply(200, { id: commentSuccessFixture.id });
+        const read = () =>
+          readInstagramCommentTime({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramCommentId: commentSuccessFixture.id,
+          });
+
+        expect(await read()).toEqual(new Date('2017-05-19T23:27:28.000Z'));
+        expect(await read()).toBeNull();
+      });
+
+      test("one comment's hidden flag is read from Meta's IG Comment answer: false, true, absent → shown; no id → outage", async () => {
+        z.object({ id: z.string().regex(/^\d+$/), hidden: z.boolean() })
+          .loose()
+          .parse(commentSuccessFixture);
+        const commentPath = `${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`;
+        const commentQuery = { fields: 'id,hidden', ...appSecretProofQuery() };
+        graphWithAccountToken()
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, commentSuccessFixture)
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { ...commentSuccessFixture, hidden: true })
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { id: commentSuccessFixture.id })
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { hidden: true });
+        const read = () =>
+          readInstagramComment({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramCommentId: commentSuccessFixture.id,
+          });
+
+        expect(await read()).toEqual({ isHidden: false });
+        expect(await read()).toEqual({ isHidden: true });
+        expect(await read()).toEqual({ isHidden: false });
+        await expect(read()).rejects.toMatchObject({ errorClass: 'outage' });
+      });
+
+      test("the Lives on air are read from Meta's live_media answer; its empty paging object → no next page", async () => {
+        z.object({
+          data: z.array(
+            z
+              .object({
+                id: z.string().regex(/^\d+$/),
+                media_type: z.literal('BROADCAST'),
+                media_product_type: z.literal('LIVE'),
+              })
+              .loose(),
+          ),
+          paging: z.object({}).loose(),
+        }).parse(liveMediaSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
+          .query({ fields: 'id', limit: '25', ...appSecretProofQuery() })
+          .reply(200, liveMediaSuccessFixture)
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
+          .query(true)
+          .reply(200, { data: [] });
+        const read = () =>
+          listInstagramLiveMedia({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            limit: 25,
+          });
+
+        expect(await read()).toEqual({ items: liveMediaSuccessFixture.data, nextCursor: null });
+        // No Live on air: an empty list, never a failure.
+        expect(await read()).toEqual({ items: [], nextCursor: null });
+      });
+
+      test("the message-access probe: an answer → on; 200 and 10 / 2534077 (unverified, not in Meta's docs) → off; another refusal → unknown; a dead token is thrown", async () => {
+        GraphErrorEnvelopeContractSchema.parse(graphErrorMessageAccessDisabledFixture);
+        GraphErrorEnvelopeContractSchema.parse(graphErrorMessagingUnavailableFixture);
+        const conversationsPath = `${GRAPH_VERSION_PATH}/${APP_USER_ID}/conversations`;
+        const probeQuery = {
+          platform: 'instagram',
+          limit: '1',
+          fields: 'id',
           ...appSecretProofQuery(),
-        })
-        .reply(200, { data: [{ text: 'no id' }, ...mediaCommentsSuccessFixture.data] });
+        };
+        graphWithAccountToken()
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(200, conversationsSuccessFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(403, graphErrorMessageAccessDisabledFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorMessagingUnavailableFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorOutsideMessagingWindowFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorRecipientNotFoundFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(401, graphErrorTokenExpiredFixture);
+        recordLoggedText();
+        const probe = () =>
+          probeInstagramMessageAccess({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+          });
 
-      const firstPage = await listInstagramMediaComments({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramMediaId: '17895695668004550',
-        isRepliesIncluded: false,
+        expect(await probe()).toBe('on');
+        expect(await probe()).toBe('off');
+        expect(await probe()).toBe('off');
+        // Code 10 with another subcode is not message access off.
+        expect(await probe()).toBe('unknown');
+        expect(await probe()).toBe('unknown');
+        await expect(probe()).rejects.toMatchObject({ instagramErrorCode: 190 });
       });
-      const repliesPage = await listInstagramMediaComments({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramMediaId: '17895695668004550',
-        isRepliesIncluded: true,
-        after: 'QVFIUmNvbW1lbnRz',
+
+      test("the ad's Instagram post is read from creative.effective_instagram_media_id (a numeric string); no creative or no post → null", async () => {
+        z.object({
+          id: z.string().regex(/^\d+$/),
+          creative: z.object({ effective_instagram_media_id: z.string().regex(/^\d+$/) }).loose(),
+        }).parse(adCreativeSuccessFixture);
+        const adPath = `${GRAPH_VERSION_PATH}/${adCreativeSuccessFixture.id}`;
+        const adQuery = {
+          fields: 'creative{effective_instagram_media_id}',
+          ...appSecretProofQuery(),
+        };
+        graphWithAccountToken()
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, adCreativeSuccessFixture)
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, { id: adCreativeSuccessFixture.id, creative: { id: '120200000000000101' } })
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, { id: adCreativeSuccessFixture.id });
+        const read = () =>
+          readMetaAdInstagramMediaId({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            adId: adCreativeSuccessFixture.id,
+          });
+
+        expect(await read()).toBe(adCreativeSuccessFixture.creative.effective_instagram_media_id);
+        expect(await read()).toBeNull();
+        expect(await read()).toBeNull();
       });
-
-      // No username, from or parent_id in Meta's sample: the item is kept as sent.
-      expect(firstPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
-      // An item without an id is dropped.
-      expect(repliesPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
-    });
-
-    test("one comment's time is read from Meta's IG Comment answer; no timestamp reads null", async () => {
-      CommentNodeContractSchema.parse(commentSuccessFixture);
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
-        .query({ fields: 'timestamp', ...appSecretProofQuery() })
-        .reply(200, commentSuccessFixture)
-        .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
-        .query({ fields: 'timestamp', ...appSecretProofQuery() })
-        .reply(200, { id: commentSuccessFixture.id });
-      const read = () =>
-        readInstagramCommentTime({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramCommentId: commentSuccessFixture.id,
-        });
-
-      expect(await read()).toEqual(new Date('2017-05-19T23:27:28.000Z'));
-      expect(await read()).toBeNull();
-    });
-
-    test("one comment's hidden flag is read from Meta's IG Comment answer: false, true, absent → shown; no id → outage", async () => {
-      z.object({ id: z.string().regex(/^\d+$/), hidden: z.boolean() })
-        .loose()
-        .parse(commentSuccessFixture);
-      const commentPath = `${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`;
-      const commentQuery = { fields: 'id,hidden', ...appSecretProofQuery() };
-      graphWithAccountToken()
-        .get(commentPath)
-        .query(commentQuery)
-        .reply(200, commentSuccessFixture)
-        .get(commentPath)
-        .query(commentQuery)
-        .reply(200, { ...commentSuccessFixture, hidden: true })
-        .get(commentPath)
-        .query(commentQuery)
-        .reply(200, { id: commentSuccessFixture.id })
-        .get(commentPath)
-        .query(commentQuery)
-        .reply(200, { hidden: true });
-      const read = () =>
-        readInstagramComment({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramCommentId: commentSuccessFixture.id,
-        });
-
-      expect(await read()).toEqual({ isHidden: false });
-      expect(await read()).toEqual({ isHidden: true });
-      expect(await read()).toEqual({ isHidden: false });
-      await expect(read()).rejects.toMatchObject({ errorClass: 'outage' });
-    });
-
-    test("the Lives on air are read from Meta's live_media answer; its empty paging object → no next page", async () => {
-      z.object({
-        data: z.array(
-          z
-            .object({
-              id: z.string().regex(/^\d+$/),
-              media_type: z.literal('BROADCAST'),
-              media_product_type: z.literal('LIVE'),
-            })
-            .loose(),
-        ),
-        paging: z.object({}).loose(),
-      }).parse(liveMediaSuccessFixture);
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
-        .query({ fields: 'id', limit: '25', ...appSecretProofQuery() })
-        .reply(200, liveMediaSuccessFixture)
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
-        .query(true)
-        .reply(200, { data: [] });
-      const read = () =>
-        listInstagramLiveMedia({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramUserId: APP_USER_ID,
-          limit: 25,
-        });
-
-      expect(await read()).toEqual({ items: liveMediaSuccessFixture.data, nextCursor: null });
-      // No Live on air: an empty list, never a failure.
-      expect(await read()).toEqual({ items: [], nextCursor: null });
-    });
-
-    test("the message-access probe: an answer → on; 200 and 10 / 2534077 (unverified, not in Meta's docs) → off; another refusal → unknown; a dead token is thrown", async () => {
-      GraphErrorEnvelopeContractSchema.parse(graphErrorMessageAccessDisabledFixture);
-      GraphErrorEnvelopeContractSchema.parse(graphErrorMessagingUnavailableFixture);
-      const conversationsPath = `${GRAPH_VERSION_PATH}/${APP_USER_ID}/conversations`;
-      const probeQuery = {
-        platform: 'instagram',
-        limit: '1',
-        fields: 'id',
-        ...appSecretProofQuery(),
-      };
-      graphWithAccountToken()
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(200, conversationsSuccessFixture)
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(403, graphErrorMessageAccessDisabledFixture)
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(400, graphErrorMessagingUnavailableFixture)
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(400, graphErrorOutsideMessagingWindowFixture)
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(400, graphErrorRecipientNotFoundFixture)
-        .get(conversationsPath)
-        .query(probeQuery)
-        .reply(401, graphErrorTokenExpiredFixture);
-      recordLoggedText();
-      const probe = () =>
-        probeInstagramMessageAccess({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramUserId: APP_USER_ID,
-        });
-
-      expect(await probe()).toBe('on');
-      expect(await probe()).toBe('off');
-      expect(await probe()).toBe('off');
-      // Code 10 with another subcode is not message access off.
-      expect(await probe()).toBe('unknown');
-      expect(await probe()).toBe('unknown');
-      await expect(probe()).rejects.toMatchObject({ instagramErrorCode: 190 });
-    });
-
-    test("the ad's Instagram post is read from creative.effective_instagram_media_id (a numeric string); no creative or no post → null", async () => {
-      z.object({
-        id: z.string().regex(/^\d+$/),
-        creative: z.object({ effective_instagram_media_id: z.string().regex(/^\d+$/) }).loose(),
-      }).parse(adCreativeSuccessFixture);
-      const adPath = `${GRAPH_VERSION_PATH}/${adCreativeSuccessFixture.id}`;
-      const adQuery = {
-        fields: 'creative{effective_instagram_media_id}',
-        ...appSecretProofQuery(),
-      };
-      graphWithAccountToken()
-        .get(adPath)
-        .query(adQuery)
-        .reply(200, adCreativeSuccessFixture)
-        .get(adPath)
-        .query(adQuery)
-        .reply(200, { id: adCreativeSuccessFixture.id, creative: { id: '120200000000000101' } })
-        .get(adPath)
-        .query(adQuery)
-        .reply(200, { id: adCreativeSuccessFixture.id });
-      const read = () =>
-        readMetaAdInstagramMediaId({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          adId: adCreativeSuccessFixture.id,
-        });
-
-      expect(await read()).toBe(adCreativeSuccessFixture.creative.effective_instagram_media_id);
-      expect(await read()).toBeNull();
-      expect(await read()).toBeNull();
-    });
+    },
   });
 
   describe('the conversations read (P358)', () => {
@@ -1223,50 +1228,53 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
     });
   });
 
-  describe('the webhook subscription read (WC-25)', () => {
-    test("Meta's subscribed_apps answer keys each app by app_id: ours is found and its fields read (fix-instagram-automation-test-run IA4)", async () => {
-      z.object({
-        data: z.array(
-          z.object({
-            app_id: z.string().regex(/^\d+$/),
-            subscribed_fields: z.array(z.string().min(1)),
+  describeWithHardeningFlags({
+    title: 'the webhook subscription read (WC-25; fix-instagram-automation-test-run IA4)',
+    body: () => {
+      test("Meta's subscribed_apps answer keys each app by app_id: ours is found and its fields read (fix-instagram-automation-test-run IA4)", async () => {
+        z.object({
+          data: z.array(
+            z.object({
+              app_id: z.string().regex(/^\d+$/),
+              subscribed_fields: z.array(z.string().min(1)),
+            }),
+          ),
+        }).parse(subscribedAppsReadFixture);
+        const [ours] = subscribedAppsReadFixture.data;
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, subscribedAppsReadFixture);
+
+        await expect(
+          readInstagramWebhookSubscribedFields({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            appId: String(ours?.app_id),
           }),
-        ),
-      }).parse(subscribedAppsReadFixture);
-      const [ours] = subscribedAppsReadFixture.data;
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-        .query(appSecretProofQuery())
-        .reply(200, subscribedAppsReadFixture);
+        ).resolves.toEqual(ours?.subscribed_fields);
+      });
 
-      await expect(
-        readInstagramWebhookSubscribedFields({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramUserId: APP_USER_ID,
-          appId: String(ours?.app_id),
-        }),
-      ).resolves.toEqual(ours?.subscribed_fields);
-    });
+      test("the GET is not in Meta's docs (unverified): no entry of ours, or one without subscribed_fields, reads as nothing subscribed (IA6)", async () => {
+        const [ours] = subscribedAppsReadFixture.data;
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, { data: [] })
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, { data: [{ app_id: ours?.app_id }] });
+        const read = () =>
+          readInstagramWebhookSubscribedFields({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            appId: String(ours?.app_id),
+          });
 
-    test("the GET is not in Meta's docs (unverified): no entry of ours, or one without subscribed_fields, reads as nothing subscribed (IA6)", async () => {
-      const [ours] = subscribedAppsReadFixture.data;
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-        .query(appSecretProofQuery())
-        .reply(200, { data: [] })
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-        .query(appSecretProofQuery())
-        .reply(200, { data: [{ app_id: ours?.app_id }] });
-      const read = () =>
-        readInstagramWebhookSubscribedFields({
-          encryptedAccessToken: encryptedAccountAccessToken,
-          instagramUserId: APP_USER_ID,
-          appId: String(ours?.app_id),
-        });
-
-      expect(await read()).toEqual([]);
-      expect(await read()).toEqual([]);
-    });
+        expect(await read()).toEqual([]);
+        expect(await read()).toEqual([]);
+      });
+    },
   });
 
   describe('the writes', () => {

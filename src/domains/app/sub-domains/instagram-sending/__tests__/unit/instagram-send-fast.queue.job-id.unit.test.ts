@@ -1,22 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { instagramSendFastMessageJobId } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
 
 /**
  * The fast ticket's job id (fix-dm-engine-hardening SNM9): a reopened message's id carries its
- * reopen counter whatever `SEND_FENCE_ENABLED` says (fix-instagram-automation-test-run SN2, D2).
+ * reopen counter whatever the hardening flags say, `SEND_FENCE_ENABLED` included
+ * (fix-instagram-automation-test-run SN2, D2).
  */
-describe('instagramSendFastMessageJobId (fix-dm-engine-hardening SNM9)', () => {
-  const isFenced = env.SEND_FENCE_ENABLED;
-
-  afterEach(() => {
-    env.SEND_FENCE_ENABLED = isFenced;
-  });
-
-  it.each([false, true])(
-    'gives each reopen of a message its own ticket id (SEND_FENCE_ENABLED %s)',
-    (isFenceOn) => {
-      env.SEND_FENCE_ENABLED = isFenceOn;
+describeWithHardeningFlags({
+  title: 'instagramSendFastMessageJobId (fix-dm-engine-hardening SNM9)',
+  body: () => {
+    it('gives each reopen of a message its own ticket id', () => {
       const first = instagramSendFastMessageJobId({ instagramMessagePublicId: 'igm_a', tries: 0 });
       const unopened = instagramSendFastMessageJobId({
         instagramMessagePublicId: 'igm_a',
@@ -37,6 +31,6 @@ describe('instagramSendFastMessageJobId (fix-dm-engine-hardening SNM9)', () => {
       expect(unopened).toBe(first);
       expect(reopened).toBe('fast-igm_a-r1-0');
       expect(new Set([first, reopened, reopenedAgain]).size).toBe(3);
-    },
-  );
+    });
+  },
 });

@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -10,6 +9,7 @@ import { createTestSubscription } from '@/domains/billing/__tests__/factories/su
 import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { nextInstagramObjectId } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
@@ -18,17 +18,6 @@ import { InstagramCommentFlow, type TestInstagramPerson } from './instagram-comm
 import { InstagramSendDriver } from './instagram-send-flow.helper.js';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
-
-/** The DM-engine hardening flags: every case runs with them at their default (off) and on. */
-const HARDENING_FLAGS = [
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-  'BACKLOG_ALERTS_ENABLED',
-] as const;
 
 /** A hello with a "Send it" button, then one message. */
 function helloSteps(text: string) {
@@ -49,14 +38,13 @@ function helloSteps(text: string) {
  * returns it. A comment's comment log keeps its own `once_per_post`. Signed to route 17, taken in by
  * intake, answered through the app's real sending port; only Instagram is faked (nock).
  */
-describe.each([false, true])(
-  'Flow — a held start keeps its reason on the event (hardening flags %s) (e2e)',
-  (isHardeningOn) => {
+describeWithHardeningFlags({
+  title: 'Flow — a held start keeps its reason on the event (e2e)',
+  body: () => {
     let app: FastifyInstance;
     let flow: InstagramCommentFlow;
     let driver: InstagramSendDriver;
     let riya: TestInstagramPerson;
-    const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
 
     beforeAll(async () => {
       ({ app } = await createTestApp());
@@ -64,12 +52,10 @@ describe.each([false, true])(
     });
 
     afterAll(async () => {
-      for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
       await app.close();
     });
 
     beforeEach(async () => {
-      for (const flag of HARDENING_FLAGS) env[flag] = isHardeningOn;
       await cleanupDatabase();
       await seedAllPermissions();
       flow = await InstagramCommentFlow.open(app, { sending: 'app' });
@@ -198,4 +184,4 @@ describe.each([false, true])(
       });
     });
   },
-);
+});

@@ -1,6 +1,6 @@
 import { Queue } from 'bullmq';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -43,17 +43,6 @@ import {
 } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /**
  * The team inbox's upkeep duty (feat-instagram-inbox ROUTE row R11 — WC-6, WC-10, WC-11, WC-12)
@@ -284,22 +273,13 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
       { organizationPublicId: organization.public_id, messagePublicId: late.publicId },
     ]);
   });
-  describe.each([false, true])(
-    'the idle release wakes her held DMs (fix-instagram-automation-test-run IA2) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+  describeWithHardeningFlags({
+    title: 'the idle release wakes her held DMs (fix-instagram-automation-test-run IA2)',
+    body: () => {
       const laneService = new InstagramSendLaneService(
         new InstagramSendLaneRepository(),
         new InstagramSendStopRepository(),
       );
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
 
       afterAll(async () => {
         await closeInstagramSendFastQueue();
@@ -448,5 +428,5 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
         expect((await conversation(again))?.taken_by).toBeNull();
       });
     },
-  );
+  });
 });

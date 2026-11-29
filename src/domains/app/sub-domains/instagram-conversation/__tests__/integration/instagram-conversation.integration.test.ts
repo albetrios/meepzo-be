@@ -2,7 +2,7 @@ import { decodeListCursor } from '@/shared/utils/http/pagination.util.js';
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -52,17 +52,6 @@ import {
 } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 
 const CONVERSATIONS_PATH = testApiPath('/app/social/instagram/conversations');
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /** The path of one conversation, or of one of its actions. */
 function conversationPath(conversationPublicId: string, action?: string): string {
@@ -541,16 +530,15 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
     });
   });
 
-  describe.each([false, true])(
-    'a release wakes her held DMs (fix-instagram-automation-test-run IA2; RC-4, RC-5) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+  describeWithHardeningFlags({
+    title: 'a release wakes her held DMs (fix-instagram-automation-test-run IA2; RC-4, RC-5)',
+    body: () => {
       let fastQueue: Queue;
       let slowQueue: Queue;
       let heldFastJobId: string;
 
+      // biome-ignore lint/suspicious/noDuplicateTestHooks: describeWithHardeningFlags declares this block's own describe; Biome cannot see it.
       beforeEach(async () => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
         fastQueue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
           connection: getBullMQConnectionOptions(),
           prefix: getBullMQKeyPrefix(),
@@ -614,7 +602,6 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       });
 
       afterEach(async () => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
         // Only this test's own jobs: other suites can leave jobs on the shared test queues.
         await (await fastQueue.getJob(heldFastJobId))?.remove();
         for (const lane of await readLaneRows(account.channel_account_id)) {
@@ -688,7 +675,7 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
         await expectHeldMessagesWoken();
       });
     },
-  );
+  });
 
   it("answers 404 instagram_conversation_not_found for another organization's conversation and leaves it unchanged", async () => {
     const otherTeam = await createInstagramTeam();

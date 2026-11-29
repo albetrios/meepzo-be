@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { setHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import {
@@ -418,10 +418,10 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
   });
 
   describe('the retried messages leave at once (fix-instagram-automation-test-run SN3; RC-9, RC-10, AC-16)', () => {
-    const isFenced = env.SEND_FENCE_ENABLED;
+    let restoreFlags: () => void = () => undefined;
 
     afterEach(() => {
-      env.SEND_FENCE_ENABLED = isFenced;
+      restoreFlags();
     });
 
     async function ticketsOf(jobIds: { fast: string; slow: string }) {
@@ -452,13 +452,13 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
     it.each(
       (['automation', 'contact'] as const).flatMap((owner) =>
         (['sleeping', 'idle'] as const).flatMap((slowLaneState) =>
-          [false, true].map((isFenceOn) => ({ owner, slowLaneState, isFenceOn })),
+          [false, true].map((isOn) => ({ owner, slowLaneState, isOn })),
         ),
       ),
     )(
-      'the $owner retry adds the fast ticket under a new id and the $slowLaneState slow lane its turn, no repair (SEND_FENCE_ENABLED $isFenceOn)',
-      async ({ owner, slowLaneState, isFenceOn }) => {
-        env.SEND_FENCE_ENABLED = isFenceOn;
+      'the $owner retry adds the fast ticket under a new id and the $slowLaneState slow lane its turn, no repair (hardening flags on: $isOn)',
+      async ({ owner, slowLaneState, isOn }) => {
+        restoreFlags = setHardeningFlags({ isOn });
         await insertLanes({
           organizationId: team.organization.id,
           channelAccountId: account.channel_account_id,

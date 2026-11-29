@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
@@ -77,16 +77,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const POST = '17900000000000001';
 
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 const OTHER_POST = '17900000000000002';
 
 /** A hello with a "sends your next step" button, one text message, the given extras. */
@@ -403,19 +393,10 @@ describe('AutomationRunService (database, recording sending port)', () => {
     ]);
   });
 
-  describe.each([false, true])(
-    'the follow check’s answer saved on her contact, Meta asked every run (fix-instagram-automation-test-run AR5) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title:
+      'the follow check’s answer saved on her contact, Meta asked every run (fix-instagram-automation-test-run AR5)',
+    body: () => {
       const followStep = {
         follow: {
           on: true,
@@ -497,21 +478,12 @@ describe('AutomationRunService (database, recording sending port)', () => {
         });
       });
     },
-  );
+  });
 
-  describe.each([false, true])(
-    'a public reply’s and a hide’s result whatever the run’s state (fix-instagram-automation-test-run AR1–AR3) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title:
+      'a public reply’s and a hide’s result whatever the run’s state (fix-instagram-automation-test-run AR1–AR3)',
+    body: () => {
       /** A comment run with its public reply and hide waiting after its hello went. */
       async function replyingRun() {
         const automation = await liveAutomation({
@@ -718,7 +690,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
         });
       });
     },
-  );
+  });
 
   it('counts runs, hello taps and typed answers per hello version in the event commit, and keeps them after the run is gone (AC-6.22)', async () => {
     const automation = await liveAutomation({

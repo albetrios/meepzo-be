@@ -1,7 +1,6 @@
 import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
-import { env } from '@/shared/config/env.config.js';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -11,6 +10,7 @@ import {
   instagramSendLaneTurnJobId,
 } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import {
   META_GRAPH_BASE_URL,
@@ -59,17 +59,6 @@ function graphError(code: number, errorSubcode?: number) {
 }
 
 let accountSequence = 0;
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /**
  * Route 154 — `POST /social/instagram/accounts/{channel_account_id}/message-access-checks`
@@ -191,19 +180,9 @@ describe('Instagram message-access check (route 154)', () => {
     ).toBe(true);
   });
 
-  describe.each([false, true])(
-    'an `on` answer starts the lanes’ turns (fix-instagram-automation-test-run IA3; RC-6) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title: 'an `on` answer starts the lanes’ turns (fix-instagram-automation-test-run IA3; RC-6)',
+    body: () => {
       it('after an `off`, the `on` answer ends the stop and adds the slow lane’s turn ticket at once — no repair', async () => {
         const account = await connectOne();
         probe(account.instagramUserId).reply(403, graphError(200));
@@ -245,7 +224,7 @@ describe('Instagram message-access check (route 154)', () => {
         }
       });
     },
-  );
+  });
 
   it('answers the stored result within 60 seconds without calling Meta', async () => {
     const account = await connectOne();

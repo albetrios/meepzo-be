@@ -1,6 +1,9 @@
-import { env } from '@/shared/config/env.config.js';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  describeWithHardeningFlags,
+  setHardeningFlags,
+} from '@/tests/helpers/hardening-flags.helper.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -362,22 +365,22 @@ describe('InstagramOutgoingMessageService (database)', () => {
     });
   });
 
-  describe("a reopened fast message's ticket id, whatever SEND_FENCE_ENABLED (fix-instagram-automation-test-run SN2, AC-2)", () => {
-    const isFenced = env.SEND_FENCE_ENABLED;
+  describe("a reopened fast message's ticket id, whatever the hardening flags (fix-instagram-automation-test-run SN2, AC-2)", () => {
+    let restoreFlags: () => void = () => undefined;
 
     afterEach(() => {
-      env.SEND_FENCE_ENABLED = isFenced;
+      restoreFlags();
     });
 
     it.each([
-      { status: 'sent' as const, isFenceOn: false },
-      { status: 'sent' as const, isFenceOn: true },
-      { status: 'unknown' as const, isFenceOn: false },
-      { status: 'unknown' as const, isFenceOn: true },
+      { status: 'sent' as const, isOn: false },
+      { status: 'sent' as const, isOn: true },
+      { status: 'unknown' as const, isOn: false },
+      { status: 'unknown' as const, isOn: true },
     ])(
-      'a $status row saved again gets `fast-<igm_…>-r1-0` after the commit, the repair the same id (SEND_FENCE_ENABLED $isFenceOn)',
-      async ({ status, isFenceOn }) => {
-        env.SEND_FENCE_ENABLED = isFenceOn;
+      'a $status row saved again gets `fast-<igm_…>-r1-0` after the commit, the repair the same id (hardening flags on: $isOn)',
+      async ({ status, isOn }) => {
+        restoreFlags = setHardeningFlags({ isOn });
         await insertLanes({
           organizationId: organization.id,
           channelAccountId: account.channel_account_id,
@@ -443,7 +446,7 @@ describe('InstagramOutgoingMessageService (database)', () => {
           status: 'waiting',
           tries: 0,
           asks: 1,
-          instagram_message_id: status === 'sent' && !isFenceOn ? 'mid.first' : null,
+          instagram_message_id: status === 'sent' && !isOn ? 'mid.first' : null,
         });
         expect(tickets).toHaveLength(1);
         const afterCommitId = instagramSendFastMessageJobId(tickets[0]!);
@@ -473,34 +476,20 @@ describe('InstagramOutgoingMessageService (database)', () => {
     );
   });
 
-  describe('a slow / reply save wakes its idle lane after the commit (fix-instagram-automation-test-run SN1, AC-1)', () => {
-    const flags = [
-      'BACKLOG_ALERTS_ENABLED',
-      'BILLING_PERIOD_COUNTERS_ENABLED',
-      'SEND_FENCE_ENABLED',
-      'RESUME_SWEEPS_ENABLED',
-      'SCALED_SWEEPS_ENABLED',
-      'FAIR_SENDING_ENABLED',
-      'META_CALLBACK_VERIFY_ENABLED',
-    ] as const;
-    const flagsBefore = Object.fromEntries(flags.map((flag) => [flag, env[flag]]));
-    const lanes = new InstagramSendLaneService(
-      new InstagramSendLaneRepository(),
-      new InstagramSendStopRepository(),
-    );
+  describeWithHardeningFlags({
+    title:
+      'a slow / reply save wakes its idle lane after the commit (fix-instagram-automation-test-run SN1, AC-1)',
+    body: () => {
+      const lanes = new InstagramSendLaneService(
+        new InstagramSendLaneRepository(),
+        new InstagramSendStopRepository(),
+      );
 
-    afterEach(() => {
-      for (const flag of flags) env[flag] = flagsBefore[flag] as boolean;
-    });
+      async function laneOf(lane: string) {
+        return (await readLaneRows(account.channel_account_id)).find((row) => row.lane === lane)!;
+      }
 
-    async function laneOf(lane: string) {
-      return (await readLaneRows(account.channel_account_id)).find((row) => row.lane === lane)!;
-    }
-
-    it.each([false, true])(
-      "a comment start's private reply and then its public reply get their lane's turn ticket at save, no repair (hardening flags %s)",
-      async (isOn) => {
-        for (const flag of flags) env[flag] = isOn;
+      it("a comment start's private reply and then its public reply get their lane's turn ticket at save, no repair", async () => {
         await insertLanes({
           organizationId: organization.id,
           channelAccountId: account.channel_account_id,
@@ -580,13 +569,9 @@ describe('InstagramOutgoingMessageService (database)', () => {
           ['slow', 1],
           ['reply', 1],
         ]);
-      },
-    );
+      });
 
-    it.each([false, true])(
-      'a sleeping lane is never woken earlier than its next run, nor a working one touched (hardening flags %s)',
-      async (isOn) => {
-        for (const flag of flags) env[flag] = isOn;
+      it('a sleeping lane is never woken earlier than its next run, nor a working one touched', async () => {
         await insertLanes({
           organizationId: organization.id,
           channelAccountId: account.channel_account_id,
@@ -630,8 +615,8 @@ describe('InstagramOutgoingMessageService (database)', () => {
             (row) => row.lane === 'slow' && row.status === 'waiting',
           ),
         ).toHaveLength(2);
-      },
-    );
+      });
+    },
   });
 
   describe('status moves (SN16, SNC13)', () => {

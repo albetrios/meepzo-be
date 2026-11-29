@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { sql } from 'drizzle-orm';
 import { env } from '@/shared/config/env.config.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
@@ -166,36 +167,19 @@ describe('tag-count deltas and their fold (fix-dm-engine-hardening R5, F14)', ()
   });
 });
 
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
-
-describe.each([false, true])(
-  'the tag list with the pending deltas (fix-instagram-automation-test-run CT3) — hardening flags on: %s',
-  (isOn) => {
-    const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
+describeWithHardeningFlags({
+  title: 'the tag list with the pending deltas (fix-instagram-automation-test-run CT3)',
+  body: (isOn) => {
     let organizationId: number;
     let channelAccountId: number;
 
     beforeEach(async () => {
-      for (const flag of HARDENING_FLAGS) env[flag] = isOn;
       await cleanupDatabase();
       const user = await createTestUser();
       const organization = await createTestOrganization({ ownerUserId: user.id });
       organizationId = organization.id;
       const account = await insertInstagramAccount({ organizationId: organization.id });
       channelAccountId = account.channel_account_id;
-    });
-
-    afterEach(() => {
-      for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
     });
 
     /** Route 22's read, outside any transaction (its own snapshot). */
@@ -314,7 +298,7 @@ describe.each([false, true])(
       expect(await listTags()).toEqual(expected);
     });
   },
-);
+});
 
 /** Folds the organization's pending deltas (a no-op with the flag off: none are written). */
 function foldPendingTagCountDeltasOf(organizationId: number): Promise<number> {

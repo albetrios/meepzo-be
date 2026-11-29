@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { NOTIFY_PERMISSIONS } from '@/domains/notify/notify.permissions.js';
 import {
@@ -163,43 +164,48 @@ describe('GET /app/social/instagram/webhook-events (route 62)', () => {
       expect(body.meta.pagination).toEqual({ per_page: 25, next: null, has_more: false });
     });
 
-    it('returns why a processed event started no run — ignored_reason, null otherwise (fix-instagram-automation-test-run WH2)', async () => {
-      const held = await insertTestInstagramWebhookEvent({
-        organizationId: team.organization.id,
-        account,
-        status: 'processed',
-        eventKind: 'message',
-        ignoredReason: 'once_per_day',
-        receivedAt: hoursBefore(1),
-      });
-      const started = await insertTestInstagramWebhookEvent({
-        organizationId: team.organization.id,
-        account,
-        status: 'processed',
-        receivedAt: hoursBefore(2),
-      });
-      const skipped = await insertTestInstagramWebhookEvent({
-        organizationId: team.organization.id,
-        account,
-        status: 'skipped',
-        receivedAt: hoursBefore(3),
-      });
+    describeWithHardeningFlags({
+      title: "route 62's ignored_reason (fix-instagram-automation-test-run WH2)",
+      body: () => {
+        it('returns why a processed event started no run — ignored_reason, null otherwise (fix-instagram-automation-test-run WH2)', async () => {
+          const held = await insertTestInstagramWebhookEvent({
+            organizationId: team.organization.id,
+            account,
+            status: 'processed',
+            eventKind: 'message',
+            ignoredReason: 'once_per_day',
+            receivedAt: hoursBefore(1),
+          });
+          const started = await insertTestInstagramWebhookEvent({
+            organizationId: team.organization.id,
+            account,
+            status: 'processed',
+            receivedAt: hoursBefore(2),
+          });
+          const skipped = await insertTestInstagramWebhookEvent({
+            organizationId: team.organization.id,
+            account,
+            status: 'skipped',
+            receivedAt: hoursBefore(3),
+          });
 
-      const response = await list();
+          const response = await list();
 
-      expect(response.statusCode).toBe(200);
-      const reasonOf = (publicId: string) =>
-        bodyOf(response).data.find((event) => event.id === publicId);
-      expect(reasonOf(held.publicId)).toMatchObject({
-        status: 'processed',
-        skip_reason: null,
-        ignored_reason: 'once_per_day',
-      });
-      expect(reasonOf(started.publicId)).toMatchObject({ ignored_reason: null });
-      expect(reasonOf(skipped.publicId)).toMatchObject({
-        skip_reason: 'own_comment',
-        ignored_reason: null,
-      });
+          expect(response.statusCode).toBe(200);
+          const reasonOf = (publicId: string) =>
+            bodyOf(response).data.find((event) => event.id === publicId);
+          expect(reasonOf(held.publicId)).toMatchObject({
+            status: 'processed',
+            skip_reason: null,
+            ignored_reason: 'once_per_day',
+          });
+          expect(reasonOf(started.publicId)).toMatchObject({ ignored_reason: null });
+          expect(reasonOf(skipped.publicId)).toMatchObject({
+            skip_reason: 'own_comment',
+            ignored_reason: null,
+          });
+        });
+      },
     });
 
     it('lets an Admin read it (D4)', async () => {

@@ -1,6 +1,7 @@
 import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import {
   eraseContactRow,
@@ -32,17 +33,6 @@ import { operatorQuery } from '@/tests/helpers/operator-database.js';
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const LINES = ['Sent you a DM', 'Check your inbox', 'Look in your DMs'];
-
-/** The seven DM-engine hardening flags (fix-dm-engine-hardening; `src/tests/setup.ts` turns them on). */
-const HARDENING_FLAGS = [
-  'BACKLOG_ALERTS_ENABLED',
-  'BILLING_PERIOD_COUNTERS_ENABLED',
-  'SEND_FENCE_ENABLED',
-  'RESUME_SWEEPS_ENABLED',
-  'SCALED_SWEEPS_ENABLED',
-  'FAIR_SENDING_ENABLED',
-  'META_CALLBACK_VERIFY_ENABLED',
-] as const;
 
 /**
  * The reply lane's rules in the real send core (feat-instagram-dm-sending routes-final § 6.10 WC-6;
@@ -266,19 +256,9 @@ describe('InstagramReplyLaneRules (database)', () => {
     ]);
   });
 
-  describe.each([false, true])(
-    'the reply’s text reaches its run (fix-instagram-automation-test-run AR2) — hardening flags on: %s',
-    (isOn) => {
-      const flagsBefore = Object.fromEntries(HARDENING_FLAGS.map((flag) => [flag, env[flag]]));
-
-      beforeEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = isOn;
-      });
-
-      afterEach(() => {
-        for (const flag of HARDENING_FLAGS) env[flag] = flagsBefore[flag] as boolean;
-      });
-
+  describeWithHardeningFlags({
+    title: 'the reply’s text reaches its run (fix-instagram-automation-test-run AR2)',
+    body: () => {
       it('a sent public reply reports the text Meta was sent; the hide reports none', async () => {
         const automation = await automationWith({ isLikePerson: false });
         await setReplyState({ automationId: automation.id, boxStart: null, lastTextNumber: 1 });
@@ -300,7 +280,7 @@ describe('InstagramReplyLaneRules (database)', () => {
         ]);
       });
     },
-  );
+  });
 
   it('ON: waits for its box second, then posts and moves the box and the gap clock (AC-17.7, D32)', async () => {
     const automation = await automationWith({ isLikePerson: true, hourLimit: 10 });

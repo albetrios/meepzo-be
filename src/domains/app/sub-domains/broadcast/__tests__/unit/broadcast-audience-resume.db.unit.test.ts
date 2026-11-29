@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { and, eq, sql } from 'drizzle-orm';
 
 // Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-40).
@@ -59,6 +60,7 @@ type ResumeInput = Parameters<BroadcastAudienceResumeQueuePort['resumeBroadcastA
  */
 describe('broadcast audience resume, add / done lock and organization first (database, AC-8)', () => {
   const enabled = env.RESUME_SWEEPS_ENABLED;
+  let restoreFlags: () => void = () => undefined;
   let organization: { id: number; public_id: string };
   let account: { id: number; public_id: string; channel_account_id: number };
   let saveCalls: number;
@@ -116,6 +118,8 @@ describe('broadcast audience resume, add / done lock and organization first (dat
   });
 
   afterEach(() => {
+    restoreFlags();
+    restoreFlags = () => undefined;
     env.RESUME_SWEEPS_ENABLED = enabled;
   });
 
@@ -431,9 +435,9 @@ describe('broadcast audience resume, add / done lock and organization first (dat
   });
 
   it.each([false, true])(
-    'a lost first add is recovered by the duty after the same wait, the build then runs (RESUME_SWEEPS_ENABLED %s — SN5, D8)',
+    'a lost first add is recovered by the duty after the same wait, the build then runs (every hardening flag on: %s, RESUME_SWEEPS_ENABLED included — SN5, D8)',
     async (isOn) => {
-      env.RESUME_SWEEPS_ENABLED = isOn;
+      restoreFlags = setHardeningFlags({ isOn });
       await leads(3);
       // Route 75's quiet add failed: `sending`, no piece, no recipient.
       const broadcast = await insertSendingBroadcast();

@@ -1,6 +1,6 @@
 import { Queue } from 'bullmq';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { env } from '@/shared/config/env.config.js';
+import { setHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -44,14 +44,14 @@ type FastTicket = Parameters<typeof instagramSendFastMessageJobId>[0] & {
  * "Wake a contact's held messages" (fix-instagram-automation-test-run SN7, SNC7 — ROUTE row R5):
  * her waiting fast messages' held tickets promoted (a real `delayed` job on the fast queue), a lost
  * one added under its id, only hers, then the account's lanes' turn tickets — and it never throws.
- * Flag off and on (`SEND_FENCE_ENABLED`). Runs in the organization's job scope (`test:rls-role` safe).
+ * Every hardening flag off (its schema default) and on. Runs in the organization's job scope (`test:rls-role` safe).
  */
 describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
   const service = new InstagramSendLaneService(
     new InstagramSendLaneRepository(),
     new InstagramSendStopRepository(),
   );
-  const isFenced = env.SEND_FENCE_ENABLED;
+  let restoreFlags: () => void = () => undefined;
   let organization: { id: number; public_id: string };
   let account: Awaited<ReturnType<typeof insertInstagramAccount>>;
   let automationId: number;
@@ -123,7 +123,7 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
   });
 
   afterEach(() => {
-    env.SEND_FENCE_ENABLED = isFenced;
+    restoreFlags();
   });
 
   afterAll(async () => {
@@ -131,9 +131,9 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
   });
 
   it.each([false, true])(
-    'tickets only her waiting fast messages (their asks in the id), then the lanes’ turns (SEND_FENCE_ENABLED %s)',
-    async (isFenceOn) => {
-      env.SEND_FENCE_ENABLED = isFenceOn;
+    'tickets only her waiting fast messages (their asks in the id), then the lanes’ turns (hardening flags on: %s)',
+    async (isOn) => {
+      restoreFlags = setHardeningFlags({ isOn });
       const riya = await contactNamed('riya.k');
       const other = await contactNamed('other');
       const first = await waitingMessage({ contactId: riya.id });
@@ -224,9 +224,9 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
   });
 
   it.each([false, true])(
-    'never throws: a failed promote, add or lane ticket is logged and the lanes are still woken (SEND_FENCE_ENABLED %s)',
-    async (isFenceOn) => {
-      env.SEND_FENCE_ENABLED = isFenceOn;
+    'never throws: a failed promote, add or lane ticket is logged and the lanes are still woken (hardening flags on: %s)',
+    async (isOn) => {
+      restoreFlags = setHardeningFlags({ isOn });
       const riya = await contactNamed('riya.k');
       await waitingMessage({ contactId: riya.id });
       await operatorQuery`

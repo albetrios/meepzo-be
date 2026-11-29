@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 
 // The `instagram` circuit in memory with a low threshold — no Redis, and quick to open.
 vi.mock('@/infrastructure/resilience/circuit-breaker.js', async (importOriginal) => {
@@ -568,152 +569,156 @@ describe('webhook subscription', () => {
   });
 });
 
-describe('the account set-up calls (WC-25, WC-30, WC-31)', () => {
-  const options = () => ({
-    encryptedAccessToken: encryptedAccountToken,
-    instagramUserId: APP_USER_ID,
-  });
-
-  it("reads our app's subscribed fields by id when the entry has no app_id, and ignores another app's", async () => {
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, {
-        data: [
-          { id: '111', name: 'Other', subscribed_fields: ['feed'] },
-          { id: '222', name: 'Ours', subscribed_fields: ['comments', 'messages', 7] },
-        ],
-      });
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, { data: [{ id: '111', subscribed_fields: ['comments'] }] });
-
-    await expect(
-      readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
-    ).resolves.toEqual(['comments', 'messages']);
-    await expect(
-      readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
-    ).resolves.toEqual([]);
-  });
-
-  /** Meta's answer to the subscription read, recorded on the real account in the 2026-11-27 test run. */
-  const TEST_RUN_SUBSCRIBED_APPS_ANSWER =
-    '{"data":[{"app_id":"2591816441167661","subscribed_fields":["comments","live_comments","messages","messaging_postbacks","messaging_referral","message_reactions"]}]}';
-  const TEST_RUN_FIELDS = [
-    'comments',
-    'live_comments',
-    'messages',
-    'messaging_postbacks',
-    'messaging_referral',
-    'message_reactions',
-  ];
-
-  it("finds our app in Meta's real answer by app_id — all six fields read (fix-instagram-automation-test-run IA4, T4)", async () => {
-    const appId = String(getEnv().META_APP_ID);
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, TEST_RUN_SUBSCRIBED_APPS_ANSWER.replace('2591816441167661', appId), {
-        'Content-Type': 'application/json',
-      });
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, TEST_RUN_SUBSCRIBED_APPS_ANSWER, { 'Content-Type': 'application/json' });
-
-    const fields = await readInstagramWebhookSubscribedFields({ ...options(), appId });
-
-    expect(fields).toEqual(TEST_RUN_FIELDS);
-    // Today's check counts eight core fields: against this six-field answer only the two added
-    // after the test run's build would be missing — never all of them.
-    expect(INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter((field) => !fields.includes(field))).toEqual([
-      'messaging_seen',
-      'mentions',
-    ]);
-    // The answer verbatim, its own app id: the same six.
-    await expect(
-      readInstagramWebhookSubscribedFields({ ...options(), appId: '2591816441167661' }),
-    ).resolves.toEqual(TEST_RUN_FIELDS);
-  });
-
-  it('matches app_id before id, reads a number app_id, and ignores another app by app_id', async () => {
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, {
-        data: [
-          { app_id: '111', id: '222', subscribed_fields: ['feed'] },
-          { app_id: 222, subscribed_fields: ['comments'] },
-        ],
-      });
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof())
-      .reply(200, { data: [{ app_id: '111', subscribed_fields: ['comments'] }] });
-
-    await expect(
-      readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
-    ).resolves.toEqual(['comments']);
-    await expect(
-      readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
-    ).resolves.toEqual([]);
-  });
-
-  it('writes the whole ice-breaker list and removes it', async () => {
-    graphWithAccountToken()
-      .post(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`, {
-        platform: 'instagram',
-        ice_breakers: [
-          {
-            locale: 'default',
-            call_to_actions: [{ question: 'Price?', payload: 'starter:aut_1' }],
-          },
-        ],
-      })
-      .query(withProof())
-      .reply(200, { result: 'success' });
-    graphWithAccountToken()
-      .delete(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`, { fields: ['ice_breakers'] })
-      .query(withProof({ platform: 'instagram' }))
-      .reply(200, { result: 'success' });
-
-    await expect(
-      setInstagramIceBreakers({
-        ...options(),
-        iceBreakers: [{ question: 'Price?', payload: 'starter:aut_1' }],
-      }),
-    ).resolves.toBeUndefined();
-    await expect(deleteInstagramIceBreakers(options())).resolves.toBeUndefined();
-  });
-
-  it('a Messenger profile answer other than success is an outage', async () => {
-    graphWithAccountToken()
-      .post(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`)
-      .query(true)
-      .reply(200, { result: 'nope' });
-
-    await expect(setInstagramIceBreakers({ ...options(), iceBreakers: [] })).rejects.toMatchObject({
-      errorClass: 'outage',
+describeWithHardeningFlags({
+  title: 'the account set-up calls (WC-25, WC-30, WC-31; fix-instagram-automation-test-run IA4)',
+  body: () => {
+    const options = () => ({
+      encryptedAccessToken: encryptedAccountToken,
+      instagramUserId: APP_USER_ID,
     });
-  });
 
-  it('probes message access: on, off (200 / 10·2534077), unknown, and a refused token thrown', async () => {
-    const probe = async (status: number, body: unknown) => {
-      await metaGraphCircuit.reset();
+    it("reads our app's subscribed fields by id when the entry has no app_id, and ignores another app's", async () => {
       graphWithAccountToken()
-        .get(`${VERSION_PATH}/${APP_USER_ID}/conversations`)
-        .query(withProof({ platform: 'instagram', limit: '1', fields: 'id' }))
-        .reply(status, body as nock.Body);
-      return probeInstagramMessageAccess(options());
-    };
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, {
+          data: [
+            { id: '111', name: 'Other', subscribed_fields: ['feed'] },
+            { id: '222', name: 'Ours', subscribed_fields: ['comments', 'messages', 7] },
+          ],
+        });
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, { data: [{ id: '111', subscribed_fields: ['comments'] }] });
 
-    await expect(probe(200, { data: [] })).resolves.toBe('on');
-    await expect(probe(403, graphError(200, 2534041))).resolves.toBe('off');
-    await expect(probe(400, graphError(10, 2534077))).resolves.toBe('off');
-    await expect(probe(400, graphError(100))).resolves.toBe('unknown');
-    await expect(probe(401, graphError(190))).rejects.toBeInstanceOf(MetaGraphApiError);
-  });
+      await expect(
+        readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
+      ).resolves.toEqual(['comments', 'messages']);
+      await expect(
+        readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
+      ).resolves.toEqual([]);
+    });
+
+    /** Meta's answer to the subscription read, recorded on the real account in the 2026-11-27 test run. */
+    const TEST_RUN_SUBSCRIBED_APPS_ANSWER =
+      '{"data":[{"app_id":"2591816441167661","subscribed_fields":["comments","live_comments","messages","messaging_postbacks","messaging_referral","message_reactions"]}]}';
+    const TEST_RUN_FIELDS = [
+      'comments',
+      'live_comments',
+      'messages',
+      'messaging_postbacks',
+      'messaging_referral',
+      'message_reactions',
+    ];
+
+    it("finds our app in Meta's real answer by app_id — all six fields read (fix-instagram-automation-test-run IA4, T4)", async () => {
+      const appId = String(getEnv().META_APP_ID);
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, TEST_RUN_SUBSCRIBED_APPS_ANSWER.replace('2591816441167661', appId), {
+          'Content-Type': 'application/json',
+        });
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, TEST_RUN_SUBSCRIBED_APPS_ANSWER, { 'Content-Type': 'application/json' });
+
+      const fields = await readInstagramWebhookSubscribedFields({ ...options(), appId });
+
+      expect(fields).toEqual(TEST_RUN_FIELDS);
+      // Today's check counts eight core fields: against this six-field answer only the two added
+      // after the test run's build would be missing — never all of them.
+      expect(
+        INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter((field) => !fields.includes(field)),
+      ).toEqual(['messaging_seen', 'mentions']);
+      // The answer verbatim, its own app id: the same six.
+      await expect(
+        readInstagramWebhookSubscribedFields({ ...options(), appId: '2591816441167661' }),
+      ).resolves.toEqual(TEST_RUN_FIELDS);
+    });
+
+    it('matches app_id before id, reads a number app_id, and ignores another app by app_id', async () => {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, {
+          data: [
+            { app_id: '111', id: '222', subscribed_fields: ['feed'] },
+            { app_id: 222, subscribed_fields: ['comments'] },
+          ],
+        });
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+        .query(withProof())
+        .reply(200, { data: [{ app_id: '111', subscribed_fields: ['comments'] }] });
+
+      await expect(
+        readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
+      ).resolves.toEqual(['comments']);
+      await expect(
+        readInstagramWebhookSubscribedFields({ ...options(), appId: '222' }),
+      ).resolves.toEqual([]);
+    });
+
+    it('writes the whole ice-breaker list and removes it', async () => {
+      graphWithAccountToken()
+        .post(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`, {
+          platform: 'instagram',
+          ice_breakers: [
+            {
+              locale: 'default',
+              call_to_actions: [{ question: 'Price?', payload: 'starter:aut_1' }],
+            },
+          ],
+        })
+        .query(withProof())
+        .reply(200, { result: 'success' });
+      graphWithAccountToken()
+        .delete(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`, { fields: ['ice_breakers'] })
+        .query(withProof({ platform: 'instagram' }))
+        .reply(200, { result: 'success' });
+
+      await expect(
+        setInstagramIceBreakers({
+          ...options(),
+          iceBreakers: [{ question: 'Price?', payload: 'starter:aut_1' }],
+        }),
+      ).resolves.toBeUndefined();
+      await expect(deleteInstagramIceBreakers(options())).resolves.toBeUndefined();
+    });
+
+    it('a Messenger profile answer other than success is an outage', async () => {
+      graphWithAccountToken()
+        .post(`${VERSION_PATH}/${APP_USER_ID}/messenger_profile`)
+        .query(true)
+        .reply(200, { result: 'nope' });
+
+      await expect(
+        setInstagramIceBreakers({ ...options(), iceBreakers: [] }),
+      ).rejects.toMatchObject({
+        errorClass: 'outage',
+      });
+    });
+
+    it('probes message access: on, off (200 / 10·2534077), unknown, and a refused token thrown', async () => {
+      const probe = async (status: number, body: unknown) => {
+        await metaGraphCircuit.reset();
+        graphWithAccountToken()
+          .get(`${VERSION_PATH}/${APP_USER_ID}/conversations`)
+          .query(withProof({ platform: 'instagram', limit: '1', fields: 'id' }))
+          .reply(status, body as nock.Body);
+        return probeInstagramMessageAccess(options());
+      };
+
+      await expect(probe(200, { data: [] })).resolves.toBe('on');
+      await expect(probe(403, graphError(200, 2534041))).resolves.toBe('off');
+      await expect(probe(400, graphError(10, 2534077))).resolves.toBe('off');
+      await expect(probe(400, graphError(100))).resolves.toBe('unknown');
+      await expect(probe(401, graphError(190))).rejects.toBeInstanceOf(MetaGraphApiError);
+    });
+  },
 });
 
 describe('sends', () => {
@@ -753,83 +758,86 @@ describe('sends', () => {
   });
 });
 
-describe('the mention readers (fix-instagram-automation-test-run IA5)', () => {
-  const MEDIA_ID = '17900000000000005';
-  const COMMENT_ID = '17800000000000005';
-  const options = () => ({
-    encryptedAccessToken: encryptedAccountToken,
-    instagramUserId: APP_USER_ID,
-  });
+describeWithHardeningFlags({
+  title: 'the mention readers (fix-instagram-automation-test-run IA5)',
+  body: () => {
+    const MEDIA_ID = '17900000000000005';
+    const COMMENT_ID = '17800000000000005';
+    const options = () => ({
+      encryptedAccessToken: encryptedAccountToken,
+      instagramUserId: APP_USER_ID,
+    });
 
-  /** The account node read with the mentioned field asked for. */
-  function mentionRead(fields: string, answer: Record<string, unknown>): void {
-    graphWithAccountToken()
-      .get(`${VERSION_PATH}/${APP_USER_ID}`)
-      .query(withProof({ fields }))
-      .reply(200, answer);
-  }
+    /** The account node read with the mentioned field asked for. */
+    function mentionRead(fields: string, answer: Record<string, unknown>): void {
+      graphWithAccountToken()
+        .get(`${VERSION_PATH}/${APP_USER_ID}`)
+        .query(withProof({ fields }))
+        .reply(200, answer);
+    }
 
-  it('the caption read answers the caption when Meta sends mentioned_media, null when it does not', async () => {
-    const fields = `mentioned_media.media_id(${MEDIA_ID}){caption,username,timestamp,permalink,media_type}`;
-    mentionRead(fields, {
-      id: APP_USER_ID,
-      mentioned_media: {
-        id: MEDIA_ID,
-        caption: 'Love this @acme.shop',
+    it('the caption read answers the caption when Meta sends mentioned_media, null when it does not', async () => {
+      const fields = `mentioned_media.media_id(${MEDIA_ID}){caption,username,timestamp,permalink,media_type}`;
+      mentionRead(fields, {
+        id: APP_USER_ID,
+        mentioned_media: {
+          id: MEDIA_ID,
+          caption: 'Love this @acme.shop',
+          username: 'maria.makes',
+          timestamp: '2026-11-28T09:00:00+0000',
+          permalink: 'https://www.instagram.com/p/MariaPost/',
+          media_type: 'IMAGE',
+        },
+      });
+      mentionRead(fields, { id: APP_USER_ID });
+      mentionRead(fields, { id: APP_USER_ID, mentioned_media: null });
+      const read = () => readInstagramMentionedMedia({ ...options(), instagramMediaId: MEDIA_ID });
+
+      await expect(read()).resolves.toEqual({
+        text: 'Love this @acme.shop',
         username: 'maria.makes',
-        timestamp: '2026-11-28T09:00:00+0000',
+        timestamp: new Date('2026-11-28T09:00:00.000Z'),
         permalink: 'https://www.instagram.com/p/MariaPost/',
-        media_type: 'IMAGE',
-      },
+        mediaType: 'image',
+      });
+      await expect(read()).resolves.toBeNull();
+      await expect(read()).resolves.toBeNull();
     });
-    mentionRead(fields, { id: APP_USER_ID });
-    mentionRead(fields, { id: APP_USER_ID, mentioned_media: null });
-    const read = () => readInstagramMentionedMedia({ ...options(), instagramMediaId: MEDIA_ID });
 
-    await expect(read()).resolves.toEqual({
-      text: 'Love this @acme.shop',
-      username: 'maria.makes',
-      timestamp: new Date('2026-11-28T09:00:00.000Z'),
-      permalink: 'https://www.instagram.com/p/MariaPost/',
-      mediaType: 'image',
-    });
-    await expect(read()).resolves.toBeNull();
-    await expect(read()).resolves.toBeNull();
-  });
+    it('the comment read answers the comment when Meta sends mentioned_comment, null when it does not', async () => {
+      const fields = `mentioned_comment.comment_id(${COMMENT_ID}){text,username,timestamp}`;
+      mentionRead(fields, {
+        id: APP_USER_ID,
+        mentioned_comment: {
+          id: COMMENT_ID,
+          text: 'cc @acme.shop',
+          username: 'maria.makes',
+          timestamp: '2026-11-28T09:05:00+0000',
+        },
+      });
+      mentionRead(fields, { id: APP_USER_ID });
+      // The field present but empty is still Meta's answer: read, with nothing in it.
+      mentionRead(fields, { id: APP_USER_ID, mentioned_comment: {} });
+      const read = () =>
+        readInstagramMentionedComment({ ...options(), instagramCommentId: COMMENT_ID });
 
-  it('the comment read answers the comment when Meta sends mentioned_comment, null when it does not', async () => {
-    const fields = `mentioned_comment.comment_id(${COMMENT_ID}){text,username,timestamp}`;
-    mentionRead(fields, {
-      id: APP_USER_ID,
-      mentioned_comment: {
-        id: COMMENT_ID,
+      await expect(read()).resolves.toEqual({
         text: 'cc @acme.shop',
         username: 'maria.makes',
-        timestamp: '2026-11-28T09:05:00+0000',
-      },
+        timestamp: new Date('2026-11-28T09:05:00.000Z'),
+        permalink: null,
+        mediaType: null,
+      });
+      await expect(read()).resolves.toBeNull();
+      await expect(read()).resolves.toEqual({
+        text: null,
+        username: null,
+        timestamp: null,
+        permalink: null,
+        mediaType: null,
+      });
     });
-    mentionRead(fields, { id: APP_USER_ID });
-    // The field present but empty is still Meta's answer: read, with nothing in it.
-    mentionRead(fields, { id: APP_USER_ID, mentioned_comment: {} });
-    const read = () =>
-      readInstagramMentionedComment({ ...options(), instagramCommentId: COMMENT_ID });
-
-    await expect(read()).resolves.toEqual({
-      text: 'cc @acme.shop',
-      username: 'maria.makes',
-      timestamp: new Date('2026-11-28T09:05:00.000Z'),
-      permalink: null,
-      mediaType: null,
-    });
-    await expect(read()).resolves.toBeNull();
-    await expect(read()).resolves.toEqual({
-      text: null,
-      username: null,
-      timestamp: null,
-      permalink: null,
-      mediaType: null,
-    });
-  });
+  },
 });
 
 describe('failures and the instagram circuit', () => {

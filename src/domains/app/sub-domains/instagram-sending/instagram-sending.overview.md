@@ -62,6 +62,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   wins; a turn is claimed only while the lane is not `working` and the ticket's turn is the lane's (never two turns);
   a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
+  `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
+  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`) or
+  re-added under their id, then the account's lane turns (`wakeLaneTurns`); it logs and never throws.
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.

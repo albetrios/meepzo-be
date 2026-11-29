@@ -1667,6 +1667,40 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
+   * One contact's waiting fast messages on one account, oldest `not_before` first, at most `limit`
+   * — the ones a released conversation wakes (fix-instagram-automation-test-run SN7), with their
+   * ticket fields.
+   */
+  async listContactWaitingFastMessages({
+    organizationId,
+    channelAccountId,
+    contactId,
+    limit,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactId: number;
+    limit: number;
+  }): Promise<InstagramFastTicketRow[]> {
+    const result = await this.db().execute(sql`
+      SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
+        m.tries, m.asks
+      FROM ${instagram_outgoing_messages} AS m
+      JOIN app.channel_accounts a
+        ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
+      WHERE m.organization_id = ${organizationId} AND m.channel_account_id = ${channelAccountId}
+        AND m.contact_id = ${contactId} AND m.lane = 'fast' AND m.status = 'waiting'
+      ORDER BY m.not_before, m.id
+      LIMIT ${limit}`);
+    return rowsOf<InstagramFastTicketRow>(result).map((row) => ({
+      ...row,
+      automation_run_started_at: new Date(row.automation_run_started_at),
+      tries: Number(row.tries),
+      asks: Number(row.asks),
+    }));
+  }
+
+  /**
    * The earliest future `not_before` of the account's waiting rows of a lane (plan §28.5 rule 1:
    * the lane sleeps until then), or `null` when nothing waits for a time.
    */

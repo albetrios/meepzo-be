@@ -1,6 +1,11 @@
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { enqueueInstagramSendLaneTurn } from './queues/instagram-send-slow.queue.js';
+import {
+  addMissingInstagramSendFastMessages,
+  promoteInstagramSendFastMessages,
+} from './queues/instagram-send-fast.queue.js';
+import { InstagramOutgoingMessageRepository } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { ChannelAccountPlanStopReason } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import type {
   ChannelAccountActiveStopOutput,
@@ -18,6 +23,7 @@ import type {
 } from './instagram-send-stop.repository.js';
 import { pickActiveStop } from './instagram-send-lane.util.js';
 import {
+  FAST_LANE_SETTINGS,
   INSTAGRAM_SEND_LANES,
   INSTAGRAM_SLOW_QUEUE_LANES,
   INSTAGRAM_SEND_RECONNECT_STOP_REASONS,
@@ -230,6 +236,86 @@ export class InstagramSendLaneService
           'app.instagram_send.enqueue_failed',
         );
       }
+    }
+  }
+
+  /**
+   * Wakes a contact's held messages (fix-instagram-automation-test-run SN7): once her conversation
+   * is released, her waiting fast messages' held tickets run now and the account's lanes get their
+   * turns — instead of the 5-minute `conversation_taken` delay or the repair. Never throws.
+   *
+   * @remarks
+   * - **Algorithm:** one read of her waiting fast messages on the account (oldest first, at most
+   *   `FAST_LANE_SETTINGS.contactHeldWakeMax`) in the caller's scope; each `delayed` ticket promoted
+   *   (`promoteInstagramSendFastMessages`); then `addMissingInstagramSendFastMessages` for the same
+   *   tickets — a promoted or queued one is only counted, a lost or finished one is added under the
+   *   same id (its `asks` and `tries`); then {@link wakeLaneTurns} for the account.
+   * - **Failure modes:** every error (database, Redis) is logged
+   *   (`app.instagram_send.held_wake_failed`) and swallowed — the held ticket's own delay and the
+   *   repair (WC-13) still send them; a ticket's claim takes a `waiting` row once, so a duplicate
+   *   ticket sends nothing twice.
+   * - **Side effects:** fast-queue jobs promoted or added; the lane rows and their turn tickets.
+   * - **Notes:** call it after the release's commit (the claim re-reads the conversation). The
+   *   queue producers are parameters so a test can record them.
+   */
+  async wakeContactHeldMessages({
+    scope,
+    organizationId,
+    channelAccountId,
+    channelAccountPublicId,
+    contactId,
+    promoteFastMessages = promoteInstagramSendFastMessages,
+    addFastMessages = addMissingInstagramSendFastMessages,
+    enqueueLaneTurn = enqueueInstagramSendLaneTurn,
+  }: InstagramSendLaneTarget & {
+    channelAccountPublicId: string;
+    contactId: number;
+    promoteFastMessages?: typeof promoteInstagramSendFastMessages;
+    addFastMessages?: typeof addMissingInstagramSendFastMessages;
+    enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
+  }): Promise<void> {
+    try {
+      const held = await withAppDatabaseContext({
+        scope,
+        callback: (databaseHandle) =>
+          new InstagramOutgoingMessageRepository(databaseHandle).listContactWaitingFastMessages({
+            organizationId,
+            channelAccountId,
+            contactId,
+            limit: FAST_LANE_SETTINGS.contactHeldWakeMax,
+          }),
+      });
+      if (held.length > 0) {
+        const tickets = held.map((row) => ({
+          organizationPublicId: scope.organizationPublicId,
+          channelAccountPublicId: row.channel_account_public_id,
+          instagramMessagePublicId: row.public_id,
+          automationRunStartedAt: row.automation_run_started_at.toISOString(),
+          tries: row.tries,
+          reopenCount: row.asks,
+        }));
+        await promoteFastMessages(tickets);
+        await addFastMessages(tickets);
+      }
+    } catch (error) {
+      logger.warn(
+        { error_name: (error as Error | null)?.name, channelAccountPublicId, lane: 'fast' },
+        'app.instagram_send.held_wake_failed',
+      );
+    }
+    try {
+      await this.wakeLaneTurns({
+        scope,
+        organizationId,
+        channelAccountId,
+        channelAccountPublicId,
+        enqueueLaneTurn,
+      });
+    } catch (error) {
+      logger.warn(
+        { error_name: (error as Error | null)?.name, channelAccountPublicId },
+        'app.instagram_send.held_wake_failed',
+      );
     }
   }
 

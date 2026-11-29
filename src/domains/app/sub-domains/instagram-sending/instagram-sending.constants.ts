@@ -581,6 +581,11 @@ export const FAST_LANE_SETTINGS = {
   followCheckRetryMaximumMilliseconds: 5000,
   /** A Live private reply older than this is `expired` · `live_ended` without a call (`LIVE_REPLY_MAX_AGE_MINUTES`). */
   liveReplyMaximumAgeMinutes: 240,
+  /**
+   * Her waiting fast messages one "wake a contact's held messages" reads (a released conversation,
+   * fix-instagram-automation-test-run SN7): oldest first; the rest go on their own delay or repair.
+   */
+  contactHeldWakeMax: 20,
 } as const;
 
 /**

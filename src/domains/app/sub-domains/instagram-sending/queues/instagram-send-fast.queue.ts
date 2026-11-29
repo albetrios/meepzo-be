@@ -167,6 +167,37 @@ export async function addMissingInstagramSendFastMessages(
   return { added: toAdd.length, present };
 }
 
+/**
+ * Brings held fast tickets forward (fix-instagram-automation-test-run SN7): each ticket whose job is
+ * `delayed` — a fast message refused `conversation_taken` waits 5 minutes — is promoted to run now.
+ *
+ * @remarks
+ * Algorithm: one `getJob` (and its state) per ticket; `job.promote()` on a delayed one. A ticket
+ * with no job or a finished one is left to {@link addMissingInstagramSendFastMessages}. Failure
+ * modes: a Redis error propagates; a job that left `delayed` between the read and the promote is
+ * counted as not promoted. Side effects: the fast queue's delayed jobs.
+ */
+export async function promoteInstagramSendFastMessages(
+  tickets: readonly Pick<
+    InstagramSendFastJobData,
+    'instagramMessagePublicId' | 'tries' | 'reopenCount'
+  >[],
+): Promise<{ promoted: number }> {
+  const queue = getInstagramSendFastQueue();
+  let promoted = 0;
+  for (const ticket of tickets) {
+    const job = await queue.getJob(instagramSendFastMessageJobId(ticket));
+    if (job === undefined || job === null || (await job.getState()) !== 'delayed') continue;
+    try {
+      await job.promote();
+      promoted += 1;
+    } catch {
+      // It left `delayed` meanwhile (it runs, or it finished): nothing to bring forward.
+    }
+  }
+  return { promoted };
+}
+
 /** Closes the lazily created producer queue (graceful shutdown). */
 export async function closeInstagramSendFastQueue(): Promise<void> {
   if (instagramSendFastQueue) {

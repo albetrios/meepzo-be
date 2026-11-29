@@ -1,0 +1,252 @@
+import { Queue } from 'bullmq';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from '@/shared/config/env.config.js';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  insertContact,
+  insertInstagramAccount,
+} from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramOutgoingMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
+import {
+  insertLanes,
+  readLaneRows,
+} from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
+import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
+import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
+import {
+  INSTAGRAM_SEND_FAST_QUEUE_NAME,
+  closeInstagramSendFastQueue,
+  enqueueInstagramSendFastMessage,
+  instagramSendFastMessageJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const MINUTE = 60_000;
+
+type FastTicket = Parameters<typeof instagramSendFastMessageJobId>[0] & {
+  organizationPublicId: string;
+  channelAccountPublicId: string;
+};
+
+/**
+ * "Wake a contact's held messages" (fix-instagram-automation-test-run SN7, SNC7 — ROUTE row R5):
+ * her waiting fast messages' held tickets promoted (a real `delayed` job on the fast queue), a lost
+ * one added under its id, only hers, then the account's lanes' turn tickets — and it never throws.
+ * Flag off and on (`SEND_FENCE_ENABLED`). Runs in the organization's job scope (`test:rls-role` safe).
+ */
+describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
+  const service = new InstagramSendLaneService(
+    new InstagramSendLaneRepository(),
+    new InstagramSendStopRepository(),
+  );
+  const isFenced = env.SEND_FENCE_ENABLED;
+  let organization: { id: number; public_id: string };
+  let account: Awaited<ReturnType<typeof insertInstagramAccount>>;
+  let automationId: number;
+
+  async function contactNamed(username: string) {
+    return insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      username,
+      last_direct_message_received_at: new Date(),
+    });
+  }
+
+  async function waitingMessage({
+    contactId,
+    lane = 'fast',
+    status = 'waiting',
+    asks = 0,
+  }: {
+    contactId: number;
+    lane?: 'fast' | 'slow';
+    status?: 'waiting' | 'sent';
+    asks?: number;
+  }) {
+    const run = await insertAutomationRun({
+      organizationId: organization.id,
+      automationId,
+      contactId,
+      isOpenKeyLeftOut: true,
+    });
+    return insertInstagramOutgoingMessage({
+      run,
+      channelAccountId: account.channel_account_id,
+      lane,
+      channel: lane === 'fast' ? 'direct' : 'private_reply',
+      ...(lane === 'slow' ? { message_type: 'opening_message', message_number: null } : {}),
+      status,
+      reason: null,
+      sent_at: status === 'sent' ? new Date() : null,
+      asks,
+    });
+  }
+
+  function target(contactId: number) {
+    return {
+      scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      channelAccountPublicId: account.public_id,
+      contactId,
+    };
+  }
+
+  beforeEach(async () => {
+    await cleanupDatabase();
+    organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    account = await insertInstagramAccount({ organizationId: organization.id });
+    await insertLanes({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+    });
+    automationId = (
+      await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+      })
+    ).id;
+  });
+
+  afterEach(() => {
+    env.SEND_FENCE_ENABLED = isFenced;
+  });
+
+  afterAll(async () => {
+    await closeInstagramSendFastQueue();
+  });
+
+  it.each([false, true])(
+    'tickets only her waiting fast messages (their asks in the id), then the lanes’ turns (SEND_FENCE_ENABLED %s)',
+    async (isFenceOn) => {
+      env.SEND_FENCE_ENABLED = isFenceOn;
+      const riya = await contactNamed('riya.k');
+      const other = await contactNamed('other');
+      const first = await waitingMessage({ contactId: riya.id });
+      const reopened = await waitingMessage({ contactId: riya.id, asks: 2 });
+      await waitingMessage({ contactId: riya.id, lane: 'slow' });
+      await waitingMessage({ contactId: riya.id, status: 'sent' });
+      await waitingMessage({ contactId: other.id });
+      await operatorQuery`
+        UPDATE app.instagram_send_lanes SET state = 'sleeping', next_run_at = now() + interval '5 minutes'
+        WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+      const promoted: FastTicket[] = [];
+      const added: FastTicket[] = [];
+      const laneTurns: Array<{ lane: string; turnNumber: number }> = [];
+
+      await service.wakeContactHeldMessages({
+        ...target(riya.id),
+        promoteFastMessages: async (tickets) => {
+          promoted.push(...(tickets as FastTicket[]));
+          return { promoted: tickets.length };
+        },
+        addFastMessages: async (tickets) => {
+          added.push(...tickets);
+          return { added: 0, present: tickets.length };
+        },
+        enqueueLaneTurn: async (ticket) => {
+          laneTurns.push(ticket);
+        },
+      });
+
+      const expectedIds = [`fast-${first.public_id}-0`, `fast-${reopened.public_id}-r2-0`].sort();
+      expect(promoted.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
+        expectedIds,
+      );
+      expect(added.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
+        expectedIds,
+      );
+      expect(added.every((ticket) => ticket.organizationPublicId === organization.public_id)).toBe(
+        true,
+      );
+      expect(added.every((ticket) => ticket.channelAccountPublicId === account.public_id)).toBe(
+        true,
+      );
+      const slow = (await readLaneRows(account.channel_account_id)).find(
+        (lane) => lane.lane === 'slow',
+      )!;
+      expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
+      expect(laneTurns).toEqual([
+        expect.objectContaining({ lane: 'slow', turnNumber: 1, delayMilliseconds: 0 }),
+      ]);
+    },
+  );
+
+  it('promotes her real `delayed` fast ticket (a `conversation_taken` hold) to run now', async () => {
+    const riya = await contactNamed('riya.k');
+    const held = await waitingMessage({ contactId: riya.id });
+    const ticket = {
+      organizationPublicId: organization.public_id,
+      channelAccountPublicId: account.public_id,
+      instagramMessagePublicId: held.public_id,
+      automationRunStartedAt: held.automation_run_started_at.toISOString(),
+      tries: 0,
+    };
+    await enqueueInstagramSendFastMessage({ ...ticket, delayMilliseconds: 5 * MINUTE });
+    const queue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+      connection: getBullMQConnectionOptions(),
+      prefix: getBullMQKeyPrefix(),
+    });
+    try {
+      const jobId = instagramSendFastMessageJobId(ticket);
+      expect(await (await queue.getJob(jobId))?.getState()).toBe('delayed');
+
+      await service.wakeContactHeldMessages({
+        ...target(riya.id),
+        enqueueLaneTurn: async () => undefined,
+      });
+
+      const job = await queue.getJob(jobId);
+      expect(await job?.getState()).toBe('waiting');
+      expect(await queue.getJobCounts('waiting', 'delayed')).toMatchObject({ delayed: 0 });
+      await job?.remove();
+    } finally {
+      await queue.close();
+    }
+  });
+
+  it.each([false, true])(
+    'never throws: a failed promote, add or lane ticket is logged and the lanes are still woken (SEND_FENCE_ENABLED %s)',
+    async (isFenceOn) => {
+      env.SEND_FENCE_ENABLED = isFenceOn;
+      const riya = await contactNamed('riya.k');
+      await waitingMessage({ contactId: riya.id });
+      await operatorQuery`
+        UPDATE app.instagram_send_lanes SET state = 'sleeping', next_run_at = now() + interval '5 minutes'
+        WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+      const redisDown = new Error('redis down');
+
+      await expect(
+        service.wakeContactHeldMessages({
+          ...target(riya.id),
+          promoteFastMessages: async () => {
+            throw redisDown;
+          },
+          addFastMessages: async () => {
+            throw redisDown;
+          },
+          enqueueLaneTurn: async () => {
+            throw redisDown;
+          },
+        }),
+      ).resolves.toBeUndefined();
+      expect(
+        (await readLaneRows(account.channel_account_id)).find((lane) => lane.lane === 'slow'),
+      ).toMatchObject({ state: 'ready', turn_number: '1' });
+    },
+  );
+});

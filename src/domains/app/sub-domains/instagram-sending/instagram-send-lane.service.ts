@@ -191,15 +191,19 @@ export class InstagramSendLaneService
   }
 
   /**
-   * Marks one idle slow or reply lane due at a message's `not_before` and adds its turn ticket
+   * Marks one idle slow or reply lane due now for a message due now and adds its turn ticket
    * (fix-instagram-automation-test-run SN1, D19): a message saved for a lane with no next run
-   * leaves at its planned time instead of waiting for the repair's minute. Never throws.
+   * leaves at once instead of waiting for the repair's minute. A message dated later (a list
+   * message's `wait_minutes`, a nudge) marks nothing — the lane's own turn
+   * (`findEarliestWaitingNotBefore`) or the repair's idle-lane wake (WC-13) takes it when it is due,
+   * so it never sets a far `next_run_at` that a message due now, saved after it, would wait behind
+   * (Close review, D28). Never throws.
    *
    * @remarks
-   * - **Algorithm:** one guarded write in the scope's unit
+   * - **Algorithm:** `dueAt` later than now → nothing. Else one guarded write in the scope's unit
    *   ({@link InstagramSendLaneRepository.markIdleLanesDue}: only an idle lane — `ready` or
-   *   `sleeping` with no next run and no stop — gets a new turn at `dueAt`, never before now); then,
-   *   when it moved, one `instagram-send-slow` ticket for that turn, delayed to its `next_run_at`.
+   *   `sleeping` with no next run and no stop — gets a new turn, due now); then, when it moved, one
+   *   `instagram-send-slow` ticket for that turn, delayed to its `next_run_at`.
    * - **Failure modes:** a database or Redis error is logged (`app.instagram_send.enqueue_failed`)
    *   and swallowed — the repair's idle-lane and late-lane duties (WC-13) still wake the lane.
    * - **Side effects:** at most one lane row and one ticket. A lane with a next run, `working` or
@@ -222,6 +226,7 @@ export class InstagramSendLaneService
     dueAt: Date;
     enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
   }): Promise<void> {
+    if (dueAt.getTime() > Date.now()) return;
     try {
       const marked = await withAppDatabaseContext({
         scope,
@@ -264,8 +269,10 @@ export class InstagramSendLaneService
    * moves); then the wake's unit, then one read of the lanes; per due slow-queue lane, one
    * `instagram-send-slow` ticket for its turn at its `next_run_at` (job ids dedupe a queued turn).
    * Without the account's public id (a caller that holds internal ids only) the lanes are marked due
-   * and the repair adds their tickets (WC-13, R47). Failure modes: a failed add is logged — the
-   * repair puts the ticket back. Side effects: the lane rows; the tickets.
+   * and the repair adds their tickets (WC-13, R47). Each database unit runs inside
+   * `runInDatabaseSlot` (a worker's database slot; absent, as is), every ticket add outside it.
+   * Failure modes: a failed add is logged — the repair puts the ticket back. Side effects: the lane
+   * rows; the tickets.
    */
   async wakeLaneTurns({
     scope,
@@ -274,25 +281,32 @@ export class InstagramSendLaneService
     channelAccountPublicId,
     extraDelayMilliseconds = 0,
     enqueueLaneTurn = enqueueInstagramSendLaneTurn,
+    runInDatabaseSlot = <T>(callback: () => Promise<T>): Promise<T> => callback(),
   }: InstagramSendLaneTarget & {
     channelAccountPublicId: string | null;
     /** Added to each ticket's delay — the plan change spreads an organization's wake (WC-37). */
     extraDelayMilliseconds?: number;
     enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
+    /** Wraps each database unit (a worker's database slot); the queue calls run outside it. */
+    runInDatabaseSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
   }): Promise<void> {
-    await withAppDatabaseContext({
-      scope,
-      callback: () =>
-        this.laneRepository.markIdleLanesDue({
-          organizationId,
-          channelAccountId,
-          lanes: INSTAGRAM_SLOW_QUEUE_LANES,
-          dueAt: new Date(),
-        }),
-    });
-    await this.wakeLanes({ scope, organizationId, channelAccountId });
+    await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope,
+        callback: () =>
+          this.laneRepository.markIdleLanesDue({
+            organizationId,
+            channelAccountId,
+            lanes: INSTAGRAM_SLOW_QUEUE_LANES,
+            dueAt: new Date(),
+          }),
+      }),
+    );
+    await runInDatabaseSlot(() => this.wakeLanes({ scope, organizationId, channelAccountId }));
     if (channelAccountPublicId === null) return;
-    const lanes = await this.listLanes({ scope, organizationId, channelAccountId });
+    const lanes = await runInDatabaseSlot(() =>
+      this.listLanes({ scope, organizationId, channelAccountId }),
+    );
     const now = Date.now();
     for (const row of lanes) {
       const lane = INSTAGRAM_SLOW_QUEUE_LANES.find((name) => name === row.lane);
@@ -323,9 +337,11 @@ export class InstagramSendLaneService
    * @remarks
    * - **Algorithm:** one read of her waiting fast messages on the account (oldest first, at most
    *   `FAST_LANE_SETTINGS.contactHeldWakeMax`) in the caller's scope; each `delayed` ticket promoted
-   *   (`promoteInstagramSendFastMessages`); then `addMissingInstagramSendFastMessages` for the same
-   *   tickets — a promoted or queued one is only counted, a lost or finished one is added under the
-   *   same id (its `asks` and `tries`); then {@link wakeLaneTurns} for the account.
+   *   (`promoteInstagramSendFastMessages`); then `addMissingInstagramSendFastMessages` for the
+   *   tickets it did not promote only — a queued one is only counted, a lost or finished one is
+   *   added under the same id (its `asks` and `tries`); a promoted one is not looked up twice; then
+   *   {@link wakeLaneTurns} for the account. Each database unit runs inside `runInDatabaseSlot`
+   *   (the upkeep's slot), every queue call outside it.
    * - **Failure modes:** every error (database, Redis) is logged
    *   (`app.instagram_send.held_wake_failed`) and swallowed — the held ticket's own delay and the
    *   repair (WC-13) still send them; a ticket's claim takes a `waiting` row once, so a duplicate
@@ -343,24 +359,29 @@ export class InstagramSendLaneService
     promoteFastMessages = promoteInstagramSendFastMessages,
     addFastMessages = addMissingInstagramSendFastMessages,
     enqueueLaneTurn = enqueueInstagramSendLaneTurn,
+    runInDatabaseSlot = <T>(callback: () => Promise<T>): Promise<T> => callback(),
   }: InstagramSendLaneTarget & {
     channelAccountPublicId: string;
     contactId: number;
     promoteFastMessages?: typeof promoteInstagramSendFastMessages;
     addFastMessages?: typeof addMissingInstagramSendFastMessages;
     enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
+    /** Wraps each database unit (a worker's database slot); the queue calls run outside it. */
+    runInDatabaseSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
   }): Promise<void> {
     try {
-      const held = await withAppDatabaseContext({
-        scope,
-        callback: (databaseHandle) =>
-          new InstagramOutgoingMessageRepository(databaseHandle).listContactWaitingFastMessages({
-            organizationId,
-            channelAccountId,
-            contactId,
-            limit: FAST_LANE_SETTINGS.contactHeldWakeMax,
-          }),
-      });
+      const held = await runInDatabaseSlot(() =>
+        withAppDatabaseContext({
+          scope,
+          callback: (databaseHandle) =>
+            new InstagramOutgoingMessageRepository(databaseHandle).listContactWaitingFastMessages({
+              organizationId,
+              channelAccountId,
+              contactId,
+              limit: FAST_LANE_SETTINGS.contactHeldWakeMax,
+            }),
+        }),
+      );
       if (held.length > 0) {
         const tickets = held.map((row) => ({
           organizationPublicId: scope.organizationPublicId,
@@ -370,8 +391,8 @@ export class InstagramSendLaneService
           tries: row.tries,
           reopenCount: row.asks,
         }));
-        await promoteFastMessages(tickets);
-        await addFastMessages(tickets);
+        const { notPromoted } = await promoteFastMessages(tickets);
+        if (notPromoted.length > 0) await addFastMessages(notPromoted);
       }
     } catch (error) {
       logger.warn(
@@ -386,6 +407,7 @@ export class InstagramSendLaneService
         channelAccountId,
         channelAccountPublicId,
         enqueueLaneTurn,
+        runInDatabaseSlot,
       });
     } catch (error) {
       logger.warn(

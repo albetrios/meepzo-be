@@ -39,6 +39,19 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const TEXT = 'Hi Riya, drop 1';
 
+/** Waits until another connection's statement waits on a row lock of the outgoing messages. */
+async function waitForBlockedMessageWrite(): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const [row] = await operatorQuery<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+        AND query LIKE '%instagram_outgoing_messages%'`;
+    if (Number(row?.waiting ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('the id write never waited on the tap');
+}
+
 /**
  * A DM proved sent late (fix-instagram-automation-test-run SN4, SNC4 — ROUTE row R6, AC-8): an
  * `unknown` message moved to `sent` by Meta's echo (the fence-off time match, or the fence-on
@@ -325,6 +338,57 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
         expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
         expect(await threadMessages()).toHaveLength(1);
         expect(await dmsSent()).toBe(1);
+      });
+
+      it('her tap proving it while Meta’s id is written late reports it once (the id write waits on the tap’s lock — Close review)', async () => {
+        const message = await unknownAutomationMessage();
+        const call = await insertCall(message);
+        let releaseTap: () => void = () => undefined;
+        const tapMayCommit = new Promise<void>((resolve) => {
+          releaseTap = resolve;
+        });
+        let isTapped: (moved: boolean) => void = () => undefined;
+        const tapMoved = new Promise<boolean>((resolve) => {
+          isTapped = resolve;
+        });
+        // Her tap's unit moves the row `unknown` → `sent` (no Meta id) and holds its commit.
+        const tapUnit = withAppDatabaseContext({
+          scope: scope(),
+          callback: async (databaseHandle) => {
+            const moved = await messageService.markTappedMessageSent({
+              databaseHandle,
+              organizationId: organization.id,
+              messagePublicId: message.public_id,
+            });
+            isTapped(moved);
+            await tapMayCommit;
+            return moved;
+          },
+        });
+        expect(await tapMoved).toBe(true);
+
+        // Meta's id arrives meanwhile: its unit waits on the tap's row lock …
+        const idWrite = messageService.recordProviderMessageId({
+          scope: scope(),
+          key: keyOf(message),
+          attempt: { organizationId: organization.id, id: call.id, startedAt: call.started_at },
+          channelAccountId: account.channel_account_id,
+          providerMessageId: 'mid.after-tap',
+        });
+        await waitForBlockedMessageWrite();
+        // … and goes on once the tap commits.
+        releaseTap();
+
+        expect(await tapUnit).toBe(true);
+        expect(await idWrite).toBe('written');
+        expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.after-tap',
+        });
+        // One report — the tap's: one thread copy, one `dms_sent`, the run not told by the id.
+        expect(await threadMessages()).toHaveLength(1);
+        expect(await dmsSent()).toBe(1);
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
       });
 
       it('an automation DM proved sent by her tap reaches the thread and dms_sent, the run is not told; a second tap changes nothing', async () => {

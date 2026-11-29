@@ -78,15 +78,18 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   recipient settles `sent` (message 1 adds to the broadcast's `sent`; the next message is saved),
   and a DM is written to her inbox thread with its `dms_sent` (no text: none is stored). Only the unit
   whose guarded write moved the row reports it, the thread is written once per Meta id and the
-  recipient once per status, so a second proof changes nothing.
+  recipient once per status, so a second proof changes nothing. Meta's id written late locks the row
+  before its write (`writeProviderMessageId` answers `isProvedSent`), so her tap proving it meanwhile
+  is seen and reported once (Close review).
 - **The lane rule:** a comment's first DM is a slow private reply while her chat is closed, a fast DM
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is
   answered `skipped` · `window_closed` and writes no row.
 - **The wake after the save's commit:** a fast message gets its ticket at its `not_before` (R44); a
-  slow or reply message's lane, when idle, is marked due at its `not_before` with its turn ticket
-  (`markIdleLaneDue`, fix-instagram-automation-test-run SN1) — both need the caller's `scope` on the
-  port input; a failed add is logged and the repair still wakes it.
+  slow or reply message due now marks its lane, when idle, due now with its turn ticket
+  (`markIdleLaneDue`, fix-instagram-automation-test-run SN1, D28 — one dated later marks nothing: the
+  lane's turn or the repair takes it when due) — both need the caller's `scope` on the port input; a
+  failed add is logged and the repair still wakes it.
 - **The owner's retry** (SN18): failed messages of the last 30 days, never `unknown`, `skipped`,
   `expired`, `cancelled` or a broadcast; each at most once (`owner_retry_at`); not when too old, her
   chat is closed, final for her (erased, opted out, paused, a person error) or the automation is still

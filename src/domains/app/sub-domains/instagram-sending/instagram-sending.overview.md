@@ -63,14 +63,18 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
-  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`) or
-  re-added under their id, then the account's lane turns (`wakeLaneTurns`); it logs and never throws. Its callers
-  (R14): route 161, route 159's unassign / close and the inbox upkeep's 24-hour idle release. Route 154's `on`
-  answer calls `wakeLaneTurns` (IA3).
+  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`,
+  which answers the ones it did not promote) and only those re-added under their id, then the account's lane turns
+  (`wakeLaneTurns`); it logs and never throws. A caller's `runInDatabaseSlot` wraps each database unit, never a
+  queue call. Its callers (R14): route 161 and route 159's unassign / close (an after-commit task, run after the
+  response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route
+  154's `on` answer calls `wakeLaneTurns` (IA3).
   `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
-  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after a slow
-  or reply save's commit the lane gets a new turn at the message's `not_before` and its ticket; a lane with a next
-  run, `working` or `stopped` is never touched, so nothing is woken earlier than its turn; it logs and never throws.
+  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after the
+  commit of a slow or reply message due now the lane gets a new turn now and its ticket; a message dated later
+  marks nothing (D28 — its own far `next_run_at` would hold back a message due now saved after it; the turn's
+  `findEarliestWaitingNotBefore` or the repair takes it); a lane with a next run, `working` or `stopped` is never
+  touched, so nothing is woken earlier than its turn; it logs and never throws.
   `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).

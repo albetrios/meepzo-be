@@ -389,27 +389,45 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
         });
         await insertConversation({ takenBy: 'instagram_app', takenAgo: '2 hours' });
         const woken: unknown[] = [];
+        let isInSlot = false;
+        const wokenInSlot: boolean[] = [];
+        const trackedSlot = async <T>(callback: () => Promise<T>): Promise<T> => {
+          isInSlot = true;
+          try {
+            return await callback();
+          } finally {
+            isInSlot = false;
+          }
+        };
 
         await runInstagramConversationUpkeepDuty({
           context: context(),
           copyQueue,
           heldMessageWaker: {
             wakeContactHeldMessages: async (input) => {
+              wokenInSlot.push(isInSlot);
               woken.push(input);
             },
           },
-          runInDatabaseSlot,
+          runInDatabaseSlot: trackedSlot,
         });
 
+        // The release unit's own job scope, and the slot handed on for the wake's database units;
+        // the wake itself (its queue calls) runs outside the slot (Close review).
         expect(woken).toEqual([
           {
-            scope: expect.objectContaining({ organizationPublicId: organization.public_id }),
+            scope: expect.objectContaining({
+              organizationPublicId: organization.public_id,
+              source: 'job',
+            }),
             organizationId: organization.id,
             channelAccountId: account.channel_account_id,
             channelAccountPublicId: account.public_id,
             contactId: contact.id,
+            runInDatabaseSlot: trackedSlot,
           },
         ]);
+        expect(wokenInSlot).toEqual([false]);
         expect((await conversation(idle))?.taken_by).toBeNull();
 
         const again = await insertConversation({ takenBy: 'instagram_app', takenAgo: '26 hours' });

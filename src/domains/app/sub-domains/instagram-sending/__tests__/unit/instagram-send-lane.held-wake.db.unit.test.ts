@@ -1,6 +1,9 @@
-import { Queue } from 'bullmq';
+import { ErrorCode, Job, Queue } from 'bullmq';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
+import {
+  describeWithHardeningFlags,
+  setHardeningFlags,
+} from '@/tests/helpers/hardening-flags.helper.js';
 import {
   getBullMQConnectionOptions,
   getBullMQKeyPrefix,
@@ -29,7 +32,9 @@ import {
   closeInstagramSendFastQueue,
   enqueueInstagramSendFastMessage,
   instagramSendFastMessageJobId,
+  promoteInstagramSendFastMessages,
 } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -131,7 +136,7 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
   });
 
   it.each([false, true])(
-    'tickets only her waiting fast messages (their asks in the id), then the lanes’ turns (hardening flags on: %s)',
+    'tickets only her waiting fast messages (their asks in the id), adds only the ones not promoted, then the lanes’ turns (hardening flags on: %s)',
     async (isOn) => {
       restoreFlags = setHardeningFlags({ isOn });
       const riya = await contactNamed('riya.k');
@@ -150,9 +155,13 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
 
       await service.wakeContactHeldMessages({
         ...target(riya.id),
+        // The first is promoted (a `delayed` hold); the reopened one is not (lost or finished).
         promoteFastMessages: async (tickets) => {
-          promoted.push(...(tickets as FastTicket[]));
-          return { promoted: tickets.length };
+          promoted.push(...(tickets as unknown as readonly FastTicket[]));
+          const notPromoted = tickets.filter(
+            (ticket) => ticket.instagramMessagePublicId === reopened.public_id,
+          );
+          return { promoted: tickets.length - notPromoted.length, notPromoted };
         },
         addFastMessages: async (tickets) => {
           added.push(...tickets);
@@ -167,9 +176,10 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
       expect(promoted.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
         expectedIds,
       );
-      expect(added.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
-        expectedIds,
-      );
+      // Only the tickets it did not promote are looked up again by the add (Close review).
+      expect(added.map((ticket) => instagramSendFastMessageJobId(ticket))).toEqual([
+        `fast-${reopened.public_id}-r2-0`,
+      ]);
       expect(added.every((ticket) => ticket.organizationPublicId === organization.public_id)).toBe(
         true,
       );
@@ -221,6 +231,124 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
     } finally {
       await queue.close();
     }
+  });
+
+  it.each([false, true])(
+    'runs each database unit in the caller’s slot and every queue call outside it (hardening flags on: %s)',
+    async (isOn) => {
+      restoreFlags = setHardeningFlags({ isOn });
+      const riya = await contactNamed('riya.k');
+      await waitingMessage({ contactId: riya.id });
+      let isInSlot = false;
+      let slotUnits = 0;
+      const queueCallsInSlot: string[] = [];
+
+      await service.wakeContactHeldMessages({
+        ...target(riya.id),
+        runInDatabaseSlot: async (callback) => {
+          slotUnits += 1;
+          isInSlot = true;
+          try {
+            return await callback();
+          } finally {
+            isInSlot = false;
+          }
+        },
+        promoteFastMessages: async (tickets) => {
+          if (isInSlot) queueCallsInSlot.push('promote');
+          return { promoted: 0, notPromoted: [...tickets] };
+        },
+        addFastMessages: async (tickets) => {
+          if (isInSlot) queueCallsInSlot.push('add');
+          return { added: tickets.length, present: 0 };
+        },
+        enqueueLaneTurn: async () => {
+          if (isInSlot) queueCallsInSlot.push('lane turn');
+        },
+      });
+
+      // Her held read, then the lanes' three units (idle lanes due, the wake, the read).
+      expect(slotUnits).toBe(4);
+      expect(queueCallsInSlot).toEqual([]);
+    },
+  );
+
+  describeWithHardeningFlags({
+    title: 'promoteInstagramSendFastMessages',
+    body: () => {
+      const tickets = () => [
+        { instagramMessagePublicId: generatePublicId('instagramMessage'), tries: 0 },
+        { instagramMessagePublicId: generatePublicId('instagramMessage'), tries: 0 },
+      ];
+
+      async function enqueueDelayed(ticket: { instagramMessagePublicId: string; tries: number }) {
+        await enqueueInstagramSendFastMessage({
+          organizationPublicId: organization.public_id,
+          channelAccountPublicId: account.public_id,
+          automationRunStartedAt: new Date().toISOString(),
+          ...ticket,
+          delayMilliseconds: 5 * MINUTE,
+        });
+      }
+
+      async function removeJobs(list: ReturnType<typeof tickets>) {
+        const queue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        try {
+          for (const ticket of list) {
+            await (await queue.getJob(instagramSendFastMessageJobId(ticket)))?.remove();
+          }
+        } finally {
+          await queue.close();
+        }
+      }
+
+      // biome-ignore lint/suspicious/noDuplicateTestHooks: describeWithHardeningFlags declares this block's own describe; Biome cannot see it.
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      it('promotes a delayed ticket and answers the one with no job as not promoted', async () => {
+        const [held, lost] = tickets() as [
+          ReturnType<typeof tickets>[0],
+          ReturnType<typeof tickets>[0],
+        ];
+        await enqueueDelayed(held);
+
+        const answer = await promoteInstagramSendFastMessages([held, lost]);
+
+        expect(answer).toEqual({ promoted: 1, notPromoted: [lost] });
+        await removeJobs([held, lost]);
+      });
+
+      it('answers a job that left `delayed` before the promote (BullMQ JobNotInState) as not promoted', async () => {
+        const [held] = tickets() as [ReturnType<typeof tickets>[0]];
+        await enqueueDelayed(held);
+        vi.spyOn(Job.prototype, 'promote').mockRejectedValueOnce(
+          Object.assign(new Error('Job x is not in the delayed state. promote'), {
+            code: ErrorCode.JobNotInState,
+          }),
+        );
+
+        expect(await promoteInstagramSendFastMessages([held])).toEqual({
+          promoted: 0,
+          notPromoted: [held],
+        });
+        await removeJobs([held]);
+      });
+
+      it('rethrows any other promote error (Close review: no bare catch)', async () => {
+        const [held] = tickets() as [ReturnType<typeof tickets>[0]];
+        await enqueueDelayed(held);
+        const redisDown = new Error('redis down');
+        vi.spyOn(Job.prototype, 'promote').mockRejectedValueOnce(redisDown);
+
+        await expect(promoteInstagramSendFastMessages([held])).rejects.toBe(redisDown);
+        await removeJobs([held]);
+      });
+    },
   });
 
   it.each([false, true])(

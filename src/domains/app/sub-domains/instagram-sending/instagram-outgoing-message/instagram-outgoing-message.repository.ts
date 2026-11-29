@@ -621,9 +621,18 @@ export class InstagramOutgoingMessageRepository {
 
   /**
    * Meta's id written first, in its own commit (fix-dm-engine-hardening SNM2) — never fenced: a
-   * message without an id takes it; an `unknown` one becomes `sent` with it. Answers the row when it
-   * changed, else `null` (an id already there — the caller compares it, net 1 — or a message that
-   * went back to waiting or ended otherwise).
+   * message without an id takes it; an `unknown` one becomes `sent` with it. Answers the row as it
+   * was locked just before the write (`before`, `null` when there is none), the row when the write
+   * changed it (`written`, else `null`: an id already there — the caller compares it with `before`,
+   * net 1 — or a message that went back to waiting or ended otherwise), and `isProvedSent`: whether
+   * this write moved it `unknown` → `sent`.
+   *
+   * @remarks
+   * The row is locked `FOR UPDATE` first, in the caller's unit, so `before` and the write see the
+   * same row: a concurrent proof (her tap's `markUnknownSent`, `unknown` → `sent` with no id) either
+   * commits before the lock — `before` is `sent`, `isProvedSent` is `false` — or waits for this unit.
+   * Only the unit whose write moved the row reports it proved sent (fix-instagram-automation-test-run
+   * Close review).
    */
   async writeProviderMessageId({
     key,
@@ -631,7 +640,18 @@ export class InstagramOutgoingMessageRepository {
   }: {
     key: InstagramOutgoingMessageKey;
     providerMessageId: string;
-  }): Promise<InstagramOutgoingMessageRow | null> {
+  }): Promise<{
+    before: InstagramOutgoingMessageRow | null;
+    written: InstagramOutgoingMessageRow | null;
+    isProvedSent: boolean;
+  }> {
+    const [before] = await this.db()
+      .select()
+      .from(instagram_outgoing_messages)
+      .where(this.whereKey(key))
+      .limit(1)
+      .for('update');
+    if (before === undefined) return { before: null, written: null, isProvedSent: false };
     const isUnknown = sql`${instagram_outgoing_messages.status} = 'unknown'`;
     const [row] = await this.db()
       .update(instagram_outgoing_messages)
@@ -650,7 +670,12 @@ export class InstagramOutgoingMessageRepository {
         ),
       )
       .returning();
-    return row ?? null;
+    const written = row ?? null;
+    return {
+      before,
+      written,
+      isProvedSent: written !== null && before.status === 'unknown' && written.status === 'sent',
+    };
   }
 
   /**

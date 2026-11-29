@@ -974,7 +974,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    *   lost id is still found by the echo, net 2).
    * - **Side effects:** the attempt, the message, the held echo, the run's next step or the
    *   broadcast recipient (its numbers and next message), the conversation message and its
-   *   `dms_sent` — once (the update is guarded, so a second proof reports nothing); the duplicate
+   *   `dms_sent` — once: the write locks the row and reports only when it moved it `unknown` →
+   *   `sent` (`writeProviderMessageId`'s `isProvedSent`), so a second proof, or her tap proving it
+   *   meanwhile, reports nothing (fix-instagram-automation-test-run Close review); the duplicate
    *   metric.
    */
   async recordProviderMessageId({
@@ -1003,10 +1005,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
           providerMessageId,
         });
         const messages = new InstagramOutgoingMessageRepository(databaseHandle);
-        const before = await messages.findByKey(key);
-        const written = await messages.writeProviderMessageId({ key, providerMessageId });
+        // The write locks the row first, so a concurrent tap proof is seen, never reported twice.
+        const { before, written, isProvedSent } = await messages.writeProviderMessageId({
+          key,
+          providerMessageId,
+        });
         if (written !== null) {
-          if (before?.status === 'unknown') {
+          if (isProvedSent) {
             await this.reportProvedSent({ scope, databaseHandle, message: written });
           }
           return 'written';
@@ -1191,7 +1196,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       });
       if (message?.status === 'unknown') {
         await attempts.recordProviderMessageId({ key: only.key, providerMessageId });
-        const sent = await messages.writeProviderMessageId({
+        const { written, isProvedSent } = await messages.writeProviderMessageId({
           key: {
             organizationId: target.organizationId,
             publicId: message.public_id,
@@ -1199,8 +1204,10 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
           },
           providerMessageId,
         });
-        if (sent !== null) {
-          await this.reportProvedSent({ scope, databaseHandle, message: sent });
+        if (written !== null) {
+          // Reported only when this write moved it `unknown` → `sent` (a concurrent tap did not).
+          if (isProvedSent)
+            await this.reportProvedSent({ scope, databaseHandle, message: written });
           return { outcome: 'confirmed' };
         }
       }

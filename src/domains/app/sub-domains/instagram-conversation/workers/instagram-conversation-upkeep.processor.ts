@@ -6,11 +6,14 @@ import {
 } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import {
   runGlobalRetentionWorkerJob,
-  runOrganizationScopedWorkerJob,
   type WorkerDatabaseHandle,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import {
+  type OrganizationPrincipalDatabaseScope,
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import type { InstagramConversationHeldMessageWaker } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { INSTAGRAM_TEAM_REPLY_STUCK_MINUTES } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.constants.js';
 import {
@@ -54,7 +57,9 @@ export interface InstagramConversationUpkeepCopyQueue {
 
 /**
  * Runs `change` for each row in its organization's job scope; answers how many changed. A row that
- * changed then runs `afterCommit` (its unit committed), its failure logged like the change's.
+ * changed then runs `afterCommit` with that unit's own scope (its unit committed), outside the
+ * database slot — it is the queue's I/O, not a database unit of its own; its failure is logged like
+ * the change's.
  */
 async function changeEachInItsOrganization<Row extends InstagramConversationUpkeepRow>({
   rows,
@@ -65,22 +70,25 @@ async function changeEachInItsOrganization<Row extends InstagramConversationUpke
 }: {
   rows: readonly Row[];
   change: (input: { row: Row; databaseHandle: WorkerDatabaseHandle }) => Promise<boolean>;
-  afterCommit?: ((row: Row) => Promise<void>) | undefined;
+  afterCommit?:
+    | ((input: { row: Row; scope: OrganizationPrincipalDatabaseScope }) => Promise<void>)
+    | undefined;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   failureEvent: string;
 }): Promise<number> {
   let changed = 0;
   for (const row of rows) {
     try {
+      const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: row.organization_public_id });
       const isChanged = await runInDatabaseSlot(() =>
-        runOrganizationScopedWorkerJob({
-          job: { organizationPublicId: row.organization_public_id },
-          processor: (databaseHandle) => change({ row, databaseHandle }),
+        withAppDatabaseContext({
+          scope,
+          callback: (databaseHandle: WorkerDatabaseHandle) => change({ row, databaseHandle }),
         }),
       );
       if (isChanged) {
         changed += 1;
-        if (afterCommit !== undefined) await runInDatabaseSlot(() => afterCommit(row));
+        if (afterCommit !== undefined) await afterCommit({ row, scope });
       }
     } catch (error) {
       logger.warn({ error, organizationPublicId: row.organization_public_id }, failureEvent);
@@ -113,7 +121,7 @@ function pieceOf<Row extends { id: string }>({
  * @remarks
  * - **Algorithm:** four steps on the round's one budget, each keyset pieces of
  *   {@link REPAIR_DUTY_PIECE_SIZE} read across organizations under the retention arm, then each
- *   row's guarded change in its organization's job scope (`runOrganizationScopedWorkerJob`); a late
+ *   row's guarded change in its organization's job scope (one `PRINCIPAL_SCOPE.JOB` unit); a late
  *   copy is re-added on the task queue with its own job id (one job per message).
  * - **Failure modes:** an organization's failure is logged and its row stays due; a read error
  *   propagates to the duty's job.
@@ -122,9 +130,11 @@ function pieceOf<Row extends { id: string }>({
  * - **Notes:** safe to run twice — every write is guarded on the state it changes. A released
  *   contact's held messages are woken right after the release's commit through
  *   `heldMessageWaker` (fix-instagram-automation-test-run IA2: her `conversation_taken` fast
- *   tickets promoted, the account's lanes woken — it never throws); without it, or should the
- *   wake be lost, the hold's delay and the send repair's idle-lane wake (WC-13) still send them.
- *   Every database unit runs through `runInDatabaseSlot`.
+ *   tickets promoted, the account's lanes woken — it never throws) in the release unit's own
+ *   scope; without it, or should the wake be lost, the hold's delay and the send repair's
+ *   idle-lane wake (WC-13) still send them. Every database unit runs through
+ *   `runInDatabaseSlot` — the wake's own reads too (it takes the slot per unit), while its Redis
+ *   calls run outside the slot (fix-instagram-automation-test-run Close review).
  */
 export async function runInstagramConversationUpkeepDuty({
   context,
@@ -172,11 +182,12 @@ export async function runInstagramConversationUpkeepDuty({
           return released !== null;
         },
         // IA2: her held messages woken once the release committed.
-        afterCommit: async (row) => {
+        afterCommit: async ({ row, scope }) => {
           const released = releasedById.get(row.id);
           if (heldMessageWaker === undefined || released === undefined) return;
           await heldMessageWaker.wakeContactHeldMessages({
-            scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: row.organization_public_id }),
+            scope,
+            runInDatabaseSlot,
             organizationId: Number(row.organization_id),
             channelAccountId: released.channel_account_id,
             channelAccountPublicId: released.channel_account_public_id,

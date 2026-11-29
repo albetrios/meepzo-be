@@ -1,4 +1,4 @@
-import { Queue } from 'bullmq';
+import { ErrorCode, Queue } from 'bullmq';
 import {
   getBullMQKeyPrefix,
   getBullMQProducerConnectionOptions,
@@ -170,32 +170,42 @@ export async function addMissingInstagramSendFastMessages(
 /**
  * Brings held fast tickets forward (fix-instagram-automation-test-run SN7): each ticket whose job is
  * `delayed` — a fast message refused `conversation_taken` waits 5 minutes — is promoted to run now.
+ * Answers how many it promoted and the tickets it did not, for
+ * {@link addMissingInstagramSendFastMessages} (a promoted one needs no second look).
  *
  * @remarks
  * Algorithm: one `getJob` (and its state) per ticket; `job.promote()` on a delayed one. A ticket
- * with no job or a finished one is left to {@link addMissingInstagramSendFastMessages}. Failure
- * modes: a Redis error propagates; a job that left `delayed` between the read and the promote is
- * counted as not promoted. Side effects: the fast queue's delayed jobs.
+ * with no job, a job in another state or a finished one is answered in `notPromoted`. Failure
+ * modes: a Redis error propagates, and so does any `promote()` error but BullMQ's "not in the
+ * delayed state" (`ErrorCode.JobNotInState`): a job that left `delayed` between the read and the
+ * promote (it runs, or it finished) is answered in `notPromoted`. Side effects: the fast queue's
+ * delayed jobs.
  */
-export async function promoteInstagramSendFastMessages(
-  tickets: readonly Pick<
+export async function promoteInstagramSendFastMessages<
+  Ticket extends Pick<
     InstagramSendFastJobData,
     'instagramMessagePublicId' | 'tries' | 'reopenCount'
-  >[],
-): Promise<{ promoted: number }> {
+  >,
+>(tickets: readonly Ticket[]): Promise<{ promoted: number; notPromoted: Ticket[] }> {
   const queue = getInstagramSendFastQueue();
   let promoted = 0;
+  const notPromoted: Ticket[] = [];
   for (const ticket of tickets) {
     const job = await queue.getJob(instagramSendFastMessageJobId(ticket));
-    if (job === undefined || job === null || (await job.getState()) !== 'delayed') continue;
+    if (job === undefined || job === null || (await job.getState()) !== 'delayed') {
+      notPromoted.push(ticket);
+      continue;
+    }
     try {
       await job.promote();
       promoted += 1;
-    } catch {
-      // It left `delayed` meanwhile (it runs, or it finished): nothing to bring forward.
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== ErrorCode.JobNotInState) throw error;
+      // It left `delayed` meanwhile (it runs, or it finished): the add looks at it again.
+      notPromoted.push(ticket);
     }
   }
-  return { promoted };
+  return { promoted, notPromoted };
 }
 
 /** Closes the lazily created producer queue (graceful shutdown). */

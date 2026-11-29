@@ -247,6 +247,12 @@ function automationCommentLogStateChecks(table: AutomationCommentLogTableColumns
       'chk_automation_comment_logs_public_reply_skipped',
       sql`(${table.public_reply_status} = 'skipped') = (${table.public_reply_skip_reason} IS NOT NULL)`,
     ),
+    /**
+     * One-way on purpose (reason ⇒ `skipped`, never `skipped` ⇒ reason): the rows written before
+     * fix-instagram-automation-test-run AR3 hold a `skipped` hide with no reason, and they stay
+     * valid. It could become two-way (`(hide_status = 'skipped') = (hide_skip_reason IS NOT
+     * NULL)`, like the public reply's) once every partition from before AR3 is dropped.
+     */
     check(
       'chk_automation_comment_logs_hide_skipped',
       sql`${table.hide_skip_reason} IS NULL OR ${table.hide_status} = 'skipped'`,

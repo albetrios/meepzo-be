@@ -326,6 +326,8 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
       expect(await runQueuedRetries()).toBe(1);
       const rows = await readInstagramOutgoingMessages(team.organization.id);
       expect(rows.map((row) => row.status)).toEqual(['waiting', 'waiting', 'failed']);
+      const asksAfterRetry = rows.map((row) => row.asks);
+      expect(asksAfterRetry.slice(0, 2)).toEqual([1, 1]);
       // The same key again starts nothing twice; a new press finds nothing left to retry.
       const replay = await retry({
         url: `${automationFailed()}/retry`,
@@ -337,6 +339,24 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
       expect(
         (again.json() as { data: { expected_retry_count: number } }).data.expected_retry_count,
       ).toBe(0);
+      // Whatever either press queued has run: no message was asked again, and no second fast
+      // ticket (`…-r2-0`) exists for the retried ones (Close review).
+      await runQueuedRetries();
+      expect(
+        (await readInstagramOutgoingMessages(team.organization.id)).map((row) => row.asks),
+      ).toEqual(asksAfterRetry);
+      const fastQueue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      try {
+        for (const row of rows.slice(0, 2)) {
+          expect(await fastQueue.getJob(`fast-${row.public_id}-r2-0`)).toBeUndefined();
+          await (await fastQueue.getJob(`fast-${row.public_id}-r1-0`))?.remove();
+        }
+      } finally {
+        await fastQueue.close();
+      }
       const audits = await readStagedAuditRows({
         organizationPublicId: team.organization.public_id,
         action: 'app.instagram_message.retry',

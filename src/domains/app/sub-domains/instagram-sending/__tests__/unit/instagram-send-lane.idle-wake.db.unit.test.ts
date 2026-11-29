@@ -26,10 +26,10 @@ const MINUTE = 60 * SECOND;
 type LaneTicket = Parameters<typeof enqueueInstagramSendLaneTurn>[0];
 
 /**
- * "Mark an idle lane due" (fix-instagram-automation-test-run SN1, SNC1 — ROUTE row R4; D18, D19):
- * an idle slow / reply lane (`ready` or `sleeping`, no next run, no stop) gets a new turn at the
- * message's `not_before` and its ticket; a lane with a next run, a `working` and a `stopped` lane
- * are never touched; it never throws. And `wakeLaneTurns` marks an idle lane due now (D18). Every
+ * "Mark an idle lane due" (fix-instagram-automation-test-run SN1, SNC1 — ROUTE row R4; D18, D19,
+ * D28): an idle slow / reply lane (`ready` or `sleeping`, no next run, no stop) gets a new turn now
+ * and its ticket for a message due now — a message dated later marks nothing; a lane with a next
+ * run, a `working` and a `stopped` lane are never touched; it never throws. And `wakeLaneTurns` marks an idle lane due now (D18). Every
  * case with the hardening flags at their schema default (off) and on. Runs in the organization's
  * job scope (`test:rls-role` safe).
  */
@@ -72,14 +72,14 @@ describe('InstagramSendLaneService idle-lane wake (database)', () => {
   describeWithHardeningFlags({
     title: 'idle-lane wake',
     body: () => {
-      it('marks an idle `ready` slow lane due at the message time and tickets that turn, delayed to it', async () => {
+      it('marks an idle `ready` slow lane due now for a message due now and tickets that turn at once', async () => {
         const tickets: LaneTicket[] = [];
-        const dueAt = new Date(Date.now() + 7 * SECOND);
+        const before = Date.now();
 
         await service.markIdleLaneDue({
           ...target(),
           lane: 'slow',
-          dueAt,
+          dueAt: new Date(before),
           enqueueLaneTurn: async (ticket) => {
             tickets.push(ticket);
           },
@@ -87,23 +87,72 @@ describe('InstagramSendLaneService idle-lane wake (database)', () => {
 
         const slow = await laneOf('slow');
         expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
-        expect(Math.abs(slow.next_run_at!.getTime() - dueAt.getTime())).toBeLessThan(SECOND);
+        expect(Math.abs(slow.next_run_at!.getTime() - before)).toBeLessThan(5 * SECOND);
         expect(tickets).toEqual([
           expect.objectContaining({
             organizationPublicId: organization.public_id,
             channelAccountPublicId: account.public_id,
             lane: 'slow',
             turnNumber: 1,
+            delayMilliseconds: 0,
           }),
         ]);
-        expect(tickets[0]!.delayMilliseconds).toBeGreaterThan(5 * SECOND);
-        expect(tickets[0]!.delayMilliseconds).toBeLessThanOrEqual(7 * SECOND);
         // The other lanes are not touched.
         expect(await laneOf('reply')).toMatchObject({
           state: 'ready',
           turn_number: '0',
           next_run_at: null,
         });
+      });
+
+      it('leaves the idle lane as it is for a message dated later (its turn or the repair takes it — Close review)', async () => {
+        const tickets: LaneTicket[] = [];
+
+        await service.markIdleLaneDue({
+          ...target(),
+          lane: 'slow',
+          dueAt: new Date(Date.now() + 10 * MINUTE),
+          enqueueLaneTurn: async (ticket) => {
+            tickets.push(ticket);
+          },
+        });
+
+        expect(await laneOf('slow')).toMatchObject({
+          state: 'ready',
+          turn_number: '0',
+          next_run_at: null,
+        });
+        expect(tickets).toEqual([]);
+      });
+
+      it('a message dated later saved first, then a message due now: the lane is due now (Close review)', async () => {
+        const tickets: LaneTicket[] = [];
+        const record = async (ticket: LaneTicket) => {
+          tickets.push(ticket);
+        };
+
+        // A list message with `wait_minutes > 0` is saved for the idle slow lane …
+        await service.markIdleLaneDue({
+          ...target(),
+          lane: 'slow',
+          dueAt: new Date(Date.now() + 30 * MINUTE),
+          enqueueLaneTurn: record,
+        });
+        // … then a message due now on the same account.
+        const now = Date.now();
+        await service.markIdleLaneDue({
+          ...target(),
+          lane: 'slow',
+          dueAt: new Date(now),
+          enqueueLaneTurn: record,
+        });
+
+        const slow = await laneOf('slow');
+        expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
+        expect(slow.next_run_at!.getTime()).toBeLessThan(now + 5 * SECOND);
+        expect(tickets).toEqual([
+          expect.objectContaining({ lane: 'slow', turnNumber: 1, delayMilliseconds: 0 }),
+        ]);
       });
 
       it('marks a reply lane left asleep with no next run by an empty turn due (never before now)', async () => {

@@ -1155,6 +1155,7 @@ Table app.instagram_webhook_events {
   event_key varchar(512) [not null]
   event_kind varchar(20) [not null]
   id bigint [increment, not null]
+  ignored_reason varchar(30)
   instagram_user_id varchar(64) [not null]
   intake_group varchar(8)
   last_attempted_at timestamptz

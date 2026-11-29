@@ -167,6 +167,57 @@ export type AutomationCommentLogIgnoredReason =
   (typeof AUTOMATION_COMMENT_LOG_IGNORED_REASONS)[number];
 
 /**
+ * Why an event the engine took in started or moved no run (fix-instagram-automation-test-run AR4,
+ * WH1): the run engine's `ignored` answers and held starts, one name per case — stored as the
+ * webhook event's `ignored_reason`. The once rule by its start type: a post, Live or shared post
+ * (`once_per_post`), a story reply, mention or repost (`once_per_story`), a keyword DM, starter
+ * question, link or default reply (`once_per_day`), a stored mention (`once_per_mention`), an ad's
+ * message (`once_per_ad`), the first message (`once_per_person`), a tag change
+ * (`once_per_tag_event`). The other holds: her open run (`run_in_progress`, `already_waiting`),
+ * another automation waits for her email (`waiting_for_other_email`), she is paused
+ * (`contact_excluded`), opted out (`opted_out`) or erased (`contact_deleted`), the account's own
+ * comment (`own_comment`), a reply under another comment with its switch off (`thread_reply_off`),
+ * the automation deleted or turned off before its lock (`automation_not_live`). The non-start
+ * cases: a tag chain at its limit (`tag_chain_limit`), a tag start with her chat closed
+ * (`window_closed`), a caption mention with no way to message her (`no_message_path`), a tap with
+ * no automation or run named (`unknown_button`) or no value (`empty_tap_value`), a tap on a run
+ * that is gone (`run_not_found`), not waiting (`run_not_waiting`), of another automation or account
+ * (`button_not_matching`), waiting for no tap (`tap_not_awaited`), or a second early hello tap
+ * (`tap_already_kept`). Mirrors `chk_instagram_webhook_events_ignored_reason`.
+ */
+export const AUTOMATION_RUN_IGNORED_REASONS = [
+  'once_per_post',
+  'once_per_story',
+  'once_per_day',
+  'once_per_mention',
+  'once_per_ad',
+  'once_per_person',
+  'once_per_tag_event',
+  'run_in_progress',
+  'already_waiting',
+  'waiting_for_other_email',
+  'contact_excluded',
+  'opted_out',
+  'contact_deleted',
+  'own_comment',
+  'thread_reply_off',
+  'automation_not_live',
+  'tag_chain_limit',
+  'window_closed',
+  'no_message_path',
+  'unknown_button',
+  'empty_tap_value',
+  'run_not_found',
+  'run_not_waiting',
+  'button_not_matching',
+  'tap_not_awaited',
+  'tap_already_kept',
+] as const;
+
+/** One value of {@link AUTOMATION_RUN_IGNORED_REASONS}. */
+export type AutomationRunIgnoredReason = (typeof AUTOMATION_RUN_IGNORED_REASONS)[number];
+
+/**
  * How a step failed: the channel refused it (`instagram_api` — the as-built name, any channel's
  * refusal), the token is dead, the network, or our own code. Mirrors
  * `chk_automation_comment_logs_error_type`.

@@ -44,6 +44,8 @@ erDiagram
   }
 ```
 
+- **Built (R2):** `ignored_reason` (`varchar(30)`, `chk_instagram_webhook_events_ignored_reason` = `AUTOMATION_RUN_IGNORED_REASONS`, `chk_instagram_webhook_events_ignored`: only on `processed`). List: [AS-BUILT](../AS-BUILT.md) R2, [D17](decisions.md).
+
 ### automation_comment_log — T6, N4
 
 - **Holds:** one row per comment an automation matched: the reply, the hide and the run's outcome.

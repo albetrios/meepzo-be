@@ -13,10 +13,11 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { sqlLiteral } from '@/infrastructure/database/utils/sql-literal.util.js';
+import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
+import { AUTOMATION_RUN_IGNORED_REASONS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import {
   INSTAGRAM_ID_MAX_LENGTH,
   INSTAGRAM_ID_PATTERN,
@@ -36,6 +37,9 @@ import {
  *   `app.fn_create_daily_partitions` (the migration's first parts, then the shared upkeep). Every
  *   key carries the partition key — primary key `(id, created_at)`, unique `(public_id, created_at)`.
  * - The repeat guard lives in `app.instagram_webhook_event_keys` (WH20), not here.
+ * - `skip_reason` means the event was never processed (`skipped` ⇔ reason); `ignored_reason` —
+ *   only on a `processed` event — why the engine started no run (fix-instagram-automation-test-run
+ *   WH1).
  * - The body (`payload`) is set while the event waits or failed (WH22); a done event holds none, or
  *   its masked copy with `payload_expires_at` (fix-dm-engine-hardening WH4) —
  *   `chk_instagram_webhook_events_body`; `intake_group` is generated from the kind (WH11).
@@ -70,6 +74,11 @@ export const instagram_webhook_events = appSchema
       event_key: varchar('event_key', { length: 512 }).notNull(),
       status: varchar('status', { length: 10 }).notNull().default('received'),
       skip_reason: varchar('skip_reason', { length: 30 }),
+      /**
+       * Why a `processed` event started or moved no run — the engine's hold or `ignored` case
+       * (fix-instagram-automation-test-run WH1, AR4); `NULL` when a run started or nothing matched.
+       */
+      ignored_reason: varchar('ignored_reason', { length: 30 }),
       /** A code and a short reason, never payload text; set exactly when `failed`. */
       error_message: varchar('error_message', { length: 2000 }),
       /** One per claim (WH12). */
@@ -166,6 +175,14 @@ export const instagram_webhook_events = appSchema
       check(
         'chk_instagram_webhook_events_skipped',
         sql`(${table.status} = 'skipped') = (${table.skip_reason} IS NOT NULL)`,
+      ),
+      check(
+        'chk_instagram_webhook_events_ignored_reason',
+        sql`${table.ignored_reason} IS NULL OR ${table.ignored_reason} IN (${sqlLiteralList(AUTOMATION_RUN_IGNORED_REASONS)})`,
+      ),
+      check(
+        'chk_instagram_webhook_events_ignored',
+        sql`${table.ignored_reason} IS NULL OR ${table.status} = 'processed'`,
       ),
       check(
         'chk_instagram_webhook_events_failed',

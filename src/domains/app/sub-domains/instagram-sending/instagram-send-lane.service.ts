@@ -32,6 +32,7 @@ import {
   type InstagramSendStopEndedBy,
   type InstagramSendStopReason,
   type InstagramSendWaitReason,
+  type InstagramSlowQueueLane,
 } from './instagram-sending.constants.js';
 import type {
   InstagramSendLanePaceUpdate,
@@ -190,12 +191,77 @@ export class InstagramSendLaneService
   }
 
   /**
-   * New work for an account's lanes (a broadcast's audience piece, the owner's retry — ROUTE row
-   * R46): {@link wakeLanes}, then the next ticket of each slow-queue lane that is due (`ready` or
-   * `sleeping` with its next run), so the work starts without waiting for the repair.
+   * Marks one idle slow or reply lane due at a message's `not_before` and adds its turn ticket
+   * (fix-instagram-automation-test-run SN1, D19): a message saved for a lane with no next run
+   * leaves at its planned time instead of waiting for the repair's minute. Never throws.
    *
    * @remarks
-   * Algorithm: the wake's unit, then one read of the lanes; per due slow-queue lane, one
+   * - **Algorithm:** one guarded write in the scope's unit
+   *   ({@link InstagramSendLaneRepository.markIdleLanesDue}: only an idle lane — `ready` or
+   *   `sleeping` with no next run and no stop — gets a new turn at `dueAt`, never before now); then,
+   *   when it moved, one `instagram-send-slow` ticket for that turn, delayed to its `next_run_at`.
+   * - **Failure modes:** a database or Redis error is logged (`app.instagram_send.enqueue_failed`)
+   *   and swallowed — the repair's idle-lane and late-lane duties (WC-13) still wake the lane.
+   * - **Side effects:** at most one lane row and one ticket. A lane with a next run, `working` or
+   *   `stopped` is left alone: it is never woken earlier than its turn (§ 1.10), and the turn keeps
+   *   the pacing (the box, the 1.5 s slow gap, the 20 s reply gap, an error stop).
+   * - **Notes:** call it after the save's commit (the outgoing-message service's after-commit task).
+   *   The producer is a parameter so a test can record it.
+   */
+  async markIdleLaneDue({
+    scope,
+    organizationId,
+    channelAccountId,
+    channelAccountPublicId,
+    lane,
+    dueAt,
+    enqueueLaneTurn = enqueueInstagramSendLaneTurn,
+  }: InstagramSendLaneTarget & {
+    channelAccountPublicId: string;
+    lane: InstagramSlowQueueLane;
+    dueAt: Date;
+    enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
+  }): Promise<void> {
+    try {
+      const marked = await withAppDatabaseContext({
+        scope,
+        callback: () =>
+          this.laneRepository.markIdleLanesDue({
+            organizationId,
+            channelAccountId,
+            lanes: [lane],
+            dueAt,
+          }),
+      });
+      const now = Date.now();
+      for (const row of marked) {
+        await enqueueLaneTurn({
+          organizationPublicId: scope.organizationPublicId,
+          channelAccountPublicId,
+          lane,
+          turnNumber: row.turn_number,
+          delayMilliseconds: Math.max((row.next_run_at?.getTime() ?? now) - now, 0),
+        });
+      }
+    } catch (error) {
+      logger.warn(
+        { error_name: (error as Error | null)?.name, channelAccountPublicId, lane },
+        'app.instagram_send.enqueue_failed',
+      );
+    }
+  }
+
+  /**
+   * New work for an account's lanes (a broadcast's audience piece, the owner's retry — ROUTE row
+   * R46): each idle slow-queue lane marked due now (D18), {@link wakeLanes}, then the next ticket
+   * of each slow-queue lane that is due (`ready` or `sleeping` with its next run), so the work
+   * starts without waiting for the repair.
+   *
+   * @remarks
+   * Algorithm: one unit marks the idle slow-queue lanes (`ready` or `sleeping`, no next run, no
+   * stop — {@link InstagramSendLaneRepository.markIdleLanesDue}) due now with a new turn
+   * (fix-instagram-automation-test-run D18: an idle `ready` lane is not one {@link wakeLanes}
+   * moves); then the wake's unit, then one read of the lanes; per due slow-queue lane, one
    * `instagram-send-slow` ticket for its turn at its `next_run_at` (job ids dedupe a queued turn).
    * Without the account's public id (a caller that holds internal ids only) the lanes are marked due
    * and the repair adds their tickets (WC-13, R47). Failure modes: a failed add is logged — the
@@ -214,6 +280,16 @@ export class InstagramSendLaneService
     extraDelayMilliseconds?: number;
     enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
   }): Promise<void> {
+    await withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.laneRepository.markIdleLanesDue({
+          organizationId,
+          channelAccountId,
+          lanes: INSTAGRAM_SLOW_QUEUE_LANES,
+          dueAt: new Date(),
+        }),
+    });
     await this.wakeLanes({ scope, organizationId, channelAccountId });
     if (channelAccountPublicId === null) return;
     const lanes = await this.listLanes({ scope, organizationId, channelAccountId });

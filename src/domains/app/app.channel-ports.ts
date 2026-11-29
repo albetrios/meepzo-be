@@ -68,10 +68,12 @@ export interface SaveWaitingMessageInput {
   /** The comment or message a private or public reply answers. */
   answersEventId: string | null;
   /**
-   * The job's organization public id — the channel adds the message's ticket after the caller's
-   * commit with it (Instagram's fast lane, ROUTE row R44); absent → the repair finds the message.
+   * The caller's organization scope — after the caller's commit the channel adds the message's
+   * ticket with it (Instagram's fast lane, ROUTE row R44) or marks its idle slow / reply lane due
+   * and adds the lane's turn (fix-instagram-automation-test-run SN1); absent → the repair finds the
+   * message.
    */
-  organizationPublicId?: string | undefined;
+  scope?: OrganizationPrincipalDatabaseScope | undefined;
   /**
    * The wait of a message with no `notBefore` (plan §30.2 step 13, §30.12): `answer` — the first
    * answer to her event (the random delay plus the extra delay when `isExtraDelayAllowed`); `next`

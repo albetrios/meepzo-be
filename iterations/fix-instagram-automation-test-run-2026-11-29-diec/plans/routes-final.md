@@ -127,6 +127,8 @@ Unchanged.
 - SN1 never wakes a lane early. Pacing (the box, the gaps, an error stop) stays the turn's job.
 - Every wake is after the commit and never fails the caller: a failed add is logged, and the repair is still the
   safety net (K3).
+- `wakeLaneTurns` marks an idle lane due now with SN1's write and adds its turn ticket; it never wakes a sleeping or
+  working lane early ([D18](decisions.md)).
 
 ### 1.11 Code changes (whole sub-domain)
 

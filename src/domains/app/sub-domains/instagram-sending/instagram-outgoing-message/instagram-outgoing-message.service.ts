@@ -12,6 +12,7 @@ import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-acco
 import { InstagramAccountSettingsRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
 import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import type { enqueueInstagramSendFastMessage } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import type { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendDayCountRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import type { InstagramSendDayCounts } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import { InstagramSendMinuteCountRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-minute-count.repository.js';
@@ -198,6 +199,12 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       /** A fast message's ticket after the save's commit (R44); absent → the repair finds it. */
       enqueueFastMessage?: typeof enqueueInstagramSendFastMessage | undefined;
       /**
+       * The lanes' "mark an idle lane due" with its turn ticket, after a slow / reply save's commit
+       * (fix-instagram-automation-test-run SN1) — a closure, the lane service is built after;
+       * absent → the repair wakes the lane.
+       */
+      markIdleLaneDue?: InstagramSendLaneService['markIdleLaneDue'] | undefined;
+      /**
        * The team inbox's writer of a sent DM (feat-instagram-inbox CVC2, K1), in the result's
        * commit; absent → no conversation message is written.
        */
@@ -284,7 +291,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       notBefore,
       triggerOccurredAt: isRun ? input.triggerOccurredAt : null,
     });
-    await this.addFastTicketAfterCommit({
+    await this.addTicketAfterCommit({
       input,
       place,
       ticket: {
@@ -345,11 +352,13 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   }
 
   /**
-   * A fast message's ticket `fast-<igm_…>-<tries>` at its `not_before`, added after the caller's
-   * commit (plan §30.2 step 13, WC-7): needs the job's organization public id and the producer wired;
-   * otherwise the repair's late-message duty (WC-13, R47) finds the row. An enqueue error is logged.
+   * The saved message's wake after the caller's commit (plan §30.2 step 13, WC-7;
+   * fix-instagram-automation-test-run SN1): a fast message's ticket `fast-<igm_…>-<tries>` at its
+   * `not_before`; a slow or reply message's lane marked due at its `not_before` when idle, with the
+   * lane's turn ticket. Needs the caller's scope and the producer wired; otherwise the repair's
+   * duties (WC-13, R47) find the row. An enqueue error is logged, never thrown.
    */
-  private async addFastTicketAfterCommit({
+  private async addTicketAfterCommit({
     input,
     place,
     ticket,
@@ -366,18 +375,35 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     };
     notBefore: Date;
   }): Promise<void> {
+    const scope = input.scope;
+    const lane = place.lane;
     const enqueue = this.options.enqueueFastMessage;
-    const organizationPublicId = input.organizationPublicId;
-    if (place.lane !== 'fast' || enqueue === undefined || organizationPublicId === undefined)
-      return;
+    const markIdleLaneDue = this.options.markIdleLaneDue;
+    const isWired =
+      lane === 'fast'
+        ? enqueue !== undefined
+        : (lane === 'slow' || lane === 'reply') && markIdleLaneDue !== undefined;
+    if (!isWired || scope === undefined) return;
     const account = await new ChannelAccountRepository(
       input.databaseHandle as RequestScopedPostgresDatabase,
     ).findById({ organizationId: input.organizationId, channelAccountId: input.channelAccountId });
     if (account === null) return;
     await runEnqueueAfterCommit(async () => {
+      if (lane === 'slow' || lane === 'reply') {
+        // Never throws: a failed mark or add is logged, the repair wakes the lane (§ 1.10).
+        await markIdleLaneDue?.({
+          scope,
+          organizationId: input.organizationId,
+          channelAccountId: input.channelAccountId,
+          channelAccountPublicId: account.public_id,
+          lane,
+          dueAt: notBefore,
+        });
+        return;
+      }
       try {
-        await enqueue({
-          organizationPublicId,
+        await enqueue?.({
+          organizationPublicId: scope.organizationPublicId,
           channelAccountPublicId: account.public_id,
           instagramMessagePublicId: ticket.publicId,
           automationRunStartedAt: ticket.automationRunStartedAt.toISOString(),
@@ -457,7 +483,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       notBefore,
     });
     if (reused.status === 'waiting' && existing.status !== 'waiting') {
-      await this.addFastTicketAfterCommit({
+      await this.addTicketAfterCommit({
         input,
         place,
         ticket: {

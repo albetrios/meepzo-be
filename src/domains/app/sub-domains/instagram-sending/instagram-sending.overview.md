@@ -65,6 +65,11 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
   conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`) or
   re-added under their id, then the account's lane turns (`wakeLaneTurns`); it logs and never throws.
+  `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
+  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after a slow
+  or reply save's commit the lane gets a new turn at the message's `not_before` and its ticket; a lane with a next
+  run, `working` or `stopped` is never touched, so nothing is woken earlier than its turn; it logs and never throws.
+  `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.

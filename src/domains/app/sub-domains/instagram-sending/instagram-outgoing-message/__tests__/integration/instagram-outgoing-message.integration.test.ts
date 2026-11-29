@@ -449,26 +449,30 @@ describe('Failed messages and contact activity routes (24–26, 36–37)', () =>
       }
     }
 
-    it.each([
-      { owner: 'automation' as const, isFenceOn: false },
-      { owner: 'automation' as const, isFenceOn: true },
-      { owner: 'contact' as const, isFenceOn: false },
-      { owner: 'contact' as const, isFenceOn: true },
-    ])(
-      'the $owner retry adds the fast ticket under a new id and the slow lane its turn, no repair (SEND_FENCE_ENABLED $isFenceOn)',
-      async ({ owner, isFenceOn }) => {
+    it.each(
+      (['automation', 'contact'] as const).flatMap((owner) =>
+        (['sleeping', 'idle'] as const).flatMap((slowLaneState) =>
+          [false, true].map((isFenceOn) => ({ owner, slowLaneState, isFenceOn })),
+        ),
+      ),
+    )(
+      'the $owner retry adds the fast ticket under a new id and the $slowLaneState slow lane its turn, no repair (SEND_FENCE_ENABLED $isFenceOn)',
+      async ({ owner, slowLaneState, isFenceOn }) => {
         env.SEND_FENCE_ENABLED = isFenceOn;
         await insertLanes({
           organizationId: team.organization.id,
           channelAccountId: account.channel_account_id,
         });
         const channelAccountId = account.channel_account_id;
-        // The slow lane sleeps until a later turn (its pace): the retry brings its turn to now.
-        // An idle `ready` lane with no next run is not woken by `wakeLaneTurns` (SN1, ROUTE row R4).
-        await operatorQuery`
-          UPDATE app.instagram_send_lanes
-          SET state = 'sleeping', next_run_at = now() + interval '10 minutes'
-          WHERE channel_account_id = ${channelAccountId} AND lane = 'slow'`;
+        // `sleeping`: the slow lane sleeps until a later turn (its pace), the retry brings its turn
+        // to now. `idle`: the lane is `ready` with no next run (as the pick leaves it) — marked due
+        // now by `wakeLaneTurns`' idle-lane write (D18, ROUTE row R4).
+        if (slowLaneState === 'sleeping') {
+          await operatorQuery`
+            UPDATE app.instagram_send_lanes
+            SET state = 'sleeping', next_run_at = now() + interval '10 minutes'
+            WHERE channel_account_id = ${channelAccountId} AND lane = 'slow'`;
+        }
         const fast = await insertInstagramOutgoingMessage({ run, channelAccountId });
         const slow = await insertInstagramOutgoingMessage({
           run,

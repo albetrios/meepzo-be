@@ -2444,7 +2444,7 @@ export class AutomationRunService {
       notBefore: message.notBefore ?? null,
       triggerOccurredAt: run.trigger_occurred_at,
       answersEventId: message.answersEventId ?? null,
-      organizationPublicId: unit.scope.organizationPublicId,
+      scope: unit.scope,
       answerDelay: answerDelayOf(unit),
       isExtraDelayAllowed: can({ snapshot: unit.entitlement, key: 'extra_delay' }),
     });

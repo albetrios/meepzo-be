@@ -180,8 +180,11 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
         (lane) => lane.lane === 'slow',
       )!;
       expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
+      // The sleeping slow lane is woken; the idle reply and broadcast lanes are marked due now (D18).
       expect(laneTurns).toEqual([
         expect.objectContaining({ lane: 'slow', turnNumber: 1, delayMilliseconds: 0 }),
+        expect.objectContaining({ lane: 'reply', turnNumber: 1, delayMilliseconds: 0 }),
+        expect.objectContaining({ lane: 'broadcast', turnNumber: 1, delayMilliseconds: 0 }),
       ]);
     },
   );

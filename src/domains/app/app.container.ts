@@ -938,7 +938,7 @@ function createSendAccessServices({
 
 /**
  * One port per channel (AU35): Instagram's message service (R19) with its fast tickets after commit
- * (R44), her `last_broadcast_at` in the result's commit (R45) and the failed-message retry (R46), and the broadcast recipients behind
+ * (R44) and its slow / reply lanes' idle wake after commit (SN1), her `last_broadcast_at` in the result's commit (R45) and the failed-message retry (R46), and the broadcast recipients behind
  * the ports (§ 7.C, R23). The engine is built after, so
  * its calls are late-bound.
  *
@@ -952,6 +952,8 @@ function createChannelSendingServices(late: {
   >;
   /** The team inbox's message writer (feat-instagram-inbox R8) — built after the senders. */
   conversationMessages: () => Pick<InstagramConversationMessageService, 'recordSentMessage'>;
+  /** The lanes' idle-lane wake (fix-instagram-automation-test-run SN1) — built after the senders. */
+  lanes: () => Pick<InstagramSendLaneService, 'markIdleLaneDue'>;
 }): {
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
   channelSendingPorts: ChannelSendingPorts;
@@ -966,6 +968,8 @@ function createChannelSendingServices(late: {
     recordContactBroadcastSent: (input) =>
       late.automation().contactService.recordContactBroadcastSent(input),
     enqueueFastMessage: enqueueInstagramSendFastMessage,
+    // A slow / reply save's idle lane marked due with its turn ticket, after the commit (SN1).
+    markIdleLaneDue: (input) => late.lanes().markIdleLaneDue(input),
     // WC-42's `retry-failed` task (R46) and the retried runs reopened in its commit.
     retryQueue: instagramOutgoingMessageRetryQueue,
     reopenRetriedRuns: (input) => late.automation().automationRunService.reopenRetriedRuns(input),
@@ -1353,6 +1357,7 @@ export function createAppContainer({
     createChannelSendingServices({
       automation: () => automation,
       conversationMessages: () => conversations.instagramConversationMessageService,
+      lanes: () => sending.instagramSendLaneService,
     });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   // The sending sub-domain's root (§ 6.A, ROUTE row R18).

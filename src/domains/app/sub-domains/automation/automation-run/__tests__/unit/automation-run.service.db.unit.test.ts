@@ -303,7 +303,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
       content: { stepPath: 'steps.hello.versions.0', uploadPublicIds: [] },
       triggerOccurredAt: expect.any(Date),
       // A comment's opening DM is timed by the box, never her answer's delay (§30.12 rule 3, R44).
-      organizationPublicId: organization.public_id,
+      scope: expect.objectContaining({ organizationPublicId: organization.public_id }),
       answerDelay: 'next',
     });
     expect(await readOpenRunKeys(organization.id)).toEqual([

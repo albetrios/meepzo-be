@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "name": "reach",
+      "period": "lifetime",
+      "values": [{ "value": 820 }],
+      "title": "Accounts reached",
+      "description": "The number of unique accounts that have seen this post at least once.",
+      "id": "17900000000000003/insights/reach/lifetime"
+    },
+    {
+      "name": "likes",
+      "period": "lifetime",
+      "values": [{ "value": 64 }],
+      "title": "Likes",
+      "description": "The number of likes on this post.",
+      "total_value": {
+        "value": 64,
+        "breakdowns": [
+          {
+            "dimension_keys": ["media_product_type"],
+            "results": [{ "dimension_values": ["FEED"], "value": 64 }]
+          }
+        ]
+      },
+      "id": "17900000000000003/insights/likes/lifetime"
+    }
+  ]
+}

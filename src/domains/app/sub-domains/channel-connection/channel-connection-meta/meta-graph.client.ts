@@ -628,7 +628,10 @@ export async function listInstagramStories(
  *   `Authorization` header; items without an id are dropped. A Live no longer listed has ended.
  * - **Failure modes:** as {@link listInstagramMedia}.
  * - **Side effects:** one Instagram call; nothing is stored.
- * - **Notes:** the Live comment way to start is go-live-gated until Meta's §43 test (P36).
+ * - **Notes:** the Live comment way to start is go-live-gated until Meta's §43 test (P36). Meta's
+ *   documented answer (`ig-user/live_media`, read 2026-11-29) is `{ data: [IG Media], paging: {} }` —
+ *   contract fixture `live-media.success` (fix-instagram-automation-test-run IA6); an empty `paging`
+ *   reads as no next page.
  */
 export async function listInstagramLiveMedia(
   options: ListInstagramItemsOptions,
@@ -706,7 +709,10 @@ function readAnswerTime(value: unknown): Date | null {
  *   nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ the field shape is unverified against Meta under Unified Login (owner test EO1);
- *   the caller fails open — a failed read stores the mention without its text.
+ *   the caller fails open — a failed read stores the mention without its text. Meta's page
+ *   (`ig-user/mentioned_media`, read 2026-11-29; contract fixture `mentioned-media.success`, IA6)
+ *   documents `caption`, `media_type`, `timestamp` and `username` but **not `permalink`** —
+ *   unverified, so `permalink` may always read `null`; the real-account re-test (R19) settles it.
  */
 export async function readInstagramMentionedMedia({
   encryptedAccessToken,
@@ -748,7 +754,11 @@ export async function readInstagramMentionedMedia({
  * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → `null` (Meta
  *   gave nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
- * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open.
+ * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open. Meta's page
+ *   (`ig-user/mentioned_comment`, read 2026-11-29; contract fixture `mentioned-comment.success`, IA6)
+ *   documents `id`, `like_count`, `media`, `text`, `timestamp` — **not `username`**: unverified, so
+ *   `username` likely always reads `null` and a comment @mention links no contact (no mention run
+ *   starts for it); the real-account re-test (R19) settles it.
  */
 export async function readInstagramMentionedComment({
   encryptedAccessToken,
@@ -818,7 +828,11 @@ function readInsightMetrics(answer: InstagramGraphListAnswer): Record<string, nu
  * - **Failure modes:** `MetaGraphApiError` (`auth` — the permission or token refused; `throttled` /
  *   `outage`); no `data` list → `outage`.
  * - **Side effects:** one Instagram call; nothing is stored here.
- * - **Notes:** ⚠️ the metric names and periods are unverified against Meta (owner test NO1).
+ * - **Notes:** ⚠️ the metric names and periods are unverified against Meta (owner test NO1). Meta's
+ *   page (`instagram-user/insights`, read 2026-11-29; contract fixture `account-insights.success`,
+ *   IA6) documents only `total_value { value, breakdowns }` for the account read; the `values[]`
+ *   fallback `readInsightMetrics` keeps is **unverified** for it (tolerated, never needed by the
+ *   documented answer).
  */
 export async function readInstagramAccountInsights({
   encryptedAccessToken,
@@ -864,6 +878,10 @@ export async function readInstagramAccountInsights({
  *   threshold — an answer without data reads as `null`.
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ unverified against Meta (owner test NO1); the caller fails open (no demographics).
+ *   Meta's page (`instagram-user/insights`, read 2026-11-29, IA6) documents `follower_demographics`
+ *   with a **required `timeframe`** this read does not send, nothing under 100 followers and the top
+ *   45 only, and shows no JSON for it — the contract fixture `follower-demographics.success` follows
+ *   its `engaged_audience_demographics` example, so the answer shape is **unverified**.
  */
 export async function readInstagramAccountDemographics({
   encryptedAccessToken,
@@ -907,7 +925,10 @@ export async function readInstagramAccountDemographics({
  * - **Failure modes:** `MetaGraphApiError` — a metric Meta does not offer for this media type is a
  *   `validation` refusal the caller skips; no `data` list → `outage`.
  * - **Side effects:** one Instagram call.
- * - **Notes:** ⚠️ the metric names are unverified against Meta (owner test NO1).
+ * - **Notes:** ⚠️ the metric names are unverified against Meta (owner test NO1). Meta's documented
+ *   answer (`instagram-media/insights`, read 2026-11-29; contract fixture `media-insights.success`,
+ *   IA6): `data[]` of `name`, `period` `lifetime`, `values: [{ value }]` and `total_value { value,
+ *   breakdowns }` — both read, `total_value` first.
  */
 export async function readInstagramMediaInsights({
   encryptedAccessToken,
@@ -1008,7 +1029,11 @@ export interface ListInstagramMediaCommentsOptions extends MetaGraphCallTracing 
  *   list → `outage`.
  * - **Side effects:** one Instagram call; the usage recorder's write after it.
  * - **Notes:** whether Meta returns replies through `replies` is a §43 test (D64); `nextCursor` only
- *   when Meta has `paging.next`.
+ *   when Meta has `paging.next`. Meta's page (`ig-media/comments`, read 2026-11-29; contract fixture
+ *   `media-comments.success`, IA6) shows `data[]` of `timestamp`, `text`, `id` and **no paging
+ *   object** on this edge — the `paging.next` / `paging.cursors.after` read is **unverified** (absent,
+ *   the page is the last); `username` and `from` are IG Comment fields but not in the sample, and
+ *   `parent_id` is unverified — an item without them is kept as sent.
  */
 export async function listInstagramMediaComments(
   options: ListInstagramMediaCommentsOptions,
@@ -1045,7 +1070,8 @@ export async function listInstagramMediaComments(
  * - **Algorithm:** one call with the token in the `Authorization` header.
  * - **Failure modes:** `MetaGraphApiError`; an answer without a readable `timestamp` → `null`.
  * - **Side effects:** one Instagram call.
- * - **Notes:** intake fails open on any failure (WH25).
+ * - **Notes:** intake fails open on any failure (WH25). `timestamp` (ISO 8601) is a documented IG
+ *   Comment field (`ig-comment`, read 2026-11-29; contract fixture `comment.success`, IA6).
  */
 export async function readInstagramCommentTime({
   encryptedAccessToken,
@@ -1219,7 +1245,9 @@ export async function unsubscribeInstagramWebhookFields({
  * - **Failure modes:** `MetaGraphApiError`; no `data` list → `outage`.
  * - **Side effects:** one Instagram call; nothing is stored.
  * - **Notes:** matching `id` alone found no entry in Meta's answer, so every check read "all fields
- *   missing" and raised a false `webhook_subscription_lost` (T4).
+ *   missing" and raised a false `webhook_subscription_lost` (T4). ⚠️ **Unverified:** Meta documents
+ *   this edge only as a `POST` answering `{ success: true }` (`webhooks`, read 2026-11-29); the `GET`
+ *   shape is the one observed on the real account 2026-11-27 (contract fixture `subscribed-apps.read`).
  */
 export async function readInstagramWebhookSubscribedFields({
   encryptedAccessToken,
@@ -1360,7 +1388,10 @@ export type InstagramMessageAccess = InstagramMessageAccessState;
  *   or its circuit open is rethrown too, so the route answers `503` and stores nothing.
  * - **Side effects:** one Instagram call; nothing is stored or sent.
  * - **Notes:** which call shows it under Unified Login is a Meta test still to run (plan §43); the
- *   codes live here, beside the client's other code tables.
+ *   codes live here, beside the client's other code tables. ⚠️ **Unverified:** neither code 200 nor
+ *   code 10 / subcode 2534077 is in Meta's docs (`error-codes`, `messaging-api`, read 2026-11-29) —
+ *   observed / the intake plan's; contract fixtures `graph-error.message-access-disabled` and
+ *   `graph-error.messaging-unavailable` (fix-instagram-automation-test-run IA6).
  */
 export async function probeInstagramMessageAccess({
   encryptedAccessToken,
@@ -1760,6 +1791,8 @@ export interface InstagramCommentState {
  *   `id` → `outage` (malformed answer).
  * - **Side effects:** one Instagram call, read only.
  * - **Notes:** the caller reads a gone comment as `comment_gone` and one still there as bad text.
+ *   `hidden` is a documented boolean of IG Comment (`ig-comment`, read 2026-11-29; contract fixture
+ *   `comment.success`, IA6); absent, the comment reads as shown.
  */
 export async function readInstagramComment({
   encryptedAccessToken,
@@ -2358,7 +2391,9 @@ export async function listMetaAdAccountAds({
  * - **Algorithm:** one Graph read with the token in `Authorization` and `appsecret_proof`.
  * - **Failure modes:** `MetaGraphApiError` (`refused` for an ad the token cannot read).
  * - **Side effects:** one Meta call; its usage goes to `recordUsage`.
- * - **Notes:** `null` when the ad's creative names no Instagram post.
+ * - **Notes:** `null` when the ad's creative names no Instagram post. Meta documents
+ *   `effective_instagram_media_id` as a numeric string, "the ID of an Instagram post to use in an ad"
+ *   (`marketing-api/reference/ad-creative`, read 2026-11-29; contract fixture `ad-creative.success`, IA6).
  */
 export async function readMetaAdInstagramMediaId({
   encryptedAccessToken,

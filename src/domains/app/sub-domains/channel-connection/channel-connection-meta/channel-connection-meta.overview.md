@@ -91,3 +91,7 @@ sibling folder (`channel-connection-<provider>/`).
 - **Throttled** → `throttled` with `retryAfterMs`, and the usage reading of that answer reaches the recorder.
 - **Settings unset** → 503 before any call.
 - **Contract tests**: `src/tests/contract/meta-graph.contract.test.ts` pins the wire shapes with nock.
+  Each reader's fixture cites the Meta page it copies and the day it was read; a field the code reads that Meta does
+  not document — `mentioned_comment.username`, `mentioned_media.permalink`, the comments edge's paging, the
+  message-access codes 200 and 10 / 2534077, the `GET subscribed_apps` answer — is marked **unverified** there and
+  in the reader's TSDoc, and its test proves the reader copes without it (fix-instagram-automation-test-run IA6).

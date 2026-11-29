@@ -47,8 +47,17 @@ reader (the contact's "what happened").
   contact changes and the waiting messages commit together — a retried event finds its work done
   (`last_instagram_event_key`, or the comment's logs in the last two month parts).
 - **The once rule** (AU22, D13, D65): each way to start has its once key (`buildOnceKey`); a DM already
-  sent for (automation, person, key) → `ignored` · `once_per_post`. The account's "once per person per
-  post" switch off keys by the event's own id.
+  sent for (automation, person, key) → `ignored`, named for the way to start (`onceReasonOf`,
+  fix-instagram-automation-test-run AR4): `once_per_post` (comment, ad comment, Live, shared post),
+  `once_per_story` (story reply, mention, repost), `once_per_day` (keyword DM, starter question, link,
+  default reply), `once_per_mention`, `once_per_ad`, `once_per_person`, `once_per_tag_event`. The
+  account's "once per person per post" switch off keys by the event's own id.
+- **Why nothing started is handed back** (AR4): every `ignored` answer, and a comment logged without
+  a run, carries `ignoredReason` (one of `AUTOMATION_RUN_IGNORED_REASONS` — the once rules, the holds
+  `run_in_progress`, `contact_excluded`, `opted_out`, `contact_deleted`, `automation_not_live`, the
+  comment gates, and the tap / tag / mention cases); the webhook intake stores it as the event's
+  `ignored_reason`. `nothing_matched` and a started or moved run carry `null`. The comment log keeps
+  its own list: a held comment is logged `once_per_post` (or `run_in_progress`).
 - **One open run per automation and person** (AU23, AU37, P100): the open key's insert is the guard; it
   is deleted in the commit that ends the run. An allowed comment (another post, or "every time")
   replaces her open run (`cancelled` · `replaced`, its waiting messages skipped through the port) in the

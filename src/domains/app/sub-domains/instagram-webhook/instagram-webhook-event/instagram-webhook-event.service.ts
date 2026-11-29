@@ -11,6 +11,7 @@ import {
 } from '@/shared/constants/instagram.constants.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import type { ContactErasureStepInput } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type { AutomationRunIgnoredReason } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import { INSTAGRAM_WEBHOOK_UNSEND_MARKER_HOURS } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 import {
   INSTAGRAM_WEBHOOK_ERASED_KEY_PREFIX,
@@ -564,6 +565,29 @@ export class InstagramWebhookEventService {
       scope,
       callback: () =>
         this.eventRepository.markProcessed({ ...claim, maskedPayload: maskedPayloadOf(payload) }),
+    });
+  }
+
+  /**
+   * Keeps why the run engine started or moved nothing for a processed event — its
+   * `ignored_reason` (fix-instagram-automation-test-run WH1); `false` when the row is not this
+   * claim's processed event.
+   *
+   * @remarks
+   * Algorithm: one guarded update, called in the event's own unit after the engine (the
+   * `processed` mark is that unit's first statement, so the reason cannot ride on it). Failure
+   * modes: none of its own. Side effects: updates one row.
+   */
+  async recordEventIgnoredReason({
+    scope,
+    claim,
+    ignoredReason,
+  }: InstagramWebhookEventClaimTarget & {
+    ignoredReason: AutomationRunIgnoredReason;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: () => this.eventRepository.recordIgnoredReason({ ...claim, ignoredReason }),
     });
   }
 

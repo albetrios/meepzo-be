@@ -47,6 +47,7 @@ import type { AutomationReplyStateService } from '@/domains/app/sub-domains/auto
 import {
   AUTOMATION_PUBLIC_REPLY_CHANCE_PERCENT,
   AUTOMATION_PUBLIC_REPLY_CHANCE_SCALE,
+  AUTOMATION_COMMENT_LOG_IGNORED_REASONS,
   AUTOMATION_HIDE_SKIP_REASONS,
   AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
   AUTOMATION_RUN_ASK_MAX_COUNT,
@@ -62,6 +63,7 @@ import {
   type AutomationHideSkipReason,
   type AutomationPublicReplySkipReason,
   type AutomationRunCancelReason,
+  type AutomationRunIgnoredReason,
   type AutomationRunStep,
   type AutomationRunWaitingFor,
 } from './automation-run.constants.js';
@@ -105,6 +107,7 @@ import {
 import {
   type AutomationRandomSource,
   buildOnceKey,
+  onceReasonOf,
   followStepOf,
   helloHasNextButton,
   helloStepOf,
@@ -316,15 +319,32 @@ const COMMENT_LOG_STEP_OF_RUN_STEP = {
   messages: { step: 'messages', status: 'messages_status' },
 } as const satisfies Record<AutomationRunStep, { step: string; status: string }>;
 
-/** The result a call answers when nothing was moved. */
+/** The result a call answers: its outcome, the runs it moved and — when it moved none — why. */
 function handlingResult({
   outcome,
   runPublicIds = [],
+  ignoredReason = null,
 }: {
   outcome: AutomationRunHandlingOutcome;
   runPublicIds?: string[];
+  ignoredReason?: AutomationRunIgnoredReason | null;
 }): AutomationRunHandlingResult {
-  return { outcome, runPublicIds, failedErrorType: null };
+  return { outcome, runPublicIds, failedErrorType: null, ignoredReason };
+}
+
+/** The result of a start held or refused (AR4): `ignored` with its reason. */
+function ignoredResult(ignoredReason: AutomationRunIgnoredReason): AutomationRunHandlingResult {
+  return handlingResult({ outcome: 'ignored', ignoredReason });
+}
+
+/**
+ * The comment log's name of a held comment start (AR4): the log keeps its own list, so a once rule
+ * is `once_per_post` there whatever the way to start named it (a comment start is always a post's).
+ */
+function commentLogReasonOf(reason: AutomationRunIgnoredReason): AutomationCommentLogIgnoredReason {
+  return (AUTOMATION_COMMENT_LOG_IGNORED_REASONS as readonly string[]).includes(reason)
+    ? (reason as AutomationCommentLogIgnoredReason)
+    : 'once_per_post';
 }
 
 /** Whether a way to start carries a comment (the public reply, the hide, the comment log). */
@@ -511,8 +531,7 @@ export class AutomationRunService {
     return this.withEventUnit({
       input,
       work: async (unit) => {
-        if (input.chainNumber >= AUTOMATION_TAG_CHAIN_MAX)
-          return handlingResult({ outcome: 'ignored' });
+        if (input.chainNumber >= AUTOMATION_TAG_CHAIN_MAX) return ignoredResult('tag_chain_limit');
         if (await this.isEventHandled(unit)) return handlingResult({ outcome: 'already_handled' });
         const candidates = await unit.automations.listRunCandidates({
           organizationId: unit.organizationId,
@@ -530,7 +549,7 @@ export class AutomationRunService {
             { organizationPublicId: unit.scope.organizationPublicId, reason: 'window_closed' },
             'app.automation_run.tag_start_skipped',
           );
-          return handlingResult({ outcome: 'ignored' });
+          return ignoredResult('window_closed');
         }
         return this.startFromMatch({
           unit,
@@ -571,7 +590,7 @@ export class AutomationRunService {
             { organizationPublicId: unit.scope.organizationPublicId, reason: 'no_message_path' },
             'app.automation_run.mention_start_skipped',
           );
-          return handlingResult({ outcome: 'ignored' });
+          return ignoredResult('no_message_path');
         }
         return this.startFromMatch({
           unit,
@@ -1256,7 +1275,7 @@ export class AutomationRunService {
           organizationId: account.organizationId,
           contactId: input.contact.id,
         });
-        if (contact === null) return handlingResult({ outcome: 'ignored' });
+        if (contact === null) return ignoredResult('contact_deleted');
         await repositories.automations.lockForRunChanges({
           organizationId: account.organizationId,
           automationIds: await repositories.openKeys.listAutomationIdsOfContact({
@@ -1371,10 +1390,10 @@ export class AutomationRunService {
       ]);
     };
     const gate = await this.commentGate({ unit, input, match: chosen });
-    if (gate === 'opted_out') return handlingResult({ outcome: 'ignored' });
+    if (gate === 'opted_out') return ignoredResult('opted_out');
     if (gate !== null) {
       await writeLogs({ run: null, ignoredReason: gate });
-      return handlingResult({ outcome: 'comment_logged' });
+      return handlingResult({ outcome: 'comment_logged', ignoredReason: gate });
     }
     const started = await this.startRun({
       unit,
@@ -1385,10 +1404,10 @@ export class AutomationRunService {
       beforeFirstStep: (run) => writeLogs({ run, ignoredReason: null }),
     });
     if (started.kind === 'held') {
-      await writeLogs({ run: null, ignoredReason: started.reason });
-      return handlingResult({ outcome: 'comment_logged' });
+      await writeLogs({ run: null, ignoredReason: commentLogReasonOf(started.reason) });
+      return handlingResult({ outcome: 'comment_logged', ignoredReason: started.reason });
     }
-    if (started.kind === 'gone') return handlingResult({ outcome: 'ignored' });
+    if (started.kind === 'gone') return ignoredResult('automation_not_live');
     logger.info(
       {
         organizationPublicId: unit.scope.organizationPublicId,
@@ -1416,7 +1435,9 @@ export class AutomationRunService {
     unit: AutomationRunEventUnit;
     input: AutomationCommentRunInput;
     match: AutomationMatch<AutomationRow>;
-  }): Promise<AutomationCommentLogIgnoredReason | 'opted_out' | null> {
+  }): Promise<
+    Extract<AutomationCommentLogIgnoredReason, AutomationRunIgnoredReason> | 'opted_out' | null
+  > {
     if (input.isOwnComment === true) return 'own_comment';
     const isThreadReply = (input.parentCommentId ?? null) !== null;
     if (isThreadReply && !unit.account.is_comment_reply_trigger_enabled) return 'thread_reply_off';
@@ -1533,7 +1554,7 @@ export class AutomationRunService {
     const kind = input.kind ?? 'postback';
     if (kind === 'postback') {
       if (input.runPublicId == null || input.automationPublicId == null) {
-        return handlingResult({ outcome: 'ignored' });
+        return ignoredResult('unknown_button');
       }
       return this.tapOurButton({
         unit,
@@ -1553,7 +1574,7 @@ export class AutomationRunService {
       this.handleMessage({ unit, input: { ...input, ...message, kind: 'message' } });
     if (value == null || value.trim() === '') {
       return carriedMessage === null
-        ? handlingResult({ outcome: 'ignored' })
+        ? ignoredResult('empty_tap_value')
         : asCarriedMessage(carriedMessage);
     }
     const candidates = await unit.automations.listRunCandidates({
@@ -1589,7 +1610,7 @@ export class AutomationRunService {
     unit: AutomationRunEventUnit;
     input: AutomationButtonClickInput;
   }): Promise<AutomationRunHandlingResult> {
-    if (input.automationPublicId == null) return handlingResult({ outcome: 'ignored' });
+    if (input.automationPublicId == null) return ignoredResult('unknown_button');
     const candidates = await unit.automations.listRunCandidates({
       organizationId: unit.organizationId,
       channelAccountId: unit.channelAccountId,
@@ -1620,10 +1641,10 @@ export class AutomationRunService {
       contactId: unit.contact.id,
       runPublicId,
     });
-    if (run === null) return handlingResult({ outcome: 'ignored' });
+    if (run === null) return ignoredResult('run_not_found');
     const isHelloResultPending = run.status === 'running' && run.current_step === 'comment_reply';
     if (run.status !== 'waiting' && !isHelloResultPending) {
-      return handlingResult({ outcome: 'ignored' });
+      return ignoredResult('run_not_waiting');
     }
     const automation = await unit.automations.findByIdIncludingDeleted({
       organizationId: unit.organizationId,
@@ -1635,7 +1656,7 @@ export class AutomationRunService {
       automation.public_id !== automationPublicId ||
       automation.channel_account_id !== unit.channelAccountId
     ) {
-      return handlingResult({ outcome: 'ignored' });
+      return ignoredResult('button_not_matching');
     }
     if (isHelloResultPending) return this.keepEarlyHelloTap({ unit, run });
     const marked = await this.markMovedByEvent({ unit, run });
@@ -1662,7 +1683,7 @@ export class AutomationRunService {
       default:
         // A tap proves only the message that carries that button (AU25); an email or phone wait
         // takes no tap.
-        return handlingResult({ outcome: 'ignored' });
+        return ignoredResult('tap_not_awaited');
     }
   }
 
@@ -1679,7 +1700,7 @@ export class AutomationRunService {
     run: AutomationRunRow;
   }): Promise<AutomationRunHandlingResult> {
     if ((await this.findHelloTap({ unit, run })) !== null) {
-      return handlingResult({ outcome: 'ignored' });
+      return ignoredResult('tap_already_kept');
     }
     await this.markMovedByEvent({ unit, run });
     await unit.runEvents.insertMany([
@@ -1863,7 +1884,7 @@ export class AutomationRunService {
       return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
     }
     const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
-    if (saved === null) return handlingResult({ outcome: 'ignored' });
+    if (saved === null) return ignoredResult('contact_deleted');
     if (saved.outcome === 'invalid') {
       const versions = run.version_numbers;
       // `asks` counts the first question too: it plus at most 3 asks again (AC-19.5, R54).
@@ -1976,9 +1997,9 @@ export class AutomationRunService {
     isRestart?: boolean;
     versionExtras?: AutomationRunVersionNumbers;
   }): Promise<AutomationRunHandlingResult> {
-    if (unit.contact.automations_off_at !== null) return handlingResult({ outcome: 'ignored' });
+    if (unit.contact.automations_off_at !== null) return ignoredResult('contact_excluded');
     if (unit.contact.opted_out_at !== null) {
-      if (!isRestart) return handlingResult({ outcome: 'ignored' });
+      if (!isRestart) return ignoredResult('opted_out');
       await this.dependencies.contactService.clearContactOptOut({
         databaseHandle: unit.databaseHandle,
         organizationId: unit.organizationId,
@@ -1993,7 +2014,8 @@ export class AutomationRunService {
       isReplaceAllowed: false,
       versionExtras,
     });
-    if (started.kind !== 'started') return handlingResult({ outcome: 'ignored' });
+    if (started.kind === 'held') return ignoredResult(started.reason);
+    if (started.kind === 'gone') return ignoredResult('automation_not_live');
     return handlingResult({ outcome: 'run_started', runPublicIds: [started.run.public_id] });
   }
 
@@ -2027,7 +2049,7 @@ export class AutomationRunService {
     beforeFirstStep?: (run: AutomationRunRow) => Promise<void>;
   }): Promise<
     | { kind: 'started'; run: AutomationRunRow; isReplacement: boolean }
-    | { kind: 'held'; reason: AutomationCommentLogIgnoredReason }
+    | { kind: 'held'; reason: AutomationRunIgnoredReason }
     | { kind: 'gone' }
   > {
     const { organizationId } = unit;
@@ -2047,6 +2069,7 @@ export class AutomationRunService {
       adId: targets.adId ?? null,
       tag: targets.tag ?? null,
     });
+    const onceReason = onceReasonOf(match.triggerType);
     if (
       await unit.runs.hasDirectMessageForOnceKey({
         organizationId,
@@ -2055,9 +2078,15 @@ export class AutomationRunService {
         onceKey,
       })
     ) {
-      return { kind: 'held', reason: 'once_per_post' };
+      return { kind: 'held', reason: onceReason };
     }
-    const opening = await this.takeOpenKey({ unit, automation, onceKey, isReplaceAllowed });
+    const opening = await this.takeOpenKey({
+      unit,
+      automation,
+      onceKey,
+      onceReason,
+      isReplaceAllowed,
+    });
     if (opening.kind === 'held') return opening;
     const isReplacement = opening.isReplacement;
     const versionNumbers = this.pickVersions({ unit, automation, versionExtras });
@@ -2115,7 +2144,8 @@ export class AutomationRunService {
 
   /**
    * The open key of the automation and person before a start (AU23, AU37, P35): none → the start may
-   * go; her open run under the same once key → `once_per_post`; another start while it is open →
+   * go; her open run under the same once key → the once rule's name (`onceReason`, AR4); another
+   * start while it is open →
    * `run_in_progress`, or for an allowed comment the open run is replaced (`replaced`, its waiting
    * messages skipped) and its key deleted, in this commit.
    */
@@ -2123,15 +2153,17 @@ export class AutomationRunService {
     unit,
     automation,
     onceKey,
+    onceReason,
     isReplaceAllowed,
   }: {
     unit: AutomationRunEventUnit;
     automation: AutomationRow;
     onceKey: string;
+    /** The once rule's name of this start ({@link onceReasonOf}). */
+    onceReason: AutomationRunIgnoredReason;
     isReplaceAllowed: boolean;
   }): Promise<
-    | { kind: 'free'; isReplacement: boolean }
-    | { kind: 'held'; reason: AutomationCommentLogIgnoredReason }
+    { kind: 'free'; isReplacement: boolean } | { kind: 'held'; reason: AutomationRunIgnoredReason }
   > {
     const { organizationId } = unit;
     const openKey = await unit.openKeys.lockForAutomationAndContact({
@@ -2146,7 +2178,7 @@ export class AutomationRunService {
       runStartedAt: openKey.automation_run_started_at,
     });
     if (openRun !== null && openRun.once_key === onceKey) {
-      return { kind: 'held', reason: 'once_per_post' };
+      return { kind: 'held', reason: onceReason };
     }
     if (!isReplaceAllowed) return { kind: 'held', reason: 'run_in_progress' };
     if (openRun !== null && (openRun.status === 'running' || openRun.status === 'waiting')) {

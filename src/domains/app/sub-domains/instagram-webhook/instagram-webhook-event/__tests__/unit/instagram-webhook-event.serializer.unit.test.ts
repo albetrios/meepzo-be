@@ -22,6 +22,7 @@ function buildRow(overrides: Record<string, unknown> = {}) {
     event_key: 'message:mid-1',
     status: 'failed',
     skip_reason: null,
+    ignored_reason: null,
     error_message: 'processing_attempts_exhausted',
     attempt_count: 1,
     last_attempted_at: new Date('2026-11-21T09:00:02.000Z'),
@@ -54,6 +55,7 @@ describe('serializeInstagramWebhookEvent', () => {
         'event_key',
         'status',
         'skip_reason',
+        'ignored_reason',
         'error_message',
         'attempt_count',
         'next_attempt_at',
@@ -65,6 +67,15 @@ describe('serializeInstagramWebhookEvent', () => {
     );
     expect(JSON.stringify(output)).not.toContain('req-123');
     expect(JSON.stringify(output)).not.toContain('messages');
+  });
+
+  it("returns a processed event's ignored_reason, and null when none (fix-instagram-automation-test-run WH2)", () => {
+    expect(
+      serializeInstagramWebhookEvent(
+        buildRow({ status: 'processed', error_message: null, ignored_reason: 'once_per_day' }),
+      ),
+    ).toMatchObject({ status: 'processed', skip_reason: null, ignored_reason: 'once_per_day' });
+    expect(serializeInstagramWebhookEvent(buildRow()).ignored_reason).toBeNull();
   });
 
   it('maps the public id, received_at from created_at and ISO timestamps', () => {

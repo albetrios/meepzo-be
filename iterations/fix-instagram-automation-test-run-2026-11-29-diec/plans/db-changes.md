@@ -44,7 +44,7 @@ erDiagram
   }
 ```
 
-- **Built (R2):** `ignored_reason` (`varchar(30)`, `chk_instagram_webhook_events_ignored_reason` = `AUTOMATION_RUN_IGNORED_REASONS`, `chk_instagram_webhook_events_ignored`: only on `processed`). List: [AS-BUILT](../AS-BUILT.md) R2, [D17](decisions.md).
+- **Built (R2):** `ignored_reason` (`varchar(30)`, `chk_instagram_webhook_events_ignored_reason` = `AUTOMATION_RUN_IGNORED_REASONS`, `chk_instagram_webhook_events_ignored`: only on `processed`). List: [AS-BUILT](../AS-BUILT.md) R2, [D17](decisions.md). **Written (R10):** by the intake after the run engine (`recordIgnoredReason`, [D23](decisions.md)); route 62 returns it.
 
 ### automation_comment_log — T6, N4
 

@@ -168,6 +168,11 @@ service.
   transaction** whose first statement locks her live contact `FOR UPDATE`, then marks the event
   final while it still waits (0 rows → another job did it: stop; an erase that held her went first,
   and the event starts her afresh, CT9); its messages are saved `waiting` through the engine and `ChannelSendingPort`.
+- **Why an event started nothing** (fix-instagram-automation-test-run WH1, R10): when the engine (or
+  the mention start) hands back an `ignoredReason`, the same transaction writes it as the event's
+  `ignored_reason` after the engine (`recordEventIgnoredReason`) — the event stays `processed`,
+  e.g. `once_per_day` for a keyword DM the same day, `once_per_story` for a second story reply,
+  `once_per_post` for a second comment; route 62 shows it.
 - **Webhook hygiene** (fix-dm-engine-hardening R15, behind `SCALED_SWEEPS_ENABLED`): the flood
   count's window is closed — only her events received up to this one count (WH1); a done event
   keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),

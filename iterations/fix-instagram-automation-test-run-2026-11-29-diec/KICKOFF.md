@@ -66,7 +66,7 @@ be-test-generator, be-tsdoc-export-guard, plus the skills named.
 | R7 | The audience recovery with `RESUME_SWEEPS_ENABLED` off (§ 1 SNC5) + the wrong-email copy (§ 1 SNC6) | background | — | `/be-build-requirement` · be-workers-events · be-i18n-message-guard | AC-3, AC-17 | Claude | done |
 | R8 | The comment service's "the automation hid this comment" write (§ 4 IAC1) | sub-domain | — | `/be-build-requirement` | AC-9 | Claude | done |
 | R9 | Reply / hide results whatever the run state, the sent text, the skip reasons (§ 2 ARC1–ARC3) | sub-domain | R1 | `/be-build-requirement` | AC-6, AC-11 | Claude | done |
-| R10 | Run-start hold reasons by start type, stored and shown on the event (§ 2 ARC4, § 3 WHC2–WHC3; RC-1) | sub-domain | R2 | `/be-build-requirement` · be-api-contract-guard → be-route-schema-doc-guard → be-route-catalog (+ be-openapi-multilingual) | AC-7 | Claude | open |
+| R10 | Run-start hold reasons by start type, stored and shown on the event (§ 2 ARC4, § 3 WHC2–WHC3; RC-1) | sub-domain | R2 | `/be-build-requirement` · be-api-contract-guard → be-route-schema-doc-guard → be-route-catalog (+ be-openapi-multilingual) | AC-7 | Claude | done |
 | R11 | The follow answer saved by the follow check and the profile read; the run checks live; the contact filter (§ 2 ARC5, § 5 CTC1–CTC2; RC-8) | sub-domain | — | `/be-build-requirement` | AC-5 | Claude | open |
 | R12 | An automation hide marks the comment hidden; unhide works (§ 2 ARC6; RC-2, RC-3) | sub-domain | R8 | `/be-build-requirement` | AC-9 | Claude | done |
 | R13 | A skipped event's broadcast reply, tap and chat-open (§ 3 WHC4) | sub-domain | — | `/be-build-requirement` · be-workers-events | AC-10 | Claude | open |

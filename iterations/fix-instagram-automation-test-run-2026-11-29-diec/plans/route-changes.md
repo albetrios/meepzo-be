@@ -18,7 +18,7 @@ output fix on an existing route; paths are as built today.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED: output adds `ignored_reason` ([D4](decisions.md)) | GET | `/api/v1/app/social/instagram/webhook-events` | instagram-webhook-event · read | list webhook events | T7, `BRIEF.md:23` | |
+| RC-1 | CHANGED: output adds `ignored_reason` ([D4](decisions.md)) | GET | `/api/v1/app/social/instagram/webhook-events` | instagram-webhook-event · read | list webhook events | T7, `BRIEF.md:23` | GET `/api/v1/app/social/instagram/webhook-events` unchanged path; each item adds `ignored_reason` (string or null, `AUTOMATION_RUN_IGNORED_REASONS`), no new filter — R10 ([AS-BUILT](../AS-BUILT.md), [D23](decisions.md)) |
 
 ## Comments
 

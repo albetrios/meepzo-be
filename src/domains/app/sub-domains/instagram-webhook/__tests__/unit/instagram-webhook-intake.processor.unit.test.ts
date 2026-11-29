@@ -101,6 +101,7 @@ beforeEach(() => {
       return { outcome: 'claimed', event: stored(next, claimedCount) };
     }),
     markEventProcessed: vi.fn(async () => true),
+    recordEventIgnoredReason: vi.fn(async () => true),
     markEventSkipped: vi.fn(async () => true),
     markEventFailed: vi.fn(async () => true),
     releaseEventClaim: vi.fn(async () => true),
@@ -395,6 +396,36 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
     );
     expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
     expect(engine.handleDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the engine’s ignored reason on the processed event; a started run keeps none (fix-instagram-automation-test-run WH1)', async () => {
+    queue.push({
+      event_kind: 'message',
+      payload: messaging({ message: { mid: 'm_held', text: 'price' } }),
+    });
+    engine.handleDirectMessage?.mockResolvedValueOnce({
+      outcome: 'ignored',
+      runPublicIds: [],
+      failedErrorType: null,
+      ignoredReason: 'once_per_day',
+    } as never);
+
+    await expect(run()).resolves.toMatchObject({ processedEventCount: 1 });
+
+    expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+    expect(events.recordEventIgnoredReason).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ignoredReason: 'once_per_day',
+        claim: expect.objectContaining({ claimedAttemptCount: 1 }),
+      }),
+    );
+
+    queue.push({
+      event_kind: 'message',
+      payload: messaging({ message: { mid: 'm_started', text: 'price' } }),
+    });
+    await run();
+    expect(events.recordEventIgnoredReason).toHaveBeenCalledTimes(1);
   });
 
   it('a stop word (the account’s own too) opts her out and starts nothing', async () => {

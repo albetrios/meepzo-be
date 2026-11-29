@@ -153,6 +153,7 @@ export interface InstagramWebhookIntakeServices {
     InstagramWebhookEventService,
     | 'claimNextEvent'
     | 'markEventProcessed'
+    | 'recordEventIgnoredReason'
     | 'markEventSkipped'
     | 'markEventFailed'
     | 'releaseEventClaim'
@@ -998,6 +999,27 @@ async function readLockedSkipReason({
 }
 
 /**
+ * Keeps why the run engine started or moved nothing (fix-instagram-automation-test-run WH1): the
+ * engine's `ignoredReason` as the event's `ignored_reason`, in the event's unit, after the engine —
+ * the event stays `processed`. Nothing when a run started or moved, or nothing matched.
+ */
+async function recordIgnoredReason({
+  context,
+  handled,
+}: {
+  context: ClaimedEventContext;
+  handled: AutomationRunHandlingResult | null;
+}): Promise<void> {
+  const ignoredReason = handled?.ignoredReason ?? null;
+  if (ignoredReason === null) return;
+  await context.services.instagramWebhookEventService.recordEventIgnoredReason({
+    scope: context.scope,
+    claim: context.claim,
+    ignoredReason,
+  });
+}
+
+/**
  * The part of the event's transaction after her contact is recorded (WH12 step 3, WH13, WH16): a
  * stop word opts her out first (even inside a flood); a skipped event or a reaction stops there;
  * else the run engine's entry point (automation → runs, the one lock order).
@@ -1042,6 +1064,7 @@ async function decideAfterContact({
     broadcastStartAutomationPublicId: broadcastTap?.startAutomationPublicId ?? null,
   });
   if (handled?.outcome === 'account_unavailable') throw new AccountUnavailableDuringIntake();
+  await recordIgnoredReason({ context, handled });
   if (broadcastTap !== null) {
     // The broadcast's `taps` + 1 (§ 7.A.10) — after the engine, in the one lock order.
     await services.broadcastRecipientService.recordBroadcastTap({
@@ -1704,6 +1727,7 @@ async function takeInMention({
           mediaId: mention.instagramMediaId,
           commentId: mention.instagramCommentId,
         });
+        await recordIgnoredReason({ context, handled });
         return { isStored: true, hasContact: true, handling: handled };
       },
     }),

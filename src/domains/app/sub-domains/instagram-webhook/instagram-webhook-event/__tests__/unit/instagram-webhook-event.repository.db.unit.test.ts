@@ -303,6 +303,45 @@ describe('InstagramWebhookEventRepository (database)', () => {
       expect(row?.payload).toBeNull();
     });
 
+    it("keeps the run engine's ignored_reason on the processed event of the claim only (fix-instagram-automation-test-run WH1)", async () => {
+      const key = await claimedKey();
+      const ignoredReasonOf = async (eventId: number) =>
+        (
+          await operatorQuery<Array<{ ignored_reason: string | null }>>`
+            SELECT ignored_reason FROM app.instagram_webhook_events WHERE id = ${eventId}`
+        )[0]?.ignored_reason;
+
+      // Not processed yet: nothing to keep it on.
+      expect(
+        await inOrganization(organization, () =>
+          repository.recordIgnoredReason({ ...key, ignoredReason: 'once_per_day' }),
+        ),
+      ).toBe(false);
+      await inOrganization(organization, () => repository.markProcessed(key));
+      // Another claim's attempt count: not this claim's event.
+      expect(
+        await inOrganization(organization, () =>
+          repository.recordIgnoredReason({
+            ...key,
+            claimedAttemptCount: key.claimedAttemptCount + 1,
+            ignoredReason: 'once_per_day',
+          }),
+        ),
+      ).toBe(false);
+      expect(await ignoredReasonOf(key.eventId)).toBeNull();
+
+      expect(
+        await inOrganization(organization, () =>
+          repository.recordIgnoredReason({ ...key, ignoredReason: 'once_per_day' }),
+        ),
+      ).toBe(true);
+      expect(await readTestInstagramWebhookEvent(key.eventId)).toMatchObject({
+        status: 'processed',
+        skip_reason: null,
+      });
+      expect(await ignoredReasonOf(key.eventId)).toBe('once_per_day');
+    });
+
     it('marks a claimed event skipped with its reason and clears its body (WH22)', async () => {
       const key = await claimedKey();
 

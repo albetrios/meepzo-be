@@ -85,7 +85,10 @@ daily 30-day clean-up is retired (WHC15).
   `failed` (a code, never payload text); `processed_at` exactly when final; `next_attempt_at` only while
   `failed`; `attempt_count ≥ 0`; `updated_at ≥ created_at`; `ignored_reason` only on a `processed`
   event, one of the run engine's `AUTOMATION_RUN_IGNORED_REASONS` (fix-instagram-automation-test-run
-  WH1 — why a processed event started no run; `skip_reason` keeps meaning "never processed").
+  WH1 — why a processed event started no run; `skip_reason` keeps meaning "never processed"). The
+  intake writes it in the event's own unit after the run engine (`recordIgnoredReason`, guarded by
+  the claim's attempt count and `status = 'processed'` — the `processed` mark is the unit's first
+  statement, R10); route 62 returns it (WH2).
 - **Intake groups** (WH11): `intake_group` is generated — `comments` for a `comment`, `live` for a
   `live_comment`, `messages` for every other kind; the claim index leads with
   `(channel_account_id, intake_group)`.

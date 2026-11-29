@@ -10,15 +10,11 @@ import type { InstagramCommentOutput } from './instagram-comment.types.js';
  * The answered state route 175 shows: `team` once the team replied, else `automation` when the
  * comment log holds a sent public reply, else `none` (K1 — the automation state is never stored).
  */
-function replyStateOf({
-  storedState,
-  hasAutomationReply,
-}: {
-  storedState: string;
-  hasAutomationReply: boolean;
-}): InstagramCommentOutput['reply_state'] {
-  if (storedState === 'team') return 'team';
-  return hasAutomationReply ? 'automation' : 'none';
+function replyStateOf(
+  row: Pick<InstagramCommentViewRow, 'reply_state' | 'automation_reply'>,
+): InstagramCommentOutput['reply_state'] {
+  if (row.reply_state === 'team') return 'team';
+  return row.automation_reply === null ? 'none' : 'automation';
 }
 
 /**
@@ -43,10 +39,7 @@ export function serializeInstagramComment(row: InstagramCommentNamedRow): Instag
     text: row.text,
     commented_at: row.commented_at.toISOString(),
     is_hidden: row.is_hidden,
-    reply_state: replyStateOf({
-      storedState: row.reply_state,
-      hasAutomationReply: automationReply !== null,
-    }),
+    reply_state: replyStateOf(row),
     replied_at: row.replied_at?.toISOString() ?? null,
     replied_by_user_id: row.replied_by_user_public_id,
     automation_reply:

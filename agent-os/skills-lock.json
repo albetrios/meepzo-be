@@ -95,7 +95,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-domain-generator/SKILL.md",
-      "computedHash": "529f1e66eb5538bc09b87e04f48a791edc423d7684f6702bd103f7d6fc46bd47"
+      "computedHash": "203d17e412cd9ceaa52917376cce976488ef76a55c6f8d341fe56b1aed0cf979"
     },
     "be-env-schema-add": {
       "source": "local",

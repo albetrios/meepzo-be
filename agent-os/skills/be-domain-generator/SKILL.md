@@ -13,13 +13,13 @@ indexNote: scaffold/extend domains + sub-domains and wire routes/DI
 Before scaffolding, confirm:
 
 1. **Which domain?** (folder = DB schema)
-   - **auth** — sub-domains: `auth-method/`, `auth-session/`, `auth-mfa/`, `auth-mfa-session/`, `auth-webauthn/`
-   - **user** — sub-domains: `user-settings/`, `user-notification-preferences/`, `user-data-export/`
+   - **auth** — sub-domains: `auth-method/`, `auth-session/`, `auth-mfa/`, `auth-mfa-session/`, `auth-webauthn/`, `auth-trusted-device/`
+   - **user** — sub-domains: `user-settings/`, `user-notification-preferences/`, `user-data-export/`, `user-bug-report/`
    - **tenancy** — sub-domains: `organization/` (nested: `organization-settings/`, `organization-notification-policy/`, `organization-api-key/`), `membership/` (nested: `membership-invitation/`), `member-roles/` (nested: `member-role-permission/`), `permission/`
-   - **billing** — sub-domains: `plan/`, `subscription/`, `stripe-webhook/`
+   - **billing** — sub-domains: `plan/`, `subscription/`, `stripe-webhook/`, `entitlement/`
    - **notify** — sub-domains: `notification/`, `webhook/` (nested: `webhook-event/` (event types) and `webhook-delivery/` (delivery attempts, queues, workers, DLQ))
    - **audit**, **upload** — flat domains (no `sub-domains/`)
-   - **app** — Instagram automation; skeleton only so far (sub-domains `instagram-account/`, `contact/`, `automation/`, `instagram-webhook/` land with launch-2026-11-20-ujai)
+   - **app** — Instagram automation: `channel-connection/`, `channel-account/`, `instagram-account/` (nested: `instagram-account-settings/`, `instagram-media/`, `instagram-comment/`, `instagram-mention/`, `instagram-insight/`), `instagram-analytics/`, `contact/`, `automation/`, `broadcast/`, `instagram-conversation/`, `saved-reply/`, `instagram-webhook/`, `instagram-sending/` — the full map with nested folders, tables, routes and workers is in `src/domains/CLAUDE.md`
 
 2. **Top-level or nested sub-domain?**
    - **Top-level:** `src/domains/<domain>/sub-domains/<resource>/`

@@ -33,6 +33,7 @@ import type { InstagramWebhookProcessingAccount } from '@/domains/app/sub-domain
 import { enqueueInstagramTask } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-tasks.queue.js';
 import type { InstagramSendAccessService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-access.service.js';
 import type { InstagramTaskHandler } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
+import type { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
 import {
   INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES,
   INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT,
@@ -205,8 +206,10 @@ export interface InstagramMentionTextRereadServices {
   contactService: Pick<ContactService, 'lockInboundContact' | 'findLiveContactByUsername'>;
   instagramMentionService: Pick<
     InstagramMentionService,
-    'findDueTextReread' | 'recordTextReread' | 'moveTextReread'
+    'findDueTextReread' | 'recordTextReread' | 'moveTextReread' | 'giveUpTextRereadOfGoneAccount'
   >;
+  /** Her erase marker (change-instagram-ux-polish U-D22) — the comment path's `erased` read (WH6). */
+  instagramWebhookEventService: Pick<InstagramWebhookEventService, 'findContactErasedAt'>;
 }
 
 /**
@@ -232,15 +235,19 @@ const META_READERS: InstagramMentionTextRereadReaders = {
  * @remarks
  * Algorithm: `stale` — the mention gone, read, given up, erased or moved on, nothing written; `filled`
  * — Meta answered, the text stored; `missed` — Meta did not answer, counted (`isGivenUp` after the
- * last); `usage_wait` — moved on without counting; `given_up` — the account not connected or its
- * token refused. Failure modes: none — a value. Side effects: none.
+ * last); `usage_wait` — moved on without counting; `given_up` — the account not connected, its
+ * token refused, the writer erased after the mention (U-D22) or the account or its organization no
+ * longer live (U-D23). Failure modes: none — a value. Side effects: none.
  */
 export type InstagramMentionTextRereadResult =
   | { outcome: 'stale' }
   | { outcome: 'filled'; isContactLinked: boolean }
   | { outcome: 'missed'; isGivenUp: boolean }
   | { outcome: 'usage_wait' }
-  | { outcome: 'given_up'; reason: 'not_connected' | 'token_refused' };
+  | {
+      outcome: 'given_up';
+      reason: 'not_connected' | 'token_refused' | 'writer_erased' | 'not_live';
+    };
 
 /** Everything one text read carries between its steps. */
 interface TextRereadRun {
@@ -253,7 +260,10 @@ interface TextRereadRun {
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
 }
 
-/** The account and the mention still due at its try — `null` when there is nothing to read. */
+/**
+ * The account and the mention still due at its try — `null` when there is nothing to read, or
+ * `'not_live'` when the account or its organization is no longer live (U-D23).
+ */
 async function findTextRereadWork({
   scope,
   channelAccountPublicId,
@@ -266,15 +276,19 @@ async function findTextRereadWork({
   mentionPublicId: string;
   textRereadCount: number;
   services: InstagramMentionTextRereadServices;
-}): Promise<{
-  account: InstagramWebhookProcessingAccount;
-  mention: InstagramMentionTextRereadRow;
-} | null> {
+}): Promise<
+  | {
+      account: InstagramWebhookProcessingAccount;
+      mention: InstagramMentionTextRereadRow;
+    }
+  | 'not_live'
+  | null
+> {
   const account = await services.instagramAccountService.findWebhookProcessingAccount({
     scope,
     instagramAccountPublicId: channelAccountPublicId,
   });
-  if (account === null) return null;
+  if (account === null) return 'not_live';
   const mention = await withAppDatabaseContext({
     scope,
     callback: (databaseHandle: WorkerDatabaseHandle) =>
@@ -397,6 +411,33 @@ async function findLinkedContactId({
   return contact?.id ?? null;
 }
 
+/**
+ * Whether the re-read names a writer erased after the mention (change-instagram-ux-polish U-D22): the
+ * intake's rule (U-D21, the comment path's `erased`, WH6) — with `SCALED_SWEEPS_ENABLED`, her erase
+ * marker on the account is later than the mention. `false` without her id or the flag.
+ */
+async function isWriterErased({
+  run,
+  read,
+}: {
+  run: TextRereadRun;
+  read: InstagramMentionGraphText;
+}): Promise<boolean> {
+  if (!env.SCALED_SWEEPS_ENABLED || read.authorInstagramUserId === null) return false;
+  const authorInstagramUserId = read.authorInstagramUserId;
+  const erasedAt = await run.runInDatabaseSlot(() =>
+    run.services.instagramWebhookEventService.findContactErasedAt({
+      scope: run.scope,
+      channelAccount: {
+        organizationId: run.account.instagramAccount.organizationId,
+        channelAccountId: run.account.channelAccountId,
+      },
+      contactInstagramUserId: authorInstagramUserId,
+    }),
+  );
+  return erasedAt !== null && run.mention.mentioned_at.getTime() < erasedAt.getTime();
+}
+
 /** Stores the answer or counts the miss, in one unit. */
 async function recordRead({
   run,
@@ -447,6 +488,22 @@ async function rereadMentionText({
 }): Promise<InstagramMentionTextRereadResult> {
   const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId });
   const work = await runInDatabaseSlot(() => findTextRereadWork({ scope, ...input, services }));
+  if (work === 'not_live') {
+    // U-D23: no live account names the mention any more — its next read cleared, never listed again.
+    const isGivenUp = await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope,
+        callback: (databaseHandle: WorkerDatabaseHandle) =>
+          services.instagramMentionService.giveUpTextRereadOfGoneAccount({
+            databaseHandle,
+            organizationPublicId,
+            mentionPublicId: input.mentionPublicId,
+            textRereadCount: input.textRereadCount,
+          }),
+      }),
+    );
+    return isGivenUp ? { outcome: 'given_up', reason: 'not_live' } : { outcome: 'stale' };
+  }
   if (work === null) return { outcome: 'stale' };
   const run: TextRereadRun = {
     scope,
@@ -499,6 +556,11 @@ async function rereadMentionText({
     );
     read = null;
   }
+  if (read !== null && (await isWriterErased({ run, read }))) {
+    // U-D22: her text is never stored once she was erased — the read is given up.
+    await moveRead({ run, holdMinutes: null });
+    return { outcome: 'given_up', reason: 'writer_erased' };
+  }
   return recordRead({ run, read });
 }
 
@@ -508,11 +570,14 @@ async function rereadMentionText({
  *
  * @remarks
  * - **Algorithm:** in a database slot: the account (the intake's read of it) and the mention, still
- *   due at the try it was handed (else nothing — erased, read, given up or moved on). The account
- *   not connected → given up. Meta's usage ≥ {@link INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT}
+ *   due at the try it was handed (else nothing — erased, read, given up or moved on). No live account
+ *   (it or its organization gone) → given up, the next read cleared (U-D23). The account not
+ *   connected → given up. Meta's usage ≥ {@link INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT}
  *   % → moved {@link INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES} minutes on, not counted (K5). Then,
  *   outside any unit, the intake's one read (the comment's or the caption's, with the writer's id —
- *   MN1) with the connection's usage recorder. Then one unit: answered → her live contact by then
+ *   MN1) with the connection's usage recorder. A writer it names who was erased after the mention
+ *   (her erase marker, `SCALED_SWEEPS_ENABLED`) → given up, nothing stored (U-D22). Then one unit:
+ *   answered → her live contact by then
  *   (by id — the lock order's first lock — else username) linked, the text stored, counted; not
  *   answered → counted, the next read due (+2 h, then +24 h after the mention), given up after the
  *   third.

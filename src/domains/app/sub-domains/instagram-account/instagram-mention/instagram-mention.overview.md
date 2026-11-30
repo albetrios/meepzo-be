@@ -48,14 +48,18 @@ repair — a mention stored without its text read again up to 3 times.
 - **The text repair** (MN4–MN6, WC-4): up to 3 more reads, due +15 min, +2 h and +24 h after the mention (a late
   read keeps the gap from now), counted in `text_reread_count`; Meta usage ≥ 80 % moves a read 15 minutes on without
   counting; after the third, `next_text_read_at` is `NULL` and the list keeps "open on Instagram"; a 190 breaks the
-  account and gives the read up, a disconnected account gives it up. A read fills and links her contact when one exists
+  account and gives the read up, a disconnected account gives it up, a mention whose account or organization is no
+  longer live is given up (U-D23), and a read naming a writer erased after the mention is given up with nothing
+  stored (U-D22). A read fills and links her contact when one exists
   by then — it never creates a contact or starts a run (MN5). Rows stored before the change were back-filled due
   (MN6). Every write is guarded by the try it was handed.
 - **The `mention` trigger** takes `mention_sources` (`caption` · `comment`, default both — E-D9) and cannot go live
   until owner test EO1 passes (E-D11, `APP_UNTESTED_META_TRIGGER_TYPES`). When Meta names the writer, her one
   contact is written through contacts' inbound seam (kind `mention`: her last-message time, no chat window, a new one
   counted in `new_contacts` and her profile read after the commit) and the run starts for her — a new person too
-  (U-D9); her `came_in_via` is written by her first run only (U-D19). Without the id, a run starts only for a person
+  (U-D9); her `came_in_via` is written by her first run only (U-D19). A writer erased after the mention (her erase
+  marker, `SCALED_SWEEPS_ENABLED` — the comment path's `erased` rule, WH6) gets no contact and no run; the mention is
+  still stored, without a contact (U-D21). Without the id, a run starts only for a person
   who is already a contact, matched by username (E-D12). A caption mention without an open 24-hour window starts
   nothing and logs `no_message_path` (E-D11) — so a new person's caption mention gets no message.
 - **Route 180 never calls Meta; route 181 always does** — a broken connection answers `404

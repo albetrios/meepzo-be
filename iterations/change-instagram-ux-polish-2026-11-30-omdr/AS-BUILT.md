@@ -93,6 +93,40 @@ every row runs on, each reviewed at Close; commits stay local until the freeze (
   (`findWebhookProcessingAccount` answers none) — it is listed again after each 15-minute hold until its part is
   dropped.
 
+### R3 follow-ups (U-D21–U-D23)
+
+Built after R4 under the user's /goal, on the three R3 "For Close" points ([U-D21](plans/decisions.md)–[U-D23](plans/decisions.md),
+AMBER); commit `fix(app): ux-polish R3 follow-ups — U-D21–U-D23` (local — its sha filled at Close).
+
+- **U-D21** — `takeInMention` (`instagram-webhook-intake.processor.ts`): with the writer's id, under her lock and
+  after the mark, `isMentionWriterErased` applies the comment and message path's `erased` rule (WH6,
+  `readLockedSkipReason`): only with `SCALED_SWEEPS_ENABLED` (the flag that writes the marker), her erase marker
+  (`findContactErasedAt`, the same helper) later than the mention's time (`occurred_at`, else `created_at`) → no
+  contact (`recordInboundContactEvent` not called), no run, no profile read; the event `processed`, the mention still
+  stored with `contact_id` null. Logged `isWriterErased` on `app.instagram_webhook.mention_taken_in`. Decided here:
+  the mention keeps what Meta read — text, username, writer id — as every unlinked mention does (U-D21 names only
+  the contact); open for Close whether an erased writer's mention should be stored without them (the contact erase
+  already ran, so nothing empties it later).
+- **U-D22** — the text re-read task (`instagram-mention-text-reread.processor.ts`): after Meta's answer, when it
+  names a writer and the same rule holds (flag on, her marker later than `mentioned_at`), the read is given up
+  (`next_text_read_at` NULL, not counted) and nothing is stored — outcome `given_up · writer_erased`. The task's
+  services gain `instagramWebhookEventService.findContactErasedAt` (wired in `createInstagramIntakeTaskHandlers`).
+- **U-D23** — the same task: when `findWebhookProcessingAccount` answers none (the organization deleted, or the
+  account gone), `giveUpTextRereadOfGoneAccount` clears the next read by the mention's public id inside the job's
+  organization (`InstagramMentionRepository.giveUpTextRereadByPublicId` — the organization's id read by its public
+  id, as the policy does; guarded by the try) — outcome `given_up · not_live`; it is never listed again.
+- Tests: `instagram-webhook-intake.processor.db.unit.test.ts` + 1 (a comment mention of an erased writer: processed,
+  stored without a contact, no live contact made afresh, no run, no profile read); `instagram-mention-text-reread.db.unit.test.ts`
+  + 2 (an erased writer's re-read gives up with no text, writer or contact stored; a deleted organization's mention
+  given up with no Meta call and never listed again) → 12 passed.
+- Existing tests of everything touched: the mention and instagram-webhook sub-domains, `src/tests/global`,
+  `src/domains/app/__tests__/unit` → 82 files, 783 passed; app role (`pnpm test:rls-role` with the mention and
+  instagram-webhook integration dirs) → 3 files, 91 passed.
+- `pnpm validate` green; `pnpm tsdoc:check` 0/0; no migration, no route change (`pnpm routes:catalog:check` in sync).
+- R3's "For Close" (1) and (3) are resolved by these; (2) — an unread mention with no link and no username is not
+  found by the contact erase — stays open (U-D22 now keeps a later re-read from filling an erased writer's text when
+  Meta names her id).
+
 ### R4 verification
 
 - New: `instagram-comment-reply-settle.db.unit.test.ts` (12, the real table, duty and task with a fake replies read)

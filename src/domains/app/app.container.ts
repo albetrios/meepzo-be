@@ -1123,6 +1123,7 @@ function createInstagramIntakeTaskHandlers(
         channelAccountService: container.channelAccountService,
         contactService: container.contactService,
         instagramMentionService: container.instagramMentionService,
+        instagramWebhookEventService: container.instagramWebhookEventService,
       },
     }),
     // One unconfirmed public reply read back (change-instagram-ux-polish WC-5, R4) — up to 3 reads.

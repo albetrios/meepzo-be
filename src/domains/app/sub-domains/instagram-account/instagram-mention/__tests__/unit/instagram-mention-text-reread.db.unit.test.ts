@@ -18,6 +18,12 @@ import {
 import { InstagramMentionRepository } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
 import { InstagramMentionService } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import { InstagramWebhookEventRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
+import { InstagramWebhookEventService } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import type { InstagramMentionTextRereadDueRow } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import {
   createInstagramMentionTextRereadTaskHandler,
@@ -71,6 +77,8 @@ describe('the mention text repair (database)', () => {
   };
   let markAccountBroken: ReturnType<typeof vi.fn>;
   let connectionStatus: 'connected' | 'error' | 'revoked';
+  /** `false` — the job's account or organization is no longer live (U-D23). */
+  let isAccountLive: boolean;
   const mentionService = new InstagramMentionService(
     new InstagramMentionRepository(),
     {} as never,
@@ -87,6 +95,7 @@ describe('the mention text repair (database)', () => {
     ({ organization, account } = await insertOrganizationWithAccount());
     usagePercent = 10;
     connectionStatus = 'connected';
+    isAccountLive = true;
     markAccountBroken = vi.fn(async () => true);
     readers = {
       readMentionedMedia: vi.fn(async () => ({
@@ -173,20 +182,28 @@ describe('the mention text repair (database)', () => {
     } as unknown as OrganizationService;
     const handler = createInstagramMentionTextRereadTaskHandler({
       services: {
+        instagramWebhookEventService: new InstagramWebhookEventService(
+          new InstagramWebhookEventRepository(),
+          organizationService as never,
+        ),
         instagramAccountService: {
-          findWebhookProcessingAccount: async () => ({
-            instagramAccount: {
-              organizationId: row.organizationId,
-              instagramAccountId: account.id,
-            },
-            channelAccountId: account.channel_account_id,
-            instagramAccountPublicId: row.channelAccountPublicId,
-            connectionStatus,
-            isAutomationEnabled: true,
-            encryptedAccessToken: connectionStatus === 'connected' ? 'v1:fake-ciphertext' : null,
-            instagramUserId: '17841400000000001',
-            username: 'acme.shop',
-          }),
+          findWebhookProcessingAccount: async () =>
+            isAccountLive
+              ? {
+                  instagramAccount: {
+                    organizationId: row.organizationId,
+                    instagramAccountId: account.id,
+                  },
+                  channelAccountId: account.channel_account_id,
+                  instagramAccountPublicId: row.channelAccountPublicId,
+                  connectionStatus,
+                  isAutomationEnabled: true,
+                  encryptedAccessToken:
+                    connectionStatus === 'connected' ? 'v1:fake-ciphertext' : null,
+                  instagramUserId: '17841400000000001',
+                  username: 'acme.shop',
+                }
+              : null,
         },
         instagramSendAccessService: {
           readSendAccess: async () =>
@@ -322,6 +339,59 @@ describe('the mention text repair (database)', () => {
     const runs = await operatorQuery<Array<{ id: string }>>`
       SELECT id FROM app.automation_runs WHERE organization_id = ${organization.id}`;
     expect(runs).toEqual([]);
+  });
+
+  it('a re-read naming a writer erased after the mention gives up without storing her text (U-D22)', async () => {
+    const contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      instagram_user_id: AUTHOR,
+    });
+    const row = await insertUnreadMention();
+    await withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization.public_id }),
+      callback: () =>
+        new InstagramWebhookEventService(
+          new InstagramWebhookEventRepository(),
+          {} as never,
+        ).recordContactErasure({
+          organizationId: organization.id,
+          contactId: contact.id,
+          instagramUserId: AUTHOR,
+        }),
+    });
+
+    await runRound();
+
+    expect(readers.readMentionedMedia).toHaveBeenCalledTimes(1);
+    expect(await readMention(row.id)).toMatchObject({
+      text: null,
+      is_text_read: false,
+      next_text_read_at: null,
+      text_reread_count: 0,
+      contact_id: null,
+      mentioned_by_username: null,
+      mentioned_by_instagram_user_id: null,
+    });
+  });
+
+  it('a mention whose account or organization is no longer live is given up — its next read cleared, no Meta call (U-D23)', async () => {
+    const row = await insertUnreadMention();
+    const handed = await runDuty();
+    isAccountLive = false;
+    await operatorQuery`UPDATE tenancy.organizations SET deleted_at = now() WHERE id = ${organization.id}`;
+
+    for (const task of handed) await runTask(task);
+
+    expect(readers.readMentionedMedia).not.toHaveBeenCalled();
+    expect(await readMention(row.id)).toMatchObject({
+      text: null,
+      is_text_read: false,
+      next_text_read_at: null,
+      text_reread_count: 0,
+    });
+    // Never listed again.
+    expect(await runDuty()).toEqual([]);
   });
 
   it('a read of a new person creates no contact (MN5)', async () => {

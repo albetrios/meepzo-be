@@ -499,6 +499,40 @@ export class InstagramMentionRepository {
   }
 
   /**
+   * A repair read given up because the mention's account or organization is no longer live
+   * (change-instagram-ux-polish U-D23): its next read cleared, by public id within the job's
+   * organization — the organization's internal id read by its public id (the policy's own lookup), as
+   * no live account names it any more. Guarded by the try as handed; `false` when nothing was written.
+   */
+  async giveUpTextRereadByPublicId({
+    organizationPublicId,
+    mentionPublicId,
+    textRereadCount,
+  }: {
+    organizationPublicId: string;
+    mentionPublicId: string;
+    textRereadCount: number;
+  }): Promise<boolean> {
+    const updated = await this.db()
+      .update(instagram_mentions)
+      .set({ next_text_read_at: null })
+      .where(
+        and(
+          eq(
+            instagram_mentions.organization_id,
+            sql`(SELECT ${organizations.id} FROM ${organizations} WHERE ${organizations.public_id} = ${organizationPublicId})`,
+          ),
+          eq(instagram_mentions.public_id, mentionPublicId),
+          eq(instagram_mentions.text_reread_count, textRereadCount),
+          eq(instagram_mentions.is_text_read, false),
+          isNotNull(instagram_mentions.next_text_read_at),
+        ),
+      )
+      .returning({ id: instagram_mentions.id });
+    return updated.length > 0;
+  }
+
+  /**
    * A repair read not made (MN4): moved `holdMinutes` on without counting (Meta's usage at the
    * background line), or given up (`null` — the account gone, its token refused), the 90-day keep the
    * bound either way. `false` when the row is no longer as handed.

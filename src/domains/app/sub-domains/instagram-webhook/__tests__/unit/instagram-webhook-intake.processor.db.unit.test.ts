@@ -516,6 +516,49 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       expect(Number((await readMentionRows())[0]?.contact_id)).toBe(contacts[0]?.id);
     });
 
+    it('a mention from a writer erased after it makes no contact and starts no run; the mention is still stored, without a contact (U-D21, the comment path’s `erased` rule)', async () => {
+      wireEngageStores();
+      await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['comment'] });
+      const erased = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        instagram_user_id: AUTHOR,
+      });
+      const stored = await storeMention({ commentId: nextInstagramObjectId() });
+      await withAppDatabaseContext({
+        scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization.public_id }),
+        callback: async () => {
+          await new InstagramWebhookEventService(
+            new InstagramWebhookEventRepository(),
+            {} as never,
+          ).recordContactErasure({
+            organizationId: organization.id,
+            contactId: erased.id,
+            instagramUserId: AUTHOR,
+          });
+          await new ContactRepository().erase({
+            organizationId: organization.id,
+            contactId: erased.id,
+          });
+        },
+      });
+
+      await runJob('messages', mentionClient('comment') as never);
+
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({ status: 'processed' });
+      const contacts = await readAccountContactRows({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+      });
+      // Only her erased row: no live contact made afresh.
+      expect(contacts.filter((contact) => contact.instagram_user_id !== null)).toEqual([]);
+      const rows = await readMentionRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.contact_id).toBeNull();
+      expect(await readRunRows(organization.id)).toEqual([]);
+      expect(profileReads).toEqual([]);
+    });
+
     it("without the writer's id the mention is stored as before — no contact, no run — and its first text read is due 15 minutes after it", async () => {
       wireEngageStores();
       await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['comment'] });

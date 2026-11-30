@@ -264,6 +264,33 @@ export class InstagramMentionService {
   }
 
   /**
+   * Gives a repair read up when the mention's account or organization is no longer live
+   * (change-instagram-ux-polish U-D23): its next read cleared, so it is never listed again.
+   *
+   * @remarks
+   * Algorithm: one guarded update by public id in the job's organization unit (the try as handed).
+   * Failure modes: a database error propagates (the task's retry). Side effects: at most one
+   * `app.instagram_mentions` update. Answers whether it wrote.
+   */
+  async giveUpTextRereadOfGoneAccount({
+    databaseHandle,
+    organizationPublicId,
+    mentionPublicId,
+    textRereadCount,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    organizationPublicId: string;
+    mentionPublicId: string;
+    textRereadCount: number;
+  }): Promise<boolean> {
+    return createWorkerInstagramMentionRepository(databaseHandle).giveUpTextRereadByPublicId({
+      organizationPublicId,
+      mentionPublicId,
+      textRereadCount,
+    });
+  }
+
+  /**
    * One page of the posts the account is tagged in, live from Meta (route 181, IM6).
    *
    * @remarks

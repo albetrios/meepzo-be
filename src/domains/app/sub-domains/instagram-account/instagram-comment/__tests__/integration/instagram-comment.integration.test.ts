@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
   META_GRAPH_BASE_URL,
@@ -27,6 +32,10 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import { connectInstagramAccountsThroughRoutes } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  InstagramCommentService,
+  type InstagramCommentServiceDependencies,
+} from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
 
 /** The comment object as the routes answer it (routes-final § 1.6). */
 interface CommentAnswer {
@@ -558,6 +567,92 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
         action: 'app.instagram_comment.hide',
       }),
     ).toHaveLength(1);
+  });
+
+  describeWithHardeningFlags({
+    title: 'the automation hid it (fix-instagram-automation-test-run IA1)',
+    body: () => {
+      /** The comment service's automation hide, in the organization's own job unit. */
+      function recordAutomationHide({
+        instagramCommentId,
+        hiddenAt = new Date(),
+      }: {
+        instagramCommentId: string;
+        hiddenAt?: Date;
+      }): Promise<boolean> {
+        const service = new InstagramCommentService({} as InstagramCommentServiceDependencies);
+        return withAppDatabaseContext({
+          scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: team.organization.public_id }),
+          callback: (databaseHandle) =>
+            service.recordAutomationHide({
+              databaseHandle,
+              organizationId: team.organization.id,
+              channelAccountId,
+              commentId: instagramCommentId,
+              hiddenAt,
+            }),
+        });
+      }
+
+      it('marks the comment hidden by Meta’s id; route 178 then unhides it on Meta and audits the change', async () => {
+        const comment = await insertComment();
+        const hiddenAt = new Date(Date.now() - 5_000);
+
+        expect(
+          await recordAutomationHide({ instagramCommentId: comment.instagramCommentId, hiddenAt }),
+        ).toBe(true);
+        const [row] = await operatorQuery<Array<{ is_hidden: boolean; hidden_at: Date | null }>>`
+          SELECT is_hidden, hidden_at FROM app.instagram_comments WHERE public_id = ${comment.publicId}`;
+        expect(row?.is_hidden).toBe(true);
+        expect(row?.hidden_at?.getTime()).toBe(hiddenAt.getTime());
+        const list = await request({ method: 'GET', url: commentsPath() });
+        expect(dataOf<CommentAnswer[]>(list)[0]).toMatchObject({
+          id: comment.publicId,
+          is_hidden: true,
+        });
+
+        const unhide = meta()
+          .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+          .query((query) => query.hide === 'false')
+          .reply(200, { success: true });
+        const shown = await request({
+          method: 'POST',
+          url: commentsPath(comment.publicId, 'unhide'),
+        });
+        expect(shown.statusCode).toBe(200);
+        expect(dataOf<CommentAnswer>(shown).is_hidden).toBe(false);
+        expect(unhide.isDone()).toBe(true);
+        // `changed: true` — the controller audits only a change.
+        expect(
+          await readStagedAuditRows({
+            organizationPublicId: team.organization.public_id,
+            action: 'app.instagram_comment.unhide',
+          }),
+        ).toHaveLength(1);
+      });
+
+      it('changes nothing for a comment not in the inbox, a deleted one, or one already hidden (its time kept)', async () => {
+        expect(await recordAutomationHide({ instagramCommentId: metaId('17800') })).toBe(false);
+
+        const hidden = await insertComment({ isHidden: true });
+        const [before] = await operatorQuery<Array<{ hidden_at: Date }>>`
+          SELECT hidden_at FROM app.instagram_comments WHERE public_id = ${hidden.publicId}`;
+        expect(await recordAutomationHide({ instagramCommentId: hidden.instagramCommentId })).toBe(
+          false,
+        );
+        const [after] = await operatorQuery<Array<{ hidden_at: Date }>>`
+          SELECT hidden_at FROM app.instagram_comments WHERE public_id = ${hidden.publicId}`;
+        expect(after?.hidden_at.getTime()).toBe(before?.hidden_at.getTime());
+
+        const deleted = await insertComment();
+        await operatorQuery`
+          UPDATE app.instagram_comments SET deleted_at = now() WHERE public_id = ${deleted.publicId}`;
+        expect(await recordAutomationHide({ instagramCommentId: deleted.instagramCommentId })).toBe(
+          false,
+        );
+        expect(await readComment(deleted.publicId)).toMatchObject({ is_hidden: false });
+      });
+    },
   });
 
   it('deletes through Meta, leaves the list, and answers 404 after (179)', async () => {

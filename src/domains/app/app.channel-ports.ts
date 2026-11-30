@@ -68,10 +68,12 @@ export interface SaveWaitingMessageInput {
   /** The comment or message a private or public reply answers. */
   answersEventId: string | null;
   /**
-   * The job's organization public id — the channel adds the message's ticket after the caller's
-   * commit with it (Instagram's fast lane, ROUTE row R44); absent → the repair finds the message.
+   * The caller's organization scope — after the caller's commit the channel adds the message's
+   * ticket with it (Instagram's fast lane, ROUTE row R44) or marks its idle slow / reply lane due
+   * and adds the lane's turn (fix-instagram-automation-test-run SN1); absent → the repair finds the
+   * message.
    */
-  organizationPublicId?: string | undefined;
+  scope?: OrganizationPrincipalDatabaseScope | undefined;
   /**
    * The wait of a message with no `notBefore` (plan §30.2 step 13, §30.12): `answer` — the first
    * answer to her event (the random delay plus the extra delay when `isExtraDelayAllowed`); `next`
@@ -123,6 +125,12 @@ export interface ChannelMessageResultInput {
   result: ChannelMessageResult;
   reason: string | null;
   occurredAt: Date;
+  /**
+   * What the message said as it was sent (fix-instagram-automation-test-run AR2) — a `sent` public
+   * reply's text, written to the comment log's `public_reply_text`; absent or `null` otherwise (a
+   * result proved late carries none).
+   */
+  text?: string | null | undefined;
 }
 
 /**
@@ -336,6 +344,38 @@ export interface ChannelInboundBacklogPort {
 /** One inbound backlog port per channel — the run engine picks it by the automation's `channel`. */
 export type ChannelInboundBacklogPorts = Partial<
   Record<ChannelAccountChannel, ChannelInboundBacklogPort>
+>;
+
+/**
+ * The automation's hide of one comment as its channel's comment inbox records it
+ * (fix-instagram-automation-test-run AR6, IA1), in the run engine's result commit.
+ */
+export interface ChannelAutomationHideInput {
+  /** The result's unit — the comment's hidden state joins its commit. */
+  databaseHandle: WorkerDatabaseHandle;
+  organizationId: number;
+  channelAccountId: number;
+  /** The channel's own comment id — the run's trigger comment. */
+  commentId: string;
+  /** When the hide went. */
+  hiddenAt: Date;
+}
+
+/**
+ * A channel's comment inbox as the run engine reaches it (fix-instagram-automation-test-run AR6): a
+ * hide the automation sent marks the stored comment hidden, so the inbox shows it and its unhide works.
+ *
+ * @remarks
+ * Notes: Instagram's is the comment service (`InstagramCommentService.recordAutomationHide`, IA1); a
+ * comment not in the inbox changes nothing and answers `false`; a channel without one records nothing.
+ */
+export interface ChannelCommentHidePort {
+  recordAutomationHide(input: ChannelAutomationHideInput): Promise<boolean>;
+}
+
+/** One comment hide port per channel — the run engine picks it by the automation's `channel`. */
+export type ChannelCommentHidePorts = Partial<
+  Record<ChannelAccountChannel, ChannelCommentHidePort>
 >;
 
 /** A summary with nothing failed — the answer for a channel without a sending port. */

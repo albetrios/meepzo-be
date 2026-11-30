@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "name": "follower_demographics",
+      "period": "lifetime",
+      "title": "Follower demographics",
+      "description": "The demographic characteristics of followers, including countries, cities and gender distribution.",
+      "total_value": {
+        "breakdowns": [
+          {
+            "dimension_keys": ["timeframe", "country"],
+            "results": [
+              { "dimension_values": ["LAST_90_DAYS", "AR"], "value": 40 },
+              { "dimension_values": ["LAST_90_DAYS", "US"], "value": 115 }
+            ]
+          }
+        ]
+      },
+      "id": "17841405309211844/insights/follower_demographics/lifetime"
+    }
+  ]
+}

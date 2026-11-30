@@ -3,6 +3,10 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { ConflictError, NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
+import type {
+  ChannelAutomationHideInput,
+  ChannelCommentHidePort,
+} from '@/domains/app/app.channel-ports.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -214,8 +218,10 @@ type MetaCallOutcome =
  *   so it is never sent twice, a new key is refused `409 instagram_comment_reply_unconfirmed` until
  *   the settle task (`workers/instagram-comment-reply-settle.processor.ts`) confirms or clears it
  *   (CM3, CM4). Comment text never reaches a log (K2).
+ *   The automation's hide reaches the row through {@link InstagramCommentService.recordAutomationHide}
+ *   (no Meta call: the sender already hid it), so route 178 then unhides it on Meta.
  */
-export class InstagramCommentService implements InstagramCommentRecorder {
+export class InstagramCommentService implements InstagramCommentRecorder, ChannelCommentHidePort {
   private readonly metaClient: InstagramCommentMetaClient;
 
   constructor(private readonly dependencies: InstagramCommentServiceDependencies) {
@@ -487,6 +493,30 @@ export class InstagramCommentService implements InstagramCommentRecorder {
           ? 'cleared'
           : 'stale';
     }
+  }
+
+  /**
+   * The automation hid this comment (fix-instagram-automation-test-run IA1 — Instagram's
+   * `ChannelCommentHidePort`, the run engine's AR6): the account's live comment with Meta's comment
+   * id (`commentId`) is marked hidden at `hiddenAt`, in the caller's unit — so the list shows it
+   * hidden and route 178 unhides it on Meta like any hidden comment.
+   *
+   * @remarks
+   * Algorithm: one guarded update by organization, channel account and Meta's comment id (a still
+   * shown, live comment). Failure modes: a database error fails the caller's unit. Side effects: the
+   * row's `is_hidden`, `hidden_at` and `updated_at`. Notes: a comment not in the inbox (its month
+   * part dropped after 90 days, or never stored) or already hidden (the team's `hidden_at` kept)
+   * changes nothing — answers `false`; no Meta call (the sender made it).
+   */
+  async recordAutomationHide(input: ChannelAutomationHideInput): Promise<boolean> {
+    return createWorkerInstagramCommentRepository(
+      input.databaseHandle,
+    ).markHiddenByInstagramCommentId({
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      instagramCommentId: input.commentId,
+      hiddenAt: input.hiddenAt,
+    });
   }
 
   /** The shared write (class remarks): guards, one Meta call, the row saved once Meta answered. */

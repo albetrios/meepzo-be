@@ -937,6 +937,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           bulkActionQueue: contactBulkActionQueue,
           // The inbox upkeep's lost file-copy re-add (feat-instagram-inbox WC-6, R11).
           inboxCopyQueue: instagramInboundFileCopyQueue,
+          // The idle release wakes her held DMs (fix-instagram-automation-test-run IA2).
+          heldMessageWaker: appDomain.instagramSendLaneService,
           runInDatabaseSlot,
           readMonthPeriod: (scope) => appDomain.messageMonthCountService.readMonthPeriod(scope),
         }),

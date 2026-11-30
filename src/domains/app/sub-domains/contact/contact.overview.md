@@ -103,8 +103,13 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   cursor (`contact-bulk-<token>-<cursor|start>`). The resume duty re-adds a stalled action within
   about 2 minutes; a suspended, archived or erasing organization's action is `failed`.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
-  (`404 channel_account_not_found`), then one index range of `app.contact_tag_counts`, most first —
-  no cache: the table is kept in every tag commit (P123).
+  (`404 channel_account_not_found`), then one statement: each tag's `app.contact_tag_counts` row plus
+  its pending `app.contact_tag_count_deltas` (summed `change`, same account), a tag with only deltas
+  listed and one at 0 or less left out, most first then A→Z, up to the limit
+  (fix-instagram-automation-test-run CT3) — no cache, and current at once flag on or off: with
+  `BILLING_PERIOD_COUNTERS_ENABLED` a tag commit only appends a delta, and the fold moves deltas into
+  the counts in one transaction (`DELETE … RETURNING`), so the one-snapshot read counts each change
+  once, before or after the fold (P123).
 - **Field rules (CT9):** email the strict shape, ≤ 254, plus addresses accepted (P19); phone an
   optional `+` and 10–15 digits; tags 1–50 characters without a comma.
 - **The erase anonymises in place (CT11):** lock, every registered `ContactErasureStep` (her tag
@@ -120,6 +125,11 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
   range and automation (`automation_id` — had a run of it), and sorts by last message (default,
   newest first, on the activity row's index), first seen or username (contacts without one last).
+- **The follow status is Meta's last answer** (fix-instagram-automation-test-run CT1, AR5):
+  `is_following_account` + `follow_checked_at` are written through `recordContactProfile` by the
+  profile read (when Meta said true / false) and by a run's follow check (`following` /
+  `not_following`, the result's time); an answer Meta did not give writes nothing, so a known one is
+  never blanked; a never-checked contact matches neither value of the filter.
 - **Personal data stays out of logs (CT4):** `note` joins `phone`, `full_name`, `username` and
   `profile_picture` in `PERSONAL_DATA_KEY_FRAGMENTS`; audit entries carry field names only.
 - **Channel-neutral (CT18, CTC12):** the runtime code of `contact/` imports no `instagram-*`

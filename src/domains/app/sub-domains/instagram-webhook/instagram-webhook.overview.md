@@ -101,7 +101,9 @@ service.
   post" automations oldest first, a linked post's missed-comment watch started; the enqueue the
   automations' 15-minute sweep calls
 - `workers/instagram-contact-profile-read.processor.ts` — the `contact-profile` task on
-  `instagram-tasks` (S11): a new contact's Instagram profile, read off intake at the lowest priority
+  `instagram-tasks` (S11): a new contact's Instagram profile, read off intake at the lowest priority;
+  her follow answer too when Meta said it (`is_user_follow_business` true / false, saved with
+  `follow_checked_at`; nothing when Meta said nothing — fix-instagram-automation-test-run CT1)
 - [`instagram-webhook-event/`](instagram-webhook-event/instagram-webhook-event.overview.md) — the
   saved events and their keys, route 62 (`instagram-webhook-event.routes.ts`), the clean-up
 - `__tests__/` — `integration/` (routes 60–62 over HTTP, the Stripe receiver still verifying) and
@@ -168,6 +170,15 @@ service.
   transaction** whose first statement locks her live contact `FOR UPDATE`, then marks the event
   final while it still waits (0 rows → another job did it: stop; an erase that held her went first,
   and the event starts her afresh, CT9); its messages are saved `waiting` through the engine and `ChannelSendingPort`.
+- **Why an event started nothing** (fix-instagram-automation-test-run WH1, R10): when the engine (or
+  the mention start) hands back an `ignoredReason`, the same transaction writes it as the event's
+  `ignored_reason` after the engine (`recordEventIgnoredReason`) — the event stays `processed`,
+  e.g. `once_per_day` for a keyword DM the same day, `once_per_story` for a second story reply,
+  `once_per_post` for a second comment; route 62 shows it.
+- **A mention Meta gave no text for** (fix-instagram-automation-test-run WH4, R15): the mention
+  readers answer `null` when Meta's answer lacks `mentioned_media` / `mentioned_comment`, so the
+  mention is stored `is_text_read: false` with no text (no username, so no contact and no run; the
+  event stays `processed` with no `ignored_reason`).
 - **Webhook hygiene** (fix-dm-engine-hardening R15, behind `SCALED_SWEEPS_ENABLED`): the flood
   count's window is closed — only her events received up to this one count (WH1); a done event
   keeps its masked payload 72 h (`payload_expires_at`; cleared by the hourly app clean-up, WC-17),
@@ -212,9 +223,14 @@ service.
   `skipped account_disconnected`, the switch off → `skipped automation_disabled`; an `error` account
   is taken in, WH3), the flood count (more than 20 of her message events a minute → `skipped flood`,
   WH16; a stop word still opts her out), the owner's quiet time (an echo of hers in 6 hours that is
-  not ours, WH10), a commented post not stored yet (fail-open Meta read — its publish time for `between` and
+  not ours, WH10 — read inside a flood too), a commented post not stored yet (fail-open Meta read — its publish time for `between` and
   "next post", its row for the missed-comment watch; kept at R41, P315), a late comment's time (R39's reader, failing open). A new contact's profile is a
   `contact-profile` task after the commit (S11).
+- **A skipped event of hers still counts for her broadcast** (fix-instagram-automation-test-run WH3,
+  D6): skipped `automation_disabled` or `flood` (and `account_disconnected`, should one reach the
+  transaction), her tap's proof (`unknown` → `sent`), the broadcast's `taps`, her reply and her chat
+  opening are recorded in the event's unit as for a processed event; no run starts and the event
+  stays `skipped` with its reason. Skipped `erased`, `unsent` or `own_comment`, nothing is recorded.
 - **Failures** (WH12): a deadlock or lock timeout retries the transaction 3 times; Postgres
   unreachable gives the claim back without a try; a refusal fails the event at once (no
   `next_attempt_at`); the 5th failed try fails it with `next_attempt_at` an hour later (the pick-up

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 
 const { contextCalls } = vi.hoisted(() => ({ contextCalls: { count: 0 } }));
 
@@ -30,6 +31,7 @@ import {
 import { InstagramWebhookEventPermanentError } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS } from '@/shared/constants/instagram.constants.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 
 /**
  * Intake per kind with fakes (feat-instagram-dm-sending § 5 WH10, WH12, WH13, WH27; WHC7–WHC9,
@@ -101,6 +103,7 @@ beforeEach(() => {
       return { outcome: 'claimed', event: stored(next, claimedCount) };
     }),
     markEventProcessed: vi.fn(async () => true),
+    recordEventIgnoredReason: vi.fn(async () => true),
     markEventSkipped: vi.fn(async () => true),
     markEventFailed: vi.fn(async () => true),
     releaseEventClaim: vi.fn(async () => true),
@@ -397,6 +400,36 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
     expect(engine.handleDirectMessage).not.toHaveBeenCalled();
   });
 
+  it('keeps the engine’s ignored reason on the processed event; a started run keeps none (fix-instagram-automation-test-run WH1)', async () => {
+    queue.push({
+      event_kind: 'message',
+      payload: messaging({ message: { mid: 'm_held', text: 'price' } }),
+    });
+    engine.handleDirectMessage?.mockResolvedValueOnce({
+      outcome: 'ignored',
+      runPublicIds: [],
+      failedErrorType: null,
+      ignoredReason: 'once_per_day',
+    } as never);
+
+    await expect(run()).resolves.toMatchObject({ processedEventCount: 1 });
+
+    expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+    expect(events.recordEventIgnoredReason).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ignoredReason: 'once_per_day',
+        claim: expect.objectContaining({ claimedAttemptCount: 1 }),
+      }),
+    );
+
+    queue.push({
+      event_kind: 'message',
+      payload: messaging({ message: { mid: 'm_started', text: 'price' } }),
+    });
+    await run();
+    expect(events.recordEventIgnoredReason).toHaveBeenCalledTimes(1);
+  });
+
   it('a stop word (the account’s own too) opts her out and starts nothing', async () => {
     queue.push({
       event_kind: 'message',
@@ -440,6 +473,177 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
     expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
     expect(engine.handleDirectMessage).not.toHaveBeenCalled();
   });
+});
+
+describeWithHardeningFlags({
+  title:
+    'processInstagramWebhookIntakeJob — a skipped event of hers still counts for her broadcast (fix-instagram-automation-test-run WH3)',
+  body: (isOn) => {
+    const broadcastPublicId = generatePublicId('broadcast');
+    const messagePublicId = generatePublicId('instagramMessage');
+    let broadcasts: {
+      recordContactReply: ReturnType<typeof vi.fn>;
+      handleChatOpened: ReturnType<typeof vi.fn>;
+      findBroadcastTap: ReturnType<typeof vi.fn>;
+      recordBroadcastTap: ReturnType<typeof vi.fn>;
+    };
+    let markTappedMessageSent: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      broadcasts = {
+        recordContactReply: vi.fn(async () => 1),
+        handleChatOpened: vi.fn(async () => 1),
+        findBroadcastTap: vi.fn(async () => ({ broadcastId: 77, startAutomationPublicId: null })),
+        recordBroadcastTap: vi.fn(async () => undefined),
+      };
+      markTappedMessageSent = vi.fn(async () => true);
+      services = {
+        ...services,
+        broadcastRecipientService: broadcasts,
+        instagramOutgoingMessageService: { ...messages, markTappedMessageSent },
+      } as unknown as InstagramWebhookIntakeServices;
+    });
+
+    function switchAutomationsOff() {
+      vi.mocked(services.instagramAccountService.findWebhookProcessingAccount).mockResolvedValue({
+        instagramAccount: { organizationId: 7, instagramAccountId: 3 },
+        channelAccountId: 13,
+        instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
+        connectionStatus: 'connected',
+        isAutomationEnabled: false,
+        encryptedAccessToken: null,
+      } as never);
+    }
+
+    function pushReplyAndTap() {
+      queue.push({
+        event_kind: 'message',
+        payload: messaging({ message: { mid: 'm_reply', text: 'thanks!' } }),
+      });
+      queue.push({
+        event_kind: 'postback',
+        payload: messaging({
+          postback: { mid: 'm_tap', payload: `${broadcastPublicId}::${messagePublicId}` },
+        }),
+      });
+    }
+
+    function expectBroadcastCounted({ isOwnerChatting }: { isOwnerChatting: boolean }) {
+      // Her reply and her chat opening (the DM), her tap's proof and the tap (the button).
+      expect(broadcasts.recordContactReply).toHaveBeenCalledTimes(1);
+      expect(broadcasts.recordContactReply).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: 7, contactId: CONTACT.id }),
+      );
+      expect(broadcasts.handleChatOpened).toHaveBeenCalledTimes(1);
+      expect(broadcasts.handleChatOpened).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 7,
+          channelAccountId: 13,
+          contactId: CONTACT.id,
+          isOwnerChatting,
+        }),
+      );
+      expect(markTappedMessageSent).toHaveBeenCalledTimes(1);
+      expect(markTappedMessageSent).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: 7, messagePublicId }),
+      );
+      expect(broadcasts.findBroadcastTap).toHaveBeenCalledWith(
+        expect.objectContaining({ broadcastPublicId }),
+      );
+      expect(broadcasts.recordBroadcastTap).toHaveBeenCalledTimes(1);
+      expect(broadcasts.recordBroadcastTap).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: 7, broadcastId: 77 }),
+      );
+    }
+
+    function expectNothingCounted() {
+      expect(broadcasts.recordContactReply).not.toHaveBeenCalled();
+      expect(broadcasts.handleChatOpened).not.toHaveBeenCalled();
+      expect(markTappedMessageSent).not.toHaveBeenCalled();
+      expect(broadcasts.findBroadcastTap).not.toHaveBeenCalled();
+      expect(broadcasts.recordBroadcastTap).not.toHaveBeenCalled();
+    }
+
+    it('automations switched off: her reply, chat opening and tap are recorded, no run starts, the events stay skipped `automation_disabled`', async () => {
+      switchAutomationsOff();
+      pushReplyAndTap();
+
+      await expect(run()).resolves.toMatchObject({ skippedEventCount: 2 });
+
+      expectBroadcastCounted({ isOwnerChatting: false });
+      expect(Object.values(engine).every((call) => call.mock.calls.length === 0)).toBe(true);
+      expect(events.markEventSkipped).toHaveBeenCalledTimes(2);
+      expect(
+        events.markEventSkipped?.mock.calls.every(
+          ([input]) => (input as { skipReason: string }).skipReason === 'automation_disabled',
+        ),
+      ).toBe(true);
+      expect(events.markEventProcessed).not.toHaveBeenCalled();
+      expect(events.recordEventIgnoredReason).not.toHaveBeenCalled();
+    });
+
+    it('a flood: her reply, chat opening (the owner chatting read) and tap are recorded, no run starts, the events stay skipped `flood`', async () => {
+      events.countContactMessageEventsSince?.mockResolvedValue(21);
+      events.listEchoMessageIdsSince?.mockResolvedValue(['m_owner']);
+      pushReplyAndTap();
+
+      await expect(run()).resolves.toMatchObject({ skippedEventCount: 2 });
+
+      expectBroadcastCounted({ isOwnerChatting: true });
+      expect(Object.values(engine).every((call) => call.mock.calls.length === 0)).toBe(true);
+      expect(
+        events.markEventSkipped?.mock.calls.map(
+          ([input]) => (input as { skipReason: string }).skipReason,
+        ),
+      ).toEqual(['flood', 'flood']);
+    });
+
+    it.runIf(isOn)(
+      'an event from before her erasure (`erased`) and a message she took back (`unsent`) record nothing for her broadcast',
+      async () => {
+        events.findContactErasedAt?.mockResolvedValueOnce(new Date(Date.now() + 60_000));
+        queue.push({
+          event_kind: 'postback',
+          payload: messaging({
+            postback: { mid: 'm_tap', payload: `${broadcastPublicId}::${messagePublicId}` },
+          }),
+        });
+        events.hasRecentUnsend?.mockResolvedValueOnce(true);
+        queue.push({
+          event_kind: 'message',
+          payload: messaging({ message: { mid: 'm_unsent', text: 'thanks!' } }),
+        });
+
+        await expect(run()).resolves.toMatchObject({ skippedEventCount: 2 });
+
+        expect(
+          events.markEventSkipped?.mock.calls.map(
+            ([input]) => (input as { skipReason: string }).skipReason,
+          ),
+        ).toEqual(['erased', 'unsent']);
+        expectNothingCounted();
+        expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.runIf(!isOn)(
+      'flag off there is no `erased` / `unsent` skip: her message is taken in and counts as any other',
+      async () => {
+        events.findContactErasedAt?.mockResolvedValue(new Date(Date.now() + 60_000));
+        events.hasRecentUnsend?.mockResolvedValue(true);
+        queue.push({
+          event_kind: 'message',
+          payload: messaging({ message: { mid: 'm_late', text: 'thanks!' } }),
+        });
+
+        await expect(run()).resolves.toMatchObject({ processedEventCount: 1 });
+
+        expect(events.findContactErasedAt).not.toHaveBeenCalled();
+        expect(events.hasRecentUnsend).not.toHaveBeenCalled();
+        expect(broadcasts.recordContactReply).toHaveBeenCalledTimes(1);
+      },
+    );
+  },
 });
 
 describe('processInstagramWebhookIntakeJob — around the transaction (WH12, S11, WH25)', () => {
@@ -952,6 +1156,43 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
       expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
       expect(mentions.recordMention).not.toHaveBeenCalled();
     });
+  });
+
+  describeWithHardeningFlags({
+    title: "Meta's answer without the mentioned field (fix-instagram-automation-test-run WH4)",
+    body: () => {
+      it.each([
+        { kind: 'caption', value: { media_id: MEDIA } },
+        { kind: 'comment', value: { media_id: MEDIA, comment_id: COMMENT } },
+      ])(
+        'a $kind mention whose read answers nothing is stored not read, with no text, no contact and no run; the event is processed with no ignored reason',
+        async ({ value }) => {
+          readCaption.mockResolvedValueOnce(null);
+          readComment.mockResolvedValueOnce(null);
+          queue.push(mentionEvent(value));
+
+          await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
+
+          expect(mentions.recordMention).toHaveBeenCalledWith(
+            expect.objectContaining({
+              mention: expect.objectContaining({
+                text: null,
+                isTextRead: false,
+                mentionedByUsername: null,
+                contactId: null,
+                permalink: null,
+                mediaType: null,
+              }),
+            }),
+          );
+          expect(engine.startMentionRun).not.toHaveBeenCalled();
+          expect(events.markEventProcessed).toHaveBeenCalledTimes(1);
+          expect(events.markEventSkipped).not.toHaveBeenCalled();
+          expect(events.recordEventIgnoredReason).not.toHaveBeenCalled();
+          expect(services.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
+        },
+      );
+    },
   });
 });
 

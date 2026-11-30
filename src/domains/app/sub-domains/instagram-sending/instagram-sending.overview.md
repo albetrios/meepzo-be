@@ -63,6 +63,20 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   wins; a turn is claimed only while the lane is not `working` and the ticket's turn is the lane's (never two turns);
   a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
+  `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
+  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`,
+  which answers the ones it did not promote) and only those re-added under their id, then the account's lane turns
+  (`wakeLaneTurns`); it logs and never throws. A caller's `runInDatabaseSlot` wraps each database unit, never a
+  queue call. Its callers (R14): route 161 and route 159's unassign / close (an after-commit task, run after the
+  response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route
+  154's `on` answer calls `wakeLaneTurns` (IA3).
+  `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
+  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after the
+  commit of a slow or reply message due now the lane gets a new turn now and its ticket; a message dated later
+  marks nothing (D28 — its own far `next_run_at` would hold back a message due now saved after it; the turn's
+  `findEarliestWaitingNotBefore` or the repair takes it); a lane with a next run, `working` or `stopped` is never
+  touched, so nothing is woken earlier than its turn; it logs and never throws.
+  `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.
@@ -114,7 +128,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-attachment/` — the nested [Instagram attachments](instagram-attachment/instagram-attachment.overview.md).
 - `queues/` — `instagram-send-slow` (one ticket per lane turn of `slow`, `reply`, `broadcast`; job id
   `<lane>-<cha_…>-<turn>`, a broadcast turn at priority 10) and `instagram-send-fast` (one ticket per fast message,
-  `fast-<igm_…>-<tries>`), and `instagram-tasks` (the jobs around sending, each owner's job name — the account's set-up,
+  `fast-<igm_…>-<tries>`, a reopened one's `fast-<igm_…>-r<asks>-<tries>` whatever the flags), and `instagram-tasks` (the jobs around sending, each owner's job name — the account's set-up,
   subscription check and starter-question sync since R40, `../instagram-account/`; `enqueueInstagramTask` takes an
   optional delay for a retry or a spread), all family `instagram` — run in the existing `worker` service, no service of
   their own (P140). Ids only, one attempt per ticket, no rate limiter, never paused by the
@@ -192,7 +206,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-reply-lane.service.ts` — `InstagramReplyLaneRules` (R43, WC-6): hides and "Reply like a person" OFF
   replies at once (a hide only after its reply ended), ON replies at their automation's hashed box second (10–100 an
   hour) and 20 s after the account's last ON reply; the line never the last one (only the first without PRO, D57),
-  `@username` first; the reply state's box, line and waiting count. The 500 trim is the repair's (R47).
+  `@username` first; the reply state's box, line and waiting count; a sent reply's text goes with its result to the
+  run's comment log (`sentText`, fix-instagram-automation-test-run AR2). The 500 trim is the repair's (R47).
 - `instagram-fast-lane.service.ts` — `InstagramFastLaneRules` (R44, WC-7): every message after the opening, one
   ticket `fast-<igm_…>-<tries>` per message at its `not_before` (the message service adds it after the save's commit:
   a random 500–2,000 ms, the PRO extra delay on her event's first answer cut at 25 s, at once after a follow check).
@@ -203,7 +218,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   account's 20 `sending` (`sending_count`, − 1 in the result save), 5 audio and the organization's 25 (S21; else back
   in 500 ms). The follow check reads `is_user_follow_business` (2 tries, the second after 2–5 s, then "following").
   Buttons carry `<aut_…>::<run_…>::<igm_…>`; `InstagramOutgoingMessageService.markTappedMessageSent` proves an `unknown`
-  message `sent` (the intake calls it, R38). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
+  message `sent` (the intake calls it, R38) — and, like every late proof, reports it to the broadcast recipient,
+  her thread and `dms_sent` once (fix-instagram-automation-test-run SN4). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
 - `instagram-broadcast-lane.service.ts` — `InstagramBroadcastLaneRules` (R45, WC-8): broadcast messages (PRO) one per
   box of the broadcast hour limit (600, ≤ 2,000; 3600 ÷ limit, a random second, ≥ 1.5 s apart, ×2 at half speed or
   Meta's 80 %), her window closing soonest first across the account's broadcasts, at most 5 picks a turn. Checks

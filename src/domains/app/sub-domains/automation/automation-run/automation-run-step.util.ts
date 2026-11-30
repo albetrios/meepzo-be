@@ -8,7 +8,10 @@ import {
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
-import { AUTOMATION_RUN_ONCE_KEY_MAX_LENGTH } from './automation-run.constants.js';
+import {
+  AUTOMATION_RUN_ONCE_KEY_MAX_LENGTH,
+  type AutomationRunIgnoredReason,
+} from './automation-run.constants.js';
 
 /**
  * Draws a whole number in `[0, maxExclusive)` — `crypto.randomInt` in production, a fixed source in
@@ -147,6 +150,41 @@ export function organizationDayOf({ at, timeZone }: { at: Date; timeZone: string
   } catch {
     return at.toISOString().slice(0, 10);
   }
+}
+
+/** The once rule's name of each way to start (fix-instagram-automation-test-run AR4, D17). */
+const ONCE_REASON_OF_TRIGGER_TYPE = {
+  comment: 'once_per_post',
+  ad_comment: 'once_per_post',
+  live_comment: 'once_per_post',
+  shared_post: 'once_per_post',
+  story_reply: 'once_per_story',
+  story_mention: 'once_per_story',
+  story_repost: 'once_per_story',
+  dm_keyword: 'once_per_day',
+  starter_question: 'once_per_day',
+  ref_link: 'once_per_day',
+  default_reply: 'once_per_day',
+  mention: 'once_per_mention',
+  ad_message: 'once_per_ad',
+  first_message: 'once_per_person',
+  tag_added: 'once_per_tag_event',
+  tag_removed: 'once_per_tag_event',
+} as const satisfies Record<AutomationTriggerType, AutomationRunIgnoredReason>;
+
+/**
+ * Why a start was held by its once key (fix-instagram-automation-test-run AR4, D17): the once
+ * rule named for the way to start — `once_per_post` (a comment, an ad's comment, a Live comment, a
+ * shared post), `once_per_story` (a story reply, mention or repost), `once_per_day` (a keyword DM,
+ * a starter question, a link, a default reply), `once_per_mention`, `once_per_ad`,
+ * `once_per_person` (the first message) or `once_per_tag_event`.
+ *
+ * @remarks
+ * Pure. The key itself is {@link buildOnceKey}'s; with the account's "every time" switch the key
+ * holds the event's id, so a hold then means the same event came twice — named the same way.
+ */
+export function onceReasonOf(triggerType: AutomationTriggerType): AutomationRunIgnoredReason {
+  return ONCE_REASON_OF_TRIGGER_TYPE[triggerType];
 }
 
 /** What a once key is built from (AU22, D13, D65). */

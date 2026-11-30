@@ -389,7 +389,10 @@ async function readTextRereadUsage(
   return services.instagramSendAccessService.buildUsageRecorder({ scope, access });
 }
 
-/** The intake's one read (MN1's fields): the comment's when a comment mention, else the caption's. */
+/**
+ * The intake's one read (MN1's fields): the comment's when a comment mention, else the caption's;
+ * `null` when Meta's answer has no mentioned field (fix-instagram-automation-test-run IA5).
+ */
 async function readMentionGraphText({
   run,
   encryptedAccessToken,
@@ -400,7 +403,7 @@ async function readMentionGraphText({
   encryptedAccessToken: string;
   recordUsage: MetaGraphUsageRecorder | undefined;
   readers: InstagramMentionTextRereadReaders;
-}): Promise<InstagramMentionGraphText> {
+}): Promise<InstagramMentionGraphText | null> {
   const base = {
     encryptedAccessToken,
     instagramUserId: run.account.instagramUserId,
@@ -628,7 +631,8 @@ async function rereadMentionText({
  *   (by id — the lock order's first lock — else username) linked, the text stored, counted; not
  *   answered → counted, the next read due (+2 h, then +24 h after the mention), given up after the
  *   third.
- * - **Failure modes:** Meta down, busy, the circuit open or a refusal → a counted miss; only Meta's
+ * - **Failure modes:** Meta down, busy, the circuit open, a refusal or an answer without the
+ *   mentioned field (Meta gave nothing — fix-instagram-automation-test-run IA5) → a counted miss; only Meta's
  *   code 190 breaks the account (`login_expired`) and gives the read up. A database error propagates
  *   (the task's retry; the claim's hold brings the mention due again).
  * - **Side effects:** at most one Meta call; one `app.instagram_mentions` update. Never creates a

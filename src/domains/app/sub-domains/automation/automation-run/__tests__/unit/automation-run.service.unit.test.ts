@@ -218,6 +218,7 @@ describe('AutomationRunService', () => {
         outcome: 'account_unavailable',
         runPublicIds: [],
         failedErrorType: null,
+        ignoredReason: null,
       });
       expect(withAppDatabaseContext).not.toHaveBeenCalled();
       expect(harness.resolveEntitlement).not.toHaveBeenCalled();

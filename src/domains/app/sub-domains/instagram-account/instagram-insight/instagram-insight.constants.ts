@@ -1,3 +1,4 @@
+import type { InstagramFollowerDemographicsTimeframe } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { INSTAGRAM_INSIGHTS_KEEP_DAYS } from '@/shared/constants/instagram.constants.js';
 import { INSTAGRAM_MENTION_LIST_MAX_LIMIT } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.js';
 
@@ -37,6 +38,14 @@ export const INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS = [
   'country',
   'city',
 ] as const;
+
+/**
+ * The window Meta counts the account's audience over (`follower_demographics`' required `timeframe`,
+ * fix-instagram-automation-test-run R21, D26): the last 30 days — the snapshot's own window for posts
+ * and reels ({@link INSTAGRAM_INSIGHT_RECENT_MEDIA_DAYS}). ⚠️ Unverified (NO1).
+ */
+export const INSTAGRAM_ACCOUNT_DEMOGRAPHIC_TIMEFRAME =
+  'last_30_days' as const satisfies InstagramFollowerDemographicsTimeframe;
 
 /** A post's or reel's lifetime metrics the daily snapshot asks Meta for (IN3). ⚠️ Unverified (NO1). */
 export const INSTAGRAM_MEDIA_INSIGHT_METRICS = [

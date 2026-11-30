@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "app_id": "2591816441167661",
+      "subscribed_fields": [
+        "comments",
+        "live_comments",
+        "messages",
+        "messaging_postbacks",
+        "messaging_referral",
+        "message_reactions"
+      ]
+    }
+  ]
+}

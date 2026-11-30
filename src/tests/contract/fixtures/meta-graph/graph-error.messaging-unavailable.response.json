@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#10) Messaging is not available for this account.",
+    "type": "OAuthException",
+    "code": 10,
+    "error_subcode": 2534077,
+    "fbtrace_id": "AcontractFixtureMessagingUnavailable"
+  }
+}

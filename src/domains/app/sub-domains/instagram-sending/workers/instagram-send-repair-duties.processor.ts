@@ -49,6 +49,7 @@ import {
   type InstagramConversationUpkeepCopyQueue,
   runInstagramConversationUpkeepDuty,
 } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-upkeep.processor.js';
+import type { InstagramConversationHeldMessageWaker } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.service.js';
 import {
   CONTACT_TAG_EVENT_PICKUP_JOB_NAME,
   runContactTagEventPickupDuty,
@@ -174,6 +175,11 @@ export interface InstagramSendRepairDutyServices {
   bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   /** The inbox upkeep's re-add of a late file copy (WC-6, R11). */
   inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
+  /**
+   * The idle release's wake of her held messages — the send lane service
+   * (fix-instagram-automation-test-run IA2); absent, the release wakes nothing at once.
+   */
+  heldMessageWaker?: InstagramConversationHeldMessageWaker | undefined;
   runInDatabaseSlot<T>(callback: () => Promise<T>): Promise<T>;
 }
 
@@ -236,6 +242,7 @@ function dutyWork({
         runInstagramConversationUpkeepDuty({
           context,
           copyQueue: services.inboxCopyQueue,
+          heldMessageWaker: services.heldMessageWaker,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.TAG_COUNT_FOLD:
@@ -338,6 +345,7 @@ export function createInstagramSendRepairDutyServices({
   openKeyRunService,
   bulkActionQueue,
   inboxCopyQueue,
+  heldMessageWaker,
   runInDatabaseSlot,
   readMonthPeriod,
 }: {
@@ -359,6 +367,8 @@ export function createInstagramSendRepairDutyServices({
   /** R46's bulk-action port — the bulk-action resume (fix-dm-engine-hardening R11). */
   bulkActionQueue: Pick<ContactBulkActionQueue, 'resumeContactBulkAction'>;
   inboxCopyQueue: InstagramConversationUpkeepCopyQueue;
+  /** The send lane service — the idle release's held-message wake (IA2). */
+  heldMessageWaker?: InstagramConversationHeldMessageWaker | undefined;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   /** The quota period now (`MessageMonthCountService.readMonthPeriod`, fix-dm-engine-hardening SNM6). */
   readMonthPeriod?: InstagramSendingRepairDependencies['readMonthPeriod'];
@@ -381,6 +391,7 @@ export function createInstagramSendRepairDutyServices({
     openKeyRunService,
     bulkActionQueue,
     inboxCopyQueue,
+    heldMessageWaker,
     runInDatabaseSlot,
   };
 }

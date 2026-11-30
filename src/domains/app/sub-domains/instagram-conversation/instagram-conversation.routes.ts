@@ -109,7 +109,7 @@ export function instagramConversationRoutes(
         schema: {
           summary: 'Update an Instagram conversation',
           description:
-            "Changes one conversation: state (open, waiting_on_us, waiting_on_contact, closed), taken_by_member_id (a member id mem_… assigns it — while a member holds it every automation DM to the contact waits; null unassigns it) and snoozed_until (a future time at most 30 days ahead; null wakes it). Send at least one field; an optional expected_updated_at answers 409 record_changed when it changed since it was read. 400 invalid_field for a past or too-far snooze or a member who is not an active member here. Answers the conversation. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.",
+            "Changes one conversation: state (open, waiting_on_us, waiting_on_contact, closed), taken_by_member_id (a member id mem_… assigns it — while a member holds it every automation DM to the contact waits; null unassigns it, and closing it ends the hold too: the DMs that waited start going at once) and snoozed_until (a future time at most 30 days ahead; null wakes it). Send at least one field; an optional expected_updated_at answers 409 record_changed when it changed since it was read. 400 invalid_field for a past or too-far snooze or a member who is not an active member here. Answers the conversation. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.",
           tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           body: updateInstagramConversationBodyDto,
@@ -143,7 +143,7 @@ export function instagramConversationRoutes(
         schema: {
           summary: 'Release an Instagram conversation',
           description:
-            "Releases one conversation: nobody holds it and the automations resume for the contact. Any member who may update contacts can release it. 409 instagram_conversation_not_taken when nobody holds it. The body is empty. Answers the conversation. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.",
+            "Releases one conversation: nobody holds it and the automations resume for the contact — the automation DMs that waited while it was held start going at once. Any member who may update contacts can release it. 409 instagram_conversation_not_taken when nobody holds it. The body is empty. Answers the conversation. 404 instagram_conversation_not_found when it is not this organization's or its contact was erased. Team organizations only. Requires CONTACT_UPDATE permission.",
           tags: ['Instagram conversation'],
           params: instagramConversationIdParamsDto,
           body: emptyInstagramConversationActionBodyDto,

@@ -83,6 +83,7 @@ function replyCallOf({
   textOf: () => string;
 }): InstagramSendCall {
   return async ({ access, recordUsage }) => {
+    const text = textOf();
     const reply = await callWithCommentCheck({
       access,
       instagramCommentId: commentId,
@@ -91,12 +92,13 @@ function replyCallOf({
         replyToInstagramComment({
           encryptedAccessToken: access.encryptedAccessToken ?? '',
           instagramCommentId: commentId,
-          text: textOf(),
+          text,
           requestId: REPLY_REQUEST_ID,
           recordUsage,
         }),
     });
-    return { instagramMessageId: reply.instagramCommentReplyId };
+    // The reply as it went (fix-instagram-automation-test-run AR2): the comment log's copy.
+    return { instagramMessageId: reply.instagramCommentReplyId, sentText: text };
   };
 }
 

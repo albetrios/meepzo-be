@@ -60,13 +60,20 @@ export async function enqueueInstagramContactProfileRead({
   });
 }
 
-/** The profile fields Instagram answered, as the contact service takes them (absent ones untouched). */
+/**
+ * The profile fields Instagram answered, as the contact service takes them (absent ones untouched):
+ * her follow answer too when Meta said `true` / `false` — saved with the read's time — and nothing
+ * when it said nothing, so a known answer is never blanked (fix-instagram-automation-test-run CT1).
+ */
 function toContactProfile(profile: InstagramUserProfile): ContactProfileInput {
   return {
     ...(profile.username === null ? {} : { username: profile.username }),
     ...(profile.name === null ? {} : { fullName: profile.name }),
     ...(profile.profilePictureUrl === null ? {} : { profilePictureUrl: profile.profilePictureUrl }),
     ...(profile.followerCount === null ? {} : { followersCount: profile.followerCount }),
+    ...(profile.isUserFollowingBusiness === null
+      ? {}
+      : { isFollowingAccount: profile.isUserFollowingBusiness }),
   };
 }
 
@@ -92,7 +99,8 @@ export interface InstagramContactProfileReadServices {
  * - **Failure modes:** fails open — a missing account, token or contact, or a failed read (an open
  *   circuit, a refusal) is logged and the task finishes; the contact keeps no profile. Database
  *   errors propagate (the queue's one attempt).
- * - **Side effects:** one Meta read; the contact's profile fields.
+ * - **Side effects:** one Meta read; the contact's profile fields, and her follow answer with
+ *   `follow_checked_at` when Meta said it (fix-instagram-automation-test-run CT1).
  * - **Notes:** `callsMeta` — the task asks `mayTakeTickets` first (AC-17.21); registered as
  *   `instagramSendWork.taskHandlers['contact-profile']` by the app container.
  */

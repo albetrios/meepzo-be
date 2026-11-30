@@ -1,5 +1,6 @@
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { ContactRow } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import type { AutomationRunIgnoredReason } from './automation-run.constants.js';
 
 /**
  * A run's `version_numbers` (AU21, AU27 — the plan's `version_nos`): the hello and follow-ask
@@ -192,6 +193,12 @@ export interface AutomationRunHandlingResult {
   runPublicIds: string[];
   /** Kept for the intake's contract: the engine no longer calls a channel, so always `null`. */
   failedErrorType: null;
+  /**
+   * Why the event started or moved no run (fix-instagram-automation-test-run AR4): set on an
+   * `ignored` answer and on a comment logged without a run; `null` when a run started or moved, or
+   * nothing matched. The intake stores it as the webhook event's `ignored_reason` (WH1).
+   */
+  ignoredReason: AutomationRunIgnoredReason | null;
 }
 
 /** The organization, the internal id and the start month every single-run statement names. */

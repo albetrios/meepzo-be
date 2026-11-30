@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { organizationDayOf } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
+import { ORGANIZATION_DEFAULT_TIMEZONE } from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -124,16 +126,19 @@ describe('Instagram insight routes (185–188)', () => {
     return (response.json() as { meta: Record<string, unknown> }).meta;
   }
 
-  /** Today in UTC — the test organization's time zone. */
-  function utcDay(offsetDays = 0): string {
-    return new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+  /** A day in the test organization's time zone (its default, `Asia/Kolkata`) — the day the routes judge "today" by. */
+  function organizationDay(offsetDays = 0): string {
+    return organizationDayOf({
+      at: new Date(Date.now() + offsetDays * 86_400_000),
+      timeZone: ORGANIZATION_DEFAULT_TIMEZONE,
+    });
   }
 
   it("reads the account's series and newest day from the snapshots, never calling Meta (185)", async () => {
     const accountId = await connectAccount();
     await grantInsights(accountId);
-    await storeSnapshot({ accountId, day: utcDay(-2), reach: 10 });
-    await storeSnapshot({ accountId, day: utcDay(-1), reach: 12 });
+    await storeSnapshot({ accountId, day: organizationDay(-2), reach: 10 });
+    await storeSnapshot({ accountId, day: organizationDay(-1), reach: 12 });
 
     const response = await get({ url: insightsPath(accountId) });
 
@@ -141,14 +146,17 @@ describe('Instagram insight routes (185–188)', () => {
     expect(nock.pendingMocks()).toEqual([]);
     const data = (response.json() as { data: Record<string, unknown> }).data;
     expect(data.insights_status).toBe('available');
-    expect(data.latest).toMatchObject({ snapshot_date: utcDay(-1), metrics: { reach: 12 } });
+    expect(data.latest).toMatchObject({
+      snapshot_date: organizationDay(-1),
+      metrics: { reach: 12 },
+    });
     expect(data.series).toHaveLength(2);
     expect(metaOf(response)).toMatchObject({ insights_status: 'available', fix: null });
   });
 
   it('answers empty data with permission_not_granted and fix reconnect without the permission (§ 2.5)', async () => {
     const accountId = await connectAccount();
-    await storeSnapshot({ accountId, day: utcDay(-1), reach: 12 });
+    await storeSnapshot({ accountId, day: organizationDay(-1), reach: 12 });
     await storeStory(accountId);
 
     const account = await get({ url: insightsPath(accountId) });
@@ -171,7 +179,7 @@ describe('Instagram insight routes (185–188)', () => {
     const accountId = await connectAccount();
     await grantInsights(accountId);
     await storePost(accountId);
-    await storeSnapshot({ accountId, day: utcDay(-1), mediaId: POST_ID, reach: 50 });
+    await storeSnapshot({ accountId, day: organizationDay(-1), mediaId: POST_ID, reach: 50 });
 
     const ranked = await get({ url: `${insightsPath(accountId, '/media')}?sort=reach` });
     const detail = await get({ url: insightsPath(accountId, `/media/${POST_ID}`) });
@@ -217,8 +225,8 @@ describe('Instagram insight routes (185–188)', () => {
     await grantInsights(accountId);
 
     for (const url of [
-      `${insightsPath(accountId)}?to=${utcDay(1)}`,
-      `${insightsPath(accountId)}?from=${utcDay(-1)}&to=${utcDay(-3)}`,
+      `${insightsPath(accountId)}?to=${organizationDay(1)}`,
+      `${insightsPath(accountId)}?from=${organizationDay(-1)}&to=${organizationDay(-3)}`,
       `${insightsPath(accountId, '/media')}?sort=likes`,
       insightsPath(accountId, '/media/not-digits'),
     ]) {
@@ -242,7 +250,7 @@ describe('Instagram insight routes (185–188)', () => {
   it("keeps a revoked account's numbers readable, for the Viewer too (N-D6)", async () => {
     const accountId = await connectAccount();
     await grantInsights(accountId);
-    await storeSnapshot({ accountId, day: utcDay(-1), reach: 12 });
+    await storeSnapshot({ accountId, day: organizationDay(-1), reach: 12 });
     await storeStory(accountId);
     await operatorQuery`
       UPDATE app.channel_accounts SET connection_status = 'revoked', disconnected_at = now()
@@ -297,7 +305,12 @@ describe('Instagram insight routes (185–188)', () => {
     const otherTeam = await createInstagramTeam();
     const otherAccountId = await connectAccount(otherTeam);
     await storePost(otherAccountId);
-    await storeSnapshot({ accountId: otherAccountId, day: utcDay(-1), mediaId: POST_ID, reach: 9 });
+    await storeSnapshot({
+      accountId: otherAccountId,
+      day: organizationDay(-1),
+      mediaId: POST_ID,
+      reach: 9,
+    });
 
     const response = await get({ url: insightsPath(accountId, `/media/${POST_ID}`) });
 

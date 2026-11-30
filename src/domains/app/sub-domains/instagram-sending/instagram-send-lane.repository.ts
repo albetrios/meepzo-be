@@ -176,6 +176,49 @@ export class InstagramSendLaneRepository {
   }
 
   /**
+   * Marks these lanes due at `dueAt` (never before now) with a new turn, only while each is idle
+   * (fix-instagram-automation-test-run SN1, D18, D19): `ready` or `sleeping` with no next run and no
+   * stop — the repair's own idle rule (WC-13). A lane with a next run, a `working` or a `stopped`
+   * lane is never touched, so nothing is woken earlier than its turn. Answers the marked lanes.
+   */
+  async markIdleLanesDue({
+    lanes,
+    dueAt,
+    ...key
+  }: ChannelAccountKey & {
+    lanes: readonly InstagramSendLane[];
+    dueAt: Date;
+  }): Promise<Pick<InstagramSendLaneRow, 'lane' | 'turn_number' | 'next_run_at'>[]> {
+    if (lanes.length === 0) return [];
+    return this.db()
+      .update(instagram_send_lanes)
+      .set({
+        state: INSTAGRAM_SEND_LANE_STATE.READY,
+        next_run_at: sql`greatest(now(), ${dueAt.toISOString()}::timestamptz)`,
+        wait_reason: null,
+        turn_number: sql`${instagram_send_lanes.turn_number} + 1`,
+        updated_at: laneUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          this.keyOf(key),
+          inArray(instagram_send_lanes.lane, [...lanes]),
+          inArray(instagram_send_lanes.state, [
+            INSTAGRAM_SEND_LANE_STATE.READY,
+            INSTAGRAM_SEND_LANE_STATE.SLEEPING,
+          ]),
+          isNull(instagram_send_lanes.next_run_at),
+          isNull(instagram_send_lanes.stop_reason),
+        ),
+      )
+      .returning({
+        lane: instagram_send_lanes.lane,
+        turn_number: instagram_send_lanes.turn_number,
+        next_run_at: instagram_send_lanes.next_run_at,
+      });
+  }
+
+  /**
    * Starts an error stop on these lanes (SN5, SN12): only where the lane has no stop or a stop no
    * stronger than this one (a stronger stop wins). A lane mid-turn keeps its lease — the stop holds
    * from its next turn; any other lane is `stopped` with no next run. The same group again counts

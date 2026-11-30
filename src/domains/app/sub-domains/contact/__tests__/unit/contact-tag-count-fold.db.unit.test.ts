@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { sql } from 'drizzle-orm';
 import { env } from '@/shared/config/env.config.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
@@ -165,3 +166,141 @@ describe('tag-count deltas and their fold (fix-dm-engine-hardening R5, F14)', ()
     expect(await pendingDeltas(deleted.id)).toBe(1);
   });
 });
+
+describeWithHardeningFlags({
+  title: 'the tag list with the pending deltas (fix-instagram-automation-test-run CT3)',
+  body: (isOn) => {
+    let organizationId: number;
+    let channelAccountId: number;
+
+    beforeEach(async () => {
+      await cleanupDatabase();
+      const user = await createTestUser();
+      const organization = await createTestOrganization({ ownerUserId: user.id });
+      organizationId = organization.id;
+      const account = await insertInstagramAccount({ organizationId: organization.id });
+      channelAccountId = account.channel_account_id;
+    });
+
+    /** Route 22's read, outside any transaction (its own snapshot). */
+    function listTags(limit = 100) {
+      return new ContactRepository(
+        getOperatorDatabase() as unknown as RequestScopedPostgresDatabase,
+      ).listTagCounts({ organizationId, channelAccountId, limit });
+    }
+
+    /** A tag change as a tag write makes it (a delta with the flag on, the count with it off). */
+    function changeTags(deltas: { tag: string; delta: number }[]) {
+      return inTransaction((repository) =>
+        repository.applyTagCountDeltas({ organizationId, channelAccountId, deltas }),
+      );
+    }
+
+    it('lists a tag added and not yet folded with its count, and a removal not yet folded lowers it', async () => {
+      await changeTags([{ tag: 'vip', delta: 2 }]);
+      await foldPendingTagCountDeltasOf(organizationId);
+      await changeTags([
+        { tag: 'vip', delta: -1 },
+        { tag: 'new', delta: 1 },
+      ]);
+
+      expect(await pendingDeltas(organizationId)).toBe(isOn ? 2 : 0);
+      expect(await listTags()).toEqual([
+        { tag: 'new', contact_count: 1 },
+        { tag: 'vip', contact_count: 1 },
+      ]);
+    });
+
+    it('leaves out a tag whose total is 0, keeps most first then A→Z, and the limit', async () => {
+      await changeTags([
+        { tag: 'gone', delta: 1 },
+        { tag: 'beta', delta: 2 },
+        { tag: 'alpha', delta: 2 },
+        { tag: 'top', delta: 3 },
+        { tag: 'one', delta: 1 },
+      ]);
+      await changeTags([{ tag: 'gone', delta: -1 }]);
+
+      expect(await listTags()).toEqual([
+        { tag: 'top', contact_count: 3 },
+        { tag: 'alpha', contact_count: 2 },
+        { tag: 'beta', contact_count: 2 },
+        { tag: 'one', contact_count: 1 },
+      ]);
+      expect(await listTags(2)).toEqual([
+        { tag: 'top', contact_count: 3 },
+        { tag: 'alpha', contact_count: 2 },
+      ]);
+    });
+
+    it("counts only this account's deltas", async () => {
+      const other = await insertInstagramAccount({ organizationId });
+      await inTransaction((repository) =>
+        repository.applyTagCountDeltas({
+          organizationId,
+          channelAccountId: other.channel_account_id,
+          deltas: [{ tag: 'vip', delta: 5 }],
+        }),
+      );
+      await changeTags([{ tag: 'vip', delta: 1 }]);
+
+      expect(await listTags()).toEqual([{ tag: 'vip', contact_count: 1 }]);
+    });
+
+    it("gives the counts alone when no delta is pending — today's answer", async () => {
+      await changeTags([
+        { tag: 'vip', delta: 2 },
+        { tag: 'lead', delta: 1 },
+      ]);
+      await foldPendingTagCountDeltasOf(organizationId);
+
+      const result = await getOperatorDatabase().execute(sql`
+        SELECT tag, contact_count FROM app.contact_tag_counts
+        WHERE organization_id = ${organizationId} AND channel_account_id = ${channelAccountId}
+        ORDER BY contact_count DESC, tag ASC`);
+      const counts = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+      expect(await listTags()).toEqual(counts);
+      expect(await listTags()).toEqual([
+        { tag: 'vip', contact_count: 2 },
+        { tag: 'lead', contact_count: 1 },
+      ]);
+    });
+
+    it('a read racing the fold counts each change once — before, during and after it', async () => {
+      await getOperatorDatabase().execute(sql`
+        INSERT INTO app.contact_tag_counts (organization_id, channel_account_id, tag, contact_count)
+        VALUES (${organizationId}, ${channelAccountId}, 'vip', 2),
+               (${organizationId}, ${channelAccountId}, 'lead', 1)`);
+      // Deltas pending — written by the flag, or left from before it was turned off (the fold
+      // runs whatever the flag says).
+      await getOperatorDatabase().execute(sql`
+        INSERT INTO app.contact_tag_count_deltas (organization_id, channel_account_id, tag, change)
+        VALUES (${organizationId}, ${channelAccountId}, 'vip', 1),
+               (${organizationId}, ${channelAccountId}, 'lead', -1),
+               (${organizationId}, ${channelAccountId}, 'new', 1)`);
+      const expected = [
+        { tag: 'vip', contact_count: 3 },
+        { tag: 'new', contact_count: 1 },
+      ];
+
+      expect(await listTags()).toEqual(expected);
+      await inTransaction(async (repository) => {
+        expect(await repository.foldTagCountDeltas(organizationId)).toBe(3);
+        // The fold has moved the deltas into the counts but not committed: a read on another
+        // connection sees the old counts and the deltas still pending — the same totals.
+        expect(await listTags()).toEqual(expected);
+      });
+      expect(await pendingDeltas(organizationId)).toBe(0);
+      expect(await countsOf(organizationId)).toEqual([
+        { tag: 'new', contact_count: 1 },
+        { tag: 'vip', contact_count: 3 },
+      ]);
+      expect(await listTags()).toEqual(expected);
+    });
+  },
+});
+
+/** Folds the organization's pending deltas (a no-op with the flag off: none are written). */
+function foldPendingTagCountDeltasOf(organizationId: number): Promise<number> {
+  return inTransaction((repository) => repository.foldTagCountDeltas(organizationId));
+}

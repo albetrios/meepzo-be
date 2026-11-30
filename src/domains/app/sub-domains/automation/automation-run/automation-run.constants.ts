@@ -167,6 +167,57 @@ export type AutomationCommentLogIgnoredReason =
   (typeof AUTOMATION_COMMENT_LOG_IGNORED_REASONS)[number];
 
 /**
+ * Why an event the engine took in started or moved no run (fix-instagram-automation-test-run AR4,
+ * WH1): the run engine's `ignored` answers and held starts, one name per case — stored as the
+ * webhook event's `ignored_reason`. The once rule by its start type: a post, Live or shared post
+ * (`once_per_post`), a story reply, mention or repost (`once_per_story`), a keyword DM, starter
+ * question, link or default reply (`once_per_day`), a stored mention (`once_per_mention`), an ad's
+ * message (`once_per_ad`), the first message (`once_per_person`), a tag change
+ * (`once_per_tag_event`). The other holds: her open run (`run_in_progress`, `already_waiting`),
+ * another automation waits for her email (`waiting_for_other_email`), she is paused
+ * (`contact_excluded`), opted out (`opted_out`) or erased (`contact_deleted`), the account's own
+ * comment (`own_comment`), a reply under another comment with its switch off (`thread_reply_off`),
+ * the automation deleted or turned off before its lock (`automation_not_live`). The non-start
+ * cases: a tag chain at its limit (`tag_chain_limit`), a tag start with her chat closed
+ * (`window_closed`), a caption mention with no way to message her (`no_message_path`), a tap with
+ * no automation or run named (`unknown_button`) or no value (`empty_tap_value`), a tap on a run
+ * that is gone (`run_not_found`), not waiting (`run_not_waiting`), of another automation or account
+ * (`button_not_matching`), waiting for no tap (`tap_not_awaited`), or a second early hello tap
+ * (`tap_already_kept`). Mirrors `chk_instagram_webhook_events_ignored_reason`.
+ */
+export const AUTOMATION_RUN_IGNORED_REASONS = [
+  'once_per_post',
+  'once_per_story',
+  'once_per_day',
+  'once_per_mention',
+  'once_per_ad',
+  'once_per_person',
+  'once_per_tag_event',
+  'run_in_progress',
+  'already_waiting',
+  'waiting_for_other_email',
+  'contact_excluded',
+  'opted_out',
+  'contact_deleted',
+  'own_comment',
+  'thread_reply_off',
+  'automation_not_live',
+  'tag_chain_limit',
+  'window_closed',
+  'no_message_path',
+  'unknown_button',
+  'empty_tap_value',
+  'run_not_found',
+  'run_not_waiting',
+  'button_not_matching',
+  'tap_not_awaited',
+  'tap_already_kept',
+] as const;
+
+/** One value of {@link AUTOMATION_RUN_IGNORED_REASONS}. */
+export type AutomationRunIgnoredReason = (typeof AUTOMATION_RUN_IGNORED_REASONS)[number];
+
+/**
  * How a step failed: the channel refused it (`instagram_api` — the as-built name, any channel's
  * refusal), the token is dead, the network, or our own code. Mirrors
  * `chk_automation_comment_logs_error_type`.
@@ -182,20 +233,60 @@ export const AUTOMATION_COMMENT_LOG_ERROR_TYPES = [
 export type AutomationCommentLogErrorType = (typeof AUTOMATION_COMMENT_LOG_ERROR_TYPES)[number];
 
 /**
- * Why a public reply was held back (AU28): the comment already has one (`duplicate`), "Reply like a
- * person" drew no reply (`random`), it was pushed out of the automation's waiting line
- * (`hour_limit`, the reply lane), or the comment is gone or a reply under another comment
- * (`deleted_comment`). Mirrors `chk_automation_comment_logs_public_reply_skip_reason`.
+ * Why a public reply was held back (AU28; fix-instagram-automation-test-run AR3): every reason a
+ * waiting `public_reply` message can end `skipped` with. The engine's own: the comment already has
+ * one (`duplicate`, also the send's reopen and Meta's "already sent"), "Reply like a person" drew
+ * no reply (`random`). The reply lane's: pushed out of the automation's waiting line
+ * (`hour_limit`), the comment gone or a reply under another comment (`deleted_comment`), the
+ * automation or run gone (`automation_deleted`), she was erased (`contact_deleted`), the owner
+ * paused her (`contact_excluded`) or she opted out (`opted_out`), a newer comment replaced her run
+ * (`replaced`), the owner removed the reply's line (`cancelled_by_owner`), Meta refused her
+ * (`person_error`) or answered "window closed" (`window_closed`), and the 7-day expiry behind the
+ * month limit (`plan_limit`). The other expiry reasons (`expired`, `plan_downgrade`,
+ * `reply_too_old`) keep the step `expired`, with no reason. Mirrors
+ * `chk_automation_comment_logs_public_reply_skip_reason`.
  */
 export const AUTOMATION_PUBLIC_REPLY_SKIP_REASONS = [
   'duplicate',
   'random',
   'hour_limit',
   'deleted_comment',
+  'automation_deleted',
+  'contact_deleted',
+  'contact_excluded',
+  'opted_out',
+  'replaced',
+  'cancelled_by_owner',
+  'person_error',
+  'window_closed',
+  'plan_limit',
 ] as const;
 
 /** One value of {@link AUTOMATION_PUBLIC_REPLY_SKIP_REASONS}. */
 export type AutomationPublicReplySkipReason = (typeof AUTOMATION_PUBLIC_REPLY_SKIP_REASONS)[number];
+
+/**
+ * Why a hide was held back (fix-instagram-automation-test-run AR3): every reason a waiting
+ * `hide_comment` message can end `skipped` with — the run already has one (`duplicate`), the
+ * automation or run gone (`automation_deleted`), the comment gone (`deleted_comment`, also Meta's
+ * "gone" answer), she was erased (`contact_deleted`), the owner paused her (`contact_excluded`) or
+ * she opted out (`opted_out`), a newer comment replaced her run (`replaced`), and the 7-day expiry
+ * behind the month limit (`plan_limit`). Any other Meta refusal of a hide is a failure. Mirrors
+ * `chk_automation_comment_logs_hide_skip_reason`.
+ */
+export const AUTOMATION_HIDE_SKIP_REASONS = [
+  'duplicate',
+  'automation_deleted',
+  'deleted_comment',
+  'contact_deleted',
+  'contact_excluded',
+  'opted_out',
+  'replaced',
+  'plan_limit',
+] as const;
+
+/** One value of {@link AUTOMATION_HIDE_SKIP_REASONS}. */
+export type AutomationHideSkipReason = (typeof AUTOMATION_HIDE_SKIP_REASONS)[number];
 
 /**
  * Days a run may wait — for a tap, any message, a follow, an email or a phone — before the hourly

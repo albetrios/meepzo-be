@@ -129,7 +129,7 @@ import { BroadcastRepository } from './sub-domains/broadcast/broadcast.repositor
 import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { BroadcastFeatureCheck } from './sub-domains/broadcast/broadcast.types.js';
-import type { ChannelSendingPorts } from './app.channel-ports.js';
+import type { ChannelCommentHidePorts, ChannelSendingPorts } from './app.channel-ports.js';
 import { InstagramSendLaneRepository } from './sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
@@ -806,6 +806,7 @@ function createAutomationServices({
   broadcastRecipientService,
   attachmentUploads,
   conversationErasureService,
+  commentHidePorts,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
@@ -820,6 +821,8 @@ function createAutomationServices({
   channelSendingPorts: ChannelSendingPorts;
   /** Broadcast recipients (7.C, R23) — the contact erase and pause steps. */
   broadcastRecipientService: BroadcastRecipientService;
+  /** The channels' comment inboxes (fix-instagram-automation-test-run AR6) — the run engine's hide. */
+  commentHidePorts: ChannelCommentHidePorts;
 }) {
   // The automation delete's hook (AU16): every step registered here runs inside route 31's
   // transaction, after the soft delete, and answers how many open runs it cancelled. Sub-domain 4.B
@@ -891,6 +894,8 @@ function createAutomationServices({
     dayCounts: addAnalyticsDayCounts,
     // fix-dm-engine-hardening AU3: her answer still waiting in Instagram's intake holds the 7-day expiry.
     inboundBacklogPorts: { instagram: instagramInboundBacklogPort },
+    // fix-instagram-automation-test-run AR6: an automation's hide marks the comment hidden.
+    commentHidePorts,
   });
   automationOpenRunCancelSteps.push((input) =>
     automationRunService.cancelAutomationOpenRuns(input),
@@ -946,7 +951,7 @@ function createSendAccessServices({
 
 /**
  * One port per channel (AU35): Instagram's message service (R19) with its fast tickets after commit
- * (R44), her `last_broadcast_at` in the result's commit (R45) and the failed-message retry (R46), and the broadcast recipients behind
+ * (R44) and its slow / reply lanes' idle wake after commit (SN1), her `last_broadcast_at` in the result's commit (R45) and the failed-message retry (R46), and the broadcast recipients behind
  * the ports (§ 7.C, R23). The engine is built after, so
  * its calls are late-bound.
  *
@@ -960,6 +965,8 @@ function createChannelSendingServices(late: {
   >;
   /** The team inbox's message writer (feat-instagram-inbox R8) — built after the senders. */
   conversationMessages: () => Pick<InstagramConversationMessageService, 'recordSentMessage'>;
+  /** The lanes' idle-lane wake (fix-instagram-automation-test-run SN1) — built after the senders. */
+  lanes: () => Pick<InstagramSendLaneService, 'markIdleLaneDue'>;
 }): {
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
   channelSendingPorts: ChannelSendingPorts;
@@ -974,6 +981,8 @@ function createChannelSendingServices(late: {
     recordContactBroadcastSent: (input) =>
       late.automation().contactService.recordContactBroadcastSent(input),
     enqueueFastMessage: enqueueInstagramSendFastMessage,
+    // A slow / reply save's idle lane marked due with its turn ticket, after the commit (SN1).
+    markIdleLaneDue: (input) => late.lanes().markIdleLaneDue(input),
     // WC-42's `retry-failed` task (R46) and the retried runs reopened in its commit.
     retryQueue: instagramOutgoingMessageRetryQueue,
     reopenRetriedRuns: (input) => late.automation().automationRunService.reopenRetriedRuns(input),
@@ -1341,6 +1350,8 @@ function createInstagramConversationServices({
       new InstagramConversationRepository(),
       organizationService,
       instagramConversationMessageService,
+      // A release wakes her held DMs (fix-instagram-automation-test-run IA2, SN7).
+      sending.instagramSendLaneService,
     ),
     instagramConversationMessageService,
     // The notes (R9): routes 167–169.
@@ -1386,6 +1397,7 @@ export function createAppContainer({
     createChannelSendingServices({
       automation: () => automation,
       conversationMessages: () => conversations.instagramConversationMessageService,
+      lanes: () => sending.instagramSendLaneService,
     });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
   // The sending sub-domain's root (§ 6.A, ROUTE row R18).
@@ -1489,6 +1501,7 @@ export function createAppContainer({
     messageFilePort,
     channelSendingPorts,
     broadcastRecipientService,
+    commentHidePorts: { instagram: conversations.instagramCommentService },
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,

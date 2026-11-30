@@ -41,7 +41,8 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
 - `instagram-outgoing-message.service.ts` — the port (`saveWaitingMessage`, `cancelWaitingMessages`,
   `skipWaitingMessages`, `listContactMessages`, `summarizeFailedMessages`, `retryFailedMessages`), the
   claim (`claimMessage`), the one result save (`saveSendResult`, which calls the engine's
-  `recordMessageResult` in its commit), the lane move, the own-echo lookup (`findOwnSentMessageIds`,
+  `recordMessageResult` in its commit, a `sent` message's text with it — the public reply's comment-log
+  copy, fix-instagram-automation-test-run AR2), the lane move, the own-echo lookup (`findOwnSentMessageIds`,
   the webhook receiver's 4th argument) and route 63's sources (`countWaitingByLane`, `findLastRetry`).
 - `instagram-outgoing-message-compose.util.ts` — a waiting message's Meta `message` built from its automation's steps at
   the last moment (ROUTE row R43): the hello and nudge, the follow ask, the email / phone questions as plain
@@ -58,9 +59,10 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   `cancelled` · `expired`. Only `saveSendResult` changes a claimed row; every other writer touches
   `waiting` rows with a guarded update.
 - **`unknown` is never sent again by itself** (D17): only the engine's save of the same step on her
-  next message or tap reopens the same row; a `sent` question asked again reopens it with `asks` + 1.
-  With `SEND_FENCE_ENABLED` every reopen adds to `asks` (the fast ticket's job id carries it, SNM9) and
-  clears Meta's old id.
+  next message or tap reopens the same row; a `sent` question asked again reopens it too. Every reopen
+  — and every owner's retry — adds 1 to `asks`, whatever the flags (the fast ticket's job id carries
+  it, SNM9; fix-instagram-automation-test-run SN2, SN3); with `SEND_FENCE_ENABLED` a reopen also clears
+  Meta's old id.
 - **The three duplicate nets** (fix-dm-engine-hardening D1, R8 — detected and counted on
   `duplicate_delivery_total{net}`, never prevented; behind `SEND_FENCE_ENABLED`): **save** — Meta's id
   is written first (`recordProviderMessageId`); a message already holding another id was delivered
@@ -69,17 +71,34 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   the only open call becomes `sent`; one in flight is held for the id write to claim; every such call
   already holding another id is a second delivery. **resend** — before a reopened message goes again
   (`settleProvenResend`), a held echo with its earlier call's fingerprint proves it `sent`.
+- **A message proved sent late** (fix-instagram-automation-test-run SN4): an `unknown` moved to
+  `sent` by Meta's id written late, by an echo (fence on or off), by her tap, or a stuck send the
+  repair settles by Meta's id, reports as a send's result does, in the proof's unit — its run hears
+  `sent` (not on her tap: the tap is the engine's own input), a broadcast message's `unknown`
+  recipient settles `sent` (message 1 adds to the broadcast's `sent`; the next message is saved),
+  and a DM is written to her inbox thread with its `dms_sent` (no text: none is stored). Only the unit
+  whose guarded write moved the row reports it, the thread is written once per Meta id and the
+  recipient once per status, so a second proof changes nothing. Meta's id written late locks the row
+  before its write (`writeProviderMessageId` answers `isProvedSent`), so her tap proving it meanwhile
+  is seen and reported once (Close review).
 - **The lane rule:** a comment's first DM is a slow private reply while her chat is closed, a fast DM
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is
   answered `skipped` · `window_closed` and writes no row.
+- **The wake after the save's commit:** a fast message gets its ticket at its `not_before` (R44); a
+  slow or reply message due now marks its lane, when idle, due now with its turn ticket
+  (`markIdleLaneDue`, fix-instagram-automation-test-run SN1, D28 — one dated later marks nothing: the
+  lane's turn or the repair takes it when due) — both need the caller's `scope` on the port input; a
+  failed add is logged and the repair still wakes it.
 - **The owner's retry** (SN18): failed messages of the last 30 days, never `unknown`, `skipped`,
   `expired`, `cancelled` or a broadcast; each at most once (`owner_retry_at`); not when too old, her
   chat is closed, final for her (erased, opted out, paused, a person error) or the automation is still
   stopped for a refused text, nor while her automation and person hold another run's open key (it
   stays `failed`, unmarked). The press queues the `retry-failed` job on `instagram-database-tasks`
   (R46; `is_queued: true`), which works 500 per commit, reopens each retried message's `failed` run
-  with its open key (`reopenRetriedRuns`, plan §33.10 rule 4) and wakes the accounts' lanes; without
+  with its open key (`reopenRetriedRuns`, plan §33.10 rule 4) and, after each commit, adds the
+  retried fast messages' tickets (a new id: `asks` + 1) and the accounts' lane turns
+  (`wakeLaneTurns`; fix-instagram-automation-test-run SN3) — the repair is only the safety net; without
   the queue (a unit test) it runs in the request and answers `is_queued: false`.
 
 ## Tests
@@ -90,4 +109,7 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   status move, `unknown` never re-sent, the own-echo lookup, the summary and retry verdicts.
 - `../__tests__/unit/instagram-send-fence.db.unit.test.ts` — the fence (R8): compose before the claim,
   the lease before the call, the id written first, the three nets, the fact-based settle, the echo duty.
+- `__tests__/unit/instagram-outgoing-message.proved-sent.db.unit.test.ts` — a DM proved sent late
+  (SN4): a broadcast message by echo, an automation DM by Meta's id and by her tap, the repair's
+  textless `sent` — the broadcast's `sent`, message 2, the thread, `dms_sent`, once; flags off and on.
 - `__tests__/integration/instagram-outgoing-message.integration.test.ts` — routes 24–26 and 36–37 over HTTP.

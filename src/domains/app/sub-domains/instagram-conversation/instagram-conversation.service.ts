@@ -1,3 +1,4 @@
+import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -101,6 +102,28 @@ export interface InstagramConversationMarkSeenSender {
 }
 
 /**
+ * Wakes a contact's held messages once her conversation is released (fix-instagram-automation-test-run
+ * IA2): her fast messages a `conversation_taken` hold delayed, and the account's lanes — the send
+ * lane service's `wakeContactHeldMessages` (SN7).
+ *
+ * @remarks
+ * Notes: structural, so a test can stub it; `InstagramSendLaneService` satisfies it. Called after
+ * the release's commit; it never throws — a failed wake is logged and the hold's delay or the send
+ * repair still sends them.
+ */
+export interface InstagramConversationHeldMessageWaker {
+  wakeContactHeldMessages(input: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    channelAccountId: number;
+    channelAccountPublicId: string;
+    contactId: number;
+    /** Wraps each of the wake's database units (a worker's database slot); absent, run as is. */
+    runInDatabaseSlot?: (<T>(callback: () => Promise<T>) => Promise<T>) | undefined;
+  }): Promise<void>;
+}
+
+/**
  * Route 157's cursor as the opaque list cursor — a horizon cursor (id 0, no row yet) leaves the id
  * out, as the shared cursor schema takes positive ids only.
  */
@@ -155,6 +178,8 @@ function nextChangesCursor({
  * - **Side effects:** the writes change one conversation row and bump its `updated_at` (route
  *   157's poll reads it). Route 162's mark seen on open reaches Meta through the message service
  *   ({@link InstagramConversationMarkSeenSender}); typing is the message routes' (ROUTE row R8).
+ *   A release — route 161, or route 159 unassigning or closing a held one — wakes her held
+ *   messages after the commit ({@link InstagramConversationHeldMessageWaker}, IA2).
  * - **Notes:** a conversation held by the Instagram app (CV4) may be taken by a member — it is not
  *   another member's.
  */
@@ -164,6 +189,8 @@ export class InstagramConversationService {
     private readonly organizationService: OrganizationService,
     /** Route 162's mark seen on open — the message service's direct call (ROUTE row R8). */
     private readonly markSeenSender?: InstagramConversationMarkSeenSender | undefined,
+    /** A release's wake of her held messages — the send lane service (IA2). */
+    private readonly heldMessageWaker?: InstagramConversationHeldMessageWaker | undefined,
   ) {}
 
   /**
@@ -383,7 +410,9 @@ export class InstagramConversationService {
    * Algorithm: one unit — the team check, the locked row, `expected_updated_at` (→ `409
    * record_changed`), a `mem_…` holder resolved to an active member (else `400`), then the write of
    * the fields that differ. Assigning sets `taken_by: team_member` and `taken_at`; `null` clears the
-   * holder. Failure modes: as the class lists. Side effects: one row when something changed.
+   * holder. Failure modes: as the class lists. Side effects: one row when something changed; when
+   * the holder was cleared (unassigned, or closed while held), her held messages woken after the
+   * commit, after the response (fix-instagram-automation-test-run IA2 — never fails the route).
    */
   async updateConversation({
     caller,
@@ -421,7 +450,9 @@ export class InstagramConversationService {
           input.state === 'closed' &&
           locked.state !== 'closed' &&
           input.takenByMemberPublicId === undefined;
-        if ((input.takenByMemberPublicId === null || isClosing) && locked.taken_by !== null) {
+        const isReleased =
+          (input.takenByMemberPublicId === null || isClosing) && locked.taken_by !== null;
+        if (isReleased) {
           Object.assign(change, { taken_by: null, taken_by_membership_id: null, taken_at: null });
           changedFields.push('taken_by_member_id');
         } else if (
@@ -460,8 +491,15 @@ export class InstagramConversationService {
             change,
           });
         }
+        if (isReleased) {
+          await this.wakeHeldMessagesAfterCommit({ scope: caller.scope, conversation: locked });
+        }
         return {
-          conversation: await this.readConversation({ organizationId, conversationPublicId, now }),
+          conversation: await this.readConversation({
+            organizationId,
+            conversationPublicId,
+            now,
+          }),
           changedFields,
         };
       },
@@ -527,7 +565,9 @@ export class InstagramConversationService {
    * @remarks
    * Algorithm: one unit — the team check, the locked row: nobody holds it → `409
    * instagram_conversation_not_taken`; else the holder cleared (any member with `contact:update`
-   * may release — cover). Failure modes: as the class lists. Side effects: one row.
+   * may release — cover); after the commit her held messages are woken (fix-instagram-automation-test-run
+   * IA2 — an after-commit task, run after the response). Failure modes: as the class lists — a failed wake is logged, never the route's error.
+   * Side effects: one row; her held fast tickets promoted and the account's lanes woken.
    */
   async releaseConversation({
     caller,
@@ -554,6 +594,7 @@ export class InstagramConversationService {
           conversationId: locked.id,
           change: { taken_by: null, taken_by_membership_id: null, taken_at: null },
         });
+        await this.wakeHeldMessagesAfterCommit({ scope: caller.scope, conversation: locked });
         return this.readConversation({ organizationId, conversationPublicId, now: new Date() });
       },
     });
@@ -628,6 +669,52 @@ export class InstagramConversationService {
         );
       });
     return read.output;
+  }
+
+  /**
+   * Her held messages woken once the release's unit commits (IA2): registered as an after-commit
+   * task (`runEnqueueAfterCommit`), so over HTTP it runs in the request's `onResponse` flush, after
+   * the answer is sent, and never when the unit rolls back. The send lane service then promotes her
+   * fast tickets a `conversation_taken` hold delayed and wakes the account's lanes. Best-effort —
+   * the waker logs its own failures; anything it still throws is logged here, never the route's.
+   */
+  private async wakeHeldMessagesAfterCommit({
+    scope,
+    conversation,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+  }): Promise<void> {
+    if (this.heldMessageWaker === undefined) return;
+    await runEnqueueAfterCommit(() => this.wakeHeldMessages({ scope, conversation }));
+  }
+
+  /** The wake itself, after the commit: see {@link wakeHeldMessagesAfterCommit}. */
+  private async wakeHeldMessages({
+    scope,
+    conversation,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    conversation: InstagramConversationViewRow;
+  }): Promise<void> {
+    await this.heldMessageWaker
+      ?.wakeContactHeldMessages({
+        scope,
+        organizationId: conversation.organization_id,
+        channelAccountId: conversation.channel_account_id,
+        channelAccountPublicId: conversation.channel_account_public_id,
+        contactId: conversation.contact_id,
+      })
+      .catch((error: unknown) => {
+        logger.warn(
+          {
+            organizationPublicId: scope.organizationPublicId,
+            channelAccountPublicId: conversation.channel_account_public_id,
+            errorName: (error as Error | null)?.name,
+          },
+          'app.instagram_conversation.held_wake_failed',
+        );
+      });
   }
 
   /** The organization's internal id after the team check (a read's `404`, a write's `422`). */

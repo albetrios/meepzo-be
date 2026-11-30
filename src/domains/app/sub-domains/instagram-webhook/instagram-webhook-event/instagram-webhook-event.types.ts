@@ -1,3 +1,4 @@
+import type { AutomationRunIgnoredReason } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type {
   InstagramWebhookEventKind,
@@ -30,6 +31,12 @@ export interface InstagramWebhookEventOutput {
   status: InstagramWebhookEventStatus;
   /** Set exactly when `status` is `skipped`. */
   skip_reason: InstagramWebhookEventSkipReason | null;
+  /**
+   * Why a `processed` event started or moved no automation run, named for its start type
+   * (`once_per_day`, `once_per_story`, `once_per_post`, …); `null` when a run started or moved,
+   * nothing matched, or the event is not `processed` (fix-instagram-automation-test-run WH2).
+   */
+  ignored_reason: AutomationRunIgnoredReason | null;
   /** A code and a short reason; set exactly when `status` is `failed`. */
   error_message: string | null;
   /** How many times intake claimed the event. */

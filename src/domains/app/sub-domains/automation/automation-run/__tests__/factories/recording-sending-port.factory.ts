@@ -130,6 +130,7 @@ export async function reportMessageResult({
   result,
   reason = null,
   occurredAt = new Date(),
+  text,
 }: {
   service: Pick<AutomationRunService, 'recordMessageResult'>;
   scope: OrganizationPrincipalDatabaseScope;
@@ -138,6 +139,8 @@ export async function reportMessageResult({
   result: ChannelMessageResult;
   reason?: string | null;
   occurredAt?: Date;
+  /** What a `sent` public reply said (fix-instagram-automation-test-run AR2). */
+  text?: string | null;
 }): Promise<void> {
   if (!('automationRunId' in message.source)) throw new Error('not a run message');
   await service.recordMessageResult({
@@ -154,5 +157,6 @@ export async function reportMessageResult({
     result,
     reason,
     occurredAt,
+    ...(text === undefined ? {} : { text }),
   });
 }

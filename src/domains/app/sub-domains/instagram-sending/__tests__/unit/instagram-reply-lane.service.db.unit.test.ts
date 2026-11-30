@@ -1,6 +1,7 @@
 import { env } from '@/shared/config/env.config.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import {
   eraseContactRow,
@@ -253,6 +254,32 @@ describe('InstagramReplyLaneRules (database)', () => {
       ['public_reply', 'sent'],
       ['hide_comment', 'sent'],
     ]);
+  });
+
+  describeWithHardeningFlags({
+    title: 'the reply’s text reaches its run (fix-instagram-automation-test-run AR2)',
+    body: () => {
+      it('a sent public reply reports the text Meta was sent; the hide reports none', async () => {
+        const automation = await automationWith({ isLikePerson: false });
+        await setReplyState({ automationId: automation.id, boxStart: null, lastTextNumber: 1 });
+        await waitingReply({
+          automationId: automation.id,
+          commentId: '17900000000000031',
+          withHide: true,
+        });
+        const bodies: unknown[] = [];
+        metaReplies('17900000000000031', bodies);
+        metaHides('17900000000000031');
+        await harness.turn('reply');
+        await harness.turn('reply');
+
+        expect(bodies).toEqual([{ message: '@riya.k Check your inbox' }]);
+        expect(harness.recorded.map((input) => [input.step, input.result, input.text])).toEqual([
+          ['public_reply', 'sent', '@riya.k Check your inbox'],
+          ['hide_comment', 'sent', null],
+        ]);
+      });
+    },
   });
 
   it('ON: waits for its box second, then posts and moves the box and the gap clock (AC-17.7, D32)', async () => {

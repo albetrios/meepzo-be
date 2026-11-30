@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { and, eq, sql } from 'drizzle-orm';
 
 // Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-40).
@@ -52,12 +53,14 @@ type ResumeInput = Parameters<BroadcastAudienceResumeQueuePort['resumeBroadcastA
  * The broadcast as its own outbox (fix-dm-engine-hardening R12, routes-final § 7 BC1, BC2, BC5,
  * WC-11; AC-8): each audience piece commits its recipients with `audience_cursor` /
  * `audience_piece_at`, the resume duty re-enqueues a build that stalled from that cursor (or from
- * the start when the first add was lost), a "chat opened" add and the end duty's `done` take
+ * the start when the first add was lost — whatever `RESUME_SWEEPS_ENABLED` says,
+ * fix-instagram-automation-test-run SN5), a "chat opened" add and the end duty's `done` take
  * turns on the broadcast row, and both duties resolve the organization first. Every unit runs in
  * the organization's job scope, so the suite also holds under `pnpm test:rls-role`.
  */
 describe('broadcast audience resume, add / done lock and organization first (database, AC-8)', () => {
   const enabled = env.RESUME_SWEEPS_ENABLED;
+  let restoreFlags: () => void = () => undefined;
   let organization: { id: number; public_id: string };
   let account: { id: number; public_id: string; channel_account_id: number };
   let saveCalls: number;
@@ -115,6 +118,8 @@ describe('broadcast audience resume, add / done lock and organization first (dat
   });
 
   afterEach(() => {
+    restoreFlags();
+    restoreFlags = () => undefined;
     env.RESUME_SWEEPS_ENABLED = enabled;
   });
 
@@ -429,7 +434,72 @@ describe('broadcast audience resume, add / done lock and organization first (dat
     expect(await readRecipients(broadcast.id)).toEqual([]);
   });
 
-  it('with RESUME_SWEEPS_ENABLED off: no cursor is written and the duty does nothing (today’s behaviour)', async () => {
+  it.each([false, true])(
+    'a lost first add is recovered by the duty after the same wait, the build then runs (every hardening flag on: %s, RESUME_SWEEPS_ENABLED included — SN5, D8)',
+    async (isOn) => {
+      restoreFlags = setHardeningFlags({ isOn });
+      await leads(3);
+      // Route 75's quiet add failed: `sending`, no piece, no recipient.
+      const broadcast = await insertSendingBroadcast();
+
+      // Fresh: left alone.
+      await runBroadcastAudienceResumeDuty({
+        context: context(),
+        resumeQueue,
+        runInDatabaseSlot: slot,
+      });
+      expect(resumed).toEqual([]);
+
+      await backdate({ broadcastId: broadcast.id, minutes: 3 });
+      expect(
+        await runBroadcastAudienceResumeDuty({
+          context: context(),
+          resumeQueue,
+          runInDatabaseSlot: slot,
+        }),
+      ).toEqual({ done: 1, backlog: 0 });
+      expect(resumed).toEqual([
+        expect.objectContaining({
+          organizationPublicId: organization.public_id,
+          broadcastPublicId: broadcast.public_id,
+          channelAccountPublicId: account.public_id,
+          afterContactPublicId: null,
+        }),
+      ]);
+
+      // The re-added first piece builds the audience.
+      let next: BroadcastAudienceTaskInput | null = pieceFrom({
+        broadcastPublicId: broadcast.public_id,
+        afterContactPublicId: resumed[0]!.afterContactPublicId,
+      });
+      while (next !== null) next = await runPiece(next);
+      expect(await readRecipients(broadcast.id)).toHaveLength(3);
+      expect((await readBroadcast(broadcast.id)).audience_built_at).toBeInstanceOf(Date);
+    },
+  );
+
+  it('with RESUME_SWEEPS_ENABLED off: a suspended organization’s never-started broadcast is left as it is (the cancel stays behind the flag)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    await leads(1);
+    const broadcast = await insertSendingBroadcast();
+    await backdate({ broadcastId: broadcast.id, minutes: 3 });
+    await getOperatorDatabase()
+      .update(organizations)
+      .set({ status: 'SUSPENDED' })
+      .where(eq(organizations.id, organization.id));
+
+    expect(
+      await runBroadcastAudienceResumeDuty({
+        context: context(),
+        resumeQueue,
+        runInDatabaseSlot: slot,
+      }),
+    ).toEqual({ done: 0, backlog: 0 });
+    expect(resumed).toEqual([]);
+    expect((await readBroadcast(broadcast.id)).status).toBe('sending');
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off: no cursor is written and a build stalled after its first piece is not resumed (the cursor resume stays behind the flag)', async () => {
     env.RESUME_SWEEPS_ENABLED = false;
     await leads(3);
     const broadcast = await insertSendingBroadcast();

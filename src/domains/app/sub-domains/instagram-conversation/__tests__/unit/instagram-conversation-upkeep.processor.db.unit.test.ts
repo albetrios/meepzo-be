@@ -1,4 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Queue } from 'bullmq';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
 import type { RepairDutyContext } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInstagramConversationUpkeepDuty } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-upkeep.processor.js';
@@ -14,6 +20,27 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramOutgoingMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
+import {
+  insertLanes,
+  readLaneRows,
+} from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
+import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
+import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
+import {
+  INSTAGRAM_SEND_FAST_QUEUE_NAME,
+  closeInstagramSendFastQueue,
+  enqueueInstagramSendFastMessage,
+  instagramSendFastMessageJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import {
+  INSTAGRAM_SEND_SLOW_QUEUE_NAME,
+  closeInstagramSendSlowQueue,
+  instagramSendLaneTurnJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -24,7 +51,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  */
 describe('runInstagramConversationUpkeepDuty (database)', () => {
   let organization: { id: number; public_id: string };
-  let account: { id: number; channel_account_id: number };
+  let account: Awaited<ReturnType<typeof insertInstagramAccount>>;
   let copies: Array<{ organizationPublicId: string; messagePublicId: string }>;
   let membershipId: number;
 
@@ -47,11 +74,12 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
     takenAgo?: string | null;
     snoozedAgo?: string | null;
     state?: string;
+    contactId?: number;
   }): Promise<number> {
-    const contact = await insertContact({
-      organizationId: organization.id,
-      instagramAccountId: account.id,
-    });
+    const contact =
+      columns.contactId === undefined
+        ? await insertContact({ organizationId: organization.id, instagramAccountId: account.id })
+        : { id: columns.contactId };
     const rows = await operatorQuery<Array<{ id: string }>>`
       INSERT INTO app.instagram_conversations (public_id, organization_id, channel_account_id,
         contact_id, state, taken_by, taken_at, snoozed_until, last_message_at,
@@ -244,5 +272,179 @@ describe('runInstagramConversationUpkeepDuty (database)', () => {
     expect(copies).toEqual([
       { organizationPublicId: organization.public_id, messagePublicId: late.publicId },
     ]);
+  });
+  describeWithHardeningFlags({
+    title: 'the idle release wakes her held DMs (fix-instagram-automation-test-run IA2)',
+    body: () => {
+      const laneService = new InstagramSendLaneService(
+        new InstagramSendLaneRepository(),
+        new InstagramSendStopRepository(),
+      );
+
+      afterAll(async () => {
+        await closeInstagramSendFastQueue();
+        await closeInstagramSendSlowQueue();
+      });
+
+      /** Her waiting fast DM of a run; its ticket. */
+      async function heldFastMessage(contactId: number) {
+        const automation = await insertAutomation({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+        });
+        const message = await insertInstagramOutgoingMessage({
+          run: await insertAutomationRun({
+            organizationId: organization.id,
+            automationId: automation.id,
+            contactId,
+            isOpenKeyLeftOut: true,
+          }),
+          channelAccountId: account.channel_account_id,
+          lane: 'fast',
+          channel: 'direct',
+          status: 'waiting',
+          reason: null,
+        });
+        return {
+          organizationPublicId: organization.public_id,
+          channelAccountPublicId: account.public_id,
+          instagramMessagePublicId: message.public_id,
+          automationRunStartedAt: message.automation_run_started_at.toISOString(),
+          tries: 0,
+        };
+      }
+
+      it('promotes her `conversation_taken` fast ticket and tickets the idle slow lane right after the release', async () => {
+        await insertLanes({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        const contact = await insertContact({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+        });
+        const idle = await insertConversation({
+          takenBy: 'instagram_app',
+          takenAgo: '25 hours',
+          contactId: contact.id,
+        });
+        const ticket = await heldFastMessage(contact.id);
+        await enqueueInstagramSendFastMessage({ ...ticket, delayMilliseconds: 5 * 60_000 });
+        const fastQueue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        const slowQueue = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        const fastJobId = instagramSendFastMessageJobId(ticket);
+        const slowJobId = instagramSendLaneTurnJobId({
+          lane: 'slow',
+          channelAccountPublicId: account.public_id,
+          turnNumber: 1,
+        });
+        try {
+          expect(await (await fastQueue.getJob(fastJobId))?.getState()).toBe('delayed');
+
+          await runInstagramConversationUpkeepDuty({
+            context: context(),
+            copyQueue,
+            heldMessageWaker: laneService,
+            runInDatabaseSlot,
+          });
+
+          expect((await conversation(idle))?.taken_by).toBeNull();
+          expect(await (await fastQueue.getJob(fastJobId))?.getState()).toBe('waiting');
+          expect(
+            (await readLaneRows(account.channel_account_id)).find((lane) => lane.lane === 'slow'),
+          ).toMatchObject({ state: 'ready', turn_number: '1' });
+          expect(await slowQueue.getJob(slowJobId)).toBeDefined();
+        } finally {
+          // Only this test's own jobs: other suites can leave jobs on the shared test queues.
+          await (await fastQueue.getJob(fastJobId))?.remove();
+          for (const lane of ['slow', 'reply', 'broadcast'] as const) {
+            const jobId = instagramSendLaneTurnJobId({
+              lane,
+              channelAccountPublicId: account.public_id,
+              turnNumber: 1,
+            });
+            await (await slowQueue.getJob(jobId))?.remove();
+          }
+          await fastQueue.close();
+          await slowQueue.close();
+        }
+      });
+
+      it('wakes only a released conversation, with its keys in its organization; a failing wake fails nothing', async () => {
+        const contact = await insertContact({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+        });
+        const idle = await insertConversation({
+          takenBy: 'instagram_app',
+          takenAgo: '25 hours',
+          contactId: contact.id,
+        });
+        await insertConversation({ takenBy: 'instagram_app', takenAgo: '2 hours' });
+        const woken: unknown[] = [];
+        let isInSlot = false;
+        const wokenInSlot: boolean[] = [];
+        const trackedSlot = async <T>(callback: () => Promise<T>): Promise<T> => {
+          isInSlot = true;
+          try {
+            return await callback();
+          } finally {
+            isInSlot = false;
+          }
+        };
+
+        await runInstagramConversationUpkeepDuty({
+          context: context(),
+          copyQueue,
+          heldMessageWaker: {
+            wakeContactHeldMessages: async (input) => {
+              wokenInSlot.push(isInSlot);
+              woken.push(input);
+            },
+          },
+          runInDatabaseSlot: trackedSlot,
+        });
+
+        // The release unit's own job scope, and the slot handed on for the wake's database units;
+        // the wake itself (its queue calls) runs outside the slot (Close review).
+        expect(woken).toEqual([
+          {
+            scope: expect.objectContaining({
+              organizationPublicId: organization.public_id,
+              source: 'job',
+            }),
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            channelAccountPublicId: account.public_id,
+            contactId: contact.id,
+            runInDatabaseSlot: trackedSlot,
+          },
+        ]);
+        expect(wokenInSlot).toEqual([false]);
+        expect((await conversation(idle))?.taken_by).toBeNull();
+
+        const again = await insertConversation({ takenBy: 'instagram_app', takenAgo: '26 hours' });
+        await expect(
+          runInstagramConversationUpkeepDuty({
+            context: context(),
+            copyQueue,
+            heldMessageWaker: {
+              wakeContactHeldMessages: async () => {
+                throw new Error('redis down');
+              },
+            },
+            runInDatabaseSlot,
+          }),
+        ).resolves.toMatchObject({ backlog: 0 });
+        expect((await conversation(again))?.taken_by).toBeNull();
+      });
+    },
   });
 });

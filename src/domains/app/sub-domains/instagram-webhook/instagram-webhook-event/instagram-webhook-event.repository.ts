@@ -13,6 +13,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
+import type { AutomationRunIgnoredReason } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -734,6 +735,34 @@ export class InstagramWebhookEventRepository {
         updated_at: eventUpdatedAtTimestamp,
       })
       .where(claimCondition(claim))
+      .returning({ id: instagram_webhook_events.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * Keeps why a processed event started or moved no run (fix-instagram-automation-test-run WH1):
+   * `ignored_reason` on the event this claim just marked `processed`, in the same unit — the mark is
+   * the unit's first statement, the engine's answer comes after it. `false` when the row is not that
+   * claim's processed event.
+   */
+  async recordIgnoredReason({
+    ignoredReason,
+    ...claim
+  }: InstagramWebhookEventClaimKey & {
+    ignoredReason: AutomationRunIgnoredReason;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_webhook_events)
+      .set({ ignored_reason: ignoredReason, updated_at: eventUpdatedAtTimestamp })
+      .where(
+        and(
+          eq(instagram_webhook_events.organization_id, claim.organizationId),
+          eq(instagram_webhook_events.channel_account_id, claim.channelAccountId),
+          eq(instagram_webhook_events.id, claim.eventId),
+          eq(instagram_webhook_events.status, 'processed'),
+          eq(instagram_webhook_events.attempt_count, claim.claimedAttemptCount),
+        ),
+      )
       .returning({ id: instagram_webhook_events.id });
     return rows.length > 0;
   }

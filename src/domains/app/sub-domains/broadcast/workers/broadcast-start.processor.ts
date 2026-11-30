@@ -35,7 +35,8 @@ export const BROADCAST_START_DUTY_JOB_NAME = 'repair-broadcast-start';
  *   logged, its broadcast stays due for the next minute; a failed add is logged — the audience job
  *   is keyed by the broadcast, so the owner's view shows it `sending` with no recipients until the
  *   audience resume duty re-adds it (`repair-broadcast-audience-resume`, fix-dm-engine-hardening
- *   R12 — with `RESUME_SWEEPS_ENABLED`, after 2 minutes).
+ *   R12 — after 2 minutes, whatever `RESUME_SWEEPS_ENABLED` says:
+ *   fix-instagram-automation-test-run SN5).
  * - **Side effects:** the broadcasts, the audience tasks.
  * - **Notes:** safe to run twice — a started broadcast is no longer `scheduled`. `runInDatabaseSlot`
  *   is the Instagram database limiter (SN24).

@@ -333,7 +333,8 @@ export class InstagramCommentFlow {
       // reply always drawn, the next wording) — the one private field a suite sets.
       Object.assign(appDomain.automationRunService, { drawInteger: () => 0 });
       this.engine = appDomain.automationRunService;
-      this.services = appDomain;
+      // The comment inbox's writer, wired as the worker registry wires it (WC-1).
+      this.services = { ...appDomain, instagramCommentRecorder: appDomain.instagramCommentService };
       return;
     }
     // The real engine of the app's own services, its channel's sending port faked (AU35, R14).
@@ -346,7 +347,11 @@ export class InstagramCommentFlow {
       sendingPorts: { instagram: this.instagram.sendingPort },
       drawInteger: () => 0,
     });
-    this.services = { ...appDomain, automationRunService: this.engine };
+    this.services = {
+      ...appDomain,
+      automationRunService: this.engine,
+      instagramCommentRecorder: appDomain.instagramCommentService,
+    };
   }
 
   /** A fresh team with its Instagram account connected. Needs the permission catalog seeded. */

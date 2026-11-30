@@ -420,16 +420,17 @@ export class BroadcastRecipientService {
   /**
    * A broadcast message's final result (BC17, BC18 — the outbound seam's way back, called by the
    * channel's result save in its commit): message 1 settles her `waiting` recipient (`sent` with
-   * `sent_at`, `skipped`, `failed`, `unknown`) and adds 1 to the broadcast's `sent`, `skipped` or
-   * `failed`; a `sent` message N saves message N + 1 while the broadcast is not cancelled. A repeat
-   * changes nothing.
+   * `sent_at`, `skipped`, `failed`, `unknown`) — or her `unknown` one with `sent`, its message proved
+   * sent late (fix-instagram-automation-test-run SN4) — and adds 1 to the broadcast's `sent`,
+   * `skipped` or `failed`; a `sent` message N saves message N + 1 while the broadcast is not
+   * cancelled. A repeat changes nothing (keyed by her status).
    *
    * @remarks
    * Algorithm: the broadcast read, the guarded settle, the numbers, the next message. Failure modes:
    * `skipped` / `failed` without a reason throws. Side effects: the recipient, the numbers, the next
    * message. Notes: her `last_broadcast_at` is the channel's result save's (7.3; Instagram's at R42);
    * a repeat of message N ≥ 2 never arrives — the channel's result save answers a settled message
-   * before it calls here.
+   * before it calls here, and a late proof reports only the unit whose guarded write moved it.
    */
   async recordMessageResult(input: ChannelBroadcastMessageResultInput): Promise<void> {
     if ((input.result === 'skipped' || input.result === 'failed') && input.reason === null) {

@@ -21,6 +21,7 @@ src/
     │   │   │   ├── instagram-comment-flow.helper.ts
     │   │   │   ├── instagram-comment-to-dm.e2e.test.ts
     │   │   │   ├── instagram-data-deletion-erase-flow.e2e.test.ts
+    │   │   │   ├── instagram-ignored-reason.e2e.test.ts
     │   │   │   ├── instagram-intake-run.helper.ts
     │   │   │   ├── instagram-next-post-flow.e2e.test.ts
     │   │   │   ├── instagram-next-post-flow.helper.ts
@@ -102,6 +103,7 @@ src/
     │   │   │   │   │   │   ├── events/
     │   │   │   │   │   │       └── worker/
     │   │   │   │   │   │       │   └── automation-run-wait-expiry.worker.unit.test.ts
+    │   │   │   │   │   │   ├── automation-comment-log.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-button-payload.util.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-matching.util.unit.test.ts
     │   │   │   │   │   │   ├── automation-run-seed.db.unit.test.ts
@@ -760,6 +762,8 @@ src/
     │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.held-wake.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.idle-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.util.unit.test.ts
     │   │   │   │   │   ├── instagram-send-pace.util.unit.test.ts
@@ -804,6 +808,7 @@ src/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-outgoing-message-compose.util.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.port-contract.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.proved-sent.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.service.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-outgoing-message.service.unit.test.ts
@@ -940,6 +945,7 @@ src/
     │   │   │   │   │   │   ├── instagram-webhook-event-store.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-webhook-event.controller.unit.test.ts
     │   │   │   │   │   │   ├── instagram-webhook-event.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-webhook-event.serializer.unit.test.ts
     │   │   │   │   │   │   ├── instagram-webhook-event.service.unit.test.ts
     │   │   │   │   │   │   └── instagram-webhook-event.validator.unit.test.ts
@@ -2970,15 +2976,21 @@ src/
     ├── contract/
     │   ├── fixtures/
     │   │   ├── meta-graph/
+    │   │   │   ├── account-insights.success.response.json
     │   │   │   ├── ad-accounts.success.response.json
+    │   │   │   ├── ad-creative.success.response.json
     │   │   │   ├── ads.success.response.json
     │   │   │   ├── assigned-instagram-accounts.first-page.response.json
     │   │   │   ├── assigned-instagram-accounts.success.response.json
     │   │   │   ├── comment-replies.success.response.json
+    │   │   │   ├── comment.success.response.json
     │   │   │   ├── conversations.success.response.json
     │   │   │   ├── debug-token.success.response.json
+    │   │   │   ├── follower-demographics.success.response.json
     │   │   │   ├── graph-error.application-throttled.response.json
     │   │   │   ├── graph-error.business-throttled.response.json
+    │   │   │   ├── graph-error.message-access-disabled.response.json
+    │   │   │   ├── graph-error.messaging-unavailable.response.json
     │   │   │   ├── graph-error.outside-messaging-window.response.json
     │   │   │   ├── graph-error.quick-reply-refused.response.json
     │   │   │   ├── graph-error.recipient-not-found.response.json
@@ -2987,15 +2999,21 @@ src/
     │   │   │   ├── graph-error.unexpected.response.json
     │   │   │   ├── instagram-account.success.response.json
     │   │   │   ├── instagram-account.wrapped.success.response.json
+    │   │   │   ├── live-media.success.response.json
     │   │   │   ├── me-client-business.success.response.json
+    │   │   │   ├── media-comments.success.response.json
+    │   │   │   ├── media-insights.success.response.json
     │   │   │   ├── media-item.success.response.json
     │   │   │   ├── media.first-page.response.json
     │   │   │   ├── media.last-page.response.json
+    │   │   │   ├── mentioned-comment.success.response.json
+    │   │   │   ├── mentioned-media.success.response.json
     │   │   │   ├── message-attachments.success.response.json
     │   │   │   ├── messages.success.response.json
     │   │   │   ├── oauth-access-token.error.response.json
     │   │   │   ├── permissions.success.response.json
     │   │   │   ├── stories.success.response.json
+    │   │   │   ├── subscribed-apps.read.response.json
     │   │   │   ├── subscribed-apps.success.response.json
     │   │   │   ├── unified-login-access-token.success.response.json
     │   │   │   └── user-profile.success.response.json
@@ -3143,12 +3161,14 @@ src/
     ├── helpers/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── hardening-flags.helper.unit.test.ts
     │   │   │   ├── test-api-prefix.helper.unit.test.ts
     │   │   │   └── test-http-inject.helper.unit.test.ts
     │   ├── audit-log-partition.helper.ts
     │   ├── database-context-mock.helper.ts
     │   ├── fast-check-property.util.ts
     │   ├── git-repository.helper.ts
+    │   ├── hardening-flags.helper.ts
     │   ├── harness-provider-env.ts
     │   ├── idempotency-entry.helper.ts
     │   ├── iteration-repository.helper.ts

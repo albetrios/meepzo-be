@@ -70,6 +70,8 @@ export interface TestInstagramWebhookEventValues {
   eventKey?: string;
   status?: string;
   skipReason?: string | null;
+  /** A processed event's run-engine reason (fix-instagram-automation-test-run WH1); default `null`. */
+  ignoredReason?: string | null;
   errorMessage?: string | null;
   attemptCount?: number;
   payload?: Record<string, unknown>;
@@ -108,8 +110,8 @@ export async function insertTestInstagramWebhookEvent(
   const [row] = await operatorQuery<Array<{ id: string }>>`
     INSERT INTO app.instagram_webhook_events
       (public_id, organization_id, channel_account_id, instagram_user_id,
-       contact_instagram_user_id, event_kind, event_key, status, skip_reason, error_message,
-       attempt_count, next_attempt_at, payload, occurred_at, processed_at, created_at, updated_at)
+       contact_instagram_user_id, event_kind, event_key, status, skip_reason, ignored_reason,
+       error_message, attempt_count, next_attempt_at, payload, occurred_at, processed_at, created_at, updated_at)
     VALUES (${publicId}, ${values.organizationId},
             COALESCE(${values.account.channelAccountId ?? null}::bigint,
                      (SELECT channel_account_id FROM app.instagram_accounts
@@ -118,6 +120,7 @@ export async function insertTestInstagramWebhookEvent(
             ${values.contactInstagramUserId === undefined ? TEST_CONTACT_INSTAGRAM_USER_ID : values.contactInstagramUserId},
             ${values.eventKind ?? 'comment'}, ${eventKey}, ${status},
             ${values.skipReason ?? (status === 'skipped' ? 'own_comment' : null)},
+            ${values.ignoredReason ?? null},
             ${values.errorMessage ?? (status === 'failed' ? 'instagram_api:2/0' : null)},
             ${values.attemptCount ?? 0}, ${values.nextAttemptAt ?? null},
             ${keepsBody ? JSON.stringify(payload) : null}::jsonb, ${values.occurredAt ?? null},

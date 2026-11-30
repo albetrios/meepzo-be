@@ -416,8 +416,9 @@ export class BroadcastRecipientRepository {
 
   /**
    * A `waiting` row takes its first message's result (plan §20.10): the status, the reason
-   * (`skipped` / `failed` / `unknown`) and `sent_at` with `sent`. Answers the row, or `null` when it
-   * no longer waits (a repeat).
+   * (`skipped` / `failed` / `unknown`) and `sent_at` with `sent`. An `unknown` row takes `sent` too —
+   * its message proved sent late (fix-instagram-automation-test-run SN4). Answers the row, or `null`
+   * when it no longer waits (a repeat).
    */
   async settleWaiting({
     key,
@@ -438,7 +439,15 @@ export class BroadcastRecipientRepository {
         sent_at: status === 'sent' ? at : null,
         updated_at: sql`greatest(now(), ${broadcast_recipients.created_at})`,
       })
-      .where(and(recipientKey(key), eq(broadcast_recipients.status, 'waiting')))
+      .where(
+        and(
+          recipientKey(key),
+          inArray(
+            broadcast_recipients.status,
+            status === 'sent' ? ['waiting', 'unknown'] : ['waiting'],
+          ),
+        ),
+      )
       .returning();
     return row ?? null;
   }

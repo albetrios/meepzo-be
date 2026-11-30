@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#200) The user has disabled access to Instagram Direct.",
+    "type": "OAuthException",
+    "code": 200,
+    "error_subcode": 2534041,
+    "fbtrace_id": "AcontractFixtureMessageAccessDisabled"
+  }
+}

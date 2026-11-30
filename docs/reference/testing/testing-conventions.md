@@ -223,6 +223,10 @@ See also [api-versioning.md](../api/api-versioning.md).
 - Do not unit-test BullMQ wiring alone
 - **Coverage**: worker processors are included in `pnpm test:coverage` when they live under `src/domains/**/workers/`; prioritize branch coverage on organization scoping and retry/DLQ paths over line coverage on queue registration boilerplate
 
+### The DM engine hardening flags
+
+`src/tests/setup.ts` turns the seven DM engine hardening flags on (`BACKLOG_ALERTS_ENABLED`, `BILLING_PERIOD_COUNTERS_ENABLED`, `SEND_FENCE_ENABLED`, `RESUME_SWEEPS_ENABLED`, `SCALED_SWEEPS_ENABLED`, `FAIR_SENDING_ENABLED`, `META_CALLBACK_VERIFY_ENABLED`), while production defaults them off. A fix that must work whatever the flags say is tested both ways with [`src/tests/helpers/hardening-flags.helper.ts`](../../../src/tests/helpers/hardening-flags.helper.ts): `describeWithHardeningFlags({ title, body })` declares a block once with every flag at its schema default (off) and once with every flag on, `withHardeningFlags({ isOn, run })` does the same inside one test, and `setHardeningFlags({ isOn })` answers a restore for a hook. Never copy the flag list into a test.
+
 ---
 
 ## Domain integration test steps

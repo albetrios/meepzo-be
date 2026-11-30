@@ -1,6 +1,12 @@
 import { decodeListCursor } from '@/shared/utils/http/pagination.util.js';
+import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
@@ -28,6 +34,22 @@ import {
   readInstagramConversationRow,
   readMembership,
 } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramOutgoingMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
+import {
+  insertLanes,
+  readLaneRows,
+} from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import {
+  INSTAGRAM_SEND_FAST_QUEUE_NAME,
+  enqueueInstagramSendFastMessage,
+  instagramSendFastMessageJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import {
+  INSTAGRAM_SEND_SLOW_QUEUE_NAME,
+  instagramSendLaneTurnJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 
 const CONVERSATIONS_PATH = testApiPath('/app/social/instagram/conversations');
 
@@ -64,6 +86,7 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
   let account: { id: number; public_id: string; channel_account_id: number };
   let conversation: InstagramConversationFixtureRow;
   let contactPublicId: string;
+  let contactId: number;
 
   beforeAll(async () => {
     ({ app } = await createTestApp());
@@ -86,6 +109,7 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       last_direct_message_received_at: new Date(),
     });
     contactPublicId = contact.public_id;
+    contactId = contact.id;
     conversation = await insertInstagramConversation({
       organizationId: team.organization.id,
       channelAccountId: account.channel_account_id,
@@ -504,6 +528,153 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
         expect(response.statusCode, `${method} ${action ?? ''}`).toBe(403);
       }
     });
+  });
+
+  describeWithHardeningFlags({
+    title: 'a release wakes her held DMs (fix-instagram-automation-test-run IA2; RC-4, RC-5)',
+    body: () => {
+      let fastQueue: Queue;
+      let slowQueue: Queue;
+      let heldFastJobId: string;
+
+      // biome-ignore lint/suspicious/noDuplicateTestHooks: describeWithHardeningFlags declares this block's own describe; Biome cannot see it.
+      beforeEach(async () => {
+        fastQueue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        slowQueue = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        // Her account's lanes (all idle), a fast DM and a slow opening reply of her run, waiting.
+        await insertLanes({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        const automation = await insertAutomation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+        });
+        const run = await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: automation.id,
+          contactId,
+          isOpenKeyLeftOut: true,
+        });
+        const fast = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          lane: 'fast',
+          channel: 'direct',
+          status: 'waiting',
+          reason: null,
+        });
+        await insertInstagramOutgoingMessage({
+          run: await insertAutomationRun({
+            organizationId: team.organization.id,
+            automationId: automation.id,
+            contactId,
+            isOpenKeyLeftOut: true,
+          }),
+          channelAccountId: account.channel_account_id,
+          lane: 'slow',
+          channel: 'private_reply',
+          message_type: 'opening_message',
+          message_number: null,
+          status: 'waiting',
+          reason: null,
+        });
+        // The conversation is taken: the fast lane refused her DM `conversation_taken` and held its
+        // ticket 5 minutes (the hold's delay).
+        await request({ method: 'POST', url: conversationPath(conversation.public_id, 'take') });
+        const ticket = {
+          organizationPublicId: team.organization.public_id,
+          channelAccountPublicId: account.public_id,
+          instagramMessagePublicId: fast.public_id,
+          automationRunStartedAt: fast.automation_run_started_at.toISOString(),
+          tries: 0,
+        };
+        await enqueueInstagramSendFastMessage({ ...ticket, delayMilliseconds: 5 * 60_000 });
+        heldFastJobId = instagramSendFastMessageJobId(ticket);
+        expect(await (await fastQueue.getJob(heldFastJobId))?.getState()).toBe('delayed');
+      });
+
+      afterEach(async () => {
+        // Only this test's own jobs: other suites can leave jobs on the shared test queues.
+        await (await fastQueue.getJob(heldFastJobId))?.remove();
+        for (const lane of await readLaneRows(account.channel_account_id)) {
+          if (lane.lane === 'fast') continue;
+          const jobId = instagramSendLaneTurnJobId({
+            lane: lane.lane as 'slow' | 'reply' | 'broadcast',
+            channelAccountPublicId: account.public_id,
+            turnNumber: Number(lane.turn_number),
+          });
+          await (await slowQueue.getJob(jobId))?.remove();
+        }
+        await fastQueue.close();
+        await slowQueue.close();
+      });
+
+      /** Her held fast ticket runs now, and the idle slow lane is due now with its turn ticket. */
+      async function expectHeldMessagesWoken(): Promise<void> {
+        expect(await (await fastQueue.getJob(heldFastJobId))?.getState()).toBe('waiting');
+        const slow = (await readLaneRows(account.channel_account_id)).find(
+          (lane) => lane.lane === 'slow',
+        );
+        expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
+        const slowJobId = instagramSendLaneTurnJobId({
+          lane: 'slow',
+          channelAccountPublicId: account.public_id,
+          turnNumber: 1,
+        });
+        expect(await slowQueue.getJob(slowJobId)).toBeDefined();
+      }
+
+      it('route 161 — the release promotes her held fast DM and tickets the slow lane at once', async () => {
+        const released = await request({
+          method: 'POST',
+          url: conversationPath(conversation.public_id, 'release'),
+        });
+
+        expect(released.statusCode, released.body).toBe(200);
+        expect(dataOf<ConversationAnswer>(released).taken_by).toBeNull();
+        await expectHeldMessagesWoken();
+      });
+
+      it('route 159 — closing the taken conversation wakes them the same way', async () => {
+        const closed = await request({
+          method: 'PATCH',
+          url: conversationPath(conversation.public_id),
+          payload: { state: 'closed' },
+        });
+
+        expect(closed.statusCode, closed.body).toBe(200);
+        expect(dataOf<ConversationAnswer>(closed).taken_by).toBeNull();
+        await expectHeldMessagesWoken();
+      });
+
+      it('route 159 — unassigning wakes them; a change that keeps the holder does not', async () => {
+        const snoozed = await request({
+          method: 'PATCH',
+          url: conversationPath(conversation.public_id),
+          payload: { snoozed_until: new Date(Date.now() + 60 * 60_000).toISOString() },
+        });
+        expect(snoozed.statusCode, snoozed.body).toBe(200);
+        expect(await (await fastQueue.getJob(heldFastJobId))?.getState()).toBe('delayed');
+
+        const unassigned = await request({
+          method: 'PATCH',
+          url: conversationPath(conversation.public_id),
+          payload: { taken_by_member_id: null },
+        });
+
+        expect(unassigned.statusCode, unassigned.body).toBe(200);
+        expect(dataOf<ConversationAnswer>(unassigned).taken_by).toBeNull();
+        await expectHeldMessagesWoken();
+      });
+    },
   });
 
   it("answers 404 instagram_conversation_not_found for another organization's conversation and leaves it unchanged", async () => {

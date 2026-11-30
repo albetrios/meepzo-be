@@ -1,6 +1,9 @@
-import { env } from '@/shared/config/env.config.js';
 import { and, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  describeWithHardeningFlags,
+  setHardeningFlags,
+} from '@/tests/helpers/hardening-flags.helper.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
@@ -15,6 +18,16 @@ import { AutomationReplyStateRepository } from '@/domains/app/sub-domains/automa
 import { AutomationReplyStateService } from '@/domains/app/sub-domains/automation/automation-reply-state.service.js';
 import { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
 import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
+import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
+import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
+import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
+import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
+import type { enqueueInstagramSendLaneTurn } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
+import { instagramSendFastMessageJobId } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import {
+  insertLanes,
+  readLaneRows,
+} from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import {
   type ContactFixtureRow,
   insertContact,
@@ -58,6 +71,8 @@ describe('InstagramOutgoingMessageService (database)', () => {
   let contact: ContactFixtureRow;
   let engine: AutomationRunService;
   let messages: InstagramOutgoingMessageService;
+  /** The lanes' idle-lane wake the service calls after a slow / reply save (SN1); unset = not wired. */
+  let markIdleLaneDue: InstagramSendLaneService['markIdleLaneDue'] | undefined;
 
   const scope = () => PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id });
 
@@ -70,9 +85,11 @@ describe('InstagramOutgoingMessageService (database)', () => {
       instagramAccountId: account.id,
       username: 'riya.k',
     });
+    markIdleLaneDue = undefined;
     messages = new InstagramOutgoingMessageService({
       recordRunMessageResult: (input) => engine.recordMessageResult(input),
       recordBroadcastMessageResult: async () => undefined,
+      markIdleLaneDue: async (input) => markIdleLaneDue?.(input),
     });
     const runAccount = (): AutomationRunChannelAccount => ({
       organizationId: organization.id,
@@ -279,7 +296,7 @@ describe('InstagramOutgoingMessageService (database)', () => {
             notBefore: null,
             triggerOccurredAt: run.trigger_occurred_at,
             answersEventId: null,
-            ...(isWithoutScope ? {} : { organizationPublicId: organization.public_id }),
+            ...(isWithoutScope ? {} : { scope: scope() }),
             answerDelay,
             isExtraDelayAllowed,
           });
@@ -346,6 +363,260 @@ describe('InstagramOutgoingMessageService (database)', () => {
       expect(capped!.delay).toBeGreaterThanOrEqual(20_480);
       expect(capped!.delay).toBeLessThanOrEqual(25_100);
     });
+  });
+
+  describe("a reopened fast message's ticket id, whatever the hardening flags (fix-instagram-automation-test-run SN2, AC-2)", () => {
+    let restoreFlags: () => void = () => undefined;
+
+    afterEach(() => {
+      restoreFlags();
+    });
+
+    it.each([
+      { status: 'sent' as const, isOn: false },
+      { status: 'sent' as const, isOn: true },
+      { status: 'unknown' as const, isOn: false },
+      { status: 'unknown' as const, isOn: true },
+    ])(
+      'a $status row saved again gets `fast-<igm_…>-r1-0` after the commit, the repair the same id (hardening flags on: $isOn)',
+      async ({ status, isOn }) => {
+        restoreFlags = setHardeningFlags({ isOn });
+        await insertLanes({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        const tickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
+        const fastMessages = new InstagramOutgoingMessageService({
+          recordRunMessageResult: async () => undefined,
+          recordBroadcastMessageResult: async () => undefined,
+          enqueueFastMessage: async (ticket) => {
+            tickets.push(ticket);
+          },
+        });
+        const chatting = await insertContact({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+          username: 'chat.reopen',
+          last_direct_message_received_at: new Date(),
+        });
+        const automation = await liveCommentAutomation();
+        const run = await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: automation.id,
+          contactId: chatting.id,
+        });
+        const first = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          status,
+          reason: status === 'sent' ? null : 'no_answer',
+          sent_at: status === 'sent' ? new Date() : null,
+          instagram_message_id: status === 'sent' ? 'mid.first' : null,
+        });
+        const saved = await withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            fastMessages.saveWaitingMessage({
+              databaseHandle,
+              organizationId: organization.id,
+              channelAccountId: account.channel_account_id,
+              contactId: chatting.id,
+              source: {
+                automationId: automation.id,
+                automationRunId: run.id,
+                automationRunStartedAt: run.started_at,
+              },
+              step: 'messages',
+              messageNumber: 1,
+              versionNumber: null,
+              wordingNumber: null,
+              messageKind: 'text',
+              content: { stepPath: 'steps.messages.0', uploadPublicIds: [] },
+              notBefore: null,
+              triggerOccurredAt: run.trigger_occurred_at,
+              answersEventId: null,
+              scope: scope(),
+              answerDelay: 'none',
+            }),
+        });
+        expect(saved).toEqual({ messagePublicId: first.public_id, status: 'waiting' });
+        const [row] = await readInstagramOutgoingMessages(organization.id);
+        // Clearing Meta's old id stays the fenced send's (SNM2).
+        expect(row).toMatchObject({
+          status: 'waiting',
+          tries: 0,
+          asks: 1,
+          instagram_message_id: status === 'sent' && !isOn ? 'mid.first' : null,
+        });
+        expect(tickets).toHaveLength(1);
+        const afterCommitId = instagramSendFastMessageJobId(tickets[0]!);
+        expect(afterCommitId).toBe(`fast-${first.public_id}-r1-0`);
+
+        // The ticket lost: the repair's late-message duty re-adds it under the same id.
+        await operatorQuery`
+          UPDATE app.instagram_outgoing_messages SET not_before = now() - interval '5 minutes'
+          WHERE organization_id = ${organization.id} AND id = ${first.id}`;
+        const repairTickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
+        const repair = new InstagramSendingRepairService({
+          jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+          messageService: fastMessages,
+          gateService: { readGateOneCount: async () => 0 },
+          addLaneTurns: async (laneTickets) => ({ added: laneTickets.length }),
+          addFastMessages: async (fastTickets) => {
+            repairTickets.push(...fastTickets);
+            return { added: fastTickets.length };
+          },
+          runInDatabaseSlot: (callback) => callback(),
+        });
+        await repair.repairLostTurns({ now: new Date(), isBudgetSpent: () => false });
+        expect(repairTickets.map((ticket) => instagramSendFastMessageJobId(ticket))).toEqual([
+          afterCommitId,
+        ]);
+      },
+    );
+  });
+
+  describeWithHardeningFlags({
+    title:
+      'a slow / reply save wakes its idle lane after the commit (fix-instagram-automation-test-run SN1, AC-1)',
+    body: () => {
+      const lanes = new InstagramSendLaneService(
+        new InstagramSendLaneRepository(),
+        new InstagramSendStopRepository(),
+      );
+
+      async function laneOf(lane: string) {
+        return (await readLaneRows(account.channel_account_id)).find((row) => row.lane === lane)!;
+      }
+
+      it("a comment start's private reply and then its public reply get their lane's turn ticket at save, no repair", async () => {
+        await insertLanes({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        const laneTickets: Array<Parameters<typeof enqueueInstagramSendLaneTurn>[0]> = [];
+        markIdleLaneDue = (input) =>
+          lanes.markIdleLaneDue({
+            ...input,
+            enqueueLaneTurn: async (ticket) => {
+              laneTickets.push(ticket);
+            },
+          });
+        await insertAutomation({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+          keywords: ['guide'],
+          is_public_reply_enabled: true,
+          public_reply_texts: ['Sent you a DM!'],
+          steps: {
+            hello: {
+              on: true,
+              versions: [{ text: 'Hi!', buttons: [{ title: 'Go', action: 'next' }] }],
+            },
+            messages: [{ kind: 'text', wait_minutes: 0, text: 'Here it is' }],
+          },
+        });
+
+        await commentOn(contact);
+
+        const [privateReply] = await readInstagramOutgoingMessages(organization.id);
+        expect(privateReply).toMatchObject({ lane: 'slow', status: 'waiting' });
+        const slow = await laneOf('slow');
+        expect(slow).toMatchObject({ state: 'ready', turn_number: '1' });
+        expect(
+          Math.abs(slow.next_run_at!.getTime() - privateReply!.not_before!.getTime()),
+        ).toBeLessThan(1_000);
+        expect(laneTickets).toEqual([
+          expect.objectContaining({
+            organizationPublicId: organization.public_id,
+            channelAccountPublicId: account.public_id,
+            lane: 'slow',
+            turnNumber: 1,
+          }),
+        ]);
+        expect(laneTickets[0]!.delayMilliseconds).toBeLessThanOrEqual(
+          Math.max(privateReply!.not_before!.getTime() - Date.now(), 0) + 1_000,
+        );
+
+        // The hello sent: the engine saves the public reply in the result's commit.
+        const claimed = await messages.claimMessage({
+          scope: scope(),
+          key: keyOf(privateReply!),
+          lane: 'slow',
+          channel: 'private_reply',
+          countGroup: 'open',
+        });
+        await messages.saveSendResult({
+          scope: scope(),
+          key: keyOf(privateReply!),
+          attempt: { organizationId: organization.id, ...claimed!.attempt },
+          status: 'sent',
+          reason: null,
+          instagramMessageId: 'aWdfZAG1mid101',
+          errorCode: null,
+          errorSubcode: null,
+          resultGroup: 'sent',
+          httpStatus: 200,
+          durationMilliseconds: 300,
+        });
+        const publicReply = (await readInstagramOutgoingMessages(organization.id)).find(
+          (row) => row.channel === 'comment_reply',
+        );
+        expect(publicReply).toMatchObject({ lane: 'reply', status: 'waiting' });
+        expect(await laneOf('reply')).toMatchObject({ state: 'ready', turn_number: '1' });
+        expect(laneTickets.map((ticket) => [ticket.lane, ticket.turnNumber])).toEqual([
+          ['slow', 1],
+          ['reply', 1],
+        ]);
+      });
+
+      it('a sleeping lane is never woken earlier than its next run, nor a working one touched', async () => {
+        await insertLanes({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+        });
+        await operatorQuery`
+          UPDATE app.instagram_send_lanes SET state = 'sleeping', next_run_at = now() + interval '40 seconds',
+            turn_number = 3, wait_reason = 'gap'
+          WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+        const laneTickets: Array<Parameters<typeof enqueueInstagramSendLaneTurn>[0]> = [];
+        markIdleLaneDue = (input) =>
+          lanes.markIdleLaneDue({
+            ...input,
+            enqueueLaneTurn: async (ticket) => {
+              laneTickets.push(ticket);
+            },
+          });
+        await liveCommentAutomation();
+        const sleepingBefore = await laneOf('slow');
+
+        await commentOn(contact);
+
+        expect(await laneOf('slow')).toEqual(sleepingBefore);
+        await operatorQuery`
+          UPDATE app.instagram_send_lanes
+          SET state = 'working', working_turn = 3, lease_until = now() + interval '1 minute',
+            next_run_at = NULL
+          WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+        const workingBefore = await laneOf('slow');
+        const other = await insertContact({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+          username: 'second.commenter',
+        });
+
+        await commentOn(other);
+
+        expect(await laneOf('slow')).toEqual(workingBefore);
+        expect(laneTickets).toEqual([]);
+        expect(
+          (await readInstagramOutgoingMessages(organization.id)).filter(
+            (row) => row.lane === 'slow' && row.status === 'waiting',
+          ),
+        ).toHaveLength(2);
+      });
+    },
   });
 
   describe('status moves (SN16, SNC13)', () => {
@@ -483,12 +754,9 @@ describe('InstagramOutgoingMessageService (database)', () => {
       const rows = await readInstagramOutgoingMessages(organization.id);
       expect(rows).toHaveLength(1);
       [row] = rows;
-      // fix-dm-engine-hardening SNM9: with the fence on, every reopen counts in `asks` (the fast ticket's id).
-      expect(row).toMatchObject({
-        status: 'waiting',
-        reason: null,
-        asks: env.SEND_FENCE_ENABLED ? 1 : 0,
-      });
+      // Every reopen counts in `asks` (the fast ticket's id), whatever the flags
+      // (fix-dm-engine-hardening SNM9, fix-instagram-automation-test-run SN2).
+      expect(row).toMatchObject({ status: 'waiting', reason: null, asks: 1 });
     });
 
     it('cancels and skips waiting rows only, and moves a waiting row between lanes', async () => {

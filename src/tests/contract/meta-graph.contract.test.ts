@@ -3,8 +3,11 @@ import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js
 import {
   META_GRAPH_VERSION,
   META_GRAPH_BASE_URL,
+  INSTAGRAM_COMMENT_PAGE_SIZE,
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+  listInstagramLiveMedia,
   listInstagramMedia,
+  listInstagramMediaComments,
   listInstagramStories,
   listInstagramTaggedMedia,
   listInstagramCommentReplies,
@@ -15,14 +18,19 @@ import {
   listMetaAdAccounts,
   listMetaAssignedInstagramAccounts,
   readInstagramAccountProfile,
+  readInstagramComment,
+  readInstagramCommentTime,
   readInstagramLatestConversationTime,
   readInstagramMediaItem,
   readInstagramMentionedComment,
   readInstagramMentionedMedia,
   readInstagramUserProfile,
+  readInstagramWebhookSubscribedFields,
   debugMetaToken,
   readMetaBusinessIdentity,
+  readMetaAdInstagramMediaId,
   readMetaGrantedPermissions,
+  probeInstagramMessageAccess,
   replyToInstagramComment,
   hideInstagramComment,
   unhideInstagramComment,
@@ -54,8 +62,15 @@ import {
 } from '@/shared/utils/security/sensitive-redaction.util.js';
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { z } from 'zod';
 
+import accountInsightsSuccessFixture from './fixtures/meta-graph/account-insights.success.response.json' with {
+  type: 'json',
+};
+import adCreativeSuccessFixture from './fixtures/meta-graph/ad-creative.success.response.json' with {
+  type: 'json',
+};
 import adAccountsSuccessFixture from './fixtures/meta-graph/ad-accounts.success.response.json' with {
   type: 'json',
 };
@@ -68,6 +83,9 @@ import assignedInstagramAccountsSuccessFixture from './fixtures/meta-graph/assig
 import assignedInstagramAccountsFirstPageFixture from './fixtures/meta-graph/assigned-instagram-accounts.first-page.response.json' with {
   type: 'json',
 };
+import commentSuccessFixture from './fixtures/meta-graph/comment.success.response.json' with {
+  type: 'json',
+};
 import conversationsSuccessFixture from './fixtures/meta-graph/conversations.success.response.json' with {
   type: 'json',
 };
@@ -77,10 +95,19 @@ import commentRepliesSuccessFixture from './fixtures/meta-graph/comment-replies.
 import debugTokenSuccessFixture from './fixtures/meta-graph/debug-token.success.response.json' with {
   type: 'json',
 };
+import followerDemographicsSuccessFixture from './fixtures/meta-graph/follower-demographics.success.response.json' with {
+  type: 'json',
+};
 import graphErrorApplicationThrottledFixture from './fixtures/meta-graph/graph-error.application-throttled.response.json' with {
   type: 'json',
 };
 import graphErrorBusinessThrottledFixture from './fixtures/meta-graph/graph-error.business-throttled.response.json' with {
+  type: 'json',
+};
+import graphErrorMessageAccessDisabledFixture from './fixtures/meta-graph/graph-error.message-access-disabled.response.json' with {
+  type: 'json',
+};
+import graphErrorMessagingUnavailableFixture from './fixtures/meta-graph/graph-error.messaging-unavailable.response.json' with {
   type: 'json',
 };
 import graphErrorOutsideMessagingWindowFixture from './fixtures/meta-graph/graph-error.outside-messaging-window.response.json' with {
@@ -101,6 +128,9 @@ import graphErrorTokenInvalidatedFixture from './fixtures/meta-graph/graph-error
 import graphErrorUnexpectedFixture from './fixtures/meta-graph/graph-error.unexpected.response.json' with {
   type: 'json',
 };
+import liveMediaSuccessFixture from './fixtures/meta-graph/live-media.success.response.json' with {
+  type: 'json',
+};
 import meSuccessFixture from './fixtures/meta-graph/instagram-account.success.response.json' with {
   type: 'json',
 };
@@ -110,6 +140,12 @@ import meWrappedSuccessFixture from './fixtures/meta-graph/instagram-account.wra
 import meClientBusinessSuccessFixture from './fixtures/meta-graph/me-client-business.success.response.json' with {
   type: 'json',
 };
+import mediaCommentsSuccessFixture from './fixtures/meta-graph/media-comments.success.response.json' with {
+  type: 'json',
+};
+import mediaInsightsSuccessFixture from './fixtures/meta-graph/media-insights.success.response.json' with {
+  type: 'json',
+};
 import mediaFirstPageFixture from './fixtures/meta-graph/media.first-page.response.json' with {
   type: 'json',
 };
@@ -117,6 +153,12 @@ import mediaLastPageFixture from './fixtures/meta-graph/media.last-page.response
   type: 'json',
 };
 import mediaItemSuccessFixture from './fixtures/meta-graph/media-item.success.response.json' with {
+  type: 'json',
+};
+import mentionedCommentSuccessFixture from './fixtures/meta-graph/mentioned-comment.success.response.json' with {
+  type: 'json',
+};
+import mentionedMediaSuccessFixture from './fixtures/meta-graph/mentioned-media.success.response.json' with {
   type: 'json',
 };
 import messageAttachmentsSuccessFixture from './fixtures/meta-graph/message-attachments.success.response.json' with {
@@ -132,6 +174,9 @@ import permissionsSuccessFixture from './fixtures/meta-graph/permissions.success
   type: 'json',
 };
 import storiesSuccessFixture from './fixtures/meta-graph/stories.success.response.json' with {
+  type: 'json',
+};
+import subscribedAppsReadFixture from './fixtures/meta-graph/subscribed-apps.read.response.json' with {
   type: 'json',
 };
 import subscribedAppsSuccessFixture from './fixtures/meta-graph/subscribed-apps.success.response.json' with {
@@ -168,11 +213,31 @@ registerThirdPartyContractTestIsolationHooks();
  * | `media.first-page` / `.last-page`, `stories.success`, `media-item.success` | IG User `/media` and `/stories` edges and the IG Media node (ISO `+0000` timestamps, `children.data`) — docs/instagram-platform/instagram-graph-api/reference/ig-user/media, …/ig-user/stories; Graph's cursor paging (`paging.cursors`, `paging.next` carrying `access_token` as live answers do) — docs/graph-api/results |
  * | `conversations.success` | IG User `/conversations?platform=instagram&fields=updated_time` on `graph.facebook.com` with the system-user token — newest first, `updated_time` with `+0000`, cursor paging — docs/graph-api/reference/conversation, docs/instagram-platform/webhooks (Unified Login: look up direct messages missed while `messages` webhooks were missing, P358) |
  * | `subscribed-apps.success` | `POST` / `DELETE /{id}/subscribed_apps` → `{ success: true }` — docs/instagram-platform/webhooks |
+ * | `subscribed-apps.read` | `GET /{id}/subscribed_apps` → `data[]`, one entry per app, keyed by `app_id` with its `subscribed_fields` (no `id`, no `name`) — Meta's verbatim answer on the real account in the 2026-11-27 test run (fix-instagram-automation-test-run T4, IA4). **Unverified:** observed on the real account 2026-11-27; not in Meta's docs — developers.facebook.com/documentation/instagram-platform/webhooks (read 2026-11-29) documents only the `POST` and its `{ "success": true }` |
  * | `messages.success` | Send Messages and Private Replies → `{ recipient_id, message_id }` — docs/messenger-platform/instagram (the Instagram Messaging API on Facebook Login), docs/instagram-platform/private-replies |
  * | `message-attachments.success` | the Attachment Upload API → `{ attachment_id }` for a reusable file (`platform: instagram`, `payload.url`, `is_reusable: true`) — docs/messenger-platform/reference/attachment-upload-api, docs/instagram-platform/instagram-api-with-facebook-login/messaging-api (send a media message by `attachment_id`) |
  * | `comment-replies.success` | IG Comment `/replies` → `{ id }` — docs/instagram-platform/instagram-graph-api/reference/ig-comment/replies |
  * | `user-profile.success` | Instagram User Profile API (Meta's own sample person) — docs/messenger-platform/instagram/features/user-profile |
  * | `graph-error.*` | Graph's error envelope and codes (190 with subcode 460 / 463, 4, 2 with `is_transient`) — docs/graph-api/guides/error-handling; `80002` (the Instagram business-use-case rate limit, subcode 2446079) — docs/graph-api/overview/rate-limiting; `100` / `2534014` — docs/messenger-platform/error-codes; `10` / `2534022` (a message outside the 24-hour messaging window; Messenger's `2018278` means the same) — docs/messenger-platform/error-codes, D32; `100` / `2534015` (the email / phone quick reply refused — kept as a plain refusal; Meta disabled those buttons on 5 Oct 2026, fix-meta-unified-login F2) — the intake's schema-routes § 6.5, no Meta page names it |
+ *
+ * Meta's documented answers for the readers that had none (fix-instagram-automation-test-run IA6, AC-18). Each row
+ * names its page under `https://developers.facebook.com/documentation/instagram-platform/` (the old `/docs/…` paths
+ * 404), **read 2026-11-29** (no page shows a "last updated" date). Shapes and field names are Meta's; ids, texts and
+ * numbers are this suite's unless the row says verbatim. A field the code reads that the page does not document is
+ * marked **unverified** — the real-account re-test (R19) settles it, and each test proves the reader copes without it.
+ *
+ * | Fixture | Source |
+ * | --- | --- |
+ * | `media-comments.success` | `GET /{ig-media-id}/comments` — `instagram-graph-api/reference/ig-media/comments.md`, the page's sample verbatim (`data[]` of `timestamp`, `text`, `id`). At most 50 per query. **Unverified:** the paging object (the page shows none on this edge; `after` / `limit` appear only on `/ordered_comments`); `username`, `from` are requestable IG Comment fields but not in the sample; `parent_id` is not among the fields the read noted; replies only by field expansion `replies{…}` |
+ * | `comment.success` | `GET /{ig-comment-id}` — `instagram-graph-api/reference/ig-comment.md`: the sample's shape (`hidden`, `media { id }`, `timestamp`, `id`); fields `from { id, username }`, `hidden` (boolean), `id`, `text`, `timestamp` (ISO 8601), `username` |
+ * | `live-media.success` | `GET /{ig-user-id}/live_media` — `instagram-graph-api/reference/ig-user/live_media.md`: `{ data: [IG Media], paging: {} }`, an item `id`, `media_type` `BROADCAST`, `media_product_type` `LIVE`, `owner { id }`, `username`, `comments { data }`; only Lives on air now |
+ * | `mentioned-media.success` | `GET /{ig-user-id}?fields=mentioned_media.media_id(…){…}` — `instagram-graph-api/reference/ig-user/mentioned_media.md`: the sample's shape (`mentioned_media { caption, media_type, id }`, `id`); fields caption, comments, comments_count, id, like_count, media_type, media_url, owner, timestamp, username. **Unverified:** `permalink` (the code asks for it; not in the fields table) |
+ * | `mentioned-comment.success` | `GET /{ig-user-id}?fields=mentioned_comment.comment_id(…){…}` — `instagram-graph-api/reference/ig-user/mentioned_comment.md`: the sample's shape (`mentioned_comment { timestamp, like_count, text, id }`, `id`); fields id, like_count, media, text, timestamp. **Unverified:** `username` (the code asks for it; not a documented field — so a comment mention likely links no contact) |
+ * | `ad-creative.success` | `GET /{ad-id}?fields=creative{effective_instagram_media_id}` — https://developers.facebook.com/docs/marketing-api/reference/ad-creative: `effective_instagram_media_id`, a numeric string, "The ID of an Instagram post to use in an ad" |
+ * | `media-insights.success` | `GET /{ig-media-id}/insights` — `reference/instagram-media/insights.md`: `data[]` of `name`, `period` `lifetime`, `values: [{ value }]`, `title`, `description`, `total_value { value, breakdowns: [{ dimension_keys, results: [{ dimension_values, value }] }] }`, `id`; no `metric_type`, no `end_time` |
+ * | `account-insights.success` | `GET /{ig-user-id}/insights` — `api-reference/instagram-user/insights.md`: `metric_type` `time_series` \| `total_value`, breakdowns only with `total_value`; `data[]` of `name`, `period`, `title`, `description`, `total_value { value, breakdowns: [{ dimension_keys, results: [{ dimension_values, value, end_time }] }] }`, `id`; `paging { previous, next }`. **Unverified:** a `values[]` list (the page shows no `values: [{ value, end_time }]` for the account read; the reader still takes one) |
+ * | `follower-demographics.success` | the same page, metric `follower_demographics`: `period` `lifetime`, `timeframe` required (`last_14_days`, `last_30_days`, `last_90_days`, `prev_month`, `this_month`, `this_week`; the reader sends the snapshot's `last_30_days` since fix-instagram-automation-test-run R21, D26), breakdowns age / city / country / gender, nothing under 100 followers, top 45 only. **Unverified:** the page has no JSON for it — the fixture follows its only demographic example (`engaged_audience_demographics`: `dimension_keys ["timeframe","country"]`, `dimension_values ["LAST_90_DAYS","AR"]`) |
+ * | `graph-error.message-access-disabled`, `graph-error.messaging-unavailable` | the message-access probe's `off` answers: code `200` (subcode `2534041`, the intake plan's `CODES_ACCESS_OFF`, "(#200) … disabled access to Instagram Direct") and code `10` / subcode `2534077`, in Graph's error envelope (docs/graph-api/guides/error-handling). **Unverified:** observed / not in Meta's docs — `error-codes.md` and `messaging-api.md` (read 2026-11-29) name neither; the messages are this suite's |
  */
 describe('Meta outbound contract (`meta-graph.client`)', () => {
   /** The connection's token in plain text — the value that must never reach a URL or a log. */
@@ -640,7 +705,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(storiesPage).toEqual({ items: storiesSuccessFixture.data, nextCursor: null });
     });
 
-    test("an account's day of insights is read as name → value, total_value first (feat-instagram-insights IN3, NO1 unverified)", async () => {
+    test("an account's day of insights is read from Meta's documented total_value answer, breakdowns and paging ignored (IN3, IA6)", async () => {
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
         .query({
@@ -651,13 +716,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
           until: '1795824000',
           ...appSecretProofQuery(),
         })
-        .reply(200, {
-          data: [
-            { name: 'reach', period: 'day', total_value: { value: 1240 } },
-            { name: 'views', period: 'day', values: [{ value: 3100 }] },
-            { name: 'no_value', period: 'day' },
-          ],
-        });
+        .reply(200, accountInsightsSuccessFixture);
 
       const metrics = await readInstagramAccountInsights({
         encryptedAccessToken: encryptedAccountAccessToken,
@@ -670,48 +729,33 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(metrics).toEqual({ reach: 1240, views: 3100 });
     });
 
-    test("an account's audience keeps Meta's breakdowns by metric; none answered reads null (IN3)", async () => {
-      const breakdowns = [{ dimension_keys: ['country'], results: [{ value: 40 }] }];
-      graphWithAccountToken()
-        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
-        .query({
-          metric: 'follower_demographics',
-          period: 'lifetime',
-          metric_type: 'total_value',
-          breakdown: 'country',
-          ...appSecretProofQuery(),
-        })
-        .reply(200, { data: [{ name: 'follower_demographics', total_value: { breakdowns } }] });
+    test("an account metric answered with a values list — not in Meta's docs for the account read, unverified — is still read; one without a number is left out (IN3)", async () => {
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
         .query(true)
-        .reply(200, { data: [] });
+        .reply(200, {
+          data: [
+            { name: 'views', period: 'day', values: [{ value: 3100 }] },
+            { name: 'no_value', period: 'day' },
+          ],
+        });
 
-      const answered = await readInstagramAccountDemographics({
+      const metrics = await readInstagramAccountInsights({
         encryptedAccessToken: encryptedAccountAccessToken,
         instagramUserId: APP_USER_ID,
-        breakdowns: ['country'],
-      });
-      const heldBack = await readInstagramAccountDemographics({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramUserId: APP_USER_ID,
-        breakdowns: ['country'],
+        metrics: ['views', 'no_value'],
+        since: 1795737600,
+        until: 1795824000,
       });
 
-      expect(answered).toEqual({ follower_demographics: breakdowns });
-      expect(heldBack).toBeNull();
+      expect(metrics).toEqual({ views: 3100 });
     });
 
-    test("a post's insights are read by its media id (IN3, NO1 unverified)", async () => {
+    test("a post's insights are read by its media id from Meta's documented answer: values[{ value }], total_value first (IN3, IA6)", async () => {
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/17900000000000003/insights`)
         .query({ metric: 'reach,likes', ...appSecretProofQuery() })
-        .reply(200, {
-          data: [
-            { name: 'reach', values: [{ value: 820 }] },
-            { name: 'likes', values: [{ value: 64 }] },
-          ],
-        });
+        .reply(200, mediaInsightsSuccessFixture);
 
       const metrics = await readInstagramMediaInsights({
         encryptedAccessToken: encryptedAccountAccessToken,
@@ -756,34 +800,47 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(page).toEqual({ items: taggedPage.data, nextCursor: null });
     });
 
-    test("the mentioned caption is read through the account's mentioned_media field (EO1, unverified)", async () => {
+    test("the mentioned caption is read from Meta's documented mentioned_media answer with its writer (owner{id}); permalink (unverified) absent reads null (EO1, IA6, MN1)", async () => {
+      const fields =
+        'mentioned_media.media_id(17873440459141021){caption,username,timestamp,permalink,media_type,owner{id}}';
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
-        .query({
-          fields:
-            'mentioned_media.media_id(17900000000000005){caption,username,timestamp,permalink,media_type,owner{id}}',
-          ...appSecretProofQuery(),
-        })
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, mentionedMediaSuccessFixture);
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
         .reply(200, {
-          id: APP_USER_ID,
+          ...mentionedMediaSuccessFixture,
           mentioned_media: {
-            id: '17900000000000005',
-            caption: 'Love this @acme.shop',
+            ...mentionedMediaSuccessFixture.mentioned_media,
             username: 'maria.makes',
             timestamp: '2026-11-28T09:00:00+0000',
             permalink: 'https://www.instagram.com/p/MariaPost/',
-            media_type: 'IMAGE',
             owner: { id: '17841400000000777' },
           },
         });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, { id: APP_USER_ID });
+      const read = () =>
+        readInstagramMentionedMedia({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          instagramMediaId: '17873440459141021',
+        });
 
-      const mention = await readInstagramMentionedMedia({
-        encryptedAccessToken: encryptedAccountAccessToken,
-        instagramUserId: APP_USER_ID,
-        instagramMediaId: '17900000000000005',
+      // Meta's documented fields: the caption and the type, no writer.
+      expect(await read()).toEqual({
+        text: 'Love this @acme.shop',
+        username: null,
+        timestamp: null,
+        permalink: null,
+        mediaType: 'image',
+        authorInstagramUserId: null,
       });
-
-      expect(mention).toEqual({
+      expect(await read()).toEqual({
         text: 'Love this @acme.shop',
         username: 'maria.makes',
         timestamp: new Date('2026-11-28T09:00:00.000Z'),
@@ -791,22 +848,35 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         mediaType: 'image',
         authorInstagramUserId: '17841400000000777',
       });
+      // No `mentioned_media` → nothing read (IA5).
+      expect(await read()).toBeNull();
     });
 
-    test("the mentioned comment is read through the account's mentioned_comment field with its writer; no field → all null", async () => {
+    test("the mentioned comment is read from Meta's documented mentioned_comment answer with its writer (from{id,username}): no username (unverified) → null; no field → null (IA5, IA6, MN1)", async () => {
       const fields =
-        'mentioned_comment.comment_id(17800000000000005){text,username,timestamp,from{id,username}}';
+        'mentioned_comment.comment_id(17873440459141021){text,username,timestamp,from{id,username}}';
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, mentionedCommentSuccessFixture);
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({ fields, ...appSecretProofQuery() })
         .reply(200, {
-          id: APP_USER_ID,
+          ...mentionedCommentSuccessFixture,
           mentioned_comment: {
-            id: '17800000000000005',
-            text: 'cc @acme.shop',
-            username: 'maria.makes',
-            timestamp: '2026-11-28T09:05:00+0000',
+            ...mentionedCommentSuccessFixture.mentioned_comment,
             from: { id: '17841400000000777', username: 'maria.makes' },
+          },
+        });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, {
+          ...mentionedCommentSuccessFixture,
+          mentioned_comment: {
+            ...mentionedCommentSuccessFixture.mentioned_comment,
+            username: 'maria.makes',
           },
         });
       graphWithAccountToken()
@@ -817,25 +887,29 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         readInstagramMentionedComment({
           encryptedAccessToken: encryptedAccountAccessToken,
           instagramUserId: APP_USER_ID,
-          instagramCommentId: '17800000000000005',
+          instagramCommentId: '17873440459141021',
         });
 
+      // Meta's documented fields: the text and the time, no writer — the intake links no contact.
       expect(await read()).toEqual({
         text: 'cc @acme.shop',
-        username: 'maria.makes',
-        timestamp: new Date('2026-11-28T09:05:00.000Z'),
-        permalink: null,
-        mediaType: null,
-        authorInstagramUserId: '17841400000000777',
-      });
-      expect(await read()).toEqual({
-        text: null,
         username: null,
-        timestamp: null,
+        timestamp: new Date('2017-05-03T16:09:08.000Z'),
         permalink: null,
         mediaType: null,
         authorInstagramUserId: null,
       });
+      // `from` names the writer; its username stands in when `username` is absent (MN1).
+      expect(await read()).toEqual({
+        text: 'cc @acme.shop',
+        username: 'maria.makes',
+        timestamp: new Date('2017-05-03T16:09:08.000Z'),
+        permalink: null,
+        mediaType: null,
+        authorInstagramUserId: '17841400000000777',
+      });
+      expect((await read())?.username).toBe('maria.makes');
+      expect(await read()).toBeNull();
     });
 
     test("the comment replies read asks the replies' writer fields and pages by Meta's cursor (change-instagram-ux-polish CM3)", async () => {
@@ -940,6 +1014,262 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
     });
   });
 
+  describeWithHardeningFlags({
+    title:
+      'the follower-demographics read sends the documented timeframe (fix-instagram-automation-test-run R21, D26)',
+    body: () => {
+      test("an account's audience is asked with Meta's required timeframe, keeps Meta's breakdowns by metric; none answered reads null (IN3, IA6 unverified shape)", async () => {
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+          .query({
+            metric: 'follower_demographics',
+            period: 'lifetime',
+            timeframe: 'last_30_days',
+            metric_type: 'total_value',
+            breakdown: 'country',
+            ...appSecretProofQuery(),
+          })
+          .reply(200, followerDemographicsSuccessFixture);
+        // Under 100 followers Meta returns nothing for it.
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/insights`)
+          .query(true)
+          .reply(200, { data: [] });
+
+        const answered = await readInstagramAccountDemographics({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          breakdowns: ['country'],
+          timeframe: 'last_30_days',
+        });
+        const heldBack = await readInstagramAccountDemographics({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          breakdowns: ['country'],
+          timeframe: 'last_30_days',
+        });
+
+        expect(answered).toEqual({
+          follower_demographics: followerDemographicsSuccessFixture.data[0]?.total_value.breakdowns,
+        });
+        expect(heldBack).toBeNull();
+      });
+    },
+  });
+
+  describeWithHardeningFlags({
+    title:
+      "Meta's documented answers for the comment, Live, message-access and ad readers (fix-instagram-automation-test-run IA6)",
+    body: () => {
+      const COMMENT_FIELDS = 'id,text,timestamp,username,from,parent_id';
+      /** An IG Comment as Meta's pages print it: a digit id, an ISO 8601 `+0000` time. */
+      const CommentNodeContractSchema = z
+        .object({
+          id: z.string().regex(/^\d+$/),
+          timestamp: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+0000$/),
+        })
+        .loose();
+
+      test("a post's comments page is Meta's sample verbatim: the items as sent, no paging (unverified) → no next page", async () => {
+        z.object({ data: z.array(CommentNodeContractSchema) })
+          .strict()
+          .parse(mediaCommentsSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
+          .query({
+            fields: COMMENT_FIELDS,
+            limit: String(INSTAGRAM_COMMENT_PAGE_SIZE),
+            ...appSecretProofQuery(),
+          })
+          .reply(200, mediaCommentsSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/17895695668004550/comments`)
+          .query({
+            fields: `${COMMENT_FIELDS},replies{${COMMENT_FIELDS}}`,
+            limit: '50',
+            after: 'QVFIUmNvbW1lbnRz',
+            ...appSecretProofQuery(),
+          })
+          .reply(200, { data: [{ text: 'no id' }, ...mediaCommentsSuccessFixture.data] });
+
+        const firstPage = await listInstagramMediaComments({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramMediaId: '17895695668004550',
+          isRepliesIncluded: false,
+        });
+        const repliesPage = await listInstagramMediaComments({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramMediaId: '17895695668004550',
+          isRepliesIncluded: true,
+          after: 'QVFIUmNvbW1lbnRz',
+        });
+
+        // No username, from or parent_id in Meta's sample: the item is kept as sent.
+        expect(firstPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
+        // An item without an id is dropped.
+        expect(repliesPage).toEqual({ items: mediaCommentsSuccessFixture.data, nextCursor: null });
+      });
+
+      test("one comment's time is read from Meta's IG Comment answer; no timestamp reads null", async () => {
+        CommentNodeContractSchema.parse(commentSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
+          .query({ fields: 'timestamp', ...appSecretProofQuery() })
+          .reply(200, commentSuccessFixture)
+          .get(`${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`)
+          .query({ fields: 'timestamp', ...appSecretProofQuery() })
+          .reply(200, { id: commentSuccessFixture.id });
+        const read = () =>
+          readInstagramCommentTime({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramCommentId: commentSuccessFixture.id,
+          });
+
+        expect(await read()).toEqual(new Date('2017-05-19T23:27:28.000Z'));
+        expect(await read()).toBeNull();
+      });
+
+      test("one comment's hidden flag is read from Meta's IG Comment answer: false, true, absent → shown; no id → outage", async () => {
+        z.object({ id: z.string().regex(/^\d+$/), hidden: z.boolean() })
+          .loose()
+          .parse(commentSuccessFixture);
+        const commentPath = `${GRAPH_VERSION_PATH}/${commentSuccessFixture.id}`;
+        const commentQuery = { fields: 'id,hidden', ...appSecretProofQuery() };
+        graphWithAccountToken()
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, commentSuccessFixture)
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { ...commentSuccessFixture, hidden: true })
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { id: commentSuccessFixture.id })
+          .get(commentPath)
+          .query(commentQuery)
+          .reply(200, { hidden: true });
+        const read = () =>
+          readInstagramComment({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramCommentId: commentSuccessFixture.id,
+          });
+
+        expect(await read()).toEqual({ isHidden: false });
+        expect(await read()).toEqual({ isHidden: true });
+        expect(await read()).toEqual({ isHidden: false });
+        await expect(read()).rejects.toMatchObject({ errorClass: 'outage' });
+      });
+
+      test("the Lives on air are read from Meta's live_media answer; its empty paging object → no next page", async () => {
+        z.object({
+          data: z.array(
+            z
+              .object({
+                id: z.string().regex(/^\d+$/),
+                media_type: z.literal('BROADCAST'),
+                media_product_type: z.literal('LIVE'),
+              })
+              .loose(),
+          ),
+          paging: z.object({}).loose(),
+        }).parse(liveMediaSuccessFixture);
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
+          .query({ fields: 'id', limit: '25', ...appSecretProofQuery() })
+          .reply(200, liveMediaSuccessFixture)
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/live_media`)
+          .query(true)
+          .reply(200, { data: [] });
+        const read = () =>
+          listInstagramLiveMedia({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            limit: 25,
+          });
+
+        expect(await read()).toEqual({ items: liveMediaSuccessFixture.data, nextCursor: null });
+        // No Live on air: an empty list, never a failure.
+        expect(await read()).toEqual({ items: [], nextCursor: null });
+      });
+
+      test("the message-access probe: an answer → on; 200 and 10 / 2534077 (unverified, not in Meta's docs) → off; another refusal → unknown; a dead token is thrown", async () => {
+        GraphErrorEnvelopeContractSchema.parse(graphErrorMessageAccessDisabledFixture);
+        GraphErrorEnvelopeContractSchema.parse(graphErrorMessagingUnavailableFixture);
+        const conversationsPath = `${GRAPH_VERSION_PATH}/${APP_USER_ID}/conversations`;
+        const probeQuery = {
+          platform: 'instagram',
+          limit: '1',
+          fields: 'id',
+          ...appSecretProofQuery(),
+        };
+        graphWithAccountToken()
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(200, conversationsSuccessFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(403, graphErrorMessageAccessDisabledFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorMessagingUnavailableFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorOutsideMessagingWindowFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(400, graphErrorRecipientNotFoundFixture)
+          .get(conversationsPath)
+          .query(probeQuery)
+          .reply(401, graphErrorTokenExpiredFixture);
+        recordLoggedText();
+        const probe = () =>
+          probeInstagramMessageAccess({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+          });
+
+        expect(await probe()).toBe('on');
+        expect(await probe()).toBe('off');
+        expect(await probe()).toBe('off');
+        // Code 10 with another subcode is not message access off.
+        expect(await probe()).toBe('unknown');
+        expect(await probe()).toBe('unknown');
+        await expect(probe()).rejects.toMatchObject({ instagramErrorCode: 190 });
+      });
+
+      test("the ad's Instagram post is read from creative.effective_instagram_media_id (a numeric string); no creative or no post → null", async () => {
+        z.object({
+          id: z.string().regex(/^\d+$/),
+          creative: z.object({ effective_instagram_media_id: z.string().regex(/^\d+$/) }).loose(),
+        }).parse(adCreativeSuccessFixture);
+        const adPath = `${GRAPH_VERSION_PATH}/${adCreativeSuccessFixture.id}`;
+        const adQuery = {
+          fields: 'creative{effective_instagram_media_id}',
+          ...appSecretProofQuery(),
+        };
+        graphWithAccountToken()
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, adCreativeSuccessFixture)
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, { id: adCreativeSuccessFixture.id, creative: { id: '120200000000000101' } })
+          .get(adPath)
+          .query(adQuery)
+          .reply(200, { id: adCreativeSuccessFixture.id });
+        const read = () =>
+          readMetaAdInstagramMediaId({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            adId: adCreativeSuccessFixture.id,
+          });
+
+        expect(await read()).toBe(adCreativeSuccessFixture.creative.effective_instagram_media_id);
+        expect(await read()).toBeNull();
+        expect(await read()).toBeNull();
+      });
+    },
+  });
+
   describe('the conversations read (P358)', () => {
     test('reads the newest conversation time with the token in the header, ids and times only', async () => {
       z.object({
@@ -989,6 +1319,55 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         errorClass: 'outage',
       });
     });
+  });
+
+  describeWithHardeningFlags({
+    title: 'the webhook subscription read (WC-25; fix-instagram-automation-test-run IA4)',
+    body: () => {
+      test("Meta's subscribed_apps answer keys each app by app_id: ours is found and its fields read (fix-instagram-automation-test-run IA4)", async () => {
+        z.object({
+          data: z.array(
+            z.object({
+              app_id: z.string().regex(/^\d+$/),
+              subscribed_fields: z.array(z.string().min(1)),
+            }),
+          ),
+        }).parse(subscribedAppsReadFixture);
+        const [ours] = subscribedAppsReadFixture.data;
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, subscribedAppsReadFixture);
+
+        await expect(
+          readInstagramWebhookSubscribedFields({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            appId: String(ours?.app_id),
+          }),
+        ).resolves.toEqual(ours?.subscribed_fields);
+      });
+
+      test("the GET is not in Meta's docs (unverified): no entry of ours, or one without subscribed_fields, reads as nothing subscribed (IA6)", async () => {
+        const [ours] = subscribedAppsReadFixture.data;
+        graphWithAccountToken()
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, { data: [] })
+          .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+          .query(appSecretProofQuery())
+          .reply(200, { data: [{ app_id: ours?.app_id }] });
+        const read = () =>
+          readInstagramWebhookSubscribedFields({
+            encryptedAccessToken: encryptedAccountAccessToken,
+            instagramUserId: APP_USER_ID,
+            appId: String(ours?.app_id),
+          });
+
+        expect(await read()).toEqual([]);
+        expect(await read()).toEqual([]);
+      });
+    },
   });
 
   describe('the writes', () => {

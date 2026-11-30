@@ -263,8 +263,9 @@ function nextReadOrCleared({ candidate, count }: { candidate: SQL; count: SQL })
 /**
  * `app.instagram_comments` reads and writes (feat-instagram-engage routes-final § 1, ROUTE rows R1,
  * R3, R5): route 175's page, one live comment by public id, the webhook intake's once-per-comment
- * insert, the team's reply, hide and delete writes, and the contact erase; the unconfirmed reply and
- * its settle (change-instagram-ux-polish § 4, CM1–CM6).
+ * insert, the team's reply, hide and delete writes, the automation's hide by Meta's comment id
+ * (fix-instagram-automation-test-run IA1), and the contact erase; the unconfirmed reply and its
+ * settle (change-instagram-ux-polish § 4, CM1–CM6).
  *
  * @remarks
  * - **Algorithm:** every read and write is scoped by `organization_id`; the list reads the account's
@@ -448,6 +449,42 @@ export class InstagramCommentRepository {
           commentedAtKeyMatches(comment.commented_at),
         ),
       );
+  }
+
+  /**
+   * The automation hid this comment (fix-instagram-automation-test-run IA1): the account's live
+   * comment with Meta's id, still shown, takes `is_hidden` and `hidden_at`. `false` when no row
+   * changed — a comment not in the inbox (gone after 90 days, never stored) or already hidden.
+   */
+  async markHiddenByInstagramCommentId({
+    organizationId,
+    channelAccountId,
+    instagramCommentId,
+    hiddenAt,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    instagramCommentId: string;
+    hiddenAt: Date;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_comments)
+      .set({
+        is_hidden: true,
+        hidden_at: hiddenAt,
+        updated_at: databaseUpdatedAtTimestamp(instagram_comments.created_at),
+      })
+      .where(
+        and(
+          eq(instagram_comments.organization_id, organizationId),
+          eq(instagram_comments.channel_account_id, channelAccountId),
+          eq(instagram_comments.instagram_comment_id, instagramCommentId),
+          eq(instagram_comments.is_hidden, false),
+          LIVE_COMMENT,
+        ),
+      )
+      .returning({ id: instagram_comments.id });
+    return rows.length > 0;
   }
 
   /**

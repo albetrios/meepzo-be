@@ -46,7 +46,9 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
 - A recipient never waits without a message (7.C.10): its first message is saved through the port in
   the same commit; a message the port refuses at once settles the recipient `skipped` with its reason.
 - The status is her first message's result: `waiting` → `sent` (`sent_at`) · `skipped` · `failed`
-  (with a reason) · `unknown`; a `sent` message N saves message N + 1 while the broadcast is not
+  (with a reason) · `unknown`, and `unknown` → `sent` when its message is proved sent late
+  (fix-instagram-automation-test-run SN4 — a second proof finds her `sent` and changes nothing); a
+  `sent` message N saves message N + 1 while the broadcast is not
   cancelled. Each move adds to the broadcast's numbers in its own commit.
 - Only contacts whose chat is open now are made recipients by the audience piece; the sender checks
   again just before each message (AC-9.5, the broadcast lane — ROUTE row R45).
@@ -57,6 +59,7 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
 ```text
 audience piece (R46's task) or her chat opening (R47's hook) ──► waiting + message 1
 waiting ──► sent · skipped · failed · unknown        (the channel's result save → recordMessageResult)
+unknown ──► sent                                     her message proved sent late (echo, id, tap — SN4)
 waiting ──► skipped (contact_deleted · contact_excluded · opted_out)   her erasure or pause
 waiting ──► skipped (broadcast_cancelled · plan_feature_off)           the end duty's piece (R47)
 skipped · owner_chat ──► waiting (same row, once more)                 her next message (R47)

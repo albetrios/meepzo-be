@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -15,6 +16,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { automationActionPath } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { organizationChannelAccountPath } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -32,6 +34,13 @@ const EMAIL_WORDINGS = [
   'Drop your email',
   'Which email is yours?',
 ];
+
+/** One comment as route 175 answers it — the fields these flows read. */
+interface CommentAnswer {
+  id: string;
+  is_hidden: boolean;
+  automation_reply: { status: string; text: string | null } | null;
+}
 
 /** "Reply like a person" needs three reply lines (AU7, `chk_automations_live_public_reply`). */
 const REPLY_LINES = ['Check your inbox', 'Sent you a DM', 'Look in your DMs'];
@@ -356,6 +365,67 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
         ['hide_comment', commentId],
       ]);
       expect(driver.calls[2]?.body).toMatchObject({ hide: 'true' });
+    });
+
+    describeWithHardeningFlags({
+      title: 'the comment inbox after the automation answered (fix-instagram-automation-test-run)',
+      body: () => {
+        /** Route 175's page of the connected account. */
+        async function listComments(): Promise<CommentAnswer[]> {
+          const response = await injectAuthenticated(app, {
+            method: 'GET',
+            url: testApiPath(`/app/social/instagram/accounts/${flow.account.publicId}/comments`),
+            token: flow.team.editorToken,
+          });
+          expect(response.statusCode).toBe(200);
+          return (response.json() as { data: CommentAnswer[] }).data;
+        }
+
+        it('the log keeps the reply as it was sent and its time; the inbox shows that text (AR2, RC-2)', async () => {
+          const automation = await hidingGuide();
+          const commentId = await riyaComments('GUIDE');
+
+          // Exactly what Instagram took under her comment.
+          const sent = driver.calls.find((call) => call.kind === 'public_reply')?.body.message;
+          expect(sent).toBe('@riya Check your inbox');
+          expect(await flow.logOf({ commentId, automation })).toMatchObject({
+            public_reply_status: 'sent',
+            public_reply_text: sent,
+            public_reply_at: expect.any(Date),
+            hide_status: 'sent',
+          });
+          const [listed] = await listComments();
+          expect(listed?.automation_reply).toMatchObject({ text: sent });
+        });
+
+        it('an automation hide shows the comment hidden; route 178 then unhides it on Instagram (AR6, RC-2, RC-3)', async () => {
+          await hidingGuide();
+          const commentId = await riyaComments('GUIDE');
+
+          const [hidden] = await listComments();
+          expect(hidden).toMatchObject({ is_hidden: true });
+          const unhide = await injectAuthenticated(app, {
+            method: 'POST',
+            url: testApiPath(
+              `/app/social/instagram/accounts/${flow.account.publicId}/comments/${hidden?.id}/unhide`,
+            ),
+            token: flow.team.editorToken,
+          });
+          expect(unhide.statusCode).toBe(200);
+          expect((unhide.json() as { data: CommentAnswer }).data.is_hidden).toBe(false);
+          // Instagram was called: the automation's hide, then the team's unhide.
+          expect(
+            driver.calls
+              .filter((call) => call.kind === 'hide_comment')
+              .map((call) => [call.path, call.body.hide]),
+          ).toEqual([
+            [commentId, 'true'],
+            [commentId, 'false'],
+          ]);
+          const [shown] = await listComments();
+          expect(shown).toMatchObject({ is_hidden: false });
+        });
+      },
     });
 
     it('a hide that fails leaves her DM and the public reply as they are (AC-19.8)', async () => {

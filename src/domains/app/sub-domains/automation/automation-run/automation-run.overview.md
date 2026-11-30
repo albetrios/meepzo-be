@@ -47,8 +47,17 @@ reader (the contact's "what happened").
   contact changes and the waiting messages commit together — a retried event finds its work done
   (`last_instagram_event_key`, or the comment's logs in the last two month parts).
 - **The once rule** (AU22, D13, D65): each way to start has its once key (`buildOnceKey`); a DM already
-  sent for (automation, person, key) → `ignored` · `once_per_post`. The account's "once per person per
-  post" switch off keys by the event's own id.
+  sent for (automation, person, key) → `ignored`, named for the way to start (`onceReasonOf`,
+  fix-instagram-automation-test-run AR4): `once_per_post` (comment, ad comment, Live, shared post),
+  `once_per_story` (story reply, mention, repost), `once_per_day` (keyword DM, starter question, link,
+  default reply), `once_per_mention`, `once_per_ad`, `once_per_person`, `once_per_tag_event`. The
+  account's "once per person per post" switch off keys by the event's own id.
+- **Why nothing started is handed back** (AR4): every `ignored` answer, and a comment logged without
+  a run, carries `ignoredReason` (one of `AUTOMATION_RUN_IGNORED_REASONS` — the once rules, the holds
+  `run_in_progress`, `contact_excluded`, `opted_out`, `contact_deleted`, `automation_not_live`, the
+  comment gates, and the tap / tag / mention cases); the webhook intake stores it as the event's
+  `ignored_reason`. `nothing_matched` and a started or moved run carry `null`. The comment log keeps
+  its own list: a held comment is logged `once_per_post` (or `run_in_progress`).
 - **One open run per automation and person** (AU23, AU37, P100): the open key's insert is the guard; it
   is deleted in the commit that ends the run. An allowed comment (another post, or "every time")
   replaces her open run (`cancelled` · `replaced`, its waiting messages skipped through the port) in the
@@ -56,6 +65,22 @@ reader (the contact's "what happened").
 - **Results** (AU25, AU35): `sent` moves the run on; `unknown` is never sent again by itself — the run
   waits for `any` and only her next message or tap sends that step once more; `failed` fails the run;
   `skipped` cancels it with its reason (`window_closed`, `expired`, …) or fails it.
+- **The comment log's skip reasons** (fix-instagram-automation-test-run AR3): a public reply skipped with a
+  reason of `AUTOMATION_PUBLIC_REPLY_SKIP_REASONS` (every reason a waiting reply can end `skipped`
+  with) keeps `skipped` and that reason; a hide the same with `AUTOMATION_HIDE_SKIP_REASONS` and
+  `hide_skip_reason` (`chk_automation_comment_logs_hide_skipped`, one-way); an expiry (`expired`,
+  `plan_downgrade`, `reply_too_old`) is `expired`; any other skip and every `failed` is `failed` with
+  no reason. `plan_limit` (the 7-day expiry behind the month limit) stays `skipped` · `plan_limit` (D22).
+- **Reply and hide results whatever the run's state** (AR1, AR2): a `public_reply` / `hide_comment`
+  result reaches the comment log for any run that still exists — open, completed, cancelled, failed or
+  expired — before the open-run check every other step keeps; a late result writes the log only and
+  never moves the run. A `sent` reply writes `public_reply_at` and `public_reply_text` — the text exactly
+  as it was sent, which the channel passes with the result (`ChannelMessageResultInput.text`; a reply
+  proved sent late carries none, so the column stays empty).
+- **An automation hide marks the comment hidden** (AR6): a `sent` hide — open run or ended — also calls the
+  channel's comment inbox (`ChannelCommentHidePort.recordAutomationHide`, Instagram's comment service, IA1)
+  with the run's trigger comment id, in the same commit; a comment not in the inbox changes nothing, and the
+  team's unhide (route 178) then works as for any hidden comment.
 - **Counts** (AU27, AC-6.22): `runs_started` at the start, a hello tap `taps`, her first text while the
   run waits for the hello's tap `typed_answers` — per hello version — in the event's commit, through
   `AutomationCountService.increment`; they have no key to a run, so they outlive the part drops.
@@ -86,7 +111,11 @@ or a phone) → `completed` (tags added, D45) · `failed` · `cancelled` (`autom
 `wait_expired`, `contact_deleted`, `contact_excluded`, `opted_out`, `expired`, `window_closed`,
 `replaced`). Step order: hello → (comments: public reply, then hide, after the first DM is `sent`) → her
 tap or any text (a nudge after 60 min when she messaged first) → follow check → follow ask → email →
-phone → messages 1–N (`not_before` = its wait) → tags.
+phone → messages 1–N (`not_before` = its wait) → tags. The follow check asks Meta every run — the
+contact's saved answer never skips it (D5) — and its real answer (`following` / `not_following`) is
+saved on her contact (`recordContactProfile`, `follow_checked_at` = the result's time) in the
+result's unit; a check that could not read the follow saves nothing (fix-instagram-automation-test-run
+AR5).
 
 ## Events
 
@@ -96,7 +125,8 @@ None on the in-process bus. Run events are rows (`app.automation_run_events`).
 
 - A database error propagates: the intake retries the event; nothing of it was written.
 - A channel without a wired sending port throws (`no sending port wired`).
-- A result for a settled message or a run that moved on does nothing.
+- A result for a settled message or a run that moved on does nothing — except a public reply's or hide's,
+  which still writes the comment log (AR1); an erased contact's result writes nothing.
 
 ## Policy constants
 

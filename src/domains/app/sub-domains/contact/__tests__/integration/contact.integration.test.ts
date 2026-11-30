@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { env } from '@/shared/config/env.config.js';
@@ -50,6 +51,7 @@ import {
   readRunRow,
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { captureLogLines } from '@/domains/app/__tests__/e2e/instagram-retention-erasure.helper.js';
+import { createInstagramContactProfileReadTaskHandler } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-contact-profile-read.processor.js';
 
 /**
  * Routes 18–23 of the contacts (routes-final § 3.A, ROUTE R10; launch R8) over HTTP: the list of one
@@ -371,6 +373,91 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         expect(await listedIds('is_following_account=false')).toEqual([notFollowing.public_id]);
         expect(await listedIds()).toContain(neverChecked.public_id);
       });
+
+      it.each([false, true])(
+        'is_following_account: the contacts the profile read checked — true and false listed, a later "not said" keeps the answer (fix-instagram-automation-test-run CT1, CT2; hardening flags on: %s)',
+        async (isOn) => {
+          await withHardeningFlags({
+            isOn,
+            run: async () => {
+              const following = await contactOfTeam();
+              const notFollowing = await contactOfTeam();
+              const neverChecked = await contactOfTeam();
+              const answers = new Map<string, boolean | null>([
+                [following.instagram_user_id!, true],
+                [notFollowing.instagram_user_id!, false],
+                [neverChecked.instagram_user_id!, null],
+              ]);
+              // The profile read's task, its Meta read faked with each person's follow answer.
+              const handler = createInstagramContactProfileReadTaskHandler({
+                services: {
+                  instagramAccountService: {
+                    findWebhookProcessingAccount: async () =>
+                      ({
+                        encryptedAccessToken: 'encrypted-token',
+                        instagramAccount: { organizationId: team.organization.id },
+                      }) as never,
+                  },
+                  contactService: app.appDomain.contactService,
+                },
+                readProfile: async ({ instagramScopedUserId }) => ({
+                  name: null,
+                  username: null,
+                  profilePictureUrl: null,
+                  followerCount: null,
+                  isUserFollowingBusiness: answers.get(instagramScopedUserId) ?? null,
+                }),
+              });
+              const context: InstagramSendTicketContext = {
+                jobId: 'profile-read',
+                runInDatabaseSlot: (callback) => callback(),
+                returnTicket: async () => {
+                  throw new Error('not returned');
+                },
+              };
+              const readProfileOf = (contact: ContactFixtureRow) =>
+                handler.run({
+                  organizationPublicId: team.organization.public_id,
+                  taskInput: {
+                    channelAccountPublicId: account.public_id,
+                    contactPublicId: contact.public_id,
+                  },
+                  context,
+                });
+              for (const contact of [following, notFollowing, neverChecked]) {
+                await readProfileOf(contact);
+              }
+
+              expect(await readContactRow(following.id)).toMatchObject({
+                is_following_account: true,
+                follow_checked_at: expect.any(Date),
+              });
+              expect(await readContactRow(notFollowing.id)).toMatchObject({
+                is_following_account: false,
+                follow_checked_at: expect.any(Date),
+              });
+              expect(await readContactRow(neverChecked.id)).toMatchObject({
+                is_following_account: null,
+                follow_checked_at: null,
+              });
+              expect(await listedIds('is_following_account=true')).toEqual([following.public_id]);
+              expect(await listedIds('is_following_account=false')).toEqual([
+                notFollowing.public_id,
+              ]);
+
+              // A later read where Meta said nothing leaves the known answer and its time.
+              const checkedAt = (await readContactRow(following.id))?.follow_checked_at;
+              answers.set(following.instagram_user_id!, null);
+              await readProfileOf(following);
+              expect(await readContactRow(following.id)).toMatchObject({
+                is_following_account: true,
+                follow_checked_at: checkedAt,
+              });
+              expect(await listedIds('is_following_account=true')).toEqual([following.public_id]);
+            },
+          });
+        },
+      );
 
       it('first_seen_from is inclusive and first_seen_to exclusive', async () => {
         const boundary = new Date('2026-11-10T00:00:00.000Z');
@@ -1220,6 +1307,51 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
 
       expect(dataOf(await tagList())).toEqual([]);
     });
+
+    it.each([false, true])(
+      'shows a new tag and a removal at once, before any fold (fix-instagram-automation-test-run CT3, RC-7; hardening flags on: %s)',
+      async (isOn) => {
+        await withHardeningFlags({
+          isOn,
+          run: async () => {
+            const jordan = await contactOfTeam();
+            const avery = await contactOfTeam();
+            // The read with no fold first: the counts must already be current.
+            const tagsNow = async () =>
+              dataOf(
+                await injectAuthenticated(app, {
+                  method: 'GET',
+                  url: `${CONTACT_TAGS_PATH}?channel_account_id=${account.public_id}`,
+                  token: team.viewerToken,
+                }),
+              );
+
+            await update({ contactPublicId: jordan.public_id, payload: { add_tags: ['vip'] } });
+            await update({
+              contactPublicId: avery.public_id,
+              payload: { add_tags: ['vip', 'brand-new'] },
+            });
+            expect(await tagsNow()).toEqual([
+              { tag: 'vip', contact_count: 2 },
+              { tag: 'brand-new', contact_count: 1 },
+            ]);
+
+            await update({ contactPublicId: avery.public_id, payload: { remove_tags: ['vip'] } });
+            expect(await tagsNow()).toEqual([
+              { tag: 'brand-new', contact_count: 1 },
+              { tag: 'vip', contact_count: 1 },
+            ]);
+
+            // The fold changes nothing the route shows.
+            await foldPendingTagCountDeltas(team.organization.id);
+            expect(await tagsNow()).toEqual([
+              { tag: 'brand-new', contact_count: 1 },
+              { tag: 'vip', contact_count: 1 },
+            ]);
+          },
+        });
+      },
+    );
   });
 
   describe('a read-only plan (D27, AC-4.16)', () => {

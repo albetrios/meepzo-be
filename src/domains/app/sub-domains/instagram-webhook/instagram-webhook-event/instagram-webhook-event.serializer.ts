@@ -1,3 +1,4 @@
+import type { AutomationRunIgnoredReason } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import type {
   InstagramWebhookEventKind,
   InstagramWebhookEventSkipReason,
@@ -17,6 +18,7 @@ interface InstagramWebhookEventSerializableRow {
   event_key: string;
   status: string;
   skip_reason: string | null;
+  ignored_reason: string | null;
   error_message: string | null;
   attempt_count: number;
   next_attempt_at: Date | null;
@@ -38,7 +40,8 @@ interface InstagramWebhookEventSerializableRow {
  *   (WH22), so its `payload` is `null` — or, with `SCALED_SWEEPS_ENABLED`, its stored masked copy
  *   for 72 h (fix-dm-engine-hardening WH4), masked again here (idempotent).
  * - **Failure modes:** none — a pure mapping. The value-list columns are typed as their lists: the
- *   table's CHECKs admit nothing else (D19).
+ *   table's CHECKs admit nothing else (D19) — `ignored_reason` as the run engine's reasons
+ *   (fix-instagram-automation-test-run WH2).
  * - **Side effects:** none; the stored payload is never changed here — a waiting event's raw body
  *   is masked only on the way out (4.B.10).
  * - **Notes:** the internal ids, `last_attempted_at` (the claim's lease) and `request_id` stay
@@ -56,6 +59,7 @@ export function serializeInstagramWebhookEvent(
     event_key: row.event_key,
     status: row.status as InstagramWebhookEventStatus,
     skip_reason: row.skip_reason as InstagramWebhookEventSkipReason | null,
+    ignored_reason: row.ignored_reason as AutomationRunIgnoredReason | null,
     error_message: row.error_message,
     attempt_count: row.attempt_count,
     next_attempt_at: row.next_attempt_at?.toISOString() ?? null,

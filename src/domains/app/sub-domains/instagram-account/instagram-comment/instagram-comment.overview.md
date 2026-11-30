@@ -24,11 +24,12 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
   5-minute retry, the 1-hour cap, the 5-minute match margin and the 4-page read
 - `instagram-comment.repository.ts` — the keyset page (with the post, the contact and the automation's latest public
   reply from `app.automation_comment_logs`), one live comment, the intake's insert-once, the state update, the
-  contact erase step; the unconfirmed save and the settle's due listing (retention handle), claim (`FOR UPDATE SKIP
-  LOCKED`, the cap), read and guarded writes
+  automation's hide by Meta's comment id, the contact erase step; the unconfirmed save and the settle's due listing
+  (retention handle), claim (`FOR UPDATE SKIP LOCKED`, the cap), read and guarded writes
 - `instagram-comment.service.ts` — route 175's read; routes 176–179: the team check, the account, the comment, the
   send access (K4), one direct Meta call, the row saved once Meta answered; route 176's `409
-  instagram_comment_reply_unconfirmed` and its unconfirmed save; the settle's read and record
+  instagram_comment_reply_unconfirmed` and its unconfirmed save; the settle's read and record; `recordAutomationHide`
+  — the run engine's hide (fix-instagram-automation-test-run IA1)
 - `workers/instagram-comment-reply-settle.processor.ts` (+ `.constants.ts`) — the duty `repair-comment-reply-settle`
   on `instagram-sending-repair` (every minute, `runDueDateQueue`, off unless `SENDING_ENABLED`) and the task
   `comment-reply-settle` on `instagram-tasks` (`INSTAGRAM_INTAKE_LOW_PRIORITY`): Meta's `GET /{comment_id}/replies`
@@ -47,6 +48,11 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
   `unconfirmed` — over every stored state — while `unconfirmed_reply_at` is set and less than an hour old (CM2; never
   stored; past the hour it counts as settled wherever it is read — the list, the `answered` filter and route 176's
   `409` check, U-D25).
+- **The automation's hide (IA1):** a hide the automation sent marks the comment hidden (`is_hidden`, `hidden_at`)
+  in the run engine's result commit (the service is Instagram's `ChannelCommentHidePort`, wired as the engine's
+  `commentHidePorts`, AR6), matched by the channel account and Meta's comment id; no Meta call (the sender
+  made it). A comment not in the inbox (its month part dropped after 90 days, never stored), deleted or already
+  hidden (the team's `hidden_at` kept) changes nothing. Route 178 then unhides it on Meta like any hidden comment.
 - **Meta first (K4):** nothing changes in the row unless Meta answered; Meta's `190` breaks the connection
   (`409 instagram_not_connected`), Meta down or busy is `503 instagram_unavailable` with `Retry-After`.
 - **Never twice:** a reply Meta may have taken (`no_answer`) is kept unconfirmed and answers `200` with the comment

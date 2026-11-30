@@ -1,6 +1,16 @@
+import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
+import {
+  INSTAGRAM_SEND_SLOW_QUEUE_NAME,
+  instagramSendLaneTurnJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import {
   META_GRAPH_BASE_URL,
@@ -168,6 +178,76 @@ describe('Instagram message-access check (route 154)', () => {
     expect(
       (await readLaneRows(account.internalId)).every((lane) => lane.stop_reason === null),
     ).toBe(true);
+  });
+
+  describeWithHardeningFlags({
+    title: 'an `on` answer starts the lanes’ turns (fix-instagram-automation-test-run IA3; RC-6)',
+    body: () => {
+      it('after an `off`, the `on` answer ends the stop and adds the slow lane’s turn ticket at once — no repair', async () => {
+        const account = await connectOne();
+        probe(account.instagramUserId).reply(403, graphError(200));
+        expect((await check(account.id)).statusCode).toBe(200);
+        await ageLastCheck(account.internalId);
+        probe(account.instagramUserId).reply(200, { data: [] });
+
+        const on = await check(account.id);
+
+        expect(dataOf(on)).toMatchObject({ status: 'on', is_from_meta: true });
+        const lanes = await readLaneRows(account.internalId);
+        const slow = lanes.find((lane) => lane.lane === 'slow');
+        expect(slow).toMatchObject({ state: 'ready', stop_reason: null });
+        expect(slow?.next_run_at).not.toBeNull();
+        const queue = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        try {
+          const jobIds = lanes
+            .filter((lane) => lane.lane !== 'fast')
+            .map((lane) =>
+              instagramSendLaneTurnJobId({
+                lane: lane.lane as 'slow' | 'reply' | 'broadcast',
+                channelAccountPublicId: account.id,
+                turnNumber: Number(lane.turn_number),
+              }),
+            );
+          const slowJobId = instagramSendLaneTurnJobId({
+            lane: 'slow',
+            channelAccountPublicId: account.id,
+            turnNumber: Number(slow?.turn_number),
+          });
+          expect(await queue.getJob(slowJobId)).toBeDefined();
+          // Only this test's own jobs: other suites can leave jobs on the shared test queue.
+          for (const jobId of jobIds) await (await queue.getJob(jobId))?.remove();
+        } finally {
+          await queue.close();
+        }
+      });
+
+      it('an `on` answer that ends no stop (a repeat check) leaves idle lanes idle — no empty turn', async () => {
+        const account = await connectOne();
+        const before = await readLaneRows(account.internalId);
+        probe(account.instagramUserId).reply(200, { data: [] });
+
+        expect(dataOf(await check(account.id))).toMatchObject({ status: 'on', is_from_meta: true });
+        // The stored answer within 60 s takes the same path, with no Meta call.
+        expect(dataOf(await check(account.id))).toMatchObject({
+          status: 'on',
+          is_from_meta: false,
+        });
+
+        const after = (await readLaneRows(account.internalId)).filter((row) => row.lane !== 'fast');
+        expect(after.length).toBeGreaterThan(0);
+        for (const lane of after) {
+          const earlier = before.find((row) => row.lane === lane.lane);
+          expect(lane, lane.lane).toMatchObject({
+            state: earlier?.state ?? lane.state,
+            next_run_at: earlier?.next_run_at ?? null,
+            turn_number: earlier?.turn_number ?? lane.turn_number,
+          });
+        }
+      });
+    },
   });
 
   it('answers the stored result within 60 seconds without calling Meta', async () => {

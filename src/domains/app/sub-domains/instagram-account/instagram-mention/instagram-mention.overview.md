@@ -44,7 +44,9 @@ repair — a mention stored without its text read again up to 3 times.
   `from{id,username}` — unverified, owner test EO1), with the account's usage recorded (skipped when Meta's usage
   says wait); Meta down or busy is tried again while the event has tries left; a refusal (or the last try) stores the
   row with `is_text_read = false` and its first repair read due 15 minutes after the mention; only Meta's 190 breaks
-  the account.
+  the account. An answer without `mentioned_media` / `mentioned_comment` is "Meta gave nothing": the reader answers
+  `null` and the row is stored `is_text_read = false` with no text, no writer and no contact
+  (fix-instagram-automation-test-run IA5, WH4).
 - **The text repair** (MN4–MN6, WC-4): up to 3 more reads, due +15 min, +2 h and +24 h after the mention (a late
   read keeps the gap from now), counted in `text_reread_count`; Meta usage ≥ 80 % moves a read 15 minutes on without
   counting; after the third, `next_text_read_at` is `NULL` and the list keeps "open on Instagram"; a 190 breaks the

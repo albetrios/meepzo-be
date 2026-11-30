@@ -11,8 +11,12 @@ every other sub-domain (Instagram account, webhook, sending) reach Meta only thr
 sibling folder (`channel-connection-<provider>/`).
 
 - [`meta-graph.client.ts`](meta-graph.client.ts) — every Graph call: the post and story lists, one post, the webhook
-  subscription (`subscribed_apps`), direct messages and private replies (`/messages`), public comment replies
-  (`/replies`), a person's profile with the follow check, and the Unified Login reads of a connection's token —
+  subscription (`subscribed_apps` — the read finds our app by each entry's `app_id`, as Meta answers, then by `id`;
+  fix-instagram-automation-test-run IA4), direct messages and private replies (`/messages`), public comment replies
+  (`/replies`), a person's profile with the follow check, the account and post insights — the audience read
+  (`follower_demographics`) sends the `timeframe` Meta documents as required for it (the caller's, the daily snapshot's
+  `last_30_days`; fix-instagram-automation-test-run R21, D26) with `period=lifetime` and `metric_type=total_value` —,
+  and the Unified Login reads of a connection's token —
   `GET /me?fields=client_business_id`, `/me/assigned_instagram_accounts`, `/me/permissions` (falling back to
   `/debug_token`'s `scopes` with the app token when it names nothing or Meta refuses it — the one call whose customer
   token rides the query, as Meta documents it; fix-meta-unified-login F1), `/me/adaccounts` and an ad account's ads. Moved here from the retired `infrastructure/social/` folder (reuse rule — moved, never copied).
@@ -90,3 +94,7 @@ sibling folder (`channel-connection-<provider>/`).
 - **Throttled** → `throttled` with `retryAfterMs`, and the usage reading of that answer reaches the recorder.
 - **Settings unset** → 503 before any call.
 - **Contract tests**: `src/tests/contract/meta-graph.contract.test.ts` pins the wire shapes with nock.
+  Each reader's fixture cites the Meta page it copies and the day it was read; a field the code reads that Meta does
+  not document — `mentioned_comment.username`, `mentioned_media.permalink`, the comments edge's paging, the
+  message-access codes 200 and 10 / 2534077, the `GET subscribed_apps` answer — is marked **unverified** there and
+  in the reader's TSDoc, and its test proves the reader copes without it (fix-instagram-automation-test-run IA6).

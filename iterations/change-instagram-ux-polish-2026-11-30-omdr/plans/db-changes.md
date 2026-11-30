@@ -1,7 +1,7 @@
 # DB changes — change-instagram-ux-polish-2026-11-30-omdr
 
-Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 1–3 draft (proposals; Step 4 answers
-and the route review may change them).
+Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 4 — every RED answered (the route review may still
+change details).
 
 No new table. Four existing tables change; every change is additive.
 
@@ -28,10 +28,9 @@ erDiagram
   permission, so route 153 and the sweep stop treating insights as allowed.
 - **Table:** `app.channel_accounts` (existing).
 - **Sources:** BRIEF.md:8; `channel-account.service.ts:1857`; `channel-account.schema.ts:89-91`.
-- **Added / Replaced:** proposal — the refusal recorded on the account's permission list (the insights permission removed
-  from `scopes`, `scopes_read_at` set — the column exists and is never written today); or a field of its own. *Pending
-  your answer (Step 4).*
-- **Open:** where the refusal is kept; what clears it (a reconnect that grants the permission).
+- **Added / Replaced:** the refusal recorded on the account's permission list — the insights permission removed from
+  `scopes`, `scopes_read_at` set (the column exists and is never written today) ([U-D7](decisions.md)). No new column.
+- **Open:** none — a reconnect that grants the permission rewrites the list.
 
 ```mermaid
 erDiagram
@@ -48,7 +47,7 @@ erDiagram
 - **Table:** `app.instagram_insight_snapshots` (existing, split by month).
 - **Sources:** BRIEF.md:12; `instagram-insight.schema.ts:28-81`.
 - **Added / Replaced:** none — the once-per-day unique key already makes a late day an upsert.
-- **Open:** how many days back (Step 4).
+- **Open:** none — up to 7 ended days back, the account only ([U-D8](decisions.md)).
 
 ## Stage 2 — mentions (U4, U5)
 
@@ -58,7 +57,7 @@ erDiagram
 - **Table:** `app.contacts` (existing).
 - **Sources:** BRIEF.md:15; `contact.service.ts:1309-1340`; `contact.constants.ts:70-75`.
 - **Added / Replaced:** none to the shape — `came_in_via` already allows `mention` (`20261128110300`).
-- **Open:** the author's Instagram user id (Step 4).
+- **Open:** none — the author's id is read on the mention read; without it, no contact ([U-D9](decisions.md)).
 
 ### instagram_mention — the author and the text re-read (U4, U5)
 
@@ -66,7 +65,7 @@ erDiagram
 - **Table:** `app.instagram_mentions` (existing, split by month, 90 days).
 - **Sources:** BRIEF.md:15, :18; `instagram-mention.schema.ts:34-67`.
 - **Added / Replaced:** a count of text reads and when the next may run (proposal).
-- **Open:** how many reads (Step 4).
+- **Open:** none — up to 3 more reads ([U-D12](decisions.md)).
 
 ```mermaid
 erDiagram
@@ -91,7 +90,7 @@ erDiagram
 - **Sources:** BRIEF.md:21; `instagram-comment.schema.ts:64-68`, `:144-163`.
 - **Added / Replaced:** `reply_state` gains `unconfirmed`; the reply's text and when it is next checked are kept until it
   settles (proposal).
-- **Open:** how it settles, how long, what the team may do meanwhile (Step 4).
+- **Open:** none — up to 3 reads over about 15 minutes; a second reply refused meanwhile ([U-D10](decisions.md)).
 
 ```mermaid
 erDiagram

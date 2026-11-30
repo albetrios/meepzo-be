@@ -1,6 +1,6 @@
 # Route changes — change-instagram-ux-polish-2026-11-30-omdr
 
-Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 1–3 draft (proposals).
+Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 4 — every RED answered (proposals until the route review).
 
 No new route. Every change is additive on the same major version (`/api/v1`).
 

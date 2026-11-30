@@ -58,7 +58,7 @@ erDiagram
 - **Table:** `app.contacts` (existing).
 - **Sources:** BRIEF.md:15; `contact.service.ts:1309-1340`; `contact.constants.ts:70-75`.
 - **Added / Replaced:** none to the shape — `came_in_via` already allows `mention` (`20261128110300`); it is written by
-  her first run, as for every contact today (open question MNQ2 in the route review).
+  her first run, as for every contact today ([U-D19](decisions.md)).
 - **Open:** none — the author's id is read on the mention read; without it, no contact ([U-D9](decisions.md)).
 
 ### instagram_mention — the author and the text re-read (U4, U5)

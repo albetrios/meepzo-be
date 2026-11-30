@@ -9,7 +9,7 @@
 | Opened | 2026-11-30 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | ready-for-approval |
+| Status | approved |
 | Summary | Fix the Instagram rough edges users hit after inbox, engage and insights: the real reset date, a reconnect prompt for a refused insights permission, missed insight days filled, mentions from new people, mention text re-read, unconfirmed comment replies, paced live reads (U1–U6, U9) |
 | Drop placed | 2026-11-30 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/ux-polish-intake |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-11-30 · planning → ready-for-approval · — · Claude
+- 2026-11-30 · ready-for-approval → approved · — · Claude

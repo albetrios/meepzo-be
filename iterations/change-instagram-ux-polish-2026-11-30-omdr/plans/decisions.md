@@ -24,3 +24,4 @@ default, still open), `SCOPE` (a scope decision during implementation).
 | U-D17 | Route review — sub-domain 4, Instagram comment (CM1–CM6) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
 | U-D18 | Route review — sub-domain 5, Instagram media (MD1–MD4) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
 | U-D19 | MNQ2 — when a mention contact's `came_in_via` is written | by her first run only · at creation as `mention` | **by her first run only**, as for every contact today — a mention contact with no run shows none | 2026-11-30 | user | RED |
+| U-D20 | Plan approval | approve · change | **approved** — kickoff under the user's /goal: complete every row, freeze, then push; afterwards update every doc the latest code affects | 2026-11-30 | user | RED |

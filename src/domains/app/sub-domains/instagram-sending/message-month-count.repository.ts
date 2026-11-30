@@ -14,11 +14,17 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { message_month_counts } from './message-month-count.schema.js';
 import { MESSAGE_MONTH_COUNT_SLOTS } from './instagram-sending.constants.js';
 
-/** One organization's month as Postgres reads it in the organization's time zone (SN15). */
+/**
+ * One organization's current count as Postgres reads it in the organization's time zone (SN15): the
+ * calendar month, or the quota period with `BILLING_PERIOD_COUNTERS_ENABLED`.
+ */
 export interface MessageMonthCountRead {
-  /** The 1st of this month, `YYYY-MM-DD`. */
+  /** The count's start, `YYYY-MM-DD` — the 1st of this month, or the quota period's start. */
   monthStart: string;
-  /** The 1st of next month, `YYYY-MM-DD` — when the count starts again. */
+  /**
+   * When the count starts again, `YYYY-MM-DD` — the next 1st, or the quota period's end with
+   * `BILLING_PERIOD_COUNTERS_ENABLED`.
+   */
   resetsOn: string;
   /** The sum of the month's 16 slots. */
   used: number;

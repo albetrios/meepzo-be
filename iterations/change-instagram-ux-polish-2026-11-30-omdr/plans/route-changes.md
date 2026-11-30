@@ -26,22 +26,22 @@ Route 180 (the mention list) keeps its contract: a blank mention fills in later 
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-3 | CHANGED (behaviour only) — after Meta refused the permission, `insights` answers `permission_not_granted` with `fix: reconnect`; the answer's shape is unchanged | GET | `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` | `channel-account:read` | capabilities (route 153) | BRIEF.md:8 | GET `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` · R2 `feat(app): ux-polish R2` ([AS-BUILT R2](../AS-BUILT.md#rows)) |
+| RC-3 | CHANGED (behaviour only) — after Meta refused the permission, `insights` answers `permission_not_granted` with `fix: reconnect`; the answer's shape is unchanged | GET | `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` | `channel-account:read` | capabilities (route 153) | BRIEF.md:8 | GET `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` · R2 `dc50443e` ([AS-BUILT R2](../AS-BUILT.md#rows)) |
 
 ## Comments (U6)
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-4 | CHANGED — `reply_state` may be `unconfirmed`; a new field `unconfirmed_reply` (`{ text, at }` or null); the `answered` filter accepts `unconfirmed` | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-comment read | the comment inbox (route 175) | BRIEF.md:21 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` · R4 `feat(app): ux-polish R4` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
-| RC-5 | CHANGED — no answer from Meta → 200 with the comment `unconfirmed`; a second reply meanwhile → `409 instagram_comment_reply_unconfirmed`; the same key's replay still returns the first 200 | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md:21 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` · R4 `feat(app): ux-polish R4` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
+| RC-4 | CHANGED — `reply_state` may be `unconfirmed`; a new field `unconfirmed_reply` (`{ text, at }` or null); the `answered` filter accepts `unconfirmed` | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-comment read | the comment inbox (route 175) | BRIEF.md:21 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` · R4 `c5093bed` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
+| RC-5 | CHANGED — no answer from Meta → 200 with the comment `unconfirmed`; a second reply meanwhile → `409 instagram_comment_reply_unconfirmed`; the same key's replay still returns the first 200 | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md:21 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` · R4 `c5093bed` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
 
 ## Live Meta reads (U9)
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED — records Meta usage; a pace wait → 503 `instagram_unavailable` + Retry-After | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` | instagram-account read | the post picker (route 13) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
-| RC-7 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` | instagram-account read | the story picker (route 14) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
-| RC-8 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` | instagram-account read | tagged media (route 181) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
+| RC-6 | CHANGED — records Meta usage; a pace wait → 503 `instagram_unavailable` + Retry-After | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` | instagram-account read | the post picker (route 13) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` · R5 `59e2acbe` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
+| RC-7 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` | instagram-account read | the story picker (route 14) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` · R5 `59e2acbe` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
+| RC-8 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` | instagram-account read | tagged media (route 181) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` · R5 `59e2acbe` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
 
 ## Before → after
 

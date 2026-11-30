@@ -8,6 +8,7 @@ import {
   index,
   pgPolicy,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -27,6 +28,7 @@ import {
   INSTAGRAM_MENTION_MEDIA_TYPE_MAX_LENGTH,
   INSTAGRAM_MENTION_SOURCES,
   INSTAGRAM_MENTION_TEXT_MAX_CHARACTERS,
+  INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT,
 } from './instagram-mention.constants.js';
 
 /** The columns of `app.instagram_mentions` (routes-final § 2.3), as the table is built from them. */
@@ -45,11 +47,14 @@ const instagramMentionColumns = {
   instagram_media_id: varchar('instagram_media_id', { length: INSTAGRAM_ID_MAX_LENGTH }).notNull(),
   /** Meta's id of the comment — exactly when `source` is `comment`. */
   instagram_comment_id: varchar('instagram_comment_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
-  /** The person when she is already a contact of the account (a contact is erased in place, CT7). */
+  /**
+   * The person's contact: one that already exists, or the one her mention made when Meta named her
+   * (change-instagram-ux-polish MN2). A contact is erased in place (CT7).
+   */
   contact_id: bigint('contact_id', { mode: 'number' }),
   /** Personal data — emptied by the contact erase (IM5). */
   mentioned_by_username: varchar('mentioned_by_username', { length: CONTACT_USERNAME_MAX_LENGTH }),
-  /** Personal data — emptied by the contact erase (IM5). */
+  /** The writer's Instagram user id when Meta named it (MN1). Personal data — emptied by the contact erase (IM5). */
   mentioned_by_instagram_user_id: varchar('mentioned_by_instagram_user_id', {
     length: INSTAGRAM_ID_MAX_LENGTH,
   }),
@@ -57,6 +62,16 @@ const instagramMentionColumns = {
   text: text('text'),
   /** Whether Meta answered the text read (IM2); `false` keeps the row with no text. */
   is_text_read: boolean('is_text_read').notNull().default(false),
+  /**
+   * The text repair's reads done, 0–{@link INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT}
+   * (change-instagram-ux-polish MN4, WC-4) — the intake's own read is not counted.
+   */
+  text_reread_count: smallint('text_reread_count').notNull().default(0),
+  /**
+   * When the repair's next text read is due; `NULL` = none due (the text read, the reads given up,
+   * the person erased — MN7). Never set while `is_text_read`.
+   */
+  next_text_read_at: timestamp('next_text_read_at', { withTimezone: true }),
   permalink: text('permalink'),
   media_type: varchar('media_type', { length: INSTAGRAM_MENTION_MEDIA_TYPE_MAX_LENGTH }),
   /**
@@ -110,6 +125,10 @@ function instagramMentionKeysAndIndexes(table: InstagramMentionTableColumns) {
     index('idx_instagram_mentions_contact')
       .on(table.organization_id, table.contact_id)
       .where(sql`${table.contact_id} IS NOT NULL`),
+    // The text repair's oldest-due-first listing across organizations (MN4, WC-4).
+    index('idx_instagram_mentions_text_reread_due')
+      .on(table.next_text_read_at, table.organization_id)
+      .where(sql`${table.next_text_read_at} IS NOT NULL`),
   ];
 }
 
@@ -143,6 +162,15 @@ function instagramMentionChecks(table: InstagramMentionTableColumns) {
     ),
     // No text without a read.
     check('chk_instagram_mentions_text_read', sql`${table.is_text_read} OR ${table.text} IS NULL`),
+    // The text repair reads at most 3 times, and never a read text (MN4).
+    check(
+      'chk_instagram_mentions_text_reread_count',
+      sql`${table.text_reread_count} BETWEEN 0 AND ${sqlLiteral(INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT)}`,
+    ),
+    check(
+      'chk_instagram_mentions_text_reread_due',
+      sql`${table.next_text_read_at} IS NULL OR NOT ${table.is_text_read}`,
+    ),
   ];
 }
 
@@ -156,8 +184,11 @@ function instagramMentionChecks(table: InstagramMentionTableColumns) {
  *   (`INSTAGRAM_MENTION_KEEP_DAYS`, E-D3): the shared partition upkeep makes and drops the parts.
  * - **Keys:** the account `(organization_id, channel_account_id)` RESTRICT (an account is revoked,
  *   never deleted); the contact `(organization_id, contact_id)` RESTRICT (CT7: erased in place).
- * - **One writer:** the webhook mention processing (WC-3, K1) — once per media and comment (a look-up before the insert, whatever the time).
- *   Text never reaches a log (K2).
+ * - **Writers:** the webhook mention processing (WC-3, K1) — once per media and comment (a look-up
+ *   before the insert, whatever the time) — and the text repair (change-instagram-ux-polish MN4,
+ *   WC-4: `next_text_read_at` due → one more read, at most 3, then given up; the listing reads through
+ *   the retention arm, the claim and the write in the organization's own context). Text never
+ *   reaches a log (K2).
  * - **RLS:** the organization policy plus the retention sweep arm in `USING` only (K3).
  */
 export const instagram_mentions = appSchema

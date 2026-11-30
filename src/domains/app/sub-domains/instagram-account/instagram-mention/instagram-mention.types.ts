@@ -84,9 +84,13 @@ export interface InstagramMentionIntake {
   instagramMediaId: string;
   /** Exactly for a `comment` mention. */
   instagramCommentId: string | null;
-  /** Her contact when she is already one of the account (matched by username). */
+  /**
+   * Her contact: the one her mention made or touched when Meta named her (change-instagram-ux-polish
+   * MN2), else the one that already exists by username; `null` without either.
+   */
   contactId: number | null;
   mentionedByUsername: string | null;
+  /** The writer's Instagram user id when Meta named it (MN1). */
   mentionedByInstagramUserId: string | null;
   /** `null` when Meta's read failed or sent none. */
   text: string | null;
@@ -95,4 +99,18 @@ export interface InstagramMentionIntake {
   permalink: string | null;
   mediaType: string | null;
   mentionedAt: Date;
+}
+
+/**
+ * What one text repair read found (change-instagram-ux-polish MN4, MN5): Meta's answer and her live
+ * contact by then, when one exists.
+ */
+export interface InstagramMentionTextRead {
+  text: string | null;
+  username: string | null;
+  authorInstagramUserId: string | null;
+  permalink: string | null;
+  mediaType: string | null;
+  /** Her live contact by then (by her id, else her username) — linked, never created (MN5). */
+  contactId: number | null;
 }

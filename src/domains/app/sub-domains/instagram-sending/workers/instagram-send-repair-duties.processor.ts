@@ -67,6 +67,8 @@ import {
   INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
   runInstagramMissedCommentSweepDuty,
 } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.js';
+import { INSTAGRAM_MENTION_TEXT_REREAD_DUTY_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.constants.js';
+import { runInstagramMentionTextRereadDuty } from '@/domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.js';
 
 /**
  * ROUTE row R47's repair duties on the sending repair queue `instagram-sending-repair`
@@ -76,8 +78,8 @@ import {
  * tag events' pick-up (WC-27) and the open-run key repair (WC-67); the team inbox's upkeep
  * (feat-instagram-inbox WC-6, WC-10–WC-12); fix-dm-engine-hardening R5's tag-count fold, R11's
  * bulk-action resume (WC-12), R12's audience resume (WC-11), R13's 7-day run expiry (WC-13, moved
- * here from its hourly queue) and R14's due-date missed-comment sweep (WC-14, moved here from the
- * intake queue's 30-minute job).
+ * here from its hourly queue), R14's due-date missed-comment sweep (WC-14, moved here from the
+ * intake queue's 30-minute job) and change-instagram-ux-polish R3's mention text repair (WC-4).
  *
  * @remarks
  * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
@@ -101,6 +103,8 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   BROADCAST_AUDIENCE_RESUME: BROADCAST_AUDIENCE_RESUME_DUTY_JOB_NAME,
   RUN_WAIT_EXPIRY: AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
   MISSED_COMMENT_SWEEP: INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
+  /** The mention text repair (change-instagram-ux-polish WC-4 — ROUTE row R3). */
+  MENTION_TEXT_REREAD: INSTAGRAM_MENTION_TEXT_REREAD_DUTY_JOB_NAME,
   /** The team inbox's upkeep (feat-instagram-inbox WC-6, WC-10–WC-12 — ROUTE row R11). */
   INBOX_UPKEEP: INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
 } as const;
@@ -108,8 +112,8 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
 /**
  * The duties that work no send ticket (the tag pick-up, the tag-count fold, the open-run keys, the
  * bulk-action resume, the 7-day run expiry, the missed-comment sweep — whose looks ask the gate
- * themselves — and the inbox upkeep): they run with sending off too, so their round skips the
- * sending gate.
+ * themselves — the mention text repair — off itself unless `SENDING_ENABLED` — and the inbox
+ * upkeep): their round skips the sending gate.
  *
  * @remarks
  * Notes: every other duty asks `mayTakeTickets` first (R37).
@@ -122,6 +126,7 @@ const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MENTION_TEXT_REREAD,
 ]);
 
 /**
@@ -247,6 +252,12 @@ function dutyWork({
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP:
       return (context) =>
         runInstagramMissedCommentSweepDuty({
+          context,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MENTION_TEXT_REREAD:
+      return (context) =>
+        runInstagramMentionTextRereadDuty({
           context,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });

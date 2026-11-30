@@ -760,7 +760,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({
           fields:
-            'mentioned_media.media_id(17900000000000005){caption,username,timestamp,permalink,media_type}',
+            'mentioned_media.media_id(17900000000000005){caption,username,timestamp,permalink,media_type,owner{id}}',
           ...appSecretProofQuery(),
         })
         .reply(200, {
@@ -772,6 +772,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
             timestamp: '2026-11-28T09:00:00+0000',
             permalink: 'https://www.instagram.com/p/MariaPost/',
             media_type: 'IMAGE',
+            owner: { id: '17841400000000777' },
           },
         });
 
@@ -787,11 +788,13 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         timestamp: new Date('2026-11-28T09:00:00.000Z'),
         permalink: 'https://www.instagram.com/p/MariaPost/',
         mediaType: 'image',
+        authorInstagramUserId: '17841400000000777',
       });
     });
 
-    test("the mentioned comment is read through the account's mentioned_comment field; no field → all null", async () => {
-      const fields = 'mentioned_comment.comment_id(17800000000000005){text,username,timestamp}';
+    test("the mentioned comment is read through the account's mentioned_comment field with its writer; no field → all null", async () => {
+      const fields =
+        'mentioned_comment.comment_id(17800000000000005){text,username,timestamp,from{id,username}}';
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({ fields, ...appSecretProofQuery() })
@@ -802,6 +805,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
             text: 'cc @acme.shop',
             username: 'maria.makes',
             timestamp: '2026-11-28T09:05:00+0000',
+            from: { id: '17841400000000777', username: 'maria.makes' },
           },
         });
       graphWithAccountToken()
@@ -821,6 +825,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         timestamp: new Date('2026-11-28T09:05:00.000Z'),
         permalink: null,
         mediaType: null,
+        authorInstagramUserId: '17841400000000777',
       });
       expect(await read()).toEqual({
         text: null,
@@ -828,6 +833,7 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         timestamp: null,
         permalink: null,
         mediaType: null,
+        authorInstagramUserId: null,
       });
     });
 

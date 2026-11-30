@@ -683,6 +683,18 @@ export interface InstagramMentionGraphText {
   permalink: string | null;
   /** The media's type, lower case (a caption mention only). */
   mediaType: string | null;
+  /**
+   * The writer's Instagram user id — the caption's `owner.id`, the comment's `from.id`
+   * (change-instagram-ux-polish MN1, ⚠️ unverified, owner test EO1); `null` when Meta sent none or
+   * one that is not digits (the shared `INSTAGRAM_ID_*` rule).
+   */
+  authorInstagramUserId: string | null;
+}
+
+/** The `id` of a Graph object field (`owner`, `from`) when it is an Instagram id (digits), else `null`. */
+function readAnswerInstagramId(value: unknown): string | null {
+  const id = readAnswerText(readAnswerObject(value).id);
+  return id !== null && INSTAGRAM_ID_REGEX.test(id) ? id : null;
 }
 
 /** A Graph time as a `Date`, or `null` when absent or unreadable. */
@@ -698,7 +710,9 @@ function readAnswerTime(value: unknown): Date | null {
  * feat-instagram-engage IM2) — once, at intake.
  *
  * @remarks
- * - **Algorithm:** one call asking `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type}`.
+ * - **Algorithm:** one call asking
+ *   `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type,owner{id}}` —
+ *   `owner{id}` names the writer (change-instagram-ux-polish MN1).
  * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_media` → all `null`.
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ the field shape is unverified against Meta under Unified Login (owner test EO1);
@@ -719,7 +733,7 @@ export async function readInstagramMentionedMedia({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
-      fields: `mentioned_media.media_id(${instagramMediaId}){caption,username,timestamp,permalink,media_type}`,
+      fields: `mentioned_media.media_id(${instagramMediaId}){caption,username,timestamp,permalink,media_type,owner{id}}`,
     },
     requestId,
     recordUsage,
@@ -731,6 +745,7 @@ export async function readInstagramMentionedMedia({
     timestamp: readAnswerTime(media.timestamp),
     permalink: readAnswerText(media.permalink),
     mediaType: readAnswerText(media.media_type)?.toLowerCase() ?? null,
+    authorInstagramUserId: readAnswerInstagramId(media.owner),
   };
 }
 
@@ -739,7 +754,9 @@ export async function readInstagramMentionedMedia({
  * feat-instagram-engage IM2) — once, at intake.
  *
  * @remarks
- * - **Algorithm:** one call asking `mentioned_comment.comment_id({comment_id}){text,username,timestamp}`.
+ * - **Algorithm:** one call asking
+ *   `mentioned_comment.comment_id({comment_id}){text,username,timestamp,from{id,username}}` —
+ *   `from` names the writer (change-instagram-ux-polish MN1); `username`, else `from.username`.
  * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → all `null`.
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open.
@@ -759,7 +776,7 @@ export async function readInstagramMentionedComment({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
-      fields: `mentioned_comment.comment_id(${instagramCommentId}){text,username,timestamp}`,
+      fields: `mentioned_comment.comment_id(${instagramCommentId}){text,username,timestamp,from{id,username}}`,
     },
     requestId,
     recordUsage,
@@ -767,10 +784,12 @@ export async function readInstagramMentionedComment({
   const comment = answer.mentioned_comment ?? {};
   return {
     text: readAnswerText(comment.text),
-    username: readAnswerText(comment.username),
+    username:
+      readAnswerText(comment.username) ?? readAnswerText(readAnswerObject(comment.from).username),
     timestamp: readAnswerTime(comment.timestamp),
     permalink: null,
     mediaType: null,
+    authorInstagramUserId: readAnswerInstagramId(comment.from),
   };
 }
 

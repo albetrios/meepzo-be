@@ -174,7 +174,8 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    every row uses the **due-date queue** (`due-date-queue.util.ts`, fix-dm-engine-hardening K11): rows
    due by the database's clock, oldest first after a `(due, id)` cursor, each organization's piece
    re-checked and taken `FOR UPDATE SKIP LOCKED` in its own context, pieces until the repair duty's
-   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`).
+   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`,
+   `repair-mention-text-reread`).
 4. **A cross-tenant sweep reads under `runGlobalRetentionWorkerJob`** and adds its jobs after the
    context closes.
 5. **Keep `SCHEDULER_ENABLED=true` on every worker service.** Each process registers only the crons

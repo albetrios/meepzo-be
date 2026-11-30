@@ -910,11 +910,13 @@ Table app.instagram_mentions {
   mentioned_at timestamptz [not null]
   mentioned_by_instagram_user_id varchar(64)
   mentioned_by_username varchar(64)
+  next_text_read_at timestamptz
   organization_id bigint [not null]
   permalink text
   public_id varchar(28) [not null]
   source varchar(10) [not null]
   text text
+  text_reread_count smallint [not null]
   indexes {
     (id, mentioned_at) [pk]
   }

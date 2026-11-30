@@ -70,6 +70,11 @@ erDiagram
   is due; set at intake for a row with no text, back-filled for existing rows with no text, cleared by the contact
   erase); two checks and a due-listing index, in a migration of their own.
 - **Open:** none — up to 3 more reads ([U-D12](decisions.md)).
+- **Built (R3):** `app.instagram_mentions.text_reread_count` and `.next_text_read_at`, index
+  `idx_instagram_mentions_text_reread_due`, checks `chk_instagram_mentions_text_reread_count` and
+  `chk_instagram_mentions_text_reread_due` — migrations `20261130035930_app_instagram_mentions_text_reread.sql` (the
+  columns, the back-fill, the index) and `20261130035931_app_instagram_mentions_text_reread_checks.sql` (the checks);
+  `contact_id` and `mentioned_by_instagram_user_id` unchanged in shape ([AS-BUILT R3](../AS-BUILT.md#rows)).
 
 ```mermaid
 erDiagram

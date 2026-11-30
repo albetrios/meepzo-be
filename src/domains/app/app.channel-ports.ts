@@ -152,11 +152,13 @@ export interface ChannelBroadcastMessageResultInput {
  * map: `comment` → `comment` (an ad's carries its `ad_id`), `live_comment`, `message`, `postback`,
  * `ice_breaker` → `starter_question`, `story_reply`, `story_mention`, `shared_post`, `referral` (its
  * `ref` code or `ad_id`), `reaction`, an echo the owner typed → `owner_message`; `edit` and
- * `unknown` never cross.
+ * `unknown` never cross. `mention` is a caption or comment @mention whose writer Meta named
+ * (change-instagram-ux-polish MN2): public like a comment — it opens no chat window.
  */
 export type ChannelInboundEventKind =
   | 'comment'
   | 'live_comment'
+  | 'mention'
   | 'message'
   | 'postback'
   | 'starter_question'

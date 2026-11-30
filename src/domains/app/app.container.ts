@@ -73,6 +73,8 @@ import {
 import { INSTAGRAM_MISSED_COMMENT_CHECK_JOB_NAME } from './sub-domains/instagram-webhook/workers/instagram-missed-comment-check.constants.js';
 import { INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { createInstagramInsightSnapshotTaskHandler } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
+import { INSTAGRAM_MENTION_TEXT_REREAD_JOB_NAME } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.constants.js';
+import { createInstagramMentionTextRereadTaskHandler } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.js';
 import {
   createInstagramMissedCommentCheckTaskHandler,
   lookForMissedComments,
@@ -1071,7 +1073,8 @@ function createInstagramSendWork(
 
 /**
  * Intake's tasks on the Meta-calling `instagram-tasks` (§ 5, S11, P93; WC-26, WC-41, WC-43): the
- * new contact's profile read (R38), one account's missed-comment look (R39), its past-comments read
+ * new contact's profile read (R38), one account's missed-comment look (R39), its daily insight
+ * snapshot, a mention's text read again (change-instagram-ux-polish WC-4), its past-comments read
  * and its "my next post" linking (R41) — by job name.
  *
  * @remarks
@@ -1107,6 +1110,16 @@ function createInstagramIntakeTaskHandlers(
         instagramInsightService: container.instagramInsightService,
         instagramMediaService: container.instagramMediaService,
         automationService: container.automationService,
+      },
+    }),
+    // One mention's text read again (change-instagram-ux-polish WC-4, R3) — at most 3 tries.
+    [INSTAGRAM_MENTION_TEXT_REREAD_JOB_NAME]: createInstagramMentionTextRereadTaskHandler({
+      services: {
+        instagramAccountService: container.instagramAccountService,
+        instagramSendAccessService: container.instagramSendAccessService,
+        channelAccountService: container.channelAccountService,
+        contactService: container.contactService,
+        instagramMentionService: container.instagramMentionService,
       },
     }),
     // One account's past-comments read (WC-41, R41) — the automation's read row, Instagram's reads.

@@ -1298,9 +1298,10 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: on the intake's handle (the event's one transaction, WH12) — the interaction upsert
-   * ({@link recordContactInteraction}: a `comment` / `live_comment` moves only the last message
-   * time, every other kind also opens her window, a `reaction` only refreshes it); then a comment
-   * adds to her comment count, a story reply or mention moves `last_story_activity_at`, and a chat
+   * ({@link recordContactInteraction}: a `comment` / `live_comment` / `mention` moves only the last
+   * message time, every other kind also opens her window, a `reaction` only refreshes it); then a
+   * comment adds to her comment count (a `mention` adds nothing more — change-instagram-ux-polish
+   * MN2), a story reply or story mention moves `last_story_activity_at`, and a chat
    * message kind (`message`, `story_reply`, `story_mention`, `shared_post`, `referral`,
    * `starter_question`) sets `first_message_at` once. Failure modes: throws on a person id that is
    * not digits (a caller bug). Side effects: the contact and its activity row. Contacts import no
@@ -1317,9 +1318,11 @@ export class ContactService {
       instagramUserId: input.providerUserId,
       username: input.username,
       occurredAt: input.occurredAt,
-      interactionKind: isComment
-        ? CONTACT_INTERACTION_KIND.COMMENT
-        : CONTACT_INTERACTION_KIND.DIRECT_MESSAGE,
+      // A mention is public like a comment: no chat window (MN2).
+      interactionKind:
+        isComment || input.kind === 'mention'
+          ? CONTACT_INTERACTION_KIND.COMMENT
+          : CONTACT_INTERACTION_KIND.DIRECT_MESSAGE,
     });
     const key = {
       databaseHandle: input.databaseHandle,

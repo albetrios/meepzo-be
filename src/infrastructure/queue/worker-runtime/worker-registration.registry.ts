@@ -641,6 +641,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'missed-comment-check': SEND_CLAIM_PLAN_GATE,
       'automation-backfill-read': { gates: ['feature:past_comments'] },
       'next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
+      // A mention's text read again (change-instagram-ux-polish WC-4, R3) — fills a stored row only.
+      'mention-text-reread': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
       // A DM file she sent, copied from Meta into our storage (feat-instagram-inbox R11, WC-6).
       'inbound-file-copy': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
     },
@@ -881,6 +883,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'repair-broadcast-audience-resume': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'repair-run-wait-expiry': { open: PLAN_GATE_OPEN_REASON.REMOVING },
       'repair-missed-comment-sweep': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
+      'repair-mention-text-reread': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'canary-pass': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
     },
     family: 'instagram',

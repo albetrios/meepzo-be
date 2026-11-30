@@ -39,7 +39,7 @@ repair — a mention stored without its text read again up to 3 times.
 
 - **Stored once:** the webhook processing writes one row per mention — a look-up on account, media and comment
   before the insert, whatever the time; a repeat delivery stores nothing new and starts no second run. A mention by
-  the account itself is not stored.
+  the account itself, or by a writer erased after it (U-D24), is not stored.
 - **The text is read** at intake (`mentioned_media` / `mentioned_comment` with the writer's id — `owner{id}`,
   `from{id,username}` — unverified, owner test EO1), with the account's usage recorded (skipped when Meta's usage
   says wait); Meta down or busy is tried again while the event has tries left; a refusal (or the last try) stores the
@@ -58,8 +58,8 @@ repair — a mention stored without its text read again up to 3 times.
   contact is written through contacts' inbound seam (kind `mention`: her last-message time, no chat window, a new one
   counted in `new_contacts` and her profile read after the commit) and the run starts for her — a new person too
   (U-D9); her `came_in_via` is written by her first run only (U-D19). A writer erased after the mention (her erase
-  marker, `SCALED_SWEEPS_ENABLED` — the comment path's `erased` rule, WH6) gets no contact and no run; the mention is
-  still stored, without a contact (U-D21). Without the id, a run starts only for a person
+  marker, `SCALED_SWEEPS_ENABLED` — the comment path's `erased` rule, WH6) is skipped whole: the event is `skipped ·
+  erased` and nothing of hers is stored — no mention row, no contact, no run (U-D21, U-D24). Without the id, a run starts only for a person
   who is already a contact, matched by username (E-D12). A caption mention without an open 24-hour window starts
   nothing and logs `no_message_path` (E-D11) — so a new person's caption mention gets no message.
 - **Route 180 never calls Meta; route 181 always does** — a broken connection answers `404

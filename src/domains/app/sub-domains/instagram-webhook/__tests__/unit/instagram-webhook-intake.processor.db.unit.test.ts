@@ -516,7 +516,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       expect(Number((await readMentionRows())[0]?.contact_id)).toBe(contacts[0]?.id);
     });
 
-    it('a mention from a writer erased after it makes no contact and starts no run; the mention is still stored, without a contact (U-D21, the comment path’s `erased` rule)', async () => {
+    it('a mention from a writer erased after it is skipped `erased`: no mention row, no contact made afresh, no run (U-D21, U-D24, the comment path’s `erased` rule)', async () => {
       wireEngageStores();
       await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['comment'] });
       const erased = await insertContact({
@@ -545,16 +545,18 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
 
       await runJob('messages', mentionClient('comment') as never);
 
-      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({ status: 'processed' });
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+        status: 'skipped',
+        skip_reason: 'erased',
+      });
       const contacts = await readAccountContactRows({
         organizationId: organization.id,
         instagramAccountId: account.id,
       });
       // Only her erased row: no live contact made afresh.
       expect(contacts.filter((contact) => contact.instagram_user_id !== null)).toEqual([]);
-      const rows = await readMentionRows();
-      expect(rows).toHaveLength(1);
-      expect(rows[0]?.contact_id).toBeNull();
+      // Nothing of hers is stored after her erase — no text, username or id (U-D24).
+      expect(await readMentionRows()).toEqual([]);
       expect(await readRunRows(organization.id)).toEqual([]);
       expect(profileReads).toEqual([]);
     });

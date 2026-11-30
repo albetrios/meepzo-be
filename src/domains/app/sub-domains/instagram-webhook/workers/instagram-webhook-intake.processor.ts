@@ -1670,10 +1670,11 @@ async function recordMentionContact({
 }
 
 /**
- * Whether the mention's writer was erased after it happened (change-instagram-ux-polish U-D21): the
- * comment and message path's `erased` rule (fix-dm-engine-hardening WH6, `readLockedSkipReason`) —
- * with `SCALED_SWEEPS_ENABLED`, her erase marker on the account is later than the mention — read
- * under her lock, so an erase that committed first is seen. `false` without her id or the flag.
+ * Whether the mention's writer was erased after it happened (change-instagram-ux-polish U-D21,
+ * U-D24): the comment and message path's `erased` rule (fix-dm-engine-hardening WH6,
+ * `readLockedSkipReason`) — with `SCALED_SWEEPS_ENABLED`, her erase marker on the account is later
+ * than the mention — read under her lock, so an erase that committed first is seen. `false` without
+ * her id or the flag.
  */
 async function isMentionWriterErased({
   context,
@@ -1698,6 +1699,9 @@ async function isMentionWriterErased({
   return erasedAt !== null && mentionedAt.getTime() < erasedAt.getTime();
 }
 
+/** The mention unit's answer when her event was skipped `erased` (U-D24). */
+const WRITER_ERASED = 'writer_erased' as const;
+
 /** Whether the mention's writer is the account itself (by its id, else its username — MN1, IM1). */
 function isOwnMention({
   account,
@@ -1716,10 +1720,10 @@ function isOwnMention({
  * The mention path (feat-instagram-engage WC-3 — ROUTE row R6, IM1–IM4; change-instagram-ux-polish
  * MN1–MN4, WC-6): the text and its writer's id read once outside any unit; a mention by the account
  * itself is skipped (`own_comment`) and never stored; else one unit — her contact locked first when
- * Meta named her (the lock order's first lock, WH26), the event marked `processed`, her one contact
- * written through the inbound seam (kind `mention`; without her id, her existing contact by username;
- * none when she was erased after the mention — U-D21, the comment path's `erased` rule),
- * the mention stored once (no text → its first repair read due) and — the switch on, the row new and
+ * Meta named her (the lock order's first lock, WH26) and — when she was erased after the mention —
+ * the event skipped `erased` with nothing of hers stored (U-D21, U-D24: the comment path's `erased`
+ * rule, WH6); else the event marked `processed`, her one contact written through the inbound seam
+ * (kind `mention`; without her id, her existing contact by username), the mention stored once (no text → its first repair read due) and — the switch on, the row new and
  * her contact known — the account's `mention` automation started once (the engine's window rule for
  * a caption). After the commit a new contact's profile read.
  *
@@ -1727,7 +1731,7 @@ function isOwnMention({
  * Failure modes: a database error propagates to {@link settleFailedEvent} (the caller's catch) — the
  * unit rolls back whole, so the retry stores and starts once; two events of one new person queue on
  * the contact upsert's key, so she is one contact. Side effects: the event's status, at most one
- * contact, one mention row, at most one run, at most one profile-read task. Text and username never
+ * contact, at most one mention row, at most one run, at most one profile-read task. Text and username never
  * reach a log (K2).
  */
 async function takeInMention({
@@ -1767,23 +1771,30 @@ async function takeInMention({
             providerUserId: authorInstagramUserId,
           });
         }
+        // U-D21, U-D24: her erase marker is later than the mention — the event is skipped `erased`
+        // (the comment path's skip, WH6): no mention row, no contact, no run — nothing of hers.
+        if (await isMentionWriterErased({ context, account, authorInstagramUserId, mentionedAt })) {
+          const isSkipped = await services.instagramWebhookEventService.markEventSkipped({
+            scope,
+            claim,
+            skipReason: 'erased',
+            payload: event.payload,
+          });
+          return isSkipped ? WRITER_ERASED : null;
+        }
         const isMarked = await services.instagramWebhookEventService.markEventProcessed({
           scope,
           claim,
         });
         if (!isMarked) return null;
         const username = read?.username ?? null;
-        // U-D21: her erase marker is later than the mention — no contact and no run (the comment
-        // path's `erased` skip, WH6); the mention is still stored, without a contact.
-        const isWriterErased = await isMentionWriterErased({
+        const { contact, newContactPublicId } = await recordMentionContact({
           context,
           account,
-          authorInstagramUserId,
+          databaseHandle,
+          read,
           mentionedAt,
         });
-        const { contact, newContactPublicId } = isWriterErased
-          ? { contact: null, newContactPublicId: null }
-          : await recordMentionContact({ context, account, databaseHandle, read, mentionedAt });
         const stored = await mentionService.recordMention({
           databaseHandle,
           mention: {
@@ -1806,7 +1817,6 @@ async function takeInMention({
           return {
             isStored: stored !== null,
             hasContact: contact !== null,
-            isWriterErased,
             newContactPublicId,
             handling: null,
           };
@@ -1826,17 +1836,18 @@ async function takeInMention({
           mediaId: mention.instagramMediaId,
           commentId: mention.instagramCommentId,
         });
-        return {
-          isStored: true,
-          hasContact: true,
-          isWriterErased,
-          newContactPublicId,
-          handling: handled,
-        };
+        return { isStored: true, hasContact: true, newContactPublicId, handling: handled };
       },
     }),
   );
   if (taken === null) return 'claim_lost';
+  if (taken === WRITER_ERASED) {
+    logger.info(
+      { ...eventLogFields(context), skipReason: 'erased', isMarked: true },
+      'app.instagram_webhook.event_skipped',
+    );
+    return 'skipped';
+  }
   logger.info(
     {
       ...eventLogFields(context),
@@ -1845,7 +1856,6 @@ async function takeInMention({
       isTextRead: read !== null,
       isStored: taken.isStored,
       hasContact: taken.hasContact,
-      isWriterErased: taken.isWriterErased,
       isNewContact: taken.newContactPublicId !== null,
       handling: taken.handling?.outcome ?? null,
       runPublicIds: taken.handling?.runPublicIds ?? [],

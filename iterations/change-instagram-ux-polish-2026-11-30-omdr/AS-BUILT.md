@@ -93,7 +93,7 @@ every row runs on, each reviewed at Close; commits stay local until the freeze (
   (`findWebhookProcessingAccount` answers none) — it is listed again after each 15-minute hold until its part is
   dropped.
 
-### R3 follow-ups (U-D21–U-D23)
+### R3 follow-ups (U-D21–U-D24)
 
 Built after R4 under the user's /goal, on the three R3 "For Close" points ([U-D21](plans/decisions.md)–[U-D23](plans/decisions.md),
 AMBER); commit `fix(app): ux-polish R3 follow-ups — U-D21–U-D23` (local — its sha filled at Close).
@@ -106,7 +106,7 @@ AMBER); commit `fix(app): ux-polish R3 follow-ups — U-D21–U-D23` (local — 
   stored with `contact_id` null. Logged `isWriterErased` on `app.instagram_webhook.mention_taken_in`. Decided here:
   the mention keeps what Meta read — text, username, writer id — as every unlinked mention does (U-D21 names only
   the contact); open for Close whether an erased writer's mention should be stored without them (the contact erase
-  already ran, so nothing empties it later).
+  already ran, so nothing empties it later) — **superseded by U-D24** below.
 - **U-D22** — the text re-read task (`instagram-mention-text-reread.processor.ts`): after Meta's answer, when it
   names a writer and the same rule holds (flag on, her marker later than `mentioned_at`), the read is given up
   (`next_text_read_at` NULL, not counted) and nothing is stored — outcome `given_up · writer_erased`. The task's
@@ -115,6 +115,19 @@ AMBER); commit `fix(app): ux-polish R3 follow-ups — U-D21–U-D23` (local — 
   account gone), `giveUpTextRereadOfGoneAccount` clears the next read by the mention's public id inside the job's
   organization (`InstagramMentionRepository.giveUpTextRereadByPublicId` — the organization's id read by its public
   id, as the policy does; guarded by the try) — outcome `given_up · not_live`; it is never listed again.
+- **U-D24** (R4 open point 4, decided after these three) — `takeInMention`: the same check (`isMentionWriterErased`,
+  under her lock) now runs **before** the mark, and a writer erased after the mention skips the event whole —
+  `markEventSkipped` with the existing skip reason `erased` (in `INSTAGRAM_WEBHOOK_EVENT_SKIP_REASONS`,
+  `INSTAGRAM_WEBHOOK_EVENT_FINAL_SKIP_REASONS` and `chk_instagram_webhook_events_skip_reason` since
+  fix-dm-engine-hardening — no migration), its masked payload kept as every skip's; no mention row, no contact, no
+  run, no profile read — nothing of hers is stored after her erase. Logged `app.instagram_webhook.event_skipped`
+  (`skipReason: erased`), as `skipClaimedEvent` does; the `isWriterErased` log field is gone. The mention's db unit
+  test now expects the event `skipped · erased` and no mention row. Overviews `instagram-mention.overview.md` (stored
+  once; the trigger) and `instagram-webhook.overview.md` (WH6). Commit `fix(app): ux-polish — an erased writer's
+  mention is skipped (U-D24)`. Verification: the intake unit + db suites → 2 files, 63 passed; the mention and
+  instagram-webhook sub-domains + `src/tests/global` → 74 files, 725 passed; app role (`pnpm test:rls-role` with the
+  mention and instagram-webhook integration dirs) → 3 files, 91 passed; `pnpm validate` green (the two Biome notes
+  there before); `pnpm tsdoc:check` 0/0; no migration, no route change.
 - Tests: `instagram-webhook-intake.processor.db.unit.test.ts` + 1 (a comment mention of an erased writer: processed,
   stored without a contact, no live contact made afresh, no run, no profile read); `instagram-mention-text-reread.db.unit.test.ts`
   + 2 (an erased writer's re-read gives up with no text, writer or contact stored; a deleted organization's mention
@@ -123,7 +136,7 @@ AMBER); commit `fix(app): ux-polish R3 follow-ups — U-D21–U-D23` (local — 
   `src/domains/app/__tests__/unit` → 82 files, 783 passed; app role (`pnpm test:rls-role` with the mention and
   instagram-webhook integration dirs) → 3 files, 91 passed.
 - `pnpm validate` green; `pnpm tsdoc:check` 0/0; no migration, no route change (`pnpm routes:catalog:check` in sync).
-- R3's "For Close" (1) and (3) are resolved by these; (2) — an unread mention with no link and no username is not
+- R3's "For Close" (1) and (3) are resolved by these (U-D24 closes U-D21's own open point); (2) — an unread mention with no link and no username is not
   found by the contact erase — stays open (U-D22 now keeps a later re-read from filling an erased writer's text when
   Meta names her id).
 

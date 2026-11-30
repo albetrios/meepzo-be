@@ -180,7 +180,8 @@ service.
   their waiting replies `cancelled · unsent`) — and when the unsend came first, its key keeps the
   message from starting anything for 24 h (`skipped unsent`, WH5); under her contact's lock an event
   whose Meta time is before her erasure (the `erased:<id>` key the erase writes) is `skipped erased`
-  and never recreates her (WH6); the store function takes a transaction-scoped advisory lock per
+  and never recreates her (WH6) — a mention whose writer Meta names too, with no mention row stored
+  (change-instagram-ux-polish U-D21, U-D24); the store function takes a transaction-scoped advisory lock per
   key before its nearby-day look (WH7) and reads the received time from the database (WH9); the
   pick-up reads each group's oldest waiting event by an index skip scan and exports its age,
   `instagram_webhook_intake_oldest_waiting_seconds` (WH10).

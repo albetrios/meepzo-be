@@ -71,10 +71,14 @@ erDiagram
   erase); two checks and a due-listing index, in a migration of their own.
 - **Open:** none — up to 3 more reads ([U-D12](decisions.md)).
 - **Built (R3):** `app.instagram_mentions.text_reread_count` and `.next_text_read_at`, index
-  `idx_instagram_mentions_text_reread_due`, checks `chk_instagram_mentions_text_reread_count` and
+  `idx_instagram_mentions_text_reread_due` (`(next_text_read_at, id) WHERE next_text_read_at IS NOT NULL` — keyed as
+  the duty's `(due, id)` keyset; was `(next_text_read_at, organization_id)` until the pre-merge review, edited in place,
+  [U-D29](decisions.md)), checks `chk_instagram_mentions_text_reread_count` and
   `chk_instagram_mentions_text_reread_due` — migrations `20261130035930_app_instagram_mentions_text_reread.sql` (the
   columns, the back-fill, the index) and `20261130035931_app_instagram_mentions_text_reread_checks.sql` (the checks);
-  `contact_id` and `mentioned_by_instagram_user_id` unchanged in shape ([AS-BUILT R3](../AS-BUILT.md#rows)).
+  `contact_id` and `mentioned_by_instagram_user_id` unchanged in shape ([AS-BUILT R3](../AS-BUILT.md#rows)). The
+  back-fill skips a row linked to an erased contact (its read never made due, [U-D26](decisions.md)) and brackets
+  `app.contacts` with NO FORCE / FORCE RLS as well, since it reads it.
 
 ```mermaid
 erDiagram
@@ -106,7 +110,9 @@ erDiagram
 - **Built (R4):** `app.instagram_comments.unconfirmed_reply_text`, `.unconfirmed_reply_at`,
   `.unconfirmed_reply_by_user_id` (key `instagram_comments_unconfirmed_reply_by_user_fk` → `auth.users` `ON DELETE SET
   NULL`, index `idx_instagram_comments_unconfirmed_reply_by_user`), `.reply_check_count`, `.reply_check_at` (index
-  `idx_instagram_comments_reply_check_due`), checks `chk_instagram_comments_unconfirmed`,
+  `idx_instagram_comments_reply_check_due` — `(reply_check_at, id) WHERE reply_check_at IS NOT NULL`, keyed as the
+  duty's `(due, id)` keyset; was `(reply_check_at, organization_id)` until the pre-merge review, edited in place,
+  [U-D29](decisions.md); the user key now added after both index builds), checks `chk_instagram_comments_unconfirmed`,
   `chk_instagram_comments_unconfirmed_text`, `chk_instagram_comments_reply_check_count` — migrations
   `20261130050000_app_instagram_comments_unconfirmed_reply.sql` (the columns, the key, the indexes) and
   `20261130050001_app_instagram_comments_unconfirmed_reply_checks.sql` (the checks); `reply_state` and its checks

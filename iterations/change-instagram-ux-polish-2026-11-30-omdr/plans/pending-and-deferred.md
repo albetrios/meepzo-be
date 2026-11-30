@@ -28,13 +28,19 @@ Gates on the closing tree's code (the lead's Close): `pnpm ci:local`, `pnpm test
 
 - **`unconfirmed` is derived, never a stored `failed`** (CM2): a reply not found three times goes back to the
   comment's earlier state (`none`, or `team` for a second reply); "sent" is `team` with Meta's time and the sender.
-  The reply is never re-sent.
+  The reply is never re-sent. The 1-hour cap holds where the reply is read ([U-D25](decisions.md)): an unconfirmed
+  reply an hour old counts as settled in the list, the `answered` filter and route 176's `409` check, whatever the
+  settle duty did; an account that cannot send during the hour is read again every 5 minutes, uncounted, and the cap
+  clears it if that lasts (only Meta's code 190 gives the read up). The settle reads at the senders' 95 % `wait` line,
+  not the background 80 % ([U-D28](decisions.md)).
 - **The insights refusal lives on the account's own permission list** ([U-D7](decisions.md)): after it, routes
   185–187 answer empty data with `insights_status: permission_not_granted` — the stored numbers are hidden until a
-  reconnect grants the permission.
+  reconnect grants the permission. The token check narrows that list too whenever it narrows the connection's
+  ([U-D27](decisions.md)).
 - **A post's missed insights day stays "no data"** ([U-D8](decisions.md)) — Meta gives a post's numbers as lifetime
   totals only; the account's days are filled up to 7 ended days back, a day tried at most once a day, the catch-up
-  stopping at 80 % Meta usage.
+  stopping at 80 % Meta usage; a catch-up that fails part-way is logged and the day's task still counts as taken,
+  with the days filled so far.
 - **A mention without the writer's id is stored as before** ([U-D9](decisions.md)): no contact, a run only for an
   existing contact by username. A new person's caption mention makes her contact but sends no message (no open
   window, E-D11 kept). Her `came_in_via` is written by her first run only ([U-D19](decisions.md)).
@@ -43,7 +49,9 @@ Gates on the closing tree's code (the lead's Close): `pnpm ci:local`, `pnpm test
   off (or no id from Meta) the check is skipped, as on the comment path.
 - **A mention's text is re-read at most 3 times** (+15 min, +2 h, +24 h after it, [U-D12](decisions.md)), only within
   the 90-day keep and only while `SENDING_ENABLED` is on; 80 % Meta usage postpones a read uncounted; an erased
-  writer's re-read (U-D22) or a gone account / organization (U-D23) gives up.
+  writer's re-read (U-D22), a mention linked to an erased contact ([U-D26](decisions.md)) or a gone account /
+  organization (U-D23) gives up. Of two tasks for one mention (or one comment's settle), only the latest claim's
+  reads and writes — each task carries its claim's hold end.
 - **A paced live read answers `503 instagram_unavailable` + `Retry-After`** ([U-D13](decisions.md)), as Meta being down
   did; a failing usage read fails open; only `wait` stops a live read (`slow` still reads).
 
@@ -51,24 +59,57 @@ Gates on the closing tree's code (the lead's Close): `pnpm ci:local`, `pnpm test
 
 - Migrations, run by the deploy's one `prepareDatabase` (all forward; no table, policy or FORCE RLS change):
   - `20261130035930_app_instagram_mentions_text_reread.sql` — `text_reread_count`, `next_text_read_at` on the split
-    parent, the due index, and the back-fill `next_text_read_at = now()` for every unread mention (inside NO FORCE /
+    parent, the due index `(next_text_read_at, id)`, and the back-fill `next_text_read_at = now()` for every unread
+    mention not linked to an erased contact (U-D26; `app.instagram_mentions` and `app.contacts` inside NO FORCE /
     FORCE RLS);
   - `20261130035931_app_instagram_mentions_text_reread_checks.sql` — `chk_instagram_mentions_text_reread_count`,
     `chk_instagram_mentions_text_reread_due`;
-  - `20261130050000_app_instagram_comments_unconfirmed_reply.sql` — the five unconfirmed-reply columns, the
-    `ON DELETE SET NULL` user key and two indexes;
+  - `20261130050000_app_instagram_comments_unconfirmed_reply.sql` — the five unconfirmed-reply columns, two indexes
+    (the due index `(reply_check_at, id)`), then the `ON DELETE SET NULL` user key;
   - `20261130050001_app_instagram_comments_unconfirmed_reply_checks.sql` — `chk_instagram_comments_unconfirmed`,
     `…_unconfirmed_text`, `…_reply_check_count`.
 - **Flags** (no new flag; each read alone):
   - `SENDING_ENABLED` — the two new repair duties (`repair-mention-text-reread`, `repair-comment-reply-settle`, every
-    minute on `instagram-sending-repair`) do nothing while it is off: unread mentions stay due and an unconfirmed reply
-    stays `unconfirmed` (refusing a second reply) until it is on. Repair concurrency is now 25.
+    minute on `instagram-sending-repair`) do nothing while it is off: unread mentions stay due, and an unconfirmed reply
+    stays `unconfirmed` (refusing a second reply) for at most its hour — past it, route 175 lists the comment as its
+    earlier state and route 176 settles it in the request and sends the new reply (U-D25). Repair concurrency is now
+    25.
   - `SCALED_SWEEPS_ENABLED` — the erase check on mentions (U-D21, U-D24) and the re-read's (U-D22) run only with it,
     as the comment path's `erased` skip; off, an erased writer's later mention makes her a contact afresh.
   - `BILLING_PERIOD_COUNTERS_ENABLED` — sets which date `resets_on` names on routes 75, 32 (and 64,
     `GET /billing/entitlements`): the billing period's end when on, the next 1st of the organization's month when off.
 - The back-fill makes every stored unread mention due at once: the first minutes after the deploy (with
   `SENDING_ENABLED`) read them at the lowest priority, paced by the 80 % usage line.
+- **The deploy window's back-fill, once, after the rollout completes** (SQL review minor): between the migration
+  applying and the new code running everywhere, the previous release stores an unread mention without
+  `next_text_read_at`, so the migration's back-fill never saw it. Run the back-fill once more, limited to the mentions
+  created in that window, with the erased-contact exclusion — as the migrator (owner) role, in one transaction, with
+  `rollout_completed_at` the time the last old instance stopped (a later mention was stored by the new code, so an
+  unread one with no due read was given up on purpose and stays so):
+
+  ```sql
+  -- psql -v ON_ERROR_STOP=1 -v rollout_completed_at='<ISO 8601 time the rollout completed>'
+  BEGIN;
+  ALTER TABLE app.instagram_mentions NO FORCE ROW LEVEL SECURITY;
+  ALTER TABLE app.contacts NO FORCE ROW LEVEL SECURITY;
+  UPDATE app.instagram_mentions m
+  SET next_text_read_at = now()
+  WHERE NOT m.is_text_read
+    AND m.next_text_read_at IS NULL
+    AND m.text_reread_count = 0
+    AND m.created_at >= (
+      SELECT applied_at FROM public.schema_migrations
+      WHERE filename = '20261130035930_app_instagram_mentions_text_reread.sql'
+    )
+    AND m.created_at < :'rollout_completed_at'::timestamptz
+    AND NOT EXISTS (
+      SELECT 1 FROM app.contacts c
+      WHERE c.organization_id = m.organization_id AND c.id = m.contact_id AND c.deleted_at IS NOT NULL
+    );
+  ALTER TABLE app.contacts FORCE ROW LEVEL SECURITY;
+  ALTER TABLE app.instagram_mentions FORCE ROW LEVEL SECURITY;
+  COMMIT;
+  ```
 
 ## 5. Sibling work (meepzo-fe)
 

@@ -26,7 +26,7 @@ Route 180 (the mention list) keeps its contract: a blank mention fills in later 
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-3 | CHANGED (behaviour only) — after Meta refused the permission, `insights` answers `permission_not_granted` with `fix: reconnect`; the answer's shape is unchanged | GET | `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` | `channel-account:read` | capabilities (route 153) | BRIEF.md:8 | — |
+| RC-3 | CHANGED (behaviour only) — after Meta refused the permission, `insights` answers `permission_not_granted` with `fix: reconnect`; the answer's shape is unchanged | GET | `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` | `channel-account:read` | capabilities (route 153) | BRIEF.md:8 | GET `/api/v1/app/social/channel-accounts/{channel_account_id}/capabilities` · R2 `feat(app): ux-polish R2` ([AS-BUILT R2](../AS-BUILT.md#rows)) |
 
 ## Comments (U6)
 

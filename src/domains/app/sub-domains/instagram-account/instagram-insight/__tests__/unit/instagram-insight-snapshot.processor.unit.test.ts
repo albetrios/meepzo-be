@@ -39,7 +39,11 @@ vi.mock(
 );
 
 import { env } from '@/shared/config/env.config.js';
-import { INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
+import {
+  INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
+  INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT,
+  INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY,
+} from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { NotFoundError } from '@/shared/errors/index.js';
 
@@ -73,20 +77,30 @@ const access = {
   isSendable: true,
 };
 
+/** One missed day of the catch-up, as the insight service lists it (IS5). */
+function missedDay(snapshotDate: string, sinceSeconds: number) {
+  return { snapshotDate, sinceSeconds, untilSeconds: sinceSeconds + 86_400 };
+}
+
 function buildServices({
   isAllowed = true,
   isTaken = false,
   pace = 'normal',
+  missedDays = [],
+  usagePercent = 0,
 }: {
   isAllowed?: boolean;
   isTaken?: boolean;
   pace?: 'normal' | 'wait';
+  missedDays?: ReturnType<typeof missedDay>[];
+  usagePercent?: number;
 } = {}) {
   const recordSnapshot = vi.fn().mockResolvedValue({});
   const services = {
     instagramSendAccessService: {
       readSendAccess: vi.fn().mockResolvedValue(access),
       readSendPace: vi.fn().mockResolvedValue({ pace, waitUntil: null }),
+      readUsagePercent: vi.fn().mockResolvedValue(usagePercent),
       buildUsageRecorder: vi.fn().mockReturnValue(undefined),
     },
     channelAccountService: {
@@ -95,6 +109,7 @@ function buildServices({
         .mockResolvedValue(
           isAllowed ? { isAllowed: true } : { isAllowed: false, reason: 'permission_not_granted' },
         ),
+      recordFeaturePermissionRefused: vi.fn().mockResolvedValue(true),
       markAccountBroken: vi.fn().mockResolvedValue(undefined),
     },
     instagramInsightService: {
@@ -107,6 +122,7 @@ function buildServices({
       }),
       hasAccountSnapshot: vi.fn().mockResolvedValue(isTaken),
       recordSnapshot,
+      listAccountMissedDays: vi.fn().mockResolvedValue(missedDays),
     },
     instagramMediaService: { upsertFromInstagram: vi.fn().mockResolvedValue(null) },
     automationService: {
@@ -159,7 +175,12 @@ describe('the daily insight snapshot (WC-1)', () => {
 
     const result = await take({ services, readers });
 
-    expect(result).toEqual({ outcome: 'taken', snapshotDate: '2026-11-28', mediaCount: 2 });
+    expect(result).toEqual({
+      outcome: 'taken',
+      snapshotDate: '2026-11-28',
+      mediaCount: 2,
+      filledDayCount: 0,
+    });
     expect(readers.readAccountInsights).toHaveBeenCalledWith(
       expect.objectContaining({ since: 1795737600, until: 1795824000 }),
     );
@@ -208,7 +229,7 @@ describe('the daily insight snapshot (WC-1)', () => {
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
   });
 
-  it('stops at the first permission refusal (not 190) and skips — no dead letter, no further reads', async () => {
+  it('stops at the first permission refusal (not 190), records it on the account and skips — no dead letter, no further reads (IS1)', async () => {
     const { services, raw } = buildServices();
     const readers = buildReaders({
       readMediaInsights: vi.fn().mockRejectedValue(metaError('auth', 10)),
@@ -220,7 +241,40 @@ describe('the daily insight snapshot (WC-1)', () => {
     });
     expect(readers.readMediaInsights).toHaveBeenCalledTimes(1);
     expect(readers.readAccountInsights).toHaveBeenCalledTimes(1);
+    expect(raw.channelAccountService.recordFeaturePermissionRefused).toHaveBeenCalledTimes(1);
+    expect(raw.channelAccountService.recordFeaturePermissionRefused).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 41, channelAccountId: 7, feature: 'insights' }),
+    );
     expect(raw.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
+    expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("records the refusal when Meta refuses the account's own read, before any post read (IS1)", async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders({
+      readAccountInsights: vi.fn().mockRejectedValue(metaError('auth', 10)),
+    });
+
+    expect(await take({ services, readers })).toEqual({
+      outcome: 'skipped',
+      reason: 'permission_not_granted',
+    });
+    expect(readers.listMedia).not.toHaveBeenCalled();
+    expect(raw.channelAccountService.recordFeaturePermissionRefused).toHaveBeenCalledTimes(1);
+    expect(raw.channelAccountService.markAccountBroken).not.toHaveBeenCalled();
+  });
+
+  it('breaks the account on code 190 and records no refusal (AC-2.4)', async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders({
+      readAccountInsights: vi.fn().mockRejectedValue(metaError('auth', 190)),
+    });
+
+    expect(await take({ services, readers })).toEqual({ outcome: 'broken' });
+    expect(raw.channelAccountService.markAccountBroken).toHaveBeenCalledWith(
+      expect.objectContaining({ channelAccountId: 7, stopReason: 'login_expired' }),
+    );
+    expect(raw.channelAccountService.recordFeaturePermissionRefused).not.toHaveBeenCalled();
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
   });
 
@@ -276,6 +330,114 @@ describe('the daily insight snapshot (WC-1)', () => {
     expect(await take({ services, readers })).toEqual({ outcome: 'skipped', reason: 'usage_wait' });
     expect(readers.readMediaInsights).toHaveBeenCalledTimes(10);
     expect(raw.instagramInsightService.recordSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("fills the account's missed days after the day's rows, oldest first, the account's numbers alone; an empty answer stores nothing (IS5, AC-3.1, AC-3.2)", async () => {
+    const { services, raw } = buildServices({
+      missedDays: [
+        missedDay('2026-11-24', 1795392000),
+        missedDay('2026-11-25', 1795478400),
+        missedDay('2026-11-26', 1795564800),
+      ],
+    });
+    const readAccountInsights = vi
+      .fn()
+      .mockResolvedValueOnce({ reach: 1200 })
+      .mockResolvedValueOnce({ reach: 300 })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ reach: 500 });
+    const readers = buildReaders({ readAccountInsights });
+
+    const result = await take({ services, readers });
+
+    expect(result).toMatchObject({ outcome: 'taken', filledDayCount: 2 });
+    expect(raw.instagramInsightService.listAccountMissedDays).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelAccount: access.channelAccount,
+        windowDays: INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
+      }),
+    );
+    expect(
+      readAccountInsights.mock.calls.slice(1).map(([call]) => [call.since, call.until]),
+    ).toEqual([
+      [1795392000, 1795478400],
+      [1795478400, 1795564800],
+      [1795564800, 1795651200],
+    ]);
+    // No posts and no audience for a past day: one listing, one audience read — the day's own.
+    expect(readers.listMedia).toHaveBeenCalledTimes(1);
+    expect(readers.readAccountDemographics).toHaveBeenCalledTimes(1);
+    const filled = raw.instagramInsightService.recordSnapshot.mock.calls
+      .map(([call]) => call.snapshot)
+      .filter((snapshot) => snapshot.snapshotDate !== '2026-11-28');
+    expect(filled).toEqual([
+      expect.objectContaining({
+        subject: 'account',
+        instagramMediaId: null,
+        snapshotDate: '2026-11-24',
+        metrics: { reach: 300 },
+        demographics: null,
+      }),
+      expect.objectContaining({ snapshotDate: '2026-11-26', metrics: { reach: 500 } }),
+    ]);
+  });
+
+  it('stops the catch-up at 80 % Meta usage before the next read (K5, AC-3.3)', async () => {
+    const { services, raw } = buildServices({
+      missedDays: [missedDay('2026-11-25', 1795478400), missedDay('2026-11-26', 1795564800)],
+    });
+    raw.instagramSendAccessService.readUsagePercent
+      .mockResolvedValueOnce(40)
+      .mockResolvedValueOnce(INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT);
+    const readers = buildReaders();
+
+    expect(await take({ services, readers })).toMatchObject({
+      outcome: 'taken',
+      filledDayCount: 1,
+    });
+    // The day's own read and the first missed day only.
+    expect(readers.readAccountInsights).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes no catch-up read without a missed day (before the first snapshot, or none missing)', async () => {
+    const { services, raw } = buildServices();
+    const readers = buildReaders();
+
+    await take({ services, readers });
+
+    expect(readers.readAccountInsights).toHaveBeenCalledTimes(1);
+    expect(raw.instagramSendAccessService.readUsagePercent).not.toHaveBeenCalled();
+  });
+
+  it("ends the catch-up on Meta's refusal (recorded), a 190 (broken) or an outage — the day's rows kept", async () => {
+    for (const [failure, expectRecorded, expectBroken] of [
+      [metaError('auth', 10), true, false],
+      [metaError('auth', 190), false, true],
+      [metaError('outage'), false, false],
+    ] as const) {
+      const { services, raw } = buildServices({
+        missedDays: [missedDay('2026-11-25', 1795478400), missedDay('2026-11-26', 1795564800)],
+      });
+      const readAccountInsights = vi
+        .fn()
+        .mockResolvedValueOnce({ reach: 1200 })
+        .mockRejectedValueOnce(failure);
+      const readers = buildReaders({ readAccountInsights });
+
+      expect(await take({ services, readers })).toMatchObject({
+        outcome: 'taken',
+        filledDayCount: 0,
+      });
+      expect(readAccountInsights).toHaveBeenCalledTimes(2);
+      expect(raw.channelAccountService.recordFeaturePermissionRefused).toHaveBeenCalledTimes(
+        expectRecorded ? 1 : 0,
+      );
+      expect(raw.channelAccountService.markAccountBroken).toHaveBeenCalledTimes(
+        expectBroken ? 1 : 0,
+      );
+      // The day's three rows stay stored.
+      expect(raw.instagramInsightService.recordSnapshot).toHaveBeenCalledTimes(3);
+    }
   });
 
   it('chooses the last 30 days of posts plus the automated ones, without repeats', () => {

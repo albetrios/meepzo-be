@@ -350,6 +350,24 @@ describe('Channel account routes', () => {
       );
       expect(getPostgresConstraintName(error)).toBe('chk_channel_accounts_scopes');
     });
+
+    it("clears the account's own scopes when a pick brings the row back, so the new login stands (ux-polish IS3)", async () => {
+      const assigned = nextAccount();
+      const { ids } = await connect([assigned]);
+      const publicId = ids[0] ?? '';
+      await operatorQuery`
+        UPDATE app.channel_accounts
+        SET scopes = ARRAY['instagram_business_basic']::text[], scopes_read_at = now()
+        WHERE public_id = ${publicId}`;
+      expect((await disconnect(publicId)).statusCode).toBe(204);
+
+      const { ids: again } = await connect([assigned]);
+
+      expect(again[0]).toBe(publicId);
+      const [row] = await operatorQuery<Array<{ scopes: string[] | null; read_at: Date | null }>>`
+        SELECT scopes, scopes_read_at AS read_at FROM app.channel_accounts WHERE public_id = ${publicId}`;
+      expect(row).toEqual({ scopes: null, read_at: null });
+    });
   });
 
   describe('DELETE /app/social/channel-accounts/{channel_account_id} (route 8)', () => {

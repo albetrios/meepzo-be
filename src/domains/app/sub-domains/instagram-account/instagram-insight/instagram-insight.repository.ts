@@ -52,6 +52,16 @@ export interface InstagramInsightOrganizationDay {
   todayStartSeconds: number;
 }
 
+/** One ended day of the organization with its start and end (the catch-up's read, IS5). */
+export interface InstagramInsightOrganizationDayBounds {
+  /** The day, `YYYY-MM-DD`, in the organization's time zone. */
+  snapshotDate: string;
+  /** Its start in the organization's time zone, Unix seconds. */
+  sinceSeconds: number;
+  /** Its end (the next day's start), Unix seconds. */
+  untilSeconds: number;
+}
+
 /**
  * The posts route 186 ranks: at most this many with a snapshot in the range — the service logs
  * `app.instagram_insight.media_ranking_capped` when a read reaches it (posts past it are not ranked).
@@ -60,8 +70,8 @@ export const INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX = 1000;
 
 /**
  * Reads and writes `app.instagram_insight_snapshots` (feat-instagram-insights routes-final § 2):
- * routes 185–187's reads and the daily snapshot's write (WC-1). Organization-scoped through the
- * caller's unit of work.
+ * routes 185–187's reads, the daily snapshot's write (WC-1) and its catch-up's reads of the missed
+ * days (change-instagram-ux-polish IS5). Organization-scoped through the caller's unit of work.
  *
  * @remarks
  * - **Algorithm:** every statement names `organization_id` and `channel_account_id`; a range read
@@ -101,6 +111,86 @@ export class InstagramInsightRepository {
       .limit(1);
     if (row === undefined) throw new Error('instagram_insight.organization_missing');
     return row;
+  }
+
+  /**
+   * The organization's days `fromDaysBack` to `toDaysBack` days before its today (both included),
+   * oldest first, each with its start and end in the organization's time zone (K4) — the catch-up's
+   * window (change-instagram-ux-polish IS5). A day that crosses a clock change keeps its real length.
+   */
+  async listOrganizationDayBounds({
+    organizationId,
+    fromDaysBack,
+    toDaysBack,
+  }: {
+    organizationId: number;
+    fromDaysBack: number;
+    toDaysBack: number;
+  }): Promise<InstagramInsightOrganizationDayBounds[]> {
+    const day = sql`((now() AT TIME ZONE ${organizations.timezone})::date - catch_up_day.days_back)`;
+    return this.db()
+      .select({
+        snapshotDate: sql<string>`to_char(${day}, 'YYYY-MM-DD')`,
+        sinceSeconds:
+          sql<number>`extract(epoch FROM (${day}::timestamp AT TIME ZONE ${organizations.timezone}))::bigint`.mapWith(
+            Number,
+          ),
+        untilSeconds:
+          sql<number>`extract(epoch FROM ((${day} + 1)::timestamp AT TIME ZONE ${organizations.timezone}))::bigint`.mapWith(
+            Number,
+          ),
+      })
+      .from(organizations)
+      .crossJoin(
+        sql`generate_series(${toDaysBack}::int, ${fromDaysBack}::int) AS catch_up_day(days_back)`,
+      )
+      .where(eq(organizations.id, organizationId))
+      .orderBy(sql`catch_up_day.days_back DESC`);
+  }
+
+  /** The days of the range the account has its own snapshot of (the catch-up's holes, IS5). */
+  async listAccountSnapshotDates({
+    organizationId,
+    channelAccountId,
+    from,
+    to,
+  }: ChannelAccountKey & { from: string; to: string }): Promise<string[]> {
+    const rows = await this.db()
+      .select({ snapshot_date: instagram_insight_snapshots.snapshot_date })
+      .from(instagram_insight_snapshots)
+      .where(
+        and(
+          eq(instagram_insight_snapshots.organization_id, organizationId),
+          eq(instagram_insight_snapshots.channel_account_id, channelAccountId),
+          eq(instagram_insight_snapshots.subject, 'account'),
+          gte(instagram_insight_snapshots.snapshot_date, from),
+          lte(instagram_insight_snapshots.snapshot_date, to),
+        ),
+      );
+    return rows.map((row) => row.snapshot_date);
+  }
+
+  /**
+   * The account's oldest account snapshot day, or `null` when it has none — the catch-up never reads
+   * a day before it (IS5: holes only, never history).
+   */
+  async findOldestAccountSnapshotDate({
+    organizationId,
+    channelAccountId,
+  }: ChannelAccountKey): Promise<string | null> {
+    const [row] = await this.db()
+      .select({ snapshot_date: instagram_insight_snapshots.snapshot_date })
+      .from(instagram_insight_snapshots)
+      .where(
+        and(
+          eq(instagram_insight_snapshots.organization_id, organizationId),
+          eq(instagram_insight_snapshots.channel_account_id, channelAccountId),
+          eq(instagram_insight_snapshots.subject, 'account'),
+        ),
+      )
+      .orderBy(asc(instagram_insight_snapshots.snapshot_date))
+      .limit(1);
+    return row?.snapshot_date ?? null;
   }
 
   /** Route 185's series: the account's snapshots of the range, oldest first. */

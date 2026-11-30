@@ -16,6 +16,7 @@ import {
   createWorkerInstagramInsightRepository,
   INSTAGRAM_INSIGHT_LATEST_MEDIA_READ_MAX,
   type InstagramInsightOrganizationDay,
+  type InstagramInsightOrganizationDayBounds,
   type InstagramInsightRepository,
   type InstagramInsightSnapshotRow,
 } from './instagram-insight.repository.js';
@@ -95,7 +96,8 @@ export interface InstagramInsightSnapshotWrite {
  *   `404 instagram_media_not_found`; `400 invalid_field` for a bad range.
  *
  * Side effects:
- * - The reads none — Postgres only. {@link InstagramInsightService.recordSnapshot} writes one row.
+ * - The reads none — Postgres only. {@link InstagramInsightService.recordSnapshot} writes one row;
+ *   {@link InstagramInsightService.listAccountMissedDays} reads the days the snapshot's catch-up fills.
  */
 export class InstagramInsightService {
   constructor(
@@ -342,6 +344,49 @@ export class InstagramInsightService {
     return createWorkerInstagramInsightRepository(databaseHandle).readOrganizationDay(
       organizationId,
     );
+  }
+
+  /**
+   * The account's missed days to fill (change-instagram-ux-polish IS5, WC-3): within the
+   * `windowDays` ended days before the organization's today, the days without an account snapshot
+   * that are later than the account's oldest one — holes only, never history from before its first
+   * snapshot — oldest first, each with its start and end in the organization's time zone (K4).
+   *
+   * @remarks
+   * - **Algorithm:** in the job's organization unit: the window's days with their bounds, the
+   *   account's stored days of the window (names `snapshot_date`, so the month parts are pruned) and
+   *   its oldest account snapshot; none → nothing to fill.
+   * - **Failure modes:** a database error propagates.
+   * - **Side effects:** none — reads only.
+   */
+  async listAccountMissedDays({
+    databaseHandle,
+    channelAccount,
+    windowDays,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    channelAccount: ChannelAccountKey;
+    windowDays: number;
+  }): Promise<InstagramInsightOrganizationDayBounds[]> {
+    const repository = createWorkerInstagramInsightRepository(databaseHandle);
+    const days = await repository.listOrganizationDayBounds({
+      organizationId: channelAccount.organizationId,
+      fromDaysBack: windowDays,
+      toDaysBack: 1,
+    });
+    const first = days[0];
+    const last = days.at(-1);
+    if (first === undefined || last === undefined) return [];
+    const oldest = await repository.findOldestAccountSnapshotDate(channelAccount);
+    if (oldest === null) return [];
+    const stored = new Set(
+      await repository.listAccountSnapshotDates({
+        ...channelAccount,
+        from: first.snapshotDate,
+        to: last.snapshotDate,
+      }),
+    );
+    return days.filter((day) => day.snapshotDate > oldest && !stored.has(day.snapshotDate));
   }
 
   /**

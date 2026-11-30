@@ -2,7 +2,10 @@ import {
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_MAX_PAGES,
   INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_PAGE_SIZE,
 } from '@/domains/app/sub-domains/instagram-account/queues/instagram-account-tasks.queue.js';
-import { INSTAGRAM_INTAKE_LOW_PRIORITY } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
+import {
+  INSTAGRAM_INTAKE_LOW_PRIORITY,
+  INSTAGRAM_MISSED_COMMENT_ROUND_USAGE_STOP_PERCENT,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 
 /**
  * The daily insight snapshot's names and pace (feat-instagram-insights WC-1, IN2): an hourly sweep on
@@ -40,3 +43,19 @@ export const INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY = 3 * INSTAGRAM_INTAKE_LOW_PRIO
  * the snapshot stops (`usage_wait`, nothing stored) so the account's sends keep their budget.
  */
 export const INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY = 10;
+
+/**
+ * The catch-up's window (change-instagram-ux-polish IS5, U-D8): after the day's rows are stored, the
+ * account's missed days among this many ended days before today (yesterday and the six before it)
+ * are read again — at most once a day each, only later than the account's first snapshot. `1` turns
+ * the catch-up off (yesterday is the task's own day) — the switch if Meta answers no past day (owner
+ * test NO1, ISQ1).
+ */
+export const INSTAGRAM_INSIGHT_CATCH_UP_DAYS = 7;
+
+/**
+ * Meta usage percentage at or above which the catch-up stops before its next read (K5): a background
+ * read stops at the missed-comment look's line, below the senders' wait, so DMs always win.
+ */
+export const INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT =
+  INSTAGRAM_MISSED_COMMENT_ROUND_USAGE_STOP_PERCENT;

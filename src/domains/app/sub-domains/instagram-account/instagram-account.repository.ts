@@ -23,6 +23,8 @@ import {
   databaseUpdatedAtTimestamp,
 } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
+import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
+import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
 import { instagram_accounts } from './instagram-account.schema.js';
 import { instagram_insight_snapshots } from './instagram-insight/instagram-insight.schema.js';
@@ -660,6 +662,10 @@ export class InstagramAccountRepository {
    * Same retention handle and sweep arm as {@link listConnectedForWebhookSubscriptionSweep}; the
    * snapshots' policy carries the arm in its `USING` too. An account already taken for the day gets
    * no task, so the 23 later hours of the day cost one read per page, not one task per account.
+   * Only an account whose permissions — its own list, else its connection's — hold
+   * `instagram_manage_insights` is listed (change-instagram-ux-polish IS4, WC-2): an account Meta
+   * refused it costs nothing per hour until a reconnect clears the refusal. The task's own feature
+   * check stays the rule; this is the filter.
    */
   async listConnectedForInsightSnapshotSweep({
     afterId,
@@ -677,12 +683,20 @@ export class InstagramAccountRepository {
       })
       .from(instagram_accounts)
       .innerJoin(channel_accounts, channelAccountJoin)
+      .innerJoin(
+        channel_connections,
+        and(
+          eq(channel_connections.organization_id, channel_accounts.organization_id),
+          eq(channel_connections.id, channel_accounts.channel_connection_id),
+        ),
+      )
       .innerJoin(organizations, eq(organizations.id, instagram_accounts.organization_id))
       .where(
         and(
           eq(channel_accounts.connection_status, 'connected'),
           isNull(organizations.deleted_at),
           gt(instagram_accounts.id, afterId),
+          sql`${META_INSIGHTS_PERMISSION}::text = ANY(coalesce(${channel_accounts.scopes}, ${channel_connections.scopes}))`,
           sql`NOT EXISTS (SELECT 1 FROM ${instagram_insight_snapshots} WHERE ${instagram_insight_snapshots.organization_id} = ${instagram_accounts.organization_id} AND ${instagram_insight_snapshots.channel_account_id} = ${instagram_accounts.channel_account_id} AND ${instagram_insight_snapshots.subject} = 'account' AND ${instagram_insight_snapshots.snapshot_date} = ${organizationYesterday})`,
         ),
       )

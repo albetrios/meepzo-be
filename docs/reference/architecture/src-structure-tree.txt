@@ -497,6 +497,7 @@ src/
     │   │   │   ├── instagram-insight/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── instagram-insight-snapshot.integration.test.ts
     │   │   │   │   │   │   └── instagram-insight.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-insight-range.util.unit.test.ts

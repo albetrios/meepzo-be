@@ -68,10 +68,15 @@ organization's or a revoked account is `404 channel_account_not_found`. Routes 7
   the connection's token goes only with its last not-revoked account (CA8).
 - **Route 11 counts under the organization lock** (CA9): at the plan's `channel_accounts_max` the named
   `stop_channel_account_id` takes `plan_downgrade` in the same commit; `X-Idempotency-Key` replays the swap.
-- **The feature check reads Postgres and constants only** — the channel, the connection's `scopes`, the plan's switch
-  (`can()` over the entitlement module's snapshot — the caller's, else one resolve; change-plan-gates AP2) and the
-  untested list, in that order of refusal. Its plan refusal is the module's `buildPlanRefusal`; the three channel
-  reasons stay here.
+- **The feature check reads Postgres and constants only** — the channel, the account's own `scopes` else the
+  connection's, the plan's switch (`can()` over the entitlement module's snapshot — the caller's, else one resolve;
+  change-plan-gates AP2) and the untested list, in that order of refusal. Its plan refusal is the module's
+  `buildPlanRefusal`; the three channel reasons stay here.
+- **A Meta permission refusal is recorded on the account** (change-instagram-ux-polish IS1):
+  `recordFeaturePermissionRefused` removes the feature's permission from the account's own list (the connection's,
+  while it has none) and stamps `scopes_read_at` — one guarded update, a repeat changes nothing; the insights snapshot
+  calls it. Both reconnect writes (`upsertConnected`, `attachToConnection`) clear `scopes` and `scopes_read_at`, so
+  the new login's permissions stand (IS3).
 - **Every plan read goes through the entitlement module** (change-plan-gates AP1, K3):
   `readEntitlementSnapshot` takes the caller's snapshot, else resolves once — one plan read per request or job; the
   accounts maximum is `limit('channel_accounts_max')`, Free's 1 when it reads `null` (P39). Route 11 and the

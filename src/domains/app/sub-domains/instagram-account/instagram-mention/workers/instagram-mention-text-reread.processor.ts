@@ -124,6 +124,35 @@ export interface InstagramMentionTextRereadDutyOptions {
 }
 
 /**
+ * One organization's claim of its listed due mentions, in one commit in a database slot: each still
+ * due is taken `FOR UPDATE SKIP LOCKED` and moved {@link INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES}
+ * minutes on. Returns the claimed mentions' holds.
+ */
+function claimDueTextRereads({
+  runInDatabaseSlot,
+  organizationId,
+  organizationPublicId,
+  rows,
+}: {
+  runInDatabaseSlot: InstagramMentionTextRereadDutyOptions['runInDatabaseSlot'];
+  organizationId: number;
+  organizationPublicId: string;
+  rows: InstagramMentionTextRereadDueRow[];
+}) {
+  return runInDatabaseSlot(() =>
+    runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: (databaseHandle) =>
+        createWorkerInstagramMentionRepository(databaseHandle).claimTextRereads({
+          organizationId,
+          mentionIds: rows.map((row) => row.id),
+          holdMinutes: INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES,
+        }),
+    }),
+  );
+}
+
+/**
  * The mention text repair as a due-date queue (change-instagram-ux-polish MN4, MN6, WC-4, K4): every
  * minute, every mention whose `next_text_read_at` has passed — oldest due first within the repair
  * duty's budget — claimed per organization and moved on, then handed its read on `instagram-tasks`.
@@ -165,17 +194,12 @@ export async function runInstagramMentionTextRereadDuty({
     workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
       const claimed = new Map(
         (
-          await runInDatabaseSlot(() =>
-            runOrganizationScopedWorkerJob({
-              job: { organizationPublicId },
-              processor: (databaseHandle) =>
-                createWorkerInstagramMentionRepository(databaseHandle).claimTextRereads({
-                  organizationId,
-                  mentionIds: rows.map((row) => row.id),
-                  holdMinutes: INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES,
-                }),
-            }),
-          )
+          await claimDueTextRereads({
+            runInDatabaseSlot,
+            organizationId,
+            organizationPublicId,
+            rows,
+          })
         ).map((claim) => [claim.id, claim.heldUntil] as const),
       );
       for (const row of rows) {

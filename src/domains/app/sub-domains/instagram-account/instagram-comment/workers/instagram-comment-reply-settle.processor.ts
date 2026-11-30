@@ -132,6 +132,35 @@ export interface InstagramCommentReplySettleDutyOptions {
 }
 
 /**
+ * One organization's claim of its listed due comments, in one commit in a database slot: each still
+ * due is taken `FOR UPDATE SKIP LOCKED` and moved {@link INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES}
+ * minutes on (a reply sent an hour or more ago is cleared). Returns the claimed comments' holds.
+ */
+function claimDueReplyChecks({
+  runInDatabaseSlot,
+  organizationId,
+  organizationPublicId,
+  rows,
+}: {
+  runInDatabaseSlot: InstagramCommentReplySettleDutyOptions['runInDatabaseSlot'];
+  organizationId: number;
+  organizationPublicId: string;
+  rows: InstagramCommentReplyCheckDueRow[];
+}) {
+  return runInDatabaseSlot(() =>
+    runOrganizationScopedWorkerJob({
+      job: { organizationPublicId },
+      processor: (databaseHandle) =>
+        createWorkerInstagramCommentRepository(databaseHandle).claimReplyChecks({
+          organizationId,
+          commentIds: rows.map((row) => row.id),
+          holdMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
+        }),
+    }),
+  );
+}
+
+/**
  * The reply settle as a due-date queue (change-instagram-ux-polish CM3, WC-5, K4): every minute,
  * every comment whose `reply_check_at` has passed — oldest due first within the repair duty's
  * budget — claimed per organization and moved on, then handed its read on `instagram-tasks`.
@@ -174,17 +203,12 @@ export async function runInstagramCommentReplySettleDuty({
     workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
       const claimed = new Map(
         (
-          await runInDatabaseSlot(() =>
-            runOrganizationScopedWorkerJob({
-              job: { organizationPublicId },
-              processor: (databaseHandle) =>
-                createWorkerInstagramCommentRepository(databaseHandle).claimReplyChecks({
-                  organizationId,
-                  commentIds: rows.map((row) => row.id),
-                  holdMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
-                }),
-            }),
-          )
+          await claimDueReplyChecks({
+            runInDatabaseSlot,
+            organizationId,
+            organizationPublicId,
+            rows,
+          })
         ).map((claim) => [claim.id, claim.heldUntil] as const),
       );
       for (const row of rows) {

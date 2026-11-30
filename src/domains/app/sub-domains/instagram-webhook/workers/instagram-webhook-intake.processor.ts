@@ -1700,7 +1700,7 @@ async function isMentionWriterErased({
 }
 
 /** The mention unit's answer when her event was skipped `erased` (U-D24). */
-const WRITER_ERASED = 'writer_erased' as const;
+const WRITER_ERASED = 'writer_erased';
 
 /** Whether the mention's writer is the account itself (by its id, else its username — MN1, IM1). */
 function isOwnMention({

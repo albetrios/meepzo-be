@@ -609,6 +609,55 @@ async function catchUpMissedDays({
 }
 
 /**
+ * What a snapshot whose Meta reads failed answers (as {@link takeInstagramInsightSnapshot}'s
+ * failure modes): a permission refusal recorded → `skipped · permission_not_granted`; a stop →
+ * `skipped` with its reason; 190 → the account broken; Meta down → `unavailable`; the account's own
+ * read refused → `refused`; anything else logged at error and rethrown.
+ */
+async function answerReadFailure({
+  run,
+  error,
+}: {
+  run: SnapshotRun;
+  error: unknown;
+}): Promise<InstagramInsightSnapshotResult> {
+  // Meta refused the permission on a post read or the account read: recorded (IS1).
+  if (
+    (error instanceof SnapshotStop && error.reason === 'permission_not_granted') ||
+    isMetaPermissionRefused(error)
+  ) {
+    await recordInsightsRefused(run);
+    return { outcome: 'skipped', reason: 'permission_not_granted' };
+  }
+  if (error instanceof SnapshotStop) return { outcome: 'skipped', reason: error.reason };
+  if (isMetaTokenRefused(error)) {
+    await breakAccount({ run, error });
+    return { outcome: 'broken' };
+  }
+  if (isMetaUnavailable(error)) {
+    logger.info(
+      { ...run.logFields, failure: describeMetaGraphError(error) },
+      'app.instagram_insight.snapshot_unavailable',
+    );
+    return { outcome: 'unavailable' };
+  }
+  // Meta refused the account's own read (a metric it does not offer — owner test NO1): logged, no
+  // dead letter every hour.
+  if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
+    logger.warn(
+      { ...run.logFields, failure: describeMetaGraphError(error) },
+      'app.instagram_insight.account_read_refused',
+    );
+    return { outcome: 'refused' };
+  }
+  logger.error(
+    { ...run.logFields, errorName: error instanceof Error ? error.name : typeof error },
+    'app.instagram_insight.snapshot_failed',
+  );
+  throw error;
+}
+
+/**
  * One account's snapshot, as {@link createInstagramInsightSnapshotTaskHandler} describes it.
  *
  * @remarks
@@ -658,40 +707,7 @@ export async function takeInstagramInsightSnapshot({
   try {
     read = await readSnapshots({ call, prepared, readers, now, isPaceWait });
   } catch (error) {
-    // Meta refused the permission on a post read or the account read: recorded (IS1).
-    if (
-      (error instanceof SnapshotStop && error.reason === 'permission_not_granted') ||
-      isMetaPermissionRefused(error)
-    ) {
-      await recordInsightsRefused(run);
-      return { outcome: 'skipped', reason: 'permission_not_granted' };
-    }
-    if (error instanceof SnapshotStop) return { outcome: 'skipped', reason: error.reason };
-    if (isMetaTokenRefused(error)) {
-      await breakAccount({ run, error });
-      return { outcome: 'broken' };
-    }
-    if (isMetaUnavailable(error)) {
-      logger.info(
-        { ...logFields, failure: describeMetaGraphError(error) },
-        'app.instagram_insight.snapshot_unavailable',
-      );
-      return { outcome: 'unavailable' };
-    }
-    // Meta refused the account's own read (a metric it does not offer — owner test NO1): logged, no
-    // dead letter every hour.
-    if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
-      logger.warn(
-        { ...logFields, failure: describeMetaGraphError(error) },
-        'app.instagram_insight.account_read_refused',
-      );
-      return { outcome: 'refused' };
-    }
-    logger.error(
-      { ...logFields, errorName: error instanceof Error ? error.name : typeof error },
-      'app.instagram_insight.snapshot_failed',
-    );
-    throw error;
+    return answerReadFailure({ run, error });
   }
   await storeSnapshots({ scope, prepared, read, services, runInDatabaseSlot });
   const filledDayCount = await catchUpMissedDays({ run, readers });

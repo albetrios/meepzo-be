@@ -376,7 +376,7 @@
     "comment_needs_hello": "Activa \"Saluda primero\". Instagram permite un solo mensaje hasta que respondan.",
     "reply_lines_too_few": "Añade al menos {{min}} respuestas para que no se repitan.",
     "account_not_connected": "Vuelve a conectar la cuenta primero.",
-    "month_limit_reached": "Usaste todos tus DM de este mes. Mejora tu plan o espera al día 1.",
+    "month_limit_reached": "Usaste todos tus DM de este periodo. Mejora tu plan o espera al {{resets_on}}.",
     "channel_lacks_feature": "Este canal no puede hacer \"{{part}}\".",
     "permission_not_granted": "Vuelve a conectar la cuenta para permitir \"{{part}}\".",
     "plan_lacks_feature": "\"{{part}}\" necesita un plan superior.",
@@ -395,7 +395,7 @@
   "broadcastNotDraft": "Solo se puede editar una difusión en borrador.",
   "broadcastActive": "Esta difusión sigue activa. Cancélala primero.",
   "broadcastIncomplete": "Esta difusión no está lista para enviarse.",
-  "messageMonthLimitReached": "Usaste todos tus DM de este mes. Mejora tu plan o espera al día 1.",
+  "messageMonthLimitReached": "Usaste todos tus DM de este periodo. Mejora tu plan o espera al {{resets_on}}.",
   "broadcastProblems": {
     "messages_missing": "Añade al menos un mensaje.",
     "audience_missing": "Elige quién la recibe: un segmento o condiciones.",

@@ -23,7 +23,11 @@ export type PlanRefusalInput =
       reason: 'message_month_limit_reached';
       limit: number;
       used: number;
-      /** The 1st of next month, `YYYY-MM-DD` (the spelling of `limits.direct_messages.resets_on`). */
+      /**
+       * The day the count starts again, `YYYY-MM-DD` (the spelling of `limits.direct_messages.resets_on`)
+       * — the next 1st in calendar counting, the billing period's end with
+       * `BILLING_PERIOD_COUNTERS_ENABLED`.
+       */
       resetsOn: string;
     };
 
@@ -42,8 +46,9 @@ export type PlanRefusalInput =
  *     feat-meta-connect-flow CN6) (as the channel connection's pick and the account activate);
  *   - `seat_limit_reached` → `409` `errors:seatLimitReached` (interpolating `used`, `limit`) +
  *     `limit`, `used`, `upgrade_required: true` (as the membership seat check);
- *   - `message_month_limit_reached` → `409` `errors:messageMonthLimitReached` + `limit`, `used`,
- *     `resets_on` — the numbers P6 adds to today's reason-only body.
+ *   - `message_month_limit_reached` → `409` `errors:messageMonthLimitReached` (interpolating
+ *     `resets_on`, so the copy names the day sending resumes — change-instagram-ux-polish ML2) +
+ *     `limit`, `used`, `resets_on` — the numbers P6 adds to today's reason-only body.
  * - **Failure modes:** none — it builds the error; the caller throws it.
  * - **Side effects:** none — pure.
  * - **Notes:** no plan id anywhere (P7): the client picks the plan from `GET /billing/plans` by
@@ -80,7 +85,7 @@ export function buildPlanRefusal(input: PlanRefusalInput): ForbiddenError | Conf
         .withReason(input.reason)
         .withFields({ limit: input.limit, used: input.used, upgrade_required: true });
     case 'message_month_limit_reached':
-      return new ConflictError('errors:messageMonthLimitReached')
+      return new ConflictError('errors:messageMonthLimitReached', { resets_on: input.resetsOn })
         .withReason(input.reason)
         .withFields({ limit: input.limit, used: input.used, resets_on: input.resetsOn });
   }

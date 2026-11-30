@@ -220,6 +220,8 @@ describe('BroadcastService', () => {
       statusCode: 409,
       reason: 'message_month_limit_reached',
       messageKey: 'errors:messageMonthLimitReached',
+      // change-instagram-ux-polish ML2: the copy names the day sending resumes.
+      messageParams: { resets_on: '2026-12-01' },
     });
     expect((monthRefusal as ConflictError).fields).toEqual({
       limit: 1000,

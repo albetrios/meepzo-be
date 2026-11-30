@@ -13,7 +13,12 @@ import {
   assertTeamOrganization,
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
-import { ConflictError, NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
+import {
+  type AppErrorFields,
+  ConflictError,
+  NotFoundError,
+  fieldValidationError,
+} from '@/shared/errors/index.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
@@ -215,6 +220,16 @@ function featureProblem({
     messageKey: `errors:automationProblems.${reason}`,
     messageParams: { part },
   };
+}
+
+/**
+ * The go-live refusal's top-level fields (change-instagram-ux-polish ML3): `resets_on` when the
+ * list names `month_limit_reached` — the same date its message names — else none.
+ */
+function monthLimitRefusalFields(problems: readonly AutomationProblem[]): AppErrorFields {
+  const resetsOn = problems.find((item) => item.reason === 'month_limit_reached')?.messageParams
+    ?.resets_on;
+  return typeof resetsOn === 'string' ? { resets_on: resetsOn } : {};
 }
 
 /** Whether the reply step changed — its box starts again (AU12). */
@@ -579,7 +594,8 @@ export class AutomationService {
    * 1. The team check; the automation read; its account locked `FOR UPDATE` (4.A.10), then the
    *    automation locked `FOR UPDATE`. Already `live` → no change.
    * 2. Every check, all run, answered together as `409 automation_not_ready` with `errors[]`: the
-   *    account `connected` and its connection not `error` / `revoked`; the month limit (sub-domain 6);
+   *    account `connected` and its connection not `error` / `revoked`; the month limit (sub-domain 6 —
+   *    its item names the day the count starts again, and the body carries it as `resets_on`);
    *    the content checks; every part through 1B's one feature check (`channel_lacks_feature`,
    *    `permission_not_granted`, `plan_lacks_feature`, `feature_not_offered`); the starter questions'
    *    account total ≤ 4, none repeated; the `ref_code` free; one live `first_message` and
@@ -645,6 +661,7 @@ export class AutomationService {
         if (problems.length > 0) {
           throw new ConflictError('errors:automationNotReady', { count: problems.length })
             .withReason('automation_not_ready')
+            .withFields(monthLimitRefusalFields(problems))
             .withErrorItems(
               problems.map((item) => ({
                 field: item.field,
@@ -1309,16 +1326,18 @@ export class AutomationService {
       });
     }
     if (this.ports.monthLimit !== undefined) {
-      const stop = await this.ports.monthLimit.readOrganizationPlanStop({
+      const reached = await this.ports.monthLimit.readMonthLimitReached({
         scope,
         organizationId,
         entitlement,
       });
-      if (stop === 'plan_limit') {
+      if (reached !== null) {
+        // change-instagram-ux-polish ML3: the message names the day the count starts again.
         problems.push({
           field: 'channel_account_id',
           reason: 'month_limit_reached',
           messageKey: 'errors:automationProblems.month_limit_reached',
+          messageParams: { resets_on: reached.resetsOn },
         });
       }
     }

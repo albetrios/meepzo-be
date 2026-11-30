@@ -42,8 +42,10 @@ export const ERROR_CODE_TO_SNAKE: Record<AppErrorCode, string> = {
  *   `upgrade_required` (`true` when a plan change is what lifts the refusal — the client picks the
  *   plan from `GET /billing/plans` by `feature` / `limit`);
  * - the month refusal's numbers (change-plan-gates P6): `limit` and `used` on
- *   `message_month_limit_reached`, and `resets_on` (the 1st of next month, `YYYY-MM-DD`, when the
- *   month's count starts again).
+ *   `message_month_limit_reached`, and `resets_on` (`YYYY-MM-DD`, the day the count starts again —
+ *   the next 1st in calendar counting, the billing period's end with
+ *   `BILLING_PERIOD_COUNTERS_ENABLED`) — also on `automation_not_ready` when its list names
+ *   `month_limit_reached` (change-instagram-ux-polish ML3).
  *
  * A unit test pins this map; a new field is a contract change.
  */

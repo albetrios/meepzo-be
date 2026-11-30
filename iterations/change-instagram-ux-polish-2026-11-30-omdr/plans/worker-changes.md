@@ -1,23 +1,26 @@
 # Worker changes — change-instagram-ux-polish-2026-11-30-omdr
 
-Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 4 — every RED answered.
+Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 5 — matched to the route review
+([`routes-final.md`](routes-final.md), rev 1).
 
 | NEW | CHANGED | REMOVED |
 | --- | --- | --- |
-| 2 | 3 | 0 |
+| 2 | 4 | 0 |
 
 | # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| WC-1 | CHANGED | the daily insights snapshot records Meta's refusal of the insights permission | when a snapshot read is refused (not a token expiry) | the account's permissions | safe to repeat — the same mark | nobody (route 153 shows reconnect) | `data.insights-refusal` | BRIEF.md:8 |
-| WC-2 | CHANGED | the hourly snapshot sweep skips accounts whose insights were refused | every hour, as today | which accounts get a snapshot task | as today | nobody | `access.insights-reconnect` | BRIEF.md:8 |
-| WC-3 | CHANGED | the hourly snapshot sweep also reads an account's missed past days | every hour, as today, at the lowest priority | account snapshots | retried next hour; a day Meta no longer returns stays "no data"; never doubled (once per day) | nobody | `background.insights-catch-up` | BRIEF.md:12 |
-| WC-4 | NEW | re-read a mention's missing text | spaced after intake, up to 3 more reads ([U-D12](decisions.md)), within the 90-day keep, at the lowest priority, paced by Meta usage | the mention's text | given up after the last try (the row keeps no text); never doubled | nobody | `background.mention-text-reread` | BRIEF.md:18 |
-| WC-5 | NEW | settle an unconfirmed public reply | after the reply had no answer — up to 3 reads over about 15 minutes ([U-D10](decisions.md)) | the comment's reply state | after the last read: settled as not posted; never re-sends the reply | nobody (the comment's state updates) | `background.comment-reply-settle` | BRIEF.md:21 |
+| WC-1 | CHANGED | the daily insights snapshot records Meta's refusal of the insights permission — on the account read or a post read | when a snapshot read is refused (not a token expiry) | the account's permission list | safe to repeat — the same mark | nobody (route 153 shows reconnect) | `data.insights-refusal` | BRIEF.md:8 |
+| WC-2 | CHANGED | the hourly snapshot sweep lists only accounts whose permission list (the account's, else the connection's) holds the insights permission | every hour, as today | which accounts get a snapshot task | as today | nobody | `access.insights-reconnect` | BRIEF.md:8 |
+| WC-3 | CHANGED | the account's snapshot task also fills its missed days — after the account's first snapshot, within the 7 ended days before today, each missed day tried at most once a day | inside the account's daily snapshot task, after the day's rows are stored | account snapshots | stops when Meta usage reaches 80 %; an empty answer stores nothing ("no data"); never doubled (once per day) | nobody | `background.insights-catch-up` | BRIEF.md:12 |
+| WC-4 | NEW | re-read a mention's missing text | due-date: +15 min, +2 h, +24 h after intake (up to 3 reads, [U-D12](decisions.md)); within the 90-day keep; only while sending is on; lowest priority | the mention's text | a usage wait (≥ 80 %) postpones a read without counting it; after the third read the row keeps no text; never doubled | nobody | `background.mention-text-reread` | BRIEF.md:18 |
+| WC-5 | NEW | settle an unconfirmed public reply | due-date: +2, +6, +15 min after the reply ([U-D10](decisions.md)); only while sending is on; lowest priority | the comment's reply state | a Meta failure is not counted (capped at 1 hour); after the third "not found" the reply settles as not posted; never re-sends | nobody (the comment's state updates) | `background.comment-reply-settle` | BRIEF.md:21 |
+| WC-6 | CHANGED | the webhook intake reads a mention's author id and creates her contact | at mention intake, as today | contacts, the mention | as today (the event's retries); no id → stored as today with no contact | nobody | `data.mention-contact` | BRIEF.md:15 |
 
 ## Before → after
 
 | # | Background work | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| WC-1 | the daily snapshot | a permission refusal | logged only | recorded on the account | U2 |
+| WC-1 | the daily snapshot | a permission refusal | logged only | recorded on the account's permission list | U2, [U-D7](decisions.md) |
 | WC-2 | the hourly sweep | refused accounts | tasked every hour (one Meta call each) | skipped until a reconnect grants the permission | U2 |
-| WC-3 | the hourly sweep | missed days | yesterday only — a missed day stays a gap | up to 7 ended days back, the account only ([U-D8](decisions.md)) | U3 |
+| WC-3 | the daily snapshot | missed days | yesterday only — a missed day stays a gap | up to 7 ended days back, the account only | U3, [U-D8](decisions.md) |
+| WC-6 | the mention intake | a mention from someone new | stored, no contact, no run | her contact created when Meta gives the author id; the run under the existing rules | U4, [U-D9](decisions.md) |

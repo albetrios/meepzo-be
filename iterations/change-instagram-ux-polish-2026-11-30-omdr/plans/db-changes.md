@@ -1,7 +1,7 @@
 # DB changes — change-instagram-ux-polish-2026-11-30-omdr
 
-Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 4 — every RED answered (the route review may still
-change details).
+Mode initial · Intake mode `brief` · Intake hash `eb8578b8e9f9` · 2026-11-30 · Step 5 — matched to the route review
+([`routes-final.md`](routes-final.md), rev 1).
 
 No new table. Four existing tables change; every change is additive.
 
@@ -30,7 +30,8 @@ erDiagram
 - **Sources:** BRIEF.md:8; `channel-account.service.ts:1857`; `channel-account.schema.ts:89-91`.
 - **Added / Replaced:** the refusal recorded on the account's permission list — the insights permission removed from
   `scopes`, `scopes_read_at` set (the column exists and is never written today) ([U-D7](decisions.md)). No new column.
-- **Open:** none — a reconnect that grants the permission rewrites the list.
+- **Open:** none. A refusal writes the connection's list (or the account's own) minus the insights permission; a
+  reconnect sets `scopes` and `scopes_read_at` back to empty, so the new login's list stands (both reconnect writes).
 
 ```mermaid
 erDiagram
@@ -56,7 +57,8 @@ erDiagram
 - **Holds:** the people who wrote to the account; U4 creates one from a mention whose author Meepzo can identify.
 - **Table:** `app.contacts` (existing).
 - **Sources:** BRIEF.md:15; `contact.service.ts:1309-1340`; `contact.constants.ts:70-75`.
-- **Added / Replaced:** none to the shape — `came_in_via` already allows `mention` (`20261128110300`).
+- **Added / Replaced:** none to the shape — `came_in_via` already allows `mention` (`20261128110300`); it is written by
+  her first run, as for every contact today (open question MNQ2 in the route review).
 - **Open:** none — the author's id is read on the mention read; without it, no contact ([U-D9](decisions.md)).
 
 ### instagram_mention — the author and the text re-read (U4, U5)
@@ -64,7 +66,9 @@ erDiagram
 - **Holds:** each @mention; U4 fills its author's id and contact; U5 counts the text reads so the repair stops.
 - **Table:** `app.instagram_mentions` (existing, split by month, 90 days).
 - **Sources:** BRIEF.md:15, :18; `instagram-mention.schema.ts:34-67`.
-- **Added / Replaced:** a count of text reads and when the next may run (proposal).
+- **Added / Replaced:** `text_reread_count` (0–3, the repair's reads only) and `next_text_read_at` (when the next read
+  is due; set at intake for a row with no text, back-filled for existing rows with no text, cleared by the contact
+  erase); two checks and a due-listing index, in a migration of their own.
 - **Open:** none — up to 3 more reads ([U-D12](decisions.md)).
 
 ```mermaid
@@ -75,7 +79,7 @@ erDiagram
     text mentioned_by_instagram_user_id "CHANGED: filled when Meta gives the author (U4)"
     text text
     boolean is_text_read
-    number text_read_count "ADDED"
+    number text_reread_count "ADDED"
     datetime next_text_read_at "ADDED"
   }
 ```
@@ -88,18 +92,24 @@ erDiagram
   settle.
 - **Table:** `app.instagram_comments` (existing, split by month, 90 days).
 - **Sources:** BRIEF.md:21; `instagram-comment.schema.ts:64-68`, `:144-163`.
-- **Added / Replaced:** `reply_state` gains `unconfirmed`; the reply's text and when it is next checked are kept until it
-  settles (proposal).
+- **Added / Replaced:** the stored `reply_state` keeps `none` / `team` and its checks; `unconfirmed` is derived by the
+  serializer (as `automation` is) from the new `unconfirmed_reply_*` fields — so a second reply to a team-answered
+  comment keeps `team` if Meta never posted it, and no check on the split table is swapped. Added:
+  `unconfirmed_reply_text`, `unconfirmed_reply_at`, `unconfirmed_reply_by_user_id` (→ user, cleared when the user is
+  removed), `reply_check_count`, `reply_check_at`; three checks and a due index, in a migration of their own.
 - **Open:** none — up to 3 reads over about 15 minutes; a second reply refused meanwhile ([U-D10](decisions.md)).
 
 ```mermaid
 erDiagram
   instagram_comment["instagram_comment · CHANGED · app.instagram_comments"] {
     id id PK
-    choice reply_state "CHANGED: adds unconfirmed"
+    choice reply_state
     datetime replied_at
     id replied_by_user_id FK "→ user"
     text unconfirmed_reply_text "ADDED"
+    datetime unconfirmed_reply_at "ADDED"
+    id unconfirmed_reply_by_user_id FK "ADDED: → user"
+    number reply_check_count "ADDED"
     datetime reply_check_at "ADDED"
   }
 ```

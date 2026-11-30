@@ -4,7 +4,7 @@ import {
 } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import {
   META_GRAPH_VERSION,
@@ -689,7 +689,13 @@ describe('Instagram media routes (post and story pickers)', () => {
         const first = await get({ url: pathOf(accountId) });
 
         expect(first.statusCode).toBe(200);
-        expect(await storedUsagePercents({ connectionId, assetId: profile.id })).toEqual([96]);
+        // The usage row is written after the answer is sent (fire and forget), so wait for it.
+        await vi.waitFor(
+          async () => {
+            expect(await storedUsagePercents({ connectionId, assetId: profile.id })).toEqual([96]);
+          },
+          { timeout: 5_000, interval: 50 },
+        );
 
         const paced = graph().get(edgePath({ profile, edge })).query(true).reply(200, page);
         const second = await get({ url: pathOf(accountId) });

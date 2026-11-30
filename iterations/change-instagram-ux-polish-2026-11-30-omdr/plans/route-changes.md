@@ -19,8 +19,8 @@ Route 180 (the mention list) keeps its contract: a blank mention fills in later 
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — the month-limit refusal's message names its `resets_on` date ("for this period") | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | `automation:update` | send a broadcast (route 75) | BRIEF.md:5 | POST `/api/v1/app/broadcasts/{broadcast_id}/send` · R1 `feat(app): ux-polish R1` ([AS-BUILT R1](../AS-BUILT.md#rows)) |
-| RC-2 | CHANGED — the `month_limit_reached` go-live problem's message carries the date; the `automation_not_ready` refusal gains a top-level `resets_on` | POST | `/api/v1/app/automations/{automation_id}/go-live` | `automation:update` | go live (route 32) | BRIEF.md:5 | POST `/api/v1/app/automations/{automation_id}/go-live` · R1 `feat(app): ux-polish R1` ([AS-BUILT R1](../AS-BUILT.md#rows)) |
+| RC-1 | CHANGED — the month-limit refusal's message names its `resets_on` date ("for this period") | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | `automation:update` | send a broadcast (route 75) | BRIEF.md:5 | POST `/api/v1/app/broadcasts/{broadcast_id}/send` · R1 `3a3e0dde` ([AS-BUILT R1](../AS-BUILT.md#rows)) |
+| RC-2 | CHANGED — the `month_limit_reached` go-live problem's message carries the date; the `automation_not_ready` refusal gains a top-level `resets_on` | POST | `/api/v1/app/automations/{automation_id}/go-live` | `automation:update` | go live (route 32) | BRIEF.md:5 | POST `/api/v1/app/automations/{automation_id}/go-live` · R1 `3a3e0dde` ([AS-BUILT R1](../AS-BUILT.md#rows)) |
 
 ## Capabilities and insights (U2)
 
@@ -39,9 +39,9 @@ Route 180 (the mention list) keeps its contract: a blank mention fills in later 
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | CHANGED — records Meta usage; a pace wait → 503 `instagram_unavailable` + Retry-After | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` | instagram-account read | the post picker (route 13) | BRIEF.md:24 | — |
-| RC-7 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` | instagram-account read | the story picker (route 14) | BRIEF.md:24 | — |
-| RC-8 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` | instagram-account read | tagged media (route 181) | BRIEF.md:24 | — |
+| RC-6 | CHANGED — records Meta usage; a pace wait → 503 `instagram_unavailable` + Retry-After | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` | instagram-account read | the post picker (route 13) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/media` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
+| RC-7 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` | instagram-account read | the story picker (route 14) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/stories` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
+| RC-8 | CHANGED — same | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` | instagram-account read | tagged media (route 181) | BRIEF.md:24 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/tagged-media` · R5 `feat(app): ux-polish R5` ([AS-BUILT R5](../AS-BUILT.md#rows)) |
 
 ## Before → after
 

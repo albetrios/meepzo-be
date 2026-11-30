@@ -59,6 +59,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { entitlementServiceOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
+import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -166,6 +167,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
         new InstagramMediaRepository(),
         accountService as unknown as InstagramAccountService,
         { markConnectionBroken: async () => false },
+        createIdleInstagramMediaUsagePort(),
       ),
       automationService: createTestAutomationService({ organizationService }),
       automationRunService: engine,

@@ -557,8 +557,9 @@ function createInstagramSendingStatusService({
  *
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only. Meta's 190 on a media
- * read breaks the account's connection through the connection (MC11, R4's `markConnectionBroken`).
- * The callback service's lane port is 6's lane service (R18), so Meta's callbacks stop the reached
+ * read breaks the account's connection through the connection (MC11, R4's `markConnectionBroken`);
+ * each media read records the connection's Meta usage and waits on its pace through the usage
+ * service (change-instagram-ux-polish MD4). The callback service's lane port is 6's lane service (R18), so Meta's callbacks stop the reached
  * accounts' lanes as route 8 does; the sixth is the callbacks' team-alert path (R53).
  */
 function createInstagramMediaAndErasureServices(options: {
@@ -572,11 +573,14 @@ function createInstagramMediaAndErasureServices(options: {
   conversationErasureService: InstagramConversationErasureService;
   /** Our day counts by post (feat-instagram-insights IN5): routes 186–187's "DMs started". */
   dmsStartedReader: InstagramInsightDmsStartedReader;
+  /** The connection's Meta usage (change-instagram-ux-polish MD4): the live reads' pace and recorder. */
+  usageService: ChannelConnectionUsageService;
 }) {
   const instagramMediaService = new InstagramMediaService(
     new InstagramMediaRepository(),
     options.instagramAccountService,
     options.channelConnectionService,
+    options.usageService,
   );
   // Routes 180–181 (feat-instagram-engage § 2): the stored mentions and the live tagged media.
   const instagramMentionService = new InstagramMentionService(
@@ -1427,6 +1431,7 @@ export function createAppContainer({
     channelConnectionTokenService,
     channelAccountService,
     lanePort: sending.instagramSendLaneService,
+    usageService: sending.channelConnectionUsageService,
   });
   const sendAccess = createSendAccessServices({
     instagramAccountService,

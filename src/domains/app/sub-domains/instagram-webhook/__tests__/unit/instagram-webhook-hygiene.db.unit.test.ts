@@ -56,6 +56,7 @@ import { clearExpiredInstagramWebhookPayloads } from '@/domains/app/sub-domains/
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { createRetentionInstagramWebhookEventRepository } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.repository.js';
 import { entitlementSnapshotOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
+import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -160,6 +161,7 @@ describe('Instagram webhook hygiene (database, the real run engine — fix-dm-en
         new InstagramMediaRepository(),
         accountService as unknown as InstagramAccountService,
         { markConnectionBroken: async () => false },
+        createIdleInstagramMediaUsagePort(),
       ),
       automationService: createTestAutomationService({ organizationService }),
       automationRunService: engine,

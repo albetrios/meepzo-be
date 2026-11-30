@@ -31,6 +31,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -92,6 +93,7 @@ describe('instagram sending watches (database)', () => {
         new InstagramMediaRepository(),
         {} as never,
         { markConnectionBroken: async () => false } as never,
+        createIdleInstagramMediaUsagePort(),
       ),
       listLiveMedia: async () => {
         liveReads += 1;

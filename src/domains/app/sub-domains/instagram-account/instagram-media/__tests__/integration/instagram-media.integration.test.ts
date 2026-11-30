@@ -42,6 +42,10 @@ function mediaPath(channelAccountPublicId: string): string {
 function storiesPath(channelAccountPublicId: string): string {
   return testApiPath(`/app/social/instagram/accounts/${channelAccountPublicId}/stories`);
 }
+/** `GET /app/social/instagram/accounts/{channel_account_id}/tagged-media` (route 181 — the media service's live read). */
+function taggedMediaPath(channelAccountPublicId: string): string {
+  return testApiPath(`/app/social/instagram/accounts/${channelAccountPublicId}/tagged-media`);
+}
 /** A well-formed `cha_` id no organization has. */
 const UNKNOWN_ACCOUNT_ID = `cha_${'0'.repeat(21)}`;
 
@@ -116,6 +120,45 @@ const STORIES_PAGE = {
   paging: { cursors: { before: 'QVFIUs1', after: 'QVFIUs2' } },
 };
 
+/** A tagged-media page as Instagram sends it (route 181). */
+const TAGGED_PAGE = {
+  data: [
+    {
+      id: '17900000000000004',
+      username: 'maria.makes',
+      media_type: 'IMAGE',
+      permalink: 'https://www.instagram.com/p/MariaMug/',
+      timestamp: '2026-11-27T18:20:00+0000',
+    },
+  ],
+  paging: { cursors: { before: 'QVFIUt1', after: 'QVFIUt2' } },
+};
+
+/** Meta's business use-case usage header for one asset at `percent`, regaining access in `regainMinutes`. */
+function usageHeader({
+  assetId,
+  percent,
+  regainMinutes = 0,
+}: {
+  assetId: string;
+  percent: number;
+  regainMinutes?: number;
+}): Record<string, string> {
+  return {
+    'x-business-use-case-usage': JSON.stringify({
+      [assetId]: [
+        {
+          type: 'instagram',
+          call_count: percent,
+          total_cputime: 1,
+          total_time: 1,
+          estimated_time_to_regain_access: regainMinutes,
+        },
+      ],
+    }),
+  };
+}
+
 /** A Graph error body, as graph.facebook.com sends it. */
 function graphError(code: number, errorSubcode?: number) {
   return {
@@ -185,7 +228,7 @@ describe('Instagram media routes (post and story pickers)', () => {
     edge,
   }: {
     profile: TestInstagramProfile;
-    edge: 'media' | 'stories';
+    edge: 'media' | 'stories' | 'tags';
   }) {
     return `/${META_GRAPH_VERSION}/${profile.id}/${edge}`;
   }
@@ -610,5 +653,89 @@ describe('Instagram media routes (post and story pickers)', () => {
       expect(response.statusCode).toBe(404);
       expect(errorOf(response).reason).toBe('team_organization_required');
     });
+  });
+  describe('Meta usage and the pace on routes 13, 14 and 181 (change-instagram-ux-polish MD2, MD3, AC-7.1, AC-7.2)', () => {
+    const ROUTES = [
+      ['13 (posts and reels)', 'media', mediaPath, MEDIA_FIRST_PAGE],
+      ['14 (live stories)', 'stories', storiesPath, STORIES_PAGE],
+      ['181 (tagged media)', 'tags', taggedMediaPath, TAGGED_PAGE],
+    ] as const;
+
+    /** The connection's stored usage percent for the account's asset (MC19's Postgres row). */
+    async function storedUsagePercents({
+      connectionId,
+      assetId,
+    }: {
+      connectionId: string;
+      assetId: string;
+    }): Promise<number[]> {
+      const rows = await operatorQuery<Array<{ usage_percent: number }>>`
+        SELECT usage.usage_percent
+        FROM app.channel_connection_usages usage
+        JOIN app.channel_connections connection ON connection.id = usage.channel_connection_id
+        WHERE connection.public_id = ${connectionId} AND usage.asset_id = ${assetId}`;
+      return rows.map((row) => Number(row.usage_percent));
+    }
+
+    it.each(ROUTES)(
+      'route %s records Meta’s usage, then at ≥ 95 % answers 503 with Retry-After and makes no Meta call',
+      async (_route, edge, pathOf, page) => {
+        const { profile, accountId, connectionId } = await connectAccount();
+        graph()
+          .get(edgePath({ profile, edge }))
+          .query(true)
+          .reply(200, page, usageHeader({ assetId: profile.id, percent: 96, regainMinutes: 5 }));
+
+        const first = await get({ url: pathOf(accountId) });
+
+        expect(first.statusCode).toBe(200);
+        expect(await storedUsagePercents({ connectionId, assetId: profile.id })).toEqual([96]);
+
+        const paced = graph().get(edgePath({ profile, edge })).query(true).reply(200, page);
+        const second = await get({ url: pathOf(accountId) });
+
+        expect(second.statusCode).toBe(503);
+        expect(errorOf(second).reason).toBe('instagram_unavailable');
+        const retryAfter = Number(second.headers['retry-after']);
+        // Meta's own time to regain access (5 minutes), counted from its answer.
+        expect(retryAfter).toBeGreaterThan(0);
+        expect(retryAfter).toBeLessThanOrEqual(300);
+        expect(paced.isDone()).toBe(false);
+        expect(await accountStatus(accountId)).toBe('connected');
+      },
+    );
+
+    it('still reads at a slow pace (80–94 %): only wait stops a live read, so DMs keep their pace rules', async () => {
+      const { profile, accountId } = await connectAccount();
+      graph()
+        .get(edgePath({ profile, edge: 'media' }))
+        .query(true)
+        .reply(200, MEDIA_FIRST_PAGE, usageHeader({ assetId: profile.id, percent: 85 }));
+      expect((await get({ url: mediaPath(accountId) })).statusCode).toBe(200);
+
+      const next = graph()
+        .get(edgePath({ profile, edge: 'media' }))
+        .query(true)
+        .reply(200, MEDIA_LAST_PAGE);
+      const response = await get({ url: mediaPath(accountId) });
+
+      expect(response.statusCode).toBe(200);
+      expect(next.isDone()).toBe(true);
+    });
+
+    it.each(ROUTES)(
+      "route %s answers 404 channel_account_not_found for another organization's account, never calling Meta",
+      async (_route, edge, pathOf, page) => {
+        const { profile, accountId } = await connectAccount();
+        const otherTeam = await createInstagramTeam();
+        const foreignCall = graph().get(edgePath({ profile, edge })).query(true).reply(200, page);
+
+        const response = await get({ url: pathOf(accountId), token: otherTeam.ownerToken });
+
+        expect(response.statusCode).toBe(404);
+        expect(errorOf(response).reason).toBe('channel_account_not_found');
+        expect(foreignCall.isDone()).toBe(false);
+      },
+    );
   });
 });

@@ -15,6 +15,9 @@ IA17), in two halves:
   (`channel-connection-meta/`) with the account's connection token and store nothing (AC-4.3);
   paging is Meta's own cursor. Each media item carries `kind` (`post` · `reel` · `ad_post`, from
   `media_product_type`), and a missing `media_url` falls back to `thumbnail_url`, then `permalink`.
+  The same live reader serves route 181 (`…/tagged-media`, through the mention service). Every live
+  read records the connection's Meta usage and waits on its pace
+  (`iterations/change-instagram-ux-polish-2026-11-30-omdr/`, ROUTE row R5, MD1–MD4).
 - **The stored posts** — `app.instagram_media`: a post, reel or Live an automation ran on, owned by
   one channel account (`channel_account_id`, P47). Written only through `InstagramMediaService`: the
   stored post (`upsertFromInstagram` — event processing and "next post" linking), the missed-comment
@@ -46,7 +49,8 @@ named account and given the watch and Live columns by ROUTE row R8 of
   `kind`, the picture fallback, `timestamp` → `published_at`, `children.data` → `children`, a story's
   `expires_at` = published + 24 h)
 - `instagram-media.constants.ts` / `.types.ts` — the value lists (product types with `live`, kinds),
-  the page size, the output objects, `InstagramMediaConnectionBreakPort`
+  the page size, the output objects, `InstagramMediaConnectionBreakPort`, `InstagramMediaUsagePort`
+  (the channel connection's usage service: `readConnectionUsage`, `buildUsageRecorder`)
 - `seed/` — bulk: three stored posts for every seeded connected account, after the accounts
 - `__tests__/unit/` — the serializer, validator and pickers' error mapping (no database); the
   repository, service (watch, Live end) and seed database suites
@@ -59,6 +63,12 @@ named account and given the watch and Live columns by ROUTE row R8 of
   `InstagramAccountService.findAccountReadAccess` (the team check, the account), closes it, calls
   Meta, and only on Meta's code 190 breaks the connection (MC11) through
   `InstagramMediaConnectionBreakPort` in a new unit of work.
+- **Every live read records Meta's usage and respects the pace** (MD2, MD3): before each page's call
+  the account's pace from the connection's usage — the account's Instagram user id and its business,
+  the senders' one read; `wait` (≥ 95 %) answers `503 instagram_unavailable` with `Retry-After`
+  (Meta's time, else the outage window) and makes no call; `slow` still reads, so DMs keep their
+  pace rules. The call passes the connection's usage recorder. A failing usage read is logged and
+  the read goes on (fail open).
 - **The token stays ciphertext** — the service hands the connection's encrypted token to the Meta
   client, which decrypts it right before its call; no picker answer carries it.
 - **The pickers store nothing.** Routes 13–14 never write `app.instagram_media` (2.C.10); only the
@@ -104,7 +114,7 @@ stateDiagram-v2
   `404 instagram_reconnect_required` when the account or its connection is `error` (no Meta call),
   or Meta refuses the token (code 190 — the connection and its accounts break, MC11) or a permission
   (no break); `503 instagram_unavailable` with `Retry-After` when Meta is down, failing, throttling or
-  its circuit is open; `503 instagram_not_configured` when the Meta app settings are unset.
+  its circuit is open, or the account's Meta pace says wait (no call); `503 instagram_not_configured` when the Meta app settings are unset.
 - **A Meta object without an id or a readable `timestamp`** → `upsertFromInstagram` throws an
   `outage` `MetaGraphApiError` before any write (Meta misbehaving; the caller retries).
 - **A post that names another organization's account** → the composite key refuses it (23503); a write
@@ -113,11 +123,13 @@ stateDiagram-v2
 ## Testing
 
 - `__tests__/unit/instagram-media.serializer.unit.test.ts`, `instagram-media.validator.unit.test.ts`,
-  `instagram-media.service.unit.test.ts` — the objects (`kind`, the fallback), the query, and every
-  2.C.9 mapping without a database (Meta mocked with nock, the account service and the break mocked).
+  `instagram-media.service.unit.test.ts` — the objects (`kind`, the fallback), the query, every
+  2.C.9 mapping, the pace and the recorder (fail open included) without a database (Meta mocked with
+  nock, the account service, the break and the usage port mocked).
 - `__tests__/unit/instagram-media.repository.db.unit.test.ts`, `instagram-media.service.db.unit.test.ts`,
   `instagram-media-seed.db.unit.test.ts` — the table through its repository and service (the watch,
   the Live end), and the seed.
 - `__tests__/integration/instagram-media.integration.test.ts` — routes 13–14: success, paging, each
   error, a personal organization, the Editor and Viewer, another organization's or a revoked account
-  refused without a Meta call, the break on 190.
+  refused without a Meta call, the break on 190; routes 13, 14 and 181 recording Meta's usage, a
+  `wait` pace answering `503` with `Retry-After` and no call, a `slow` pace still reading.

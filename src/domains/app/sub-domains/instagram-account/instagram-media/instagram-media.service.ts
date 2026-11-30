@@ -3,9 +3,11 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { CircuitBreakerOpenError } from '@/infrastructure/resilience/circuit-breaker.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   type InstagramGraphPage,
   type InstagramMediaGraphItem,
+  type MetaGraphUsageRecorder,
   assertInstagramConfigured,
   listInstagramMedia,
   listInstagramStories,
@@ -49,14 +51,19 @@ import type {
   InstagramMediaListInput,
   InstagramMediaPage,
   InstagramMediaUpsertInput,
+  InstagramMediaUsagePort,
   InstagramStoredMediaTarget,
   InstagramStoryOutput,
 } from './instagram-media.types.js';
 
-/** What one live Meta read needs: the account's Instagram user id and its connection's encrypted token. */
+/**
+ * What one live Meta read needs: the account's Instagram user id, its connection's encrypted token
+ * and the connection's usage recorder (MD2; `undefined` when the connection is gone).
+ */
 interface InstagramLiveReadTarget {
   instagramUserId: string;
   encryptedAccessToken: string;
+  recordUsage: MetaGraphUsageRecorder | undefined;
 }
 
 /** Maps a post as Instagram sent it onto the stored row's values (IA17). */
@@ -113,6 +120,11 @@ function toInstagramMediaValues({
  *   account), then — that unit closed — one Meta call, then on Meta's code 190 the connection's break
  *   (MC11, through {@link InstagramMediaConnectionBreakPort}) in a new unit of work. Never a Meta
  *   call inside a database context.
+ * - Before each page's call, the account's Meta pace from the connection's usage (the account's
+ *   Instagram user id and its business — the senders' one read, change-instagram-ux-polish MD3):
+ *   `wait` (≥ 95 %) answers without a call; `slow` still reads, so DMs keep their pace rules. Each
+ *   call passes the connection's usage recorder (MD2) — routes 13, 14 and 181 (through the mention
+ *   service) all read here.
  * - Paging is Meta's own cursor: `limit` passed on, `after` passed back, `next` only when Meta has a
  *   next page; no total.
  *
@@ -120,12 +132,13 @@ function toInstagramMediaValues({
  * - `404 team_organization_required` (a personal organization), `404 channel_account_not_found`
  *   (another organization's, a revoked or a non-Instagram account), `404 instagram_reconnect_required`
  *   (the account or its connection is `error` — no call — or Meta refused the token or a
- *   permission), `503 instagram_unavailable` with `Retry-After` (Meta down, failing, throttling, or
- *   its circuit open), `503 instagram_not_configured` (the app settings unset) — 2.C.9.
+ *   permission), `503 instagram_unavailable` with `Retry-After` (Meta down, failing, throttling, its
+ *   circuit open, or the account's Meta pace saying wait — MD3), `503 instagram_not_configured` (the
+ *   app settings unset) — 2.C.9. A usage read that fails is logged and the read goes on (fail open).
  *
  * Side effects:
- * - The pickers read Meta and store nothing (2.C.10, AC-4.3); a refused token breaks the connection
- *   and its accounts. {@link InstagramMediaService.upsertFromInstagram},
+ * - The pickers read Meta and store nothing (2.C.10, AC-4.3) — the connection's usage from Meta's
+ *   answer is recorded (MD2); a refused token breaks the connection and its accounts. {@link InstagramMediaService.upsertFromInstagram},
  *   {@link InstagramMediaService.updateCommentWatch}, {@link InstagramMediaService.recordLiveEnded}
  *   and {@link InstagramMediaService.deleteForAccount} write `app.instagram_media`.
  *
@@ -138,6 +151,7 @@ export class InstagramMediaService {
     private readonly mediaRepository: InstagramMediaRepository,
     private readonly accountService: Pick<InstagramAccountService, 'findAccountReadAccess'>,
     private readonly connectionBreakPort: InstagramMediaConnectionBreakPort,
+    private readonly usagePort: InstagramMediaUsagePort,
   ) {}
 
   /**
@@ -373,7 +387,8 @@ export class InstagramMediaService {
 
   /**
    * IA15's three steps for one picker page: the named account, its connection and token
-   * (database), the Meta read (no database context open), the error mapping of 2.C.9.
+   * (database), the pace and the Meta read with the usage recorder (no database context open,
+   * change-instagram-ux-polish MD2, MD3), the error mapping of 2.C.9.
    */
   private async readLivePage<TItem>({
     input,
@@ -394,10 +409,19 @@ export class InstagramMediaService {
       throw instagramReconnectRequiredError();
     }
     assertInstagramConfigured();
+    await this.assertPaceAllowsRead({ scope: input.scope, access });
+    const recordUsage =
+      access.channelConnectionPublicId === null
+        ? undefined
+        : this.usagePort.buildUsageRecorder({
+            scope: input.scope,
+            channelConnectionPublicId: access.channelConnectionPublicId,
+          });
     try {
       return await read({
         instagramUserId: access.account.instagram_user_id,
         encryptedAccessToken: access.encryptedAccessToken,
+        recordUsage,
       });
     } catch (error) {
       throw await this.toLiveReadRouteError({
@@ -407,6 +431,47 @@ export class InstagramMediaService {
         error,
       });
     }
+  }
+
+  /**
+   * The pace check before a live read (change-instagram-ux-polish MD3): the account's and its
+   * business's usage entries — the senders' one read — and on `wait` (≥ 95 %) `503
+   * instagram_unavailable` with `Retry-After` the seconds to Meta's time (else the outage window),
+   * no Meta call. A usage read that fails is logged and the read goes on (fail open, never a `500`).
+   */
+  private async assertPaceAllowsRead({
+    scope,
+    access,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramAccountReadAccess;
+  }): Promise<void> {
+    if (access.channelConnectionPublicId === null) return;
+    let usage: Awaited<ReturnType<InstagramMediaUsagePort['readConnectionUsage']>>;
+    try {
+      usage = await this.usagePort.readConnectionUsage({
+        scope,
+        channelConnectionPublicId: access.channelConnectionPublicId,
+        assetIds: [access.account.instagram_user_id, access.clientBusinessId].filter(
+          (assetId): assetId is string => assetId !== null,
+        ),
+      });
+    } catch (error) {
+      logger.warn(
+        {
+          channelConnectionPublicId: access.channelConnectionPublicId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        'instagram live read: Meta usage read failed, reading without the pace',
+      );
+      return;
+    }
+    if (usage.pace !== 'wait') return;
+    throw instagramUnavailableError(
+      usage.waitUntil === null
+        ? undefined
+        : Math.max(1, Math.ceil((usage.waitUntil.getTime() - Date.now()) / 1000)),
+    );
   }
 
   /**

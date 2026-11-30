@@ -1,6 +1,6 @@
 # Meepzo API — Instagram UX polish (reset date, insights reconnect and catch-up, mentions, unconfirmed replies, paced reads), final routes, sub-domain by sub-domain
 
-**Route review final — 2026-11-30.** All five sub-domains confirmed by the user (rev 1); MNQ2 answered: `came_in_via` is written by her first run only ([U-D19](decisions.md)).
+**Route review final — 2026-11-30.** All five sub-domains confirmed by the user (rev 1); MNQ2 answered: `came_in_via` is written by her first run only ([U-D19](decisions.md)). Synced at Close: the two due indexes are keyed `(due, id)` (U-D29).
 
 Started from branch `feat/instagram-automation` at `8465c3ed`. Every decision reads **today → after**; today is the
 code as built (`src/domains/…`, `file:line`). Sources: [`coverage.md`](coverage.md) (U1–U6, U9; Reconciliation
@@ -369,7 +369,7 @@ app.channel_accounts ──< app.instagram_mentions ──> app.contacts (contac
 
 **PostgreSQL design**: forward migration `<timestamp>_app_instagram_mentions_text_reread.sql` — `ALTER TABLE
 app.instagram_mentions ADD COLUMN …` on the split parent (the parts take it), the back-fill of MN6, and index
-`idx_instagram_mentions_text_reread_due (next_text_read_at, organization_id) WHERE next_text_read_at IS NOT NULL` —
+`idx_instagram_mentions_text_reread_due (next_text_read_at, id) WHERE next_text_read_at IS NOT NULL` —
 the duty's oldest-due-first listing, local to each month part (small parts, 90 days). The two checks
 `chk_instagram_mentions_text_reread_count` (`text_reread_count BETWEEN 0 AND 3`) and
 `chk_instagram_mentions_text_reread_due` (`next_text_read_at IS NULL OR NOT is_text_read`) in a migration of their own
@@ -495,7 +495,7 @@ app.channel_accounts ──< app.instagram_comments ──┬──> app.contact
 columns on the split parent, the user key `instagram_comments_unconfirmed_reply_by_user_fk` (`ON DELETE SET NULL`),
 index `idx_instagram_comments_unconfirmed_reply_by_user (unconfirmed_reply_by_user_id) WHERE … IS NOT NULL` (the user
 purge's SET NULL, as `idx_instagram_comments_replied_by_user`), index `idx_instagram_comments_reply_check_due
-(reply_check_at, organization_id) WHERE reply_check_at IS NOT NULL` (the duty's listing); the three checks in a
+(reply_check_at, id) WHERE reply_check_at IS NOT NULL` (the duty's listing); the three checks in a
 migration of their own (K3). Proposal: db-changes had `unconfirmed_reply_text` and `reply_check_at` → plus
 `unconfirmed_reply_at`, `unconfirmed_reply_by_user_id`, `reply_check_count`, and no `reply_state` change. RLS
 unchanged: organization policy with USING and WITH CHECK, enabled and forced, the retention arm in USING

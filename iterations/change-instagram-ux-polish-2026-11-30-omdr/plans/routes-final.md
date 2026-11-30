@@ -1,5 +1,7 @@
 # Meepzo API — Instagram UX polish (reset date, insights reconnect and catch-up, mentions, unconfirmed replies, paced reads), final routes, sub-domain by sub-domain
 
+**Route review final — 2026-11-30.** All five sub-domains confirmed by the user (rev 1); MNQ2 answered: `came_in_via` is written by her first run only ([U-D19](decisions.md)).
+
 Started from branch `feat/instagram-automation` at `8465c3ed`. Every decision reads **today → after**; today is the
 code as built (`src/domains/…`, `file:line`). Sources: [`coverage.md`](coverage.md) (U1–U6, U9; Reconciliation
 RC1–RC10; `B:<line>` = `intake-files/BRIEF.md`), [`decisions.md`](decisions.md) (U-D1–U-D13 — the user's answers are
@@ -21,11 +23,11 @@ may run in parallel lanes.
 
 | # | Sub-domain | Folder (`src/domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Month-limit copy (U1) | `billing/sub-domains/entitlement/` (the refusal) — callers in `app/sub-domains/broadcast/`, `app/sub-domains/automation/` | `broadcasts/{broadcast_id}/send`, `automations/{automation_id}/go-live` | 2 changed (75, 32) | the month count (`instagram-sending/message-month-count.service.ts`) | **rev 1 — awaiting your OK** |
-| 2 | Instagram insight (U2, U3) — with channel-account's permission write | `app/sub-domains/instagram-account/instagram-insight/` (+ `app/sub-domains/channel-account/`) | `social/channel-accounts/{channel_account_id}/capabilities` | 1 changed (153) | channel-account, channel-connection (reconnect) | **rev 1 — awaiting your OK** |
-| 3 | Instagram mention (U4, U5) — with the webhook intake | `app/sub-domains/instagram-account/instagram-mention/` (+ `app/sub-domains/instagram-webhook/workers/`) | `social/instagram/accounts/{channel_account_id}/mentions` (answer unchanged) | 0 changed (180 fills in later, same contract) | contact, automation-run, instagram-sending repair duties | **rev 1 — awaiting your OK** |
-| 4 | Instagram comment (U6) | `app/sub-domains/instagram-account/instagram-comment/` | `social/instagram/accounts/{channel_account_id}/comments…` | 2 changed (175, 176) | 3's repair-duty pattern, the Meta client | **rev 1 — awaiting your OK** |
-| 5 | Instagram media — paced live reads (U9) | `app/sub-domains/instagram-account/instagram-media/` | `social/instagram/accounts/{channel_account_id}/media`, `…/stories`, `…/tagged-media` | 3 changed (13, 14, 181) | channel-connection usage | **rev 1 — awaiting your OK** |
+| 1 | Month-limit copy (U1) | `billing/sub-domains/entitlement/` (the refusal) — callers in `app/sub-domains/broadcast/`, `app/sub-domains/automation/` | `broadcasts/{broadcast_id}/send`, `automations/{automation_id}/go-live` | 2 changed (75, 32) | the month count (`instagram-sending/message-month-count.service.ts`) | **final (rev 1, confirmed 2026-11-30)** |
+| 2 | Instagram insight (U2, U3) — with channel-account's permission write | `app/sub-domains/instagram-account/instagram-insight/` (+ `app/sub-domains/channel-account/`) | `social/channel-accounts/{channel_account_id}/capabilities` | 1 changed (153) | channel-account, channel-connection (reconnect) | **final (rev 1, confirmed 2026-11-30)** |
+| 3 | Instagram mention (U4, U5) — with the webhook intake | `app/sub-domains/instagram-account/instagram-mention/` (+ `app/sub-domains/instagram-webhook/workers/`) | `social/instagram/accounts/{channel_account_id}/mentions` (answer unchanged) | 0 changed (180 fills in later, same contract) | contact, automation-run, instagram-sending repair duties | **final (rev 1, confirmed 2026-11-30)** |
+| 4 | Instagram comment (U6) | `app/sub-domains/instagram-account/instagram-comment/` | `social/instagram/accounts/{channel_account_id}/comments…` | 2 changed (175, 176) | 3's repair-duty pattern, the Meta client | **final (rev 1, confirmed 2026-11-30)** |
+| 5 | Instagram media — paced live reads (U9) | `app/sub-domains/instagram-account/instagram-media/` | `social/instagram/accounts/{channel_account_id}/media`, `…/stories`, `…/tagged-media` | 3 changed (13, 14, 181) | channel-connection usage | **final (rev 1, confirmed 2026-11-30)** |
 
 Total: **0 new routes, 8 changed, 0 removed** — 1 the refusal's copy and the go-live problem carry the reset date; 2
 route 153's `insights` turns to reconnect after Meta's refusal (the read is unchanged, the stored list changes); 3 no
@@ -96,7 +98,7 @@ on `instagram-sending-repair` plus its task handler on `instagram-tasks`.
 
 ---
 
-## 1. Month-limit copy — rev 1 (2026-11-30) — no nested sub-domains; awaiting your OK
+## 1. Month-limit copy — rev 1 (2026-11-30) — no nested sub-domains; final (rev 1, confirmed 2026-11-30)
 
 Code: the **entitlement sub-domain** of billing — `billing/sub-domains/entitlement/entitlement-refusal.util.ts`, the one
 producer of plan refusals (`buildPlanRefusal`) — and its two callers: the broadcast send (route 75,
@@ -196,7 +198,7 @@ None.
 
 ---
 
-## 2. Instagram insight — rev 1 (2026-11-30) — no nested sub-domains changed; awaiting your OK
+## 2. Instagram insight — rev 1 (2026-11-30) — no nested sub-domains changed; final (rev 1, confirmed 2026-11-30)
 
 Code: the **`instagram-insight` sub-domain folder** — `app/sub-domains/instagram-account/instagram-insight/` — its
 snapshot task and sweep (`workers/instagram-insight-snapshot.processor.ts`) and repository; with **a write into
@@ -309,7 +311,7 @@ None changed — `instagram-story-insight/` (route 188, the story webhook) is un
 
 ---
 
-## 3. Instagram mention — rev 1 (2026-11-30) — no nested sub-domains; awaiting your OK
+## 3. Instagram mention — rev 1 (2026-11-30) — no nested sub-domains; final (rev 1, confirmed 2026-11-30)
 
 Code: the **`instagram-mention` sub-domain folder** — `app/sub-domains/instagram-account/instagram-mention/` (schema,
 repository, service, a new `workers/` folder) — and the webhook mention intake (`takeInMention`,
@@ -434,7 +436,7 @@ None.
 
 ---
 
-## 4. Instagram comment — rev 1 (2026-11-30) — no nested sub-domains; awaiting your OK
+## 4. Instagram comment — rev 1 (2026-11-30) — no nested sub-domains; final (rev 1, confirmed 2026-11-30)
 
 Code: the **`instagram-comment` sub-domain folder** — `app/sub-domains/instagram-account/instagram-comment/` (schema,
 repository, service, serializer, constants, a new `workers/` folder) and one new Meta client read.
@@ -567,7 +569,7 @@ None.
 
 ---
 
-## 5. Instagram media — paced live reads — rev 1 (2026-11-30) — no nested sub-domains; awaiting your OK
+## 5. Instagram media — paced live reads — rev 1 (2026-11-30) — no nested sub-domains; final (rev 1, confirmed 2026-11-30)
 
 Code: the **`instagram-media` sub-domain folder** — `app/sub-domains/instagram-account/instagram-media/` — its one live
 reader `readLivePage` (`instagram-media.service.ts:378-406`), used by routes 13 and 14 and, through the mention

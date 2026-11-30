@@ -18,3 +18,9 @@ default, still open), `SCOPE` (a scope decision during implementation).
 | U-D11 | U1 — the reset date in the copy (coverage RC1) | interpolate the refusal's `resets_on` · a generic "at the next reset" | **interpolate `resets_on`** in both keys (`en`, `es`), and give the go-live `month_limit_reached` problem the same date | 2026-11-30 | Claude | AMBER |
 | U-D12 | U5 — how many text re-reads (coverage RC7) | 3 · 5 · until the keep ends | **up to 3 more reads, spaced, within the 90-day keep**, at the lowest priority, paced by Meta usage | 2026-11-30 | Claude | AMBER |
 | U-D13 | U9 — which reads and the wait answer (coverage RC9, RC10) | routes 13, 14, 181 · 503 + Retry-After · 429 | **routes 13, 14 and 181**; a pace wait answers **503 `instagram_unavailable` + Retry-After**, as the comment writes and the live reads' Meta failures already do | 2026-11-30 | Claude | AMBER |
+| U-D14 | Route review — sub-domain 1, month-limit copy (ML1–ML4) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
+| U-D15 | Route review — sub-domain 2, Instagram insight (IS1–IS6) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
+| U-D16 | Route review — sub-domain 3, Instagram mention (MN1–MN7) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
+| U-D17 | Route review — sub-domain 4, Instagram comment (CM1–CM6) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
+| U-D18 | Route review — sub-domain 5, Instagram media (MD1–MD4) | confirm · change | **confirmed, final rev 1** | 2026-11-30 | user | RED |
+| U-D19 | MNQ2 — when a mention contact's `came_in_via` is written | by her first run only · at creation as `mention` | **by her first run only**, as for every contact today — a mention contact with no run shows none | 2026-11-30 | user | RED |

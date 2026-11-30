@@ -252,6 +252,8 @@ A6 query-plan flake ([`plans/pending-and-deferred.md`](plans/pending-and-deferre
 `pnpm routes:catalog:check` in sync. Local databases rebuilt after the in-place migration edits (`pnpm db:migrate
 --reset`; the test template and its four worker clones dropped for the harness to recreate).
 
+SonarQube at Close: 4 issues fixed in `c205a7c7` (local) — `pnpm sonar:scan` 0 issues / 0 hotspots.
+
 ## Standing deviations
 
 The complete list of where the code differs from the drop — the Baseline's list (empty: Baseline `none`), minus what

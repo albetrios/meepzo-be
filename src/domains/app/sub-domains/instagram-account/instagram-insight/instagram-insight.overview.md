@@ -31,7 +31,8 @@ numbers are the nested [`instagram-story-insight/`](instagram-story-insight/inst
 - `instagram-insight.controller.ts` / `.routes.ts` / `.dto.ts` / `.validator.ts` / `.serializer.ts` / `.types.ts` —
   routes 185–187, `meta.insights_status` beside the data
 - `workers/` — the hourly sweep and one account's daily snapshot task on `instagram-tasks` (WC-1), its catch-up
-  window `INSTAGRAM_INSIGHT_CATCH_UP_DAYS` and usage stop
+  window `INSTAGRAM_INSIGHT_CATCH_UP_DAYS` and usage stop; a catch-up failing part-way is logged
+  (`app.instagram_insight.catch_up_failed`) and the task still answers `taken` with the days filled so far
 - `__tests__/unit/` — the table's database suite, the range, the ranking, the validator, the serializer, the service
   and the snapshot task
 - `__tests__/integration/` — routes 185–187 over HTTP; the snapshot's refusal, reconnect, sweep and catch-up against

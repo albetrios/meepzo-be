@@ -46,6 +46,7 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { NotFoundError } from '@/shared/errors/index.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 /** A Meta error of one class and code, as the client throws it. */
 function metaError(errorClass: 'auth' | 'refused' | 'outage', code: number | null = null) {
@@ -438,6 +439,54 @@ describe('the daily insight snapshot (WC-1)', () => {
       // The day's three rows stay stored.
       expect(raw.instagramInsightService.recordSnapshot).toHaveBeenCalledTimes(3);
     }
+  });
+
+  it('a catch-up failure part-way (a database error) is logged and the task answers taken with the days filled so far', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const { services, raw } = buildServices({
+      missedDays: [
+        missedDay('2026-11-24', 1795392000),
+        missedDay('2026-11-25', 1795478400),
+        missedDay('2026-11-26', 1795564800),
+      ],
+    });
+    const storeError = Object.assign(new Error('connection terminated'), { name: 'DatabaseError' });
+    // The day's three rows, the first missed day, then the second missed day's store fails.
+    raw.instagramInsightService.recordSnapshot
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(storeError);
+    const readers = buildReaders();
+
+    expect(await take({ services, readers })).toMatchObject({
+      outcome: 'taken',
+      filledDayCount: 1,
+    });
+    // The third missed day is not read.
+    expect(readers.readAccountInsights).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationPublicId: 'org_aaaaaaaaaaaaaaaaaaaaa',
+        channelAccountPublicId: access.channelAccountPublicId,
+        filledDayCount: 1,
+        errorName: 'DatabaseError',
+      }),
+      'app.instagram_insight.catch_up_failed',
+    );
+    const [fields] =
+      warn.mock.calls.find(([, event]) => event === 'app.instagram_insight.catch_up_failed') ?? [];
+    expect(JSON.stringify(fields)).not.toContain('connection terminated');
+
+    // The missed-day listing itself failing: taken, nothing filled.
+    const listing = buildServices();
+    listing.raw.instagramInsightService.listAccountMissedDays.mockRejectedValueOnce(storeError);
+    expect(await take({ services: listing.services, readers: buildReaders() })).toMatchObject({
+      outcome: 'taken',
+      filledDayCount: 0,
+    });
+    warn.mockRestore();
   });
 
   it('chooses the last 30 days of posts plus the automated ones, without repeats', () => {

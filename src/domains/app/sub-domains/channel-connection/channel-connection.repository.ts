@@ -583,7 +583,11 @@ export class ChannelConnectionRepository {
    * The token check's stamp (MC10): `last_checked_at` = now and `last_check_error` (cleared on a
    * pass, Meta's codes only on a refused read, `token_expires_soon …` near the token's end) — only
    * while the connection is still `connected`; `scopes`, when given, replaces the granted
-   * permissions (a permission Meta now refuses — P354). Returns whether a row was written.
+   * permissions (a permission Meta now refuses — P354) and, in the same unit, narrows every account
+   * of the connection that holds its own list (`channel_accounts.scopes` not `NULL`) to the
+   * intersection with the new list, in its order (change-instagram-ux-polish U-D27 — an account's
+   * copy never keeps a permission its connection lost; a `NULL` list already follows the
+   * connection). Returns whether the connection row was written.
    */
   async recordTokenCheck({
     organizationId,
@@ -610,7 +614,33 @@ export class ChannelConnectionRepository {
         ),
       )
       .returning({ id: channel_connections.id });
-    return rows.length > 0;
+    if (rows.length === 0) return false;
+    if (scopes !== undefined) {
+      const newScopes = sql`ARRAY[${sql.join(
+        scopes.map((scope) => sql`${scope}::text`),
+        sql`, `,
+      )}]::text[]`;
+      await this.db()
+        .update(channel_accounts)
+        .set({
+          scopes: sql`ARRAY(
+            SELECT kept.scope
+            FROM unnest(${channel_accounts.scopes}) WITH ORDINALITY AS kept(scope, position)
+            WHERE kept.scope = ANY(${newScopes})
+            ORDER BY kept.position
+          )`,
+          updated_at: databaseUpdatedAtTimestamp(channel_accounts.created_at),
+        })
+        .where(
+          and(
+            eq(channel_accounts.organization_id, organizationId),
+            eq(channel_accounts.channel_connection_id, channelConnectionId),
+            sql`${channel_accounts.scopes} IS NOT NULL`,
+            sql`NOT (${channel_accounts.scopes} <@ ${newScopes})`,
+          ),
+        );
+    }
+    return true;
   }
 
   /**

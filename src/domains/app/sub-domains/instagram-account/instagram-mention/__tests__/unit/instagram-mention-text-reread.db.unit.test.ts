@@ -40,6 +40,12 @@ vi.setConfig({ testTimeout: 60_000 });
 const MINUTE = 60_000;
 const AUTHOR = '17841400000000555';
 
+/** One read the duty handed on: the due row and its claim's hold end. */
+interface HandedRead {
+  row: InstagramMentionTextRereadDueRow;
+  heldUntil: Date;
+}
+
 /** The constraint a refused statement named, or `null` when it was not refused. */
 async function constraintRefusing(statement: () => Promise<unknown>): Promise<string | null> {
   try {
@@ -162,21 +168,21 @@ describe('the mention text repair (database)', () => {
   }
 
   /** One duty round with an unlimited budget; the reads it hands on are recorded, not queued. */
-  async function runDuty(): Promise<InstagramMentionTextRereadDueRow[]> {
-    const handed: InstagramMentionTextRereadDueRow[] = [];
+  async function runDuty(): Promise<HandedRead[]> {
+    const handed: HandedRead[] = [];
     const context: RepairDutyContext = { now: new Date(), isBudgetSpent: () => false };
     await runInstagramMentionTextRereadDuty({
       context,
       runInDatabaseSlot: (callback) => callback(),
-      enqueueRead: async ({ row }) => {
-        handed.push(row);
+      enqueueRead: async ({ row, heldUntil }) => {
+        handed.push({ row, heldUntil });
       },
     });
     return handed;
   }
 
   /** Runs one handed read as the `instagram-tasks` worker would. */
-  async function runTask(row: InstagramMentionTextRereadDueRow): Promise<void> {
+  async function runTask({ row, heldUntil }: HandedRead): Promise<void> {
     const organizationService = {
       requireOrganizationByPublicId: async () => organization,
     } as unknown as OrganizationService;
@@ -228,6 +234,7 @@ describe('the mention text repair (database)', () => {
         channelAccountPublicId: row.channelAccountPublicId,
         mentionPublicId: row.mentionPublicId,
         textRereadCount: row.textRereadCount,
+        heldUntil: heldUntil.toISOString(),
       },
       context: {
         jobId: 'job-reread',
@@ -237,10 +244,32 @@ describe('the mention text repair (database)', () => {
   }
 
   /** The duty's round, then every handed read. */
-  async function runRound(): Promise<InstagramMentionTextRereadDueRow[]> {
+  async function runRound(): Promise<HandedRead[]> {
     const handed = await runDuty();
-    for (const row of handed) await runTask(row);
+    for (const read of handed) await runTask(read);
     return handed;
+  }
+
+  /** The contact row as route 23's erase leaves it: `deleted_at` set, every personal column empty. */
+  async function eraseContactRow(contactId: number): Promise<void> {
+    await operatorQuery`
+      UPDATE app.contacts SET deleted_at = now(), instagram_user_id = NULL, username = NULL,
+        full_name = NULL, profile_picture_url = NULL, followers_count = NULL,
+        is_following_account = NULL, follow_checked_at = NULL, email = NULL,
+        email_collected_at = NULL, phone = NULL, phone_collected_at = NULL, note = NULL,
+        opted_out_at = NULL, automations_off_at = NULL, automations_off_by_user_id = NULL,
+        came_in_ref = NULL
+      WHERE id = ${contactId}`;
+  }
+
+  /** An erased contact of the account (`deleted_at` set, as route 23's erase leaves it). */
+  async function insertErasedContact() {
+    const contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+    });
+    await eraseContactRow(contact.id);
+    return contact;
   }
 
   /** The next read is due `minutes` after the mention — within the minute a duty round may run late. */
@@ -294,10 +323,11 @@ describe('the mention text repair (database)', () => {
     env.SENDING_ENABLED = true;
 
     const handed = await runDuty();
-    expect(handed.map((row) => row.mentionPublicId).sort()).toEqual(
+    expect(handed.map(({ row }) => row.mentionPublicId).sort()).toEqual(
       [due.public_id, otherDue.public_id].sort(),
     );
-    expect(handed.find((row) => row.id === due.id)).toMatchObject({
+    const handedDue = handed.find(({ row }) => row.id === due.id);
+    expect(handedDue?.row).toMatchObject({
       organizationPublicId: organization.public_id,
       channelAccountPublicId: account.public_id,
       textRereadCount: 0,
@@ -305,6 +335,10 @@ describe('the mention text repair (database)', () => {
     const held = await readMention(due.id);
     expect(new Date(held?.next_text_read_at as Date).getTime()).toBeGreaterThan(
       Date.now() + 14 * MINUTE,
+    );
+    // The task carries the claim's hold end exactly (millisecond precision in the row).
+    expect(handedDue?.heldUntil.getTime()).toBe(
+      new Date(held?.next_text_read_at as Date).getTime(),
     );
     expect((await readMention(later.id))?.next_text_read_at).toEqual(later.next_text_read_at);
     // A second round finds nothing: the claim moved them on.
@@ -536,6 +570,94 @@ describe('the mention text repair (database)', () => {
 
     expect((await readMention(unread.id))?.next_text_read_at).not.toBeNull();
     expect((await readMention(read?.id as number))?.next_text_read_at).toBeNull();
-    expect((await runDuty()).map((row) => row.id)).toEqual([unread.id]);
+    expect((await runDuty()).map(({ row }) => row.id)).toEqual([unread.id]);
+  });
+
+  it('the back-fill leaves a mention linked to an erased contact — it is never made due (U-D26)', async () => {
+    const erased = await insertErasedContact();
+    const linked = await insertUnreadMention({ nextTextReadAt: null });
+    await operatorQuery`UPDATE app.instagram_mentions SET contact_id = ${erased.id} WHERE id = ${linked.id}`;
+    const migration = readFileSync(
+      join(process.cwd(), 'migrations/20261130035930_app_instagram_mentions_text_reread.sql'),
+      'utf8',
+    );
+    const backFill = migration
+      .split('--> statement-breakpoint')
+      .map((statement) => statement.trim())
+      .find((statement) => statement.startsWith('UPDATE app.instagram_mentions'));
+    await getOperatorDatabase().execute(backFill as string);
+
+    expect((await readMention(linked.id))?.next_text_read_at).toBeNull();
+    expect(await runDuty()).toEqual([]);
+  });
+
+  it('a due mention linked to an erased contact is given up — no Meta call, its text never filled (U-D26)', async () => {
+    const erased = await insertErasedContact();
+    const row = await insertUnreadMention();
+    await operatorQuery`UPDATE app.instagram_mentions SET contact_id = ${erased.id} WHERE id = ${row.id}`;
+
+    await runRound();
+
+    expect(readers.readMentionedMedia).not.toHaveBeenCalled();
+    expect(await readMention(row.id)).toMatchObject({
+      text: null,
+      is_text_read: false,
+      next_text_read_at: null,
+      text_reread_count: 0,
+    });
+    expect(await runDuty()).toEqual([]);
+  });
+
+  it('a filling write is refused once the linked contact is erased after the read was handed (U-D26)', async () => {
+    const contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+    });
+    const row = await insertUnreadMention();
+    await operatorQuery`UPDATE app.instagram_mentions SET contact_id = ${contact.id} WHERE id = ${row.id}`;
+    const [handed] = await runDuty();
+    if (handed === undefined) throw new Error('read not handed');
+
+    // Erased without the mention erase (the guard alone must hold).
+    await eraseContactRow(contact.id);
+    const isWritten = await new InstagramMentionRepository(
+      getOperatorDatabase() as unknown as RequestScopedPostgresDatabase,
+    ).saveTextReread({
+      target: {
+        organizationId: organization.id,
+        mentionId: row.id,
+        mentionedAt: row.mentioned_at,
+        textRereadCount: 0,
+        heldUntil: handed.heldUntil,
+      },
+      read: {
+        text: 'Love it',
+        permalink: null,
+        mediaType: null,
+        mentionedByUsername: null,
+        mentionedByInstagramUserId: null,
+        contactId: null,
+      },
+    });
+
+    expect(isWritten).toBe(false);
+    expect((await readMention(row.id))?.text).toBeNull();
+  });
+
+  it('two tasks for one mention (the first claim’s task late, a later claim made): only the latest claim’s task reads and writes', async () => {
+    const row = await insertUnreadMention();
+    const [firstClaim] = await runDuty();
+    await makeDue(row.id);
+    const [laterClaim] = await runDuty();
+    if (firstClaim === undefined || laterClaim === undefined) throw new Error('claims missing');
+    expect(laterClaim.heldUntil.getTime()).not.toBe(firstClaim.heldUntil.getTime());
+
+    await runTask(firstClaim);
+    expect(readers.readMentionedMedia).not.toHaveBeenCalled();
+    expect((await readMention(row.id))?.is_text_read).toBe(false);
+
+    await runTask(laterClaim);
+    expect(readers.readMentionedMedia).toHaveBeenCalledTimes(1);
+    expect(await readMention(row.id)).toMatchObject({ is_text_read: true, text_reread_count: 1 });
   });
 });

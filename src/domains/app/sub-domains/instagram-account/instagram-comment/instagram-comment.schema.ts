@@ -159,9 +159,9 @@ function instagramCommentKeysAndIndexes(table: InstagramCommentTableColumns) {
     index('idx_instagram_comments_unconfirmed_reply_by_user')
       .on(table.unconfirmed_reply_by_user_id)
       .where(sql`${table.unconfirmed_reply_by_user_id} IS NOT NULL`),
-    // The reply settle duty's oldest-due-first listing (CM3, WC-5).
+    // The reply settle duty's oldest-due-first listing, keyed as its (due, id) keyset (CM3, WC-5).
     index('idx_instagram_comments_reply_check_due')
-      .on(table.reply_check_at, table.organization_id)
+      .on(table.reply_check_at, table.id)
       .where(sql`${table.reply_check_at} IS NOT NULL`),
   ];
 }

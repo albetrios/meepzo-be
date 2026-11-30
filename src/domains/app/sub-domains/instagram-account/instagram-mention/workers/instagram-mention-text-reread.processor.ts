@@ -57,8 +57,10 @@ import {
  * only (the organization rides on the task's job data).
  *
  * @remarks
- * Notes: `textRereadCount` is the reads done when the duty handed it — a write applies only while the
- * row still counts as many (a repeat task writes nothing).
+ * Notes: `textRereadCount` is the reads done when the duty handed it and `heldUntil` the claim's hold
+ * end (`next_text_read_at` as that claim set it) — a read and a write apply only while the row still
+ * counts as many and still holds that claim (a repeat task, or an earlier claim's task once a later
+ * claim took the row, writes nothing).
  */
 export const instagramMentionTextRereadInputSchema = z.object({
   channelAccountPublicId: z.string().min(1).max(28),
@@ -68,12 +70,14 @@ export const instagramMentionTextRereadInputSchema = z.object({
     .int()
     .min(0)
     .max(INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT - 1),
+  heldUntil: z.iso.datetime(),
 });
 
 /**
  * Adds one mention's text read to `instagram-tasks` (change-instagram-ux-polish MN4, K4): job id
  * `mention-text-reread-<igmn_…>-<try>-<due minute>` — the row and its try, so a repeat in the minute
- * adds nothing — at {@link INSTAGRAM_MENTION_TEXT_REREAD_PRIORITY}, at once.
+ * adds nothing — at {@link INSTAGRAM_MENTION_TEXT_REREAD_PRIORITY}, at once; the input carries the
+ * claim's hold end, so of two tasks for one row only the latest claim's reads and writes.
  *
  * @remarks
  * - **Algorithm:** one enqueue; the due minute keeps a read held by Meta's usage (same try, later due)
@@ -84,9 +88,12 @@ export const instagramMentionTextRereadInputSchema = z.object({
  */
 export async function enqueueInstagramMentionTextReread({
   row,
+  heldUntil,
   enqueue = enqueueInstagramTask,
 }: {
   row: InstagramMentionTextRereadDueRow;
+  /** The claim's hold end — the task reads and writes only while the row still holds it. */
+  heldUntil: Date;
   enqueue?: typeof enqueueInstagramTask | undefined;
 }): Promise<void> {
   const dueMinute = Math.floor(row.dueAt.getTime() / MILLISECONDS_PER_MINUTE);
@@ -98,6 +105,7 @@ export async function enqueueInstagramMentionTextReread({
       channelAccountPublicId: row.channelAccountPublicId,
       mentionPublicId: row.mentionPublicId,
       textRereadCount: row.textRereadCount,
+      heldUntil: heldUntil.toISOString(),
     },
     priority: INSTAGRAM_MENTION_TEXT_REREAD_PRIORITY,
   });
@@ -155,23 +163,26 @@ export async function runInstagramMentionTextRereadDuty({
         ),
       ),
     workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
-      const claimed = new Set(
-        await runInDatabaseSlot(() =>
-          runOrganizationScopedWorkerJob({
-            job: { organizationPublicId },
-            processor: (databaseHandle) =>
-              createWorkerInstagramMentionRepository(databaseHandle).claimTextRereads({
-                organizationId,
-                mentionIds: rows.map((row) => row.id),
-                holdMinutes: INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES,
-              }),
-          }),
-        ),
+      const claimed = new Map(
+        (
+          await runInDatabaseSlot(() =>
+            runOrganizationScopedWorkerJob({
+              job: { organizationPublicId },
+              processor: (databaseHandle) =>
+                createWorkerInstagramMentionRepository(databaseHandle).claimTextRereads({
+                  organizationId,
+                  mentionIds: rows.map((row) => row.id),
+                  holdMinutes: INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES,
+                }),
+            }),
+          )
+        ).map((claim) => [claim.id, claim.heldUntil] as const),
       );
       for (const row of rows) {
-        if (!claimed.has(row.id)) continue;
+        const heldUntil = claimed.get(row.id);
+        if (heldUntil === undefined) continue;
         try {
-          await enqueueRead({ row });
+          await enqueueRead({ row, heldUntil });
         } catch (error) {
           logger.warn(
             {
@@ -236,8 +247,9 @@ const META_READERS: InstagramMentionTextRereadReaders = {
  * Algorithm: `stale` — the mention gone, read, given up, erased or moved on, nothing written; `filled`
  * — Meta answered, the text stored; `missed` — Meta did not answer, counted (`isGivenUp` after the
  * last); `usage_wait` — moved on without counting; `given_up` — the account not connected, its
- * token refused, the writer erased after the mention (U-D22) or the account or its organization no
- * longer live (U-D23). Failure modes: none — a value. Side effects: none.
+ * token refused, the writer erased after the mention (U-D22), the linked contact erased (U-D26) or
+ * the account or its organization no longer live (U-D23). Failure modes: none — a value. Side
+ * effects: none.
  */
 export type InstagramMentionTextRereadResult =
   | { outcome: 'stale' }
@@ -246,7 +258,7 @@ export type InstagramMentionTextRereadResult =
   | { outcome: 'usage_wait' }
   | {
       outcome: 'given_up';
-      reason: 'not_connected' | 'token_refused' | 'writer_erased' | 'not_live';
+      reason: 'not_connected' | 'token_refused' | 'writer_erased' | 'contact_erased' | 'not_live';
     };
 
 /** Everything one text read carries between its steps. */
@@ -269,12 +281,14 @@ async function findTextRereadWork({
   channelAccountPublicId,
   mentionPublicId,
   textRereadCount,
+  heldUntil,
   services,
 }: {
   scope: OrganizationPrincipalDatabaseScope;
   channelAccountPublicId: string;
   mentionPublicId: string;
   textRereadCount: number;
+  heldUntil: string;
   services: InstagramMentionTextRereadServices;
 }): Promise<
   | {
@@ -297,6 +311,7 @@ async function findTextRereadWork({
         organizationId: account.instagramAccount.organizationId,
         mentionPublicId,
         textRereadCount,
+        heldUntil: new Date(heldUntil),
       }),
   });
   return mention === null ? null : { account, mention };
@@ -499,6 +514,7 @@ async function rereadMentionText({
             organizationPublicId,
             mentionPublicId: input.mentionPublicId,
             textRereadCount: input.textRereadCount,
+            heldUntil: new Date(input.heldUntil),
           }),
       }),
     );
@@ -513,11 +529,17 @@ async function rereadMentionText({
       mentionId: work.mention.id,
       mentionedAt: work.mention.mentioned_at,
       textRereadCount: work.mention.text_reread_count,
+      heldUntil: new Date(input.heldUntil),
     },
     requestId,
     services,
     runInDatabaseSlot,
   };
+  if (work.mention.is_contact_erased) {
+    // U-D26: the mention's contact was erased — her text is never filled again; the read is given up.
+    await moveRead({ run, holdMinutes: null });
+    return { outcome: 'given_up', reason: 'contact_erased' };
+  }
   const encryptedAccessToken = work.account.encryptedAccessToken;
   const usage = encryptedAccessToken === null ? 'gone' : await readTextRereadUsage(run);
   if (usage === 'gone' || encryptedAccessToken === null) {
@@ -570,9 +592,10 @@ async function rereadMentionText({
  *
  * @remarks
  * - **Algorithm:** in a database slot: the account (the intake's read of it) and the mention, still
- *   due at the try it was handed (else nothing — erased, read, given up or moved on). No live account
- *   (it or its organization gone) → given up, the next read cleared (U-D23). The account not
- *   connected → given up. Meta's usage ≥ {@link INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT}
+ *   due at the try and the claim it was handed (else nothing — erased, read, given up, moved on or
+ *   taken by a later claim). No live account (it or its organization gone) → given up, the next
+ *   read cleared (U-D23). The mention's linked contact erased → given up, never filled (U-D26). The
+ *   account not connected → given up. Meta's usage ≥ {@link INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT}
  *   % → moved {@link INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES} minutes on, not counted (K5). Then,
  *   outside any unit, the intake's one read (the comment's or the caption's, with the writer's id —
  *   MN1) with the connection's usage recorder. A writer it names who was erased after the mention
@@ -586,8 +609,9 @@ async function rereadMentionText({
  *   (the task's retry; the claim's hold brings the mention due again).
  * - **Side effects:** at most one Meta call; one `app.instagram_mentions` update. Never creates a
  *   contact or starts a run (MN5).
- * - **Notes:** every write is guarded by the try, so an erase in between (MN7, `next_text_read_at`
- *   cleared) or a repeat task writes nothing. Logs carry ids, outcomes and Meta codes only (K6).
+ * - **Notes:** every write is guarded by the try and the claim's hold end, so an erase in between
+ *   (MN7, `next_text_read_at` cleared; a filling write also checks the linked contact, U-D26), a
+ *   later claim or a repeat task writes nothing. Logs carry ids, outcomes and Meta codes only (K6).
  */
 export function createInstagramMentionTextRereadTaskHandler({
   services,

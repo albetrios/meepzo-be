@@ -105,6 +105,8 @@ export interface InstagramCommentReplyCheckTarget {
   replyCheckCount: number;
   /** The unconfirmed reply's send time — a later reply after a settle is another try. */
   unconfirmedReplyAt: Date;
+  /** `reply_check_at` as the handing claim set it (its hold end) — a later claim is another task. */
+  heldUntil: Date;
 }
 
 /** What a settle write did: the row moved on, cleared (settled), or no longer as handed. */
@@ -181,15 +183,29 @@ function commentedAtKeyMatches(commentedAt: Date): SQL {
 /** A live comment — not deleted (IC4). */
 const LIVE_COMMENT = isNull(instagram_comments.deleted_at);
 
-/** No team reply waits to be confirmed (change-instagram-ux-polish CM2). */
-const NOT_UNCONFIRMED = isNull(instagram_comments.unconfirmed_reply_at);
+/** No unconfirmed reply is kept on the row (the storage guard of a new one, CM1, CM4). */
+const NO_KEPT_UNCONFIRMED_REPLY = isNull(instagram_comments.unconfirmed_reply_at);
+
+/** When a reply sent now would pass the 1-hour cap: the database's now less the cap (U-D25). */
+const CAP_START = sql`now() - make_interval(mins => ${INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES})`;
+
+/**
+ * A team reply waits to be confirmed (change-instagram-ux-polish CM2): kept unconfirmed and sent less
+ * than {@link INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES} ago — past the cap it counts as settled,
+ * whatever the settle duty did (U-D25: the cap is enforced where read).
+ */
+const IS_UNCONFIRMED = sql`${instagram_comments.unconfirmed_reply_at} > ${CAP_START}`;
+
+/** No team reply waits to be confirmed: none kept, or the one kept is past the 1-hour cap (U-D25). */
+const NOT_UNCONFIRMED = sql`(${instagram_comments.unconfirmed_reply_at} IS NULL OR ${instagram_comments.unconfirmed_reply_at} <= ${CAP_START})`;
 
 /**
  * Route 175's `answered` filter as a condition (IC2: the team wins over an automation; CM2, CM5: an
- * unconfirmed reply wins over both).
+ * unconfirmed reply wins over both — within its 1-hour cap, U-D25; past it the comment lists as its
+ * earlier state).
  */
 function answeredCondition(answered: InstagramCommentAnsweredFilter): SQL | undefined {
-  if (answered === 'unconfirmed') return isNotNull(instagram_comments.unconfirmed_reply_at);
+  if (answered === 'unconfirmed') return IS_UNCONFIRMED;
   if (answered === 'team') return and(eq(instagram_comments.reply_state, 'team'), NOT_UNCONFIRMED);
   if (answered === 'automation') {
     return and(eq(instagram_comments.reply_state, 'none'), NOT_UNCONFIRMED, HAS_AUTOMATION_REPLY);
@@ -205,9 +221,11 @@ function answeredCondition(answered: InstagramCommentAnsweredFilter): SQL | unde
 }
 
 /**
- * The guard every settle write carries (CM3): the row as it was handed — its try and its reply's send
- * time — with a read still due; an erase, a delete or another task's write in between makes the
- * write a no-op. The send time is matched within its millisecond (a JS `Date` read back).
+ * The guard every settle write carries (CM3): the row as it was handed — its try, its reply's send
+ * time and the claim's hold end (`reply_check_at` as that claim set it, so only the latest claim's
+ * task writes) — an erase, a delete, a later claim or another task's write in between makes the
+ * write a no-op. The send time is matched within its millisecond (a JS `Date` read back); the hold
+ * end is stored at millisecond precision by the claim, so it matches exactly.
  */
 function replyCheckGuard(target: InstagramCommentReplyCheckTarget): SQL | undefined {
   return and(
@@ -215,10 +233,15 @@ function replyCheckGuard(target: InstagramCommentReplyCheckTarget): SQL | undefi
     eq(instagram_comments.id, target.commentId),
     commentedAtKeyMatches(target.commentedAt),
     eq(instagram_comments.reply_check_count, target.replyCheckCount),
-    isNotNull(instagram_comments.reply_check_at),
-    sql`${instagram_comments.unconfirmed_reply_at} >= ${target.unconfirmedReplyAt.toISOString()}::timestamptz
-      AND ${instagram_comments.unconfirmed_reply_at} < ${target.unconfirmedReplyAt.toISOString()}::timestamptz + interval '1 millisecond'`,
+    unconfirmedReplyAtMatches(target.unconfirmedReplyAt),
+    eq(instagram_comments.reply_check_at, target.heldUntil),
   );
+}
+
+/** The unconfirmed reply's send time matched within its millisecond (a JS `Date` read back). */
+function unconfirmedReplyAtMatches(unconfirmedReplyAt: Date): SQL {
+  return sql`${instagram_comments.unconfirmed_reply_at} >= ${unconfirmedReplyAt.toISOString()}::timestamptz
+    AND ${instagram_comments.unconfirmed_reply_at} < ${unconfirmedReplyAt.toISOString()}::timestamptz + interval '1 millisecond'`;
 }
 
 /**
@@ -494,7 +517,42 @@ export class InstagramCommentRepository {
           eq(instagram_comments.id, comment.id),
           commentedAtKeyMatches(comment.commented_at),
           LIVE_COMMENT,
-          NOT_UNCONFIRMED,
+          NO_KEPT_UNCONFIRMED_REPLY,
+        ),
+      )
+      .returning({ id: instagram_comments.id });
+    return updated.length > 0;
+  }
+
+  /**
+   * Route 176's settle of an unconfirmed reply past its 1-hour cap (change-instagram-ux-polish U-D25):
+   * the reply sent at `unconfirmedReplyAt` (matched within its millisecond) and at least
+   * {@link INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES} old by the database's clock is cleared — settled
+   * as not found, as the claim's cap does — so a new reply can be kept. `false` when nothing was
+   * written (already settled, or not yet past the cap).
+   */
+  async clearExpiredUnconfirmedReply({
+    organizationId,
+    comment,
+    unconfirmedReplyAt,
+  }: {
+    organizationId: number;
+    comment: Pick<InstagramCommentRow, 'id' | 'commented_at'>;
+    unconfirmedReplyAt: Date;
+  }): Promise<boolean> {
+    const updated = await this.db()
+      .update(instagram_comments)
+      .set({
+        ...UNCONFIRMED_REPLY_CLEARED,
+        updated_at: databaseUpdatedAtTimestamp(instagram_comments.created_at),
+      })
+      .where(
+        and(
+          eq(instagram_comments.organization_id, organizationId),
+          eq(instagram_comments.id, comment.id),
+          commentedAtKeyMatches(comment.commented_at),
+          unconfirmedReplyAtMatches(unconfirmedReplyAt),
+          sql`${instagram_comments.unconfirmed_reply_at} <= ${CAP_START}`,
         ),
       )
       .returning({ id: instagram_comments.id });
@@ -546,7 +604,9 @@ export class InstagramCommentRepository {
    * taken `FOR UPDATE SKIP LOCKED` (one another round holds is left); a reply sent
    * {@link INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES} or more ago is cleared — settled as not found,
    * no read — and every other one moved `holdMinutes` on by the database's clock (a lost task finds it
-   * due again then). Returns the ids it claimed for a read. The locking pick is a
+   * due again then), the hold's end kept at millisecond precision so a task can carry it exactly.
+   * Returns the comments it claimed for a read, each with its hold's end (the task's
+   * {@link InstagramCommentReplyCheckTarget.heldUntil}). The locking pick is a
    * `WITH … AS MATERIALIZED` CTE joined in the `UPDATE`, never a locking `IN (…)` subquery.
    */
   async claimReplyChecks({
@@ -557,7 +617,7 @@ export class InstagramCommentRepository {
     organizationId: number;
     commentIds: readonly number[];
     holdMinutes: number;
-  }): Promise<number[]> {
+  }): Promise<{ id: number; heldUntil: Date }[]> {
     if (commentIds.length === 0) return [];
     const commentIdList = sql.join(
       commentIds.map((commentId) => sql`${commentId}`),
@@ -574,7 +634,7 @@ export class InstagramCommentRepository {
         FOR UPDATE SKIP LOCKED
       )
       UPDATE ${instagram_comments}
-      SET reply_check_at = CASE WHEN ${isWithinCap} THEN now() + make_interval(mins => ${holdMinutes}) END,
+      SET reply_check_at = CASE WHEN ${isWithinCap} THEN date_trunc('milliseconds', now() + make_interval(mins => ${holdMinutes})) END,
           reply_check_count = CASE WHEN ${isWithinCap} THEN ${instagram_comments.reply_check_count} ELSE 0 END,
           unconfirmed_reply_text = CASE WHEN ${isWithinCap} THEN ${instagram_comments.unconfirmed_reply_text} END,
           unconfirmed_reply_by_user_id = CASE WHEN ${isWithinCap} THEN ${instagram_comments.unconfirmed_reply_by_user_id} END,
@@ -584,11 +644,11 @@ export class InstagramCommentRepository {
       WHERE ${instagram_comments.organization_id} = ${organizationId}
         AND ${instagram_comments.id} = due.id
         AND ${instagram_comments.commented_at} = due.commented_at
-      RETURNING ${instagram_comments.id} AS id, ${instagram_comments.reply_check_at} IS NOT NULL AS is_claimed`);
+      RETURNING ${instagram_comments.id} AS id, ${instagram_comments.reply_check_at} AS held_until`);
     const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
-    return (rows as { id: number | string; is_claimed: boolean }[])
-      .filter((row) => row.is_claimed)
-      .map((row) => Number(row.id));
+    return (rows as { id: number | string; held_until: Date | string | null }[]).flatMap((row) =>
+      row.held_until === null ? [] : [{ id: Number(row.id), heldUntil: new Date(row.held_until) }],
+    );
   }
 
   /** The comment the settle task works on, by its public id — `null` when gone (CM3). */

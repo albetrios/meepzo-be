@@ -24,6 +24,7 @@ import {
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { InstagramAccountRow } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramAccountReadAccess } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
@@ -246,12 +247,23 @@ describe('InstagramMediaService pickers', () => {
     });
 
     it('a failing usage read still answers the page (fail open, AC-7.3)', async () => {
+      const warn = vi.spyOn(logger, 'warn');
       readConnectionUsage.mockRejectedValue(new Error('usage store down'));
       graph().get(MEDIA_PATH).query(true).reply(200, { data: [] });
 
       const page = await service.listMedia(listInput);
 
       expect(page).toEqual({ items: [], limit: 2, nextCursor: null });
+      // Ids and the error's name only, under the app's event name.
+      expect(warn).toHaveBeenCalledWith(
+        {
+          organizationPublicId: listInput.scope.organizationPublicId,
+          channelConnectionPublicId: expect.any(String),
+          errorName: 'Error',
+        },
+        'app.instagram_media.live_read_usage_failed',
+      );
+      warn.mockRestore();
     });
 
     it('reads no pace and records nothing when the connection is gone', async () => {

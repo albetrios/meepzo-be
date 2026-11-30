@@ -156,9 +156,10 @@ export class InstagramMentionService {
   }
 
   /**
-   * The mention the text repair's task was handed, still due at the try it was handed
-   * (change-instagram-ux-polish MN4, WC-4) — `null` when gone, read, given up, erased (MN7) or moved
-   * on by another task.
+   * The mention the text repair's task was handed, still due at the try and the claim it was handed
+   * (change-instagram-ux-polish MN4, WC-4) — `null` when gone, read, given up, erased (MN7), moved on
+   * by another task or taken by a later claim. A row linked to an erased contact is returned with
+   * `is_contact_erased` (U-D26) — the task gives it up.
    *
    * @remarks
    * Algorithm: one read by its public id in the task's organization unit. Failure modes: a database
@@ -169,17 +170,21 @@ export class InstagramMentionService {
     organizationId,
     mentionPublicId,
     textRereadCount,
+    heldUntil,
   }: {
     databaseHandle: WorkerDatabaseHandle;
     organizationId: number;
     mentionPublicId: string;
     textRereadCount: number;
+    /** The handing claim's hold end — a later claim took the row when it differs. */
+    heldUntil: Date;
   }): Promise<InstagramMentionTextRereadRow | null> {
     const row = await createWorkerInstagramMentionRepository(databaseHandle).findTextReread({
       organizationId,
       mentionPublicId,
     });
     if (row === null || row.is_text_read || row.next_text_read_at === null) return null;
+    if (row.next_text_read_at.getTime() !== heldUntil.getTime()) return null;
     return row.text_reread_count === textRereadCount ? row : null;
   }
 
@@ -241,7 +246,8 @@ export class InstagramMentionService {
 
   /**
    * Moves a repair read on without counting it (MN4): `holdMinutes` from now (Meta's usage at the
-   * background line), or given up with `null` (the account not connected, its token refused) —
+   * background line), or given up with `null` (the account not connected, its token refused, the
+   * writer or the linked contact erased) —
    * the 90-day keep the bound either way. Answers whether the row was still as handed.
    *
    * @remarks
@@ -268,7 +274,8 @@ export class InstagramMentionService {
    * (change-instagram-ux-polish U-D23): its next read cleared, so it is never listed again.
    *
    * @remarks
-   * Algorithm: one guarded update by public id in the job's organization unit (the try as handed).
+   * Algorithm: one guarded update by public id in the job's organization unit (the try and the
+   * claim's hold end as handed).
    * Failure modes: a database error propagates (the task's retry). Side effects: at most one
    * `app.instagram_mentions` update. Answers whether it wrote.
    */
@@ -277,16 +284,19 @@ export class InstagramMentionService {
     organizationPublicId,
     mentionPublicId,
     textRereadCount,
+    heldUntil,
   }: {
     databaseHandle: WorkerDatabaseHandle;
     organizationPublicId: string;
     mentionPublicId: string;
     textRereadCount: number;
+    heldUntil: Date;
   }): Promise<boolean> {
     return createWorkerInstagramMentionRepository(databaseHandle).giveUpTextRereadByPublicId({
       organizationPublicId,
       mentionPublicId,
       textRereadCount,
+      heldUntil,
     });
   }
 

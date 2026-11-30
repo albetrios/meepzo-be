@@ -125,9 +125,9 @@ function instagramMentionKeysAndIndexes(table: InstagramMentionTableColumns) {
     index('idx_instagram_mentions_contact')
       .on(table.organization_id, table.contact_id)
       .where(sql`${table.contact_id} IS NOT NULL`),
-    // The text repair's oldest-due-first listing across organizations (MN4, WC-4).
+    // The text repair's oldest-due-first listing across organizations, keyed as its (due, id) keyset (MN4, WC-4).
     index('idx_instagram_mentions_text_reread_due')
-      .on(table.next_text_read_at, table.organization_id)
+      .on(table.next_text_read_at, table.id)
       .where(sql`${table.next_text_read_at} IS NOT NULL`),
   ];
 }

@@ -447,6 +447,69 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  it('counts an unconfirmed reply an hour old as settled: it lists as its earlier state and a new reply is sent (175, 176, U-D25)', async () => {
+    const unanswered = await insertComment();
+    const teamAnswered = await insertComment({ commentedAt: new Date(Date.now() - 30_000) });
+    await operatorQuery`
+      UPDATE app.instagram_comments SET reply_state = 'team', replied_at = now() - interval '2 hours'
+      WHERE public_id = ${teamAnswered.publicId}`;
+    // Both kept unconfirmed 61 minutes ago and never settled (the settle duty did not run).
+    await operatorQuery`
+      UPDATE app.instagram_comments
+      SET unconfirmed_reply_text = 'Hi', unconfirmed_reply_at = now() - interval '61 minutes',
+          reply_check_at = now() + interval '2 minutes'
+      WHERE public_id IN (${unanswered.publicId}, ${teamAnswered.publicId})`;
+
+    const all = await request({ method: 'GET', url: commentsPath() });
+    expect(dataOf<CommentAnswer[]>(all)).toEqual([
+      expect.objectContaining({
+        id: unanswered.publicId,
+        reply_state: 'none',
+        unconfirmed_reply: null,
+      }),
+      expect.objectContaining({
+        id: teamAnswered.publicId,
+        reply_state: 'team',
+        unconfirmed_reply: null,
+      }),
+    ]);
+    const unconfirmed = await request({
+      method: 'GET',
+      url: `${commentsPath()}?answered=unconfirmed`,
+    });
+    expect(dataOf<CommentAnswer[]>(unconfirmed)).toEqual([]);
+    const none = await request({ method: 'GET', url: `${commentsPath()}?answered=none` });
+    expect(dataOf<CommentAnswer[]>(none).map((comment) => comment.id)).toEqual([
+      unanswered.publicId,
+    ]);
+    const team = await request({ method: 'GET', url: `${commentsPath()}?answered=team` });
+    expect(dataOf<CommentAnswer[]>(team).map((comment) => comment.id)).toEqual([
+      teamAnswered.publicId,
+    ]);
+
+    // A new reply is no longer refused: the old one is settled in the request, then Meta is called.
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${unanswered.instagramCommentId}/replies`)
+      .query(true)
+      .reply(200, { id: '17800000000000998' });
+    const reply = await request({
+      method: 'POST',
+      url: commentsPath(unanswered.publicId, 'replies'),
+      payload: { text: 'Hi again' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(reply.statusCode, reply.body).toBe(200);
+    expect(dataOf<CommentAnswer>(reply)).toMatchObject({
+      reply_state: 'team',
+      unconfirmed_reply: null,
+    });
+    expect(sent.isDone()).toBe(true);
+    const [stored] = await operatorQuery<
+      Array<{ unconfirmed_reply_at: Date | null; reply_check_at: Date | null }>
+    >`SELECT unconfirmed_reply_at, reply_check_at FROM app.instagram_comments WHERE public_id = ${unanswered.publicId}`;
+    expect(stored).toEqual({ unconfirmed_reply_at: null, reply_check_at: null });
+  });
+
   it('refuses a blank or too-long reply (400 text) and a reply without its key (422)', async () => {
     const comment = await insertComment();
     for (const text of ['   ', 'x'.repeat(2201)]) {

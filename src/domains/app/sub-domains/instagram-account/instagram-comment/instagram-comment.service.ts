@@ -42,6 +42,7 @@ import {
   type InstagramCommentViewRow,
 } from './instagram-comment.repository.js';
 import {
+  openUnconfirmedReplyAt,
   serializeInstagramComment,
   withoutMediaThumbnail,
 } from './instagram-comment.serializer.js';
@@ -405,7 +406,8 @@ export class InstagramCommentService implements InstagramCommentRecorder {
 
   /**
    * The comment the reply settle's task works on (change-instagram-ux-polish CM3), still due at the
-   * try it was handed — `null` when gone, deleted, settled, erased or moved on.
+   * try and the claim it was handed — `null` when gone, deleted, settled, erased, moved on or taken
+   * by a later claim (its `reply_check_at` no longer the handed hold end).
    *
    * @remarks
    * Algorithm: one read by public id in the task's organization unit. Failure modes: a database
@@ -416,11 +418,14 @@ export class InstagramCommentService implements InstagramCommentRecorder {
     organizationId,
     commentPublicId,
     replyCheckCount,
+    heldUntil,
   }: {
     databaseHandle: WorkerDatabaseHandle;
     organizationId: number;
     commentPublicId: string;
     replyCheckCount: number;
+    /** The handing claim's hold end — a later claim took the row when it differs. */
+    heldUntil: Date;
   }): Promise<InstagramCommentReplyCheckRow | null> {
     const row = await createWorkerInstagramCommentRepository(databaseHandle).findReplyCheck({
       organizationId,
@@ -428,6 +433,7 @@ export class InstagramCommentService implements InstagramCommentRecorder {
     });
     if (row === null || row.deleted_at !== null || row.reply_check_at === null) return null;
     if (row.unconfirmed_reply_at === null) return null;
+    if (row.reply_check_at.getTime() !== heldUntil.getTime()) return null;
     return row.reply_check_count === replyCheckCount ? row : null;
   }
 
@@ -513,17 +519,18 @@ export class InstagramCommentService implements InstagramCommentRecorder {
       scope,
       channelAccountPublicId: target.channelAccountPublicId,
     });
-    const comment = await this.readLiveComment({ scope, access, target });
-    if (isAlreadyDone(comment)) {
+    const liveComment = await this.readLiveComment({ scope, access, target });
+    if (isAlreadyDone(liveComment)) {
       return {
-        comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: comment })),
+        comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: liveComment })),
         changed: false,
       };
     }
     // A second reply while the last one may still be on Instagram (CM4) — before any Meta call.
-    if (write.reply !== undefined && comment.unconfirmed_reply_at !== null) {
-      throw instagramCommentReplyUnconfirmedError();
-    }
+    const comment =
+      write.reply === undefined
+        ? liveComment
+        : await this.settleExpiredUnconfirmedReply({ scope, access, target, comment: liveComment });
     const encryptedAccessToken = await this.readGuardedToken({ scope, access });
     const outcome = await this.callMeta({
       scope,
@@ -572,6 +579,48 @@ export class InstagramCommentService implements InstagramCommentRecorder {
       comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: saved })),
       changed: true,
     };
+  }
+
+  /**
+   * Route 176's check of the reply kept unconfirmed (CM4, U-D25): none kept → the comment as read; one
+   * still within its 1-hour cap → `409 instagram_comment_reply_unconfirmed`; one past the cap → settled
+   * here, in the request's own unit (cleared as not found, as the claim's cap does), and the comment
+   * read back — so the new reply can be kept unconfirmed in turn. The database's clock has the last
+   * word: a reply it does not yet count past the cap stays `409`.
+   */
+  private async settleExpiredUnconfirmedReply({
+    scope,
+    access,
+    target,
+    comment,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    comment: InstagramCommentViewRow;
+  }): Promise<InstagramCommentViewRow> {
+    const unconfirmedReplyAt = comment.unconfirmed_reply_at;
+    if (unconfirmedReplyAt === null) return comment;
+    if (openUnconfirmedReplyAt(comment) !== null) throw instagramCommentReplyUnconfirmedError();
+    const settled = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const repository = new InstagramCommentRepository();
+        await repository.clearExpiredUnconfirmedReply({
+          organizationId: access.channelAccount.organizationId,
+          comment,
+          unconfirmedReplyAt,
+        });
+        return repository.findLiveViewByPublicId({
+          organizationId: access.channelAccount.organizationId,
+          channelAccountId: access.channelAccount.channelAccountId,
+          commentPublicId: target.commentPublicId,
+        });
+      },
+    });
+    if (settled === null) throw instagramCommentNotFoundError();
+    if (settled.unconfirmed_reply_at !== null) throw instagramCommentReplyUnconfirmedError();
+    return settled;
   }
 
   /** The row's change saved once Meta answered, then the row read back (`null` once deleted). */

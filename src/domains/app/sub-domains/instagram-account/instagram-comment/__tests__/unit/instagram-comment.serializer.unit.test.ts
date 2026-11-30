@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type InstagramCommentNamedRow,
   serializeInstagramComment,
@@ -43,6 +43,10 @@ function row(overrides: Partial<InstagramCommentNamedRow> = {}): InstagramCommen
     ...overrides,
   };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('serializeInstagramComment (routes-final § 1.6)', () => {
   it('shapes the comment object with snake_case keys and public ids only', () => {
@@ -91,6 +95,7 @@ describe('serializeInstagramComment (routes-final § 1.6)', () => {
   });
 
   it('shows an unconfirmed reply over every stored state, with its text and time (change-instagram-ux-polish CM2, CM5)', () => {
+    vi.useFakeTimers({ now: new Date('2026-11-27T10:20:00.000Z') });
     const sentAt = new Date('2026-11-27T10:05:00.000Z');
     const unconfirmed = {
       unconfirmed_reply_text: 'Sent you a DM!',
@@ -112,6 +117,33 @@ describe('serializeInstagramComment (routes-final § 1.6)', () => {
         }),
       ),
     ).toMatchObject({ reply_state: 'unconfirmed', replied_at: '2026-11-27T10:00:00.000Z' });
+  });
+
+  it('counts an unconfirmed reply an hour old or more as settled: the earlier state, no unconfirmed_reply (U-D25)', () => {
+    const sentAt = new Date('2026-11-27T10:05:00.000Z');
+    const unconfirmed = {
+      unconfirmed_reply_text: 'Sent you a DM!',
+      unconfirmed_reply_at: sentAt,
+      reply_check_at: sentAt,
+    };
+    vi.useFakeTimers({ now: new Date('2026-11-27T11:04:59.999Z') });
+    expect(serializeInstagramComment(row(unconfirmed)).reply_state).toBe('unconfirmed');
+    vi.setSystemTime(new Date('2026-11-27T11:05:00.000Z'));
+    expect(serializeInstagramComment(row(unconfirmed))).toMatchObject({
+      reply_state: 'none',
+      unconfirmed_reply: null,
+    });
+    expect(
+      serializeInstagramComment(row({ ...unconfirmed, reply_state: 'team', replied_at: at })),
+    ).toMatchObject({ reply_state: 'team', unconfirmed_reply: null });
+    expect(
+      serializeInstagramComment(
+        row({
+          ...unconfirmed,
+          automation_reply: { text: 'Check your DMs!', at: '2026-11-27T10:01:00.000Z' },
+        }),
+      ).reply_state,
+    ).toBe('automation');
   });
 
   it('answers a purged replier as null', () => {

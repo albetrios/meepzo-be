@@ -31,6 +31,12 @@ const ACCOUNT_INSTAGRAM_USER_ID = '17841400000000001';
 const ACCOUNT_USERNAME = 'acme.shop';
 const REPLY_TEXT = 'Sent you a DM!';
 
+/** One read the duty handed on: the due row and its claim's hold end. */
+interface HandedRead {
+  row: InstagramCommentReplyCheckDueRow;
+  heldUntil: Date;
+}
+
 /** The constraint a refused statement named, or `null` when it was not refused. */
 async function constraintRefusing(statement: () => Promise<unknown>): Promise<string | null> {
   try {
@@ -161,21 +167,21 @@ describe('the unconfirmed reply settle (database)', () => {
   }
 
   /** One duty round with an unlimited budget; the reads it hands on are recorded, not queued. */
-  async function runDuty(): Promise<InstagramCommentReplyCheckDueRow[]> {
-    const handed: InstagramCommentReplyCheckDueRow[] = [];
+  async function runDuty(): Promise<HandedRead[]> {
+    const handed: HandedRead[] = [];
     const context: RepairDutyContext = { now: new Date(), isBudgetSpent: () => false };
     await runInstagramCommentReplySettleDuty({
       context,
       runInDatabaseSlot: (callback) => callback(),
-      enqueueSettle: async ({ row }) => {
-        handed.push(row);
+      enqueueSettle: async ({ row, heldUntil }) => {
+        handed.push({ row, heldUntil });
       },
     });
     return handed;
   }
 
   /** Runs one handed read as the `instagram-tasks` worker would. */
-  async function runTask(row: InstagramCommentReplyCheckDueRow): Promise<void> {
+  async function runTask({ row, heldUntil }: HandedRead): Promise<void> {
     const handler = createInstagramCommentReplySettleTaskHandler({
       services: {
         instagramAccountService: {
@@ -219,6 +225,7 @@ describe('the unconfirmed reply settle (database)', () => {
         channelAccountPublicId: row.channelAccountPublicId,
         commentPublicId: row.commentPublicId,
         replyCheckCount: row.replyCheckCount,
+        heldUntil: heldUntil.toISOString(),
       },
       context: {
         jobId: 'job-reply-settle',
@@ -228,9 +235,9 @@ describe('the unconfirmed reply settle (database)', () => {
   }
 
   /** The duty's round, then every handed read. */
-  async function runRound(): Promise<InstagramCommentReplyCheckDueRow[]> {
+  async function runRound(): Promise<HandedRead[]> {
     const handed = await runDuty();
-    for (const row of handed) await runTask(row);
+    for (const read of handed) await runTask(read);
     return handed;
   }
 
@@ -295,10 +302,11 @@ describe('the unconfirmed reply settle (database)', () => {
     env.SENDING_ENABLED = true;
 
     const handed = await runDuty();
-    expect(handed.map((row) => row.commentPublicId).sort()).toEqual(
+    expect(handed.map(({ row }) => row.commentPublicId).sort()).toEqual(
       [due.publicId, otherDue.publicId].sort(),
     );
-    expect(handed.find((row) => row.commentPublicId === due.publicId)).toMatchObject({
+    const handedDue = handed.find(({ row }) => row.commentPublicId === due.publicId);
+    expect(handedDue?.row).toMatchObject({
       organizationPublicId: organization.public_id,
       channelAccountPublicId: account.public_id,
       replyCheckCount: 0,
@@ -307,6 +315,8 @@ describe('the unconfirmed reply settle (database)', () => {
     expect(new Date(held?.reply_check_at as Date).getTime()).toBeGreaterThan(
       Date.now() + 4 * MINUTE,
     );
+    // The task carries the claim's hold end exactly (millisecond precision in the row).
+    expect(handedDue?.heldUntil.getTime()).toBe((held.reply_check_at as Date).getTime());
     expect((await readComment(later.publicId))?.unconfirmed_reply_text).toBe(REPLY_TEXT);
     expect(await readComment(expired.publicId)).toMatchObject({
       reply_state: 'none',
@@ -473,14 +483,46 @@ describe('the unconfirmed reply settle (database)', () => {
     });
   });
 
-  it('an account that can no longer send gives the read up — cleared, no Meta call', async () => {
-    const comment = await insertUnconfirmedComment();
+  it('an account that cannot send now reads again in 5 minutes, uncounted, no Meta call; the 1-hour cap clears it if that lasts', async () => {
+    const comment = await insertUnconfirmedComment({ replyCheckCount: 1 });
     isSendable = false;
 
     await runRound();
 
     expect(listCommentReplies).not.toHaveBeenCalled();
-    expect((await readComment(comment.publicId))?.unconfirmed_reply_at).toBeNull();
+    const row = await readComment(comment.publicId);
+    expect(row).toMatchObject({ reply_check_count: 1, unconfirmed_reply_text: REPLY_TEXT });
+    expect((row.reply_check_at as Date).getTime()).toBeGreaterThan(Date.now() + 4 * MINUTE);
+
+    // Still not sendable 58 minutes after the reply: the next try lands past the hour — cleared.
+    await operatorQuery`
+      UPDATE app.instagram_comments SET unconfirmed_reply_at = now() - interval '58 minutes'
+      WHERE public_id = ${comment.publicId}`;
+    await makeDue(comment.publicId);
+    await runRound();
+    expect(listCommentReplies).not.toHaveBeenCalled();
+    expect(await readComment(comment.publicId)).toMatchObject({
+      reply_state: 'none',
+      unconfirmed_reply_at: null,
+      reply_check_at: null,
+    });
+  });
+
+  it('two tasks for one comment (the first claim’s task late, a later claim made): only the latest claim’s task reads and writes', async () => {
+    const comment = await insertUnconfirmedComment();
+    const [firstClaim] = await runDuty();
+    await makeDue(comment.publicId);
+    const [laterClaim] = await runDuty();
+    if (firstClaim === undefined || laterClaim === undefined) throw new Error('claims missing');
+    expect(laterClaim.heldUntil.getTime()).not.toBe(firstClaim.heldUntil.getTime());
+
+    await runTask(firstClaim);
+    expect(listCommentReplies).not.toHaveBeenCalled();
+    expect((await readComment(comment.publicId))?.reply_check_count).toBe(0);
+
+    await runTask(laterClaim);
+    expect(listCommentReplies).toHaveBeenCalledTimes(1);
+    expect((await readComment(comment.publicId))?.reply_check_count).toBe(1);
   });
 
   it('the contact erase clears the unconfirmed reply, so a read already handed writes nothing (CM6)', async () => {

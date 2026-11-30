@@ -44,15 +44,19 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
 - **One writer per source (K1):** the webhook processing creates the row once per Meta comment id; the routes change
   its reply, hide and delete state; the automation's own reply stays in the comment log and is read beside it —
   `reply_state` stores `none` or `team`, and the list shows `automation` when the log holds a sent public reply, and
-  `unconfirmed` — over every stored state — while `unconfirmed_reply_at` is set (CM2; never stored).
+  `unconfirmed` — over every stored state — while `unconfirmed_reply_at` is set and less than an hour old (CM2; never
+  stored; past the hour it counts as settled wherever it is read — the list, the `answered` filter and route 176's
+  `409` check, U-D25).
 - **Meta first (K4):** nothing changes in the row unless Meta answered; Meta's `190` breaks the connection
   (`409 instagram_not_connected`), Meta down or busy is `503 instagram_unavailable` with `Retry-After`.
 - **Never twice:** a reply Meta may have taken (`no_answer`) is kept unconfirmed and answers `200` with the comment
   `unconfirmed` — route 176's idempotency key replays it; a new key is `409 instagram_comment_reply_unconfirmed`
   before any Meta call until the settle task confirms (`team`, Meta's time, the sender) or clears it (after three "not
-  found" reads, a refusal counting as one, or at the 1-hour cap). Meta down, busy or the pace at `wait` puts a read 5
-  minutes off uncounted; a gone comment is marked deleted; only `190` breaks the connection. The settle never posts.
-  A delete clears the unconfirmed reply with the row.
+  found" reads, a refusal counting as one, or at the 1-hour cap — a reply past the cap is settled by route 176 itself,
+  in its own unit, before the new reply). Meta down, busy, the pace at `wait` or an account that cannot send now puts
+  a read 5 minutes off uncounted; a gone comment is marked deleted; only `190` breaks the connection and gives the
+  read up. Each settle task carries its claim's hold end, so of two tasks for one comment only the latest claim's
+  reads and writes. The settle never posts. A delete clears the unconfirmed reply with the row.
 - **A repeat changes nothing:** hiding a hidden comment or unhiding a shown one answers `200` with no Meta call; a
   comment Meta no longer has is marked deleted (`404` on 176–178, `204` on 179).
 - **Soft delete** (`deleted_at`) after Meta confirmed; the row stays for the 90 days and leaves the list.

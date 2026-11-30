@@ -559,7 +559,10 @@ async function catchUpOneDay({
 /**
  * The catch-up (IS5, WC-3), once the day's rows are stored: the account's missed days of the window,
  * oldest first, each read alone (the account's numbers only — no posts, no audience) and stored in its
- * own unit. Answers how many days were filled.
+ * own unit. Answers how many days were filled. A failure part-way (a database or Meta error the day
+ * step does not answer) never fails the task — the day's own rows are already stored: it is logged
+ * (`app.instagram_insight.catch_up_failed`, ids and the error's name only) and the days filled so far
+ * are answered; the next daily task tries the rest.
  */
 async function catchUpMissedDays({
   run,
@@ -568,28 +571,39 @@ async function catchUpMissedDays({
   run: SnapshotRun;
   readers: InstagramInsightSnapshotReaders;
 }): Promise<number> {
-  const missedDays = await run.runInDatabaseSlot(() =>
-    withAppDatabaseContext({
-      scope: run.scope,
-      callback: (databaseHandle: WorkerDatabaseHandle) =>
-        run.services.instagramInsightService.listAccountMissedDays({
-          databaseHandle,
-          channelAccount: run.prepared.access.channelAccount,
-          windowDays: INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
-        }),
-    }),
-  );
   let filledDayCount = 0;
-  for (const day of missedDays) {
-    const { stop, isStored } = await catchUpOneDay({ run, day, readers });
-    if (isStored) filledDayCount += 1;
-    if (stop !== null) {
-      logger.info(
-        { ...run.logFields, snapshotDate: day.snapshotDate, reason: stop, filledDayCount },
-        'app.instagram_insight.catch_up_stopped',
-      );
-      break;
+  try {
+    const missedDays = await run.runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope: run.scope,
+        callback: (databaseHandle: WorkerDatabaseHandle) =>
+          run.services.instagramInsightService.listAccountMissedDays({
+            databaseHandle,
+            channelAccount: run.prepared.access.channelAccount,
+            windowDays: INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
+          }),
+      }),
+    );
+    for (const day of missedDays) {
+      const { stop, isStored } = await catchUpOneDay({ run, day, readers });
+      if (isStored) filledDayCount += 1;
+      if (stop !== null) {
+        logger.info(
+          { ...run.logFields, snapshotDate: day.snapshotDate, reason: stop, filledDayCount },
+          'app.instagram_insight.catch_up_stopped',
+        );
+        break;
+      }
     }
+  } catch (error) {
+    logger.warn(
+      {
+        ...run.logFields,
+        filledDayCount,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      'app.instagram_insight.catch_up_failed',
+    );
   }
   return filledDayCount;
 }
@@ -717,7 +731,9 @@ export async function takeInstagramInsightSnapshot({
  *   `refused`, logged; the audience fails open. A database error or any error that is not Meta's
  *   propagates (logged at error; the task's dead letter).
  *   In the catch-up any stop (usage, Meta down, a refusal — recorded, 190 — the account broken) ends
- *   it, the day's own rows already stored.
+ *   it, the day's own rows already stored; any other catch-up error (a database error included) is
+ *   logged (`app.instagram_insight.catch_up_failed`) and the task still answers `taken` with the
+ *   days filled so far.
  * - **Side effects:** Meta calls on the account's token, each with the connection's usage recorder;
  *   `app.instagram_media` rows refreshed; `app.instagram_insight_snapshots` rows; a refusal's
  *   `app.channel_accounts.scopes`.

@@ -381,6 +381,46 @@ describe('Channel connection token check (MC10)', () => {
     expect((await readStops()).map((stop) => stop.reason)).toEqual(['wrong_permission']);
   });
 
+  it('the list read refused for a permission narrows the connection’s scopes and every account’s own list to them; a NULL list stays NULL (P354, U-D27)', async () => {
+    const { channelConnectionPublicId } = await connectTwoAccounts();
+    const [own, follows] = await readChannelAccountRows(team.organization.id);
+    if (own === undefined || follows === undefined) throw new Error('accounts missing');
+    await operatorQuery`
+      UPDATE app.channel_accounts
+      SET scopes = ARRAY['instagram_business_basic', 'instagram_manage_insights', 'instagram_manage_comments']
+      WHERE id = ${own.id}`;
+    nock(META_GRAPH_BASE_URL)
+      .get(`${GRAPH_PATH}/me/assigned_instagram_accounts`)
+      .query(true)
+      .reply(403, {
+        error: { message: '(#10) Permission denied', type: 'OAuthException', code: 10 },
+      });
+    nock(META_GRAPH_BASE_URL)
+      .get(`${GRAPH_PATH}/me/permissions`)
+      .query(true)
+      .reply(200, {
+        data: [
+          { permission: 'instagram_manage_comments', status: 'granted' },
+          { permission: 'instagram_business_basic', status: 'granted' },
+          { permission: 'instagram_manage_insights', status: 'declined' },
+        ],
+      });
+
+    await expect(runCheck(channelConnectionPublicId)).resolves.toMatchObject({
+      outcome: 'permission_missing',
+      scopesRefreshed: true,
+    });
+
+    const [connection] = await readChannelConnectionRows(team.organization.id);
+    expect(connection?.scopes).toEqual(['instagram_manage_comments', 'instagram_business_basic']);
+    const [ownScopes, followsScopes] = await operatorQuery<Array<{ scopes: string[] | null }>>`
+      SELECT scopes FROM app.channel_accounts WHERE id IN (${own.id}, ${follows.id})
+      ORDER BY (id = ${own.id}) DESC`;
+    // Narrowed to the intersection, in the account's own order; the follower keeps NULL.
+    expect(ownScopes?.scopes).toEqual(['instagram_business_basic', 'instagram_manage_comments']);
+    expect(followsScopes?.scopes).toBeNull();
+  });
+
   it('a token refused at a profile read breaks the connection too', async () => {
     const { channelConnectionPublicId, accounts } = await connectTwoAccounts();
     mockAssigned(accounts);

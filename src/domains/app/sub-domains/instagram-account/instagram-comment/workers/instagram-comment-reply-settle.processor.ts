@@ -65,8 +65,10 @@ import {
  * ids only (the organization rides on the task's job data).
  *
  * @remarks
- * Notes: `replyCheckCount` is the answered reads when the duty handed it — a write applies only
- * while the row still counts as many (a repeat task writes nothing).
+ * Notes: `replyCheckCount` is the answered reads when the duty handed it and `heldUntil` the claim's
+ * hold end (`reply_check_at` as that claim set it) — a read and a write apply only while the row
+ * still counts as many and still holds that claim (a repeat task, or an earlier claim's task once a
+ * later claim took the row, writes nothing).
  */
 export const instagramCommentReplySettleInputSchema = z.object({
   channelAccountPublicId: z.string().min(1).max(28),
@@ -76,12 +78,14 @@ export const instagramCommentReplySettleInputSchema = z.object({
     .int()
     .min(0)
     .max(INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT - 1),
+  heldUntil: z.iso.datetime(),
 });
 
 /**
  * Adds one comment's settle read to `instagram-tasks` (change-instagram-ux-polish CM3, K4): job id
  * `comment-reply-settle-<igco_…>-<try>-<due minute>` — the row and its try, so a repeat in the
- * minute adds nothing — at {@link INSTAGRAM_COMMENT_REPLY_SETTLE_PRIORITY}, at once.
+ * minute adds nothing — at {@link INSTAGRAM_COMMENT_REPLY_SETTLE_PRIORITY}, at once; the input carries
+ * the claim's hold end, so of two tasks for one row only the latest claim's reads and writes.
  *
  * @remarks
  * - **Algorithm:** one enqueue; the due minute keeps a read put off by Meta's outage (same try,
@@ -92,9 +96,12 @@ export const instagramCommentReplySettleInputSchema = z.object({
  */
 export async function enqueueInstagramCommentReplySettle({
   row,
+  heldUntil,
   enqueue = enqueueInstagramTask,
 }: {
   row: InstagramCommentReplyCheckDueRow;
+  /** The claim's hold end — the task reads and writes only while the row still holds it. */
+  heldUntil: Date;
   enqueue?: typeof enqueueInstagramTask | undefined;
 }): Promise<void> {
   const dueMinute = Math.floor(row.dueAt.getTime() / MILLISECONDS_PER_MINUTE);
@@ -106,6 +113,7 @@ export async function enqueueInstagramCommentReplySettle({
       channelAccountPublicId: row.channelAccountPublicId,
       commentPublicId: row.commentPublicId,
       replyCheckCount: row.replyCheckCount,
+      heldUntil: heldUntil.toISOString(),
     },
     priority: INSTAGRAM_COMMENT_REPLY_SETTLE_PRIORITY,
   });
@@ -164,23 +172,26 @@ export async function runInstagramCommentReplySettleDuty({
         ),
       ),
     workOrganization: async ({ organizationId, organizationPublicId, rows }) => {
-      const claimed = new Set(
-        await runInDatabaseSlot(() =>
-          runOrganizationScopedWorkerJob({
-            job: { organizationPublicId },
-            processor: (databaseHandle) =>
-              createWorkerInstagramCommentRepository(databaseHandle).claimReplyChecks({
-                organizationId,
-                commentIds: rows.map((row) => row.id),
-                holdMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
-              }),
-          }),
-        ),
+      const claimed = new Map(
+        (
+          await runInDatabaseSlot(() =>
+            runOrganizationScopedWorkerJob({
+              job: { organizationPublicId },
+              processor: (databaseHandle) =>
+                createWorkerInstagramCommentRepository(databaseHandle).claimReplyChecks({
+                  organizationId,
+                  commentIds: rows.map((row) => row.id),
+                  holdMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
+                }),
+            }),
+          )
+        ).map((claim) => [claim.id, claim.heldUntil] as const),
       );
       for (const row of rows) {
-        if (!claimed.has(row.id)) continue;
+        const heldUntil = claimed.get(row.id);
+        if (heldUntil === undefined) continue;
         try {
-          await enqueueSettle({ row });
+          await enqueueSettle({ row, heldUntil });
         } catch (error) {
           logger.warn(
             {
@@ -412,7 +423,10 @@ async function readSettleAnswer({
   });
   const encryptedAccessToken = access?.encryptedAccessToken ?? null;
   if (access === null || !access.isSendable || encryptedAccessToken === null) {
-    return { kind: 'given_up' };
+    // Not sendable now (an error, revoked, no token): read again in 5 minutes, uncounted — a
+    // reconnect within the hour still settles it, else the 1-hour cap clears it. Only Meta's code 190
+    // gives the read up (below).
+    return { kind: 'not_read' };
   }
   const pace = await runInDatabaseSlot(() =>
     services.instagramSendAccessService.readSendPace({ scope, access }),
@@ -461,6 +475,7 @@ async function settleCommentReply({
           organizationId: account.instagramAccount.organizationId,
           commentPublicId: input.commentPublicId,
           replyCheckCount: input.replyCheckCount,
+          heldUntil: new Date(input.heldUntil),
         }),
     });
     return row === null ? null : { account, row };
@@ -478,6 +493,7 @@ async function settleCommentReply({
     commentedAt: row.commented_at,
     replyCheckCount: row.reply_check_count,
     unconfirmedReplyAt,
+    heldUntil: new Date(input.heldUntil),
   };
   const answer = await readSettleAnswer({
     scope,
@@ -505,9 +521,9 @@ async function settleCommentReply({
  *
  * @remarks
  * - **Algorithm:** in a database slot: the account (the intake's read of it — none when it or its
- *   organization is no longer live) and the comment, still due at the try it was handed (else
- *   nothing). The account not sendable → given up (cleared). The senders' pace at `wait` → read
- *   again in 5 minutes, not counted (K5). Then, outside any unit, the comment's replies read
+ *   organization is no longer live) and the comment, still due at the try and the claim it was
+ *   handed (else nothing). The account not sendable (an error, revoked, no token) or the senders' pace at `wait`
+ *   → read again in 5 minutes, not counted (K5) — the 1-hour cap clears it if that lasts. Then, outside any unit, the comment's replies read
  *   (`GET /{comment_id}/replies`, up to 4 pages) with the connection's usage recorder. Then one
  *   unit: found → `reply_state` `team` with Meta's time and the unconfirmed reply's user; not found
  *   → counted, the next read due +6, then +15 minutes after the reply, cleared after the third (the
@@ -518,8 +534,9 @@ async function settleCommentReply({
  *   claim's hold brings the comment due again).
  * - **Side effects:** at most 4 Meta reads; one `app.instagram_comments` update. Never re-sends the
  *   reply (B:55).
- * - **Notes:** every write is guarded by the try and the reply's send time, so a contact erase or a
- *   delete in between (the columns cleared) or a repeat task writes nothing. Logs carry ids,
+ * - **Notes:** every write is guarded by the try, the reply's send time and the claim's hold end,
+ *   so a contact erase or a delete in between (the columns cleared), a later claim or a repeat task
+ *   writes nothing. Logs carry ids,
  *   outcomes and Meta codes only (K6).
  */
 export function createInstagramCommentReplySettleTaskHandler({

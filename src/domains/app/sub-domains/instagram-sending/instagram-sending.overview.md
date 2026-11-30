@@ -36,7 +36,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   turns, WC-14 stuck sends, WC-15 the 7-day expiry, WC-17 closed windows, WC-18 the reply trim, WC-19 the paused cancel,
   WC-20 the send counts) over `instagram-sending-repair.repository.ts` (the cross-organization reads under the
   `app.global_retention_cleanup` arm, each organization's writes in its job scope); `workers/instagram-send-repair-duties.processor.ts`
-  routes the eighteen every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
+  routes the nineteen every-minute jobs on the repair queue `instagram-sending-repair` (these seven, 7's broadcast start
   and end, 3.B's tag-event pick-up and 4.B's open-run key repair; feat-instagram-inbox R11's inbox upkeep
   `repair-inbox-upkeep`; fix-dm-engine-hardening R5's tag-count fold, R11's bulk-action resume, R12's broadcast audience
   resume, R13's 7-day run expiry `repair-run-wait-expiry` and R14's missed-comment sweep `repair-missed-comment-sweep`;
@@ -242,7 +242,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   queue `instagram-sending-repair` (SN6, one repeat job per duty; the nineteen every-minute repairs — R47's twelve with feat-instagram-inbox R11's inbox upkeep, fix-dm-engine-hardening's five and change-instagram-ux-polish R3's mention text repair and R4's reply settle — and R48's watches beside them): `repair-month-wake` every minute
   (organizations holding `plan_limit` since before their month turned, their time zone) and `repair-plan-stops` every
   15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
-  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (24 — one place per duty, so a 40 s round never holds another back) duties
+  `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (25 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no
   Postgres demand of its own).
 - **The watches (ROUTE row R48)** — `workers/instagram-sending-watch.*` on the repair queue, over

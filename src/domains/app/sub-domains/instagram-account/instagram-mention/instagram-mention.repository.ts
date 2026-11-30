@@ -52,7 +52,10 @@ export interface InstagramMentionTextRereadDueRow {
   textRereadCount: number;
 }
 
-/** One mention as the text repair's task reads it back in its organization (MN4). */
+/**
+ * One mention as the text repair's task reads it back in its organization (MN4), with whether its
+ * linked contact is erased (U-D26 — such a row is given up, never filled).
+ */
 export type InstagramMentionTextRereadRow = Pick<
   InstagramMentionRow,
   | 'id'
@@ -65,7 +68,7 @@ export type InstagramMentionTextRereadRow = Pick<
   | 'is_text_read'
   | 'text_reread_count'
   | 'next_text_read_at'
->;
+> & { is_contact_erased: boolean };
 
 /** What one text read found, as the repair stores it (the values already fitted to their columns). */
 export interface InstagramMentionTextReadValues {
@@ -85,20 +88,43 @@ export interface InstagramMentionTextRereadTarget {
   mentionedAt: Date;
   /** The reads done when the task was handed — the write applies only while it is still so. */
   textRereadCount: number;
+  /** `next_text_read_at` as the handing claim set it (its hold end) — a later claim is another task. */
+  heldUntil: Date;
 }
 
 /**
- * The guard every repair write carries: the row as it was handed (its try), its text still unread and
- * a read still due — an erase (MN7) or another task's write in between makes the write a no-op.
+ * The mention is linked to an erased contact (U-D26): her erase cleared the text, so the row is
+ * given up and never filled again.
  */
-function textRereadGuard(target: InstagramMentionTextRereadTarget) {
+const IS_CONTACT_ERASED = sql<boolean>`EXISTS (
+  SELECT 1 FROM ${contacts} AS contact
+  WHERE contact.organization_id = ${instagram_mentions.organization_id}
+    AND contact.id = ${instagram_mentions.contact_id}
+    AND contact.deleted_at IS NOT NULL
+)`;
+
+/**
+ * The guard every repair write carries: the row as it was handed (its try and the claim's hold end,
+ * so only the latest claim's task writes), its text still unread and that read still due — an erase
+ * (MN7), a later claim or another task's write in between makes the write a no-op. A write that
+ * fills or keeps the row due (`isGivingUp` false) also needs its linked contact not erased (U-D26);
+ * a give-up does not.
+ */
+function textRereadGuard({
+  target,
+  isGivingUp,
+}: {
+  target: InstagramMentionTextRereadTarget;
+  isGivingUp: boolean;
+}) {
   return and(
     eq(instagram_mentions.organization_id, target.organizationId),
     eq(instagram_mentions.id, target.mentionId),
     eq(instagram_mentions.mentioned_at, target.mentionedAt),
     eq(instagram_mentions.text_reread_count, target.textRereadCount),
     eq(instagram_mentions.is_text_read, false),
-    isNotNull(instagram_mentions.next_text_read_at),
+    eq(instagram_mentions.next_text_read_at, target.heldUntil),
+    isGivingUp ? undefined : sql`NOT ${IS_CONTACT_ERASED}`,
   );
 }
 
@@ -367,8 +393,10 @@ export class InstagramMentionRepository {
   /**
    * Claims the organization's listed mentions still due (MN4, the missed-comment sweep's claim): each
    * taken `FOR UPDATE SKIP LOCKED` (one another round holds is left) and moved `holdMinutes` on by the
-   * database's clock — a lost task finds it due again then. Returns the ids it claimed. The locking
-   * pick is a `WITH … AS MATERIALIZED` CTE joined in the `UPDATE`, never a locking `IN (…)` subquery.
+   * database's clock — a lost task finds it due again then — the hold's end kept at millisecond
+   * precision so a task can carry it exactly. Returns the mentions it claimed, each with its hold's
+   * end (the task's {@link InstagramMentionTextRereadTarget.heldUntil}). The locking pick is a
+   * `WITH … AS MATERIALIZED` CTE joined in the `UPDATE`, never a locking `IN (…)` subquery.
    */
   async claimTextRereads({
     organizationId,
@@ -378,7 +406,7 @@ export class InstagramMentionRepository {
     organizationId: number;
     mentionIds: readonly number[];
     holdMinutes: number;
-  }): Promise<number[]> {
+  }): Promise<{ id: number; heldUntil: Date }[]> {
     if (mentionIds.length === 0) return [];
     const mentionIdList = sql.join(
       mentionIds.map((mentionId) => sql`${mentionId}`),
@@ -395,17 +423,23 @@ export class InstagramMentionRepository {
         FOR UPDATE SKIP LOCKED
       )
       UPDATE ${instagram_mentions}
-      SET next_text_read_at = now() + make_interval(mins => ${holdMinutes})
+      SET next_text_read_at = date_trunc('milliseconds', now() + make_interval(mins => ${holdMinutes}))
       FROM due
       WHERE ${instagram_mentions.organization_id} = ${organizationId}
         AND ${instagram_mentions.id} = due.id
         AND ${instagram_mentions.mentioned_at} = due.mentioned_at
-      RETURNING ${instagram_mentions.id} AS id`);
+      RETURNING ${instagram_mentions.id} AS id, ${instagram_mentions.next_text_read_at} AS held_until`);
     const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
-    return (rows as { id: number | string }[]).map((row) => Number(row.id));
+    return (rows as { id: number | string; held_until: Date | string }[]).map((row) => ({
+      id: Number(row.id),
+      heldUntil: new Date(row.held_until),
+    }));
   }
 
-  /** The mention the text repair's task works on, by its public id — `null` when gone (MN4). */
+  /**
+   * The mention the text repair's task works on, by its public id, with whether its linked contact is
+   * erased (U-D26) — `null` when gone (MN4).
+   */
   async findTextReread({
     organizationId,
     mentionPublicId,
@@ -425,6 +459,7 @@ export class InstagramMentionRepository {
         is_text_read: instagram_mentions.is_text_read,
         text_reread_count: instagram_mentions.text_reread_count,
         next_text_read_at: instagram_mentions.next_text_read_at,
+        is_contact_erased: IS_CONTACT_ERASED,
       })
       .from(instagram_mentions)
       .where(
@@ -461,7 +496,7 @@ export class InstagramMentionRepository {
         text_reread_count: sql`${instagram_mentions.text_reread_count} + 1`,
         next_text_read_at: null,
       })
-      .where(textRereadGuard(target))
+      .where(textRereadGuard({ target, isGivingUp: false }))
       .returning({ id: instagram_mentions.id });
     return updated.length > 0;
   }
@@ -493,7 +528,7 @@ export class InstagramMentionRepository {
         text_reread_count: sql`${instagram_mentions.text_reread_count} + 1`,
         next_text_read_at: next,
       })
-      .where(textRereadGuard(target))
+      .where(textRereadGuard({ target, isGivingUp: false }))
       .returning({ id: instagram_mentions.id });
     return updated.length > 0;
   }
@@ -502,16 +537,19 @@ export class InstagramMentionRepository {
    * A repair read given up because the mention's account or organization is no longer live
    * (change-instagram-ux-polish U-D23): its next read cleared, by public id within the job's
    * organization — the organization's internal id read by its public id (the policy's own lookup), as
-   * no live account names it any more. Guarded by the try as handed; `false` when nothing was written.
+   * no live account names it any more. Guarded by the try and the claim's hold end as handed; `false`
+   * when nothing was written.
    */
   async giveUpTextRereadByPublicId({
     organizationPublicId,
     mentionPublicId,
     textRereadCount,
+    heldUntil,
   }: {
     organizationPublicId: string;
     mentionPublicId: string;
     textRereadCount: number;
+    heldUntil: Date;
   }): Promise<boolean> {
     const updated = await this.db()
       .update(instagram_mentions)
@@ -525,7 +563,7 @@ export class InstagramMentionRepository {
           eq(instagram_mentions.public_id, mentionPublicId),
           eq(instagram_mentions.text_reread_count, textRereadCount),
           eq(instagram_mentions.is_text_read, false),
-          isNotNull(instagram_mentions.next_text_read_at),
+          eq(instagram_mentions.next_text_read_at, heldUntil),
         ),
       )
       .returning({ id: instagram_mentions.id });
@@ -551,7 +589,7 @@ export class InstagramMentionRepository {
     const updated = await this.db()
       .update(instagram_mentions)
       .set({ next_text_read_at: next })
-      .where(textRereadGuard(target))
+      .where(textRereadGuard({ target, isGivingUp: holdMinutes === null }))
       .returning({ id: instagram_mentions.id });
     return updated.length > 0;
   }

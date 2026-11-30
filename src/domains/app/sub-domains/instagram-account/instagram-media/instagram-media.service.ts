@@ -459,10 +459,11 @@ export class InstagramMediaService {
     } catch (error) {
       logger.warn(
         {
+          organizationPublicId: scope.organizationPublicId,
           channelConnectionPublicId: access.channelConnectionPublicId,
           errorName: error instanceof Error ? error.name : typeof error,
         },
-        'instagram live read: Meta usage read failed, reading without the pace',
+        'app.instagram_media.live_read_usage_failed',
       );
       return;
     }

@@ -17,6 +17,7 @@ const { commentRepository } = vi.hoisted(() => ({
     insertOnce: vi.fn(),
     update: vi.fn(),
     saveUnconfirmedReply: vi.fn(),
+    clearExpiredUnconfirmedReply: vi.fn(),
   },
 }));
 
@@ -380,7 +381,8 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
   it('keeps a reply Meta may have taken as unconfirmed (never sent twice), and its refused text 400', async () => {
     const { service, metaClient } = setup();
     metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
-    const sentAt = new Date('2026-11-27T10:05:00.000Z');
+    // Sent moments ago — within the 1-hour cap (U-D25).
+    const sentAt = new Date(Date.now() - 60_000);
     commentRepository.findLiveViewByPublicId
       .mockResolvedValueOnce(commentRow())
       .mockResolvedValueOnce(
@@ -396,7 +398,7 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       changed: false,
       comment: {
         reply_state: 'unconfirmed',
-        unconfirmed_reply: { text: 'Hi', at: '2026-11-27T10:05:00.000Z' },
+        unconfirmed_reply: { text: 'Hi', at: sentAt.toISOString() },
       },
     });
     // change-instagram-ux-polish CM1: one save, the first settle read due +2 minutes.
@@ -428,7 +430,7 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
 
   it('refuses a new reply while the last one is unconfirmed — 409 before any Meta call (CM4)', async () => {
     const { service, metaClient } = setup();
-    const sentAt = new Date('2026-11-27T10:05:00.000Z');
+    const sentAt = new Date(Date.now() - 59 * 60_000);
     commentRepository.findLiveViewByPublicId.mockResolvedValue(
       commentRow({
         unconfirmed_reply_text: 'Hi',
@@ -444,6 +446,45 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
     // Hide is unaffected.
     await service.hideComment({ caller, target });
     expect(metaClient.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles an unconfirmed reply an hour old in the request, then sends the new reply (U-D25)', async () => {
+    const { service, metaClient } = setup();
+    const sentAt = new Date(Date.now() - 61 * 60_000);
+    const expired = commentRow({
+      unconfirmed_reply_text: 'Hi',
+      unconfirmed_reply_at: sentAt,
+      reply_check_at: new Date(Date.now() + 60_000),
+    });
+    commentRepository.findLiveViewByPublicId
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(commentRow())
+      .mockResolvedValue(commentRow({ reply_state: 'team', replied_at: new Date() }));
+    commentRepository.clearExpiredUnconfirmedReply.mockResolvedValueOnce(true);
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'Hi again' } });
+
+    expect(commentRepository.clearExpiredUnconfirmedReply).toHaveBeenCalledWith(
+      expect.objectContaining({ unconfirmedReplyAt: sentAt }),
+    );
+    expect(metaClient.reply).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ changed: true, comment: { reply_state: 'team' } });
+  });
+
+  it('keeps the 409 when the database does not yet count the reply past the cap (U-D25)', async () => {
+    const { service, metaClient } = setup();
+    const still = commentRow({
+      unconfirmed_reply_text: 'Hi',
+      unconfirmed_reply_at: new Date(Date.now() - 61 * 60_000),
+      reply_check_at: new Date(Date.now() + 60_000),
+    });
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(still);
+    commentRepository.clearExpiredUnconfirmedReply.mockResolvedValueOnce(false);
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_unconfirmed' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
   });
 
   it('answers 200 once Meta took the reply even when saving it fails (never an error that frees the key)', async () => {

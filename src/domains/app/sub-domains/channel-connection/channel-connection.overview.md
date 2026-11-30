@@ -19,7 +19,9 @@ last check to the `channel-connection-token-check` queue; the check reads `/me/a
 page, at most 10 — P353), breaks the connection on Meta's code 190 only (MC11), breaks an account missing from a list
 read in full alone (`account_not_shared`), breaks an account whose profile Meta refuses with a permission code alone
 (`wrong_permission` — code 10: not Business or Creator any more, P354), re-reads the granted permissions into `scopes`
-when the list itself is refused for a permission (the feature check then answers `permission_not_granted`), refreshes
+when the list itself is refused for a permission (the feature check then answers `permission_not_granted`) and, in the
+same unit, narrows every account's own non-null list of the connection to them (change-instagram-ux-polish U-D27),
+refreshes
 each connected account's profile and `display_name` (P17), re-encrypts a token still on an old key (S26) and stamps
 `last_checked_at` — `last_check_error` `token_expires_soon (expires_at …)` for a dated token within 7 days of its end
 (P355); Meta down defers the check to a later sweep (never a paused queue, F3).

@@ -388,3 +388,26 @@ Keep imports stable when files move. Path aliases (`@/`, `@tooling/`) make cross
 
 - New file under `src/` or `tooling/`: import siblings with `./`; import anything outside the folder with the appropriate alias. Never `../`.
 - IDE: `.vscode/settings.json` sets `typescript.preferences.importModuleSpecifier: "non-relative"` to match this policy.
+
+## due-date-queue
+
+### Purpose
+
+Work every row whose stored due time has passed — across every organization, oldest first, with no fixed cap — inside one repair duty's time budget, without two workers taking the same row and without one tenant's failure stopping the rest (fix-dm-engine-hardening K11, F4, F13). Four duties use it today: the 7-day run expiry (`repair-run-wait-expiry`), the missed-comment sweep (`repair-missed-comment-sweep`), the mention text re-read (`repair-mention-text-reread`) and the unconfirmed public reply's settle (`repair-comment-reply-settle`, change-instagram-ux-polish R3, R4).
+
+### Where it lives
+
+- Helper: [`infrastructure/queue/worker-runtime/due-date-queue.util.ts`](infrastructure/queue/worker-runtime/due-date-queue.util.ts) (`runDueDateQueue`) over [`repair-duty.util.ts`](infrastructure/queue/worker-runtime/repair-duty.util.ts) (`runRepairDutyPieces`, the 40 s budget)
+- Callers: [`automation-run-wait-expiry.processor.ts`](domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.ts), [`instagram-missed-comment-check.processor.ts`](domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.ts), [`instagram-mention-text-reread.processor.ts`](domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.ts), [`instagram-comment-reply-settle.processor.ts`](domains/app/sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.processor.ts)
+- Schedule: one every-minute scheduler per duty on `instagram-sending-repair` ([`docs/reference/runtime/workers-and-events.md`](../docs/reference/runtime/workers-and-events.md))
+
+### Implementation
+
+- Each piece lists at most `REPAIR_DUTY_PIECE_SIZE` due rows after a `(dueAt, id)` keyset cursor — the caller's cross-organization read, due by the database clock — groups them by organization, and hands each group to the caller, which re-checks and takes each row `FOR UPDATE SKIP LOCKED` in that organization's own context.
+- A claim moves the row's due time on by a hold (the mention re-read 15 min, the reply settle 5 min) and adds one task per row; the task carries the hold's end, so only the latest claim's task writes. A lost task add leaves the row due again when the hold ends — the row's due column is the outbox (`enqueue-recovery.global.test.ts`).
+- One organization's error is logged and skipped (its rows stay due); a short listing ends the round; the next round starts from the oldest again.
+
+### How to apply
+
+- A new "do this later, at a time stored on the row" job: store the due time on the row with a partial index on it, write the duty's `listDue` / claim SQL in its repository, run it through `runDueDateQueue` from a repair duty, and list the duty in `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` (its scheduler, its job place — `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` — and `enqueue-recovery.global.test.ts` follow).
+- Never cap the listing at a fixed count: the budget bounds a round, the cursor keeps it moving.

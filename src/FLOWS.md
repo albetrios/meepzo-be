@@ -836,6 +836,8 @@ sequenceDiagram
 ### Side effects
 
 - `app.automation_runs`, `app.automation_run_events`, `app.automation_comment_logs`, `app.automation_run_open_keys`, `app.automation_counts`, the reply state, the contact (email, phone, tags, first run) — and the channel's waiting messages, through its port (AU35). The engine never sends.
+- After the save's commit the sending sub-domain adds the message's ticket: a fast ticket, or — for a slow or reply-lane message due now — the account's idle lane marked due and woken at once (`markIdleLaneDue`, fix-instagram-automation-test-run SNC1; a future-dated one waits for its lane turn or the repair, D28).
+- The public reply's and the hide's results reach the comment log whatever the run's state by then (its text on a sent reply, a skip with its reason — `AUTOMATION_PUBLIC_REPLY_SKIP_REASONS` / `AUTOMATION_HIDE_SKIP_REASONS`), and a sent hide marks the comment hidden in the comment inbox through the channel's `ChannelCommentHidePort` (fix-instagram-automation-test-run AR1–AR3, AR6); a held or ignored start names its reason on the event (`ignored_reason`, shown by route 62).
 - Log lines `app.automation_run.*` with public ids and counts — never a comment's or message's text.
 
 ### Failure modes
@@ -963,8 +965,11 @@ sequenceDiagram
 ### Side effects
 
 - An automation or broadcast DM is written into her conversation by the send core's one result save.
-- A taken conversation holds every automation DM to her; the every-minute upkeep releases one idle for 24 hours,
-  wakes a snoozed one, settles a stuck team reply `failed` and re-adds a late file copy; her DM files are copied
+- A taken conversation holds every automation DM to her; a release (route 161, route 159 clearing the holder, the
+  idle release) wakes her held messages at once — her oldest waiting fast messages (`contactHeldWakeMax`, 20) promoted
+  and the account's idle lanes marked due (`wakeContactHeldMessages`, fix-instagram-automation-test-run SN7, IA2; a
+  failure is logged `…held_wake_failed`, never thrown, and the repair picks the rest up). The every-minute upkeep
+  releases one idle for 24 hours, wakes a snoozed one, settles a stuck team reply `failed` and re-adds a late file copy; her DM files are copied
   from Meta into `instagram-inbound-media` uploads.
 - Two notices (a new message, a window closing within two hours) to the holder, else the `contact:update` holders.
 
@@ -977,6 +982,115 @@ sequenceDiagram
   copied files go (R13); message and note text never reaches a log (K2). Her comments and mentions
   (feat-instagram-engage) keep their place on a contact erase but lose her text, username and Instagram id; they
   leave with the organization's purge or their month part's drop after 90 days.
+
+## instagram-comment-and-mention-inbox-flow
+
+### Trigger
+
+Somebody comments on a post of a connected account or @mentions it in a caption or a comment, and the team works the
+comment and mention inboxes (feat-instagram-engage, routes 175–181; changed by change-instagram-ux-polish R3–R5). The
+account's comment and mention events reach the intake ([instagram-webhook-processing-flow](#instagram-webhook-processing-flow));
+the team's writes are routes 176–179 under `/social/instagram/accounts/{channel_account_id}/comments`.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+  participant Meta
+  participant Intake as webhook intake (worker)
+  participant Comments as InstagramCommentService
+  participant Mentions as InstagramMentionService
+  participant Contacts as contacts' inbound seam
+  participant Engine as AutomationRunService
+  participant Team as team member (routes 175–181)
+  participant Repair as instagram-sending-repair duties
+  participant DB as Postgres
+
+  Meta->>Intake: a comment event / a mention event
+  Intake->>Comments: the comment stored once per Meta id (the switch off too), then the automation's handling
+  Intake->>Meta: the mention's text — mentioned_media {…,owner{id}} / mentioned_comment {…,from{id,username}}
+  alt Meta names the writer's id
+    Intake->>DB: her contact lock; erased after the mention → the event skipped · erased, nothing stored
+    Intake->>Contacts: recordInboundContactEvent kind mention (no chat window), a new person counted, her profile read after the commit
+    Intake->>Mentions: the mention stored once, linked; startMentionRun under today's rules
+  else no id
+    Intake->>Mentions: stored; linked to an existing contact by username only; text unread → next_text_read_at +15 min
+  end
+  Team->>Meta: routes 13, 14, 181 — the live reads, after the account's pace (wait → 503 instagram_unavailable + Retry-After, no call)
+  Team->>Comments: route 176 — reply; Meta silent → kept unconfirmed (reply_check_at +2 min), 200; a new key meanwhile → 409 instagram_comment_reply_unconfirmed
+  Repair->>Comments: repair-comment-reply-settle — GET /{comment_id}/replies at +2, +6, +15 min (cap 1 h): found → team; 3 × not found → its earlier state
+  Repair->>Mentions: repair-mention-text-reread — up to 3 more reads at +15 min, +2 h, +24 h: fills the text and links an existing contact, never creates one
+```
+
+### Side effects
+
+- `app.instagram_comments` (reply, hide, delete state; `unconfirmed_reply_*`, `reply_check_at`, `reply_check_count`)
+  and `app.instagram_mentions` (`mentioned_by_instagram_user_id`, `text_reread_count`, `next_text_read_at`) — both
+  split by month, kept 90 days; the mention's writer as a contact (`app.contacts`, `app.contact_activities`) and her
+  `mention` run.
+- Audit `app.instagram_comment.reply` / `.hide` / `.unhide` / `.delete` with public ids only — none for an
+  unconfirmed reply or its settle; Meta usage recorded on the connection by every live read; comment and mention text
+  never reaches a log (K2).
+
+### Failure modes
+
+- **Meta silent on a team reply** → never re-sent: the settle reads decide it; Meta down, busy or the pace at `wait`
+  moves a read 5 minutes on uncounted; past the hour it counts as settled wherever it is read. Two simultaneous
+  replies with two new keys may both reach Meta (no per-comment lock — a known follow-up).
+- **The mention text read fails** → stored unread and re-read by the repair (Meta usage ≥ 80 % moves a read 15 minutes
+  on uncounted); a re-read naming a writer erased since, of an erased contact or of a gone account gives up.
+- **Meta's code 190** → the connection breaks (the comment writes answer `409 instagram_not_connected`); route 181 on a
+  broken connection answers `404 instagram_reconnect_required`.
+- **A failing usage read before a live read** → logged, the read goes on (fail open).
+- **A contact erase** → her comments and mentions keep their place but lose her text, name and id, and a due settle or
+  re-read is cleared (CM6, MN7).
+
+## instagram-insights-flow
+
+### Trigger
+
+The hourly `instagram-insight-snapshot-sweep` (minute 17) on the intake queue, once an organization's day has ended in
+its time zone (feat-instagram-insights WC-1; changed by change-instagram-ux-polish R2), and Meta's `story_insights`
+webhook for an account that granted `instagram_manage_insights`. The team reads the numbers through routes 182–188 —
+never a Meta call.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+  participant Sweep as sweep-instagram-insight-snapshots (hourly)
+  participant Task as instagram-insight-snapshot task (instagram-tasks)
+  participant Meta
+  participant Accounts as ChannelAccountService
+  participant DB as Postgres
+
+  Sweep->>DB: connected accounts granted instagram_manage_insights (the account's scopes, else its connection's)
+  Sweep->>Task: one task per account, spread over the hour
+  Task->>DB: the ended day already stored? → no Meta call
+  Task->>Meta: each post's numbers, then the account's and its audience (follower_demographics, timeframe last_30_days)
+  alt Meta refuses the permission (not code 190)
+    Task->>Accounts: recordFeaturePermissionRefused — instagram_manage_insights removed from the account's scopes
+    Note over Task,Accounts: route 153 says reconnect; the sweep skips the account until a reconnect clears the list
+  else stored
+    Task->>DB: the posts' rows, then the account's (the day's completion marker)
+    Task->>Meta: the missed days among the last 7 ended days, oldest first, a day's since / until (stop at 80 % usage)
+    Task->>DB: each found day in its own unit; an empty answer stores nothing
+  end
+```
+
+### Side effects
+
+- `app.instagram_insight_snapshots` (split by month of the organization's day) and `app.instagram_story_insights`
+  (from the webhook), kept 13 months; `app.channel_accounts.scopes` / `scopes_read_at` on a refusal.
+- Our own numbers (`app.instagram_analytics_day_counts`) are added in the source commits, not by this flow.
+
+### Failure modes
+
+- **Meta down or busy** → nothing stored for that day; the next hour tries again (once stored, never twice).
+- **Code 190** → the account breaks (no refusal written); **a refusal** → recorded, no retry until a reconnect.
+- **Meta's usage at the wait line during the posts** → the task stops (`usage_wait`), nothing stored, so the account's
+  sends keep their budget; the catch-up stops at 80 % with the day's rows kept.
+- **A post's missed day** → stays "no data" (Meta gives post numbers as lifetime totals only).
 
 ## notification-notices-flow
 

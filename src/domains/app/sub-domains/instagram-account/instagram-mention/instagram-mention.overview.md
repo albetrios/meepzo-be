@@ -67,7 +67,10 @@ repair — a mention stored without its text read again up to 3 times.
   who is already a contact, matched by username (E-D12). A caption mention without an open 24-hour window starts
   nothing and logs `no_message_path` (E-D11) — so a new person's caption mention gets no message.
 - **Route 180 never calls Meta; route 181 always does** — a broken connection answers `404
-  instagram_reconnect_required`, as the media pickers (E-D10); Meta down is `503 instagram_unavailable`.
+  instagram_reconnect_required`, as the media pickers (E-D10); Meta down is `503 instagram_unavailable`. Its live
+  read is the media service's (`readLivePage`): it records the connection's Meta usage and waits on the account's
+  pace — `wait` answers `503 instagram_unavailable` with `Retry-After` and makes no call; a failing usage read lets
+  the read through (change-instagram-ux-polish MD2, MD3).
 - **Retention:** monthly parts of the **event's time** (never Meta's post time — an old post's caption would land in
   the DEFAULT part) dropped by the shared partition upkeep after 90 days (E-D3); an account's revoke keeps them
   hidden until then or the organization purge (E-D15). The contact erase empties the text, permalink and the

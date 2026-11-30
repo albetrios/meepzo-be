@@ -683,3 +683,52 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Decreasing → an owner who left the picker for a few days logs in again.
   - Increasing → unused Meta tokens stay live longer.
 - **Last reviewed**: 2026-11-26
+
+## INSTAGRAM_SENDING_REPAIR_CONCURRENCY
+
+- **Value**: 25 jobs at once in one process
+- **Source**: [src/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.constants.ts](src/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.constants.ts)
+- **Rationale**: The repair worker gives every scheduler on `instagram-sending-repair` its own job place (feat-instagram-dm-sending P94, the R47 × R48 merge) — the month wake and the plan-stop backup, the three watches, the nineteen every-minute repair duties (change-instagram-ux-polish added the mention text repair and the reply settle) and the canary — so a duty working its 40 s budget never holds another back, the 10-second outage watch above all. The places hold no Postgres: every database unit waits for a slot of the `instagram-database` limiter.
+- **Consequences of change**:
+  - A duty added to or removed from the repair queue changes this number — `scheduler.unit.test.ts` pins it to the queue's scheduler count.
+  - Decreasing below the scheduler count → a long duty delays the others (and the outage watch).
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT / INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES
+
+- **Value**: 3 reads at +2, +6 and +15 minutes after the reply; an uncounted wait of 5 minutes; a 60-minute cap
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts)
+- **Rationale**: A team reply (route 176) Meta did not answer is kept `unconfirmed` and never re-sent (change-instagram-ux-polish CM1–CM3, U-D10); the `repair-comment-reply-settle` duty reads the comment's replies up to three times over about 15 minutes to catch Meta's late publish (found → answered by the team, not found three times → its earlier state). Meta down, busy or the pace at `wait` moves a read on 5 minutes without counting (also the claim's hold, so a lost task comes due again); past the hour the reply counts as settled wherever it is read, so an outage never keeps a second reply refused (`409 instagram_comment_reply_unconfirmed`) for long.
+- **Consequences of change**:
+  - The `chk_instagram_comments_reply_check_count` CHECK holds the count (a forward migration).
+  - More or later reads → more Meta reads per silent reply and a longer `unconfirmed` window; a shorter cap → a late publish may settle as not posted.
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT / INSTAGRAM_MENTION_TEXT_REREAD_AFTER_MINUTES / INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES
+
+- **Value**: 3 more reads at +15 minutes, +2 hours and +24 hours after the mention; a 15-minute uncounted hold
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.ts)
+- **Rationale**: A mention whose intake read failed is stored without its text (change-instagram-ux-polish MN4, U-D12); the `repair-mention-text-reread` duty (only while `SENDING_ENABLED`) reads Meta again past a short outage, a long one and a day, within the 90-day keep, then gives up and the list shows "open on Instagram". Meta's usage at 80 % (`INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT`, the missed-comment look's line) moves a read on 15 minutes uncounted, so DMs always win.
+- **Consequences of change**:
+  - The `chk_instagram_mentions_text_reread_count` CHECK holds the count (a forward migration).
+  - Increasing → more background Meta calls per blank mention; shorter spacing → fewer outages ridden out.
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_INSIGHT_CATCH_UP_DAYS / INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT
+
+- **Value**: 7 ended days; stop at 80 % Meta usage
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.ts)
+- **Rationale**: After the day's snapshot the daily task fills the account's missed days among the last 7 ended days, oldest first, only later than its first snapshot (change-instagram-ux-polish IS5, U-D8 — replacing "a day still missing is a gap"); a post's missed day stays a gap. The catch-up stops at the missed-comment look's 80 % line, below the senders' wait.
+- **Consequences of change**:
+  - `1` turns the catch-up off (yesterday is the task's own day) — the switch if Meta answers no past day (owner test NO1).
+  - A wider window → more background Meta reads after an outage.
+- **Last reviewed**: 2026-11-30
+
+## FAST_LANE_SETTINGS.contactHeldWakeMax
+
+- **Value**: 20 messages
+- **Source**: [src/domains/app/sub-domains/instagram-sending/instagram-sending.constants.ts](src/domains/app/sub-domains/instagram-sending/instagram-sending.constants.ts)
+- **Rationale**: "Wake a contact's held messages" (fix-instagram-automation-test-run SN7) — a released conversation, route 159 clearing the holder, the idle release — promotes her oldest waiting fast messages at once and wakes the account's lanes; the rest go on their own delay or the repair.
+- **Consequences of change**:
+  - Increasing → a longer wake after each release; decreasing → more of her held messages wait for their own delay.
+- **Last reviewed**: 2026-11-30

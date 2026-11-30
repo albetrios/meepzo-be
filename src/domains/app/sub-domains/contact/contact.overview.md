@@ -42,7 +42,11 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   `recordContactMessageSent`, `recordContactOptOut` / `clearContactOptOut`, `recordContactComment`,
   `recordContactStoryActivity`, `recordContactFirstMessage`, `recordContactFirstRun`,
   `recordContactOpeningMessage`, `recordContactBroadcastSent`, `findContactSendState`,
-  `findLiveContact`, `lockLiveContact`
+  `findLiveContact`, `lockLiveContact`, and the inbound seam's front door `recordInboundContactEvent` (one
+  saved event of a person from any channel's intake: find or create her, her interaction, then the kind's own
+  counter — a `comment` / `live_comment` / `mention` moves only her last message time and opens no window, a
+  `mention` adds no comment count, change-instagram-ux-polish MN2; the follow answer of a follow check or profile
+  read saved through `recordContactProfile`, fix-instagram-automation-test-run ARC5)
 - `contact.types.ts` — the objects, the queries and bodies, and the hooks: `ContactErasureStep`,
   `ContactPauseStep` (CTC4), `ContactAutomationFilterResolver`, the tag-event port
   `ContactTagEventRecorder` (3.B, built by `contact-tag-event/` at ROUTE R11) and the bulk queue port

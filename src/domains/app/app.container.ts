@@ -75,6 +75,8 @@ import { INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME } from './sub-domains/instagram-acc
 import { createInstagramInsightSnapshotTaskHandler } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
 import { INSTAGRAM_MENTION_TEXT_REREAD_JOB_NAME } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.constants.js';
 import { createInstagramMentionTextRereadTaskHandler } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.js';
+import { INSTAGRAM_COMMENT_REPLY_SETTLE_JOB_NAME } from './sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.constants.js';
+import { createInstagramCommentReplySettleTaskHandler } from './sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.processor.js';
 import {
   createInstagramMissedCommentCheckTaskHandler,
   lookForMissedComments,
@@ -1074,8 +1076,9 @@ function createInstagramSendWork(
 /**
  * Intake's tasks on the Meta-calling `instagram-tasks` (§ 5, S11, P93; WC-26, WC-41, WC-43): the
  * new contact's profile read (R38), one account's missed-comment look (R39), its daily insight
- * snapshot, a mention's text read again (change-instagram-ux-polish WC-4), its past-comments read
- * and its "my next post" linking (R41) — by job name.
+ * snapshot, a mention's text read again (change-instagram-ux-polish WC-4), an unconfirmed public
+ * reply's settle read (WC-5), its past-comments read and its "my next post" linking (R41) — by job
+ * name.
  *
  * @remarks
  * Notes: split out of {@link createInstagramSendWork} to keep it short; wiring only.
@@ -1120,6 +1123,18 @@ function createInstagramIntakeTaskHandlers(
         channelAccountService: container.channelAccountService,
         contactService: container.contactService,
         instagramMentionService: container.instagramMentionService,
+      },
+    }),
+    // One unconfirmed public reply read back (change-instagram-ux-polish WC-5, R4) — up to 3 reads.
+    [INSTAGRAM_COMMENT_REPLY_SETTLE_JOB_NAME]: createInstagramCommentReplySettleTaskHandler({
+      services: {
+        instagramAccountService: container.instagramAccountService,
+        instagramSendAccessService: container.instagramSendAccessService,
+        breakPort: {
+          markConnectionBroken: (input) =>
+            container.channelConnectionService.markConnectionBroken(input),
+        },
+        instagramCommentService: container.instagramCommentService,
       },
     }),
     // One account's past-comments read (WC-41, R41) — the automation's read row, Instagram's reads.

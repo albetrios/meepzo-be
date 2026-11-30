@@ -9,40 +9,57 @@ Parent: [Instagram account](../instagram-account.overview.md)
 The comment inbox (feat-instagram-engage routes-final § 1, IC1–IC6): `app.instagram_comments` — every comment on
 the account's posts and reels, matched by an automation or not, with the team's reply, hide and delete state. ROUTE
 row R1 built the table; R3 built routes 175 (the list), 176 (reply), 177 (hide), 178 (unhide) and 179 (delete); R5
-the webhook comment processing's write (WC-1).
+the webhook comment processing's write (WC-1). change-instagram-ux-polish § 4 (ROUTE row R4, CM1–CM6, WC-5) keeps a
+reply Meta did not answer as **unconfirmed** and settles it by up to three reads of the comment's replies.
 
 ## Layout
 
 - `instagram-comment.schema.ts` — the table, split by month of `commented_at` (primary key `(id, commented_at)`):
   the account and contact keys (`RESTRICT`), the replying user (`SET NULL`), once per Meta comment id per account,
-  the live-list keyset index, the post filter, the checks, RLS with the retention arm
-- `instagram-comment.constants.ts` — reply states, the `answered` filter, the text cap (2,200), the list cap (50),
-  the 90-day keep time, the audit resource
+  the live-list keyset index, the post filter, the checks, RLS with the retention arm; the unconfirmed reply's five
+  columns (`unconfirmed_reply_text` / `_at` / `_by_user_id` (`SET NULL`), `reply_check_count`, `reply_check_at`),
+  their three checks and the settle's due index (migrations `20261130050000`, `20261130050001`)
+- `instagram-comment.constants.ts` — reply states, the `answered` filter (with `unconfirmed`), the text cap (2,200),
+  the list cap (50), the 90-day keep time, the audit resource; the settle's 3 reads at +2 / +6 / +15 minutes, the
+  5-minute retry, the 1-hour cap, the 5-minute match margin and the 4-page read
 - `instagram-comment.repository.ts` — the keyset page (with the post, the contact and the automation's latest public
   reply from `app.automation_comment_logs`), one live comment, the intake's insert-once, the state update, the
-  contact erase step
+  contact erase step; the unconfirmed save and the settle's due listing (retention handle), claim (`FOR UPDATE SKIP
+  LOCKED`, the cap), read and guarded writes
 - `instagram-comment.service.ts` — route 175's read; routes 176–179: the team check, the account, the comment, the
-  send access (K4), one direct Meta call, the row saved once Meta answered
+  send access (K4), one direct Meta call, the row saved once Meta answered; route 176's `409
+  instagram_comment_reply_unconfirmed` and its unconfirmed save; the settle's read and record
+- `workers/instagram-comment-reply-settle.processor.ts` (+ `.constants.ts`) — the duty `repair-comment-reply-settle`
+  on `instagram-sending-repair` (every minute, `runDueDateQueue`, off unless `SENDING_ENABLED`) and the task
+  `comment-reply-settle` on `instagram-tasks` (`INSTAGRAM_INTAKE_LOW_PRIORITY`): Meta's `GET /{comment_id}/replies`
+  (`listInstagramCommentReplies`) with the usage recorder and the senders' pace
 - `instagram-comment.controller.ts` / `.routes.ts` / `.dto.ts` / `.validator.ts` / `.serializer.ts` / `.types.ts` —
   routes 175–179, the audit entries `app.instagram_comment.reply` / `hide` / `unhide` / `delete`
-- `__tests__/unit/` — the table's database suite, the validator, the serializer and the service
+- `__tests__/unit/` — the table's database suite, the settle's database suite (duty and task), the validator, the
+  serializer and the service
 - `__tests__/integration/` — routes 175–179 over HTTP
 
 ## Key invariants
 
 - **One writer per source (K1):** the webhook processing creates the row once per Meta comment id; the routes change
   its reply, hide and delete state; the automation's own reply stays in the comment log and is read beside it —
-  `reply_state` stores `none` or `team`, and the list shows `automation` when the log holds a sent public reply.
+  `reply_state` stores `none` or `team`, and the list shows `automation` when the log holds a sent public reply, and
+  `unconfirmed` — over every stored state — while `unconfirmed_reply_at` is set (CM2; never stored).
 - **Meta first (K4):** nothing changes in the row unless Meta answered; Meta's `190` breaks the connection
   (`409 instagram_not_connected`), Meta down or busy is `503 instagram_unavailable` with `Retry-After`.
-- **Never twice:** a reply Meta may have taken (`no_answer`) answers `200` with the row unchanged — route 176's
-  idempotency key replays it.
+- **Never twice:** a reply Meta may have taken (`no_answer`) is kept unconfirmed and answers `200` with the comment
+  `unconfirmed` — route 176's idempotency key replays it; a new key is `409 instagram_comment_reply_unconfirmed`
+  before any Meta call until the settle task confirms (`team`, Meta's time, the sender) or clears it (after three "not
+  found" reads, a refusal counting as one, or at the 1-hour cap). Meta down, busy or the pace at `wait` puts a read 5
+  minutes off uncounted; a gone comment is marked deleted; only `190` breaks the connection. The settle never posts.
+  A delete clears the unconfirmed reply with the row.
 - **A repeat changes nothing:** hiding a hidden comment or unhiding a shown one answers `200` with no Meta call; a
   comment Meta no longer has is marked deleted (`404` on 176–178, `204` on 179).
 - **Soft delete** (`deleted_at`) after Meta confirmed; the row stays for the 90 days and leaves the list.
 - **Retention:** monthly parts dropped by the shared partition upkeep after 90 days (E-D3); the contact erase empties
-  `text`, `commenter_username` and `commenter_instagram_user_id`.
+  `text`, `commenter_username` and `commenter_instagram_user_id`, and the unconfirmed reply with its settle read
+  (CM6); the user purge empties `unconfirmed_reply_by_user_id` (a later settle to `team` shows no replier).
 - **Names** of repliers come through `OrganizationService.resolveUserPublicIdsByInternalIds` — never a join on
   `auth.users`.
-- **Text never reaches a log** (K2): the audit entries carry public ids only.
+- **Text never reaches a log** (K2): the audit entries carry public ids only; the reply's text neither (K6).
 - **RLS:** the organization policy, plus the retention sweep arm in `USING` only (K3).

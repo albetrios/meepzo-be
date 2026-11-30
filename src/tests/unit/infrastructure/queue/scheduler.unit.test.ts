@@ -54,7 +54,7 @@ describe('infrastructure queue scheduler', () => {
   it('getScheduledJobs returns audit, session, stripe retention, audit export, tombstone retention, membership invitation expiry, idempotency, dlq depth, mail sweeper, upload pending sweep, stripe reclaim, webhook delivery reclaim, and audit-outbox drain jobs', async () => {
     const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const scheduledJobs = getScheduledJobs();
-    expect(scheduledJobs).toHaveLength(71);
+    expect(scheduledJobs).toHaveLength(72);
     expect(scheduledJobs.map((job) => job.queueName)).toEqual([
       'audit-retention',
       'audit-outbox-drain',
@@ -142,6 +142,7 @@ describe('infrastructure queue scheduler', () => {
       'instagram-sending-repair',
       'instagram-sending-repair',
       'instagram-sending-repair',
+      'instagram-sending-repair',
     ]);
   });
 
@@ -188,6 +189,7 @@ describe('infrastructure queue scheduler', () => {
         ['instagram-sending-repair', 'repair-run-wait-expiry'],
         ['instagram-sending-repair', 'repair-missed-comment-sweep'],
         ['instagram-sending-repair', 'repair-mention-text-reread'],
+        ['instagram-sending-repair', 'repair-comment-reply-settle'],
         ['instagram-sending-repair', 'repair-inbox-upkeep'],
       ].map(([queueName, jobName]) => [queueName, jobName, `instagram-${jobName}`, '* * * * *']),
     );
@@ -465,25 +467,25 @@ describe('infrastructure queue scheduler', () => {
   it('registerScheduledJobs registers one repeatable job per cleanup queue when enabled', async () => {
     const { registerScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
     const schedulerHandle = await registerScheduledJobs();
-    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(71);
-    // Each scheduled job opens one Queue for upsert (71) + the reconcile pass opens one Queue per
+    expect(upsertJobSchedulerMock).toHaveBeenCalledTimes(72);
+    // Each scheduled job opens one Queue for upsert (72) + the reconcile pass opens one Queue per
     // unique queue name (37 — the channel connection token-check sweep (with the 10-minute webhook
     // subscription sweep, R40, and the paced callback checks of fix-dm-engine-hardening R20), the plan-state check, the export reclaim, the weekly summary's sweep
     // on the notification queue (R53) and the Instagram stuck-event pick-up ride queues no other
     // cron uses; the missed-comment sweep, the past-comments watch, the "next post" linking sweep,
     // the owners' problem emails, the month notices' check, the team inbox's window-closing check
     // (feat-instagram-inbox R12) and the insight snapshot sweep (feat-instagram-insights WC-1) ride
-    // the pick-up's queue; the sending repair queue carries twenty-four duties (R52's two, R48's
+    // the pick-up's queue; the sending repair queue carries twenty-five duties (R52's two, R48's
     // three watches, R47's eleven, the tag-count fold of fix-dm-engine-hardening R5, the canary of
     // R8b, the bulk-action resume of R11, the audience resume of R12, the 7-day run expiry of R13,
-    // the missed-comment sweep of R14, the inbox upkeep of feat-instagram-inbox R11 and the mention
-    // text repair of change-instagram-ux-polish R3); the
+    // the missed-comment sweep of R14, the inbox upkeep of feat-instagram-inbox R11, and the mention
+    // text repair and the reply settle of change-instagram-ux-polish R3, R4); the
     // partition upkeep's make and drop and the plain-table clean-up share one queue, R49 and R50), each closed in its own loop
     // iteration. The upsert queues are closed as soon as registration ends — not held open for the
     // life of the process.
-    expect(queueCloseMock).toHaveBeenCalledTimes(108);
+    expect(queueCloseMock).toHaveBeenCalledTimes(109);
     await schedulerHandle.close();
-    expect(queueCloseMock).toHaveBeenCalledTimes(108);
+    expect(queueCloseMock).toHaveBeenCalledTimes(109);
   });
 
   it('registerScheduledJobs does not instantiate queues when SCHEDULER_ENABLED is false', async () => {

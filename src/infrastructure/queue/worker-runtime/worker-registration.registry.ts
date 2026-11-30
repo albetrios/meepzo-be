@@ -643,6 +643,9 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
       // A mention's text read again (change-instagram-ux-polish WC-4, R3) — fills a stored row only.
       'mention-text-reread': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
+      // An unconfirmed public reply read back (change-instagram-ux-polish WC-5, R4) — settles a stored
+      // row only, never posts.
+      'comment-reply-settle': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
       // A DM file she sent, copied from Meta into our storage (feat-instagram-inbox R11, WC-6).
       'inbound-file-copy': { open: JOB_PLAN_GATE_OPEN_REASON.READ },
     },
@@ -884,6 +887,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'repair-run-wait-expiry': { open: PLAN_GATE_OPEN_REASON.REMOVING },
       'repair-missed-comment-sweep': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'repair-mention-text-reread': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
+      'repair-comment-reply-settle': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'canary-pass': { open: JOB_PLAN_GATE_OPEN_REASON.OBSERVABILITY },
     },
     family: 'instagram',

@@ -23,7 +23,8 @@ export const instagramCommentParamsDto = z
 /**
  * Query of `GET …/instagram/accounts/{channel_account_id}/comments` (route 175, routes-final § 1.8):
  * `media_id` (Meta's id of one post or reel, as the media routes show it), `answered` (`none` ·
- * `automation` · `team` · `any`, default `any`), keyset paging (`limit` 1–50, `after`). Strict.
+ * `automation` · `team` · `unconfirmed` · `any`, default `any`), keyset paging (`limit` 1–50,
+ * `after`). Strict.
  */
 export const listInstagramCommentsQueryDto = z
   .object({

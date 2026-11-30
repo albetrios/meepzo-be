@@ -103,6 +103,14 @@ erDiagram
   `unconfirmed_reply_text`, `unconfirmed_reply_at`, `unconfirmed_reply_by_user_id` (→ user, cleared when the user is
   removed), `reply_check_count`, `reply_check_at`; three checks and a due index, in a migration of their own.
 - **Open:** none — up to 3 reads over about 15 minutes; a second reply refused meanwhile ([U-D10](decisions.md)).
+- **Built (R4):** `app.instagram_comments.unconfirmed_reply_text`, `.unconfirmed_reply_at`,
+  `.unconfirmed_reply_by_user_id` (key `instagram_comments_unconfirmed_reply_by_user_fk` → `auth.users` `ON DELETE SET
+  NULL`, index `idx_instagram_comments_unconfirmed_reply_by_user`), `.reply_check_count`, `.reply_check_at` (index
+  `idx_instagram_comments_reply_check_due`), checks `chk_instagram_comments_unconfirmed`,
+  `chk_instagram_comments_unconfirmed_text`, `chk_instagram_comments_reply_check_count` — migrations
+  `20261130050000_app_instagram_comments_unconfirmed_reply.sql` (the columns, the key, the indexes) and
+  `20261130050001_app_instagram_comments_unconfirmed_reply_checks.sql` (the checks); `reply_state` and its checks
+  unchanged ([AS-BUILT R4](../AS-BUILT.md#rows)).
 
 ```mermaid
 erDiagram

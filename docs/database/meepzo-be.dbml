@@ -746,8 +746,13 @@ Table app.instagram_comments {
   public_id varchar(28) [not null]
   replied_at timestamptz
   replied_by_user_id bigint
+  reply_check_at timestamptz
+  reply_check_count smallint [not null]
   reply_state varchar(10) [not null]
   text text
+  unconfirmed_reply_at timestamptz
+  unconfirmed_reply_by_user_id bigint
+  unconfirmed_reply_text text
   updated_at timestamptz [not null]
   indexes {
     (id, commented_at) [pk]
@@ -1977,6 +1982,7 @@ Note upload.uploads {
   'RLS: enabled\nPolicies: uploads_tenant_isolation, uploads_owner_access\nFORCE ROW LEVEL SECURITY'
 }
 
+Ref: app.instagram_comments.unconfirmed_reply_by_user_id > auth.users.id [delete: set null]
 Ref: audit.logs.actor_api_key_id > tenancy.api_keys.id [delete: set null]
 Ref: audit.logs.actor_user_id > auth.users.id [delete: set null]
 Ref: audit.logs.organization_id > tenancy.organizations.id [delete: set null]

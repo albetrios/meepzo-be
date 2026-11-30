@@ -32,8 +32,8 @@ Route 180 (the mention list) keeps its contract: a blank mention fills in later 
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-4 | CHANGED — `reply_state` may be `unconfirmed`; a new field `unconfirmed_reply` (`{ text, at }` or null); the `answered` filter accepts `unconfirmed` | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-comment read | the comment inbox (route 175) | BRIEF.md:21 | — |
-| RC-5 | CHANGED — no answer from Meta → 200 with the comment `unconfirmed`; a second reply meanwhile → `409 instagram_comment_reply_unconfirmed`; the same key's replay still returns the first 200 | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md:21 | — |
+| RC-4 | CHANGED — `reply_state` may be `unconfirmed`; a new field `unconfirmed_reply` (`{ text, at }` or null); the `answered` filter accepts `unconfirmed` | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` | instagram-comment read | the comment inbox (route 175) | BRIEF.md:21 | GET `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments` · R4 `feat(app): ux-polish R4` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
+| RC-5 | CHANGED — no answer from Meta → 200 with the comment `unconfirmed`; a second reply meanwhile → `409 instagram_comment_reply_unconfirmed`; the same key's replay still returns the first 200 | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md:21 | POST `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` · R4 `feat(app): ux-polish R4` ([AS-BUILT R4](../AS-BUILT.md#rows)) |
 
 ## Live Meta reads (U9)
 

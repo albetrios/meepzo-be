@@ -16,6 +16,7 @@ const { commentRepository } = vi.hoisted(() => ({
     findLiveViewByPublicId: vi.fn(),
     insertOnce: vi.fn(),
     update: vi.fn(),
+    saveUnconfirmedReply: vi.fn(),
   },
 }));
 
@@ -32,7 +33,8 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
 });
 vi.mock(
   '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
     InstagramCommentRepository: vi.fn(function commentRepositoryStandIn() {
       return commentRepository;
     }),
@@ -72,6 +74,11 @@ function commentRow(overrides: Partial<InstagramCommentViewRow> = {}): Instagram
     reply_state: 'none',
     replied_at: null,
     replied_by_user_id: null,
+    unconfirmed_reply_text: null,
+    unconfirmed_reply_at: null,
+    unconfirmed_reply_by_user_id: null,
+    reply_check_count: 0,
+    reply_check_at: null,
     deleted_at: null,
     created_at: at,
     updated_at: at,
@@ -280,7 +287,14 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       .mockResolvedValueOnce(null);
     await service.deleteComment({ caller, target });
     expect(commentRepository.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+      expect.objectContaining({
+        // A deleted comment loses an unconfirmed reply too (change-instagram-ux-polish CM4).
+        change: expect.objectContaining({
+          deleted_at: expect.any(Date),
+          unconfirmed_reply_at: null,
+          reply_check_at: null,
+        }),
+      }),
     );
     expect(metaClient.hide).toHaveBeenCalledTimes(1);
     expect(metaClient.unhide).toHaveBeenCalledTimes(1);
@@ -349,24 +363,87 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       reason: 'instagram_comment_not_found',
     });
     expect(commentRepository.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+      expect.objectContaining({
+        // A deleted comment loses an unconfirmed reply too (change-instagram-ux-polish CM4).
+        change: expect.objectContaining({
+          deleted_at: expect.any(Date),
+          unconfirmed_reply_at: null,
+          reply_check_at: null,
+        }),
+      }),
     );
 
     metaClient.delete.mockRejectedValue(metaError({ code: 100, subcode: 33 }));
     await expect(service.deleteComment({ caller, target })).resolves.toBeUndefined();
   });
 
-  it('answers a reply Meta may have taken unchanged (never sent twice), and its refused text 400', async () => {
+  it('keeps a reply Meta may have taken as unconfirmed (never sent twice), and its refused text 400', async () => {
     const { service, metaClient } = setup();
     metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    const sentAt = new Date('2026-11-27T10:05:00.000Z');
+    commentRepository.findLiveViewByPublicId
+      .mockResolvedValueOnce(commentRow())
+      .mockResolvedValueOnce(
+        commentRow({
+          unconfirmed_reply_text: 'Hi',
+          unconfirmed_reply_at: sentAt,
+          unconfirmed_reply_by_user_id: 21,
+          reply_check_at: sentAt,
+        }),
+      );
     const maybe = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
-    expect(maybe).toMatchObject({ changed: false, comment: { reply_state: 'none' } });
+    expect(maybe).toMatchObject({
+      changed: false,
+      comment: {
+        reply_state: 'unconfirmed',
+        unconfirmed_reply: { text: 'Hi', at: '2026-11-27T10:05:00.000Z' },
+      },
+    });
+    // change-instagram-ux-polish CM1: one save, the first settle read due +2 minutes.
+    expect(commentRepository.saveUnconfirmedReply).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Hi', userId: 21, firstCheckMinutes: 2 }),
+    );
     expect(commentRepository.update).not.toHaveBeenCalled();
 
     metaClient.reply.mockRejectedValueOnce(metaError({ code: 100 }));
     expect(
       await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi' } })),
     ).toMatchObject({ status: 400, field: 'text' });
+  });
+
+  it('answers a maybe-sent reply 200 with the comment as it was when keeping it unconfirmed fails', async () => {
+    const { service, metaClient } = setup();
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    commentRepository.saveUnconfirmedReply.mockRejectedValueOnce(
+      new Error('connection terminated'),
+    );
+
+    const maybe = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+
+    expect(maybe).toMatchObject({
+      changed: false,
+      comment: { reply_state: 'none', unconfirmed_reply: null },
+    });
+  });
+
+  it('refuses a new reply while the last one is unconfirmed — 409 before any Meta call (CM4)', async () => {
+    const { service, metaClient } = setup();
+    const sentAt = new Date('2026-11-27T10:05:00.000Z');
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(
+      commentRow({
+        unconfirmed_reply_text: 'Hi',
+        unconfirmed_reply_at: sentAt,
+        reply_check_at: sentAt,
+      }),
+    );
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_unconfirmed' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
+    // Hide is unaffected.
+    await service.hideComment({ caller, target });
+    expect(metaClient.hide).toHaveBeenCalledTimes(1);
   });
 
   it('answers 200 once Meta took the reply even when saving it fails (never an error that frees the key)', async () => {

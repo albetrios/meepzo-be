@@ -1049,6 +1049,60 @@ export async function listInstagramMediaComments(
   return { items, nextCursor: hasNextPage ? afterCursor : null };
 }
 
+/** The fields of a comment's replies read (change-instagram-ux-polish CM3). */
+const INSTAGRAM_COMMENT_REPLY_FIELDS = 'id,text,timestamp,username,from';
+
+/** Options of {@link listInstagramCommentReplies}. */
+export interface ListInstagramCommentRepliesOptions extends MetaGraphCallTracing {
+  encryptedAccessToken: string;
+  /** Meta's id of the comment whose replies are read. */
+  instagramCommentId: string;
+  /** Meta's `after` cursor from the previous page. */
+  after?: string | undefined;
+}
+
+/**
+ * Lists one page of a comment's replies (`GET /{comment_id}/replies`, change-instagram-ux-polish
+ * CM3, WC-5) — the reply settle's read of whether a team reply Meta did not answer was posted.
+ *
+ * @remarks
+ * - **Algorithm:** `GET /v27.0/{comment_id}/replies?fields=id,text,timestamp,username,from&limit=50
+ *   &after=…` with the token in the `Authorization` header; items without an id are dropped.
+ * - **Failure modes:** `MetaGraphApiError` (`auth`, `throttled`, `refused`, `outage`); no `data`
+ *   list → `outage`.
+ * - **Side effects:** one Instagram call, read only; the usage recorder's write after it.
+ * - **Notes:** ⚠️ unverified against Meta (routes-final CMQ1, K7 — the D64 class): whether the
+ *   account's own reply is listed with `from` and `text`; the caller reads a refusal as "not found".
+ *   `nextCursor` only when Meta has `paging.next`.
+ */
+export async function listInstagramCommentReplies(
+  options: ListInstagramCommentRepliesOptions,
+): Promise<InstagramGraphPage<InstagramCommentGraphItem>> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken: options.encryptedAccessToken,
+    path: `${encodeURIComponent(options.instagramCommentId)}/replies`,
+    query: {
+      fields: INSTAGRAM_COMMENT_REPLY_FIELDS,
+      limit: String(INSTAGRAM_COMMENT_PAGE_SIZE),
+      after: options.after,
+    },
+    requestId: options.requestId,
+    recordUsage: options.recordUsage,
+  });
+  if (!Array.isArray(answer.data)) {
+    throw buildMetaGraphMalformedAnswerError({ operation: '/replies', missing: 'data' });
+  }
+  const items = answer.data.filter(
+    (item): item is InstagramCommentGraphItem =>
+      typeof item === 'object' &&
+      item !== null &&
+      readAnswerId((item as InstagramCommentGraphItem).id) !== null,
+  );
+  const hasNextPage = readAnswerText(answer.paging?.next) !== null;
+  const afterCursor = readAnswerText(answer.paging?.cursors?.after);
+  return { items, nextCursor: hasNextPage ? afterCursor : null };
+}
+
 /**
  * Reads one comment's own time (`GET /{comment_id}?fields=timestamp`) — intake's read for a comment
  * whose webhook came over an hour late (WH12 step 2).

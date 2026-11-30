@@ -7,20 +7,25 @@ export type InstagramCommentNamedRow = InstagramCommentViewRow & {
 import type { InstagramCommentOutput } from './instagram-comment.types.js';
 
 /**
- * The answered state route 175 shows: `team` once the team replied, else `automation` when the
- * comment log holds a sent public reply, else `none` (K1 — the automation state is never stored).
+ * The answered state route 175 shows: `unconfirmed` while a team reply Meta may hold waits for its
+ * settle (change-instagram-ux-polish CM2), else `team` once the team replied, else `automation` when
+ * the comment log holds a sent public reply, else `none` (K1 — neither `unconfirmed` nor the
+ * automation state is stored).
  */
 function replyStateOf(
-  row: Pick<InstagramCommentViewRow, 'reply_state' | 'automation_reply'>,
+  row: Pick<InstagramCommentViewRow, 'reply_state' | 'automation_reply' | 'unconfirmed_reply_at'>,
 ): InstagramCommentOutput['reply_state'] {
+  if (row.unconfirmed_reply_at !== null) return 'unconfirmed';
   if (row.reply_state === 'team') return 'team';
   return row.automation_reply === null ? 'none' : 'automation';
 }
 
 /**
- * Maps one comment row to the Instagram comment object (feat-instagram-engage routes-final § 1.6).
- * Pure; never fails. `reply_state` is `team` once the team replied (even when an automation did
- * too, § 1.10), else `automation` when the comment log holds a sent public reply, else `none`;
+ * Maps one comment row to the Instagram comment object (feat-instagram-engage routes-final § 1.6;
+ * change-instagram-ux-polish § 4.6). Pure; never fails. `reply_state` is `unconfirmed` while a team
+ * reply Meta may hold is settling (`unconfirmed_reply` then carries its text and time, else `null`),
+ * else `team` once the team replied (even when an automation did too, § 1.10), else `automation`
+ * when the comment log holds a sent public reply, else `none`;
  * `replied_by_user_id` is the replying member's `usr_…` id, resolved by the service (`null` for an API
  * key or a purged user).
  */
@@ -46,6 +51,10 @@ export function serializeInstagramComment(row: InstagramCommentNamedRow): Instag
       automationReply === null
         ? null
         : { status: 'sent', text: automationReply.text, at: automationReply.at },
+    unconfirmed_reply:
+      row.unconfirmed_reply_at === null
+        ? null
+        : { text: row.unconfirmed_reply_text, at: row.unconfirmed_reply_at.toISOString() },
   };
 }
 

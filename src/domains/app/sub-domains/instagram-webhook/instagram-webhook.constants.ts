@@ -30,6 +30,14 @@ export const INSTAGRAM_INTAKE_PRIORITY = {
 } as const;
 
 /**
+ * Minutes a comment intake job may wait in the queue before the every-minute pick-up raises it to
+ * the messages' priority ({@link INSTAGRAM_INTAKE_PRIORITY} `messages`, 1) — fix-instagram-pipeline-tuning
+ * T3, P-D7, WC-2: a steady stream of DM and Live intake jobs (priority 1) can no longer leave a
+ * comment job (priority 5, or {@link INSTAGRAM_INTAKE_LOW_PRIORITY}) waiting for minutes.
+ */
+export const INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES = 2;
+
+/**
  * The lowest intake priority (plan `INTAKE_LOW_PRIORITY`): an account's comments while more than
  * {@link INSTAGRAM_INTAKE_ACCOUNT_SOFT_LIMIT} of them wait, the comments a past-comments read added
  * (ROUTE row R41) and the tag events of a bulk change (WH15).

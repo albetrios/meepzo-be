@@ -303,6 +303,16 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → an event whose job was lost (a Redis refusal at the receiver, a crash) waits longer before it is picked up.
 - **Last reviewed**: 2026-11-22
 
+## INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES
+
+- **Value**: 2 minutes
+- **Source**: [src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts](src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts) (domain-local constant)
+- **Rationale**: Intake runs chat and Live events at priority 1 and comments at 5 (10 for a flooded account or a past-comments read, `INSTAGRAM_INTAKE_PRIORITY`), so taps and typed answers never wait behind comments — but a steady stream of DM intake jobs could leave a comment job waiting for minutes (fix-instagram-pipeline-tuning T3, P-D7). The every-minute stuck-event pick-up raises a waiting comment intake job added longer ago than this to priority 1, at the head of that priority: DMs still go first under normal load, and a comment waits at most about this long plus one pick-up minute behind a DM flood.
+- **Consequences of change**:
+  - Decreasing → comments jump ahead of DMs sooner; under a flood more comment jobs (each up to `INSTAGRAM_WEBHOOK_EVENTS_PER_JOB` events) run before waiting DMs.
+  - Increasing → comments wait longer behind a DM stream before the pick-up raises them.
+- **Last reviewed**: 2026-12-01
+
 ## INSTAGRAM_WEBHOOK_EVENTS_PER_JOB
 
 - **Value**: 25 events

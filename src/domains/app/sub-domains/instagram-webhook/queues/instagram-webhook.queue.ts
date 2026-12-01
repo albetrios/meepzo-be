@@ -10,12 +10,18 @@ import {
 } from '@/infrastructure/queue/queue.constants.js';
 import { captureTraceContextForPropagation } from '@/infrastructure/observability/tracing/trace-context.util.js';
 import { INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS } from '@/shared/constants/instagram.constants.js';
-import { FIVE_SECONDS_MS, SEVEN_DAYS_SECONDS } from '@/shared/constants/ttl.constants.js';
+import {
+  FIVE_SECONDS_MS,
+  MILLISECONDS_PER_MINUTE,
+  SEVEN_DAYS_SECONDS,
+} from '@/shared/constants/ttl.constants.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { parseBullMQJobData } from '@/shared/utils/validation/bullmq-job-validation.util.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { ContactTagEventIntakeJobInput } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.types.js';
 import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
+  INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES,
   INSTAGRAM_INTAKE_LOW_PRIORITY,
   INSTAGRAM_INTAKE_PRIORITY,
   INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY,
@@ -46,6 +52,14 @@ export const INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES = {
   live: 'intake-live',
   comments: 'intake-comments',
 } as const satisfies Record<InstagramWebhookEventIntakeGroup, string>;
+
+/** The start of every job id of one kind group's intake: `intake-<kind>-` (then `<cha_…>-<uuid>`). */
+function intakeJobIdPrefix(intakeKind: InstagramWebhookEventIntakeGroup): string {
+  return `intake-${intakeKind}-`;
+}
+
+/** Ids of waiting jobs read from the prioritized set in one page (the comment raise). */
+const PRIORITIZED_ID_PAGE_SIZE = 1000;
 
 /** The job name of one tag-intake job (WH15, WC-4): one contact, or up to 500 of a bulk change. */
 export const INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME = 'intake-tag-events';
@@ -145,7 +159,7 @@ export async function enqueueInstagramWebhookIntake({
     queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
   });
   await getInstagramWebhookQueue().add(INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES[intakeKind], jobData, {
-    jobId: `intake-${intakeKind}-${channelAccountPublicId}-${randomUUID()}`,
+    jobId: `${intakeJobIdPrefix(intakeKind)}${channelAccountPublicId}-${randomUUID()}`,
     priority: priority ?? INSTAGRAM_INTAKE_PRIORITY[intakeKind],
     deduplication: instagramWebhookIntakeDeduplication({
       intakeKind,
@@ -190,6 +204,92 @@ export async function enqueueInstagramTagEventIntake({
       ? { deduplication: { id: `intake-tag-events-${onlyContact}`, keepLastIfActive: true } }
       : {}),
   });
+}
+
+/**
+ * What one raise of aged comment intake jobs did (fix-instagram-pipeline-tuning T3, WC-2).
+ *
+ * @remarks
+ * Notes: `raisedCount` jobs moved to the messages' priority; `failedRaiseCount` raises Redis or
+ * BullMQ refused (each logged and skipped).
+ */
+export interface InstagramCommentIntakeRaiseResult {
+  raisedCount: number;
+  failedRaiseCount: number;
+}
+
+/**
+ * Raises every waiting comment intake job ({@link INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES} `comments`)
+ * that has waited longer than {@link INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES} minutes to the messages'
+ * priority (fix-instagram-pipeline-tuning T3, P-D7, WC-2) — run by the every-minute stuck-event
+ * pick-up, so a steady stream of DM and Live intake jobs (priority 1) cannot leave comments waiting.
+ *
+ * @remarks
+ * - **Algorithm:** reads the ids of the queue's prioritized (waiting) set in pages of 1,000 —
+ *   ids only, no job bodies — keeps the ones starting `intake-comments-`, then loads each and, when
+ *   it is still a comment intake job above priority 1 that was added before the cut-off
+ *   (`job.timestamp`), calls `job.changePriority({ priority: 1, lifo: true })` (BullMQ 6) — `lifo`
+ *   puts it at the head of priority 1, so it is the next job taken even behind a backlog of DM jobs
+ *   (AC-3). Every id is read before the first raise, so a raise moving a job up the set never hides
+ *   another.
+ * - **Failure modes:** a failed page read throws (the pick-up logs it and tries again next
+ *   minute); a failed load or raise is logged (`app.instagram_webhook.comment_intake_raise_failed`,
+ *   the job id only) and skipped — that job keeps its priority until the next minute.
+ * - **Side effects:** the raised jobs' priority; one `app.instagram_webhook.comment_intake_raised`
+ *   log per raise (the job id and its wait, never the payload).
+ * - **Notes:** a job taken between the read and its raise is gone from the set (`getJob` →
+ *   `null`) or already runs — skipped. A raised job stays at 1, so the next minute skips it; DMs
+ *   keep going first under normal load, since a comment job is raised only after 2 minutes.
+ */
+export async function raiseAgedInstagramCommentIntakeJobs({
+  now = Date.now(),
+}: {
+  /** The clock, in epoch milliseconds (tests pin it). */
+  now?: number;
+} = {}): Promise<InstagramCommentIntakeRaiseResult> {
+  const queue = getInstagramWebhookQueue();
+  const raisedPriority = INSTAGRAM_INTAKE_PRIORITY.messages;
+  const addedBefore = now - INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES * MILLISECONDS_PER_MINUTE;
+  const commentIdPrefix = intakeJobIdPrefix('comments');
+  const commentJobIds: string[] = [];
+  for (let start = 0; ; start += PRIORITIZED_ID_PAGE_SIZE) {
+    const ids = await queue.getRanges(
+      ['prioritized'],
+      start,
+      start + PRIORITIZED_ID_PAGE_SIZE - 1,
+      true,
+    );
+    commentJobIds.push(...ids.filter((id) => id.startsWith(commentIdPrefix)));
+    if (ids.length < PRIORITIZED_ID_PAGE_SIZE) break;
+  }
+  const result: InstagramCommentIntakeRaiseResult = { raisedCount: 0, failedRaiseCount: 0 };
+  for (const jobId of commentJobIds) {
+    try {
+      const job = await queue.getJob(jobId);
+      if (
+        job === undefined ||
+        job.name !== INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES.comments ||
+        job.priority <= raisedPriority ||
+        job.timestamp > addedBefore
+      ) {
+        continue;
+      }
+      // `lifo`: the head of priority 1, ahead of the DM jobs already waiting — it has waited longest.
+      await job.changePriority({ priority: raisedPriority, lifo: true });
+      result.raisedCount += 1;
+      logger.info(
+        { jobId, waitedSeconds: Math.round((now - job.timestamp) / 1000) },
+        'app.instagram_webhook.comment_intake_raised',
+      );
+    } catch (error) {
+      result.failedRaiseCount += 1;
+      logger.warn(
+        { jobId, errorName: error instanceof Error ? error.name : typeof error },
+        'app.instagram_webhook.comment_intake_raise_failed',
+      );
+    }
+  }
+  return result;
 }
 
 /** Closes the lazily created intake producer queue (graceful shutdown). */

@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { retentionRepository, workerRepository, contextKinds, loggerMock } = vi.hoisted(() => ({
-  retentionRepository: {
-    listAccountsWithStuckEvents: vi.fn(),
-    listDueFailedEvents: vi.fn(),
-    scanWaitingHeads: vi.fn(),
-  },
-  workerRepository: { retryDueFailedEvents: vi.fn() },
-  /** Which context each read ran in — a plain list, so the harness's mock reset never clears it. */
-  contextKinds: [] as string[],
-  loggerMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}));
+const { retentionRepository, workerRepository, contextKinds, loggerMock, raiseMock } = vi.hoisted(
+  () => ({
+    retentionRepository: {
+      listAccountsWithStuckEvents: vi.fn(),
+      listDueFailedEvents: vi.fn(),
+      scanWaitingHeads: vi.fn(),
+    },
+    workerRepository: { retryDueFailedEvents: vi.fn() },
+    /** Which context each read ran in — a plain list, so the harness's mock reset never clears it. */
+    contextKinds: [] as string[],
+    loggerMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    /** The aged comment intake raise (fix-instagram-pipeline-tuning T3). */
+    raiseMock: vi.fn(),
+  }),
+);
 
 vi.mock('@/infrastructure/queue/worker-runtime/worker-processor.util.js', () => ({
   runGlobalRetentionWorkerJob: (processor: (databaseHandle: unknown) => Promise<unknown>) => {
@@ -39,6 +43,7 @@ vi.mock(
 
 vi.mock('@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js', () => ({
   enqueueInstagramWebhookIntake: vi.fn(),
+  raiseAgedInstagramCommentIntakeJobs: raiseMock,
 }));
 
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({ logger: loggerMock }));
@@ -83,6 +88,8 @@ beforeEach(() => {
   retentionRepository.listDueFailedEvents.mockReset();
   retentionRepository.listDueFailedEvents.mockResolvedValue([]);
   workerRepository.retryDueFailedEvents.mockReset();
+  raiseMock.mockReset();
+  raiseMock.mockResolvedValue({ raisedCount: 0, failedRaiseCount: 0 });
 });
 
 describe('runInstagramWebhookReclaimJob', () => {
@@ -142,6 +149,8 @@ describe('runInstagramWebhookReclaimJob', () => {
       failedAddCount: 0,
       retriedEventCount: 1,
       endedRetryCount: 1,
+      raisedCommentJobCount: 0,
+      failedRaiseCount: 0,
     });
   });
 
@@ -177,6 +186,8 @@ describe('runInstagramWebhookReclaimJob', () => {
       failedAddCount: 0,
       retriedEventCount: 0,
       endedRetryCount: 0,
+      raisedCommentJobCount: 0,
+      failedRaiseCount: 0,
     });
   });
 
@@ -194,6 +205,8 @@ describe('runInstagramWebhookReclaimJob', () => {
       failedAddCount: 1,
       retriedEventCount: 0,
       endedRetryCount: 0,
+      raisedCommentJobCount: 0,
+      failedRaiseCount: 0,
     });
     expect(loggerMock.warn).toHaveBeenCalledWith(
       {
@@ -216,6 +229,8 @@ describe('runInstagramWebhookReclaimJob', () => {
       failedAddCount: 0,
       retriedEventCount: 0,
       endedRetryCount: 0,
+      raisedCommentJobCount: 0,
+      failedRaiseCount: 0,
     });
     expect(enqueue).not.toHaveBeenCalled();
   });
@@ -226,6 +241,35 @@ describe('runInstagramWebhookReclaimJob', () => {
 
     await expect(runInstagramWebhookReclaimJob({ enqueue })).rejects.toThrow('timeout');
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('raises the aged comment intake jobs after the adds and counts them (fix-instagram-pipeline-tuning T3, WC-2)', async () => {
+    const enqueue = vi.fn(async () => {
+      expect(raiseMock).not.toHaveBeenCalled();
+    });
+    raiseMock.mockResolvedValueOnce({ raisedCount: 2, failedRaiseCount: 1 });
+
+    const result = await runInstagramWebhookReclaimJob({ enqueue });
+
+    expect(raiseMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ addedCount: 2, raisedCommentJobCount: 2, failedRaiseCount: 1 });
+    expect(loggerMock.info).toHaveBeenCalledWith(
+      expect.objectContaining({ raisedCommentJobCount: 2, failedRaiseCount: 1 }),
+      'app.instagram_webhook.reclaim_completed',
+    );
+  });
+
+  it('logs a raise that cannot read the waiting jobs and still finishes the pick-up (T3, WC-2)', async () => {
+    const enqueue = vi.fn(async () => undefined);
+    raiseMock.mockRejectedValueOnce(new Error('redis unavailable'));
+
+    const result = await runInstagramWebhookReclaimJob({ enqueue });
+
+    expect(result).toMatchObject({ addedCount: 2, raisedCommentJobCount: 0, failedRaiseCount: 1 });
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      { errorName: 'Error' },
+      'app.instagram_webhook.comment_intake_raise_read_failed',
+    );
   });
 
   it('with SCALED_SWEEPS_ENABLED, reads the stuck groups through the indexed scan of each group’s oldest waiting event (WH10)', async () => {

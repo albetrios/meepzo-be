@@ -33,7 +33,7 @@ The rows are independent; T5 first (it keeps the later full runs green), then T1
 | R1 | T5 — `ANALYZE` the runs parts before A6 reads its plan (P-D9) | flow | — | `/be-build-requirement` | AC-5 | Claude | done |
 | R2 | T1 — oldest-waiting age per queue, slot wait histogram and give-back counter, Meta usage max and bands; the two alerts in the observability runbook (P-D5) | background | — | `/be-build-requirement` (be-production-hardening-guard, be-workers-events) | AC-1 | Claude | open |
 | R3 | T2 — the 19 repair duties at index × 3 s in a six-field cron; the scheduler test pins the offsets (P-D6) | background | — | `/be-build-requirement` (be-workers-events) | AC-2 | Claude | done |
-| R4 | T3 — the webhook pick-up raises comment intake jobs waiting > `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` to priority 1 (P-D7) | background | — | `/be-build-requirement` (be-workers-events) | AC-3 | Claude | open |
+| R4 | T3 — the webhook pick-up raises comment intake jobs waiting > `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` to priority 1 (P-D7) | background | — | `/be-build-requirement` (be-workers-events) | AC-3 | Claude | done |
 | R5 | T4 — a per-comment Redis lock around route 176's Meta call; the second reply `409 instagram_comment_reply_in_progress` (i18n `en`, `es`), fail open (P-D8) | feature | — | `/be-build-requirement` (be-api-contract-guard, be-idempotency-guard, be-i18n-message-guard) | AC-4 | Claude | open |
 | R6 | Acceptance and close — `plans/acceptance.md`, the Close gates, the docs that name these numbers | flow | R1–R5 | — | AC-6 | Claude | open |
 

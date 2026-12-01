@@ -1,0 +1,162 @@
+import { randomUUID } from 'node:crypto';
+import { Queue } from 'bullmq';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import {
+  INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES,
+  INSTAGRAM_INTAKE_LOW_PRIORITY,
+  INSTAGRAM_INTAKE_PRIORITY,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
+import {
+  closeInstagramWebhookQueue,
+  INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES,
+  INSTAGRAM_WEBHOOK_QUEUE_NAME,
+  raiseAgedInstagramCommentIntakeJobs,
+} from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
+import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
+
+/**
+ * The aged comment intake raise (fix-instagram-pipeline-tuning T3, P-D7, WC-2) against the real
+ * intake queue in this worker's Redis namespace: a comment intake job waiting longer than
+ * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) goes to the messages' priority (1); a younger one, a
+ * DM or Live job and a comment job already at 1 keep theirs; a job that cannot be loaded is logged
+ * by id and skipped.
+ */
+
+const MINUTE = 60_000;
+const NOW = Date.parse('2026-12-01T10:00:00Z');
+const ORGANIZATION_PUBLIC_ID = 'org_acmeshop0000000000001';
+
+let queue: Queue;
+
+/** Adds one intake job as `enqueueInstagramWebhookIntake` would, added `ageMinutes` before NOW. */
+async function addIntakeJob({
+  intakeKind,
+  ageMinutes,
+  priority = INSTAGRAM_INTAKE_PRIORITY[intakeKind],
+}: {
+  intakeKind: InstagramWebhookEventIntakeGroup;
+  ageMinutes: number;
+  priority?: number;
+}): Promise<string> {
+  const channelAccountPublicId = `cha_${randomUUID().replaceAll('-', '').slice(0, 21)}`;
+  const jobId = `intake-${intakeKind}-${channelAccountPublicId}-${randomUUID()}`;
+  await queue.add(
+    INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES[intakeKind],
+    { organizationPublicId: ORGANIZATION_PUBLIC_ID, channelAccountPublicId, intakeKind },
+    { jobId, priority, timestamp: NOW - ageMinutes * MINUTE },
+  );
+  return jobId;
+}
+
+async function priorityOf(jobId: string): Promise<number | undefined> {
+  return (await queue.getJob(jobId))?.priority;
+}
+
+describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)', () => {
+  beforeAll(() => {
+    queue = new Queue(INSTAGRAM_WEBHOOK_QUEUE_NAME, {
+      connection: getBullMQConnectionOptions(),
+      prefix: getBullMQKeyPrefix(),
+    });
+  });
+
+  beforeEach(async () => {
+    // Suites before this one in the worker can leave intake jobs on the shared test queue.
+    await queue.drain(true);
+  });
+
+  afterAll(async () => {
+    await queue.drain(true);
+    await queue.close();
+    await closeInstagramWebhookQueue();
+  });
+
+  it('pins the ageing time at 2 minutes', () => {
+    expect(INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES).toBe(2);
+  });
+
+  it('raises a comment intake job waiting over 2 minutes to priority 1 and leaves a younger one', async () => {
+    const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const flooded = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 5,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const young = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 1 });
+    const message = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 10 });
+    const live = await addIntakeJob({ intakeKind: 'live', ageMinutes: 10 });
+    const info = vi.spyOn(logger, 'info');
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 2, failedRaiseCount: 0 });
+    expect(await priorityOf(aged)).toBe(1);
+    expect(await priorityOf(flooded)).toBe(1);
+    expect(await priorityOf(young)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(message)).toBe(1);
+    expect(await priorityOf(live)).toBe(1);
+    expect((await queue.getJob(aged))?.timestamp).toBe(NOW - 3 * MINUTE);
+    // Ids only — never the payload.
+    expect(info).toHaveBeenCalledWith(
+      { jobId: aged, waitedSeconds: 180 },
+      'app.instagram_webhook.comment_intake_raised',
+    );
+    info.mockRestore();
+  });
+
+  it('counts a raised job once: the next minute finds it at 1 and leaves it', async () => {
+    const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 4 });
+
+    await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+    const again = await raiseAgedInstagramCommentIntakeJobs({ now: NOW + MINUTE });
+
+    expect(again).toEqual({ raisedCount: 0, failedRaiseCount: 0 });
+    expect(await priorityOf(aged)).toBe(1);
+  });
+
+  it('raises the job only once it is past the ageing time', async () => {
+    const job = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 0 });
+
+    expect(await raiseAgedInstagramCommentIntakeJobs({ now: NOW + MINUTE })).toEqual({
+      raisedCount: 0,
+      failedRaiseCount: 0,
+    });
+    expect(await priorityOf(job)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await raiseAgedInstagramCommentIntakeJobs({ now: NOW + 3 * MINUTE })).toEqual({
+      raisedCount: 1,
+      failedRaiseCount: 0,
+    });
+    expect(await priorityOf(job)).toBe(1);
+  });
+
+  it('logs a raise BullMQ refuses by job id, skips it and raises the rest', async () => {
+    const refused = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const raised = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const warn = vi.spyOn(logger, 'warn');
+    const { Job } = await import('bullmq');
+    const original = Job.prototype.changePriority;
+    const changePriority = vi
+      .spyOn(Job.prototype, 'changePriority')
+      .mockImplementation(async function (this: InstanceType<typeof Job>, options) {
+        if (this.id === refused) throw new Error('redis unavailable');
+        return original.call(this, options);
+      });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 1 });
+    expect(await priorityOf(refused)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(raised)).toBe(1);
+    expect(warn).toHaveBeenCalledWith(
+      { jobId: refused, errorName: 'Error' },
+      'app.instagram_webhook.comment_intake_raise_failed',
+    );
+    changePriority.mockRestore();
+    warn.mockRestore();
+  });
+});

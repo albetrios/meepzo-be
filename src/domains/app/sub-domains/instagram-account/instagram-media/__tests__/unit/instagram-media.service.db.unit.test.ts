@@ -1,5 +1,8 @@
 import { insertChannelAccount } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
-import { buildInstagramPickValues } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
+import {
+  buildInstagramPickValues,
+  createIdleInstagramMediaUsagePort,
+} from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import { insertChannelConnection } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -52,6 +55,7 @@ describe('InstagramMediaService stored posts (database)', () => {
     new InstagramMediaRepository(),
     {} as InstagramAccountService,
     { markConnectionBroken: async () => false },
+    createIdleInstagramMediaUsagePort(),
   );
   let scope: OrganizationPrincipalDatabaseScope;
   let otherScope: OrganizationPrincipalDatabaseScope;

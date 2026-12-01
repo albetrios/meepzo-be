@@ -481,10 +481,14 @@ src/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-comment.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-comment-reply-settle.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-comment.schema.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-comment.serializer.unit.test.ts
     │   │   │   │   │   │   ├── instagram-comment.service.unit.test.ts
     │   │   │   │   │   │   └── instagram-comment.validator.unit.test.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-comment-reply-settle.constants.ts
+    │   │   │   │   │   └── instagram-comment-reply-settle.processor.ts
     │   │   │   │   ├── instagram-comment.constants.ts
     │   │   │   │   ├── instagram-comment.controller.ts
     │   │   │   │   ├── instagram-comment.dto.ts
@@ -499,6 +503,7 @@ src/
     │   │   │   ├── instagram-insight/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── instagram-insight-snapshot.integration.test.ts
     │   │   │   │   │   │   └── instagram-insight.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── instagram-insight-range.util.unit.test.ts
@@ -568,8 +573,12 @@ src/
     │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-mention.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-mention-text-reread.db.unit.test.ts
     │   │   │   │   │   │   ├── instagram-mention.schema.db.unit.test.ts
     │   │   │   │   │   │   └── instagram-mention.service.unit.test.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-mention-text-reread.constants.ts
+    │   │   │   │   │   └── instagram-mention-text-reread.processor.ts
     │   │   │   │   ├── instagram-mention.constants.ts
     │   │   │   │   ├── instagram-mention.controller.ts
     │   │   │   │   ├── instagram-mention.dto.ts
@@ -901,12 +910,14 @@ src/
     │   │   ├── instagram-webhook/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── instagram-comment-intake-ageing.integration.test.ts
     │   │   │   │   │   ├── instagram-webhook-events.integration.test.ts
     │   │   │   │   │   └── instagram-webhook.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── events/
     │   │   │   │   │       └── worker/
     │   │   │   │   │       │   └── instagram-webhook.worker.unit.test.ts
+    │   │   │   │   │   ├── instagram-comment-intake-raise.db.unit.test.ts
     │   │   │   │   │   ├── instagram-missed-comment-check.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-missed-comment-sweep-duty.db.unit.test.ts
     │   │   │   │   │   ├── instagram-next-post-linking.processor.unit.test.ts
@@ -2469,6 +2480,8 @@ src/
     ├── observability/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── bullmq-queue-gauges-refresh.unit.test.ts
+    │   │   │   ├── bullmq-queue-oldest-waiting.db.unit.test.ts
     │   │   │   ├── bullmq-trace-propagation.unit.test.ts
     │   │   │   ├── posthog.unit.test.ts
     │   │   │   ├── repair-duty-seconds-behind.unit.test.ts
@@ -2574,6 +2587,7 @@ src/
     │   │   │   │   ├── time-budgeted-clean-up.util.unit.test.ts
     │   │   │   │   ├── worker-connection-budget.unit.test.ts
     │   │   │   │   ├── worker-database-slot-limiter.unit.test.ts
+    │   │   │   │   ├── worker-database-slot-metrics.unit.test.ts
     │   │   │   │   ├── worker-drain.util.unit.test.ts
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
     │   │   │   │   ├── worker-organization-group.util.unit.test.ts
@@ -3671,6 +3685,7 @@ src/
     │   │   ├── idempotency-cardinality.service.unit.test.ts
     │   │   ├── instagram-webhook-metrics.unit.test.ts
     │   │   ├── observability-workers.unit.test.ts
+    │   │   ├── pipeline-wait-metrics.unit.test.ts
     │   │   ├── redis-saturation.service.unit.test.ts
     │   │   ├── repair-duty-seconds-behind-metrics.unit.test.ts
     │   │   ├── sentry-capture-policy.unit.test.ts
@@ -3774,13 +3789,16 @@ src/
     │   │   ├── iteration-freeze.unit.test.ts
     │   │   ├── iteration-frontend-map.unit.test.ts
     │   │   ├── iteration-intake.unit.test.ts
+    │   │   ├── iteration-test-report.unit.test.ts
     │   │   ├── iteration.unit.test.ts
+    │   │   ├── lane-runs.unit.test.ts
     │   │   ├── load-test-monitor.unit.test.ts
     │   │   ├── local-captcha.unit.test.ts
     │   │   ├── local-database-logins.unit.test.ts
     │   │   ├── local-switches.unit.test.ts
     │   │   ├── mcp-previous-server-keys.unit.test.ts
     │   │   ├── merge-coverage-summary.unit.test.ts
+    │   │   ├── migration-selection.unit.test.ts
     │   │   ├── pre-push-steps.unit.test.ts
     │   │   ├── pre-push-tests.unit.test.ts
     │   │   ├── railway-deploy-image.unit.test.ts
@@ -3796,6 +3814,7 @@ src/
     │   │   ├── sweep-load-local-guard.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
+    │   │   ├── test-stamp.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts
     │   ├── utils/
     │   │   ├── auth/

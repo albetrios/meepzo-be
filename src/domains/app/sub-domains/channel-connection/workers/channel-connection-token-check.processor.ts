@@ -160,7 +160,8 @@ export interface ChannelConnectionTokenCheckServices {
  *   `step` and the connection was broken (`isWinner` false when another caller broke it first);
  *   `refused` — Meta refused the account-list read, its codes kept as `last_check_error`;
  *   `permission_missing` — Meta refused the account-list read for a permission (P354): its codes
- *   kept, the granted permissions re-read into `scopes` (`scopesRefreshed`);
+ *   kept, the granted permissions re-read into `scopes` (`scopesRefreshed`) and the accounts' own
+ *   lists narrowed to them (U-D27);
  *   `checked` — the counts of accounts refreshed, found missing and refused for a permission
  *   (`permissionRefusedCount`), whether the list was read in full (`isListComplete`, P353) and
  *   whether the token ends soon (`isExpiringSoon`, P355). `reencrypted` tells whether the token
@@ -318,7 +319,8 @@ async function breakConnection({
 
 /**
  * The check's stamp: `last_checked_at` now, `last_check_error` cleared, Meta's codes or the
- * expiry flag; `scopes` replaced when given (P354).
+ * expiry flag; `scopes` replaced when given (P354), every account's own non-null list of the
+ * connection narrowed to it in the same unit (change-instagram-ux-polish U-D27).
  */
 async function recordCheck({
   target,

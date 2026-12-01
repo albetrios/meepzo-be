@@ -49,3 +49,53 @@ export const LANES: Lane[] = [
     serial: true,
   },
 ];
+
+/** The projects a lane runs, in its `--project` order. */
+export function laneProjects(lane: Lane): string[] {
+  return lane.args.filter((_, index) => lane.args[index - 1] === '--project');
+}
+
+/** One Vitest invocation of a lane run: its projects and the test files (none = the whole projects). */
+export interface LaneRun {
+  lane: string;
+  projects: string[];
+  files: string[];
+}
+
+/**
+ * The Vitest invocations behind `pnpm test:select --run [--lane <lane>]`, lane by lane in order.
+ *
+ * @remarks
+ * A `selected` selection runs each lane's selected files; an `all` selection runs each lane's
+ * projects whole, so `--lane db-bound` after a green fast lane runs only the database projects
+ * instead of `pnpm test` (rule T-5, `fix-gate-test-reuse`). A serial lane runs one project per
+ * invocation. `null` means no lane has that name.
+ */
+export function planLaneRuns({
+  mode,
+  projects,
+  onlyLane,
+  lanes = LANES,
+}: {
+  mode: 'all' | 'selected' | 'none';
+  projects: Record<string, string[]>;
+  onlyLane?: string | undefined;
+  lanes?: readonly Lane[];
+}): LaneRun[] | null {
+  const chosen = onlyLane === undefined ? lanes : lanes.filter((lane) => lane.name === onlyLane);
+  if (chosen.length === 0) return null;
+  if (mode === 'none') return [];
+  const runs: LaneRun[] = [];
+  for (const lane of chosen) {
+    const inLane = laneProjects(lane).filter(
+      (project) => mode === 'all' || (projects[project]?.length ?? 0) > 0,
+    );
+    const groups = lane.serial ? inLane.map((project) => [project]) : [inLane];
+    for (const group of groups) {
+      if (group.length === 0) continue;
+      const files = mode === 'all' ? [] : group.flatMap((project) => projects[project] ?? []);
+      runs.push({ lane: lane.name, projects: group, files });
+    }
+  }
+  return runs;
+}

@@ -96,7 +96,7 @@ import { AUTOMATION_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/app/sub-dom
 import { AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.constants.js';
 import { AUTOMATION_BACKFILL_WATCH_JOB_NAME } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.constants.js';
 import {
-  INSTAGRAM_SEND_REPAIR_DUTY_CRON,
+  instagramSendRepairDutyCron,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES,
 } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -114,7 +114,10 @@ export interface ScheduledJob {
   queueName: string;
   schedulerId: string;
   jobName: string;
-  /** A cron pattern (minute granularity) — or set {@link ScheduledJob.everyMilliseconds}. */
+  /**
+   * A cron pattern — five fields, or six with a leading seconds field (the repair duties' start
+   * offsets) — or set {@link ScheduledJob.everyMilliseconds}.
+   */
   cronPattern?: string;
   /** A fixed repeat interval in milliseconds, for a cadence under a minute (SNC5). */
   everyMilliseconds?: number;
@@ -703,18 +706,19 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
 
 /**
  * The repair duties (feat-instagram-dm-sending § 6 SN6, SNC5; P94 — ROUTE row R47): one scheduler
- * per duty, every minute, each working until its 40 s budget is spent — all twelve on the repair
- * queue `instagram-sending-repair` beside R52's duties and R48's watches (the R47 × R48 merge).
+ * per duty, every minute, each working until its 40 s budget is spent — all nineteen on the repair
+ * queue `instagram-sending-repair` beside R52's duties and R48's watches (the R47 × R48 merge). Each
+ * starts at its own second of the minute, its index × 3 s (fix-instagram-pipeline-tuning T2, P-D6).
  */
 function getRepairDutyScheduledJobs(timezone: string | undefined): ScheduledJob[] {
-  return Object.values(INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES).map((jobName) =>
+  return Object.values(INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES).map((jobName, dutyIndex) =>
     withSchedulerTimezone({
       timezone,
       job: {
         queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
         schedulerId: `instagram-${jobName}`,
         jobName,
-        cronPattern: INSTAGRAM_SEND_REPAIR_DUTY_CRON,
+        cronPattern: instagramSendRepairDutyCron(dutyIndex),
       },
     }),
   );

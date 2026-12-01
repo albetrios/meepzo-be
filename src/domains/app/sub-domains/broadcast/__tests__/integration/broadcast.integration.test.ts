@@ -486,7 +486,7 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
         type: 'request_error',
         code: 'conflict',
         reason: 'message_month_limit_reached',
-        detail: 'You used all your DMs this month. Upgrade, or wait until the 1st.',
+        detail: expect.any(String),
         limit: CREATOR_PLAN_FEATURES.message_month_limit,
         used: expect.any(Number),
         // The calendar month's 1st with BILLING_PERIOD_COUNTERS_ENABLED off; with it on (the harness)
@@ -497,6 +497,10 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
         documentation_url: expect.stringMatching(/\/errors\/conflict$/),
       });
       expect(monthRefusal.used).toBeGreaterThanOrEqual(100000);
+      // change-instagram-ux-polish ML2: the detail names resets_on.
+      expect(monthRefusal.detail).toBe(
+        `You used all your DMs for this period. Upgrade, or wait until ${String(monthRefusal.resets_on)}.`,
+      );
       expect(Object.keys(monthRefusal)).toEqual([
         'type',
         'code',
@@ -515,6 +519,76 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       const [row] = await operatorQuery<{ status: string }[]>`
         SELECT status FROM app.broadcasts WHERE public_id = ${broadcast.id}`;
       expect(row?.status).toBe('draft');
+    });
+
+    describe('the month refusal names the day sending resumes (change-instagram-ux-polish ML2, AC-1.1, AC-1.3)', () => {
+      const counting = env.BILLING_PERIOD_COUNTERS_ENABLED;
+
+      afterEach(() => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = counting;
+      });
+
+      /** Route 75 in `language` at the limit: the refusal's detail and `resets_on`. */
+      async function sendAtLimit({
+        broadcastPublicId,
+        language,
+      }: {
+        broadcastPublicId: string;
+        language: 'en' | 'es';
+      }): Promise<{ detail: unknown; resetsOn: unknown }> {
+        const refused = await injectAuthenticated(app, {
+          method: 'POST',
+          url: broadcastPath(broadcastPublicId, 'send'),
+          token: team.ownerToken,
+          payload: { mode: 'now' },
+          headers: { 'x-idempotency-key': randomUUID(), 'accept-language': language },
+        });
+        expect(refused.statusCode).toBe(409);
+        const error = (refused.json() as { error: Record<string, unknown> }).error;
+        expect(error.reason).toBe('message_month_limit_reached');
+        return { detail: error.detail, resetsOn: error.resets_on };
+      }
+
+      it('calendar counting: the next 1st, en and es', async () => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = false;
+        const broadcast = await createCompleteDraft();
+        await operatorQuery`
+          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
+          VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 100000),
+                 (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 100000)
+          ON CONFLICT DO NOTHING`;
+        const english = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'en' });
+        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-01$/);
+        expect(english.detail).toBe(
+          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
+        );
+        const spanish = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'es' });
+        expect(spanish.resetsOn).toBe(english.resetsOn);
+        expect(spanish.detail).toBe(
+          `Usaste todos tus DM de este periodo. Mejora tu plan o espera al ${String(english.resetsOn)}.`,
+        );
+      });
+
+      it("billing-period counting: the period's end", async () => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = true;
+        const broadcast = await createCompleteDraft();
+        // The subscription's period anchored on the 15th, so its end is never a calendar 1st; the
+        // count stands on both candidate period starts (before or after this month's 15th).
+        await operatorQuery`
+          UPDATE billing.subscriptions
+          SET current_period_start = (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'UTC'
+          WHERE organization_id = ${team.organization.id}`;
+        await operatorQuery`
+          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
+          VALUES (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days')::date, 0, 100000),
+                 (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '14 days')::date, 0, 100000)
+          ON CONFLICT DO NOTHING`;
+        const english = await sendAtLimit({ broadcastPublicId: broadcast.id, language: 'en' });
+        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-15$/);
+        expect(english.detail).toBe(
+          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
+        );
+      });
     });
 
     it('cancels a draft, scheduled, sending or waiting broadcast and refuses a done or cancelled one (AC-9.7)', async () => {

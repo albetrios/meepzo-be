@@ -115,7 +115,10 @@ export interface EntitlementsOutput {
   /** The typed features with the active overrides laid over them; `null` exactly when `plan` is. */
   features: PlanFeatures | null;
   limits: {
-    /** This month's DMs; `resets_on` is the 1st of next month (`YYYY-MM-DD`, the organization's month). */
+    /**
+     * This period's DMs; `resets_on` (`YYYY-MM-DD`) is the next 1st of the organization's month, or
+     * the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
+     */
     direct_messages: EntitlementLimitOutput & { resets_on: string };
     /** Channel accounts in the plan against `channel_accounts_max`. */
     channel_accounts: EntitlementLimitOutput;
@@ -138,9 +141,12 @@ export interface EntitlementsOutput {
 
 /** What the app reports of an organization's use of its plan — billing's usage port (P271). */
 export interface EntitlementPlanUsage {
-  /** DMs sent this month (the organization's month count). */
+  /** DMs sent this period (the organization's month count, or its quota period's). */
   directMessagesUsed: number;
-  /** The 1st of next month, `YYYY-MM-DD` — when the count starts again. */
+  /**
+   * When the count starts again, `YYYY-MM-DD` — the next 1st, or the billing period's end with
+   * `BILLING_PERIOD_COUNTERS_ENABLED`.
+   */
   directMessagesResetsOn: string;
   /** Channel accounts in the plan (active, not stopped by the plan). */
   channelAccountsUsed: number;

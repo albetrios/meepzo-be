@@ -238,7 +238,7 @@ Always use `.js` extensions in import specifiers. CI gate: `src/tests/global/imp
 | `/api/v1/billing`                   | `billingRoutes(billing)` from `@/domains/billing/billing.routes.js`                              |
 | `/api/v1/notify`                    | `notifyRoutes(notify)` from `@/domains/notify/notify.routes.js`                                  |
 | `/api/v1/uploads`                   | `uploadRoutes(upload.uploadService)` from `@/domains/upload/upload.routes.js`                    |
-| `/api/v1/app`                       | `appRoutesPlugin` from `@/domains/app/app.routes.js` (no routes yet — the Instagram automation sub-domains land in it) |
+| `/api/v1/app`                       | `appRoutesPlugin` from `@/domains/app/app.routes.js` (the Instagram automation sub-domains' routes — the list is in `docs/routes.txt`) |
 | (conditional) `/admin/queues`       | `registerQueueDashboard({ app, deps: { auditService } })` from `@/infrastructure/queue/queue-dashboard.js` |
 | (conditional) `/api/v1/mcp`, `/mcp` | MCP server from `@/infrastructure/mcp/mcp-server.js`                                             |
 
@@ -263,13 +263,14 @@ Always use `.js` extensions in import specifiers. CI gate: `src/tests/global/imp
 
 | Domain  | Schema files                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| auth    | auth-method/auth-method.schema.ts, auth-method/verification-token/verification-token.schema.ts, auth-session/auth-session.schema.ts, auth-mfa/auth-mfa-method.schema.ts, auth-mfa/auth-mfa-recovery-code.schema.ts, auth-webauthn/webauthn-credential.schema.ts                                                                                                                                                                                                         |
+| auth    | auth-method/auth-method.schema.ts, auth-method/verification-token/verification-token.schema.ts, auth-session/auth-session.schema.ts, auth-mfa/auth-mfa-method.schema.ts, auth-mfa/auth-mfa-recovery-code.schema.ts, auth-webauthn/webauthn-credential.schema.ts, auth-trusted-device/auth-trusted-device.schema.ts                                                                                                                                                                                                         |
 | user    | user.schema.ts, user-settings/user-settings.schema.ts, user-notification-preferences/user-notification-preferences.schema.ts                                                                                                                                                                                                                                                                                                              |
 | tenancy | organization/organization.schema.ts, organization-settings/organization-settings.schema.ts, organization-notification-policy/organization-notification-policy.schema.ts, organization-api-key/organization-api-key.schema.ts, membership/membership.schema.ts, membership-invitation/membership-invitation.schema.ts, member-role/member-role.schema.ts, member-role-permission/member-role-permission.schema.ts, permission/permission.schema.ts |
-| billing | plan/plan.schema.ts, subscription/subscription.schema.ts, stripe-webhook/stripe-webhook.schema.ts                                                                                                                                                                                                                                                                                                    |
+| billing | plan/plan.schema.ts, subscription/subscription.schema.ts, subscription/trial-account.schema.ts, stripe-webhook/stripe-webhook.schema.ts, entitlement/entitlement-override.schema.ts                                                                                                                                                                                                                                                                                                    |
 | notify  | notification/notification.schema.ts, webhook/webhook.schema.ts                                                                                                                                                                                                                                                                                                                                                                            |
 | audit   | audit.schema.ts                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | upload  | upload.schema.ts (`upload.uploads` table)                                                                                                                                                                                                                                                                                                                                                                                                 |
+| app     | one `*.schema.ts` per table in its sub-domain or nested sub-domain folder (channel-connection, channel-account, instagram-account and its nested settings, media, comment, mention, insight and story-insight, instagram-analytics, contact and its tag-event and bulk-action folders, automation and automation-run / automation-backfill, broadcast and broadcast-segment / broadcast-recipient, instagram-conversation and its message / note folders, saved-reply, instagram-webhook-event, instagram-sending and its outgoing-message / attachment folders); `queues/*.job.schema.ts` files are job payload schemas, not tables — the generated table list is `docs/database/meepzo-be.dbml` |
 
 **Schemas with no matching repository:** `user-data-export` owns `user_data_exports` via `user-data-export.schema.ts`. Mail outbox schema is infrastructure-owned.
 
@@ -287,13 +288,13 @@ Always use `.js` extensions in import specifiers. CI gate: `src/tests/global/imp
 - **organization (under tenancy):** `organization-settings`, `organization-notification-policy`, `organization-api-key`
 - **membership:** `membership-invitation`
 - **member-roles:** `member-role-permission`
-- **auth:** `auth-method`, `auth-session`, `auth-mfa`, `auth-webauthn`
-- **billing:** `stripe-webhook` (no billing- prefix)
+- **auth:** `auth-method`, `auth-session`, `auth-mfa`, `auth-mfa-session`, `auth-webauthn`, `auth-trusted-device`
+- **billing:** `stripe-webhook`, `entitlement` (no billing- prefix)
 - **webhook (under notify):** `webhook-event`
 
 **Inconsistencies:**
 
-- **plan**, **subscription** do not use a `billing-` prefix (standalone names under billing).
+- **plan**, **subscription**, **entitlement** do not use a `billing-` prefix (standalone names under billing).
 
 ---
 

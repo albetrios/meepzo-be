@@ -52,7 +52,10 @@ import type {
   InstagramInsightService,
   InstagramInsightSnapshotWrite,
 } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.service.js';
+import type { InstagramInsightOrganizationDayBounds } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.repository.js';
 import {
+  INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
+  INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT,
   INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME,
   INSTAGRAM_INSIGHT_SNAPSHOT_PACE_CHECK_EVERY,
   INSTAGRAM_INSIGHT_SNAPSHOT_PRIORITY,
@@ -81,8 +84,9 @@ type SnapshotSkipReason =
  * What one account's snapshot did (logged as `app.instagram_insight.snapshot_completed`).
  *
  * @remarks
- * Algorithm: `taken` with how many posts were snapshotted beside the account; `skipped` (not
- * connected, no `instagram_manage_insights` — stored or refused by Meta — the day already taken, Meta's
+ * Algorithm: `taken` with how many posts were snapshotted beside the account and how many missed
+ * account days the catch-up filled (IS5); `skipped` (not connected, no `instagram_manage_insights` —
+ * stored or refused by Meta, the refusal then recorded on the account — the day already taken, Meta's
  * usage says wait), nothing stored; `unavailable` — Meta down or busy, nothing stored, the next hour
  * tries again; `refused` — Meta refused the account's own read (a metric it does not offer, owner test
  * NO1), nothing stored; `broken` — Meta refused the token (code 190). Failure modes: none — a value.
@@ -93,12 +97,13 @@ export type InstagramInsightSnapshotResult =
   | { outcome: 'unavailable' }
   | { outcome: 'refused' }
   | { outcome: 'broken' }
-  | { outcome: 'taken'; snapshotDate: string; mediaCount: number };
+  | { outcome: 'taken'; snapshotDate: string; mediaCount: number; filledDayCount: number };
 
 /**
- * The services one snapshot uses (each its owner's): the account's send access, Meta usage and
- * recorder; the `insights` feature check and the guarded break; the snapshot's reads and write; the
- * stored posts; the account's live comment automations (their posts are snapshotted whatever their age).
+ * The services one snapshot uses (each its owner's): the account's send access, Meta usage (the pace
+ * and its percentage) and recorder; the `insights` feature check, the recorded permission refusal and
+ * the guarded break; the snapshot's reads and write and the catch-up's missed days; the stored posts;
+ * the account's live comment automations (their posts are snapshotted whatever their age).
  *
  * @remarks
  * Notes: structural `Pick`s, wired by `createAppContainer` into the `instagram-tasks` handlers.
@@ -106,15 +111,15 @@ export type InstagramInsightSnapshotResult =
 export interface InstagramInsightSnapshotServices {
   instagramSendAccessService: Pick<
     InstagramSendAccessService,
-    'readSendAccess' | 'readSendPace' | 'buildUsageRecorder'
+    'readSendAccess' | 'readSendPace' | 'readUsagePercent' | 'buildUsageRecorder'
   >;
   channelAccountService: Pick<
     ChannelAccountService,
-    'canChannelAccountUseFeature' | 'markAccountBroken'
+    'canChannelAccountUseFeature' | 'recordFeaturePermissionRefused' | 'markAccountBroken'
   >;
   instagramInsightService: Pick<
     InstagramInsightService,
-    'readSnapshotDay' | 'hasAccountSnapshot' | 'recordSnapshot'
+    'readSnapshotDay' | 'hasAccountSnapshot' | 'recordSnapshot' | 'listAccountMissedDays'
   >;
   instagramMediaService: Pick<InstagramMediaService, 'upsertFromInstagram'>;
   automationService: Pick<AutomationService, 'listLiveCommentAutomations'>;
@@ -439,13 +444,233 @@ async function storeSnapshots({
   );
 }
 
+/** What one snapshot's database steps and Meta reads share after the database step. */
+interface SnapshotRun {
+  scope: OrganizationPrincipalDatabaseScope;
+  prepared: ReadySnapshot;
+  call: SnapshotCall;
+  services: InstagramInsightSnapshotServices;
+  runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+  logFields: { requestId: string; organizationPublicId: string; channelAccountPublicId: string };
+}
+
+/**
+ * Meta refused the insights permission (IS1, WC-1): the refusal recorded on the account through
+ * channel-account's service, in its own unit — route 153 then says reconnect and the sweep skips it.
+ */
+async function recordInsightsRefused(run: SnapshotRun): Promise<void> {
+  const { channelAccount } = run.prepared.access;
+  const isRecorded = await run.runInDatabaseSlot(() =>
+    run.services.channelAccountService.recordFeaturePermissionRefused({
+      scope: run.scope,
+      organizationId: channelAccount.organizationId,
+      channelAccountId: channelAccount.channelAccountId,
+      feature: 'insights',
+    }),
+  );
+  logger.info({ ...run.logFields, isRecorded }, 'app.instagram_insight.permission_refused');
+}
+
+/** Meta refused the token (code 190): the account breaks (`login_expired`), as today. */
+async function breakAccount({ run, error }: { run: SnapshotRun; error: unknown }): Promise<void> {
+  logger.warn(
+    { ...run.logFields, failure: describeMetaGraphError(error) },
+    'app.instagram_insight.token_refused',
+  );
+  await run.runInDatabaseSlot(() =>
+    run.services.channelAccountService.markAccountBroken({
+      scope: run.scope,
+      organizationId: run.prepared.access.channelAccount.organizationId,
+      channelAccountId: run.prepared.access.channelAccount.channelAccountId,
+      requestId: run.call.requestId,
+      stopReason: 'login_expired',
+    }),
+  );
+}
+
+/** Why the catch-up stopped before its last missed day (logged). */
+type CatchUpStopReason =
+  | 'usage_wait'
+  | 'permission_not_granted'
+  | 'broken'
+  | 'unavailable'
+  | 'refused';
+
+/** One missed day's read: the stop it hit, or `null` to go on. Errors that are not Meta's propagate. */
+async function catchUpOneDay({
+  run,
+  day,
+  readers,
+}: {
+  run: SnapshotRun;
+  day: InstagramInsightOrganizationDayBounds;
+  readers: InstagramInsightSnapshotReaders;
+}): Promise<{ stop: CatchUpStopReason | null; isStored: boolean }> {
+  const usagePercent = await run.runInDatabaseSlot(() =>
+    run.services.instagramSendAccessService.readUsagePercent({
+      scope: run.scope,
+      access: run.prepared.access,
+    }),
+  );
+  if (usagePercent >= INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT) {
+    return { stop: 'usage_wait', isStored: false };
+  }
+  let metrics: Record<string, number>;
+  try {
+    metrics = await readers.readAccountInsights({
+      ...run.call,
+      metrics: INSTAGRAM_ACCOUNT_INSIGHT_METRICS,
+      since: day.sinceSeconds,
+      until: day.untilSeconds,
+    });
+  } catch (error) {
+    if (isMetaPermissionRefused(error)) {
+      await recordInsightsRefused(run);
+      return { stop: 'permission_not_granted', isStored: false };
+    }
+    if (isMetaTokenRefused(error)) {
+      await breakAccount({ run, error });
+      return { stop: 'broken', isStored: false };
+    }
+    if (isMetaUnavailable(error)) return { stop: 'unavailable', isStored: false };
+    if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
+      return { stop: 'refused', isStored: false };
+    }
+    throw error;
+  }
+  // Meta answering no numbers stores nothing: the day stays "no data" and is tried again tomorrow.
+  if (Object.keys(metrics).length === 0) return { stop: null, isStored: false };
+  const { channelAccount } = run.prepared.access;
+  await run.runInDatabaseSlot(() =>
+    withAppDatabaseContext({
+      scope: run.scope,
+      callback: (databaseHandle: WorkerDatabaseHandle) =>
+        run.services.instagramInsightService.recordSnapshot({
+          databaseHandle,
+          snapshot: {
+            channelAccount,
+            subject: 'account',
+            instagramMediaId: null,
+            snapshotDate: day.snapshotDate,
+            metrics,
+            demographics: null,
+          },
+        }),
+    }),
+  );
+  return { stop: null, isStored: true };
+}
+
+/**
+ * The catch-up (IS5, WC-3), once the day's rows are stored: the account's missed days of the window,
+ * oldest first, each read alone (the account's numbers only — no posts, no audience) and stored in its
+ * own unit. Answers how many days were filled. A failure part-way (a database or Meta error the day
+ * step does not answer) never fails the task — the day's own rows are already stored: it is logged
+ * (`app.instagram_insight.catch_up_failed`, ids and the error's name only) and the days filled so far
+ * are answered; the next daily task tries the rest.
+ */
+async function catchUpMissedDays({
+  run,
+  readers,
+}: {
+  run: SnapshotRun;
+  readers: InstagramInsightSnapshotReaders;
+}): Promise<number> {
+  let filledDayCount = 0;
+  try {
+    const missedDays = await run.runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope: run.scope,
+        callback: (databaseHandle: WorkerDatabaseHandle) =>
+          run.services.instagramInsightService.listAccountMissedDays({
+            databaseHandle,
+            channelAccount: run.prepared.access.channelAccount,
+            windowDays: INSTAGRAM_INSIGHT_CATCH_UP_DAYS,
+          }),
+      }),
+    );
+    for (const day of missedDays) {
+      const { stop, isStored } = await catchUpOneDay({ run, day, readers });
+      if (isStored) filledDayCount += 1;
+      if (stop !== null) {
+        logger.info(
+          { ...run.logFields, snapshotDate: day.snapshotDate, reason: stop, filledDayCount },
+          'app.instagram_insight.catch_up_stopped',
+        );
+        break;
+      }
+    }
+  } catch (error) {
+    logger.warn(
+      {
+        ...run.logFields,
+        filledDayCount,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      'app.instagram_insight.catch_up_failed',
+    );
+  }
+  return filledDayCount;
+}
+
+/**
+ * What a snapshot whose Meta reads failed answers (as {@link takeInstagramInsightSnapshot}'s
+ * failure modes): a permission refusal recorded → `skipped · permission_not_granted`; a stop →
+ * `skipped` with its reason; 190 → the account broken; Meta down → `unavailable`; the account's own
+ * read refused → `refused`; anything else logged at error and rethrown.
+ */
+async function answerReadFailure({
+  run,
+  error,
+}: {
+  run: SnapshotRun;
+  error: unknown;
+}): Promise<InstagramInsightSnapshotResult> {
+  // Meta refused the permission on a post read or the account read: recorded (IS1).
+  if (
+    (error instanceof SnapshotStop && error.reason === 'permission_not_granted') ||
+    isMetaPermissionRefused(error)
+  ) {
+    await recordInsightsRefused(run);
+    return { outcome: 'skipped', reason: 'permission_not_granted' };
+  }
+  if (error instanceof SnapshotStop) return { outcome: 'skipped', reason: error.reason };
+  if (isMetaTokenRefused(error)) {
+    await breakAccount({ run, error });
+    return { outcome: 'broken' };
+  }
+  if (isMetaUnavailable(error)) {
+    logger.info(
+      { ...run.logFields, failure: describeMetaGraphError(error) },
+      'app.instagram_insight.snapshot_unavailable',
+    );
+    return { outcome: 'unavailable' };
+  }
+  // Meta refused the account's own read (a metric it does not offer — owner test NO1): logged, no
+  // dead letter every hour.
+  if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
+    logger.warn(
+      { ...run.logFields, failure: describeMetaGraphError(error) },
+      'app.instagram_insight.account_read_refused',
+    );
+    return { outcome: 'refused' };
+  }
+  logger.error(
+    { ...run.logFields, errorName: error instanceof Error ? error.name : typeof error },
+    'app.instagram_insight.snapshot_failed',
+  );
+  throw error;
+}
+
 /**
  * One account's snapshot, as {@link createInstagramInsightSnapshotTaskHandler} describes it.
  *
  * @remarks
- * - **Algorithm:** the database step before any call, the Meta reads, then the store.
+ * - **Algorithm:** the database step before any call, the Meta reads, the store, then the catch-up
+ *   of the account's missed days.
  * - **Failure modes:** as the handler's; returns the outcome rather than throwing for Meta.
- * - **Side effects:** Meta calls and the day's rows; `now` and the readers are injectable.
+ * - **Side effects:** Meta calls, the day's rows, the filled days and a recorded permission refusal;
+ *   `now` and the readers are injectable.
  */
 export async function takeInstagramInsightSnapshot({
   organizationPublicId,
@@ -476,6 +701,7 @@ export async function takeInstagramInsightSnapshot({
     recordUsage: prepared.recordUsage,
   };
   const logFields = { requestId, organizationPublicId, channelAccountPublicId };
+  const run: SnapshotRun = { scope, prepared, call, services, runInDatabaseSlot, logFields };
   const isPaceWait = async (): Promise<boolean> => {
     const pace = await runInDatabaseSlot(() =>
       services.instagramSendAccessService.readSendPace({ scope, access: prepared.access }),
@@ -486,57 +712,21 @@ export async function takeInstagramInsightSnapshot({
   try {
     read = await readSnapshots({ call, prepared, readers, now, isPaceWait });
   } catch (error) {
-    if (error instanceof SnapshotStop) return { outcome: 'skipped', reason: error.reason };
-    if (isMetaPermissionRefused(error))
-      return { outcome: 'skipped', reason: 'permission_not_granted' };
-    if (isMetaTokenRefused(error)) {
-      logger.warn(
-        { ...logFields, failure: describeMetaGraphError(error) },
-        'app.instagram_insight.token_refused',
-      );
-      await runInDatabaseSlot(() =>
-        services.channelAccountService.markAccountBroken({
-          scope,
-          organizationId: prepared.access.channelAccount.organizationId,
-          channelAccountId: prepared.access.channelAccount.channelAccountId,
-          requestId,
-          stopReason: 'login_expired',
-        }),
-      );
-      return { outcome: 'broken' };
-    }
-    if (isMetaUnavailable(error)) {
-      logger.info(
-        { ...logFields, failure: describeMetaGraphError(error) },
-        'app.instagram_insight.snapshot_unavailable',
-      );
-      return { outcome: 'unavailable' };
-    }
-    // Meta refused the account's own read (a metric it does not offer — owner test NO1): logged, no
-    // dead letter every hour.
-    if (error instanceof MetaGraphApiError && error.errorClass === 'refused') {
-      logger.warn(
-        { ...logFields, failure: describeMetaGraphError(error) },
-        'app.instagram_insight.account_read_refused',
-      );
-      return { outcome: 'refused' };
-    }
-    logger.error(
-      { ...logFields, errorName: error instanceof Error ? error.name : typeof error },
-      'app.instagram_insight.snapshot_failed',
-    );
-    throw error;
+    return answerReadFailure({ run, error });
   }
   await storeSnapshots({ scope, prepared, read, services, runInDatabaseSlot });
+  const filledDayCount = await catchUpMissedDays({ run, readers });
   return {
     outcome: 'taken',
     snapshotDate: prepared.snapshotDate,
     mediaCount: read.writes.length - 1,
+    filledDayCount,
   };
 }
 
 /**
- * One account's daily snapshot on `instagram-tasks` (feat-instagram-insights WC-1, IN2, IN3, N-D5).
+ * One account's daily snapshot on `instagram-tasks` (feat-instagram-insights WC-1, IN2, IN3, N-D5;
+ * change-instagram-ux-polish WC-1, WC-3).
  *
  * @remarks
  * - **Algorithm:** in a database slot: the account's send access (connected, with a token), the
@@ -544,16 +734,30 @@ export async function takeInstagramInsightSnapshot({
  *   (yesterday in its time zone, K4) — already taken → nothing — and Meta's usage (`wait` → nothing).
  *   Then, outside any unit, Meta's reads: the account's media (one page; the last 30 days' posts and
  *   reels) and every chosen post's numbers, then the account's day and its audience. Then the recent
- *   posts stored, and one unit with every post's row and the account's row last.
+ *   posts stored, and one unit with every post's row and the account's row last. Then the catch-up
+ *   (IS5, U-D8): the account's missed days among the {@link INSTAGRAM_INSIGHT_CATCH_UP_DAYS} ended
+ *   days before today, later than its first account snapshot, oldest first — before each read Meta's
+ *   usage (≥ {@link INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT} % → stop, K5), then the account's
+ *   numbers of that day alone (no posts, no audience — post numbers are lifetime only, IS6), stored
+ *   in its own unit. The catch-up rides the day's one successful task, so a missed day is tried at
+ *   most once a day while it is in the window.
  * - **Failure modes:** Meta down, busy or the circuit open → `unavailable`, nothing stored — the next
- *   hourly task tries again within the day (IN2); a day still missing is a gap, never back-filled.
+ *   hourly task tries again within the day (IN2); a day still missing then is filled by a later
+ *   day's catch-up, or stays "no data" when Meta answers no numbers (nothing is stored for it).
  *   Only Meta's code 190 breaks the account (`login_expired`); a permission refusal stops the reads
- *   at once (`skipped · permission_not_granted`); Meta's usage turning `wait` mid-way stops them
+ *   at once (`skipped · permission_not_granted`) and is recorded on the account through
+ *   channel-account's service (IS1: route 153 says reconnect, the sweep skips it until a reconnect);
+ *   Meta's usage turning `wait` mid-way stops them
  *   (`skipped · usage_wait`); a post Meta refuses is left out; the account's own read refused →
  *   `refused`, logged; the audience fails open. A database error or any error that is not Meta's
  *   propagates (logged at error; the task's dead letter).
+ *   In the catch-up any stop (usage, Meta down, a refusal — recorded, 190 — the account broken) ends
+ *   it, the day's own rows already stored; any other catch-up error (a database error included) is
+ *   logged (`app.instagram_insight.catch_up_failed`) and the task still answers `taken` with the
+ *   days filled so far.
  * - **Side effects:** Meta calls on the account's token, each with the connection's usage recorder;
- *   `app.instagram_media` rows refreshed; `app.instagram_insight_snapshots` rows.
+ *   `app.instagram_media` rows refreshed; `app.instagram_insight_snapshots` rows; a refusal's
+ *   `app.channel_accounts.scopes`.
  * - **Notes:** ⚠️ the metric names are unverified against Meta (owner test NO1). Logs carry ids and
  *   outcomes only.
  */

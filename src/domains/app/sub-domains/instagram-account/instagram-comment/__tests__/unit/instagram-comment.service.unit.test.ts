@@ -9,13 +9,20 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
 import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 
-// Hoisted with the mocks below: the service builds its repository inside each unit.
-const { commentRepository } = vi.hoisted(() => ({
+// Hoisted with the mocks below: the service builds its repository inside each unit; route 176's
+// reply lock (fix-instagram-pipeline-tuning T4) goes to this stand-in Redis.
+const { commentRepository, lockRedis } = vi.hoisted(() => ({
+  lockRedis: {
+    set: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'OK'),
+    eval: vi.fn(async (..._args: unknown[]): Promise<number> => 1),
+  },
   commentRepository: {
     list: vi.fn(),
     findLiveViewByPublicId: vi.fn(),
     insertOnce: vi.fn(),
     update: vi.fn(),
+    saveUnconfirmedReply: vi.fn(),
+    clearExpiredUnconfirmedReply: vi.fn(),
   },
 }));
 
@@ -30,9 +37,14 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
     ),
   };
 });
+vi.mock('@/infrastructure/cache/redis.client.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  redisConnection: lockRedis,
+}));
 vi.mock(
   '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
     InstagramCommentRepository: vi.fn(function commentRepositoryStandIn() {
       return commentRepository;
     }),
@@ -72,6 +84,11 @@ function commentRow(overrides: Partial<InstagramCommentViewRow> = {}): Instagram
     reply_state: 'none',
     replied_at: null,
     replied_by_user_id: null,
+    unconfirmed_reply_text: null,
+    unconfirmed_reply_at: null,
+    unconfirmed_reply_by_user_id: null,
+    reply_check_count: 0,
+    reply_check_at: null,
     deleted_at: null,
     created_at: at,
     updated_at: at,
@@ -188,6 +205,8 @@ function setup({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  lockRedis.set.mockResolvedValue('OK');
+  lockRedis.eval.mockResolvedValue(1);
   commentRepository.findLiveViewByPublicId.mockResolvedValue(commentRow());
   commentRepository.update.mockResolvedValue(undefined);
 });
@@ -245,6 +264,113 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
     expect(result.changed).toBe(true);
   });
 
+  it('holds the comment’s reply lock from before the comment read until the row is saved, keyed by organization and comment (T4, P-D13)', async () => {
+    const { service, metaClient } = setup();
+    metaClient.reply.mockImplementationOnce(async () => {
+      // Taken before the call, not yet released during it.
+      expect(lockRedis.set).toHaveBeenCalledOnce();
+      expect(lockRedis.eval).not.toHaveBeenCalled();
+      return { instagramCommentReplyId: '17800000000000777' };
+    });
+
+    await service.replyToComment({ caller, target, input: { text: 'DM sent!' } });
+
+    expect(lockRedis.set).toHaveBeenCalledWith(
+      `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,
+      expect.any(String),
+      'EX',
+      60,
+      'NX',
+    );
+    // Taken before the comment is read (the unconfirmed check reads it under the lock) …
+    expect(lockRedis.set.mock.invocationCallOrder[0]).toBeLessThan(
+      commentRepository.findLiveViewByPublicId.mock.invocationCallOrder[0] ?? 0,
+    );
+    // … and released (compare-and-del) only once the row was saved.
+    expect(lockRedis.eval).toHaveBeenCalledOnce();
+    expect(lockRedis.eval.mock.invocationCallOrder[0]).toBeGreaterThan(
+      commentRepository.update.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    );
+  });
+
+  it('a reply arriving right after a maybe-sent reply released the lock still reads it unconfirmed — 409, no second Meta call (P-D13)', async () => {
+    const { service, metaClient } = setup();
+    // The row as Postgres holds it: the first reply's unconfirmed save changes what the next read sees.
+    let row = commentRow();
+    commentRepository.findLiveViewByPublicId.mockImplementation(async () => row);
+    commentRepository.saveUnconfirmedReply.mockImplementation(
+      async ({ text, userId }: { text: string; userId: number }) => {
+        // A save that takes a moment: a reply let in before it lands would read the comment clean.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const at = new Date();
+        row = commentRow({
+          unconfirmed_reply_text: text,
+          unconfirmed_reply_at: at,
+          unconfirmed_reply_by_user_id: userId,
+          reply_check_at: at,
+        });
+      },
+    );
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    // The second reply (another key) starts the moment the first releases its lock.
+    let second: ReturnType<typeof refusalOf> | undefined;
+    lockRedis.eval.mockImplementationOnce(async () => {
+      second = refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } }));
+      return 1;
+    });
+
+    const first = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+
+    expect(first).toMatchObject({ changed: false, comment: { reply_state: 'unconfirmed' } });
+    expect(second).toBeDefined();
+    expect(await second).toEqual({
+      status: 409,
+      reason: 'instagram_comment_reply_unconfirmed',
+    });
+    expect(metaClient.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a reply while another reply to the comment holds the lock — 409 in progress, no Meta call (T4)', async () => {
+    const { service, metaClient } = setup();
+    lockRedis.set.mockResolvedValueOnce(null);
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Second' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_in_progress' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
+    expect(commentRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('replies without the lock on a transient Redis error — fail open, logged by the lock key only (T4)', async () => {
+    const { service, metaClient } = setup();
+    lockRedis.set.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    const { logger } = await import('@/shared/utils/infrastructure/logger.util.js');
+    const warn = vi.spyOn(logger, 'warn');
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'DM sent!' } });
+
+    expect(metaClient.reply).toHaveBeenCalledOnce();
+    expect(result.changed).toBe(true);
+    // The SET may have landed before its reply was lost: the release is still tried (P-D13).
+    expect(lockRedis.eval).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      {
+        key: `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,
+        errorName: 'Error',
+      },
+      'redis-lock.acquire.failed_open',
+    );
+    warn.mockRestore();
+  });
+
+  it('takes no reply lock for a hide, an unhide or a delete (T4)', async () => {
+    const { service } = setup();
+
+    await service.hideComment({ caller, target });
+
+    expect(lockRedis.set).not.toHaveBeenCalled();
+  });
+
   it('answers a hidden comment’s hide, and a shown comment’s unhide, unchanged with no Meta call', async () => {
     const { service, metaClient } = setup();
     commentRepository.findLiveViewByPublicId.mockResolvedValue(
@@ -280,7 +406,14 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       .mockResolvedValueOnce(null);
     await service.deleteComment({ caller, target });
     expect(commentRepository.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+      expect.objectContaining({
+        // A deleted comment loses an unconfirmed reply too (change-instagram-ux-polish CM4).
+        change: expect.objectContaining({
+          deleted_at: expect.any(Date),
+          unconfirmed_reply_at: null,
+          reply_check_at: null,
+        }),
+      }),
     );
     expect(metaClient.hide).toHaveBeenCalledTimes(1);
     expect(metaClient.unhide).toHaveBeenCalledTimes(1);
@@ -349,24 +482,127 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       reason: 'instagram_comment_not_found',
     });
     expect(commentRepository.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ change: { deleted_at: expect.any(Date) } }),
+      expect.objectContaining({
+        // A deleted comment loses an unconfirmed reply too (change-instagram-ux-polish CM4).
+        change: expect.objectContaining({
+          deleted_at: expect.any(Date),
+          unconfirmed_reply_at: null,
+          reply_check_at: null,
+        }),
+      }),
     );
 
     metaClient.delete.mockRejectedValue(metaError({ code: 100, subcode: 33 }));
     await expect(service.deleteComment({ caller, target })).resolves.toBeUndefined();
   });
 
-  it('answers a reply Meta may have taken unchanged (never sent twice), and its refused text 400', async () => {
+  it('keeps a reply Meta may have taken as unconfirmed (never sent twice), and its refused text 400', async () => {
     const { service, metaClient } = setup();
     metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    // Sent moments ago — within the 1-hour cap (U-D25).
+    const sentAt = new Date(Date.now() - 60_000);
+    commentRepository.findLiveViewByPublicId
+      .mockResolvedValueOnce(commentRow())
+      .mockResolvedValueOnce(
+        commentRow({
+          unconfirmed_reply_text: 'Hi',
+          unconfirmed_reply_at: sentAt,
+          unconfirmed_reply_by_user_id: 21,
+          reply_check_at: sentAt,
+        }),
+      );
     const maybe = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
-    expect(maybe).toMatchObject({ changed: false, comment: { reply_state: 'none' } });
+    expect(maybe).toMatchObject({
+      changed: false,
+      comment: {
+        reply_state: 'unconfirmed',
+        unconfirmed_reply: { text: 'Hi', at: sentAt.toISOString() },
+      },
+    });
+    // change-instagram-ux-polish CM1: one save, the first settle read due +2 minutes.
+    expect(commentRepository.saveUnconfirmedReply).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Hi', userId: 21, firstCheckMinutes: 2 }),
+    );
     expect(commentRepository.update).not.toHaveBeenCalled();
 
     metaClient.reply.mockRejectedValueOnce(metaError({ code: 100 }));
     expect(
       await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi' } })),
     ).toMatchObject({ status: 400, field: 'text' });
+  });
+
+  it('answers a maybe-sent reply 200 with the comment as it was when keeping it unconfirmed fails', async () => {
+    const { service, metaClient } = setup();
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    commentRepository.saveUnconfirmedReply.mockRejectedValueOnce(
+      new Error('connection terminated'),
+    );
+
+    const maybe = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+
+    expect(maybe).toMatchObject({
+      changed: false,
+      comment: { reply_state: 'none', unconfirmed_reply: null },
+    });
+  });
+
+  it('refuses a new reply while the last one is unconfirmed — 409 before any Meta call (CM4)', async () => {
+    const { service, metaClient } = setup();
+    const sentAt = new Date(Date.now() - 59 * 60_000);
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(
+      commentRow({
+        unconfirmed_reply_text: 'Hi',
+        unconfirmed_reply_at: sentAt,
+        reply_check_at: sentAt,
+      }),
+    );
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_unconfirmed' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
+    // Hide is unaffected.
+    await service.hideComment({ caller, target });
+    expect(metaClient.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles an unconfirmed reply an hour old in the request, then sends the new reply (U-D25)', async () => {
+    const { service, metaClient } = setup();
+    const sentAt = new Date(Date.now() - 61 * 60_000);
+    const expired = commentRow({
+      unconfirmed_reply_text: 'Hi',
+      unconfirmed_reply_at: sentAt,
+      reply_check_at: new Date(Date.now() + 60_000),
+    });
+    commentRepository.findLiveViewByPublicId
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(commentRow())
+      .mockResolvedValue(commentRow({ reply_state: 'team', replied_at: new Date() }));
+    commentRepository.clearExpiredUnconfirmedReply.mockResolvedValueOnce(true);
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'Hi again' } });
+
+    expect(commentRepository.clearExpiredUnconfirmedReply).toHaveBeenCalledWith(
+      expect.objectContaining({ unconfirmedReplyAt: sentAt }),
+    );
+    expect(metaClient.reply).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ changed: true, comment: { reply_state: 'team' } });
+  });
+
+  it('keeps the 409 when the database does not yet count the reply past the cap (U-D25)', async () => {
+    const { service, metaClient } = setup();
+    const still = commentRow({
+      unconfirmed_reply_text: 'Hi',
+      unconfirmed_reply_at: new Date(Date.now() - 61 * 60_000),
+      reply_check_at: new Date(Date.now() + 60_000),
+    });
+    commentRepository.findLiveViewByPublicId.mockResolvedValue(still);
+    commentRepository.clearExpiredUnconfirmedReply.mockResolvedValueOnce(false);
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_unconfirmed' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
   });
 
   it('answers 200 once Meta took the reply even when saving it fails (never an error that frees the key)', async () => {

@@ -321,14 +321,23 @@ export interface AutomationAttachmentUploadPort {
   }): Promise<boolean>;
 }
 
-/** The month limit at go-live (check 4, D34) — sub-domain 6's month count (`readOrganizationPlanStop`). */
+/**
+ * The month limit at go-live (check 4, D34) — sub-domain 6's month count (`readMonthLimitReached`):
+ * the count's numbers when the plan's ceiling is reached, with the day it starts again
+ * (change-instagram-ux-polish ML3), else `null`.
+ */
 export interface AutomationMonthLimitPort {
-  readOrganizationPlanStop(input: {
+  readMonthLimitReached(input: {
     scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     /** Go-live's snapshot (K2): the month count reads the ceiling from it. */
     entitlement?: EntitlementSnapshot | undefined;
-  }): Promise<'plan_limit' | null>;
+  }): Promise<{
+    limit: number;
+    used: number;
+    /** `YYYY-MM-DD` — the next 1st, or the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`. */
+    resetsOn: string;
+  } | null>;
 }
 
 /** The usable-file read at go-live (check 15, D58) — the upload domain's `findUsableMessageFile` (R12). */

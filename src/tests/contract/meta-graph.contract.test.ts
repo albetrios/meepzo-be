@@ -10,6 +10,7 @@ import {
   listInstagramMediaComments,
   listInstagramStories,
   listInstagramTaggedMedia,
+  listInstagramCommentReplies,
   readInstagramAccountDemographics,
   readInstagramAccountInsights,
   readInstagramMediaInsights,
@@ -799,9 +800,9 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       expect(page).toEqual({ items: taggedPage.data, nextCursor: null });
     });
 
-    test("the mentioned caption is read from Meta's documented mentioned_media answer; permalink (unverified) absent reads null (EO1, IA6)", async () => {
+    test("the mentioned caption is read from Meta's documented mentioned_media answer with its writer (owner{id}); permalink (unverified) absent reads null (EO1, IA6, MN1)", async () => {
       const fields =
-        'mentioned_media.media_id(17873440459141021){caption,username,timestamp,permalink,media_type}';
+        'mentioned_media.media_id(17873440459141021){caption,username,timestamp,permalink,media_type,owner{id}}';
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({ fields, ...appSecretProofQuery() })
@@ -816,8 +817,13 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
             username: 'maria.makes',
             timestamp: '2026-11-28T09:00:00+0000',
             permalink: 'https://www.instagram.com/p/MariaPost/',
+            owner: { id: '17841400000000777' },
           },
         });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, { id: APP_USER_ID });
       const read = () =>
         readInstagramMentionedMedia({
           encryptedAccessToken: encryptedAccountAccessToken,
@@ -825,12 +831,14 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
           instagramMediaId: '17873440459141021',
         });
 
+      // Meta's documented fields: the caption and the type, no writer.
       expect(await read()).toEqual({
         text: 'Love this @acme.shop',
         username: null,
         timestamp: null,
         permalink: null,
         mediaType: 'image',
+        authorInstagramUserId: null,
       });
       expect(await read()).toEqual({
         text: 'Love this @acme.shop',
@@ -838,15 +846,29 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         timestamp: new Date('2026-11-28T09:00:00.000Z'),
         permalink: 'https://www.instagram.com/p/MariaPost/',
         mediaType: 'image',
+        authorInstagramUserId: '17841400000000777',
       });
+      // No `mentioned_media` → nothing read (IA5).
+      expect(await read()).toBeNull();
     });
 
-    test("the mentioned comment is read from Meta's documented mentioned_comment answer: no username (unverified) → null; no field → null (IA5, IA6)", async () => {
-      const fields = 'mentioned_comment.comment_id(17873440459141021){text,username,timestamp}';
+    test("the mentioned comment is read from Meta's documented mentioned_comment answer with its writer (from{id,username}): no username (unverified) → null; no field → null (IA5, IA6, MN1)", async () => {
+      const fields =
+        'mentioned_comment.comment_id(17873440459141021){text,username,timestamp,from{id,username}}';
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({ fields, ...appSecretProofQuery() })
         .reply(200, mentionedCommentSuccessFixture);
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
+        .query({ fields, ...appSecretProofQuery() })
+        .reply(200, {
+          ...mentionedCommentSuccessFixture,
+          mentioned_comment: {
+            ...mentionedCommentSuccessFixture.mentioned_comment,
+            from: { id: '17841400000000777', username: 'maria.makes' },
+          },
+        });
       graphWithAccountToken()
         .get(`${GRAPH_VERSION_PATH}/${APP_USER_ID}`)
         .query({ fields, ...appSecretProofQuery() })
@@ -875,9 +897,71 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
         timestamp: new Date('2017-05-03T16:09:08.000Z'),
         permalink: null,
         mediaType: null,
+        authorInstagramUserId: null,
+      });
+      // `from` names the writer; its username stands in when `username` is absent (MN1).
+      expect(await read()).toEqual({
+        text: 'cc @acme.shop',
+        username: 'maria.makes',
+        timestamp: new Date('2017-05-03T16:09:08.000Z'),
+        permalink: null,
+        mediaType: null,
+        authorInstagramUserId: '17841400000000777',
       });
       expect((await read())?.username).toBe('maria.makes');
       expect(await read()).toBeNull();
+    });
+
+    test("the comment replies read asks the replies' writer fields and pages by Meta's cursor (change-instagram-ux-polish CM3)", async () => {
+      const commentId = '17800000000000005';
+      const reply = {
+        id: '17800000000000999',
+        text: 'Sent you a DM!',
+        timestamp: '2026-11-30T09:05:00+0000',
+        username: 'acme.shop',
+        from: { id: APP_USER_ID, username: 'acme.shop' },
+      };
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${commentId}/replies`)
+        .query({ fields: 'id,text,timestamp,username,from', limit: '50', ...appSecretProofQuery() })
+        .reply(200, {
+          data: [reply, { text: 'no id' }],
+          paging: { cursors: { after: 'cursor-2' }, next: 'https://graph.facebook.com/next' },
+        });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${commentId}/replies`)
+        .query({
+          fields: 'id,text,timestamp,username,from',
+          limit: '50',
+          after: 'cursor-2',
+          ...appSecretProofQuery(),
+        })
+        .reply(200, { data: [] });
+      graphWithAccountToken()
+        .get(`${GRAPH_VERSION_PATH}/${commentId}/replies`)
+        .query(true)
+        .reply(200, { error_free: true });
+
+      expect(
+        await listInstagramCommentReplies({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramCommentId: commentId,
+        }),
+      ).toEqual({ items: [reply], nextCursor: 'cursor-2' });
+      expect(
+        await listInstagramCommentReplies({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramCommentId: commentId,
+          after: 'cursor-2',
+        }),
+      ).toEqual({ items: [], nextCursor: null });
+      // An answer without `data` is malformed (an outage to the caller).
+      await expect(
+        listInstagramCommentReplies({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramCommentId: commentId,
+        }),
+      ).rejects.toBeInstanceOf(MetaGraphApiError);
     });
 
     test('the single media read asks for the media fields and keeps the carousel children as sent', async () => {

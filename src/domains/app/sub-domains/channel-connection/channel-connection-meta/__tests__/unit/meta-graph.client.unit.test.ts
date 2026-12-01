@@ -816,7 +816,7 @@ describeWithHardeningFlags({
     }
 
     it('the caption read answers the caption when Meta sends mentioned_media, null when it does not', async () => {
-      const fields = `mentioned_media.media_id(${MEDIA_ID}){caption,username,timestamp,permalink,media_type}`;
+      const fields = `mentioned_media.media_id(${MEDIA_ID}){caption,username,timestamp,permalink,media_type,owner{id}}`;
       mentionRead(fields, {
         id: APP_USER_ID,
         mentioned_media: {
@@ -838,13 +838,14 @@ describeWithHardeningFlags({
         timestamp: new Date('2026-11-28T09:00:00.000Z'),
         permalink: 'https://www.instagram.com/p/MariaPost/',
         mediaType: 'image',
+        authorInstagramUserId: null,
       });
       await expect(read()).resolves.toBeNull();
       await expect(read()).resolves.toBeNull();
     });
 
     it('the comment read answers the comment when Meta sends mentioned_comment, null when it does not', async () => {
-      const fields = `mentioned_comment.comment_id(${COMMENT_ID}){text,username,timestamp}`;
+      const fields = `mentioned_comment.comment_id(${COMMENT_ID}){text,username,timestamp,from{id,username}}`;
       mentionRead(fields, {
         id: APP_USER_ID,
         mentioned_comment: {
@@ -866,6 +867,7 @@ describeWithHardeningFlags({
         timestamp: new Date('2026-11-28T09:05:00.000Z'),
         permalink: null,
         mediaType: null,
+        authorInstagramUserId: null,
       });
       await expect(read()).resolves.toBeNull();
       await expect(read()).resolves.toEqual({
@@ -874,6 +876,7 @@ describeWithHardeningFlags({
         timestamp: null,
         permalink: null,
         mediaType: null,
+        authorInstagramUserId: null,
       });
     });
   },

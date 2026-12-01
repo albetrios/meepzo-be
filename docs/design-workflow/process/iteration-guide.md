@@ -120,7 +120,7 @@ skill confirms the iteration (eligible: `approved`, Baseline `none` or `done`/`f
    [staged-build prompt](../../getting-started/staged-build-prompt.md) (its Stage 1 is where you
    approve the table design, and its Stage 3 runs the tests the change selects); a **CHANGE table,
    flow or background work** through `/be-build-requirement` from the approved row (no draft review);
-2. verifies it (`pnpm validate`, the row's acceptance and tests — `pnpm test:select --run`);
+2. verifies it (`pnpm validate`, the row's acceptance and the tests the change can reach — `pnpm test:select --run`, chosen automatically; see [How tests are chosen](#how-tests-are-chosen));
 3. writes the row into `AS-BUILT.md` — planned, actually built, difference, why, decision, commit;
 4. checks the impact on upcoming rows — a **scope** change (a row added or removed, an acceptance
    changed, the order changed) stops and asks you first;
@@ -143,12 +143,25 @@ where agent-os cannot, the row stops and asks before anything differs.
 **Ask after every row:** does what was built match the plan — and if not, is the reason in
 `AS-BUILT.md`? Is anything deferred — and did you agree to it?
 
+### How tests are chosen
+
+Nobody picks tests by hand during an iteration, and nobody is asked. Every run — a row's verify, a fix
+round, Close — runs the tests its change can reach: the selector follows imports, the domain map and the
+files tests name; a migration counts for the domain that owns its tables; the full suite runs only when
+the change touches shared code (dependencies, the test harness or gate tooling, auth, audit,
+`src/shared`, `src/core`, `src/infrastructure`) or SQL no one domain owns. A check already green on a
+tree the newer changes cannot reach is reused, not rerun — the push after a green Close included. Every
+Close writes a report of how the tests were chosen and how they went, and adds a row to the running
+[test selection log](../../reference/testing/test-selection-log.md), so a miss or a wasted run corrects
+the rules. Detail: [testing-conventions.md › Selecting the affected tests](../../reference/testing/testing-conventions.md#selecting-the-affected-tests).
+
 ### Step 7 — Close
 
 The skill runs the Close gates (be-kickoff-iteration › Close), `/be-pre-merge-review` — a critical or
 major finding is fixed or accepted by you before `done` — checks each criterion of the `/goal` (when one was set) with its evidence, fills `plans/acceptance.md`, writes the `AS-BUILT.md` summary (planned-not-built,
 built-not-planned, follow-ups) and the frontend's route map `plans/frontend-route-map.md` (sections 1, 2
-and 4 by hand), then:
+and 4 by hand), writes the test report (`pnpm iteration:test-report <iteration>` → `plans/test-report.md`
+and the iteration's row in the [test selection log](../../reference/testing/test-selection-log.md)), then:
 
 ```bash
 pnpm iteration:frontend-map <iteration>   # section 3: every route

@@ -5,6 +5,11 @@ import {
   getMetricsRegistry,
   isMetricsEnabled,
 } from '@/infrastructure/observability/metrics/metrics-registry.js';
+import {
+  META_USAGE_SLOW_PERCENT,
+  META_USAGE_WAIT_PERCENT,
+} from '@/shared/constants/instagram.constants.js';
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 
 /** Default latency histogram buckets (seconds) for fast HTTP / DB-checkout operations. */
 const DEFAULT_LATENCY_BUCKETS_SECONDS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
@@ -44,6 +49,44 @@ let repairDutyBacklog: Gauge<'duty'> | null = null;
 let duplicateDeliveryTotal: Counter<'net'> | null = null;
 let instagramCanaryLastPassTimestampSeconds: Gauge | null = null;
 let instagramWebhookIntakeOldestWaitingSeconds: Gauge<'intake_group'> | null = null;
+let bullmqQueueOldestWaitingSeconds: Gauge<'queue'> | null = null;
+let workerDatabaseSlotWaitSeconds: Histogram<'limiter' | 'class'> | null = null;
+let workerDatabaseSlotGivenBackTotal: Counter<'limiter' | 'queue'> | null = null;
+
+/**
+ * Buckets (seconds) of the database-slot wait (fix-instagram-pipeline-tuning T1): most units take a
+ * slot at once; the limiter's wait ends at 2 s, when the ticket goes back.
+ */
+const WORKER_DATABASE_SLOT_WAIT_BUCKETS_SECONDS = [
+  0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 2.5,
+];
+
+/**
+ * How long one Meta usage reading counts in `meta_usage_*` at most (fix-instagram-pipeline-tuning
+ * T1, P-D5, P-D13): Meta's figure decays while no call reads it again, so a reading 15 minutes old
+ * no longer says where the connection stands — it leaves the bands then, or at Meta's regain time
+ * when that comes first.
+ */
+const META_USAGE_METRIC_MAX_AGE_MILLISECONDS = 15 * MILLISECONDS_PER_MINUTE;
+
+/** One (connection, asset, type) usage figure this process last saw from Meta. */
+interface MetaUsageMetricReading {
+  /** The connection the figure belongs to — memory only, never a label. */
+  connectionKey: string;
+  usagePercent: number;
+  readAtMilliseconds: number;
+  /** When the reading stops counting: the earlier of Meta's regain time and the 15-minute cap. */
+  expiresAtMilliseconds: number;
+}
+
+/** The latest Meta usage per connection, asset and type this process saw (`meta_usage_*`). */
+const metaUsageReadings = new Map<string, MetaUsageMetricReading>();
+
+/** The bands of `meta_usage_connections`: below 80 %, 80–94 %, from 95 % (P-D5). */
+const META_USAGE_BANDS = ['normal', 'slow', 'wait'] as const;
+
+/** One value of {@link META_USAGE_BANDS}. */
+type MetaUsageBand = (typeof META_USAGE_BANDS)[number];
 
 /**
  * One repair duty's lag state in this process (feeds `repair_duty_seconds_behind`, read at each
@@ -207,6 +250,62 @@ function registerQueueMetrics(registry: Registry): void {
   });
 }
 
+/**
+ * The pipeline wait series (fix-instagram-pipeline-tuning T1, P-D5, WC-3) — split out of
+ * {@link registerOn}: the oldest waiting job per queue, the database-slot wait and give-backs, and
+ * Meta's usage as a maximum and a count of connections per band (no per-connection label).
+ */
+function registerPipelineWaitMetrics(registry: Registry): void {
+  bullmqQueueOldestWaitingSeconds = new Gauge({
+    name: 'bullmq_queue_oldest_waiting_seconds',
+    help: 'Age in seconds of the oldest job waiting in a queue (waiting or prioritized, from when it was added or became due), read on each metrics refresh; 0 when none waits. A failed read drops the queue series until the next good read (fix-instagram-pipeline-tuning T1, P-D13). Alert: instagram-webhook or instagram-send-fast above 60 for 5 minutes',
+    labelNames: ['queue'],
+    registers: [registry],
+  });
+
+  workerDatabaseSlotWaitSeconds = new Histogram({
+    name: 'worker_database_slot_wait_seconds',
+    help: "Seconds a unit of work waited for one of a worker database-slot limiter's slots, by limiter and slot class (result | repair | claim | intake) — the units that found none within the 2 s wait are observed too (fix-instagram-pipeline-tuning T1). Per process",
+    labelNames: ['limiter', 'class'],
+    buckets: WORKER_DATABASE_SLOT_WAIT_BUCKETS_SECONDS,
+    registers: [registry],
+  });
+
+  workerDatabaseSlotGivenBackTotal = new Counter({
+    name: 'worker_database_slot_given_back_total',
+    help: 'Jobs given back to their queue (moved to delayed, no try spent) because no database slot came free within the wait, by limiter and queue (fix-instagram-pipeline-tuning T1). Alert: the rate rising for 10 minutes — the slots are the bottleneck. Per process: sum across instances',
+    labelNames: ['limiter', 'queue'],
+    registers: [registry],
+  });
+
+  // Read at each scrape through `collect` from this process's readings (no handle is kept): the
+  // registry holds the gauges (registered here, not through `registers`, which would add them again).
+  registry.registerMetric(
+    new Gauge({
+      name: 'meta_usage_percent_max',
+      help: "The highest Meta business use-case usage percent among the connections this process saw a Meta answer for in the last 15 minutes, a reading dropped earlier at Meta's regain time (fix-instagram-pipeline-tuning T1, P-D5, P-D13); 0 when none. Per process: alert on the max across instances. 80 slows a connection's sends, 95 makes it wait",
+      registers: [],
+      collect() {
+        this.set(readMetaUsageSummary({ nowMilliseconds: Date.now() }).percentMax);
+      },
+    }),
+  );
+  registry.registerMetric(
+    new Gauge({
+      name: 'meta_usage_connections',
+      help: "Connections this process saw a Meta answer for in the last 15 minutes (a reading dropped earlier at Meta's regain time), by the band of their highest usage percent: normal (below 80), slow (80–94), wait (95 and over) (fix-instagram-pipeline-tuning T1, P-D5, P-D13). Per process and a lower bound — each process counts only the connections it called; never alert on it, alert on max(meta_usage_percent_max)",
+      labelNames: ['band'],
+      registers: [],
+      collect() {
+        const { connectionsByBand } = readMetaUsageSummary({ nowMilliseconds: Date.now() });
+        for (const band of META_USAGE_BANDS) {
+          this.set({ band }, connectionsByBand[band]);
+        }
+      },
+    }),
+  );
+}
+
 function registerOn(registry: Registry): void {
   httpRequestsTotal = new Counter({
     name: 'http_requests_total',
@@ -331,6 +430,7 @@ function registerOn(registry: Registry): void {
 
   registerPartitionUpkeepMetrics(registry);
   registerRetentionCleanupMetrics(registry);
+  registerPipelineWaitMetrics(registry);
 
   readCacheRequestsTotal = new Counter({
     name: 'read_cache_requests_total',
@@ -415,6 +515,15 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
   appPartitionOldestOverdueSeconds = registry.getSingleMetric(
     'app_partition_oldest_overdue_seconds',
   ) as Gauge<'table'>;
+  bullmqQueueOldestWaitingSeconds = registry.getSingleMetric(
+    'bullmq_queue_oldest_waiting_seconds',
+  ) as Gauge<'queue'>;
+  workerDatabaseSlotWaitSeconds = registry.getSingleMetric(
+    'worker_database_slot_wait_seconds',
+  ) as Histogram<'limiter' | 'class'>;
+  workerDatabaseSlotGivenBackTotal = registry.getSingleMetric(
+    'worker_database_slot_given_back_total',
+  ) as Counter<'limiter' | 'queue'>;
   registeredMetricsRegistry = registry;
 }
 
@@ -977,4 +1086,169 @@ export function recordProviderOutageParkedJob(options: {
  */
 export function recordUnscopedDatabaseQuery(): void {
   databaseUnscopedQueriesTotal?.inc();
+}
+
+/**
+ * Sets `bullmq_queue_oldest_waiting_seconds{queue}` (fix-instagram-pipeline-tuning T1, WC-3) — the
+ * age of the queue's oldest waiting job, as `refreshBullMQQueueGauges` read it. No-op when
+ * metrics are disabled.
+ *
+ * @remarks
+ * Notes: the refresh calls it only after a successful read; a failed read drops the series instead
+ * ({@link clearBullMQQueueOldestWaitingSeconds}).
+ */
+export function setBullMQQueueOldestWaitingSeconds({
+  queueName,
+  seconds,
+}: {
+  queueName: string;
+  seconds: number;
+}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  bullmqQueueOldestWaitingSeconds?.set({ queue: queueName }, seconds);
+}
+
+/**
+ * Drops `bullmq_queue_oldest_waiting_seconds{queue}` for one queue (fix-instagram-pipeline-tuning
+ * P-D13) — the refresh's answer to a failed age read. No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: a missing series reads as "no data" (an absent() alert can catch a queue that stays
+ * unread), never as the last age — a stale value would hold an alert open or keep one quiet.
+ */
+export function clearBullMQQueueOldestWaitingSeconds({ queueName }: { queueName: string }): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  bullmqQueueOldestWaitingSeconds?.remove({ queue: queueName });
+}
+
+/**
+ * Observes one unit's wait for a database slot on `worker_database_slot_wait_seconds{limiter,class}`
+ * (fix-instagram-pipeline-tuning T1). No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: every label is bounded — a limiter name from the worker registrations and one of the four
+ * slot classes (`result | repair | claim | intake`).
+ */
+export function recordWorkerDatabaseSlotWait({
+  limiterName,
+  slotClass,
+  waitedSeconds,
+}: {
+  limiterName: string;
+  slotClass: string;
+  waitedSeconds: number;
+}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  workerDatabaseSlotWaitSeconds?.observe({ limiter: limiterName, class: slotClass }, waitedSeconds);
+}
+
+/**
+ * Counts one job given back for lack of a database slot on
+ * `worker_database_slot_given_back_total{limiter,queue}` (fix-instagram-pipeline-tuning T1). No-op
+ * when metrics are disabled.
+ *
+ * @remarks
+ * Notes: called once the job was moved to `delayed` — a failed move is not counted.
+ */
+export function recordWorkerDatabaseSlotGivenBack({
+  limiterName,
+  queueName,
+}: {
+  limiterName: string;
+  queueName: string;
+}): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  workerDatabaseSlotGivenBackTotal?.inc({ limiter: limiterName, queue: queueName });
+}
+
+/**
+ * Keeps one Meta answer's business use-case usage for `meta_usage_*` (fix-instagram-pipeline-tuning
+ * T1, P-D5): the latest percent per connection, asset and type this process saw. No-op when metrics
+ * are disabled.
+ *
+ * @remarks
+ * - **Algorithm:** each entry replaces the kept one of its (connection, asset, type) unless the kept
+ *   one was read later; it expires at the earlier of its `waitUntil` (Meta's regain time, when the
+ *   reading named one) and {@link META_USAGE_METRIC_MAX_AGE_MILLISECONDS} after it was read.
+ * - **Notes:** `connectionKey` stays in this process's memory and never becomes a label; the
+ *   scrape drops expired readings ({@link readMetaUsageSummary}).
+ */
+export function recordMetaUsageReading({
+  connectionKey,
+  entries,
+  readAtMilliseconds,
+}: {
+  connectionKey: string;
+  entries: readonly {
+    assetId: string;
+    type: string;
+    usagePercent: number;
+    /** Meta's regain time for this entry, when the reading named one. */
+    waitUntil?: Date | null;
+  }[];
+  readAtMilliseconds: number;
+}): void {
+  if (!isMetricsEnabled()) return;
+  for (const entry of entries) {
+    const key = `${connectionKey}|${entry.assetId}|${entry.type}`;
+    const kept = metaUsageReadings.get(key);
+    if (kept !== undefined && kept.readAtMilliseconds > readAtMilliseconds) continue;
+    const capMilliseconds = readAtMilliseconds + META_USAGE_METRIC_MAX_AGE_MILLISECONDS;
+    const regainMilliseconds = entry.waitUntil?.getTime() ?? Number.POSITIVE_INFINITY;
+    metaUsageReadings.set(key, {
+      connectionKey,
+      usagePercent: entry.usagePercent,
+      readAtMilliseconds,
+      expiresAtMilliseconds: Math.min(capMilliseconds, regainMilliseconds),
+    });
+  }
+}
+
+/** The band of one connection's highest usage percent (P-D5). */
+function metaUsageBandOf(percent: number): MetaUsageBand {
+  if (percent >= META_USAGE_WAIT_PERCENT) return 'wait';
+  if (percent >= META_USAGE_SLOW_PERCENT) return 'slow';
+  return 'normal';
+}
+
+/**
+ * Meta's usage as `meta_usage_percent_max` and `meta_usage_connections{band}` report it at a scrape
+ * (fix-instagram-pipeline-tuning T1, P-D5).
+ *
+ * @remarks
+ * - **Algorithm:** drops the expired readings (Meta's regain time passed, or older than 15 minutes —
+ *   {@link recordMetaUsageReading}), takes each connection's highest percent
+ *   over its assets and types, then the maximum over connections (0 when none) and a count per band
+ *   — `normal` below 80, `slow` 80–94, `wait` from 95.
+ * - **Notes:** pure apart from the per-process map; exported for its unit test.
+ */
+export function readMetaUsageSummary({ nowMilliseconds }: { nowMilliseconds: number }): {
+  percentMax: number;
+  connectionsByBand: Record<MetaUsageBand, number>;
+} {
+  const highestByConnection = new Map<string, number>();
+  for (const [key, reading] of metaUsageReadings) {
+    if (nowMilliseconds >= reading.expiresAtMilliseconds) {
+      metaUsageReadings.delete(key);
+      continue;
+    }
+    const highest = highestByConnection.get(reading.connectionKey) ?? 0;
+    highestByConnection.set(reading.connectionKey, Math.max(highest, reading.usagePercent));
+  }
+  const connectionsByBand: Record<MetaUsageBand, number> = { normal: 0, slow: 0, wait: 0 };
+  let percentMax = 0;
+  for (const percent of highestByConnection.values()) {
+    connectionsByBand[metaUsageBandOf(percent)] += 1;
+    percentMax = Math.max(percentMax, percent);
+  }
+  return { percentMax, connectionsByBand };
+}
+
+/** Test-only: forgets this process's Meta usage readings. */
+export function resetMetaUsageReadingsForTests(): void {
+  metaUsageReadings.clear();
 }

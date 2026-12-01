@@ -121,6 +121,11 @@ reports/
 # …but never domain source code: a resource can be named "<something>-report" (the user domain's
 # `user-bug-report`), and the pattern above silently left its files untracked.
 !src/domains/**/*-report.*
+# …nor the iteration test report and its tooling (rule T-8): `plans/test-report.md` is part of an
+# iteration's frozen record, and the pattern above left pipeline-tuning's untracked.
+!iterations/*/plans/test-report.md
+!tooling/iterations/*-report*.ts
+!src/tests/unit/tooling/*-report*.test.ts
 
 # Setup automation (secrets + provisioned state). Runtime files live in `.setup/`
 # (ignored above); these patterns also block any stray legacy file at the repo root.

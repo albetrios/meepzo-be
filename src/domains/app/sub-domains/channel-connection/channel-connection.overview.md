@@ -19,7 +19,9 @@ last check to the `channel-connection-token-check` queue; the check reads `/me/a
 page, at most 10 — P353), breaks the connection on Meta's code 190 only (MC11), breaks an account missing from a list
 read in full alone (`account_not_shared`), breaks an account whose profile Meta refuses with a permission code alone
 (`wrong_permission` — code 10: not Business or Creator any more, P354), re-reads the granted permissions into `scopes`
-when the list itself is refused for a permission (the feature check then answers `permission_not_granted`), refreshes
+when the list itself is refused for a permission (the feature check then answers `permission_not_granted`) and, in the
+same unit, narrows every account's own non-null list of the connection to them (change-instagram-ux-polish U-D27),
+refreshes
 each connected account's profile and `display_name` (P17), re-encrypts a token still on an old key (S26) and stamps
 `last_checked_at` — `last_check_error` `token_expires_soon (expires_at …)` for a dated token within 7 days of its end
 (P355); Meta down defers the check to a later sweep (never a paused queue, F3).
@@ -119,7 +121,9 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   (fix-dm-engine-hardening R6) the process's `ChannelConnectionUsageMeter` (`channel-connection-usage-meter.ts`)
   writes only on a crossed 80 / 95 % line or every 10 s, writes the cache through versioned by the reading's time
   (no tombstone), keeps the newest local reading for reads, and slows the top callers from 80 % app usage; the
-  Meta client no longer awaits the usage write.
+  Meta client no longer awaits the usage write. Every answer's business figures also feed `meta_usage_percent_max` and
+  `meta_usage_connections{band}` (`recordMetaUsageReading`, this process's memory only, no per-connection label —
+  fix-instagram-pipeline-tuning T1, P-D5).
 - `channel-connection-usage.cache.ts` — the Redis copy `app:meta_usage:<organization public id>:<connection public
   id>` (≤ 60 s, tombstoned after each write, fail open to Postgres — be-read-cache-guard, P5, P32).
 

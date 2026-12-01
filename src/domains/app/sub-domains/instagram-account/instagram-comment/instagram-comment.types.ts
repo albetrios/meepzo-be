@@ -1,8 +1,8 @@
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type {
+  InstagramCommentAnsweredBy,
   InstagramCommentAnsweredFilter,
-  InstagramCommentReplyState,
 } from './instagram-comment.constants.js';
 
 /** Route 175's parsed query (routes-final § 1.8). */
@@ -51,14 +51,19 @@ export interface InstagramCommentOutput {
   /** ISO 8601. */
   commented_at: string;
   is_hidden: boolean;
-  /** `team` once the team replied, else `automation` when an automation did, else `none`. */
-  reply_state: InstagramCommentReplyState | 'automation';
+  /**
+   * `unconfirmed` while a team reply Meta may hold settles (change-instagram-ux-polish CM2), else
+   * `team` once the team replied, else `automation` when an automation did, else `none`.
+   */
+  reply_state: InstagramCommentAnsweredBy;
   /** ISO 8601, the team's reply. */
   replied_at: string | null;
   /** `usr_…`, the member who replied; `null` for an API key or a purged user. */
   replied_by_user_id: string | null;
   /** The automation's latest public reply (the comment log's). */
   automation_reply: { status: 'sent'; text: string | null; at: string | null } | null;
+  /** The team reply Meta may hold (CM5): its text and when it was sent (ISO 8601), while unconfirmed. */
+  unconfirmed_reply: { text: string | null; at: string } | null;
 }
 
 /** One page of route 175. */
@@ -95,3 +100,28 @@ export interface InstagramWebhookCommentInput {
 export interface InstagramCommentRecorder {
   recordWebhookComment(input: InstagramWebhookCommentInput): Promise<boolean>;
 }
+
+/**
+ * What one reply settle read found (change-instagram-ux-polish CM3, WC-5), as the comment service
+ * records it: the reply found (Meta's time); not found (counted — a refused read too, CMQ1); not read
+ * (Meta down, busy, the pace at `wait` — not counted); the comment gone on Instagram; or given up
+ * (the connection broke on 190, or the account cannot read).
+ */
+export type InstagramCommentReplyCheckAnswer =
+  | { kind: 'found'; repliedAt: Date }
+  | { kind: 'not_found' }
+  | { kind: 'not_read' }
+  | { kind: 'gone' }
+  | { kind: 'given_up' };
+
+/**
+ * What recording a settle read did: `confirmed` (answered by the team), `moved` (another read due),
+ * `cleared` (settled as not posted), `deleted` (the comment gone) or `stale` (the row was no longer as
+ * handed — nothing written).
+ */
+export type InstagramCommentReplyCheckRecord =
+  | 'confirmed'
+  | 'moved'
+  | 'cleared'
+  | 'deleted'
+  | 'stale';

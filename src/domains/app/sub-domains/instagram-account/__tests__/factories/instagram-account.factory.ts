@@ -33,6 +33,7 @@ import {
   organizationChannelAccountPath,
 } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import type { InstagramAccountPickValues } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
+import type { InstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.types.js';
 /** `PATCH /app/social/instagram/accounts/{channel_account_id}/settings` (route 12, R7). */
 export function instagramAccountSettingsPath(channelAccountPublicId: string): string {
   return testApiPath(`/app/social/instagram/accounts/${channelAccountPublicId}/settings`);
@@ -396,5 +397,16 @@ export function buildInstagramPickValues({
     followsCount: 0,
     mediaCount: 0,
     ...overrides,
+  };
+}
+
+/**
+ * A usage port that never paces and records nothing (change-instagram-ux-polish MD4) — for tests of
+ * the media service's stored-post writes, which never read Meta live.
+ */
+export function createIdleInstagramMediaUsagePort(): InstagramMediaUsagePort {
+  return {
+    readConnectionUsage: async () => ({ pace: 'normal', waitUntil: null, entries: [] }),
+    buildUsageRecorder: () => async () => undefined,
   };
 }

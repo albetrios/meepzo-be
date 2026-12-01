@@ -805,6 +805,7 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
       timestamp: new Date('2026-11-28T09:05:00.000Z'),
       permalink: null,
       mediaType: null,
+      authorInstagramUserId: null,
     }));
     readCaption = vi.fn(async () => ({
       text: 'Love it @acme.shop',
@@ -812,6 +813,7 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
       timestamp: new Date('2026-11-28T09:00:00.000Z'),
       permalink: 'https://www.instagram.com/p/MariaPost/',
       mediaType: 'image',
+      authorInstagramUserId: null,
     }));
     Object.assign(engine, {
       startMentionRun: vi.fn(async () => ({ outcome: 'run_started', runPublicIds: ['run_9'] })),
@@ -825,7 +827,7 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     );
   });
 
-  it('a comment mention: its text read once, stored with her contact, and its run started once', async () => {
+  it("a comment mention without the writer's id: its text read once, stored with her contact by username, and its run started once", async () => {
     queue.push(mentionEvent({ media_id: MEDIA, comment_id: COMMENT }));
 
     await expect(runMention()).resolves.toMatchObject({ processedEventCount: 1 });
@@ -1024,6 +1026,136 @@ describe('processInstagramWebhookIntakeJob — a mention (feat-instagram-engage 
     await runMention();
     expect(mentions.recordMention).toHaveBeenCalledTimes(1);
     expect(engine.startMentionRun).not.toHaveBeenCalled();
+  });
+
+  describe('Meta names the writer (change-instagram-ux-polish MN1–MN3, WC-6)', () => {
+    const AUTHOR = '17841400000000888';
+
+    beforeEach(() => {
+      readComment.mockResolvedValue({
+        text: 'cc @acme.shop',
+        username: 'new.person',
+        timestamp: null,
+        permalink: null,
+        mediaType: null,
+        authorInstagramUserId: AUTHOR,
+      });
+      readCaption.mockResolvedValue({
+        text: 'Love it @acme.shop',
+        username: 'new.person',
+        timestamp: null,
+        permalink: null,
+        mediaType: 'image',
+        authorInstagramUserId: AUTHOR,
+      });
+    });
+
+    it('a new person: her lock first, then the mark, then her one contact through the seam kind mention; the run starts; her profile read after the commit', async () => {
+      isNewContact = true;
+      const order: string[] = [];
+      vi.mocked(services.contactService.lockInboundContact).mockImplementationOnce(async () => {
+        order.push('lock');
+        return null;
+      });
+      events.markEventProcessed?.mockImplementationOnce(async () => {
+        order.push('mark');
+        return true;
+      });
+      vi.mocked(services.contactService.recordInboundContactEvent).mockImplementationOnce(
+        async () => {
+          order.push('contact');
+          return { contact: CONTACT, isNewContact: true, isFirstMessage: false } as never;
+        },
+      );
+      const enqueueProfileRead = vi.fn(async () => undefined);
+      queue.push(mentionEvent({ media_id: MEDIA, comment_id: COMMENT }));
+
+      await expect(
+        run({
+          instagramClient: {
+            readInstagramMediaItem: vi.fn(),
+            readInstagramMentionedComment: readComment,
+            readInstagramMentionedMedia: readCaption,
+          } as never,
+          enqueueProfileRead,
+        }),
+      ).resolves.toMatchObject({ processedEventCount: 1 });
+
+      expect(order).toEqual(['lock', 'mark', 'contact']);
+      expect(services.contactService.lockInboundContact).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 7,
+          channelAccountId: 13,
+          providerUserId: AUTHOR,
+        }),
+      );
+      expect(services.contactService.recordInboundContactEvent).toHaveBeenCalledWith({
+        databaseHandle: { fake: 'handle' },
+        organizationId: 7,
+        channelAccountId: 13,
+        providerUserId: AUTHOR,
+        kind: 'mention',
+        occurredAt: new Date('2026-11-28T08:00:00.000Z'),
+        username: 'new.person',
+      });
+      expect(
+        (services.contactService as unknown as { findLiveContactByUsername: () => unknown })
+          .findLiveContactByUsername,
+      ).not.toHaveBeenCalled();
+      expect(mentions.recordMention).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mention: expect.objectContaining({
+            contactId: CONTACT.id,
+            mentionedByInstagramUserId: AUTHOR,
+            mentionedByUsername: 'new.person',
+          }),
+        }),
+      );
+      expect(engine.startMentionRun).toHaveBeenCalledWith(
+        expect.objectContaining({ contact: CONTACT, source: 'comment', commentId: COMMENT }),
+      );
+      expect(enqueueProfileRead).toHaveBeenCalledWith({
+        organizationPublicId: ORGANIZATION_PUBLIC_ID,
+        channelAccountPublicId: ACCOUNT_PUBLIC_ID,
+        contactPublicId: CONTACT.public_id,
+      });
+    });
+
+    it('a caption mention from a new person reaches the run engine (which ends it no_message_path); an existing contact gets no profile read', async () => {
+      const enqueueProfileRead = vi.fn(async () => undefined);
+      queue.push(mentionEvent({ media_id: MEDIA }));
+
+      await run({
+        instagramClient: {
+          readInstagramMediaItem: vi.fn(),
+          readInstagramMentionedComment: readComment,
+          readInstagramMentionedMedia: readCaption,
+        } as never,
+        enqueueProfileRead,
+      });
+
+      expect(engine.startMentionRun).toHaveBeenCalledWith(
+        expect.objectContaining({ contact: CONTACT, source: 'caption', commentId: null }),
+      );
+      expect(enqueueProfileRead).not.toHaveBeenCalled();
+    });
+
+    it('a mention whose writer id is the account itself is skipped own_comment — no contact, nothing stored', async () => {
+      readCaption.mockResolvedValueOnce({
+        text: 'Our drop @acme.shop',
+        username: 'someone.else',
+        timestamp: null,
+        permalink: null,
+        mediaType: null,
+        authorInstagramUserId: '17841400000000001',
+      });
+      queue.push(mentionEvent({ media_id: MEDIA }));
+
+      await expect(runMention()).resolves.toMatchObject({ skippedEventCount: 1 });
+
+      expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
+      expect(mentions.recordMention).not.toHaveBeenCalled();
+    });
   });
 
   describeWithHardeningFlags({

@@ -24,7 +24,11 @@ import {
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 import type { InstagramWebhookIntakeEnqueue } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
 import { instagramWebhookEventClaimOrder } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.service.js';
-import { enqueueInstagramWebhookIntake } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
+import {
+  enqueueInstagramWebhookIntake,
+  type InstagramCommentIntakeRaiseResult,
+  raiseAgedInstagramCommentIntakeJobs,
+} from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
 import {
   INSTAGRAM_WEBHOOK_RECLAIM_BATCH_SIZE,
   INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME,
@@ -38,7 +42,9 @@ import {
  *   (an add for an account whose job is still live is a no-op in BullMQ — the deduplication);
  *   `failedAddCount` adds Redis refused; `retriedEventCount` due `failed` events went back to
  *   `received` (the hourly retry, WH21) and `endedRetryCount` lost their retry time for good (their
- *   trigger is 7 days old).
+ *   trigger is 7 days old); `raisedCommentJobCount` waiting comment intake jobs older than
+ *   `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` went to the messages' priority and `failedRaiseCount`
+ *   raises failed (fix-instagram-pipeline-tuning T3, WC-2).
  * - **Failure modes:** none — a return shape.
  * - **Side effects:** none.
  * - **Notes:** logged as `app.instagram_webhook.reclaim_completed`; a `listedCount` at
@@ -50,6 +56,8 @@ export interface InstagramWebhookReclaimResult {
   failedAddCount: number;
   retriedEventCount: number;
   endedRetryCount: number;
+  raisedCommentJobCount: number;
+  failedRaiseCount: number;
 }
 
 /** One (account, kind group) the pick-up hands to intake. */
@@ -154,7 +162,10 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  * The stuck-event pick-up (feat-instagram-dm-sending § 5.A WH17, worker-changes WC-12): every
  * minute, (1) hands each Instagram account's kind group whose events still wait back to intake — the
  * recovery for an intake add the receiver lost (WH9 step 8) and for a job that crashed mid-event —
- * and (2) sends the `failed` events whose hourly retry is due back to `received` (WH21).
+ * and (2) sends the `failed` events whose hourly retry is due back to `received` (WH21), then (3)
+ * raises every comment intake job at the comments' normal priority (5) waiting longer than
+ * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) to the messages' priority — never a flooded account's at
+ * 10 (fix-instagram-pipeline-tuning T3, P-D7, P-D12, WC-2).
  *
  * @remarks
  * - **Algorithm:** (1) one read across organizations under `runGlobalRetentionWorkerJob` (the
@@ -168,11 +179,17 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  *   per organization in its own job scope: back to `received` with the tries from 0 while the
  *   comment or message is under 7 days old, else the retry time emptied (it stays `failed`). Then,
  *   with every context closed, one intake add per pair (`intake-<kind>`); each job works inside its
- *   own organization's scope (`organizationPublicId`).
+ *   own organization's scope (`organizationPublicId`). (3) `raiseAgedInstagramCommentIntakeJobs`:
+ *   the queue's waiting `intake-comments` jobs added over 2 minutes ago → priority 1, so a stream
+ *   of DM and Live intake jobs cannot starve comments; no database read.
  * - **Failure modes:** a failed read or write throws to BullMQ (the next minute reads again; a
  *   retried event already `received` is then a stuck one); a failed add is logged
- *   (`app.instagram_webhook.reclaim_enqueue_failed`) and the account is found again next minute.
- * - **Side effects:** intake jobs; the retried events' status — intake claims and marks them.
+ *   (`app.instagram_webhook.reclaim_enqueue_failed`) and the account is found again next minute; a
+ *   failed raise is logged and skipped (`app.instagram_webhook.comment_intake_raise_failed`, or
+ *   `app.instagram_webhook.comment_intake_raise_read_failed` when the waiting set cannot be read) —
+ *   the job keeps its priority until the next minute, and the pick-up still succeeds.
+ * - **Side effects:** intake jobs; the retried events' status — intake claims and marks them; the
+ *   raised comment jobs' priority.
  * - **Notes:** a repeatable job on the intake queue (`scheduler.ts`), run by the intake
  *   worker — no worker or connection budget of its own (the `subscription-seat-reconcile`
  *   pattern). Safe to run twice: an add for an account whose job waits or runs is dropped or kept
@@ -183,10 +200,13 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
 export async function runInstagramWebhookReclaimJob({
   requestId = INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME,
   enqueue = enqueueInstagramWebhookIntake,
+  raiseAgedCommentIntake = raiseAgedInstagramCommentIntakeJobs,
 }: {
   /** The pick-up job's id, carried on the jobs it adds for log correlation. */
   requestId?: string | undefined;
   enqueue?: InstagramWebhookIntakeEnqueue | undefined;
+  /** The aged comment intake raise (T3, WC-2); unit tests pass a fake. */
+  raiseAgedCommentIntake?: (() => Promise<InstagramCommentIntakeRaiseResult>) | undefined;
 } = {}): Promise<InstagramWebhookReclaimResult> {
   const accounts = await listStuckAccounts();
   const result: InstagramWebhookReclaimResult = {
@@ -195,6 +215,8 @@ export async function runInstagramWebhookReclaimJob({
     failedAddCount: 0,
     retriedEventCount: 0,
     endedRetryCount: 0,
+    raisedCommentJobCount: 0,
+    failedRaiseCount: 0,
   };
   const retried = await retryDueFailedEvents(result);
   const targets = new Map<string, IntakeTarget>();
@@ -223,7 +245,24 @@ export async function runInstagramWebhookReclaimJob({
       );
     }
   }
-  if (result.listedCount > 0 || result.retriedEventCount > 0 || result.endedRetryCount > 0) {
+  try {
+    const raised = await raiseAgedCommentIntake();
+    result.raisedCommentJobCount = raised.raisedCount;
+    result.failedRaiseCount = raised.failedRaiseCount;
+  } catch (error) {
+    result.failedRaiseCount += 1;
+    logger.warn(
+      { errorName: error instanceof Error ? error.name : typeof error },
+      'app.instagram_webhook.comment_intake_raise_read_failed',
+    );
+  }
+  if (
+    result.listedCount > 0 ||
+    result.retriedEventCount > 0 ||
+    result.endedRetryCount > 0 ||
+    result.raisedCommentJobCount > 0 ||
+    result.failedRaiseCount > 0
+  ) {
     logger.info(result, 'app.instagram_webhook.reclaim_completed');
   }
   return result;

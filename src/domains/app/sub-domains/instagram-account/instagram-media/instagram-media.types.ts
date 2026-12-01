@@ -2,6 +2,7 @@ import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/databa
 import type { InstagramMediaGraphItem } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
+import type { ChannelConnectionUsageService } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.service.js';
 import type {
   InstagramMediaKind,
   InstagramMediaProductType,
@@ -124,3 +125,18 @@ export interface InstagramMediaConnectionBreakPort {
     requestId: string;
   }): Promise<boolean>;
 }
+
+/**
+ * The connection's Meta usage as the live reads use it (change-instagram-ux-polish MD2–MD4): the
+ * pace from the same one usage read the senders make, and the recorder each call passes so its
+ * answer's usage reaches the connection.
+ *
+ * @remarks
+ * Notes: the app container passes the channel connection's usage service — the one
+ * `InstagramSendAccessService` delegates to — not the send access service, which it builds later
+ * and whose access shape is the sender's (MD4).
+ */
+export type InstagramMediaUsagePort = Pick<
+  ChannelConnectionUsageService,
+  'readConnectionUsage' | 'buildUsageRecorder'
+>;

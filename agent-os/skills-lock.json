@@ -95,7 +95,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-domain-generator/SKILL.md",
-      "computedHash": "529f1e66eb5538bc09b87e04f48a791edc423d7684f6702bd103f7d6fc46bd47"
+      "computedHash": "203d17e412cd9ceaa52917376cce976488ef76a55c6f8d341fe56b1aed0cf979"
     },
     "be-env-schema-add": {
       "source": "local",
@@ -131,13 +131,13 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-iteration-planning/SKILL.md",
-      "computedHash": "b17f235bfa86b584672fc1ff43b9d5244317cf8a56ce00f58ae2a0b14a7a5dcb"
+      "computedHash": "2acd53e3ba7051247d568b2baeb19b6aa0e8326a8b6e79ddbb519bc3d314b597"
     },
     "be-kickoff-iteration": {
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-kickoff-iteration/SKILL.md",
-      "computedHash": "9be3a33ee107f8b481f12f84c76e75508d2f8860f9df30f9077d870e38ca4684"
+      "computedHash": "578ea789cd1f6b9a7bb2afe69f88153764e197c9a6f923c22c37d0125fcd42b0"
     },
     "be-lint-warnings-handler": {
       "source": "local",

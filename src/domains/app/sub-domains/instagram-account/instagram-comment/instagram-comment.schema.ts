@@ -8,6 +8,7 @@ import {
   index,
   pgPolicy,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -24,6 +25,7 @@ import { users } from '@/domains/user/user.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import {
+  INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT,
   INSTAGRAM_COMMENT_REPLY_STATES,
   INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS,
 } from './instagram-comment.constants.js';
@@ -66,6 +68,20 @@ const instagramCommentColumns = {
   replied_at: timestamp('replied_at', { withTimezone: true }),
   /** The user who replied (route 176); emptied when the user is purged. */
   replied_by_user_id: bigint('replied_by_user_id', { mode: 'number' }),
+  /**
+   * The team reply Meta may hold — sent, no answer (change-instagram-ux-polish CM1); at most
+   * {@link INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS}. Team text that may quote her: never logged (K6),
+   * cleared on settle and by the contact erase (CM6).
+   */
+  unconfirmed_reply_text: text('unconfirmed_reply_text'),
+  /** When route 176 sent the unconfirmed reply — set ⇔ the comment shows `unconfirmed` (CM2). */
+  unconfirmed_reply_at: timestamp('unconfirmed_reply_at', { withTimezone: true }),
+  /** The user who sent the unconfirmed reply; emptied when the user is purged (CM1). */
+  unconfirmed_reply_by_user_id: bigint('unconfirmed_reply_by_user_id', { mode: 'number' }),
+  /** The settle's answered reads so far (CM3) — 0 to {@link INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT}. */
+  reply_check_count: smallint('reply_check_count').notNull().default(0),
+  /** When the next settle read is due (CM3); `NULL` = none. */
+  reply_check_at: timestamp('reply_check_at', { withTimezone: true }),
   /** Soft delete after Meta confirmed it (IC4). */
   deleted_at: timestamp('deleted_at', { withTimezone: true }),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -96,6 +112,11 @@ function instagramCommentKeysAndIndexes(table: InstagramCommentTableColumns) {
     foreignKey({
       name: 'instagram_comments_replied_by_user_fk',
       columns: [table.replied_by_user_id],
+      foreignColumns: [users.id],
+    }).onDelete('set null'),
+    foreignKey({
+      name: 'instagram_comments_unconfirmed_reply_by_user_fk',
+      columns: [table.unconfirmed_reply_by_user_id],
       foreignColumns: [users.id],
     }).onDelete('set null'),
     // A split table's unique index carries the split key.
@@ -134,6 +155,14 @@ function instagramCommentKeysAndIndexes(table: InstagramCommentTableColumns) {
     index('idx_instagram_comments_replied_by_user')
       .on(table.replied_by_user_id)
       .where(sql`${table.replied_by_user_id} IS NOT NULL`),
+    // The unconfirmed reply's user (the user purge's SET NULL, change-instagram-ux-polish CM1).
+    index('idx_instagram_comments_unconfirmed_reply_by_user')
+      .on(table.unconfirmed_reply_by_user_id)
+      .where(sql`${table.unconfirmed_reply_by_user_id} IS NOT NULL`),
+    // The reply settle duty's oldest-due-first listing, keyed as its (due, id) keyset (CM3, WC-5).
+    index('idx_instagram_comments_reply_check_due')
+      .on(table.reply_check_at, table.id)
+      .where(sql`${table.reply_check_at} IS NOT NULL`),
   ];
 }
 
@@ -163,6 +192,20 @@ function instagramCommentChecks(table: InstagramCommentTableColumns) {
       sql`(${table.reply_state} = 'team') = (${table.replied_at} IS NOT NULL)`,
     ),
     check('chk_instagram_comments_updated', sql`${table.updated_at} >= ${table.created_at}`),
+    // The unconfirmed reply (change-instagram-ux-polish CM1–CM3): its text, time and next read
+    // together or none.
+    check(
+      'chk_instagram_comments_unconfirmed',
+      sql`num_nonnulls(${table.unconfirmed_reply_text}, ${table.unconfirmed_reply_at}, ${table.reply_check_at}) IN (0, 3)`,
+    ),
+    check(
+      'chk_instagram_comments_unconfirmed_text',
+      sql`${table.unconfirmed_reply_text} IS NULL OR char_length(${table.unconfirmed_reply_text}) <= ${sqlLiteral(INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS)}`,
+    ),
+    check(
+      'chk_instagram_comments_reply_check_count',
+      sql`${table.reply_check_count} BETWEEN 0 AND ${sqlLiteral(INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT)}`,
+    ),
   ];
 }
 
@@ -176,12 +219,15 @@ function instagramCommentChecks(table: InstagramCommentTableColumns) {
  *   (`INSTAGRAM_COMMENT_KEEP_DAYS`, E-D3): the shared partition upkeep makes and drops the parts.
  * - **Writers (K1):** the webhook comment processing creates the row once per Meta comment id (the
  *   unique `(organization_id, channel_account_id, instagram_comment_id, commented_at)`); routes
- *   176–179 change its reply, hide and delete state. The automation's own reply stays in
+ *   176–179 change its reply, hide and delete state; a reply Meta did not answer is kept as the
+ *   `unconfirmed_reply_*` columns and settled by the reply settle task (change-instagram-ux-polish
+ *   CM1–CM3, `reply_check_count` / `reply_check_at`). The automation's own reply stays in
  *   `app.automation_comment_logs` and is read beside it.
  * - **Keys:** the account `(organization_id, channel_account_id)` and the contact
  *   `(organization_id, contact_id)` RESTRICT (neither row is ever deleted — the contact erase empties
  *   `text` and the commenter); the replying user `ON DELETE SET NULL` (the user purge is never
- *   blocked). The media id is Meta's — the post may not be stored yet.
+ *   blocked) — the unconfirmed reply's user too. The media id is Meta's — the post may not be
+ *   stored yet.
  * - **Text never reaches a log (K2).**
  * - **RLS:** the organization policy plus the retention sweep arm in `USING` only (K3).
  */

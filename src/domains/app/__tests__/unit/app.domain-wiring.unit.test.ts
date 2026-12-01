@@ -114,6 +114,14 @@ describe('app domain wiring', () => {
     expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toEqual(
       expect.arrayContaining(['automation-backfill-read', 'next-post-linking']),
     );
+    // A mention's text read again is a task (change-instagram-ux-polish WC-4, R3).
+    expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
+      'mention-text-reread',
+    );
+    // An unconfirmed public reply's settle read is a task (change-instagram-ux-polish WC-5, R4).
+    expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
+      'comment-reply-settle',
+    );
     // The one-time analytics fill is a database task (feat-instagram-insights WC-5).
     expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
       'instagram-analytics-fill',

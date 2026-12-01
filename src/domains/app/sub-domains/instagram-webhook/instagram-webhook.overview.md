@@ -75,7 +75,16 @@ service.
   `workers/instagram-webhook-reclaim.processor.ts` (+ `.constants.ts`; the every-minute stuck-event
   pick-up: a waiting event over 1 minute old and not leased → its intake job; a `failed` event whose
   `next_attempt_at` is due → back to `received` with its tries from 0 while its trigger is under
-  7 days old, else its retry time emptied — WH17, WH21) and
+  7 days old, else its retry time emptied — WH17, WH21; then every waiting `intake-comments` job
+  at the comments' normal priority 5 added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago is
+  raised to the messages' priority 1 at the head of its priority (`raiseAgedInstagramCommentIntakeJobs`
+  in the queue file, BullMQ `changePriority` with `lifo`, P-D11 — raised jobs share priority 1's head
+  score, so among themselves they order by job id, accepted), so a steady stream of DM and Live
+  intake (priority 1) cannot starve comments; only the priority-5 band of the prioritized set is read
+  (`ZRANGEBYSCORE` 5·2^32 to 6·2^32, add order), up to the first job younger than the cut-off; a
+  flooded account's comment jobs (priority 10) are left alone (P-D12); a raise is logged by job id, a
+  failed one logged and skipped, and a job that vanished or a worker took before its raise is a skip
+  (debug), never a failure or a raise (P-D13) — fix-instagram-pipeline-tuning T3, P-D7, WC-2) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
   `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
   `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on
@@ -191,7 +200,8 @@ service.
   their waiting replies `cancelled · unsent`) — and when the unsend came first, its key keeps the
   message from starting anything for 24 h (`skipped unsent`, WH5); under her contact's lock an event
   whose Meta time is before her erasure (the `erased:<id>` key the erase writes) is `skipped erased`
-  and never recreates her (WH6); the store function takes a transaction-scoped advisory lock per
+  and never recreates her (WH6) — a mention whose writer Meta names too, with no mention row stored
+  (change-instagram-ux-polish U-D21, U-D24); the store function takes a transaction-scoped advisory lock per
   key before its nearby-day look (WH7) and reads the received time from the database (WH9); the
   pick-up reads each group's oldest waiting event by an index skip scan and exports its age,
   `instagram_webhook_intake_oldest_waiting_seconds` (WH10).
@@ -273,5 +283,8 @@ stateDiagram-v2
   the claim back without a try; any other failure is retried by the group's job (5 attempts, from
   5 s) while only that group of that account waits; the 5th failure marks the event `failed` with
   `next_attempt_at`, a refusal at once without (a code, never payload text); an Instagram outage
-  never pauses it; a lost job is re-added by the every-minute pick-up. Nobody is told about a failed event — it shows
+  never pauses it; a lost job is re-added by the every-minute pick-up, which also raises a comment
+  intake job at priority 5 waiting over 2 minutes to priority 1 (never a flooded account's priority-10
+  job, P-D12) (a raise Redis refuses keeps the job's priority
+  until the next minute). Nobody is told about a failed event — it shows
   in route 62 (D13).

@@ -29,7 +29,7 @@ flowchart TB
 | Approve | you — `pnpm iteration:status <iteration> approved` | `Status: approved`, logged in `plans/decisions.md` | — |
 | Kick off | **be-kickoff-iteration**, [prompt](../prompts/kickoff-iteration-prompt.md) | `Status: implementing` | which iteration (Step 0) |
 | Build | one ROUTE row at a time (parallel lanes only under a `/goal` or your go) | code, migrations, tests; one `AS-BUILT.md` row each | your review after every row (under a `/goal`: at Close); any scope change |
-| Close | the Close gates, `/be-pre-merge-review` (critical and major findings fixed or accepted by you) | `plans/acceptance.md` filled, `AS-BUILT.md` summary, `plans/frontend-route-map.md` (`pnpm iteration:frontend-map`); `Status: done` | — |
+| Close | the Close gates — the tests the change can reach, chosen automatically ([how](iteration-guide.md#how-tests-are-chosen)) — and `/be-pre-merge-review` (critical and major findings fixed or accepted by you) | `plans/acceptance.md` filled, `AS-BUILT.md` summary, `plans/frontend-route-map.md` (`pnpm iteration:frontend-map`), `plans/test-report.md` and its [log](../../reference/testing/test-selection-log.md) row (`pnpm iteration:test-report`); `Status: done` | — |
 | Freeze | the last commit before the merge | `Status: frozen`; never edited again | PR CI's Iteration freeze lane (`pnpm iteration:freeze-check`): an iteration the PR changes that is not `frozen`; an edit to a merged frozen one |
 
 ## Document ownership — write once, reference elsewhere

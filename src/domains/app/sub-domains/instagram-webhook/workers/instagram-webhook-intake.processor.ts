@@ -1698,23 +1698,131 @@ async function readMentionText({
 }
 
 /**
- * The mention path (feat-instagram-engage WC-3 — ROUTE row R6, IM1–IM4): the text read once outside
- * any unit; a mention by the account itself is skipped (`own_comment`) and never stored; else one
- * unit marks the event `processed`, links her contact when she is already one (by username), stores
- * the mention once and — the switch on, the row new and her contact known — starts the account's
- * `mention` automation once (the engine's window rule for a caption).
+ * Her contact for a mention, in the mention's unit after the event is marked
+ * (change-instagram-ux-polish MN2): Meta named her → one contact through the inbound seam (kind
+ * `mention`: her last-message time, no chat window — a new one counts in `new_contacts`); else her
+ * existing contact by username, or none (as before).
+ */
+async function recordMentionContact({
+  context,
+  account,
+  databaseHandle,
+  read,
+  mentionedAt,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  databaseHandle: WorkerDatabaseHandle;
+  read: InstagramMentionGraphText | null;
+  mentionedAt: Date;
+}): Promise<{
+  contact: Awaited<ReturnType<ContactService['findLiveContactByUsername']>>;
+  newContactPublicId: string | null;
+}> {
+  const { contactService } = context.services;
+  const organizationId = account.instagramAccount.organizationId;
+  const username = read?.username ?? null;
+  const authorInstagramUserId = read?.authorInstagramUserId ?? null;
+  if (authorInstagramUserId !== null) {
+    const recorded = await contactService.recordInboundContactEvent({
+      databaseHandle,
+      organizationId,
+      channelAccountId: account.channelAccountId,
+      providerUserId: authorInstagramUserId,
+      kind: 'mention',
+      occurredAt: mentionedAt,
+      username,
+    });
+    return {
+      contact: recorded.contact,
+      newContactPublicId: recorded.isNewContact ? recorded.contact.public_id : null,
+    };
+  }
+  const contact =
+    username === null
+      ? null
+      : await contactService.findLiveContactByUsername({
+          databaseHandle,
+          organizationId,
+          channelAccountId: account.channelAccountId,
+          username,
+        });
+  return { contact: contact ?? null, newContactPublicId: null };
+}
+
+/**
+ * Whether the mention's writer was erased after it happened (change-instagram-ux-polish U-D21,
+ * U-D24): the comment and message path's `erased` rule (fix-dm-engine-hardening WH6,
+ * `readLockedSkipReason`) — with `SCALED_SWEEPS_ENABLED`, her erase marker on the account is later
+ * than the mention — read under her lock, so an erase that committed first is seen. `false` without
+ * her id or the flag.
+ */
+async function isMentionWriterErased({
+  context,
+  account,
+  authorInstagramUserId,
+  mentionedAt,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  authorInstagramUserId: string | null;
+  mentionedAt: Date;
+}): Promise<boolean> {
+  if (!env.SCALED_SWEEPS_ENABLED || authorInstagramUserId === null) return false;
+  const erasedAt = await context.services.instagramWebhookEventService.findContactErasedAt({
+    scope: context.scope,
+    channelAccount: {
+      organizationId: account.instagramAccount.organizationId,
+      channelAccountId: account.channelAccountId,
+    },
+    contactInstagramUserId: authorInstagramUserId,
+  });
+  return erasedAt !== null && mentionedAt.getTime() < erasedAt.getTime();
+}
+
+/** The mention unit's answer when her event was skipped `erased` (U-D24). */
+const WRITER_ERASED = 'writer_erased';
+
+/** Whether the mention's writer is the account itself (by its id, else its username — MN1, IM1). */
+function isOwnMention({
+  account,
+  read,
+}: {
+  account: InstagramWebhookProcessingAccount;
+  read: InstagramMentionGraphText | null;
+}): boolean {
+  if (read === null) return false;
+  const authorInstagramUserId = read.authorInstagramUserId ?? null;
+  if (authorInstagramUserId !== null) return authorInstagramUserId === account.instagramUserId;
+  return read.username !== null && read.username === account.username;
+}
+
+/**
+ * The mention path (feat-instagram-engage WC-3 — ROUTE row R6, IM1–IM4; change-instagram-ux-polish
+ * MN1–MN4, WC-6): the text and its writer's id read once outside any unit; a mention by the account
+ * itself is skipped (`own_comment`) and never stored; else one unit — her contact locked first when
+ * Meta named her (the lock order's first lock, WH26) and — when she was erased after the mention —
+ * the event skipped `erased` with nothing of hers stored (U-D21, U-D24: the comment path's `erased`
+ * rule, WH6); else the event marked `processed`, her one contact written through the inbound seam
+ * (kind `mention`; without her id, her existing contact by username), the mention stored once (no text → its first repair read due) and — the switch on, the row new and
+ * her contact known — the account's `mention` automation started once (the engine's window rule for
+ * a caption). After the commit a new contact's profile read.
  *
  * @remarks
  * Failure modes: a database error propagates to {@link settleFailedEvent} (the caller's catch) — the
- * unit rolls back whole, so the retry stores and starts once. Side effects: the event's status, one
- * mention row, at most one run. Text and username never reach a log (K2).
+ * unit rolls back whole, so the retry stores and starts once; two events of one new person queue on
+ * the contact upsert's key, so she is one contact. Side effects: the event's status, at most one
+ * contact, at most one mention row, at most one run, at most one profile-read task. Text and username never
+ * reach a log (K2).
  */
 async function takeInMention({
   context,
   account,
+  enqueueProfileRead,
 }: {
   context: ClaimedEventContext;
   account: InstagramWebhookProcessingAccount;
+  enqueueProfileRead: InstagramContactProfileReadEnqueue | null;
 }): Promise<EventOutcome> {
   const { scope, services, claim, event } = context;
   const mention = readInstagramWebhookMention(event.payload);
@@ -1723,9 +1831,10 @@ async function takeInMention({
     return skipClaimedEvent({ context, skipReason: 'unsupported' });
   }
   const read = await readMentionText({ context, account, mention });
-  if (read?.username != null && read.username === account.username) {
+  if (isOwnMention({ account, read })) {
     return skipClaimedEvent({ context, skipReason: 'own_comment' });
   }
+  const authorInstagramUserId = read?.authorInstagramUserId ?? null;
   const organizationId = account.instagramAccount.organizationId;
   // The split key is the event's time, never Meta's post time: a mention added to an old post's
   // caption would land in the DEFAULT part, which the upkeep never drops.
@@ -1734,21 +1843,39 @@ async function takeInMention({
     withAppDatabaseContext({
       scope,
       callback: async (databaseHandle: WorkerDatabaseHandle) => {
+        if (authorInstagramUserId !== null) {
+          // Lock order (WH26): her contact first, before the mark — two events of hers queue here.
+          await services.contactService.lockInboundContact({
+            databaseHandle,
+            organizationId,
+            channelAccountId: account.channelAccountId,
+            providerUserId: authorInstagramUserId,
+          });
+        }
+        // U-D21, U-D24: her erase marker is later than the mention — the event is skipped `erased`
+        // (the comment path's skip, WH6): no mention row, no contact, no run — nothing of hers.
+        if (await isMentionWriterErased({ context, account, authorInstagramUserId, mentionedAt })) {
+          const isSkipped = await services.instagramWebhookEventService.markEventSkipped({
+            scope,
+            claim,
+            skipReason: 'erased',
+            payload: event.payload,
+          });
+          return isSkipped ? WRITER_ERASED : null;
+        }
         const isMarked = await services.instagramWebhookEventService.markEventProcessed({
           scope,
           claim,
         });
         if (!isMarked) return null;
         const username = read?.username ?? null;
-        const contact =
-          username === null
-            ? null
-            : ((await services.contactService.findLiveContactByUsername({
-                databaseHandle,
-                organizationId,
-                channelAccountId: account.channelAccountId,
-                username,
-              })) ?? null);
+        const { contact, newContactPublicId } = await recordMentionContact({
+          context,
+          account,
+          databaseHandle,
+          read,
+          mentionedAt,
+        });
         const stored = await mentionService.recordMention({
           databaseHandle,
           mention: {
@@ -1759,7 +1886,7 @@ async function takeInMention({
             instagramCommentId: mention.instagramCommentId,
             contactId: contact?.id ?? null,
             mentionedByUsername: username,
-            mentionedByInstagramUserId: null,
+            mentionedByInstagramUserId: authorInstagramUserId,
             text: read?.text ?? null,
             isTextRead: read !== null,
             permalink: read?.permalink ?? null,
@@ -1768,7 +1895,12 @@ async function takeInMention({
           },
         });
         if (stored === null || contact === null || !account.isAutomationEnabled) {
-          return { isStored: stored !== null, hasContact: contact !== null, handling: null };
+          return {
+            isStored: stored !== null,
+            hasContact: contact !== null,
+            newContactPublicId,
+            handling: null,
+          };
         }
         const handled = await services.automationRunService.startMentionRun({
           scope,
@@ -1786,11 +1918,18 @@ async function takeInMention({
           commentId: mention.instagramCommentId,
         });
         await recordIgnoredReason({ context, handled });
-        return { isStored: true, hasContact: true, handling: handled };
+        return { isStored: true, hasContact: true, newContactPublicId, handling: handled };
       },
     }),
   );
   if (taken === null) return 'claim_lost';
+  if (taken === WRITER_ERASED) {
+    logger.info(
+      { ...eventLogFields(context), skipReason: 'erased', isMarked: true },
+      'app.instagram_webhook.event_skipped',
+    );
+    return 'skipped';
+  }
   logger.info(
     {
       ...eventLogFields(context),
@@ -1799,11 +1938,17 @@ async function takeInMention({
       isTextRead: read !== null,
       isStored: taken.isStored,
       hasContact: taken.hasContact,
+      isNewContact: taken.newContactPublicId !== null,
       handling: taken.handling?.outcome ?? null,
       runPublicIds: taken.handling?.runPublicIds ?? [],
     },
     'app.instagram_webhook.mention_taken_in',
   );
+  await enqueueNewContactProfileRead({
+    context,
+    contactPublicId: taken.newContactPublicId,
+    enqueueProfileRead,
+  });
   return 'processed';
 }
 
@@ -1910,19 +2055,37 @@ async function runAfterCommitSteps({
       runInDatabaseSlot: context.runInDatabaseSlot,
     });
   }
-  // After the commit: the new contact's profile as a low-priority task (S11), best effort.
-  if (transaction.newContactPublicId !== null && enqueueProfileRead !== null) {
-    await enqueueProfileRead({
-      organizationPublicId: context.organizationPublicId,
-      channelAccountPublicId: context.channelAccountPublicId,
-      contactPublicId: transaction.newContactPublicId,
-    }).catch((error: unknown) => {
-      logger.warn(
-        { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
-        'app.instagram_webhook.profile_read_enqueue_failed',
-      );
-    });
-  }
+  await enqueueNewContactProfileRead({
+    context,
+    contactPublicId: transaction.newContactPublicId,
+    enqueueProfileRead,
+  });
+}
+
+/**
+ * After the commit: a new contact's profile as a low-priority task (S11), best effort — the comment
+ * and message path's step, and a mention's (change-instagram-ux-polish MN2). No new contact → nothing.
+ */
+async function enqueueNewContactProfileRead({
+  context,
+  contactPublicId,
+  enqueueProfileRead,
+}: {
+  context: ClaimedEventContext;
+  contactPublicId: string | null;
+  enqueueProfileRead: InstagramContactProfileReadEnqueue | null;
+}): Promise<void> {
+  if (contactPublicId === null || enqueueProfileRead === null) return;
+  await enqueueProfileRead({
+    organizationPublicId: context.organizationPublicId,
+    channelAccountPublicId: context.channelAccountPublicId,
+    contactPublicId,
+  }).catch((error: unknown) => {
+    logger.warn(
+      { ...eventLogFields(context), failure: describeInstagramWebhookIntakeError(error) },
+      'app.instagram_webhook.profile_read_enqueue_failed',
+    );
+  });
 }
 
 /** WH12 for one claimed event: the account check, the reads, the one transaction, the after-commit. */
@@ -1949,7 +2112,7 @@ async function takeInClaimedEvent({
       return await takeInMessageChange({ context, account });
     }
     if (context.event.event_kind === 'mention') {
-      return await takeInMention({ context, account });
+      return await takeInMention({ context, account, enqueueProfileRead });
     }
     if (context.event.event_kind === 'story_insight') {
       return await takeInStoryInsight({ context, account });

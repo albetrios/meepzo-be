@@ -111,9 +111,15 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    120 s); connection `getBullMQConnectionOptions()`; `prefix: getBullMQKeyPrefix()`.
 2. **Concurrency**: a throughput worker reads its family's setting (`getWorkerConcurrencyMail /
    Notify / Webhook / Stripe / Instagram`, default `WORKER_CONCURRENCY` = 4); a cron or sweep runs at
-   `RETENTION_WORKER_CONCURRENCY` (1) — except `instagram-sending-repair`, whose duties run four at once
-   with every database unit in a slot of the `instagram-database` limiter (P94, SN24). A scheduled job
+   `RETENTION_WORKER_CONCURRENCY` (1) — except `instagram-sending-repair`, which runs
+   `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (25) jobs at once — one place per scheduler on its queue (the
+   month wake and the plan-stop backup, 3 watches, 19 repair duties, the canary; `scheduler.unit.test.ts` pins the two
+   together) — with every database unit in a slot of the `instagram-database` limiter (P94, SN24). A scheduled job
    repeats by a cron or, under a minute, by `everyMilliseconds` (exactly one — `resolveScheduledJobRepeat`).
+   Schedulers that share a cadence and a limiter do not all start at second 0: a cron may lead with a
+   seconds field, and the 19 repair duties each start at their own second — their index × 3 s
+   (`instagramSendRepairDutyCron`, `<offset> * * * * *`, still once a minute; fix-instagram-pipeline-tuning
+   T2, P-D6) — pinned by `scheduler.unit.test.ts`.
 3. **Return a `WorkerHandle`** (`buildWorkerHandle`) and log the `stalled` event. Bootstrap attaches
    the dead-letter + Sentry hook, the job-duration histogram and the queue heartbeat to every
    registered worker — do not add your own `failed` handler that reports to Sentry.
@@ -174,7 +180,8 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    every row uses the **due-date queue** (`due-date-queue.util.ts`, fix-dm-engine-hardening K11): rows
    due by the database's clock, oldest first after a `(due, id)` cursor, each organization's piece
    re-checked and taken `FOR UPDATE SKIP LOCKED` in its own context, pieces until the repair duty's
-   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`).
+   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`,
+   `repair-mention-text-reread`, `repair-comment-reply-settle`).
 4. **A cross-tenant sweep reads under `runGlobalRetentionWorkerJob`** and adds its jobs after the
    context closes.
 5. **Keep `SCHEDULER_ENABLED=true` on every worker service.** Each process registers only the crons

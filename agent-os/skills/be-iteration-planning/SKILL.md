@@ -566,11 +566,15 @@ absent:
    built as · since iteration · decision), and whether this iteration keeps or resolves each.
 9. **Definition of done** — every ROUTE row `done` (or `deferred` with the user's OK);
    `plans/acceptance.md` filled; the `AS-BUILT.md` summary and Standing deviations written; the
-   repository's gates green.
+   Close gates green; `plans/test-report.md` and its log row written.
 10. **Verification** — the gates that close the iteration and the acceptance check: by Intake mode,
     `full` / `overlay` → the PRD's acceptance traced in `plans/acceptance.md`; `brief` → the
     `BRIEF.md` acceptance criteria; MODE incremental, every mode → the existing end-to-end tests
-    for everything touched.
+    for everything touched. Name the tests by the selection rules, never a fixed suite list
+    (be-kickoff-iteration › How tests are chosen): each row and Close run what the change can reach,
+    the full suite only when the plan touches code on the escalation list — say here whether it does
+    (e.g. "touches `src/infrastructure/` → full once at Close") — and the Close writes the test
+    report (`pnpm iteration:test-report`).
 
 **Stop.**
 

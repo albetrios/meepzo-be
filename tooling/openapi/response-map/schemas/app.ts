@@ -1802,7 +1802,7 @@ export const instagramConversationNoteExample = {
   created_at: '2026-11-21T09:08:00.000Z',
 };
 
-// Mirrors serializeInstagramComment (routes 175–178, feat-instagram-engage § 1.6).
+// Mirrors serializeInstagramComment (routes 175–178, feat-instagram-engage § 1.6; change-instagram-ux-polish § 4.6).
 export const instagramCommentSchema = {
   type: 'object',
   properties: {
@@ -1828,7 +1828,7 @@ export const instagramCommentSchema = {
     text: { type: 'string', nullable: true },
     commented_at: { type: 'string', format: 'date-time' },
     is_hidden: { type: 'boolean' },
-    reply_state: { type: 'string', enum: ['none', 'automation', 'team'] },
+    reply_state: { type: 'string', enum: ['none', 'automation', 'team', 'unconfirmed'] },
     replied_at: { type: 'string', format: 'date-time', nullable: true },
     replied_by_user_id: { type: 'string', nullable: true },
     automation_reply: {
@@ -1838,6 +1838,15 @@ export const instagramCommentSchema = {
         status: { type: 'string', enum: ['sent'] },
         text: { type: 'string', nullable: true },
         at: { type: 'string', format: 'date-time', nullable: true },
+      },
+    },
+    // change-instagram-ux-polish CM5: the team reply Instagram did not answer, while it settles.
+    unconfirmed_reply: {
+      type: 'object',
+      nullable: true,
+      properties: {
+        text: { type: 'string', nullable: true },
+        at: { type: 'string', format: 'date-time' },
       },
     },
   },
@@ -1860,6 +1869,7 @@ export const instagramCommentExample = {
   replied_at: '2026-11-21T09:15:00.000Z',
   replied_by_user_id: 'usr_p3q8r2s7t1u6v4w9x5y0z',
   automation_reply: null,
+  unconfirmed_reply: null,
 };
 
 // Mirrors serializeInstagramConversationCounts (route 156).

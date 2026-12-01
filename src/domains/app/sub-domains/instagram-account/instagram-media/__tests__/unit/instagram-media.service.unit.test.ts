@@ -24,12 +24,17 @@ import {
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import { resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { encryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { InstagramAccountRow } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramAccountReadAccess } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
 import type { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
 import { InstagramMediaService } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.service.js';
-import type { InstagramMediaConnectionBreakPort } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.types.js';
+import type {
+  InstagramMediaConnectionBreakPort,
+  InstagramMediaUsagePort,
+} from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.types.js';
+import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
 const ACCOUNT_TOKEN = 'EAAG-picker-plain-token';
 const APP_USER_ID = '8724000000000001';
@@ -90,6 +95,9 @@ describe('InstagramMediaService pickers', () => {
   let markConnectionBroken: InstagramMediaConnectionBreakPort['markConnectionBroken'] &
     ReturnType<typeof vi.fn>;
   let mediaRepository: { upsertForAccount: ReturnType<typeof vi.fn> };
+  let readConnectionUsage: ReturnType<typeof vi.fn>;
+  let recordUsage: ReturnType<typeof vi.fn>;
+  let buildUsageRecorder: ReturnType<typeof vi.fn>;
   let service: InstagramMediaService;
 
   beforeEach(async () => {
@@ -97,10 +105,14 @@ describe('InstagramMediaService pickers', () => {
     findAccountReadAccess = vi.fn().mockResolvedValue(accountAccess());
     markConnectionBroken = vi.fn(async () => true);
     mediaRepository = { upsertForAccount: vi.fn() };
+    readConnectionUsage = vi.fn(async () => ({ pace: 'normal', waitUntil: null, entries: [] }));
+    recordUsage = vi.fn(async () => undefined);
+    buildUsageRecorder = vi.fn(() => recordUsage);
     service = new InstagramMediaService(
       mediaRepository as unknown as InstagramMediaRepository,
       { findAccountReadAccess } as unknown as InstagramAccountService,
       { markConnectionBroken },
+      { readConnectionUsage, buildUsageRecorder } as unknown as InstagramMediaUsagePort,
     );
   });
 
@@ -173,6 +185,99 @@ describe('InstagramMediaService pickers', () => {
     });
     expect(markConnectionBroken).not.toHaveBeenCalled();
     expect(mediaRepository.upsertForAccount).not.toHaveBeenCalled();
+  });
+
+  describe('Meta usage and the pace (change-instagram-ux-polish MD2, MD3)', () => {
+    it("reads the pace of the account's and its business's entries, then passes the connection's recorder", async () => {
+      graph()
+        .get(MEDIA_PATH)
+        .query(true)
+        .reply(
+          200,
+          { data: [] },
+          {
+            'x-business-use-case-usage': JSON.stringify({
+              [APP_USER_ID]: [
+                { type: 'instagram', call_count: 40, total_cputime: 1, total_time: 1 },
+              ],
+            }),
+          },
+        );
+
+      await service.listMedia(listInput);
+
+      expect(readConnectionUsage).toHaveBeenCalledWith({
+        scope,
+        channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
+        assetIds: [APP_USER_ID, '1029384756'],
+      });
+      expect(buildUsageRecorder).toHaveBeenCalledWith({
+        scope,
+        channelConnectionPublicId: 'chc_aaaaaaaaaaaaaaaaaaaaa',
+      });
+      expect(recordUsage).toHaveBeenCalledTimes(1);
+      expect(recordUsage.mock.calls[0]?.[0]).toMatchObject({
+        businessUseCases: [{ assetId: APP_USER_ID, type: 'instagram', usagePercent: 40 }],
+      });
+    });
+
+    it('answers 503 instagram_unavailable with Retry-After to Meta’s time on a wait pace, without a Meta call', async () => {
+      readConnectionUsage.mockResolvedValue({
+        pace: 'wait',
+        waitUntil: new Date(Date.now() + 120_000),
+        entries: [],
+      });
+
+      const error = await captureError(() => service.listStories(listInput));
+
+      expect(error).toMatchObject({ statusCode: 503, reason: 'instagram_unavailable' });
+      expect(error.retryAfterSeconds).toBeGreaterThanOrEqual(119);
+      expect(error.retryAfterSeconds).toBeLessThanOrEqual(120);
+      expect(buildUsageRecorder).not.toHaveBeenCalled();
+      // afterEach: no nock interceptor was set and none was hit.
+    });
+
+    it('a wait pace without Meta’s time answers the outage window as Retry-After', async () => {
+      readConnectionUsage.mockResolvedValue({ pace: 'wait', waitUntil: null, entries: [] });
+
+      const error = await captureError(() => service.listTaggedMedia(listInput));
+
+      expect(error).toMatchObject({ statusCode: 503, reason: 'instagram_unavailable' });
+      expect(error.retryAfterSeconds).toBeGreaterThan(0);
+    });
+
+    it('a failing usage read still answers the page (fail open, AC-7.3)', async () => {
+      const warn = vi.spyOn(logger, 'warn');
+      readConnectionUsage.mockRejectedValue(new Error('usage store down'));
+      graph().get(MEDIA_PATH).query(true).reply(200, { data: [] });
+
+      const page = await service.listMedia(listInput);
+
+      expect(page).toEqual({ items: [], limit: 2, nextCursor: null });
+      // Ids and the error's name only, under the app's event name.
+      expect(warn).toHaveBeenCalledWith(
+        {
+          organizationPublicId: listInput.scope.organizationPublicId,
+          channelConnectionPublicId: expect.any(String),
+          errorName: 'Error',
+        },
+        'app.instagram_media.live_read_usage_failed',
+      );
+      warn.mockRestore();
+    });
+
+    it('reads no pace and records nothing when the connection is gone', async () => {
+      findAccountReadAccess.mockResolvedValue({
+        ...accountAccess(),
+        channelConnectionPublicId: null,
+      });
+      graph().get(MEDIA_PATH).query(true).reply(200, { data: [] });
+
+      await service.listMedia(listInput);
+
+      expect(readConnectionUsage).not.toHaveBeenCalled();
+      expect(buildUsageRecorder).not.toHaveBeenCalled();
+    });
   });
 
   it('gives no next cursor on the last page, even when Instagram names one', async () => {
@@ -360,6 +465,7 @@ describe('InstagramMediaService.upsertFromInstagram (mapping)', () => {
       { upsertForAccount } as unknown as InstagramMediaRepository,
       {} as InstagramAccountService,
       { markConnectionBroken: vi.fn() },
+      createIdleInstagramMediaUsagePort(),
     );
 
     await expect(

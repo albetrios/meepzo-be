@@ -59,6 +59,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { entitlementServiceOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
+import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -166,6 +167,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
         new InstagramMediaRepository(),
         accountService as unknown as InstagramAccountService,
         { markConnectionBroken: async () => false },
+        createIdleInstagramMediaUsagePort(),
       ),
       automationService: createTestAutomationService({ organizationService }),
       automationRunService: engine,
@@ -406,6 +408,198 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       once_key: `mention:${rows[0]?.public_id}`,
     });
     expect(client.readInstagramMentionedComment).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a mention whose writer Meta names (change-instagram-ux-polish MN1–MN3, WC-6, AC-4.1–AC-4.3)', () => {
+    const AUTHOR = '17841400000000999';
+
+    function mentionClient(source: 'caption' | 'comment') {
+      const read = vi.fn(async () => ({
+        text: 'cc @acme.shop',
+        username: 'new.person',
+        timestamp: new Date(),
+        permalink: null,
+        mediaType: source === 'caption' ? 'image' : null,
+        authorInstagramUserId: AUTHOR,
+      }));
+      return {
+        readInstagramMediaItem: vi.fn(),
+        readInstagramMentionedMedia: source === 'caption' ? read : vi.fn(),
+        readInstagramMentionedComment: source === 'comment' ? read : vi.fn(),
+      };
+    }
+
+    function storeMention({ commentId }: { commentId: string | null }) {
+      const mediaId = nextInstagramObjectId();
+      return storeEvent({
+        eventKind: 'mention',
+        eventKey: `mention:${mediaId}:${commentId ?? ''}`,
+        payload: {
+          field: 'mentions',
+          value:
+            commentId === null
+              ? { media_id: mediaId }
+              : { media_id: mediaId, comment_id: commentId },
+        },
+      });
+    }
+
+    async function readMentionRows() {
+      return operatorQuery<
+        Array<{
+          public_id: string;
+          contact_id: string | null;
+          mentioned_by_instagram_user_id: string | null;
+          next_text_read_at: Date | null;
+        }>
+      >`
+        SELECT public_id, contact_id, mentioned_by_instagram_user_id, next_text_read_at
+        FROM app.instagram_mentions WHERE organization_id = ${organization.id}
+        ORDER BY id`;
+    }
+
+    it('two comment mentions of a new person taken in at once make exactly one contact, linked on both; her mention run starts; her profile read is handed on once', async () => {
+      wireEngageStores();
+      const automation = await liveAutomation({
+        trigger_type: 'mention',
+        keywords: [],
+        mention_sources: ['comment'],
+      });
+      const client = mentionClient('comment');
+      await storeMention({ commentId: nextInstagramObjectId() });
+      await storeMention({ commentId: nextInstagramObjectId() });
+
+      const results = await Promise.all([
+        runJob('messages', client as never),
+        runJob('messages', client as never),
+      ]);
+
+      expect(results.map((result) => result.failedEventCount)).toEqual([0, 0]);
+      const contacts = await readAccountContactRows({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+      });
+      expect(contacts).toHaveLength(1);
+      expect(contacts[0]).toMatchObject({ instagram_user_id: AUTHOR, username: 'new.person' });
+      // A mention opens no chat window (MN2).
+      expect(contacts[0]?.last_direct_message_received_at ?? null).toBeNull();
+      const rows = await readMentionRows();
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(Number(row.contact_id)).toBe(contacts[0]?.id);
+        expect(row.mentioned_by_instagram_user_id).toBe(AUTHOR);
+        expect(row.next_text_read_at).toBeNull();
+      }
+      // Her mention run starts (today's rules): one — the other mention finds her run still open.
+      const runs = await readRunRows(organization.id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ automation_id: automation.id, trigger_type: 'mention' });
+      // Her first run writes how she came in (U-D19).
+      expect(contacts[0]?.came_in_via).toBe('mention');
+      expect(profileReads).toEqual([{ contactPublicId: contacts[0]?.public_id }]);
+    });
+
+    it('a caption mention from a new person makes her contact and starts no run (no open window); her `came_in_via` stays empty', async () => {
+      wireEngageStores();
+      await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['caption'] });
+      await storeMention({ commentId: null });
+
+      await runJob('messages', mentionClient('caption') as never);
+
+      const contacts = await readAccountContactRows({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+      });
+      expect(contacts).toHaveLength(1);
+      expect(contacts[0]?.came_in_via ?? null).toBeNull();
+      expect(await readRunRows(organization.id)).toEqual([]);
+      expect(Number((await readMentionRows())[0]?.contact_id)).toBe(contacts[0]?.id);
+    });
+
+    it('a mention from a writer erased after it is skipped `erased`: no mention row, no contact made afresh, no run (U-D21, U-D24, the comment path’s `erased` rule)', async () => {
+      wireEngageStores();
+      await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['comment'] });
+      const erased = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        instagram_user_id: AUTHOR,
+      });
+      const stored = await storeMention({ commentId: nextInstagramObjectId() });
+      await withAppDatabaseContext({
+        scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization.public_id }),
+        callback: async () => {
+          await new InstagramWebhookEventService(
+            new InstagramWebhookEventRepository(),
+            {} as never,
+          ).recordContactErasure({
+            organizationId: organization.id,
+            contactId: erased.id,
+            instagramUserId: AUTHOR,
+          });
+          await new ContactRepository().erase({
+            organizationId: organization.id,
+            contactId: erased.id,
+          });
+        },
+      });
+
+      await runJob('messages', mentionClient('comment') as never);
+
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+        status: 'skipped',
+        skip_reason: 'erased',
+      });
+      const contacts = await readAccountContactRows({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+      });
+      // Only her erased row: no live contact made afresh.
+      expect(contacts.filter((contact) => contact.instagram_user_id !== null)).toEqual([]);
+      // Nothing of hers is stored after her erase — no text, username or id (U-D24).
+      expect(await readMentionRows()).toEqual([]);
+      expect(await readRunRows(organization.id)).toEqual([]);
+      expect(profileReads).toEqual([]);
+    });
+
+    it("without the writer's id the mention is stored as before — no contact, no run — and its first text read is due 15 minutes after it", async () => {
+      wireEngageStores();
+      await liveAutomation({ trigger_type: 'mention', keywords: [], mention_sources: ['comment'] });
+      const client = {
+        readInstagramMediaItem: vi.fn(),
+        readInstagramMentionedMedia: vi.fn(),
+        readInstagramMentionedComment: vi.fn(async () => {
+          throw new Error('socket hang up');
+        }),
+      };
+      const stored = await storeEvent({
+        eventKind: 'mention',
+        eventKey: 'mention:1:2',
+        payload: {
+          field: 'mentions',
+          value: { media_id: '17900000000000001', comment_id: '17800000000000002' },
+        },
+        attemptCount: 4,
+      });
+
+      await runJob('messages', client as never);
+
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({ status: 'processed' });
+      expect(
+        await readAccountContactRows({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+        }),
+      ).toEqual([]);
+      const [row] = await operatorQuery<
+        Array<{ contact_id: string | null; is_text_read: boolean; due_minutes: number }>
+      >`
+        SELECT contact_id, is_text_read,
+          extract(epoch FROM next_text_read_at - mentioned_at) / 60 AS due_minutes
+        FROM app.instagram_mentions WHERE organization_id = ${organization.id}`;
+      expect(row).toMatchObject({ contact_id: null, is_text_read: false });
+      expect(Number(row?.due_minutes)).toBe(15);
+      expect(await readRunRows(organization.id)).toEqual([]);
+    });
   });
 
   /** Stores the account's post, as the pickers or an earlier comment's read would have. */

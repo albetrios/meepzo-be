@@ -49,6 +49,7 @@ vi.mock('@/infrastructure/cache/redis.client.js', () => ({
 }));
 vi.mock('@/infrastructure/observability/metrics/prometheus-metrics.js', () => ({
   recordReadCacheRequest: vi.fn(),
+  recordMetaUsageReading: vi.fn(),
 }));
 
 const { createChannelConnectionUsageService } = await import(

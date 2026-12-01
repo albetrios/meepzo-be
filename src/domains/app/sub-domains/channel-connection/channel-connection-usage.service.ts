@@ -19,6 +19,7 @@ import {
   type MetaUsageDecision,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { recordMetaUsageReading } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
 import type { ChannelConnectionUsageRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.repository.js';
 
@@ -138,6 +139,24 @@ function entriesOf(reading: MetaGraphUsageReading): ChannelConnectionUsageEntry[
   return reading.businessUseCases.map((entry) => ({ ...entry, readAt: reading.readAt }));
 }
 
+/**
+ * Feeds one Meta answer's business figures to `meta_usage_*` (fix-instagram-pipeline-tuning T1,
+ * P-D5) — this process's memory only, the connection never a label.
+ */
+function feedUsageMetric({
+  target,
+  reading,
+}: {
+  target: ChannelConnectionUsageTarget;
+  reading: MetaGraphUsageReading;
+}): void {
+  recordMetaUsageReading({
+    connectionKey: connectionKeyOf(target),
+    entries: reading.businessUseCases,
+    readAtMilliseconds: reading.readAt.getTime(),
+  });
+}
+
 /** The pre-R6 recorder: every reading written, the cache tombstoned. */
 async function recordEveryReading({
   usageStore,
@@ -178,7 +197,9 @@ async function recordEveryReading({
  *   `isSweepShareSpent` — R14, IA3): it writes
  *   the business entries through the store (its own unit, never a send's transaction; the store
  *   keeps the newer reading per asset and type), tombstones the cache after the write, and writes
- *   the app-level usage through `appUsageStore` when one is given.
+ *   the app-level usage through `appUsageStore` when one is given. Every answer's business figures
+ *   also go to `recordMetaUsageReading` (`meta_usage_percent_max`, `meta_usage_connections{band}` —
+ *   fix-instagram-pipeline-tuning T1, P-D5; this process's memory only).
  * - **Failure modes:** a cache failure falls through to Postgres (fail open); a store read failure
  *   propagates (the caller decides — a sender retries); a recorder failure is logged and swallowed
  *   (the Meta client never fails a call on it).
@@ -305,12 +326,11 @@ export function createChannelConnectionUsageService({
       );
     },
 
-    readAppUsagePercent() {
-      return usageMeter.readAppUsage();
-    },
+    readAppUsagePercent: () => usageMeter.readAppUsage(),
 
     buildUsageRecorder({ isSweep = false, ...target }) {
       return async (reading) => {
+        feedUsageMetric({ target, reading });
         if (env.SCALED_SWEEPS_ENABLED) {
           usageMeter.recordConnectionCall({
             connectionKey: connectionKeyOf(target),

@@ -46,15 +46,16 @@ src/domains/<domain>/              # domain = DB schema
 | Domain (folder) | Sub-domains (folders)                                                                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **audit**       | (single domain, no sub-domains)                                                                                                                                                 |
-| **auth**        | auth-method (email verification-code, oauth; verification-token nested persistence module), auth-session, auth-mfa, auth-mfa-session (Redis MFA challenge-ticket store), auth-webauthn        |
+| **auth**        | auth-method (email verification-code, oauth; verification-token nested persistence module), auth-session, auth-mfa, auth-mfa-session (Redis MFA challenge-ticket store), auth-webauthn, auth-trusted-device (the 30-day trusted-device store, no routes) |
 | **user**        | user-settings, user-notification-preferences, user-data-export, user-bug-report                                                                                                 |
 | **tenancy**     | organization (organization-settings, organization-notification-policy, organization-api-key), membership (membership-invitation, membership-additional-roles), member-roles (member-role-permission), permission |
-| **billing**     | plan, subscription, stripe-webhook                                                                                                                                              |
+| **billing**     | plan, subscription, stripe-webhook, entitlement (the plan's features and limits, overrides, the plan refusal)                                                                   |
 | **notify**      | notification, webhook (webhook-event, webhook-delivery)                                                                                                                          |
 | **upload**      | (single domain, no sub-domains)                                                                                                                                                 |
+| **app**         | channel-connection, channel-account, instagram-account (instagram-account-settings, instagram-media, instagram-comment, instagram-mention, instagram-insight), instagram-analytics, contact, automation, broadcast, instagram-conversation, saved-reply, instagram-webhook, instagram-sending — the full map with each folder's tables, routes and workers: [`src/domains/CLAUDE.md`](../../../src/domains/CLAUDE.md#domain-and-sub-domain-mapping) |
 
 - **Code:** `src/domains/auth/sub-domains/auth-method/`, `src/domains/tenancy/sub-domains/organization/`, etc. Use `.cursor/skills/be-domain-generator/SKILL.md` and **CLAUDE.md** when adding or extending sub-domains.
-- **DB:** Schemas `auth`, `tenancy`, `billing`, `notify`, `audit`, `upload` in Postgres (same names as domain folders; the `user` domain has no dedicated schema — its `users` table lives in `auth`).
+- **DB:** Schemas `auth`, `tenancy`, `billing`, `notify`, `audit`, `upload`, `app` in Postgres (same names as domain folders; the `user` domain has no dedicated schema — its `users` table lives in `auth`).
 
 ### 1.3 Sub-domain nesting (sub-domains may contain sub-domains)
 
@@ -262,7 +263,7 @@ Domain folder = DB schema; each **sub-domain** is a folder with its own controll
 
 ### 4.1 auth — sub-domain: users
 
-- **Path:** `src/domains/auth/` (controller, service, repos; sub-domains: auth-method, auth-session, auth-mfa, auth-mfa-session, auth-webauthn).
+- **Path:** `src/domains/auth/` (controller, service, repos; sub-domains: auth-method, auth-session, auth-mfa, auth-mfa-session, auth-webauthn, auth-trusted-device).
 - **Routes:** Auth flows `POST /api/v1/auth/login`, `logout`, `email verification-code`, `oauth/:provider`; under `/auth/me`: `GET|POST|DELETE /api/v1/auth/me/auth-methods`, `GET /api/v1/auth/me/sessions`, `DELETE /api/v1/auth/me/sessions/:session_id`. The current user and their profile sub-resources belong to the **user** domain, not auth: `GET|PATCH|DELETE /api/v1/users/me`, `GET|PATCH /api/v1/users/me/settings`, `GET|PUT /api/v1/users/me/notification-preferences`.
 - **Self-service MFA / WebAuthn (authenticated, under `/auth/me/`):** managing a user's own second factor is a self-service operation and lives under `/auth/me/`: `GET /api/v1/auth/me/mfa`, `DELETE /api/v1/auth/me/mfa/:mfa_method_id`, `POST /api/v1/auth/me/mfa/enroll`, `POST /api/v1/auth/me/mfa/enroll/confirm`, `POST /api/v1/auth/me/mfa/verify`, `POST /api/v1/auth/me/webauthn/register/options`, `POST /api/v1/auth/me/webauthn/register/verify`. MFA-method ids use the `am_` (auth-method) prefix — `mfa_method_id` validates `^am_[a-z0-9]{21}$`.
 - **Public login-flow second factor (unauthenticated):** the routes used **during login**, before a session exists, stay at the top level: `POST /api/v1/auth/mfa/login`, `POST /api/v1/auth/webauthn/authenticate/options`, `POST /api/v1/auth/webauthn/authenticate/verify`. The old `/auth/mfa*` (non-login) paths now return 404 — there are no deprecation aliases (pre-first-release).

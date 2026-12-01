@@ -122,7 +122,7 @@ const errorResponseSchema = {
           type: 'string',
           format: 'date',
           description:
-            "When the month's DM count starts again — the 1st of next month (`YYYY-MM-DD`), on `message_month_limit_reached`. Absent otherwise.",
+            "When the DM count starts again (`YYYY-MM-DD`) — the next 1st, or the billing period's end with billing-period counting — on `message_month_limit_reached`. Absent otherwise.",
         },
         missing_permissions: {
           type: 'array',

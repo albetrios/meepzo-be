@@ -16,6 +16,7 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
 import { channel_accounts } from './channel-account.schema.js';
 import {
   CHANNEL_ACCOUNT_PLAN_STOP_REASON,
@@ -398,8 +399,10 @@ export class ChannelAccountRepository {
   /**
    * Inserts the account, or — when this organization had this provider account before, any status —
    * brings that row back (MC7, AC-2.5): its connection, display name, `connected`, `connected_at`,
-   * `connected_by_user_id`; clears `disconnected_at`. The pause, suspend, plan stop and automation
-   * switch are kept (a reconnect never starts a plan-stopped account, D57).
+   * `connected_by_user_id`; clears `disconnected_at`, and clears the account's own `scopes` and
+   * `scopes_read_at` so the new login's permissions stand for it (change-instagram-ux-polish IS3).
+   * The pause, suspend, plan stop and automation switch are kept (a reconnect never starts a
+   * plan-stopped account, D57).
    */
   async upsertConnected(values: ChannelAccountConnectValues): Promise<ChannelAccountRow> {
     const connectedColumns = {
@@ -409,6 +412,8 @@ export class ChannelAccountRepository {
       connected_by_user_id: values.connectedByUserId,
       connected_at: databaseNowTimestamp,
       disconnected_at: null,
+      scopes: null,
+      scopes_read_at: null,
     };
     const rows = await runInsertWithPublicIdentifierRetry({
       insert: () =>
@@ -437,7 +442,9 @@ export class ChannelAccountRepository {
   }
 
   /**
-   * A reconnect (MC6): the not-revoked account moves to this connection and goes `connected`.
+   * A reconnect (MC6): the not-revoked account moves to this connection and goes `connected`; its own
+   * `scopes` and `scopes_read_at` are cleared, so the new login's permissions stand for it — a
+   * refused permission the login grants again is allowed again (change-instagram-ux-polish IS3).
    * Returns the changed row, or `null` when the account is revoked.
    */
   async attachToConnection({
@@ -450,6 +457,8 @@ export class ChannelAccountRepository {
       .set({
         channel_connection_id: channelConnectionId,
         connection_status: CHANNEL_ACCOUNT_STATUS.CONNECTED,
+        scopes: null,
+        scopes_read_at: null,
         updated_at: accountUpdatedAtTimestamp,
       })
       .where(and(this.keyOf({ organizationId, channelAccountId }), isLive))
@@ -476,6 +485,35 @@ export class ChannelAccountRepository {
       )
       .returning();
     return rows[0] ?? null;
+  }
+
+  /**
+   * Meta refused one of the account's permissions (change-instagram-ux-polish IS1): the live
+   * account's own list becomes its list — or, while it has none, its connection's — without that
+   * permission, and `scopes_read_at` is stamped. Only when the list still names it (or the account
+   * has none), so a repeat changes nothing. Returns whether a row was written.
+   */
+  async recordPermissionRefused({
+    permission,
+    ...key
+  }: ChannelAccountKey & { permission: string }): Promise<boolean> {
+    const connectionScopes = sql`(SELECT ${channel_connections.scopes} FROM ${channel_connections} WHERE ${channel_connections.organization_id} = ${channel_accounts.organization_id} AND ${channel_connections.id} = ${channel_accounts.channel_connection_id})`;
+    const rows = await this.db()
+      .update(channel_accounts)
+      .set({
+        scopes: sql`array_remove(coalesce(${channel_accounts.scopes}, ${connectionScopes}), ${permission}::text)`,
+        scopes_read_at: databaseNowTimestamp,
+        updated_at: accountUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          this.keyOf(key),
+          isLive,
+          sql`(${channel_accounts.scopes} IS NULL OR ${permission}::text = ANY(${channel_accounts.scopes}))`,
+        ),
+      )
+      .returning({ id: channel_accounts.id });
+    return rows.length > 0;
   }
 
   /**

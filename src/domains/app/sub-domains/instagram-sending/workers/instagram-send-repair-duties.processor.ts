@@ -68,6 +68,10 @@ import {
   INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
   runInstagramMissedCommentSweepDuty,
 } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.js';
+import { INSTAGRAM_MENTION_TEXT_REREAD_DUTY_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.constants.js';
+import { runInstagramMentionTextRereadDuty } from '@/domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.js';
+import { INSTAGRAM_COMMENT_REPLY_SETTLE_DUTY_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.constants.js';
+import { runInstagramCommentReplySettleDuty } from '@/domains/app/sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.processor.js';
 
 /**
  * ROUTE row R47's repair duties on the sending repair queue `instagram-sending-repair`
@@ -77,13 +81,14 @@ import {
  * tag events' pick-up (WC-27) and the open-run key repair (WC-67); the team inbox's upkeep
  * (feat-instagram-inbox WC-6, WC-10–WC-12); fix-dm-engine-hardening R5's tag-count fold, R11's
  * bulk-action resume (WC-12), R12's audience resume (WC-11), R13's 7-day run expiry (WC-13, moved
- * here from its hourly queue) and R14's due-date missed-comment sweep (WC-14, moved here from the
- * intake queue's 30-minute job).
+ * here from its hourly queue), R14's due-date missed-comment sweep (WC-14, moved here from the
+ * intake queue's 30-minute job), change-instagram-ux-polish R3's mention text repair (WC-4) and R4's
+ * reply settle (WC-5).
  *
  * @remarks
- * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
- * repair worker routes them through `runInstagramSendingRepairDuty` beside R52's duties and R48's
- * watches.
+ * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute at its
+ * own second — the order here sets it ({@link instagramSendRepairDutyCron}); the repair worker
+ * routes them through `runInstagramSendingRepairDuty` beside R52's duties and R48's watches.
  */
 export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   LOST_TURNS: 'repair-lost-turns',
@@ -102,6 +107,10 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   BROADCAST_AUDIENCE_RESUME: BROADCAST_AUDIENCE_RESUME_DUTY_JOB_NAME,
   RUN_WAIT_EXPIRY: AUTOMATION_RUN_WAIT_EXPIRY_DUTY_JOB_NAME,
   MISSED_COMMENT_SWEEP: INSTAGRAM_MISSED_COMMENT_SWEEP_DUTY_JOB_NAME,
+  /** The mention text repair (change-instagram-ux-polish WC-4 — ROUTE row R3). */
+  MENTION_TEXT_REREAD: INSTAGRAM_MENTION_TEXT_REREAD_DUTY_JOB_NAME,
+  /** The unconfirmed public reply's settle (change-instagram-ux-polish WC-5 — ROUTE row R4). */
+  COMMENT_REPLY_SETTLE: INSTAGRAM_COMMENT_REPLY_SETTLE_DUTY_JOB_NAME,
   /** The team inbox's upkeep (feat-instagram-inbox WC-6, WC-10–WC-12 — ROUTE row R11). */
   INBOX_UPKEEP: INSTAGRAM_CONVERSATION_UPKEEP_JOB_NAME,
 } as const;
@@ -109,8 +118,8 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
 /**
  * The duties that work no send ticket (the tag pick-up, the tag-count fold, the open-run keys, the
  * bulk-action resume, the 7-day run expiry, the missed-comment sweep — whose looks ask the gate
- * themselves — and the inbox upkeep): they run with sending off too, so their round skips the
- * sending gate.
+ * themselves — the mention text repair and the reply settle — off themselves unless
+ * `SENDING_ENABLED` — and the inbox upkeep): their round skips the sending gate.
  *
  * @remarks
  * Notes: every other duty asks `mayTakeTickets` first (R37).
@@ -123,6 +132,8 @@ const UNGATED_DUTY_NAMES: ReadonlySet<string> = new Set([
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.BULK_ACTION_RESUME,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.RUN_WAIT_EXPIRY,
   INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MENTION_TEXT_REREAD,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.COMMENT_REPLY_SETTLE,
 ]);
 
 /**
@@ -136,12 +147,36 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAME_SET: ReadonlySet<string> = new 
 );
 
 /**
- * The cron of every one of them: every minute (SN6).
+ * The seconds between two neighbouring duties' starts inside the minute (fix-instagram-pipeline-tuning
+ * T2, P-D6, WC-1).
  *
  * @remarks
- * Notes: one cron for all of them.
+ * Notes: 19 duties × 3 s spread the starts over seconds 0–54, so they stop asking for the
+ * `instagram-database` limiter's slots at the same moment; room for 20 duties before the minute
+ * runs out ({@link instagramSendRepairDutyCron} refuses an offset past second 59).
  */
-export const INSTAGRAM_SEND_REPAIR_DUTY_CRON = '* * * * *';
+export const INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS = 3;
+
+/**
+ * The cron of the duty at `dutyIndex` in {@link INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES} order: once a
+ * minute (SN6), at its own second — the index × {@link INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS}
+ * (fix-instagram-pipeline-tuning T2, P-D6, WC-1).
+ *
+ * @remarks
+ * - **Algorithm:** a six-field cron `<offset> * * * * *` (seconds first — BullMQ 6's `cron-parser`
+ *   reads the leading seconds field), so the same duty always starts at the same second and still
+ *   runs once a minute.
+ * - **Failure modes:** throws on a negative or fractional index, or an offset past second 59 — a
+ *   registry bug the scheduler unit test catches before it ships.
+ * - **Side effects:** none.
+ */
+export function instagramSendRepairDutyCron(dutyIndex: number): string {
+  const offsetSeconds = dutyIndex * INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS;
+  if (!Number.isInteger(dutyIndex) || dutyIndex < 0 || offsetSeconds > 59) {
+    throw new Error(`repair duty ${dutyIndex} has no start second inside the minute`);
+  }
+  return `${offsetSeconds} * * * * *`;
+}
 
 /**
  * What R47's duties are built from (the worker composition root).
@@ -254,6 +289,18 @@ function dutyWork({
     case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MISSED_COMMENT_SWEEP:
       return (context) =>
         runInstagramMissedCommentSweepDuty({
+          context,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.MENTION_TEXT_REREAD:
+      return (context) =>
+        runInstagramMentionTextRereadDuty({
+          context,
+          runInDatabaseSlot: services.runInDatabaseSlot,
+        });
+    case INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES.COMMENT_REPLY_SETTLE:
+      return (context) =>
+        runInstagramCommentReplySettleDuty({
           context,
           runInDatabaseSlot: services.runInDatabaseSlot,
         });

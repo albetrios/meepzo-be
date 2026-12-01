@@ -921,6 +921,43 @@ export class ChannelAccountService
   }
 
   /**
+   * Meta refused the permission `feature` needs on this account (change-instagram-ux-polish IS1,
+   * WC-1 — today the insights snapshot's refusal): the permission is removed from the account's own
+   * list, so the one feature check — route 153 and every caller — answers `permission_not_granted`
+   * with `fix: reconnect` until a reconnect clears the list (IS3).
+   *
+   * @remarks
+   * - **Algorithm:** the feature's permission (`CHANNEL_FEATURES`); none → nothing. Then one unit:
+   *   the guarded update of the live account — its list, else its connection's, without the
+   *   permission, `scopes_read_at` stamped — only while the list still names it.
+   * - **Failure modes:** a database error propagates. `false` when nothing changed: the feature
+   *   needs no permission, the list already lacks it (a repeat), or the account is revoked.
+   * - **Side effects:** at most one `app.channel_accounts` row. The caller reports only an `auth`
+   *   refusal that is not Meta's code 190 — 190 breaks the account (`markAccountBroken`).
+   */
+  async recordFeaturePermissionRefused({
+    scope,
+    organizationId,
+    channelAccountId,
+    feature,
+  }: ChannelConnectionAccountScope & {
+    channelAccountId: number;
+    feature: ChannelFeature;
+  }): Promise<boolean> {
+    const { permission } = CHANNEL_FEATURES[feature];
+    if (permission === null) return false;
+    return withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.accountRepository.recordPermissionRefused({
+          organizationId,
+          channelAccountId,
+          permission,
+        }),
+    });
+  }
+
+  /**
    * Every refusal of the one feature check for a whole automation or broadcast (CA11 (2)), in one
    * read of each input; empty when every feature is allowed.
    *

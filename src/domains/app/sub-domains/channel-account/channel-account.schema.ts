@@ -81,13 +81,19 @@ export const channel_accounts = appSchema
       connected_at: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
       disconnected_at: timestamp('disconnected_at', { withTimezone: true }),
       /**
-       * This account's own Meta permissions (feat-meta-connect-flow AC5) — read by the daily token
-       * check from `/debug_token`'s `granular_scopes` once owner test O1 confirms them; `null` means
-       * the connection's `scopes` stand for the account (the feature check reads
-       * `account.scopes ?? connection.scopes`). At most {@link META_PERMISSION_NAMES_MAX} names.
+       * This account's own Meta permissions (feat-meta-connect-flow AC5) — a Meta refusal of one
+       * removes it from the list (the connection's, while the account has none — the insights
+       * refusal, change-instagram-ux-polish IS1); later the daily token check reads them from
+       * `/debug_token`'s `granular_scopes` once owner test O1 confirms them. `null` means the
+       * connection's `scopes` stand for the account (the feature check reads
+       * `account.scopes ?? connection.scopes`); a reconnect clears it back to `null` (IS3). At most
+       * {@link META_PERMISSION_NAMES_MAX} names.
        */
       scopes: text('scopes').array(),
-      /** When {@link scopes} was last read from Meta; empty while the connection's stand. */
+      /**
+       * When the account's permissions were last learned (a Meta refusal, later the token check);
+       * empty while the connection's stand.
+       */
       scopes_read_at: timestamp('scopes_read_at', { withTimezone: true }),
       created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

@@ -165,6 +165,7 @@ See [docs/reference/architecture/documentation-system.md](docs/reference/archite
   - **Sub-domain e2e** (when split from monolith): `sub-domains/<parent>/<child>/__tests__/<child>.test.ts` (e.g. organization-api-key)
   - **Event handlers / emit**: `sub-domains/<resource>/__tests__/unit/events/` (register leaf handlers only in tests; never `events/__tests__/`)
 - **Commands**: `pnpm test:unit` (unit + `__tests__/unit/events/`), `pnpm test:e2e` (excludes `__tests__/unit/`), `pnpm test` (all)
+- **Selection and reuse**: `pnpm test:select` runs the tests a change can reach (a migration counts for the domain that owns its tables); a check green on a tree the change since cannot reach is reused, not rerun (green-run stamps under `.git/`); in a design iteration tests are chosen automatically and every Close writes `plans/test-report.md` + a row in `docs/reference/testing/test-selection-log.md` (`pnpm iteration:test-report`) — `docs/reference/testing/testing-conventions.md` › Selecting the affected tests
 - **Detail**: `agent-os/skills/be-test-generator/SKILL.md`, `agent-os/rules/be-testing-conventions.mdc`
 - **Chaos suite**: `src/tests/chaos/**/*.chaos.test.ts` — see **`docs/reference/reliability/chaos-testing.md`**
 - **Contract tests**: `src/tests/contract/**` — see **`docs/reference/testing/contract-tests.md`**
@@ -199,7 +200,7 @@ Local SonarQube quality gate (pre-push, as in meepzo-fe): `pnpm sonar:up` / `son
 - `pnpm test:global` — global regression (`src/tests/global`; alias `pnpm test:regression`)
 - `pnpm test:rls-role` — runs the **e2e** and **integration** lanes with the pool under test opened as the RLS-subject `meepzo_be_app` role. Every other lane connects as a role that BYPASSES row-level security (Compose's `POSTGRES_USER: meepzo` is a superuser; the local operator role carries `rolbypassrls`), so a path reaching a FORCE RLS table without a database context reads rows there and **none** in production. Harness fixtures use the operator connection (`src/tests/helpers/operator-database.ts`). CI job: `RLS application role (whole connection)`. At push, `pnpm test:rls-role:changed` runs the e2e and integration tests of the pushed `src/domains/` code this way
 - `pnpm routes:catalog` / `pnpm routes:catalog:check` — regenerate or verify `docs/routes.txt`
-- `pnpm ci:local` — PR gate: every `pnpm ci:quality` step, then the build and the full test suite — one step list, `tooling/validate/gates.ts`, which `pnpm health` reads too
+- `pnpm ci:local` — PR gate: every `pnpm ci:quality` step, then the build and the full test suite — one step list, `tooling/validate/gates.ts`, which `pnpm health` reads too; `pnpm ci:local --selected` (an iteration's Close) runs the tests the change can reach instead of the full suite (`pnpm test:select --run`)
 - `pnpm validate` — lint + typecheck + markdown lint (`biome check` covers lint + formatting; `docs:lint` is folded in because markdownlint otherwise runs only at pre-commit/pre-push, and a `--no-verify` commit skips it)
 - `pnpm validate:domain` — validate domain structure (CI gate)
 - `pnpm db:seed` — `pnpm db:migrate`, then the minimal reference/bootstrap rows (permissions, plans)

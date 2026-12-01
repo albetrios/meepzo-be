@@ -47,6 +47,7 @@ interface CommentAnswer {
   reply_state: string;
   replied_by_user_id: string | null;
   automation_reply: { status: string; text: string | null } | null;
+  unconfirmed_reply: { text: string | null; at: string } | null;
 }
 
 /** Meta's error body. */
@@ -314,7 +315,76 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(JSON.stringify(audit)).not.toContain('Sent you a DM');
   });
 
-  it('answers a reply Meta may have taken (no answer) 200 unchanged, which the same key replays — never sent twice (176)', async () => {
+  it('makes one Meta call for two replies at the same moment with different keys — the other 409 in progress; the first key still replays its 200 (176, fix-instagram-pipeline-tuning T4)', async () => {
+    const comment = await insertComment();
+    let metaCallCount = 0;
+    // Meta answers slowly, so the first reply holds the comment's lock while the second arrives;
+    // a second call would be answered too — the count is the proof.
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}/replies`)
+      .query(true)
+      .times(2)
+      .delay(400)
+      .reply(() => {
+        metaCallCount += 1;
+        return [200, { id: `1780000000000${String(metaCallCount).padStart(4, '0')}` }];
+      });
+    const url = commentsPath(comment.publicId, 'replies');
+    const keys = [randomUUID(), randomUUID()];
+
+    const answers = await Promise.all(
+      keys.map((idempotencyKey, index) =>
+        request({
+          method: 'POST',
+          url,
+          payload: { text: `Reply ${String(index + 1)}` },
+          idempotencyKey,
+        }),
+      ),
+    );
+
+    expect(metaCallCount).toBe(1);
+    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 409]);
+    const winnerIndex = answers.findIndex((answer) => answer.statusCode === 200);
+    const winner = answers[winnerIndex];
+    const refused = answers[1 - winnerIndex];
+    const winnerKey = keys[winnerIndex];
+    if (winner === undefined || refused === undefined || winnerKey === undefined) {
+      throw new Error('two answers expected');
+    }
+    expect(errorOf(refused).reason).toBe('instagram_comment_reply_in_progress');
+    expect((refused.json() as { error: { detail: string } }).error.detail).toContain(
+      'being posted right now',
+    );
+    expect(dataOf<CommentAnswer>(winner)).toMatchObject({
+      id: comment.publicId,
+      reply_state: 'team',
+    });
+
+    // The first key's replay is unchanged: its 200, no Meta call.
+    const replay = await request({
+      method: 'POST',
+      url,
+      payload: { text: `Reply ${String(winnerIndex + 1)}` },
+      idempotencyKey: winnerKey,
+    });
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.headers['x-idempotency-replay']).toBe('true');
+    expect(replay.json()).toEqual(winner.json());
+    expect(metaCallCount).toBe(1);
+    // The lock was released once Meta answered: a later reply goes through.
+    const later = await request({
+      method: 'POST',
+      url,
+      payload: { text: 'Later reply' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(later.statusCode, later.body).toBe(200);
+    expect(metaCallCount).toBe(2);
+    expect(sent.isDone()).toBe(true);
+  });
+
+  it('keeps a reply Meta may have taken (no answer) unconfirmed — 200, the same key replays it, a new key 409 before Meta (176, change-instagram-ux-polish CM1, CM4)', async () => {
     const comment = await insertComment();
     const sent = meta()
       .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}/replies`)
@@ -340,13 +410,182 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(first.statusCode, first.body).toBe(200);
     expect(dataOf<CommentAnswer>(first)).toMatchObject({
       id: comment.publicId,
-      reply_state: 'none',
+      reply_state: 'unconfirmed',
+      unconfirmed_reply: { text: 'Hi', at: expect.any(String) },
     });
     expect(repeat.statusCode, repeat.body).toBe(200);
     expect(repeat.headers['x-idempotency-replay']).toBe('true');
     expect(repeat.json()).toEqual(first.json());
     expect(sent.isDone()).toBe(true);
-    expect(await readComment(comment.publicId)).toMatchObject({ reply_state: 'none' });
+    const [stored] = await operatorQuery<
+      Array<{
+        reply_state: string;
+        unconfirmed_reply_text: string | null;
+        unconfirmed_reply_by_user_id: string | null;
+        reply_check_count: number;
+        due_after_seconds: number;
+      }>
+    >`
+      SELECT reply_state, unconfirmed_reply_text, unconfirmed_reply_by_user_id::text,
+             reply_check_count,
+             extract(epoch FROM reply_check_at - unconfirmed_reply_at)::int AS due_after_seconds
+      FROM app.instagram_comments WHERE public_id = ${comment.publicId}`;
+    // The stored state stays `none` (CM2); the first settle read is due +2 minutes.
+    expect(stored).toMatchObject({
+      reply_state: 'none',
+      unconfirmed_reply_text: 'Hi',
+      unconfirmed_reply_by_user_id: String(team.editor.id),
+      reply_check_count: 0,
+      due_after_seconds: 120,
+    });
+
+    // A new key while it is unconfirmed: 409 before any Meta call (nock would refuse the call).
+    const second = await request({
+      method: 'POST',
+      url,
+      payload: { text: 'Hi again' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(second.statusCode, second.body).toBe(409);
+    expect(errorOf(second).reason).toBe('instagram_comment_reply_unconfirmed');
+    expect((second.json() as { error: { detail: string } }).error.detail).toContain(
+      'still being confirmed',
+    );
+    // Hide is unaffected.
+    const hidden = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query({ hide: 'true', appsecret_proof: /.+/ })
+      .reply(200, { success: true });
+    const hide = await request({ method: 'POST', url: commentsPath(comment.publicId, 'hide') });
+    expect(hide.statusCode, hide.body).toBe(200);
+    expect(dataOf<CommentAnswer>(hide)).toMatchObject({
+      reply_state: 'unconfirmed',
+      is_hidden: true,
+    });
+    expect(hidden.isDone()).toBe(true);
+
+    // The list shows it and filters on it; answered=none no longer lists it (CM5).
+    const unconfirmed = await request({
+      method: 'GET',
+      url: `${commentsPath()}?answered=unconfirmed`,
+    });
+    expect(dataOf<CommentAnswer[]>(unconfirmed)).toEqual([
+      expect.objectContaining({
+        id: comment.publicId,
+        reply_state: 'unconfirmed',
+        unconfirmed_reply: { text: 'Hi', at: expect.any(String) },
+      }),
+    ]);
+    const unanswered = await request({ method: 'GET', url: `${commentsPath()}?answered=none` });
+    expect(dataOf<CommentAnswer[]>(unanswered)).toEqual([]);
+
+    // A delete clears the unconfirmed reply with the row (CM4).
+    meta()
+      .delete(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}`)
+      .query(true)
+      .reply(200, { success: true });
+    const removed = await request({ method: 'DELETE', url: commentsPath(comment.publicId) });
+    expect(removed.statusCode, removed.body).toBe(204);
+    const [deleted] = await operatorQuery<
+      Array<{ unconfirmed_reply_at: Date | null; reply_check_at: Date | null }>
+    >`SELECT unconfirmed_reply_at, reply_check_at FROM app.instagram_comments WHERE public_id = ${comment.publicId}`;
+    expect(deleted).toEqual({ unconfirmed_reply_at: null, reply_check_at: null });
+  });
+
+  it('lists an unconfirmed second reply to a team-answered comment as unconfirmed, and answered=team without it (175)', async () => {
+    const answered = await insertComment();
+    const resent = await insertComment({ commentedAt: new Date(Date.now() - 30_000) });
+    await operatorQuery`
+      UPDATE app.instagram_comments SET reply_state = 'team', replied_at = now()
+      WHERE public_id IN (${answered.publicId}, ${resent.publicId})`;
+    await operatorQuery`
+      UPDATE app.instagram_comments
+      SET unconfirmed_reply_text = 'Second', unconfirmed_reply_at = now(),
+          reply_check_at = now() + interval '2 minutes'
+      WHERE public_id = ${resent.publicId}`;
+
+    const teamAnswered = await request({ method: 'GET', url: `${commentsPath()}?answered=team` });
+    expect(dataOf<CommentAnswer[]>(teamAnswered).map((comment) => comment.id)).toEqual([
+      answered.publicId,
+    ]);
+    const all = await request({ method: 'GET', url: commentsPath() });
+    expect(dataOf<CommentAnswer[]>(all)).toEqual([
+      expect.objectContaining({
+        id: answered.publicId,
+        reply_state: 'team',
+        unconfirmed_reply: null,
+      }),
+      expect.objectContaining({
+        id: resent.publicId,
+        reply_state: 'unconfirmed',
+        unconfirmed_reply: { text: 'Second', at: expect.any(String) },
+      }),
+    ]);
+    const bad = await request({ method: 'GET', url: `${commentsPath()}?answered=pending` });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('counts an unconfirmed reply an hour old as settled: it lists as its earlier state and a new reply is sent (175, 176, U-D25)', async () => {
+    const unanswered = await insertComment();
+    const teamAnswered = await insertComment({ commentedAt: new Date(Date.now() - 30_000) });
+    await operatorQuery`
+      UPDATE app.instagram_comments SET reply_state = 'team', replied_at = now() - interval '2 hours'
+      WHERE public_id = ${teamAnswered.publicId}`;
+    // Both kept unconfirmed 61 minutes ago and never settled (the settle duty did not run).
+    await operatorQuery`
+      UPDATE app.instagram_comments
+      SET unconfirmed_reply_text = 'Hi', unconfirmed_reply_at = now() - interval '61 minutes',
+          reply_check_at = now() + interval '2 minutes'
+      WHERE public_id IN (${unanswered.publicId}, ${teamAnswered.publicId})`;
+
+    const all = await request({ method: 'GET', url: commentsPath() });
+    expect(dataOf<CommentAnswer[]>(all)).toEqual([
+      expect.objectContaining({
+        id: unanswered.publicId,
+        reply_state: 'none',
+        unconfirmed_reply: null,
+      }),
+      expect.objectContaining({
+        id: teamAnswered.publicId,
+        reply_state: 'team',
+        unconfirmed_reply: null,
+      }),
+    ]);
+    const unconfirmed = await request({
+      method: 'GET',
+      url: `${commentsPath()}?answered=unconfirmed`,
+    });
+    expect(dataOf<CommentAnswer[]>(unconfirmed)).toEqual([]);
+    const none = await request({ method: 'GET', url: `${commentsPath()}?answered=none` });
+    expect(dataOf<CommentAnswer[]>(none).map((comment) => comment.id)).toEqual([
+      unanswered.publicId,
+    ]);
+    const team = await request({ method: 'GET', url: `${commentsPath()}?answered=team` });
+    expect(dataOf<CommentAnswer[]>(team).map((comment) => comment.id)).toEqual([
+      teamAnswered.publicId,
+    ]);
+
+    // A new reply is no longer refused: the old one is settled in the request, then Meta is called.
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${unanswered.instagramCommentId}/replies`)
+      .query(true)
+      .reply(200, { id: '17800000000000998' });
+    const reply = await request({
+      method: 'POST',
+      url: commentsPath(unanswered.publicId, 'replies'),
+      payload: { text: 'Hi again' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(reply.statusCode, reply.body).toBe(200);
+    expect(dataOf<CommentAnswer>(reply)).toMatchObject({
+      reply_state: 'team',
+      unconfirmed_reply: null,
+    });
+    expect(sent.isDone()).toBe(true);
+    const [stored] = await operatorQuery<
+      Array<{ unconfirmed_reply_at: Date | null; reply_check_at: Date | null }>
+    >`SELECT unconfirmed_reply_at, reply_check_at FROM app.instagram_comments WHERE public_id = ${unanswered.publicId}`;
+    expect(stored).toEqual({ unconfirmed_reply_at: null, reply_check_at: null });
   });
 
   it('refuses a blank or too-long reply (400 text) and a reply without its key (422)', async () => {

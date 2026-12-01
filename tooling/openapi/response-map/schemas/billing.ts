@@ -297,7 +297,12 @@ export const entitlementsSchema = {
           ...entitlementLimitSchema,
           properties: {
             ...entitlementLimitSchema.properties,
-            resets_on: { type: 'string', format: 'date', description: 'The 1st of next month.' },
+            resets_on: {
+              type: 'string',
+              format: 'date',
+              description:
+                "When the DM count starts again — the next 1st, or the billing period's end with billing-period counting.",
+            },
           },
           required: ['used', 'limit', 'resets_on'],
         },

@@ -85,6 +85,11 @@ export interface GitCommand {
   readonly input?: string | undefined;
   /** Kill git after this many milliseconds — for a network call (`ls-remote`). */
   readonly timeoutMilliseconds?: number | undefined;
+  /**
+   * A throwaway index for this call (`GIT_INDEX_FILE`), set after the inherited one is removed — the
+   * green-run stamp hashes the working tree through it without touching the real index.
+   */
+  readonly indexFile?: string | undefined;
 }
 
 /** How a {@link tryGit} call went: `ok` when git exited 0, and its output. */
@@ -104,7 +109,10 @@ function runGit(command: GitCommand) {
     timeout: command.timeoutMilliseconds,
     encoding: 'utf8',
     maxBuffer: GIT_OUTPUT_LIMIT_BYTES,
-    env: gitEnvironmentWithoutInheritedRepository(),
+    env: {
+      ...gitEnvironmentWithoutInheritedRepository(),
+      ...(command.indexFile === undefined ? {} : { GIT_INDEX_FILE: command.indexFile }),
+    },
   });
 }
 
@@ -171,6 +179,29 @@ export function changedSince(options: {
   })
     .split('\n')
     .filter((file) => file.trim() !== '');
+}
+
+/**
+ * The files the working tree changes since its merge base with `base`: committed, staged, unstaged
+ * and untracked (not ignored) — what a test run on this checkout tests.
+ *
+ * @remarks
+ * The one list `pnpm test:select` and `pnpm ci:local --selected` measure. Unlike
+ * {@link changedSince} (the pushed commits), it counts uncommitted work too.
+ *
+ * Failure modes: throws as {@link git} does — an unknown `base` included.
+ */
+export function changedInWorkingTree(options: {
+  readonly base: string;
+  readonly cwd?: string | undefined;
+}): string[] {
+  const mergeBase = git({ args: ['merge-base', 'HEAD', options.base], cwd: options.cwd });
+  const tracked = git({
+    args: ['diff', '--name-only', '--no-renames', mergeBase],
+    cwd: options.cwd,
+  });
+  const untracked = git({ args: ['ls-files', '--others', '--exclude-standard'], cwd: options.cwd });
+  return `${tracked}\n${untracked}`.split('\n').filter((file) => file.trim() !== '');
 }
 
 /**

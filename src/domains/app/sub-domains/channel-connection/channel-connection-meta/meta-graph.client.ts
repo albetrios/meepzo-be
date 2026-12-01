@@ -689,6 +689,18 @@ export interface InstagramMentionGraphText {
   permalink: string | null;
   /** The media's type, lower case (a caption mention only). */
   mediaType: string | null;
+  /**
+   * The writer's Instagram user id — the caption's `owner.id`, the comment's `from.id`
+   * (change-instagram-ux-polish MN1, ⚠️ unverified, owner test EO1); `null` when Meta sent none or
+   * one that is not digits (the shared `INSTAGRAM_ID_*` rule).
+   */
+  authorInstagramUserId: string | null;
+}
+
+/** The `id` of a Graph object field (`owner`, `from`) when it is an Instagram id (digits), else `null`. */
+function readAnswerInstagramId(value: unknown): string | null {
+  const id = readAnswerText(readAnswerObject(value).id);
+  return id !== null && INSTAGRAM_ID_REGEX.test(id) ? id : null;
 }
 
 /** A Graph time as a `Date`, or `null` when absent or unreadable. */
@@ -704,7 +716,9 @@ function readAnswerTime(value: unknown): Date | null {
  * feat-instagram-engage IM2) — once, at intake.
  *
  * @remarks
- * - **Algorithm:** one call asking `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type}`.
+ * - **Algorithm:** one call asking
+ *   `mentioned_media.media_id({media_id}){caption,username,timestamp,permalink,media_type,owner{id}}` —
+ *   `owner{id}` names the writer (change-instagram-ux-polish MN1).
  * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_media` → `null` (Meta gave
  *   nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
@@ -729,7 +743,7 @@ export async function readInstagramMentionedMedia({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
-      fields: `mentioned_media.media_id(${instagramMediaId}){caption,username,timestamp,permalink,media_type}`,
+      fields: `mentioned_media.media_id(${instagramMediaId}){caption,username,timestamp,permalink,media_type,owner{id}}`,
     },
     requestId,
     recordUsage,
@@ -742,6 +756,7 @@ export async function readInstagramMentionedMedia({
     timestamp: readAnswerTime(media.timestamp),
     permalink: readAnswerText(media.permalink),
     mediaType: readAnswerText(media.media_type)?.toLowerCase() ?? null,
+    authorInstagramUserId: readAnswerInstagramId(media.owner),
   };
 }
 
@@ -750,15 +765,18 @@ export async function readInstagramMentionedMedia({
  * feat-instagram-engage IM2) — once, at intake.
  *
  * @remarks
- * - **Algorithm:** one call asking `mentioned_comment.comment_id({comment_id}){text,username,timestamp}`.
+ * - **Algorithm:** one call asking
+ *   `mentioned_comment.comment_id({comment_id}){text,username,timestamp,from{id,username}}` —
+ *   `from` names the writer (change-instagram-ux-polish MN1); `username`, else `from.username`.
  * - **Failure modes:** `MetaGraphApiError`; an answer without `mentioned_comment` → `null` (Meta
  *   gave nothing, so the intake stores the mention not read — fix-instagram-automation-test-run IA5).
  * - **Side effects:** one Instagram call.
  * - **Notes:** ⚠️ unverified against Meta (owner test EO1); the caller fails open. Meta's page
  *   (`ig-user/mentioned_comment`, read 2026-11-29; contract fixture `mentioned-comment.success`, IA6)
- *   documents `id`, `like_count`, `media`, `text`, `timestamp` — **not `username`**: unverified, so
- *   `username` likely always reads `null` and a comment @mention links no contact (no mention run
- *   starts for it); the real-account re-test (R19) settles it.
+ *   documents `id`, `like_count`, `media`, `text`, `timestamp` — **not `username`** (nor `from`):
+ *   unverified, so `username` likely always reads `null` and the writer rests on `from{id,username}`
+ *   (MN1) — without it a comment @mention links no contact (no mention run starts for it); the
+ *   real-account re-test (R19) settles it.
  */
 export async function readInstagramMentionedComment({
   encryptedAccessToken,
@@ -775,7 +793,7 @@ export async function readInstagramMentionedComment({
     encryptedAccessToken,
     path: encodeURIComponent(instagramUserId),
     query: {
-      fields: `mentioned_comment.comment_id(${instagramCommentId}){text,username,timestamp}`,
+      fields: `mentioned_comment.comment_id(${instagramCommentId}){text,username,timestamp,from{id,username}}`,
     },
     requestId,
     recordUsage,
@@ -784,10 +802,12 @@ export async function readInstagramMentionedComment({
   const comment = answer.mentioned_comment;
   return {
     text: readAnswerText(comment.text),
-    username: readAnswerText(comment.username),
+    username:
+      readAnswerText(comment.username) ?? readAnswerText(readAnswerObject(comment.from).username),
     timestamp: readAnswerTime(comment.timestamp),
     permalink: null,
     mediaType: null,
+    authorInstagramUserId: readAnswerInstagramId(comment.from),
   };
 }
 
@@ -1068,6 +1088,60 @@ export async function listInstagramMediaComments(
   });
   if (!Array.isArray(answer.data)) {
     throw buildMetaGraphMalformedAnswerError({ operation: '/comments', missing: 'data' });
+  }
+  const items = answer.data.filter(
+    (item): item is InstagramCommentGraphItem =>
+      typeof item === 'object' &&
+      item !== null &&
+      readAnswerId((item as InstagramCommentGraphItem).id) !== null,
+  );
+  const hasNextPage = readAnswerText(answer.paging?.next) !== null;
+  const afterCursor = readAnswerText(answer.paging?.cursors?.after);
+  return { items, nextCursor: hasNextPage ? afterCursor : null };
+}
+
+/** The fields of a comment's replies read (change-instagram-ux-polish CM3). */
+const INSTAGRAM_COMMENT_REPLY_FIELDS = 'id,text,timestamp,username,from';
+
+/** Options of {@link listInstagramCommentReplies}. */
+export interface ListInstagramCommentRepliesOptions extends MetaGraphCallTracing {
+  encryptedAccessToken: string;
+  /** Meta's id of the comment whose replies are read. */
+  instagramCommentId: string;
+  /** Meta's `after` cursor from the previous page. */
+  after?: string | undefined;
+}
+
+/**
+ * Lists one page of a comment's replies (`GET /{comment_id}/replies`, change-instagram-ux-polish
+ * CM3, WC-5) — the reply settle's read of whether a team reply Meta did not answer was posted.
+ *
+ * @remarks
+ * - **Algorithm:** `GET /v27.0/{comment_id}/replies?fields=id,text,timestamp,username,from&limit=50
+ *   &after=…` with the token in the `Authorization` header; items without an id are dropped.
+ * - **Failure modes:** `MetaGraphApiError` (`auth`, `throttled`, `refused`, `outage`); no `data`
+ *   list → `outage`.
+ * - **Side effects:** one Instagram call, read only; the usage recorder's write after it.
+ * - **Notes:** ⚠️ unverified against Meta (routes-final CMQ1, K7 — the D64 class): whether the
+ *   account's own reply is listed with `from` and `text`; the caller reads a refusal as "not found".
+ *   `nextCursor` only when Meta has `paging.next`.
+ */
+export async function listInstagramCommentReplies(
+  options: ListInstagramCommentRepliesOptions,
+): Promise<InstagramGraphPage<InstagramCommentGraphItem>> {
+  const answer = await callMetaGraphWithToken<InstagramGraphListAnswer>({
+    encryptedAccessToken: options.encryptedAccessToken,
+    path: `${encodeURIComponent(options.instagramCommentId)}/replies`,
+    query: {
+      fields: INSTAGRAM_COMMENT_REPLY_FIELDS,
+      limit: String(INSTAGRAM_COMMENT_PAGE_SIZE),
+      after: options.after,
+    },
+    requestId: options.requestId,
+    recordUsage: options.recordUsage,
+  });
+  if (!Array.isArray(answer.data)) {
+    throw buildMetaGraphMalformedAnswerError({ operation: '/replies', missing: 'data' });
   }
   const items = answer.data.filter(
     (item): item is InstagramCommentGraphItem =>

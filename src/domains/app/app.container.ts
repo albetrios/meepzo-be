@@ -73,6 +73,10 @@ import {
 import { INSTAGRAM_MISSED_COMMENT_CHECK_JOB_NAME } from './sub-domains/instagram-webhook/workers/instagram-missed-comment-check.constants.js';
 import { INSTAGRAM_INSIGHT_SNAPSHOT_JOB_NAME } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
 import { createInstagramInsightSnapshotTaskHandler } from './sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.processor.js';
+import { INSTAGRAM_MENTION_TEXT_REREAD_JOB_NAME } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.constants.js';
+import { createInstagramMentionTextRereadTaskHandler } from './sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.js';
+import { INSTAGRAM_COMMENT_REPLY_SETTLE_JOB_NAME } from './sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.constants.js';
+import { createInstagramCommentReplySettleTaskHandler } from './sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.processor.js';
 import {
   createInstagramMissedCommentCheckTaskHandler,
   lookForMissedComments,
@@ -557,8 +561,9 @@ function createInstagramSendingStatusService({
  *
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only. Meta's 190 on a media
- * read breaks the account's connection through the connection (MC11, R4's `markConnectionBroken`).
- * The callback service's lane port is 6's lane service (R18), so Meta's callbacks stop the reached
+ * read breaks the account's connection through the connection (MC11, R4's `markConnectionBroken`);
+ * each media read records the connection's Meta usage and waits on its pace through the usage
+ * service (change-instagram-ux-polish MD4). The callback service's lane port is 6's lane service (R18), so Meta's callbacks stop the reached
  * accounts' lanes as route 8 does; the sixth is the callbacks' team-alert path (R53).
  */
 function createInstagramMediaAndErasureServices(options: {
@@ -572,11 +577,14 @@ function createInstagramMediaAndErasureServices(options: {
   conversationErasureService: InstagramConversationErasureService;
   /** Our day counts by post (feat-instagram-insights IN5): routes 186–187's "DMs started". */
   dmsStartedReader: InstagramInsightDmsStartedReader;
+  /** The connection's Meta usage (change-instagram-ux-polish MD4): the live reads' pace and recorder. */
+  usageService: ChannelConnectionUsageService;
 }) {
   const instagramMediaService = new InstagramMediaService(
     new InstagramMediaRepository(),
     options.instagramAccountService,
     options.channelConnectionService,
+    options.usageService,
   );
   // Routes 180–181 (feat-instagram-engage § 2): the stored mentions and the live tagged media.
   const instagramMentionService = new InstagramMentionService(
@@ -1076,8 +1084,10 @@ function createInstagramSendWork(
 
 /**
  * Intake's tasks on the Meta-calling `instagram-tasks` (§ 5, S11, P93; WC-26, WC-41, WC-43): the
- * new contact's profile read (R38), one account's missed-comment look (R39), its past-comments read
- * and its "my next post" linking (R41) — by job name.
+ * new contact's profile read (R38), one account's missed-comment look (R39), its daily insight
+ * snapshot, a mention's text read again (change-instagram-ux-polish WC-4), an unconfirmed public
+ * reply's settle read (WC-5), its past-comments read and its "my next post" linking (R41) — by job
+ * name.
  *
  * @remarks
  * Notes: split out of {@link createInstagramSendWork} to keep it short; wiring only.
@@ -1112,6 +1122,29 @@ function createInstagramIntakeTaskHandlers(
         instagramInsightService: container.instagramInsightService,
         instagramMediaService: container.instagramMediaService,
         automationService: container.automationService,
+      },
+    }),
+    // One mention's text read again (change-instagram-ux-polish WC-4, R3) — at most 3 tries.
+    [INSTAGRAM_MENTION_TEXT_REREAD_JOB_NAME]: createInstagramMentionTextRereadTaskHandler({
+      services: {
+        instagramAccountService: container.instagramAccountService,
+        instagramSendAccessService: container.instagramSendAccessService,
+        channelAccountService: container.channelAccountService,
+        contactService: container.contactService,
+        instagramMentionService: container.instagramMentionService,
+        instagramWebhookEventService: container.instagramWebhookEventService,
+      },
+    }),
+    // One unconfirmed public reply read back (change-instagram-ux-polish WC-5, R4) — up to 3 reads.
+    [INSTAGRAM_COMMENT_REPLY_SETTLE_JOB_NAME]: createInstagramCommentReplySettleTaskHandler({
+      services: {
+        instagramAccountService: container.instagramAccountService,
+        instagramSendAccessService: container.instagramSendAccessService,
+        breakPort: {
+          markConnectionBroken: (input) =>
+            container.channelConnectionService.markConnectionBroken(input),
+        },
+        instagramCommentService: container.instagramCommentService,
       },
     }),
     // One account's past-comments read (WC-41, R41) — the automation's read row, Instagram's reads.
@@ -1439,6 +1472,7 @@ export function createAppContainer({
     channelConnectionTokenService,
     channelAccountService,
     lanePort: sending.instagramSendLaneService,
+    usageService: sending.channelConnectionUsageService,
   });
   const sendAccess = createSendAccessServices({
     instagramAccountService,

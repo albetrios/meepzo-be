@@ -303,6 +303,16 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → an event whose job was lost (a Redis refusal at the receiver, a crash) waits longer before it is picked up.
 - **Last reviewed**: 2026-11-22
 
+## INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES
+
+- **Value**: 2 minutes
+- **Source**: [src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts](src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts) (domain-local constant)
+- **Rationale**: Intake runs chat and Live events at priority 1 and comments at 5 (10 for a flooded account or a past-comments read, `INSTAGRAM_INTAKE_PRIORITY`), so taps and typed answers never wait behind comments — but a steady stream of DM intake jobs could leave a comment job waiting for minutes (fix-instagram-pipeline-tuning T3, P-D7). The every-minute stuck-event pick-up raises a waiting comment intake job at the comments' normal priority (5) added longer ago than this to priority 1, at the head of that priority — never a flooded account's or past-comments job at 10, which is the flood protection that keeps one busy account from crowding out the others (P-D12): DMs still go first under normal load, and a comment waits at most about this long plus one pick-up minute behind a DM flood.
+- **Consequences of change**:
+  - Decreasing → comments jump ahead of DMs sooner; under a flood more comment jobs (each up to `INSTAGRAM_WEBHOOK_EVENTS_PER_JOB` events) run before waiting DMs.
+  - Increasing → comments wait longer behind a DM stream before the pick-up raises them.
+- **Last reviewed**: 2026-12-01
+
 ## INSTAGRAM_WEBHOOK_EVENTS_PER_JOB
 
 - **Value**: 25 events
@@ -683,3 +693,73 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Decreasing → an owner who left the picker for a few days logs in again.
   - Increasing → unused Meta tokens stay live longer.
 - **Last reviewed**: 2026-11-26
+
+## INSTAGRAM_SENDING_REPAIR_CONCURRENCY
+
+- **Value**: 25 jobs at once in one process
+- **Source**: [src/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.constants.ts](src/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.constants.ts)
+- **Rationale**: The repair worker gives every scheduler on `instagram-sending-repair` its own job place (feat-instagram-dm-sending P94, the R47 × R48 merge) — the month wake and the plan-stop backup, the three watches, the nineteen every-minute repair duties (change-instagram-ux-polish added the mention text repair and the reply settle) and the canary — so a duty working its 40 s budget never holds another back, the 10-second outage watch above all. The places hold no Postgres: every database unit waits for a slot of the `instagram-database` limiter.
+- **Consequences of change**:
+  - A duty added to or removed from the repair queue changes this number — `scheduler.unit.test.ts` pins it to the queue's scheduler count.
+  - Decreasing below the scheduler count → a long duty delays the others (and the outage watch).
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS
+
+- **Value**: 3 seconds between two neighbouring repair duties' starts (duty index × 3 s — seconds 0–54 for the nineteen)
+- **Source**: [src/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.ts](src/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.ts) (domain-local constant; `instagramSendRepairDutyCron` builds each duty's six-field cron `<offset> * * * * *`)
+- **Rationale**: The nineteen every-minute repair duties all started at second 0 and asked for the same three `instagram-database` limiter slots at once, at a class above DM sends and intake (fix-instagram-pipeline-tuning T2, P-D6). A stable offset per duty — its index in `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` — spreads those asks over the minute while each duty still runs once a minute at the same second.
+- **Consequences of change**:
+  - Increasing → at 4 s the nineteenth duty would start past second 59; `instagramSendRepairDutyCron` refuses an offset past the minute, so a larger gap needs fewer duties (3 s fits twenty).
+  - Decreasing → the starts bunch up again toward second 0.
+  - Reordering `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` moves the duties' seconds — `scheduler.unit.test.ts` pins them.
+- **Last reviewed**: 2026-12-01
+
+## INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT / INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES
+
+- **Value**: 3 reads at +2, +6 and +15 minutes after the reply; an uncounted wait of 5 minutes; a 60-minute cap
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts)
+- **Rationale**: A team reply (route 176) Meta did not answer is kept `unconfirmed` and never re-sent (change-instagram-ux-polish CM1–CM3, U-D10); the `repair-comment-reply-settle` duty reads the comment's replies up to three times over about 15 minutes to catch Meta's late publish (found → answered by the team, not found three times → its earlier state). Meta down, busy or the pace at `wait` moves a read on 5 minutes without counting (also the claim's hold, so a lost task comes due again); past the hour the reply counts as settled wherever it is read, so an outage never keeps a second reply refused (`409 instagram_comment_reply_unconfirmed`) for long.
+- **Consequences of change**:
+  - The `chk_instagram_comments_reply_check_count` CHECK holds the count (a forward migration).
+  - More or later reads → more Meta reads per silent reply and a longer `unconfirmed` window; a shorter cap → a late publish may settle as not posted.
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS
+
+- **Value**: 60 seconds
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts)
+- **Rationale**: Two team members replying to the same comment at the same moment with different idempotency keys could both post (fix-instagram-pipeline-tuning T4, P-D8). Route 176 holds a per-comment Redis lock over its whole write — from before the comment is read and its unconfirmed check until the row is saved (P-D13), so a reply arriving right after a maybe-sent one reads it as unconfirmed. The locked section is the Meta Graph call (10 s timeout, no retry) plus a handful of database statements each capped at 5 s (the HTTP statement timeout); 60 s covers that worst case and a slow release (30 s did not once the save moved inside). The lock is released in a `finally` as soon as the row is saved, so the TTL only matters for a process that died holding it. A second reply while it is held is `409 instagram_comment_reply_in_progress`; a transient Redis error → the reply goes ahead (fail open; the release is still tried).
+- **Consequences of change**:
+  - Shorter than the locked section → a second reply could pass while the first is still with Meta or being saved.
+  - Longer → after a crash mid-write the comment refuses new replies until the lock expires.
+- **Last reviewed**: 2026-12-01
+
+## INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT / INSTAGRAM_MENTION_TEXT_REREAD_AFTER_MINUTES / INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES
+
+- **Value**: 3 more reads at +15 minutes, +2 hours and +24 hours after the mention; a 15-minute uncounted hold
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.constants.ts)
+- **Rationale**: A mention whose intake read failed is stored without its text (change-instagram-ux-polish MN4, U-D12); the `repair-mention-text-reread` duty (only while `SENDING_ENABLED`) reads Meta again past a short outage, a long one and a day, within the 90-day keep, then gives up and the list shows "open on Instagram". Meta's usage at 80 % (`INSTAGRAM_MENTION_TEXT_REREAD_USAGE_STOP_PERCENT`, the missed-comment look's line) moves a read on 15 minutes uncounted, so DMs always win.
+- **Consequences of change**:
+  - The `chk_instagram_mentions_text_reread_count` CHECK holds the count (a forward migration).
+  - Increasing → more background Meta calls per blank mention; shorter spacing → fewer outages ridden out.
+- **Last reviewed**: 2026-11-30
+
+## INSTAGRAM_INSIGHT_CATCH_UP_DAYS / INSTAGRAM_INSIGHT_CATCH_UP_USAGE_STOP_PERCENT
+
+- **Value**: 7 ended days; stop at 80 % Meta usage
+- **Source**: [src/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.ts)
+- **Rationale**: After the day's snapshot the daily task fills the account's missed days among the last 7 ended days, oldest first, only later than its first snapshot (change-instagram-ux-polish IS5, U-D8 — replacing "a day still missing is a gap"); a post's missed day stays a gap. The catch-up stops at the missed-comment look's 80 % line, below the senders' wait.
+- **Consequences of change**:
+  - `1` turns the catch-up off (yesterday is the task's own day) — the switch if Meta answers no past day (owner test NO1).
+  - A wider window → more background Meta reads after an outage.
+- **Last reviewed**: 2026-11-30
+
+## FAST_LANE_SETTINGS.contactHeldWakeMax
+
+- **Value**: 20 messages
+- **Source**: [src/domains/app/sub-domains/instagram-sending/instagram-sending.constants.ts](src/domains/app/sub-domains/instagram-sending/instagram-sending.constants.ts)
+- **Rationale**: "Wake a contact's held messages" (fix-instagram-automation-test-run SN7) — a released conversation, route 159 clearing the holder, the idle release — promotes her oldest waiting fast messages at once and wakes the account's lanes; the rest go on their own delay or the repair.
+- **Consequences of change**:
+  - Increasing → a longer wake after each release; decreasing → more of her held messages wait for their own delay.
+- **Last reviewed**: 2026-11-30

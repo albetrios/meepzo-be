@@ -2,7 +2,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
+import { ConflictError, NotFoundError, fieldValidationError } from '@/shared/errors/index.js';
 import type {
   ChannelAutomationHideInput,
   ChannelCommentHidePort,
@@ -30,13 +30,28 @@ import {
 } from '@/domains/app/sub-domains/instagram-sending/instagram-send-error.util.js';
 import type { InstagramOutgoingMessageChannel } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
-import { INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS } from './instagram-comment.constants.js';
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import {
+  INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES,
+  INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT,
+  INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
+  INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS,
+  INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS,
+} from './instagram-comment.constants.js';
+import {
+  RedisLockUnavailableError,
+  withRedisLock,
+} from '@/infrastructure/cache/redis-lock.util.js';
 import {
   createWorkerInstagramCommentRepository,
   InstagramCommentRepository,
+  type InstagramCommentReplyCheckRow,
+  type InstagramCommentReplyCheckTarget,
+  UNCONFIRMED_REPLY_CLEARED,
   type InstagramCommentViewRow,
 } from './instagram-comment.repository.js';
 import {
+  openUnconfirmedReplyAt,
   serializeInstagramComment,
   withoutMediaThumbnail,
 } from './instagram-comment.serializer.js';
@@ -46,6 +61,8 @@ import type {
   InstagramCommentOutput,
   InstagramCommentPageOutput,
   InstagramCommentRecorder,
+  InstagramCommentReplyCheckAnswer,
+  InstagramCommentReplyCheckRecord,
   InstagramCommentReplyInput,
   InstagramCommentTarget,
   InstagramWebhookCommentInput,
@@ -54,8 +71,12 @@ import type {
 /**
  * Meta's answers that mean "Meta is down, busy or refused for a reason of its own": `503
  * instagram_unavailable`, nothing changed (routes-final § 1.9, K4).
+ *
+ * @remarks
+ * Notes: the reply settle reads them as "not read" — tried again in 5 minutes, not counted
+ * (change-instagram-ux-polish CM3).
  */
-const UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
+export const INSTAGRAM_COMMENT_META_UNAVAILABLE_GROUPS: ReadonlySet<string> = new Set([
   'never_connected',
   'no_answer',
   'try_later',
@@ -80,6 +101,52 @@ const MAYBE_DELIVERED_GROUPS: ReadonlySet<string> = new Set(['no_answer']);
  */
 export function instagramCommentNotFoundError(): NotFoundError {
   return new NotFoundError('Instagram comment').withReason('instagram_comment_not_found');
+}
+
+/**
+ * `409 instagram_comment_reply_unconfirmed` (change-instagram-ux-polish CM4): a new reply while the
+ * comment's last team reply is still unconfirmed — refused before any Meta call.
+ *
+ * @remarks
+ * Notes: a state conflict (`docs/reference/api/response-codes.md`); it passes once the settle task
+ * confirms or clears the reply (about 15 minutes, at most an hour). The same idempotency key replays
+ * the first answer instead. Detail `errors:instagramCommentReplyUnconfirmed`.
+ */
+export function instagramCommentReplyUnconfirmedError(): ConflictError {
+  return new ConflictError('errors:instagramCommentReplyUnconfirmed').withReason(
+    'instagram_comment_reply_unconfirmed',
+  );
+}
+
+/**
+ * `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8, P-D13): another
+ * reply to the same comment is in progress right now (with Meta, or its answer being saved) — refused
+ * before any Meta call.
+ *
+ * @remarks
+ * Notes: a state conflict (`docs/reference/api/response-codes.md`) that passes within seconds, once
+ * the first reply's Meta call answered and its row was saved. The same idempotency key replays its first answer instead.
+ * Detail `errors:instagramCommentReplyInProgress`.
+ */
+export function instagramCommentReplyInProgressError(): ConflictError {
+  return new ConflictError('errors:instagramCommentReplyInProgress').withReason(
+    'instagram_comment_reply_in_progress',
+  );
+}
+
+/**
+ * The Redis key of a comment's reply lock (T4): `app:instagram_comment_reply_lock:<org_…>:<igco_…>`
+ * — the organization from the verified scope and the comment's public id; ioredis prepends the
+ * deployment prefix.
+ */
+function instagramCommentReplyLockKey({
+  organizationPublicId,
+  commentPublicId,
+}: {
+  organizationPublicId: string;
+  commentPublicId: string;
+}): string {
+  return `app:instagram_comment_reply_lock:${organizationPublicId}:${commentPublicId}`;
 }
 
 /**
@@ -121,7 +188,8 @@ export interface InstagramCommentServiceDependencies {
  * What a write did — the controller audits only a change.
  *
  * @remarks
- * Notes: `changed` is `false` for a repeat (no Meta call) and for a reply Meta may have taken.
+ * Notes: `changed` is `false` for a repeat (no Meta call) and for a reply Meta may have taken (kept
+ * unconfirmed, CM1 — the settle task confirms it).
  */
 export interface InstagramCommentWriteResult {
   comment: InstagramCommentOutput;
@@ -132,9 +200,19 @@ export interface InstagramCommentWriteResult {
 /** How one write calls Meta and what it then saves on the row. */
 interface CommentWrite {
   channel: InstagramOutgoingMessageChannel;
-  /** Route 176: a maybe-sent answer is `200` and Meta refusing the text is `400`. */
-  isReply?: boolean;
+  /**
+   * Route 176: a maybe-sent answer is `200` with the reply kept unconfirmed (CM1), a comment with an
+   * unconfirmed reply refused `409` (CM4), and Meta refusing the text is `400`.
+   */
+  reply?: UnconfirmedReply;
   call: (options: MetaCallOptions) => Promise<unknown>;
+}
+
+/** The reply route 176 sends — kept as unconfirmed when Meta does not answer (CM1). */
+interface UnconfirmedReply {
+  text: string;
+  /** The replying user's internal id; `null` for an API key. */
+  userId: number | null;
 }
 
 /** What every comment call to Meta takes. */
@@ -171,8 +249,11 @@ type MetaCallOutcome =
  *   179); Meta down or busy `503`; Meta refusing the reply's text `400` (field `text`); any other
  *   refusal `503` — nothing changed.
  * - **Side effects:** Meta's reply, hide, unhide or delete; the row's reply, hide or delete state.
- * - **Notes:** a reply Meta may have taken (`no_answer`) answers `200` with the row unchanged — the
- *   idempotency key replays it, so it is never sent twice. Comment text never reaches a log (K2).
+ * - **Notes:** a reply Meta may have taken (`no_answer`) is kept as unconfirmed and answers `200`
+ *   with the comment `unconfirmed` (change-instagram-ux-polish CM1) — the idempotency key replays it,
+ *   so it is never sent twice, a new key is refused `409 instagram_comment_reply_unconfirmed` until
+ *   the settle task (`workers/instagram-comment-reply-settle.processor.ts`) confirms or clears it
+ *   (CM3, CM4). Comment text never reaches a log (K2).
  *   The automation's hide reaches the row through {@link InstagramCommentService.recordAutomationHide}
  *   (no Meta call: the sender already hid it), so route 178 then unhides it on Meta.
  */
@@ -229,9 +310,11 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
    * Replies publicly under the comment (route 176) and marks it answered by the team.
    *
    * @remarks
-   * Algorithm: the write guards (class remarks), Meta's `POST /{comment_id}/replies`, then
-   * `reply_state` `team`, `replied_at` and the replying user. Failure modes: class remarks; a
-   * maybe-sent reply answers `200` with the row unchanged. Side effects: Meta's reply, the row.
+   * Algorithm: the write guards (class remarks) — a comment whose last reply is still unconfirmed
+   * `409 instagram_comment_reply_unconfirmed` before Meta (CM4) — Meta's `POST
+   * /{comment_id}/replies`, then `reply_state` `team`, `replied_at` and the replying user. Failure
+   * modes: class remarks; a maybe-sent reply is kept unconfirmed and answers `200` with the comment
+   * `unconfirmed` (CM1). Side effects: Meta's reply, the row.
    */
   async replyToComment({
     caller,
@@ -252,7 +335,7 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       isAlreadyDone: () => false,
       write: {
         channel: 'comment_reply',
-        isReply: true,
+        reply: { text: input.text, userId: repliedByUserId },
         call: (options) => this.metaClient.reply({ ...options, text: input.text }),
       },
       change: () => ({
@@ -329,7 +412,8 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       target,
       isAlreadyDone: () => false,
       write: { channel: 'comment_reply', call: (options) => this.metaClient.delete(options) },
-      change: () => ({ deleted_at: new Date() }),
+      // A delete clears an unconfirmed reply with the row (CM4).
+      change: () => ({ deleted_at: new Date(), ...UNCONFIRMED_REPLY_CLEARED }),
       goneIsDone: true,
     });
   }
@@ -360,6 +444,91 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
           : [...input.text].slice(0, INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS).join(''),
       commented_at: input.commentedAt,
     });
+  }
+
+  /**
+   * The comment the reply settle's task works on (change-instagram-ux-polish CM3), still due at the
+   * try and the claim it was handed — `null` when gone, deleted, settled, erased, moved on or taken
+   * by a later claim (its `reply_check_at` no longer the handed hold end).
+   *
+   * @remarks
+   * Algorithm: one read by public id in the task's organization unit. Failure modes: a database
+   * error propagates. Side effects: none.
+   */
+  async findDueReplyCheck({
+    databaseHandle,
+    organizationId,
+    commentPublicId,
+    replyCheckCount,
+    heldUntil,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    organizationId: number;
+    commentPublicId: string;
+    replyCheckCount: number;
+    /** The handing claim's hold end — a later claim took the row when it differs. */
+    heldUntil: Date;
+  }): Promise<InstagramCommentReplyCheckRow | null> {
+    const row = await createWorkerInstagramCommentRepository(databaseHandle).findReplyCheck({
+      organizationId,
+      commentPublicId,
+    });
+    if (row === null || row.deleted_at !== null || row.reply_check_at === null) return null;
+    if (row.unconfirmed_reply_at === null) return null;
+    if (row.reply_check_at.getTime() !== heldUntil.getTime()) return null;
+    return row.reply_check_count === replyCheckCount ? row : null;
+  }
+
+  /**
+   * Records what one settle read found (CM3): found → answered by the team (Meta's time, the
+   * unconfirmed reply's user), the unconfirmed reply cleared; not found → counted, the next read due
+   * +6, then +15 minutes after the reply, cleared after the third; not read → read again in 5
+   * minutes, not counted; gone → the comment marked deleted; given up → cleared. Every next read is
+   * capped at 1 hour after the reply (then cleared as not found).
+   *
+   * @remarks
+   * Algorithm: one guarded update (the try and the reply's send time as handed). Failure modes: a
+   * database error propagates (the task's retry; the claim's hold brings the comment due again). Side
+   * effects: one `app.instagram_comments` update. Never posts anything (B:55); the reply's text never
+   * reaches a log (K6).
+   */
+  async recordReplyCheck({
+    databaseHandle,
+    target,
+    answer,
+  }: {
+    databaseHandle: WorkerDatabaseHandle;
+    target: InstagramCommentReplyCheckTarget;
+    answer: InstagramCommentReplyCheckAnswer;
+  }): Promise<InstagramCommentReplyCheckRecord> {
+    const repository = createWorkerInstagramCommentRepository(databaseHandle);
+    switch (answer.kind) {
+      case 'found':
+        return (await repository.settleReplyFound({ target, repliedAt: answer.repliedAt }))
+          ? 'confirmed'
+          : 'stale';
+      case 'not_found': {
+        const readNumber = target.replyCheckCount + 1;
+        const afterReplyMinutes =
+          readNumber >= INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT
+            ? null
+            : (INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES[readNumber] ?? null);
+        return repository.countReplyCheckMiss({ target, afterReplyMinutes });
+      }
+      case 'not_read':
+        return repository.moveReplyCheck({
+          target,
+          retryMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
+        });
+      case 'gone':
+        return (await repository.clearReplyCheck({ target, isDeleted: true }))
+          ? 'deleted'
+          : 'stale';
+      case 'given_up':
+        return (await repository.clearReplyCheck({ target, isDeleted: false }))
+          ? 'cleared'
+          : 'stale';
+    }
   }
 
   /**
@@ -416,13 +585,47 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       scope,
       channelAccountPublicId: target.channelAccountPublicId,
     });
-    const comment = await this.readLiveComment({ scope, access, target });
-    if (isAlreadyDone(comment)) {
+    const readCallAndSave = () =>
+      this.readCallAndSave({ caller, access, target, isAlreadyDone, write, change, goneIsDone });
+    if (write.reply === undefined) return readCallAndSave();
+    return this.withReplyLock({ scope, target, fn: readCallAndSave });
+  }
+
+  /**
+   * The write's locked part (for a reply, everything under the comment's reply lock): the comment
+   * read, the unconfirmed check, one Meta call and the row saved.
+   */
+  private async readCallAndSave({
+    caller,
+    access,
+    target,
+    isAlreadyDone,
+    write,
+    change,
+    goneIsDone,
+  }: {
+    caller: InstagramCommentCaller;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    isAlreadyDone: (comment: InstagramCommentViewRow) => boolean;
+    write: CommentWrite;
+    change: () => CommentChange;
+    goneIsDone: boolean;
+  }): Promise<InstagramCommentWriteResult> {
+    const { scope } = caller;
+    const liveComment = await this.readLiveComment({ scope, access, target });
+    if (isAlreadyDone(liveComment)) {
       return {
-        comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: comment })),
+        comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: liveComment })),
         changed: false,
       };
     }
+    // A second reply while the last one may still be on Instagram (CM4) — read under the lock, so
+    // a reply that held it just before has already kept its maybe-sent reply (P-D13).
+    const comment =
+      write.reply === undefined
+        ? liveComment
+        : await this.settleExpiredUnconfirmedReply({ scope, access, target, comment: liveComment });
     const encryptedAccessToken = await this.readGuardedToken({ scope, access });
     const outcome = await this.callMeta({
       scope,
@@ -437,9 +640,12 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
     });
     if (outcome.kind === 'error') throw outcome.error;
     if (outcome.kind === 'maybe') {
-      return { comment: await this.answerUnchanged({ scope, comment }), changed: false };
+      return {
+        comment: await this.keepUnconfirmedReply({ caller, access, target, comment, write }),
+        changed: false,
+      };
     }
-    if (write.isReply === true) {
+    if (write.reply !== undefined) {
       // Meta holds the reply: never an error from here on — a `5xx` frees the idempotency key and a
       // retry would post the reply twice (as route 165's team reply).
       return this.settleReply({ caller, access, target, comment, change: change() });
@@ -449,7 +655,10 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       access,
       target,
       comment,
-      change: outcome.kind === 'gone' ? { deleted_at: new Date() } : change(),
+      change:
+        outcome.kind === 'gone'
+          ? { deleted_at: new Date(), ...UNCONFIRMED_REPLY_CLEARED }
+          : change(),
     });
     if (outcome.kind === 'gone' && !goneIsDone) throw instagramCommentNotFoundError();
     if (saved === null) {
@@ -465,6 +674,48 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       comment: withoutMediaThumbnail(await this.serializeOne({ scope, row: saved })),
       changed: true,
     };
+  }
+
+  /**
+   * Route 176's check of the reply kept unconfirmed (CM4, U-D25): none kept → the comment as read; one
+   * still within its 1-hour cap → `409 instagram_comment_reply_unconfirmed`; one past the cap → settled
+   * here, in the request's own unit (cleared as not found, as the claim's cap does), and the comment
+   * read back — so the new reply can be kept unconfirmed in turn. The database's clock has the last
+   * word: a reply it does not yet count past the cap stays `409`.
+   */
+  private async settleExpiredUnconfirmedReply({
+    scope,
+    access,
+    target,
+    comment,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    comment: InstagramCommentViewRow;
+  }): Promise<InstagramCommentViewRow> {
+    const unconfirmedReplyAt = comment.unconfirmed_reply_at;
+    if (unconfirmedReplyAt === null) return comment;
+    if (openUnconfirmedReplyAt(comment) !== null) throw instagramCommentReplyUnconfirmedError();
+    const settled = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const repository = new InstagramCommentRepository();
+        await repository.clearExpiredUnconfirmedReply({
+          organizationId: access.channelAccount.organizationId,
+          comment,
+          unconfirmedReplyAt,
+        });
+        return repository.findLiveViewByPublicId({
+          organizationId: access.channelAccount.organizationId,
+          channelAccountId: access.channelAccount.channelAccountId,
+          commentPublicId: target.commentPublicId,
+        });
+      },
+    });
+    if (settled === null) throw instagramCommentNotFoundError();
+    if (settled.unconfirmed_reply_at !== null) throw instagramCommentReplyUnconfirmedError();
+    return settled;
   }
 
   /** The row's change saved once Meta answered, then the row read back (`null` once deleted). */
@@ -554,6 +805,63 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       ),
       changed: true,
     };
+  }
+
+  /**
+   * Route 176 when Meta did not answer (CM1): the reply kept as unconfirmed in one guarded update —
+   * its text, now, the user, the first settle read due +2 minutes — and the comment read back
+   * (`reply_state` `unconfirmed`). A database failure is logged (ids only, K6) and answered with the
+   * comment as it was — never an error, so the key replays it and the reply is never posted twice.
+   */
+  private async keepUnconfirmedReply({
+    caller,
+    access,
+    target,
+    comment,
+    write,
+  }: {
+    caller: InstagramCommentCaller;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    comment: InstagramCommentViewRow;
+    write: CommentWrite;
+  }): Promise<InstagramCommentOutput> {
+    const { scope } = caller;
+    const { reply } = write;
+    if (reply === undefined) return this.answerUnchanged({ scope, comment });
+    try {
+      const saved = await withAppDatabaseContext({
+        scope,
+        callback: async () => {
+          const repository = new InstagramCommentRepository();
+          await repository.saveUnconfirmedReply({
+            organizationId: access.channelAccount.organizationId,
+            comment,
+            text: reply.text,
+            userId: reply.userId,
+            firstCheckMinutes: INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES[0],
+          });
+          return repository.findLiveViewByPublicId({
+            organizationId: access.channelAccount.organizationId,
+            channelAccountId: access.channelAccount.channelAccountId,
+            commentPublicId: target.commentPublicId,
+          });
+        },
+      });
+      if (saved !== null) return this.answerUnchanged({ scope, comment: saved });
+    } catch (error) {
+      logger.error(
+        {
+          organizationPublicId: scope.organizationPublicId,
+          channelAccountPublicId: target.channelAccountPublicId,
+          instagramCommentPublicId: target.commentPublicId,
+          requestId: caller.requestId,
+          errorName: (error as Error | null)?.name,
+        },
+        'app.instagram_comment.reply_unconfirmed_save_failed',
+      );
+    }
+    return this.answerUnchanged({ scope, comment });
   }
 
   /**
@@ -652,13 +960,60 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       const broken = await this.readBrokenOutcome({ scope, access, error, reading, options });
       if (broken !== null) return broken;
       if (reading.group === 'comment_gone') return { kind: 'gone' };
-      if (write.isReply === true) {
+      if (write.reply !== undefined) {
         const replyOutcome = readReplyOutcome(reading);
         if (replyOutcome !== null) return replyOutcome;
       }
       return unavailable(
-        UNAVAILABLE_GROUPS.has(reading.group) ? reading.retryAfterMilliseconds : null,
+        INSTAGRAM_COMMENT_META_UNAVAILABLE_GROUPS.has(reading.group)
+          ? reading.retryAfterMilliseconds
+          : null,
       );
+    }
+  }
+
+  /**
+   * Route 176's whole write under the comment's reply lock (fix-instagram-pipeline-tuning T4, P-D8,
+   * P-D13); the other writes take no lock.
+   *
+   * @remarks
+   * - **Algorithm:** a reply takes `app:instagram_comment_reply_lock:<org>:<igco>` (`withRedisLock`,
+   *   `SET NX EX` {@link INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS}, no wait) before the comment is
+   *   read and the unconfirmed check runs, and holds it through the Meta call until the row is saved
+   *   (`keepUnconfirmedReply` / `settleReply`) — released in its `finally` (compare-and-del). So a
+   *   reply arriving right after a maybe-sent one released the lock reads it as unconfirmed.
+   * - **Failure modes:** the lock held by another reply → `409 instagram_comment_reply_in_progress`
+   *   before any read or Meta call; a transient Redis error while acquiring → the reply goes ahead
+   *   without the lock (fail open, logged `redis-lock.acquire.failed_open` with the key — ids only;
+   *   the release still tried after it).
+   * - **Side effects:** a Redis `SET` and `EVAL` around the write.
+   * - **Notes:** the idempotency layer answers a replay of the same key before the service runs,
+   *   so a replay never meets the lock.
+   */
+  private async withReplyLock({
+    scope,
+    target,
+    fn,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    target: InstagramCommentTarget;
+    fn: () => Promise<InstagramCommentWriteResult>;
+  }): Promise<InstagramCommentWriteResult> {
+    try {
+      return await withRedisLock({
+        options: {
+          key: instagramCommentReplyLockKey({
+            organizationPublicId: scope.organizationPublicId,
+            commentPublicId: target.commentPublicId,
+          }),
+          ttlSeconds: INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS,
+          failOpen: true,
+        },
+        fn,
+      });
+    } catch (error) {
+      if (error instanceof RedisLockUnavailableError) throw instagramCommentReplyInProgressError();
+      throw error;
     }
   }
 

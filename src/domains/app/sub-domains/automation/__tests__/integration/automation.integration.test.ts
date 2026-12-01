@@ -405,6 +405,79 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       ]);
     });
 
+    describe('the month item names the day sending resumes (change-instagram-ux-polish ML3, AC-1.2, AC-1.3)', () => {
+      const counting = env.BILLING_PERIOD_COUNTERS_ENABLED;
+
+      afterEach(() => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = counting;
+      });
+
+      /** Route 32 in `language`, at the limit: the refusal's month item message and its `resets_on`. */
+      async function goLiveAtLimit({
+        automationPublicId,
+        language,
+      }: {
+        automationPublicId: string;
+        language: 'en' | 'es';
+      }): Promise<{ message: string | undefined; resetsOn: unknown }> {
+        const refused = await injectAuthenticated(app, {
+          method: 'POST',
+          url: automationActionPath({ automationPublicId, action: 'go-live' }),
+          token: team.ownerToken,
+          headers: { 'accept-language': language },
+        });
+        expect(refused.statusCode).toBe(409);
+        const error = errorOf(refused) as ErrorBody & { resets_on?: unknown };
+        expect(error.reason).toBe('automation_not_ready');
+        expect(problemsOf(refused)).toEqual(['channel_account_id: month_limit_reached']);
+        return { message: error.errors?.[0]?.message, resetsOn: error.resets_on };
+      }
+
+      it('calendar counting: the next 1st, in the item and as resets_on, en and es', async () => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = false;
+        const automationId = await createDraft();
+        await usePlan(FREE_PLAN_FEATURES);
+        await operatorQuery`
+          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
+          VALUES (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 0, 1000),
+                 (${team.organization.id}, date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date, 1, 1000)
+          ON CONFLICT DO NOTHING`;
+        const english = await goLiveAtLimit({ automationPublicId: automationId, language: 'en' });
+        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-01$/);
+        expect(english.message).toBe(
+          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
+        );
+        const spanish = await goLiveAtLimit({ automationPublicId: automationId, language: 'es' });
+        expect(spanish.resetsOn).toBe(english.resetsOn);
+        expect(spanish.message).toBe(
+          `Usaste todos tus DM de este periodo. Mejora tu plan o espera al ${String(english.resetsOn)}.`,
+        );
+        expect((await readAutomationRow(automationId))?.status).toBe('draft');
+      });
+
+      it("billing-period counting: the period's end, in the item and as resets_on", async () => {
+        env.BILLING_PERIOD_COUNTERS_ENABLED = true;
+        const automationId = await createDraft();
+        await usePlan(FREE_PLAN_FEATURES);
+        // The subscription's period anchored on the 15th, so its end is never a calendar 1st; the
+        // count stands on both candidate period starts (before or after this month's 15th).
+        await operatorQuery`
+          UPDATE billing.subscriptions
+          SET current_period_start = (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days 12 hours') AT TIME ZONE 'UTC'
+          WHERE organization_id = ${team.organization.id}`;
+        await operatorQuery`
+          INSERT INTO app.message_month_counts (organization_id, period_start, slot, count)
+          VALUES (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '1 month' + interval '14 days')::date, 0, 1000),
+                 (${team.organization.id}, (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '14 days')::date, 0, 1000)
+          ON CONFLICT DO NOTHING`;
+        const english = await goLiveAtLimit({ automationPublicId: automationId, language: 'en' });
+        expect(english.resetsOn).toMatch(/^\d{4}-\d{2}-15$/);
+        expect(english.message).toBe(
+          `You used all your DMs for this period. Upgrade, or wait until ${String(english.resetsOn)}.`,
+        );
+      });
+    });
+
     it('refuses the Meta-tested ways and kinds with feature_not_offered (P36, AC-6.9)', async () => {
       const repost = await createDraft({
         trigger_type: 'story_repost',

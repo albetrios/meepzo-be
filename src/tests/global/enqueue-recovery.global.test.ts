@@ -131,6 +131,12 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   'inbound-file-copy': { sweep: 'repair-inbox-upkeep' },
   // feat-instagram-insights R5: the daily sweep re-adds every connected account not yet snapshotted.
   'instagram-insight-snapshot': { sweep: 'sweep-instagram-insight-snapshots' },
+  // change-instagram-ux-polish WC-4: the mention's `next_text_read_at` is the outbox — the claim's
+  // 15-minute hold brings a lost read due again.
+  'mention-text-reread': { sweep: 'repair-mention-text-reread' },
+  // change-instagram-ux-polish WC-5: the comment's `reply_check_at` is the outbox — the claim's
+  // 5-minute hold brings a lost settle read due again (the 1-hour cap clears it at worst).
+  'comment-reply-settle': { sweep: 'repair-comment-reply-settle' },
   'instagram-analytics-fill': {
     reason:
       'a one-time ops fill (`pnpm ops:instagram-analytics-fill`): each month is delete-then-insert, so a lost task is redone by running the script again',

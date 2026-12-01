@@ -1,5 +1,10 @@
 import { DelayedError, type Job } from 'bullmq';
+import {
+  recordWorkerDatabaseSlotGivenBack,
+  recordWorkerDatabaseSlotWait,
+} from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { getEnv } from '@/shared/config/env.config.js';
+import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 /**
@@ -82,7 +87,9 @@ interface SlotClassLine {
  * - **Failure modes:** {@link WorkerDatabaseSlotUnavailableError} when the wait ran out; the
  *   callback's errors propagate after the slot is released.
  * - **Side effects:** none outside the process — the slots are memory, one limiter per name a
- *   process ({@link getWorkerDatabaseSlotLimiter}).
+ *   process ({@link getWorkerDatabaseSlotLimiter}); each unit's wait for its slot (a unit that found
+ *   none included) observed on `worker_database_slot_wait_seconds{limiter,class}`
+ *   (fix-instagram-pipeline-tuning T1).
  * - **Notes:** the connection budget (`worker-connection-budget.ts`) counts each named limiter once
  *   per process, at its size — not the job places of the queues that share it.
  */
@@ -136,7 +143,9 @@ export class WorkerDatabaseSlotLimiter {
    *   `FAIR_SENDING_ENABLED`); the slot is released in a `finally`.
    * - **Failure modes:** {@link WorkerDatabaseSlotUnavailableError} after the wait; the callback's
    *   own errors propagate.
-   * - **Side effects:** the callback's.
+   * - **Side effects:** the callback's; the wait observed on
+   *   `worker_database_slot_wait_seconds{limiter,class}` — the unit's own class, with or without
+   *   `FAIR_SENDING_ENABLED` (fix-instagram-pipeline-tuning T1).
    */
   async runInSlot<T>({
     callback,
@@ -153,12 +162,23 @@ export class WorkerDatabaseSlotLimiter {
   }): Promise<T> {
     const isFair = getEnv().FAIR_SENDING_ENABLED === true;
     const unitOrganizationKey = isFair ? organizationKey : '';
-    await this.acquire({
-      waitMilliseconds,
-      priority: isFair ? priority : 'claim',
-      organizationKey: unitOrganizationKey,
-      isFair,
-    });
+    const waitStartedAt = performance.now();
+    const recordWait = () =>
+      recordWorkerDatabaseSlotWait({
+        limiterName: this.name,
+        slotClass: priority,
+        waitedSeconds: (performance.now() - waitStartedAt) / MILLISECONDS_PER_SECOND,
+      });
+    try {
+      await this.acquire({
+        waitMilliseconds,
+        priority: isFair ? priority : 'claim',
+        organizationKey: unitOrganizationKey,
+        isFair,
+      });
+    } finally {
+      recordWait();
+    }
     try {
       return await callback();
     } finally {
@@ -390,7 +410,9 @@ export function getWorkerDatabaseSlotLimiter({
  *   stays as it was (the provider-pause pattern, `provider-outage-pause.util.ts`).
  * - **Failure modes:** every other error propagates unchanged; without a lock `token` the slot error
  *   propagates (BullMQ then retries normally). A failed move (Redis) propagates.
- * - **Side effects:** one job move and an info log (`worker.database_slot.ticket_returned`).
+ * - **Side effects:** one job move, an info log (`worker.database_slot.ticket_returned`) and, once
+ *   the move succeeded, one `worker_database_slot_given_back_total{limiter,queue}`
+ *   (fix-instagram-pipeline-tuning T1).
  * - **Notes:** only for work whose outside effect has not happened yet — a claim, an intake event, a
  *   task piece. A result save after a sent message must not give its ticket back; its caller waits
  *   again instead.
@@ -412,13 +434,37 @@ export async function runWithDatabaseSlotTicketReturn<T>({
     return await callback();
   } catch (error) {
     if (!(error instanceof WorkerDatabaseSlotUnavailableError) || token === undefined) throw error;
-    return returnTicketWithoutTry({
+    return returnTicketForSlot({ job, token, queueName, error, retryDelayMilliseconds });
+  }
+}
+
+/** Gives a ticket back for lack of a slot and counts it once the move succeeded (T1). */
+async function returnTicketForSlot({
+  job,
+  token,
+  queueName,
+  error,
+  retryDelayMilliseconds,
+}: {
+  job: Job;
+  token: string;
+  queueName: string;
+  error: WorkerDatabaseSlotUnavailableError;
+  retryDelayMilliseconds: number;
+}): Promise<never> {
+  try {
+    return await returnTicketWithoutTry({
       job,
       token,
       delayMilliseconds: retryDelayMilliseconds,
       logFields: { queueName, limiterName: error.limiterName },
       logMessage: 'worker.database_slot.ticket_returned',
     });
+  } catch (returnError) {
+    if (returnError instanceof DelayedError) {
+      recordWorkerDatabaseSlotGivenBack({ limiterName: error.limiterName, queueName });
+    }
+    throw returnError;
   }
 }
 

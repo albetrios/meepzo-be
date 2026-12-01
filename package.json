@@ -208,6 +208,7 @@
     "iteration:baseline": "tsx tooling/iterations/set-iteration-baseline.ts",
     "iteration:frontend-map": "tsx tooling/iterations/frontend-route-map.ts",
     "iteration:freeze-check": "tsx tooling/iterations/check-iteration-freeze.ts",
+    "iteration:test-report": "tsx tooling/iterations/test-report.ts",
     "tool:codemod-import-paths": "tsx src/scripts/tooling/codemod-import-paths.ts",
     "tool:generate-dbdiagram": "tsx src/scripts/codegen/generate-dbdiagram.ts",
     "verify:base": "tsx src/scripts/ops/verify-base.ts",

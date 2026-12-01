@@ -182,6 +182,29 @@ export function changedSince(options: {
 }
 
 /**
+ * The files the working tree changes since its merge base with `base`: committed, staged, unstaged
+ * and untracked (not ignored) — what a test run on this checkout tests.
+ *
+ * @remarks
+ * The one list `pnpm test:select` and `pnpm ci:local --selected` measure. Unlike
+ * {@link changedSince} (the pushed commits), it counts uncommitted work too.
+ *
+ * Failure modes: throws as {@link git} does — an unknown `base` included.
+ */
+export function changedInWorkingTree(options: {
+  readonly base: string;
+  readonly cwd?: string | undefined;
+}): string[] {
+  const mergeBase = git({ args: ['merge-base', 'HEAD', options.base], cwd: options.cwd });
+  const tracked = git({
+    args: ['diff', '--name-only', '--no-renames', mergeBase],
+    cwd: options.cwd,
+  });
+  const untracked = git({ args: ['ls-files', '--others', '--exclude-standard'], cwd: options.cwd });
+  return `${tracked}\n${untracked}`.split('\n').filter((file) => file.trim() !== '');
+}
+
+/**
  * The trunk branch — `git.defaultBranch` in `tooling/setup/setup.config.json`.
  *
  * @remarks

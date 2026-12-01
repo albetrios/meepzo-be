@@ -54,6 +54,21 @@ describe('the one gate list', () => {
     expect(listed[0]).toBe('1. Dependency audit (production tree) — pnpm deps:audit:prod');
   });
 
+  it('swaps the full suite for the selection in ci:local --selected (Close, rules T-2 / T-6)', () => {
+    const commands = (selection: 'all' | 'selected' | 'none') =>
+      stepsFor('local', { selection }).map((step) => step.command.join(' '));
+    for (const selection of ['all', 'selected', 'none'] as const) {
+      expect(commands(selection)).toContain('pnpm test:select --run');
+      expect(commands(selection)).not.toContain('pnpm test');
+    }
+    // The route success coverage reads a full run's observations: only when everything runs.
+    expect(commands('all')).toContain('pnpm validate:route-success-coverage');
+    expect(commands('selected')).not.toContain('pnpm validate:route-success-coverage');
+    // Every static step stays.
+    expect(stepsFor('local', { selection: 'selected' })).toHaveLength(stepsFor('local').length - 1);
+    expect(stepsFor('quality', { selection: 'selected' })).toEqual(stepsFor('quality'));
+  });
+
   it('prints one row per step and the verdict', () => {
     const summary = formatGateSummary({
       gate: 'health',

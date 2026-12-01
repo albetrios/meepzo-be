@@ -25,7 +25,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { git, resolveBase } from '@tooling/setup/common/git-environment.js';
+import { changedInWorkingTree, resolveBase } from '@tooling/setup/common/git-environment.js';
 import { parseCommandLine } from '@tooling/setup/common/script.js';
 import { type LaneRun, LANES, laneProjects, planLaneRuns } from '@tooling/vitest/lanes.js';
 import {
@@ -64,11 +64,7 @@ function changedFiles(): string[] {
   const files = commandLine.files;
   if (files !== undefined) return files.split(',').map((file) => file.trim());
   const cwd = REPOSITORY_ROOT;
-  const ref = resolveBase({ base: commandLine.base, cwd });
-  const base = git({ args: ['merge-base', 'HEAD', ref], cwd });
-  const tracked = git({ args: ['diff', '--name-only', '--no-renames', base], cwd });
-  const untracked = git({ args: ['ls-files', '--others', '--exclude-standard'], cwd });
-  return `${tracked}\n${untracked}`.split('\n').filter((file) => file.trim() !== '');
+  return changedInWorkingTree({ base: resolveBase({ base: commandLine.base, cwd }), cwd });
 }
 
 function select(): TestSelection {

@@ -1,0 +1,17 @@
+# Decisions — fix-gate-test-reuse-2026-12-01-spvw
+
+Add-only: a changed mind is a new row that supersedes an old one. Kind: `RED` (answered by the user), `AMBER` (safe
+default, still open), `SCOPE` (a scope decision during implementation).
+
+| # | Question | Options | Decision | Date | Who | Kind |
+| --- | --- | --- | --- | --- | --- | --- |
+| G-D1 | Push policy | push per row · push once after the freeze | **commit locally per green row, push once after the freeze** | 2026-12-01 | user | RED |
+| G-D2 | Process | lite · full | **lite** | 2026-12-01 | user | RED |
+| G-D3 | Repositories and branch | backend only on `feat/instagram-automation` · own branch | **backend only, `feat/instagram-automation`**; meepzo-fe's sibling recorded as pending | 2026-12-01 | user | RED |
+| G-D4 | Ask the user which tests to run? | ask at Close · choose automatically | **automatically, inside the iteration, no prompt** — "asking everytime again is the problem" | 2026-12-01 | user | RED |
+| G-D5 | Migrations | always everything · by the domain that owns the tables | **by domain**; shared objects and unreadable SQL → everything | 2026-12-01 | user | RED |
+| G-D6 | Reporting | none · a report per iteration · + a running log | **a report in every iteration at the freeze, plus one log across iterations**, so the process can be corrected later | 2026-12-01 | user | RED |
+| G-D7 | Where the green stamp lives | committed file · `.git/` · `node_modules/.cache` | **`.git/meepzo-be-test-stamps/<tree-hash>.json`** — per clone, never committed, cannot be forged by a commit, survives `pnpm install` | 2026-12-01 | Claude | AMBER |
+| G-D8 | When a stamp is reused | a fixed docs / records path list · the selector on the diff since the stamped tree | **the selector**: a lane reruns only when the diff since the stamped tree selects a test in it — one rule, the same one that chose the tests; an error → rerun (T-7) | 2026-12-01 | Claude | AMBER |
+| G-D9 | This iteration's Close | selected · full | **full, once** — it changes `tooling/vitest/**`, on the escalation list (T-2) | 2026-12-01 | Claude | AMBER |
+| G-D10 | Narrow `src/shared` / `src/infrastructure` changes (additive vs behaviour-changed) | now · later | **later** — decided after a few log rows show the cost (pipeline-tuning report § 5) | 2026-12-01 | Claude | SCOPE |

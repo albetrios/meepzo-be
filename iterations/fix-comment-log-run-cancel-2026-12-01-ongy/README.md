@@ -9,7 +9,7 @@
 | Opened | 2026-12-01 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | done |
+| Status | frozen |
 | Summary | When a run is cancelled, a public reply or hide still waiting in its comment log ends too — skipped with the cancel reason, or expired — on every cancel path, bulk and single run (re-test 2026-11-30 Test 7, F1) |
 | Drop placed | — |
 | Drop source | — |
@@ -22,3 +22,4 @@
 
 - 2026-12-01 · planning → implementing · — · Rimeet Mavani
 - 2026-12-01 · implementing → done · — · Rimeet Mavani
+- 2026-12-01 · done → frozen · — · Rimeet Mavani

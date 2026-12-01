@@ -15,8 +15,8 @@ Paths are under `/api/v1/app`; `{x_id}` is a public id; **Gate** is the permissi
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Automation outcomes | `automation/automation-outcome/` (nested under automation) | `contacts/{contact_id}/automation-outcomes`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes` | 2 | automation, automation-run, instagram-sending, contact, instagram-comment, instagram-analytics | **final (rev 1, confirmed 2026-12-01)** |
-| 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | **rev 1 — awaiting your OK** |
-| 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | draft |
+| 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | **final (rev 1, confirmed 2026-12-01)** |
+| 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | **rev 1 — awaiting your OK** |
 | 4 | Ad window | `automation/automation-run/` and `contact/` (changes only) | — | 0 | contact, instagram-webhook | draft |
 
 Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing removed; the existing
@@ -196,7 +196,7 @@ None — `automation-outcome` is itself nested under automation.
 
 ---
 
-## 2. Health problems — rev 1 (2026-12-01) — awaiting your OK
+## 2. Health problems — final (rev 1, confirmed 2026-12-01)
 
 Code: a new **`health-problem` sub-domain** — `app/sub-domains/health-problem/` (schema, repository, service, controller,
 routes, dto, validator, serializer, types, workers) — plus the automation's health fields at the automation folder root.
@@ -223,10 +223,7 @@ R2, R6–R11. Routes 3–6.
 
 ### 2.2 Open questions
 
-1. **Recipients (HP8, RED — corrects my Step 4 question):** H-D7 asked "every owner and admin, or only automation editors
-   as today", but today's automation editors *are* Owner, Admin and Editor. Recommended: keep `AUTOMATION_EDITORS`
-   (Owner, Admin, Editor — the people who can fix an automation). Other option: Owner and Admin only (a new rule on
-   `membership:update`), which would also take Editors out of today's automation-stopped notices.
+None — the recipients question was answered: Owner, Admin and Editor, today's audience ([H-D15](decisions.md)).
 
 ### 2.3 Tables and relations
 
@@ -342,10 +339,96 @@ failed, expired, replied }` where `ignored`, `skipped`, `failed`, `expired` are 
 
 None.
 
-## 3. Instagram account health — draft
+## 3. Instagram account health — rev 1 (2026-12-01) — awaiting your OK
 
-Written after sub-domain 2: the account-health read (route 7), webhook-silence detection, the token-check and insights
-problems (WC-4, WC-5).
+Code: a new **`instagram-account-health` nested sub-domain** — `app/sub-domains/instagram-account/instagram-account-health/`
+(service, controller, routes, serializer, types; no table) — plus two fields on `app.instagram_accounts` and small
+changes to webhook intake and the missed-comment look.
+
+What it is: one read of everything about an account's health, and the facts the evaluation (sub-domain 2) needs to
+detect silent webhooks. Sources: `BRIEF.md:15,19,54,67`; coverage R4, R5, R11. Route 7.
+
+### 3.1 Decisions (whole sub-domain)
+
+| # | Decision |
+| --- | --- |
+| AH1 | **Folder**: nested under instagram-account (the read is the account's), `instagram-account/instagram-account-health/`, no table of its own. Today: the pieces are spread over route 63 (`sending-status`), route 64 (`usage`), the channel-account read and `capabilities`, and the channel-connection read. |
+| AH2 | **One read composes the existing services** — no logic copied: the channel connection (status, since, token expiry, last check and its error code), the capability list (permissions granted against what the account's live features need, and the fix), the account's webhook facts, message access, the sending status service (pause, suspend, plan stop, the four lanes' stops), the connection's Meta usage, Meta's own state (`sending_states.all_stop_reason`) and the account's open problems (sub-domain 2). |
+| AH3 | **The last event received**: webhook intake stamps `instagram_accounts.last_event_received_at` when it stores an event, at most once every 5 minutes per account (a guarded `UPDATE … WHERE last_event_received_at < now() - 5 min OR IS NULL`), so a busy account does not queue on its row. Today: only `messages_webhook_seen_at` (the messages field, set by the subscription check). |
+| AH4 | **Silence, from the missed-comment look** (`instagram-missed-comment-check.processor.ts`): when the 30-minute look finds comments Meta has that never arrived as webhooks, it sets `webhooks_silent_since` (the oldest missed comment's time, kept if already set); the next event intake stores for the account clears it. No new Meta read. The evaluation opens `webhooks_silent` when it is set, or when the subscription check's `messages_webhook_missing_at` is set (today's messages-webhook signal). Today: the look sends `automation.stopped` "missed comments found" at most every 6 hours — kept as is, and it is the existing notice for this problem (HP6), so no second notice. |
+| AH5 | **Meta's state apart from the account's** (`BRIEF.md:54`): `meta_state` is the app-wide stop (`instagram_down`, `app_limit`) with its since — shown beside, never as, the account's problems. |
+| AH6 | **Permission names, not raw errors**: the connection's `last_check_error` is shown as a code (`token_expires_soon`, `permission_missing`, the Meta code) — never the raw Meta message. |
+
+### 3.2 Open questions
+
+None — every decision follows the recommendation.
+
+### 3.3 Tables and relations
+
+| Table | Holds | Key rules |
+| --- | --- | --- |
+| `app.instagram_accounts` (CHANGED) | + `last_event_received_at`, `webhooks_silent_since` | AH3 (throttled stamp), AH4 (set by the look, cleared by intake) |
+
+`app.instagram_accounts` + `last_event_received_at timestamptz` (null until the first event) · `webhooks_silent_since
+timestamptz` (null when not silent). No index needed (read per account by key). RLS unchanged.
+
+### 3.4 Permissions
+
+No new code.
+
+| Code | Routes |
+| --- | --- |
+| `instagram-account:read` | 7 |
+
+### 3.5 Common to every route
+
+As 1.5.
+
+### 3.6 Objects returned
+
+**Instagram account health** (route 7): `channel_account_id`, `connection` `{ status, status_changed_at, token_expires_at,
+token_expires_in_days, last_checked_at, last_check_error }` (AH6); `permissions` `{ granted, needed, missing, fix }`;
+`webhooks` `{ subscribed_at, last_event_received_at, messages_webhook_seen_at, messages_webhook_missing_at, silent_since }`;
+`message_access` `{ state, checked_at }`; `sending` (the sending status object of route 63, reused as is); `meta_usage`
+`{ percent, band, wait_until }` (`normal` < 80, `slow` 80–94, `wait` ≥ 95); `meta_state` `{ stop_reason, since }` or
+`null`; `open_problems` (Health problem[]).
+
+### 3.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 7 | GET | `/social/instagram/accounts/{channel_account_id}/health` | One account's health in one read **(new)** | `instagram-account:read` | |
+
+### 3.8 Request details
+
+| # | Query | Body | Response |
+| --- | --- | --- | --- |
+| 7 | — | — | Instagram account health |
+
+### 3.9 Errors
+
+| Route | Status · reason | When |
+| --- | --- | --- |
+| 7 | `404` | the account is not in the organization |
+
+### 3.10 Rules worth knowing
+
+- A disconnected or revoked account still answers route 7 (that is when it matters most); only an account not in the
+  organization is `404`.
+- The read makes no Meta call; every value is what the checks last recorded, with its time.
+
+### 3.11 Code changes
+
+| # | Change |
+| --- | --- |
+| AHC1 | AH1, AH2, AH5, AH6: the folder; the composing service (calls the connection, capability, sending-status, usage and problem services); route 7 (controller, serializer, OpenAPI block, route catalog) |
+| AHC2 | AH3: the two fields (migration, schema); the throttled stamp in webhook intake |
+| AHC3 | AH4: the missed-comment look sets `webhooks_silent_since`; intake clears it; the evaluation reads both silence signals |
+| AHC4 | Tests: route 7 composes every part and makes no Meta call (integration, also under `pnpm test:rls-role`); the stamp is written at most once per 5 minutes (db unit); the look sets and intake clears the silence (db unit); a disconnected account still answers (integration) |
+
+### 3.12 Nested sub-domains
+
+None — `instagram-account-health` is itself nested under instagram-account.
 
 ## 4. Ad window — draft
 

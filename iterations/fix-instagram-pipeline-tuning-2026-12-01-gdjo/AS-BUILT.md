@@ -39,7 +39,7 @@ how they were chosen, what was skipped and why: [`plans/test-report.md`](plans/t
 | `pnpm ci:local` fast lane in full | `1ebb5c4e` | 947 files / 8,566 tests green |
 | Selected database lanes (693 of 1,507 files chosen) | `1ebb5c4e` | 3,520 / 3,521 — A6 failed on a one-page part; fixed `77ffe18f`, its file green 3 runs in a row |
 | `pnpm test:rls-role:changed` | `1ebb5c4e` | 61 files / 882 tests green |
-| `pnpm sonar:scan` | `1ebb5c4e` → `b466e084` | 1 issue (S3776) fixed in `e7dfae8d` (its 3 test files 20/20); rescan SONAR_SHORT |
+| `pnpm sonar:scan` | `1ebb5c4e` → `b466e084` | 1 issue (S3776) fixed in `e7dfae8d` (its 3 test files 20/20); rescan 0 issues / 0 hotspots |
 | `pnpm validate`, `pnpm tsdoc:check` | `e7dfae8d` | green (0 / 0) |
 
 ## Revisions to upcoming rows

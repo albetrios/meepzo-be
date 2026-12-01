@@ -49,8 +49,10 @@ vi.mock('@/infrastructure/cache/redis.client.js', () => ({
 }));
 
 const recordReadCacheRequest = vi.fn();
+const recordMetaUsageReading = vi.fn();
 vi.mock('@/infrastructure/observability/metrics/prometheus-metrics.js', () => ({
   recordReadCacheRequest: (...args: unknown[]) => recordReadCacheRequest(...args),
+  recordMetaUsageReading: (...args: unknown[]) => recordMetaUsageReading(...args),
 }));
 
 const { createChannelConnectionUsageService } = await import(
@@ -267,6 +269,25 @@ describe('buildUsageRecorder', () => {
     });
     expect(appUsageStore.writeAppUsage).toHaveBeenCalledWith({ usagePercent: 42, readAt: NOW });
     expect(store.writeConnectionUsageEntries).not.toHaveBeenCalled();
+  });
+
+  it('feeds every answer to meta_usage_* (T1, P-D5): the connection key in memory, never a label', async () => {
+    const { store } = buildStore();
+    recordMetaUsageReading.mockClear();
+    const service = createChannelConnectionUsageService({ usageStore: store });
+    const businessUseCases = [
+      { assetId: 'a', type: 'instagram', usagePercent: 83, waitUntil: null },
+    ];
+    await service.buildUsageRecorder(targetOf(ORGANIZATION))({
+      readAt: NOW,
+      appUsagePercent: null,
+      businessUseCases,
+    });
+    expect(recordMetaUsageReading).toHaveBeenCalledWith({
+      connectionKey: `${ORGANIZATION}:${CONNECTION}`,
+      entries: businessUseCases,
+      readAtMilliseconds: NOW.getTime(),
+    });
   });
 
   it('never throws when the store fails', async () => {

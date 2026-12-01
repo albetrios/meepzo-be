@@ -8,6 +8,7 @@ import { isMetricsEnabled } from '@/infrastructure/observability/metrics/metrics
 import {
   recordBullMQJobDuration,
   setBullMQQueueCounts,
+  setBullMQQueueOldestWaitingSeconds,
 } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { WORKER_QUEUE_NAMES } from '@/infrastructure/queue/queue-catalog.js';
@@ -36,10 +37,101 @@ export function getOrCreateQueueClient(queueName: string): Queue {
   return queue;
 }
 
+/** The read-only Lua command that finds a queue's oldest waiting job (registered once per client). */
+const OLDEST_WAITING_COMMAND_NAME = 'queueOldestWaitingDueAt';
+
+/** The most priority levels one oldest-waiting read walks (the queues use a handful). */
+const OLDEST_WAITING_PRIORITY_LEVEL_LIMIT = 32;
+
 /**
- * Refreshes `bullmq_queue_{waiting,active,delayed,failed}` gauges for every
- * queue in `WORKER_QUEUE_NAMES` (`queue-catalog.ts`). No-op when metrics are
- * disabled; per-queue Redis errors are logged at warn and do not abort the pass.
+ * KEYS: the `wait`, `paused` and `prioritized` keys; ARGV: the job key prefix and the level limit.
+ * Returns the oldest candidate's due time (`timestamp + delay`, epoch ms), or nil when none waits.
+ * BullMQ's prioritized score is `priority × 2³²` plus the add counter (`getPriorityScore.lua`; a
+ * `lifo` raise scores `priority × 2³²`), so each level's head is the oldest of that level.
+ */
+const OLDEST_WAITING_LUA = `
+local step = 4294967296
+local ids = {}
+for i = 1, 2 do
+  local tail = redis.call('LINDEX', KEYS[i], -1)
+  if tail then ids[#ids + 1] = tail end
+end
+local minimumScore = '0'
+for level = 1, tonumber(ARGV[2]) do
+  local head = redis.call('ZRANGEBYSCORE', KEYS[3], minimumScore, '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
+  if #head == 0 then break end
+  ids[#ids + 1] = head[1]
+  minimumScore = string.format('%.0f', (math.floor(tonumber(head[2]) / step) + 1) * step)
+end
+local oldest = false
+for _, id in ipairs(ids) do
+  local fields = redis.call('HMGET', ARGV[1] .. id, 'timestamp', 'delay')
+  local timestamp = tonumber(fields[1])
+  if timestamp then
+    local due = timestamp + (tonumber(fields[2]) or 0)
+    if not oldest or due < oldest then oldest = due end
+  end
+end
+if not oldest then return false end
+return string.format('%.0f', oldest)
+`;
+
+/** The clients the oldest-waiting command is registered on. */
+const clientsWithOldestWaitingCommand = new WeakSet<object>();
+
+/**
+ * Age in seconds of a queue's oldest waiting job (fix-instagram-pipeline-tuning T1, WC-3) — 0 when
+ * none waits.
+ *
+ * @remarks
+ * - **Algorithm:** one read-only Lua call per queue that never walks the backlog: the next job of
+ *   the `wait` and `paused` lists (their right end — BullMQ adds at the left and takes from the
+ *   right) and the head of each priority level of the `prioritized` set (inside one priority BullMQ
+ *   keeps add order, so its head is its oldest; a job raised with `lifo` goes to the head), then
+ *   each candidate's `timestamp` and `delay`; the age is from when the oldest became due (added,
+ *   plus its delay).
+ * - **Failure modes:** a Redis error propagates (the refresh logs it and keeps the last value).
+ * - **Notes:** a job retried after a backoff keeps its first add time, so its age includes its
+ *   earlier tries.
+ */
+export async function readQueueOldestWaitingSeconds({
+  queue,
+  nowMilliseconds = Date.now(),
+}: {
+  queue: Queue;
+  nowMilliseconds?: number;
+}): Promise<number> {
+  const client = await queue.getBackend().client;
+  if (!clientsWithOldestWaitingCommand.has(client)) {
+    client.defineCommand(OLDEST_WAITING_COMMAND_NAME, {
+      numberOfKeys: 3,
+      lua: OLDEST_WAITING_LUA,
+      readOnly: true,
+    });
+    clientsWithOldestWaitingCommand.add(client);
+  }
+  const oldestDueAt: unknown = await client.runCommand(OLDEST_WAITING_COMMAND_NAME, [
+    queue.keys.wait,
+    queue.keys.paused,
+    queue.keys.prioritized,
+    queue.toKey(''),
+    OLDEST_WAITING_PRIORITY_LEVEL_LIMIT,
+  ]);
+  if (oldestDueAt === null || oldestDueAt === undefined) return 0;
+  const oldestDueMilliseconds = Number(oldestDueAt);
+  if (!Number.isFinite(oldestDueMilliseconds)) return 0;
+  return Math.max(0, (nowMilliseconds - oldestDueMilliseconds) / 1000);
+}
+
+/**
+ * Refreshes `bullmq_queue_{waiting,active,delayed,failed}` gauges and
+ * `bullmq_queue_oldest_waiting_seconds` (fix-instagram-pipeline-tuning T1) for every queue in
+ * `WORKER_QUEUE_NAMES` (`queue-catalog.ts`). No-op when metrics are disabled; per-queue Redis
+ * errors are logged at warn and do not abort the pass.
+ *
+ * @remarks
+ * Notes: the counts and the oldest-waiting age are read apart — a failed age read is logged
+ * (`metrics.bullmq.queue_oldest_waiting.failed`) and keeps the gauge's last value, the counts still set.
  */
 export async function refreshBullMQQueueGauges(): Promise<void> {
   if (!isMetricsEnabled()) {
@@ -48,8 +140,16 @@ export async function refreshBullMQQueueGauges(): Promise<void> {
 
   await Promise.all(
     WORKER_QUEUE_NAMES.map(async (queueName) => {
+      const queue = getOrCreateQueueClient(queueName);
       try {
-        const queue = getOrCreateQueueClient(queueName);
+        setBullMQQueueOldestWaitingSeconds({
+          queueName,
+          seconds: await readQueueOldestWaitingSeconds({ queue }),
+        });
+      } catch (error) {
+        logger.warn({ queueName, error }, 'metrics.bullmq.queue_oldest_waiting.failed');
+      }
+      try {
         const counts = await queue.getJobCounts('waiting', 'active', 'delayed', 'failed');
         setBullMQQueueCounts({
           queueName,

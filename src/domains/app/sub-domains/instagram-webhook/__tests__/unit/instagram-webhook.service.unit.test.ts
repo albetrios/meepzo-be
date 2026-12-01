@@ -20,6 +20,8 @@ vi.mock('@/shared/config/env.config.js', () => ({ getEnv: () => mockEnvironment 
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({ logger }));
 vi.mock('@/infrastructure/observability/metrics/prometheus-metrics.js', () => ({
   recordInstagramWebhookUnknownAccountEntry: recordUnknownAccountEntry,
+  // The store limiter observes each wait (fix-instagram-pipeline-tuning T1).
+  recordWorkerDatabaseSlotWait: () => undefined,
 }));
 vi.mock('@/infrastructure/database/contexts/database-context.js', () => ({
   PRINCIPAL_SCOPE: {

@@ -121,7 +121,9 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   (fix-dm-engine-hardening R6) the process's `ChannelConnectionUsageMeter` (`channel-connection-usage-meter.ts`)
   writes only on a crossed 80 / 95 % line or every 10 s, writes the cache through versioned by the reading's time
   (no tombstone), keeps the newest local reading for reads, and slows the top callers from 80 % app usage; the
-  Meta client no longer awaits the usage write.
+  Meta client no longer awaits the usage write. Every answer's business figures also feed `meta_usage_percent_max` and
+  `meta_usage_connections{band}` (`recordMetaUsageReading`, this process's memory only, no per-connection label —
+  fix-instagram-pipeline-tuning T1, P-D5).
 - `channel-connection-usage.cache.ts` — the Redis copy `app:meta_usage:<organization public id>:<connection public
   id>` (≤ 60 s, tombstoned after each write, fail open to Postgres — be-read-cache-guard, P5, P32).
 

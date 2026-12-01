@@ -2480,6 +2480,7 @@ src/
     ├── observability/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── bullmq-queue-oldest-waiting.db.unit.test.ts
     │   │   │   ├── bullmq-trace-propagation.unit.test.ts
     │   │   │   ├── posthog.unit.test.ts
     │   │   │   ├── repair-duty-seconds-behind.unit.test.ts
@@ -2585,6 +2586,7 @@ src/
     │   │   │   │   ├── time-budgeted-clean-up.util.unit.test.ts
     │   │   │   │   ├── worker-connection-budget.unit.test.ts
     │   │   │   │   ├── worker-database-slot-limiter.unit.test.ts
+    │   │   │   │   ├── worker-database-slot-metrics.unit.test.ts
     │   │   │   │   ├── worker-drain.util.unit.test.ts
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
     │   │   │   │   ├── worker-organization-group.util.unit.test.ts
@@ -3682,6 +3684,7 @@ src/
     │   │   ├── idempotency-cardinality.service.unit.test.ts
     │   │   ├── instagram-webhook-metrics.unit.test.ts
     │   │   ├── observability-workers.unit.test.ts
+    │   │   ├── pipeline-wait-metrics.unit.test.ts
     │   │   ├── redis-saturation.service.unit.test.ts
     │   │   ├── repair-duty-seconds-behind-metrics.unit.test.ts
     │   │   ├── sentry-capture-policy.unit.test.ts

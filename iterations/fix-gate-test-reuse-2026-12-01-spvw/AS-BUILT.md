@@ -50,6 +50,17 @@ open is unreadable (`unreadableSql`, which also names the reason in place of "do
 Tests: `checkNeeds` case, multi-line string, escape string, open string, the reasons; tooling + CI
 policy units 137 files / 1,261 tests green; typecheck, Biome green. Measured again: 47 of 203.
 
+## Close — dependency audit (G-D15)
+
+The first Close run stopped at its first step: `pnpm deps:audit:prod` failed on two advisories
+published after the last push (nothing in this iteration's diff caused them). By the user's answer,
+fixed here in `pnpm-workspace.yaml` › overrides (be-dependency-security): `cross-spawn@>=7.0.0 <7.1.0`
+→ `^7.1.0` (argon2 › cross-env, 7.0.6 → 7.1.2) and the existing `@fastify/static>glob` /
+`@sentry/bundler-plugins>glob` parent overrides raised to `^14.0.6` (14.0.3 → 14.0.7) — a new
+`glob@…` range entry was tried first and had no effect, since the parent selectors win; it was
+removed rather than left beside them. `pnpm deps:audit:prod` and `pnpm deps:audit:report`: no known
+vulnerabilities. The lockfile change is on the escalation list, so the Close run is full either way.
+
 ## Revisions to upcoming rows
 
 - none yet

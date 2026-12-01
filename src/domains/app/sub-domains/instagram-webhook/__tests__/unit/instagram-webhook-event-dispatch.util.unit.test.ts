@@ -236,6 +236,63 @@ describe('readInstagramWebhookEventDispatch', () => {
     });
   });
 
+  it('a broadcast quick-reply tap reads as the postback a button tap is (§ 7.A.10, fix-broadcast-quick-reply-taps Q-D3)', () => {
+    const broadcastPayload = 'brc_acmeshop0000000000001::igm_acmeshop0000000000001';
+    expect(
+      readInstagramWebhookEventDispatch({
+        eventKind: 'message',
+        contactInstagramUserId: SENDER,
+        payload: messaging({
+          message: { mid: 'm_9', text: 'Yes please', quick_reply: { payload: broadcastPayload } },
+        }),
+      }),
+    ).toEqual({
+      inboundKind: 'postback',
+      contactInstagramUserId: SENDER,
+      button: null,
+      messagePublicId: 'igm_acmeshop0000000000001',
+      broadcastPublicId: 'brc_acmeshop0000000000001',
+    });
+    // Any other quick reply — an automation's, an email, none, a malformed broadcast — stays her message.
+    for (const quickReplyPayload of [
+      `${AUTOMATION}::${RUN}`,
+      'her@example.com',
+      null,
+      'brc_x::igm_y',
+    ]) {
+      const message =
+        quickReplyPayload === null
+          ? { mid: 'm_10', text: 'Yes please' }
+          : { mid: 'm_10', text: 'Yes please', quick_reply: { payload: quickReplyPayload } };
+      expect(
+        readInstagramWebhookEventDispatch({
+          eventKind: 'message',
+          contactInstagramUserId: SENDER,
+          payload: messaging({ message }),
+        }),
+      ).toMatchObject({ inboundKind: 'message', text: 'Yes please', quickReplyPayload });
+    }
+    // Only a message is re-read: a story reply carrying the same payload stays a story reply.
+    expect(
+      readInstagramWebhookEventDispatch({
+        eventKind: 'story_reply',
+        contactInstagramUserId: SENDER,
+        payload: messaging({
+          message: {
+            mid: 'm_11',
+            text: 'Yes please',
+            quick_reply: { payload: broadcastPayload },
+            reply_to: { story: { id: '17910000000000001' } },
+          },
+        }),
+      }),
+    ).toMatchObject({
+      inboundKind: 'story_reply',
+      storyId: '17910000000000001',
+      quickReplyPayload: broadcastPayload,
+    });
+  });
+
   it('a starter-question tap carries its question: the title, else the payload after `starter:`', () => {
     expect(
       readInstagramWebhookEventDispatch({

@@ -736,6 +736,99 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     expect((await readRunRows(organization.id))[0]).toMatchObject({ automation_id: automation.id });
   });
 
+  /**
+   * Her tap on a broadcast quick reply, stored as Meta sends it — a `message` event carrying
+   * `quick_reply.payload` `<brc_…>::<igm_…>` — with the broadcast's services recording what they see.
+   */
+  async function storeBroadcastQuickReplyTap(startAutomationPublicId: string) {
+    const broadcastPublicId = generatePublicId('broadcast');
+    const messagePublicId = generatePublicId('instagramMessage');
+    const tapped: string[] = [];
+    const taps: number[] = [];
+    const replies: number[] = [];
+    services = {
+      ...services,
+      broadcastRecipientService: {
+        ...services.broadcastRecipientService,
+        findBroadcastTap: async ({ broadcastPublicId: named }) =>
+          named === broadcastPublicId ? { broadcastId: 77, startAutomationPublicId } : null,
+        recordBroadcastTap: async ({ broadcastId }) => {
+          taps.push(broadcastId);
+        },
+        recordContactReply: async ({ contactId }) => {
+          replies.push(contactId);
+          return 0;
+        },
+      },
+      instagramOutgoingMessageService: {
+        ...services.instagramOutgoingMessageService,
+        markTappedMessageSent: async ({ messagePublicId: named }) => {
+          tapped.push(named);
+          return true;
+        },
+      },
+    };
+    const messageId = `m_${nextInstagramObjectId()}`;
+    const stored = await storeEvent({
+      eventKind: 'message',
+      eventKey: `message:${messageId}`,
+      payload: {
+        sender: { id: SENDER },
+        timestamp: Date.now(),
+        message: {
+          mid: messageId,
+          text: 'Yes please',
+          quick_reply: { payload: `${broadcastPublicId}::${messagePublicId}` },
+        },
+      },
+    });
+    return { stored, messagePublicId, tapped, taps, replies };
+  }
+
+  it("a tap on a broadcast quick reply (a message event): its message `sent`, the automation it names starts for her, the broadcast's taps + 1, never her reply (fix-broadcast-quick-reply-taps)", async () => {
+    const automation = await liveAutomation({
+      trigger_type: 'dm',
+      keywords: ['nothing-typed'],
+      is_opening_message_enabled: false,
+      opening_message: null,
+    });
+    const { stored, messagePublicId, tapped, taps, replies } = await storeBroadcastQuickReplyTap(
+      automation.public_id,
+    );
+
+    await runJob('messages');
+
+    expect((await readTestInstagramWebhookEvent(stored.id))?.status).toBe('processed');
+    expect(tapped).toEqual([messagePublicId]);
+    expect(taps).toEqual([77]);
+    expect(replies).toEqual([]);
+    expect((await readRunRows(organization.id))[0]).toMatchObject({ automation_id: automation.id });
+  });
+
+  it("with the switch off a broadcast quick-reply tap is skipped `automation_disabled` yet the broadcast's taps + 1, never her reply, no run (WH3, fix-broadcast-quick-reply-taps)", async () => {
+    processingAccount = { ...processingAccount, isAutomationEnabled: false };
+    const automation = await liveAutomation({
+      trigger_type: 'dm',
+      keywords: ['nothing-typed'],
+      is_opening_message_enabled: false,
+      opening_message: null,
+    });
+    const { stored, messagePublicId, tapped, taps, replies } = await storeBroadcastQuickReplyTap(
+      automation.public_id,
+    );
+
+    await runJob('messages');
+
+    expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+      status: 'skipped',
+      skip_reason: 'automation_disabled',
+    });
+    expect(tapped).toEqual([messagePublicId]);
+    expect(taps).toEqual([77]);
+    expect(replies).toEqual([]);
+    expect(await readRunRows(organization.id)).toEqual([]);
+  });
+
   it('a DM with a keyword: the DM automation runs to its final message', async () => {
     const automation = await liveAutomation({
       trigger_type: 'dm',

@@ -86,6 +86,9 @@ import {
   type AutomationCommentLogChanges,
   AutomationCommentLogRepository,
   type AutomationCommentLogInsertValues,
+  type AutomationCommentLogWaitingStepEnd,
+  type AutomationCommentLogWaitingStepEnds,
+  cancelledCommentLogChanges,
   createWorkerAutomationCommentLogRepository,
 } from './automation-comment-log.repository.js';
 import {
@@ -385,6 +388,42 @@ function runKeyOf({ organizationId, run }: { organizationId: number; run: Automa
  */
 function isExpiryReason(reason: string | null): boolean {
   return reason === 'expired' || reason === 'plan_downgrade';
+}
+
+/** The skip reasons a comment step's log may keep (its CHECK list). */
+function commentStepSkipReasonsOf(step: 'public_reply' | 'hide_comment'): readonly string[] {
+  return step === 'public_reply'
+    ? AUTOMATION_PUBLIC_REPLY_SKIP_REASONS
+    : AUTOMATION_HIDE_SKIP_REASONS;
+}
+
+/** One comment step's end for a run cancel's reason (F-D7), or `null` to leave the step (F-D3). */
+function waitingStepEndOfCancel({
+  step,
+  reason,
+}: {
+  step: 'public_reply' | 'hide_comment';
+  reason: AutomationRunCancelReason;
+}): AutomationCommentLogWaitingStepEnd | null {
+  if (reason === 'wait_expired' || reason === 'expired')
+    return { status: 'expired', skipReason: null };
+  return commentStepSkipReasonsOf(step).includes(reason)
+    ? { status: 'skipped', skipReason: reason }
+    : null;
+}
+
+/**
+ * How a run cancel ends the public reply and hide its comment log still has `waiting`
+ * (fix-comment-log-run-cancel F-D7): a reason in the step's skip-reason list → `skipped` with it; the
+ * 7-day wait's (`wait_expired`, `expired`) → `expired`; any other (`unsent`) → left as it is (F-D3).
+ */
+function waitingStepEndsOfCancel(
+  reason: AutomationRunCancelReason,
+): AutomationCommentLogWaitingStepEnds {
+  return {
+    publicReply: waitingStepEndOfCancel({ step: 'public_reply', reason }),
+    hide: waitingStepEndOfCancel({ step: 'hide_comment', reason }),
+  };
 }
 
 /** The run's cancel reason for a channel's skip reason, or `null` when the run fails instead. */
@@ -2770,8 +2809,7 @@ export class AutomationRunService {
     /** The reply as it was sent — `sent` only; `null` keeps the column. */
     text?: string | null;
   }): AutomationCommentLogChanges {
-    const reasons: readonly string[] =
-      step === 'public_reply' ? AUTOMATION_PUBLIC_REPLY_SKIP_REASONS : AUTOMATION_HIDE_SKIP_REASONS;
+    const reasons = commentStepSkipReasonsOf(step);
     let status: AutomationCommentLogStepStatus = result;
     let skipReason: string | null = null;
     if (result === 'skipped') {
@@ -3235,6 +3273,8 @@ export class AutomationRunService {
         },
       ];
     }
+    if (end.status !== 'cancelled')
+      throw new Error('automation run: a bulk end is always a cancel');
     const organizationId = unit.organizationId;
     let ended: AutomationEndedRun[];
     switch (selection.kind) {
@@ -3258,12 +3298,8 @@ export class AutomationRunService {
           waitingSinceBefore: selection.waitingSinceBefore,
         });
     }
-    await this.recordEndedRuns({ unit, ended });
-    if (
-      env.SCALED_SWEEPS_ENABLED &&
-      end.status === 'cancelled' &&
-      RUN_END_HOOK_CANCEL_REASONS.has(end.reason)
-    ) {
+    await this.recordEndedRuns({ unit, ended, end });
+    if (env.SCALED_SWEEPS_ENABLED && RUN_END_HOOK_CANCEL_REASONS.has(end.reason)) {
       await this.runEndHookOfEndedRuns({ unit, ended });
     }
     return ended;
@@ -3319,11 +3355,15 @@ export class AutomationRunService {
     await this.updateCommentLog({
       unit,
       run,
-      changes: {
-        overall_status: end.status,
-        waiting_for: null,
-        ...(end.status === 'failed' ? { error_at: unit.now } : {}),
-      },
+      // fix-comment-log-run-cancel R2: a cancel ends a waiting reply and hide as the bulk end does.
+      changes:
+        end.status === 'cancelled'
+          ? cancelledCommentLogChanges(waitingStepEndsOfCancel(end.reason))
+          : {
+              overall_status: end.status,
+              waiting_for: null,
+              ...(end.status === 'failed' ? { error_at: unit.now } : {}),
+            },
     });
     logger.info(
       {
@@ -3418,13 +3458,18 @@ export class AutomationRunService {
     });
   }
 
-  /** The keys, `status_changed` events and logs of runs a bulk statement just ended. */
+  /**
+   * The keys, `status_changed` events and logs of runs a bulk statement just ended (every bulk end
+   * is a cancel); a comment step still waiting ends by the cancel's reason (fix-comment-log-run-cancel R1).
+   */
   private async recordEndedRuns({
     unit,
     ended,
+    end,
   }: {
     unit: Pick<AutomationRunEndUnit, 'runEvents' | 'commentLogs' | 'openKeys' | 'organizationId'>;
     ended: readonly AutomationEndedRun[];
+    end: Extract<AutomationRunEnd, { status: 'cancelled' }>;
   }): Promise<void> {
     if (ended.length === 0) return;
     const organizationId = unit.organizationId;
@@ -3440,6 +3485,7 @@ export class AutomationRunService {
     await unit.commentLogs.markRunsCancelled({
       organizationId,
       runIds: ended.map((run) => run.id),
+      waitingStepEnds: waitingStepEndsOfCancel(end.reason),
     });
   }
 }

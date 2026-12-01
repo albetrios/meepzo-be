@@ -77,6 +77,15 @@ reader (the contact's "what happened").
   never moves the run. A `sent` reply writes `public_reply_at` and `public_reply_text` — the text exactly
   as it was sent, which the channel passes with the result (`ChannelMessageResultInput.text`; a reply
   proved sent late carries none, so the column stays empty).
+- **A run cancel ends the waiting reply and hide** (fix-comment-log-run-cancel R1, R2): every cancel —
+  the bulk ones (her pause `contact_excluded`, her stop `opted_out`, her erase `contact_deleted`, the
+  automation delete, the hourly 7-day cancel) through `markRunsCancelled`, and a single run's end
+  (`replaced`, one run's `wait_expired`, a step skip that cancels) through `cancelledCommentLogChanges` —
+  ends a reply or hide the log still has `waiting`, in the same statement: `skipped` with the cancel's
+  reason when the step's skip-reason list has it, `expired` for `wait_expired` / `expired`, unchanged
+  otherwise (`unsent`, and `window_closed` for a hide). A step already `sent`, `skipped`, `failed`,
+  `expired` or `off` never changes; a late `sent` result still overwrites a `skipped` (AR1). A completed
+  run leaves its waiting reply to go out.
 - **An automation hide marks the comment hidden** (AR6): a `sent` hide — open run or ended — also calls the
   channel's comment inbox (`ChannelCommentHidePort.recordAutomationHide`, Instagram's comment service, IA1)
   with the run's trigger comment id, in the same commit; a comment not in the inbox changes nothing, and the

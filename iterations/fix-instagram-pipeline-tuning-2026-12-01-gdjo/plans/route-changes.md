@@ -2,9 +2,9 @@
 
 Lite · Intake mode `brief` · 2026-12-01. No new route; one behaviour change.
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — a second reply to the same comment while the first is still with Meta answers `409 instagram_comment_reply_in_progress` | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED — a second reply to the same comment while the first is still with Meta answers `409 instagram_comment_reply_in_progress` | POST | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` | instagram-comment reply | reply publicly (route 176) | BRIEF.md | `POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies` — the reply lock `app:instagram_comment_reply_lock:<org>:<igco>` (30 s, fail open) around the Meta call, `409 instagram_comment_reply_in_progress` — [AS-BUILT R5](../AS-BUILT.md) |
 
 ## Before → after
 

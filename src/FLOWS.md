@@ -1018,7 +1018,7 @@ sequenceDiagram
     Intake->>Mentions: stored; linked to an existing contact by username only; text unread → next_text_read_at +15 min
   end
   Team->>Meta: routes 13, 14, 181 — the live reads, after the account's pace (wait → 503 instagram_unavailable + Retry-After, no call)
-  Team->>Comments: route 176 — reply; Meta silent → kept unconfirmed (reply_check_at +2 min), 200; a new key meanwhile → 409 instagram_comment_reply_unconfirmed
+  Team->>Comments: route 176 — reply under the comment's reply lock (another reply with Meta → 409 instagram_comment_reply_in_progress); Meta silent → kept unconfirmed (reply_check_at +2 min), 200; a new key meanwhile → 409 instagram_comment_reply_unconfirmed
   Repair->>Comments: repair-comment-reply-settle — GET /{comment_id}/replies at +2, +6, +15 min (cap 1 h): found → team; 3 × not found → its earlier state
   Repair->>Mentions: repair-mention-text-reread — up to 3 more reads at +15 min, +2 h, +24 h: fills the text and links an existing contact, never creates one
 ```
@@ -1037,7 +1037,9 @@ sequenceDiagram
 
 - **Meta silent on a team reply** → never re-sent: the settle reads decide it; Meta down, busy or the pace at `wait`
   moves a read 5 minutes on uncounted; past the hour it counts as settled wherever it is read. Two simultaneous
-  replies with two new keys may both reach Meta (no per-comment lock — a known follow-up).
+  replies with two new keys make one Meta call: a short per-comment Redis lock around route 176's Meta call refuses
+  the other `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8); Redis unreachable →
+  both may still reach Meta (the lock fails open, logged).
 - **The mention text read fails** → stored unread and re-read by the repair (Meta usage ≥ 80 % moves a read 15 minutes
   on uncounted); a re-read naming a writer erased since, of an erased contact or of a gone account gives up.
 - **Meta's code 190** → the connection breaks (the comment writes answer `409 instagram_not_connected`); route 181 on a

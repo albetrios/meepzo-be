@@ -315,6 +315,75 @@ describe('Instagram comment routes (list, reply, hide, unhide, delete)', () => {
     expect(JSON.stringify(audit)).not.toContain('Sent you a DM');
   });
 
+  it('makes one Meta call for two replies at the same moment with different keys — the other 409 in progress; the first key still replays its 200 (176, fix-instagram-pipeline-tuning T4)', async () => {
+    const comment = await insertComment();
+    let metaCallCount = 0;
+    // Meta answers slowly, so the first reply holds the comment's lock while the second arrives;
+    // a second call would be answered too — the count is the proof.
+    const sent = meta()
+      .post(`/${META_GRAPH_VERSION}/${comment.instagramCommentId}/replies`)
+      .query(true)
+      .times(2)
+      .delay(400)
+      .reply(() => {
+        metaCallCount += 1;
+        return [200, { id: `1780000000000${String(metaCallCount).padStart(4, '0')}` }];
+      });
+    const url = commentsPath(comment.publicId, 'replies');
+    const keys = [randomUUID(), randomUUID()];
+
+    const answers = await Promise.all(
+      keys.map((idempotencyKey, index) =>
+        request({
+          method: 'POST',
+          url,
+          payload: { text: `Reply ${String(index + 1)}` },
+          idempotencyKey,
+        }),
+      ),
+    );
+
+    expect(metaCallCount).toBe(1);
+    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([200, 409]);
+    const winnerIndex = answers.findIndex((answer) => answer.statusCode === 200);
+    const winner = answers[winnerIndex];
+    const refused = answers[1 - winnerIndex];
+    const winnerKey = keys[winnerIndex];
+    if (winner === undefined || refused === undefined || winnerKey === undefined) {
+      throw new Error('two answers expected');
+    }
+    expect(errorOf(refused).reason).toBe('instagram_comment_reply_in_progress');
+    expect((refused.json() as { error: { detail: string } }).error.detail).toContain(
+      'being posted right now',
+    );
+    expect(dataOf<CommentAnswer>(winner)).toMatchObject({
+      id: comment.publicId,
+      reply_state: 'team',
+    });
+
+    // The first key's replay is unchanged: its 200, no Meta call.
+    const replay = await request({
+      method: 'POST',
+      url,
+      payload: { text: `Reply ${String(winnerIndex + 1)}` },
+      idempotencyKey: winnerKey,
+    });
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.headers['x-idempotency-replay']).toBe('true');
+    expect(replay.json()).toEqual(winner.json());
+    expect(metaCallCount).toBe(1);
+    // The lock was released once Meta answered: a later reply goes through.
+    const later = await request({
+      method: 'POST',
+      url,
+      payload: { text: 'Later reply' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(later.statusCode, later.body).toBe(200);
+    expect(metaCallCount).toBe(2);
+    expect(sent.isDone()).toBe(true);
+  });
+
   it('keeps a reply Meta may have taken (no answer) unconfirmed — 200, the same key replays it, a new key 409 before Meta (176, change-instagram-ux-polish CM1, CM4)', async () => {
     const comment = await insertComment();
     const sent = meta()

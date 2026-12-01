@@ -9,8 +9,13 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.service.js';
 import type { InstagramSendAccess } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 
-// Hoisted with the mocks below: the service builds its repository inside each unit.
-const { commentRepository } = vi.hoisted(() => ({
+// Hoisted with the mocks below: the service builds its repository inside each unit; route 176's
+// reply lock (fix-instagram-pipeline-tuning T4) goes to this stand-in Redis.
+const { commentRepository, lockRedis } = vi.hoisted(() => ({
+  lockRedis: {
+    set: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'OK'),
+    eval: vi.fn(async (..._args: unknown[]): Promise<number> => 1),
+  },
   commentRepository: {
     list: vi.fn(),
     findLiveViewByPublicId: vi.fn(),
@@ -32,6 +37,10 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
     ),
   };
 });
+vi.mock('@/infrastructure/cache/redis.client.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  redisConnection: lockRedis,
+}));
 vi.mock(
   '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js',
   async (importOriginal) => ({
@@ -196,6 +205,8 @@ function setup({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  lockRedis.set.mockResolvedValue('OK');
+  lockRedis.eval.mockResolvedValue(1);
   commentRepository.findLiveViewByPublicId.mockResolvedValue(commentRow());
   commentRepository.update.mockResolvedValue(undefined);
 });
@@ -251,6 +262,71 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       change: { reply_state: 'team', replied_at: expect.any(Date), replied_by_user_id: 21 },
     });
     expect(result.changed).toBe(true);
+  });
+
+  it('holds the comment’s reply lock only around the Meta call, keyed by organization and comment (T4)', async () => {
+    const { service, metaClient } = setup();
+    metaClient.reply.mockImplementationOnce(async () => {
+      // Taken before the call, not yet released during it.
+      expect(lockRedis.set).toHaveBeenCalledOnce();
+      expect(lockRedis.eval).not.toHaveBeenCalled();
+      return { instagramCommentReplyId: '17800000000000777' };
+    });
+
+    await service.replyToComment({ caller, target, input: { text: 'DM sent!' } });
+
+    expect(lockRedis.set).toHaveBeenCalledWith(
+      `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,
+      expect.any(String),
+      'EX',
+      30,
+      'NX',
+    );
+    // Released (compare-and-del) once Meta answered, before the row was saved.
+    expect(lockRedis.eval).toHaveBeenCalledOnce();
+    expect(lockRedis.eval.mock.invocationCallOrder[0]).toBeLessThan(
+      commentRepository.update.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('refuses a reply while another reply to the comment holds the lock — 409 in progress, no Meta call (T4)', async () => {
+    const { service, metaClient } = setup();
+    lockRedis.set.mockResolvedValueOnce(null);
+
+    expect(
+      await refusalOf(service.replyToComment({ caller, target, input: { text: 'Second' } })),
+    ).toEqual({ status: 409, reason: 'instagram_comment_reply_in_progress' });
+    expect(metaClient.reply).not.toHaveBeenCalled();
+    expect(commentRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('replies without the lock when Redis is unreachable — fail open, logged by the lock key only (T4)', async () => {
+    const { service, metaClient } = setup();
+    lockRedis.set.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    const { logger } = await import('@/shared/utils/infrastructure/logger.util.js');
+    const warn = vi.spyOn(logger, 'warn');
+
+    const result = await service.replyToComment({ caller, target, input: { text: 'DM sent!' } });
+
+    expect(metaClient.reply).toHaveBeenCalledOnce();
+    expect(result.changed).toBe(true);
+    expect(lockRedis.eval).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      {
+        key: `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,
+        errorName: 'Error',
+      },
+      'redis-lock.acquire.failed_open',
+    );
+    warn.mockRestore();
+  });
+
+  it('takes no reply lock for a hide, an unhide or a delete (T4)', async () => {
+    const { service } = setup();
+
+    await service.hideComment({ caller, target });
+
+    expect(lockRedis.set).not.toHaveBeenCalled();
   });
 
   it('answers a hidden comment’s hide, and a shown comment’s unhide, unchanged with no Meta call', async () => {

@@ -12,6 +12,7 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 }));
 
 import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { mockedRedisSet } from '@/tests/helpers/redis-mock.helper.js';
 import {
   RedisLockUnavailableError,
@@ -80,5 +81,52 @@ describe('withRedisLock', () => {
 
     expect(result).toBe('acquired');
     expect(mockedRedisSet(redisConnection.set).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('propagates a Redis error while acquiring by default', async () => {
+    mockedRedisSet(redisConnection.set).mockRejectedValue(new Error('redis down'));
+    const fn = vi.fn(async () => 'value');
+
+    await expect(withRedisLock({ options: { key: 'lock:e', ttlSeconds: 10 }, fn })).rejects.toThrow(
+      'redis down',
+    );
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('with failOpen, runs fn without the lock when Redis fails while acquiring — logged, nothing released', async () => {
+    mockedRedisSet(redisConnection.set).mockRejectedValue(new Error('redis down'));
+
+    const result = await withRedisLock({
+      options: { key: 'lock:f', ttlSeconds: 10, failOpen: true },
+      fn: async () => 'value',
+    });
+
+    expect(result).toBe('value');
+    expect(redisConnection.eval).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      { key: 'lock:f', errorName: 'Error' },
+      'redis-lock.acquire.failed_open',
+    );
+  });
+
+  it('with failOpen, still refuses on contention and lets fn errors through', async () => {
+    mockedRedisSet(redisConnection.set).mockResolvedValueOnce(null);
+    await expect(
+      withRedisLock({
+        options: { key: 'lock:g', ttlSeconds: 10, failOpen: true },
+        fn: async () => 'value',
+      }),
+    ).rejects.toBeInstanceOf(RedisLockUnavailableError);
+
+    mockedRedisSet(redisConnection.set).mockResolvedValueOnce('OK');
+    await expect(
+      withRedisLock({
+        options: { key: 'lock:g', ttlSeconds: 10, failOpen: true },
+        fn: async () => {
+          throw new Error('boom');
+        },
+      }),
+    ).rejects.toThrow('boom');
+    expect(redisConnection.eval).toHaveBeenCalledTimes(1);
   });
 });

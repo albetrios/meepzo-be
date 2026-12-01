@@ -35,8 +35,13 @@ import {
   INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES,
   INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT,
   INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES,
+  INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS,
   INSTAGRAM_COMMENT_TEXT_MAX_CHARACTERS,
 } from './instagram-comment.constants.js';
+import {
+  RedisLockUnavailableError,
+  withRedisLock,
+} from '@/infrastructure/cache/redis-lock.util.js';
 import {
   createWorkerInstagramCommentRepository,
   InstagramCommentRepository,
@@ -111,6 +116,36 @@ export function instagramCommentReplyUnconfirmedError(): ConflictError {
   return new ConflictError('errors:instagramCommentReplyUnconfirmed').withReason(
     'instagram_comment_reply_unconfirmed',
   );
+}
+
+/**
+ * `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8): another reply
+ * to the same comment is with Meta right now — refused before any Meta call.
+ *
+ * @remarks
+ * Notes: a state conflict (`docs/reference/api/response-codes.md`) that passes within seconds, once
+ * the first reply's Meta call answered. The same idempotency key replays its first answer instead.
+ * Detail `errors:instagramCommentReplyInProgress`.
+ */
+export function instagramCommentReplyInProgressError(): ConflictError {
+  return new ConflictError('errors:instagramCommentReplyInProgress').withReason(
+    'instagram_comment_reply_in_progress',
+  );
+}
+
+/**
+ * The Redis key of a comment's reply lock (T4): `app:instagram_comment_reply_lock:<org_…>:<igco_…>`
+ * — the organization from the verified scope and the comment's public id; ioredis prepends the
+ * deployment prefix.
+ */
+function instagramCommentReplyLockKey({
+  organizationPublicId,
+  commentPublicId,
+}: {
+  organizationPublicId: string;
+  commentPublicId: string;
+}): string {
+  return `app:instagram_comment_reply_lock:${organizationPublicId}:${commentPublicId}`;
 }
 
 /**
@@ -562,16 +597,22 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
         ? liveComment
         : await this.settleExpiredUnconfirmedReply({ scope, access, target, comment: liveComment });
     const encryptedAccessToken = await this.readGuardedToken({ scope, access });
-    const outcome = await this.callMeta({
+    const outcome = await this.runMetaCall({
       scope,
-      access,
+      target,
       write,
-      options: {
-        encryptedAccessToken,
-        instagramCommentId: comment.instagram_comment_id,
-        requestId: caller.requestId,
-        recordUsage: this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
-      },
+      call: () =>
+        this.callMeta({
+          scope,
+          access,
+          write,
+          options: {
+            encryptedAccessToken,
+            instagramCommentId: comment.instagram_comment_id,
+            requestId: caller.requestId,
+            recordUsage: this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
+          },
+        }),
     });
     if (outcome.kind === 'error') throw outcome.error;
     if (outcome.kind === 'maybe') {
@@ -904,6 +945,50 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
           ? reading.retryAfterMilliseconds
           : null,
       );
+    }
+  }
+
+  /**
+   * Route 176's Meta call under the comment's reply lock (fix-instagram-pipeline-tuning T4, P-D8);
+   * the other writes call Meta as they are.
+   *
+   * @remarks
+   * - **Algorithm:** a reply takes `app:instagram_comment_reply_lock:<org>:<igco>` (`withRedisLock`,
+   *   `SET NX EX` {@link INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS}, no wait) only around the Meta
+   *   call, released in its `finally` (compare-and-del) before the row is saved.
+   * - **Failure modes:** the lock held by another reply → `409 instagram_comment_reply_in_progress`
+   *   before any Meta call; Redis unreachable → the reply goes ahead without the lock (fail open,
+   *   logged `redis-lock.acquire.failed_open` with the key — ids only).
+   * - **Notes:** the idempotency layer answers a replay of the same key before the service runs,
+   *   so a replay never meets the lock.
+   */
+  private async runMetaCall({
+    scope,
+    target,
+    write,
+    call,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    target: InstagramCommentTarget;
+    write: CommentWrite;
+    call: () => Promise<MetaCallOutcome>;
+  }): Promise<MetaCallOutcome> {
+    if (write.reply === undefined) return call();
+    try {
+      return await withRedisLock({
+        options: {
+          key: instagramCommentReplyLockKey({
+            organizationPublicId: scope.organizationPublicId,
+            commentPublicId: target.commentPublicId,
+          }),
+          ttlSeconds: INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS,
+          failOpen: true,
+        },
+        fn: call,
+      });
+    } catch (error) {
+      if (error instanceof RedisLockUnavailableError) throw instagramCommentReplyInProgressError();
+      throw error;
     }
   }
 

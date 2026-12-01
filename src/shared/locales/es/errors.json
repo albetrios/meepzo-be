@@ -253,6 +253,7 @@
   "instagramUnavailable": "Instagram no está disponible temporalmente. Vuelve a intentarlo más tarde.",
   "instagramAccountConnectedElsewhere": "Esta cuenta de Instagram está conectada a otra organización. Desconéctala allí primero.",
   "instagramCommentReplyUnconfirmed": "Tu última respuesta a este comentario aún se está confirmando con Instagram. Espera unos minutos antes de responder de nuevo.",
+  "instagramCommentReplyInProgress": "Ahora mismo se está publicando otra respuesta a este comentario. Espera un momento y revisa el comentario antes de responder de nuevo.",
   "instagramConnectRestartRequired": "Instagram dejó de responder mientras se conectaba y no se conectó nada. Vuelve a empezar \"Conectar Instagram\".",
   "instagramSignedRequestInvalid": "La solicitud firmada de Meta falta o no es válida",
   "instagramWebhookNotConfigured": "El webhook de Instagram no está configurado",

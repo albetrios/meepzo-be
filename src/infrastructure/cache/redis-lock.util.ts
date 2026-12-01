@@ -37,6 +37,39 @@ export interface RedisLockOptions {
    * connection (the worker's "Redis lost" watch, fix-dm-engine-hardening K9) passes it.
    */
   client?: Pick<Redis, 'set' | 'eval'>;
+  /**
+   * Run `fn` without the lock when Redis fails while acquiring it (logged
+   * `redis-lock.acquire.failed_open` with the key) instead of throwing — for a lock that only
+   * narrows a rare race whose caller must keep working through a Redis outage
+   * (fix-instagram-pipeline-tuning T4). Contention still throws {@link RedisLockUnavailableError}.
+   */
+  failOpen?: boolean;
+}
+
+/** `SET key nonce EX ttl NX`, polled until acquired or `waitTimeoutMs` elapsed; answers whether it was. */
+async function acquireRedisLock({
+  client,
+  key,
+  nonce,
+  ttlSeconds,
+  waitTimeoutMs,
+  pollIntervalMs,
+}: {
+  client: Pick<Redis, 'set'>;
+  key: string;
+  nonce: string;
+  ttlSeconds: number;
+  waitTimeoutMs: number;
+  pollIntervalMs: number;
+}): Promise<boolean> {
+  const deadline = Date.now() + waitTimeoutMs;
+  do {
+    const result = await client.set(key, nonce, 'EX', ttlSeconds, 'NX');
+    if (result === 'OK') return true;
+    if (waitTimeoutMs <= 0) return false;
+    await new Promise<void>((resolve) => setTimeout(resolve, pollIntervalMs));
+  } while (Date.now() < deadline);
+  return false;
 }
 
 /**
@@ -48,8 +81,9 @@ export interface RedisLockOptions {
  *   a `finally` via a nonce-guarded compare-and-del Lua so a lock re-acquired after a TTL lapse is
  *   never deleted by the wrong holder.
  * - **Failure modes:** throws {@link RedisLockUnavailableError} when the lock stays contended past
- *   `waitTimeoutMs`; a Redis error during acquire propagates unchanged; `fn`'s errors propagate after
- *   the lock is released.
+ *   `waitTimeoutMs`; a Redis error during acquire propagates unchanged — or, with `failOpen`, is
+ *   logged and `fn` runs without the lock (nothing to release); `fn`'s errors propagate after the
+ *   lock is released.
  * - **Side effects:** `SET`/`EVAL` on Redis; whatever `fn` does.
  * - **Notes:** this is a *best-effort* serializer, not a correctness boundary — a TTL lapse or Redis
  *   outage can let two holders run concurrently, so the critical section must still be correct under
@@ -69,22 +103,27 @@ export async function withRedisLock<T>({
     waitTimeoutMs = 0,
     pollIntervalMs = 50,
     client = redisConnection,
+    failOpen = false,
   } = options;
   const nonce = randomUUID();
-  const deadline = Date.now() + waitTimeoutMs;
-  let acquired = false;
-
-  do {
-    const result = await client.set(key, nonce, 'EX', ttlSeconds, 'NX');
-    if (result === 'OK') {
-      acquired = true;
-      break;
-    }
-    if (waitTimeoutMs <= 0) {
-      break;
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, pollIntervalMs));
-  } while (Date.now() < deadline);
+  let acquired: boolean;
+  try {
+    acquired = await acquireRedisLock({
+      client,
+      key,
+      nonce,
+      ttlSeconds,
+      waitTimeoutMs,
+      pollIntervalMs,
+    });
+  } catch (error) {
+    if (!failOpen) throw error;
+    logger.warn(
+      { key, errorName: error instanceof Error ? error.name : typeof error },
+      'redis-lock.acquire.failed_open',
+    );
+    return fn();
+  }
 
   if (!acquired) {
     throw new RedisLockUnavailableError(key);

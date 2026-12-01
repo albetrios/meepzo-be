@@ -235,14 +235,19 @@ describe('app query plans (database)', () => {
     // is the scan's index bound, so a round with few runs due stops at the first one not yet due
     // (R21 found it written as a filter, `waiting_since_at + 7 days <= now()`, that read every
     // waiting run's index entry; D61).
-    // An empty part (planned at one row) may be read whole — that costs nothing; every part that
-    // holds waiting runs goes through the index.
+    // A part the planner can read in one page may be read whole — that costs nothing and is the
+    // cheaper plan for a handful of rows, so a loaded run picks it at random; every part that
+    // holds waiting runs across more than one page goes through the index (the R21 failure mode
+    // only shows on parts big enough to matter).
     const filledParts = (
       await operatorQuery<Array<{ part: string }>>`
-        SELECT DISTINCT tableoid::regclass::text AS part FROM app.automation_runs
-         WHERE status = 'waiting'`
+        SELECT DISTINCT runs.tableoid::regclass::text AS part
+          FROM app.automation_runs runs
+          JOIN pg_class part_class ON part_class.oid = runs.tableoid
+         WHERE runs.status = 'waiting' AND part_class.relpages > 1`
     ).map((row) => row.part.replace(/^app\./, ''));
     expect(parts.length).toBeGreaterThanOrEqual(2);
+    // At least one part must be big enough to prove the index path.
     expect(filledParts.length).toBeGreaterThan(0);
     expect(new Set(scans.map((node) => node['Relation Name']))).toEqual(new Set(parts));
     for (const scan of scans.filter((node) => filledParts.includes(node['Relation Name'] ?? ''))) {

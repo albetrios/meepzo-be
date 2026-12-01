@@ -18,6 +18,8 @@
  *   pnpm test:select --lane db-bound    # with --run: only that lane of tooling/vitest/lanes.ts —
  *                                       # its projects whole when everything is selected
  *   pnpm test:select --exclude <glob>   # leave out the tests that match (repeatable)
+ *   pnpm test:select --run --fresh      # ignore the green-run stamps (rule T-4: a lane green on a
+ *                                       # tree the change since cannot reach is skipped)
  *
  * It fails closed: git that cannot name the changes, like any selector error, selects everything.
  */
@@ -25,7 +27,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { git, resolveBase } from '@tooling/setup/common/git-environment.js';
 import { parseCommandLine } from '@tooling/setup/common/script.js';
-import { LANES, laneProjects, planLaneRuns } from '@tooling/vitest/lanes.js';
+import { type LaneRun, LANES, laneProjects, planLaneRuns } from '@tooling/vitest/lanes.js';
+import {
+  findReusableCheck,
+  mergeBase,
+  recordGreenCheck,
+  type StampCheck,
+  workingTreeHash,
+} from '@tooling/vitest/test-stamp.util.js';
 import {
   changedOnly,
   selectTests,
@@ -46,6 +55,7 @@ const { values: commandLine } = parseCommandLine({
     'changed-only': { type: 'boolean' },
     lane: { type: 'string' },
     exclude: { type: 'string', multiple: true },
+    fresh: { type: 'boolean' },
   },
 });
 
@@ -99,21 +109,33 @@ function vitest(args: string[]): number {
  */
 function run(selection: TestSelection): number {
   const onlyLane = commandLine.lane;
+  const stamps = stampContext(selection);
   if (selection.mode === 'all' && onlyLane === undefined) {
-    return spawnSync('pnpm', ['test'], { cwd: REPOSITORY_ROOT, stdio: 'inherit' }).status ?? 1;
+    if (LANES.every((lane) => stamps.reused(lane.name))) return 0;
+    const code =
+      spawnSync('pnpm', ['test'], { cwd: REPOSITORY_ROOT, stdio: 'inherit' }).status ?? 1;
+    if (code === 0) for (const lane of LANES) stamps.record(lane.name);
+    return code;
   }
   const runs = planLaneRuns({ mode: selection.mode, projects: selection.projects, onlyLane });
   if (runs === null) {
     console.error(`No lane ${onlyLane} — one of ${LANES.map((lane) => lane.name).join(', ')}.`);
     return 1;
   }
-  for (const laneRun of runs) {
-    const code = vitest([
-      'run',
-      ...laneRun.projects.flatMap((project) => ['--project', project]),
-      ...laneRun.files,
-    ]);
-    if (code !== 0) return code;
+  const byLane = new Map<string, LaneRun[]>();
+  for (const laneRun of runs)
+    byLane.set(laneRun.lane, [...(byLane.get(laneRun.lane) ?? []), laneRun]);
+  for (const [lane, laneRuns] of byLane) {
+    if (stamps.reused(lane)) continue;
+    for (const laneRun of laneRuns) {
+      const code = vitest([
+        'run',
+        ...laneRun.projects.flatMap((project) => ['--project', project]),
+        ...laneRun.files,
+      ]);
+      if (code !== 0) return code;
+    }
+    stamps.record(lane);
   }
   const ranProjects = new Set(
     LANES.filter((lane) => onlyLane === undefined || lane.name === onlyLane).flatMap(laneProjects),
@@ -126,6 +148,54 @@ function run(selection: TestSelection): number {
     }
   }
   return 0;
+}
+
+/**
+ * The green-run stamps for this run (rule T-4): the tree is hashed before any test starts; a
+ * `selected` run is credited for its merge base only; `--files` runs and `--fresh` neither read
+ * nor write stamps.
+ */
+function stampContext(selection: TestSelection): {
+  reused: (lane: string) => boolean;
+  record: (lane: string) => void;
+} {
+  const off = commandLine.fresh === true || commandLine.files !== undefined;
+  const tree = off ? null : workingTreeHash(REPOSITORY_ROOT);
+  const base = off
+    ? null
+    : mergeBase({
+        cwd: REPOSITORY_ROOT,
+        ref: resolveBase({ base: commandLine.base, cwd: REPOSITORY_ROOT }),
+      });
+  const scope = selection.mode === 'all' ? 'full' : 'selected';
+  const check = (lane: string) => `tests:${lane}` as StampCheck;
+  return {
+    reused: (lane) => {
+      if (off || tree === null) return false;
+      const reuse = findReusableCheck({
+        cwd: REPOSITORY_ROOT,
+        check: check(lane),
+        base,
+        needsFull: scope === 'full',
+        tree,
+      });
+      console.log(
+        reuse.reused ? `\n○ ${lane} lane reused — ${reuse.why}` : `\n▶ ${lane} lane — ${reuse.why}`,
+      );
+      return reuse.reused;
+    },
+    record: (lane) => {
+      if (off) return;
+      recordGreenCheck({
+        cwd: REPOSITORY_ROOT,
+        tree,
+        check: check(lane),
+        scope,
+        base,
+        command: 'pnpm test:select --run',
+      });
+    },
+  };
 }
 
 const selection = select();

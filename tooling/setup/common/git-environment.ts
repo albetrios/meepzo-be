@@ -85,6 +85,11 @@ export interface GitCommand {
   readonly input?: string | undefined;
   /** Kill git after this many milliseconds — for a network call (`ls-remote`). */
   readonly timeoutMilliseconds?: number | undefined;
+  /**
+   * A throwaway index for this call (`GIT_INDEX_FILE`), set after the inherited one is removed — the
+   * green-run stamp hashes the working tree through it without touching the real index.
+   */
+  readonly indexFile?: string | undefined;
 }
 
 /** How a {@link tryGit} call went: `ok` when git exited 0, and its output. */
@@ -104,7 +109,10 @@ function runGit(command: GitCommand) {
     timeout: command.timeoutMilliseconds,
     encoding: 'utf8',
     maxBuffer: GIT_OUTPUT_LIMIT_BYTES,
-    env: gitEnvironmentWithoutInheritedRepository(),
+    env: {
+      ...gitEnvironmentWithoutInheritedRepository(),
+      ...(command.indexFile === undefined ? {} : { GIT_INDEX_FILE: command.indexFile }),
+    },
   });
 }
 

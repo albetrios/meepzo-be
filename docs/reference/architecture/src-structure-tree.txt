@@ -3813,6 +3813,7 @@ src/
     │   │   ├── sweep-load-local-guard.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
+    │   │   ├── test-stamp.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts
     │   ├── utils/
     │   │   ├── auth/

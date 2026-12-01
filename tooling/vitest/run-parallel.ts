@@ -22,6 +22,11 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { LANES, type Lane } from '@tooling/vitest/lanes.js';
+import {
+  recordGreenCheck,
+  type StampCheck,
+  workingTreeHash,
+} from '@tooling/vitest/test-stamp.util.js';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -190,12 +195,21 @@ async function main(): Promise<void> {
     force: true,
   });
 
+  // The tree is hashed before any test starts, so an edit made during the run is never credited.
+  const tree = workingTreeHash(process.cwd());
   for (const lane of LANES) {
     const laneResults = await runLane(lane);
     results.push(...laneResults);
     if (laneResults.some((result) => result.code !== 0)) {
       break;
     }
+    recordGreenCheck({
+      cwd: process.cwd(),
+      tree,
+      check: `tests:${lane.name}` as StampCheck,
+      scope: 'full',
+      command: 'pnpm test',
+    });
   }
 
   const overallMs = performance.now() - overallStart;

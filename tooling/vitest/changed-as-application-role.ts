@@ -8,13 +8,21 @@
  * FORCE RLS table outside a database context passes there and returns nothing in production.
  * Pull request #125 pushed one (an organization lookup ahead of `withAppDatabaseContext`,
  * answered 404 as `meepzo_be_app`) through a green pre-push; the PR's RLS application-role lane
- * caught it 5.4 minutes into CI. CI still runs both lanes whole.
+ * caught it 5.4 minutes into CI. CI still runs both lanes whole. A green run is stamped
+ * (`tooling/vitest/test-stamp.util.ts`); a later run whose change since selects no e2e or integration
+ * test reuses it.
  */
 import { fileURLToPath } from 'node:url';
 import { changedSince, resolveBase } from '@tooling/setup/common/git-environment.js';
 import { isMain, parseCommandLine } from '@tooling/setup/common/script.js';
 import { isApplicationRoleRelevant } from '@tooling/validate/pre-push-steps.js';
 import { runVitestAsApplicationRole } from '@tooling/vitest/run-as-application-role.js';
+import {
+  findReusableCheck,
+  mergeBase,
+  recordGreenCheck,
+  workingTreeHash,
+} from '@tooling/vitest/test-stamp.util.js';
 import {
   buildImportGraph,
   changedOnly,
@@ -109,8 +117,24 @@ function main(): number {
     console.log('Application-role tests: none selected');
     return 0;
   }
+  const tree = workingTreeHash(repositoryRoot);
+  const base = mergeBase({ cwd: repositoryRoot, ref: resolveBase({ base: values.base }) });
+  const reuse = findReusableCheck({ cwd: repositoryRoot, check: 'rls-role', base, tree });
+  console.log(`Application-role tests: ${reuse.reused ? 'reused' : 'run'} — ${reuse.why}`);
+  if (reuse.reused) return 0;
   const projects = APPLICATION_ROLE_PROJECTS.flatMap((project) => ['--project', project]);
-  return runVitestAsApplicationRole([...projects, ...plan.files]);
+  const status = runVitestAsApplicationRole([...projects, ...plan.files]);
+  if (status === 0) {
+    recordGreenCheck({
+      cwd: repositoryRoot,
+      tree,
+      check: 'rls-role',
+      scope: 'selected',
+      base,
+      command: 'pnpm test:rls-role:changed',
+    });
+  }
+  return status;
 }
 
 if (isMain(import.meta.url)) {

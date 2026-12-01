@@ -2,6 +2,7 @@ import '@/shared/config/load-env-files.js';
 import { spawnSync } from 'node:child_process';
 import { DATABASE_APP_ROLE } from '@/shared/constants/project-identity.constants.js';
 import { isMain } from '@tooling/setup/common/script.js';
+import { recordGreenCheck, workingTreeHash } from '@tooling/vitest/test-stamp.util.js';
 
 /**
  * The projects this lane covers.
@@ -51,5 +52,18 @@ export function runVitestAsApplicationRole(vitestArguments: readonly string[]): 
 }
 
 if (isMain(import.meta.url)) {
-  process.exit(runVitestAsApplicationRole(process.argv.slice(2)));
+  const vitestArguments = process.argv.slice(2);
+  // Only the whole lane (no arguments) proves the check in full (rule T-4).
+  const tree = vitestArguments.length === 0 ? workingTreeHash(process.cwd()) : null;
+  const status = runVitestAsApplicationRole(vitestArguments);
+  if (status === 0 && tree !== null) {
+    recordGreenCheck({
+      cwd: process.cwd(),
+      tree,
+      check: 'rls-role',
+      scope: 'full',
+      command: 'pnpm test:rls-role',
+    });
+  }
+  process.exit(status);
 }

@@ -20,8 +20,8 @@ erDiagram
   automation["automation · CHANGED"]
   contact["contact · EXISTING"]
   contact_activity["contact_activity · CHANGED"]
-  automation_outcome_day_count["automation_outcome_day_count · NEW"]
-  health_problem["health_problem · NEW"]
+  automation_outcome_day_count["automation_outcome_day_count · NEW · app.automation_outcome_day_counts"]
+  health_problem["health_problem · NEW · app.health_problems"]
   organization ||--o{ automation : "owns"
   channel_account ||--|| instagram_account : "is"
   channel_connection ||--o{ channel_account : "logs in"
@@ -41,15 +41,15 @@ erDiagram
 
 - **Holds:** how many times each automation was triggered, sent, skipped, failed or replied to, per account and day,
   with the reason for skipped and failed — so the funnel lasts 13 months after the raw rows are gone (R1).
-- **Table:** `app.automation_outcome_day_counts` (proposal; the `app` domain holds every Instagram table).
+- **Table:** `app.automation_outcome_day_counts` ([H-D5](decisions.md)).
 - **Sources:** `BRIEF.md:5`, `BRIEF.md:61`; coverage R1.
 - **Added / replaced:** new; it sits beside `instagram_analytics_day_counts` (which keeps sent / replies / taps
   without reasons) rather than widening it — see Open.
-- **Open:** reuse the analytics day counts (one wide row) or this table (one row per outcome × reason) — Step 4.
+- **Decided:** a table of its own ([H-D5](decisions.md)); kept 13 months ([H-D9](decisions.md)).
 
 ```mermaid
 erDiagram
-  automation_outcome_day_count["automation_outcome_day_count · NEW"] {
+  automation_outcome_day_count["automation_outcome_day_count · NEW · app.automation_outcome_day_counts"] {
     id id PK
     id organization_id FK
     id channel_account_id FK
@@ -67,7 +67,7 @@ erDiagram
   Click-to-Direct ad — so automations may follow up for up to 7 days instead of 24 hours (R12).
 - **Table:** `app.contact_activities` (existing).
 - **Sources:** `BRIEF.md:27`, `BRIEF.md:55`, `BRIEF.md:71`; coverage R12.
-- **Open:** confirm Meta's policy page states the 7-day rule for Instagram — Step 4.
+- **Decided:** built only after Meta's policy page confirms the rule ([H-D10](decisions.md)).
 
 ```mermaid
 erDiagram
@@ -87,13 +87,13 @@ erDiagram
   refused, webhooks silent, account disconnected, delivery failing, delivery stopped), on which automation, account or
   connection, when it opened, when it was last seen, when it was resolved, and when the team was told. A problem that
   is fixed and comes back is a new episode, which is what lets an alert go out again (R10).
-- **Table:** `app.health_problems` (proposal).
+- **Table:** `app.health_problems` ([H-D6](decisions.md)).
 - **Sources:** `BRIEF.md:10`, `BRIEF.md:19–26`, `BRIEF.md:51`, `BRIEF.md:63`, `BRIEF.md:69`; coverage R2, R5–R7, R9, R10.
-- **Open:** how long resolved episodes are kept (proposed 90 days) — Step 4.
+- **Decided:** its own table ([H-D6](decisions.md)); resolved episodes kept 90 days ([H-D9](decisions.md)); thresholds [H-D13](decisions.md) (AMBER).
 
 ```mermaid
 erDiagram
-  health_problem["health_problem · NEW"] {
+  health_problem["health_problem · NEW · app.health_problems"] {
     id id PK
     id organization_id FK
     choice subject "automation, instagram account, connection"

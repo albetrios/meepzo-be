@@ -36,7 +36,7 @@ Mode initial · Intake hash `dab4192df8d7` · 2026-12-01 · Proposals: kickoff c
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | NEW | GET | `/api/v1/app/health/problems` | automation · read (pending Step 4) | the organization's open (and recently resolved) problems, filterable by subject, kind and state, with totals by status | `BRIEF.md:21–26,69` |
+| RC-7 | NEW | GET | `/api/v1/app/health/problems` | automation · read ([H-D11](decisions.md)) | the organization's open (and recently resolved) problems, filterable by subject, kind and state, with totals by status | `BRIEF.md:21–26,69` |
 
 ## Before → after
 

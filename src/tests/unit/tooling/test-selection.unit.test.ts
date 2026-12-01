@@ -267,7 +267,9 @@ describe('selectTests', () => {
 
   it('narrows a migration to the tests that read migrations, for a unit-level selection only', () => {
     const migration = 'migrations/20261020000000_add_column.sql';
-    expect(select(migration).reasons[0]).toContain('escalation list');
+    // A full selection judges a migration by its tables (migration-selection.unit.test.ts); this one
+    // does not exist, so it fails closed.
+    expect(select(migration).reasons[0]).toContain('cannot be read as SQL');
     const unitLevel = selectTests({ changedFiles: [migration], repositoryRoot, unitLevel: true });
     expect(unitLevel.mode).toBe('selected');
     expect(unitLevel.projects).toEqual({ unit: ['src/tests/unit/migration-lint.unit.test.ts'] });

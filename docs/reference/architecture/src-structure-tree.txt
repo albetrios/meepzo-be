@@ -3797,6 +3797,7 @@ src/
     │   │   ├── local-switches.unit.test.ts
     │   │   ├── mcp-previous-server-keys.unit.test.ts
     │   │   ├── merge-coverage-summary.unit.test.ts
+    │   │   ├── migration-selection.unit.test.ts
     │   │   ├── pre-push-steps.unit.test.ts
     │   │   ├── pre-push-tests.unit.test.ts
     │   │   ├── railway-deploy-image.unit.test.ts

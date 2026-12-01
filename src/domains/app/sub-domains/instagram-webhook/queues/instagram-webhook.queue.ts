@@ -389,37 +389,60 @@ export async function raiseAgedInstagramCommentIntakeJobs({
   const commentIdPrefix = intakeJobIdPrefix('comments');
   const result: InstagramCommentIntakeRaiseResult = { raisedCount: 0, failedRaiseCount: 0 };
   let minimumScore = String(bandStart);
-  let reachedYoung = false;
-  while (!reachedYoung) {
+  for (;;) {
     const page = await readPriorityBandPage({
       client,
       prioritizedKey,
       minimumScore,
       maximumScore: `(${bandEnd}`,
     });
-    for (const { jobId, score } of page) {
-      minimumScore = `(${score}`;
-      if (!jobId.startsWith(commentIdPrefix)) continue;
-      const outcome = await raiseOneCommentIntakeJob({
-        queue,
-        client,
-        prioritizedKey,
-        jobId,
-        addedBefore,
-        bandStart,
-        bandEnd,
-        now,
-      });
-      if (outcome === 'raised') result.raisedCount += 1;
-      if (outcome === 'failed') result.failedRaiseCount += 1;
-      if (outcome === 'young') {
-        reachedYoung = true;
-        break;
-      }
-    }
-    if (page.length < PRIORITIZED_ID_PAGE_SIZE) break;
+    const pass = await raiseCommentJobsInPage({
+      page,
+      commentIdPrefix,
+      result,
+      raise: (jobId) =>
+        raiseOneCommentIntakeJob({
+          queue,
+          client,
+          prioritizedKey,
+          jobId,
+          addedBefore,
+          bandStart,
+          bandEnd,
+          now,
+        }),
+    });
+    minimumScore = pass.nextMinimumScore ?? minimumScore;
+    if (pass.reachedYoung || page.length < PRIORITIZED_ID_PAGE_SIZE) break;
   }
   return result;
+}
+
+/**
+ * Raises the comment jobs of one band page in add order, counting into `result`; stops at the first
+ * job younger than the cut-off (see {@link raiseAgedInstagramCommentIntakeJobs}).
+ */
+async function raiseCommentJobsInPage({
+  page,
+  commentIdPrefix,
+  result,
+  raise,
+}: {
+  page: readonly { jobId: string; score: string }[];
+  commentIdPrefix: string;
+  result: InstagramCommentIntakeRaiseResult;
+  raise: (jobId: string) => Promise<CommentIntakeRaiseOutcome>;
+}): Promise<{ reachedYoung: boolean; nextMinimumScore: string | null }> {
+  let nextMinimumScore: string | null = null;
+  for (const { jobId, score } of page) {
+    nextMinimumScore = `(${score}`;
+    if (!jobId.startsWith(commentIdPrefix)) continue;
+    const outcome = await raise(jobId);
+    if (outcome === 'raised') result.raisedCount += 1;
+    if (outcome === 'failed') result.failedRaiseCount += 1;
+    if (outcome === 'young') return { reachedYoung: true, nextMinimumScore };
+  }
+  return { reachedYoung: false, nextMinimumScore };
 }
 
 /** Closes the lazily created intake producer queue (graceful shutdown). */

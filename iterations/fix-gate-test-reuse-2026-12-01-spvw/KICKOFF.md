@@ -40,7 +40,7 @@ G2 first (smallest, unblocks lane-only runs), then G1 (migrations), G3 (stamp), 
 | G4 | T-2, T-6 — Close by selection: `pnpm ci:local --selected` (static gates always; tests by T-1–T-3, stamp-aware) | flow | G1–G3 | `/be-build-requirement` | AC-3 | Claude | done |
 | G5 | T-8 — `pnpm iteration:test-report <iteration>` writes `plans/test-report.md` (six sections) and appends the row to `docs/reference/testing/test-selection-log.md` (first row back-filled: pipeline-tuning); `iteration:freeze-check` refuses a newly frozen iteration without both | flow | G3 | `/be-build-requirement` | AC-4 | Claude | done |
 | G6 | The flow: `iterations/CLAUDE.md` steps 6–8, be-kickoff-iteration, be-iteration-planning, the iteration guide and process README, `testing-conventions.md` (Selecting / Selected tests at push), root `CLAUDE.md` Testing | flow | G1–G5 | be-docs-maintainer, be-agent-os-sync | AC-5 | Claude | done |
-| G7 | Close by the new rules: full once (G-D9), pre-merge review, this iteration's own report and log row, acceptance | flow | G1–G6 | — | AC-6 | Claude | open |
+| G7 | Close by the new rules: full once (G-D9), pre-merge review, this iteration's own report and log row, acceptance | flow | G1–G6 | — | AC-6 | Claude | done |
 
 ## 6. Requirements index
 

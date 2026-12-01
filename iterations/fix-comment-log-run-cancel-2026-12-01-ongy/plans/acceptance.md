@@ -1,21 +1,22 @@
 # Acceptance — fix-comment-log-run-cancel-2026-12-01-ongy
 
 Filled at Close: Result `pass` (Evidence: test file › test name), `partial`, `open` or `deferred`.
-AC-1 is written first as a failing test (the re-test's Test 7a), then turned green.
+AC-1 was written first as a failing test (the re-test's Test 7a), then turned green.
+Every test below is in `src/domains/app/sub-domains/automation/automation-run/__tests__/unit/automation-run.service.db.unit.test.ts`, in the block "a public reply's and a hide's result whatever the run's state", which runs each test with the hardening flags off and on.
 
 | Item | Source | Result | Evidence |
 | --- | --- | --- | --- |
-| AC-1 — the owner pauses her while the comment's public reply and hide wait → the comment log shows `public_reply_status = skipped`, `public_reply_skip_reason = contact_excluded` and the same for the hide; `overall_status = cancelled` | KICKOFF R1, F-D1; re-test Test 7a | | |
-| AC-2 — she says "stop" while they wait → `skipped` / `opted_out` | KICKOFF R1; re-test Test 7c | | |
-| AC-3 — her contact is erased while they wait → `skipped` / `contact_deleted` | KICKOFF R1, F-D2 | | |
-| AC-4 — the automation is deleted while they wait → `skipped` / `automation_deleted` | KICKOFF R1, F-D2 | | |
-| AC-5 — the hourly 7-day expiry cancels the run while they wait → `expired`, no reason | KICKOFF R1, F-D7 | | |
-| AC-6 — a single-run cancel while they wait: `replaced` → `skipped` / `replaced`; one run's `wait_expired` → `expired`; a step skipped with `paused_by_owner` (run `contact_excluded`) → `skipped` / `contact_excluded` | KICKOFF R2, F-D2 | | |
-| AC-7 — a single-run `unsent` cancel leaves a waiting reply / hide `waiting` | KICKOFF R2, F-D3 | | |
-| AC-8 — `window_closed` writes `skipped` / `window_closed` for the reply and leaves a waiting hide as it is (not in the hide's list) | KICKOFF R1, F-D7 | | |
-| AC-9 — a step already `sent`, `skipped`, `failed` or `expired`, or never planned, is unchanged by any cancel | KICKOFF R1, R2, F-D8 | | |
-| AC-10 — a **completed** run leaves its waiting reply `waiting`, and the reply later writes `sent` (Test 2 unchanged) | F-D9 | | |
-| AC-11 — a late `sent` result after a cancel still writes `sent` and the text over the cancel's `skipped` | F-D10 | | |
-| AC-12 — a run that is not a comment run writes no comment log (unchanged) | KICKOFF R1, R2 | | |
-| AC-13 — live re-test on the real account: Test 7a (owner pause) and 7c ("stop") show `skipped` + the reason on the comment log; Test 2 and 7b still pass | KICKOFF R3; the user's process step 8 | | |
-| AC-14 — the gates: `pnpm validate`, the touched suites, `pnpm test:rls-role:changed`, `pnpm tsdoc:check` | KICKOFF R3 | | |
+| AC-1 — the owner pauses her while the comment's public reply and hide wait → the comment log shows `public_reply_status = skipped`, `public_reply_skip_reason = contact_excluded` and the same for the hide; `overall_status = cancelled` | KICKOFF R1, F-D1; re-test Test 7a | pass | "fix-comment-log-run-cancel AC-1/AC-2: a cancel with contact_excluded …" — red before the fix with the re-test's symptom (`hide_status: waiting`, no reason), green after; also checks nothing was reported back (`port.steps()` unchanged) |
+| AC-2 — she says "stop" while they wait → `skipped` / `opted_out` | KICKOFF R1; re-test Test 7c | pass | "… AC-1/AC-2: a cancel with opted_out …" |
+| AC-3 — her contact is erased while they wait → `skipped` / `contact_deleted` | KICKOFF R1, F-D2 | pass | "… AC-3: her erase ends the waiting reply and hide `contact_deleted`" |
+| AC-4 — the automation is deleted while they wait → `skipped` / `automation_deleted` | KICKOFF R1, F-D2 | pass | "… AC-4: the automation delete ends them `automation_deleted`" |
+| AC-5 — the hourly 7-day expiry cancels the run while they wait → `expired`, no reason | KICKOFF R1, F-D7 | pass | "… AC-5: the hourly 7-day cancel ends them `expired`, no reason" |
+| AC-6 — a single-run cancel while they wait: `replaced` → `skipped` / `replaced`; one run's `wait_expired` → `expired`; a step skipped with `paused_by_owner` (run `contact_excluded`) → `skipped` / `contact_excluded` | KICKOFF R2, F-D2 | pass | "… AC-6: a comment that replaces her open run …", "… AC-6: one run's 7-day expiry …", "… AC-6: a DM step skipped `paused_by_owner` …" |
+| AC-7 — a single-run `unsent` cancel leaves a waiting reply / hide `waiting` | KICKOFF R2, F-D3 | pass | "… AC-7: her unsend (`unsent`) leaves a waiting reply and hide as they are (F-D3)" |
+| AC-8 — `window_closed` writes `skipped` / `window_closed` for the reply and leaves a waiting hide as it is (not in the hide's list) | KICKOFF R1, F-D7 | pass | "… AC-8: `window_closed` ends the waiting reply with it and leaves the hide" |
+| AC-9 — a step already `sent`, `skipped`, `failed` or `expired`, or never planned, is unchanged by any cancel | KICKOFF R1, R2, F-D8 | pass | "… AC-9/AC-11: a step already ended keeps its result …" (`sent`); "… AC-9: a reply already skipped (duplicate) and a hide never planned (`off`) …", "… already failed (rejected) …" — added after the pre-merge review's verifier finding. `expired` is held by the same `CASE WHEN … = 'waiting'` guard (verifier: read) |
+| AC-10 — a **completed** run leaves its waiting reply `waiting`, and the reply later writes `sent` (Test 2 unchanged) | F-D9 | pass | "C03: a reply sent after the run completed …" — now also asserts both steps still `waiting` right after the run completes (verifier finding) |
+| AC-11 — a late `sent` result after a cancel still writes `sent` and the text over the cancel's `skipped` | F-D10 | pass | "… AC-9/AC-11 …" (the hide `skipped` by the cancel, then `sent`, `hidden_at` set) |
+| AC-12 — a run that is not a comment run writes no comment log (unchanged) | KICKOFF R1, R2 | pass | "… AC-12: a cancel of a DM run beside a comment run writes only the comment run's log" (verifier finding) |
+| AC-13 — live re-test on the real account: Test 7a (owner pause) and 7c ("stop") show `skipped` + the reason on the comment log; Test 2 and 7b still pass | KICKOFF R3; the user's process step 8 | open | the owner's re-test after the freeze — recorded in the F1 progress file outside the repository |
+| AC-14 — the gates: `pnpm validate`, the touched suites, `pnpm test:rls-role:changed`, `pnpm tsdoc:check` | KICKOFF R3 | partial | `pnpm validate` ✅, `pnpm test:rls-role` ✅ (2085), `pnpm tsdoc:check` ✅, touched suites ✅ (750); `pnpm health` all steps ✅ but the dependency audit (two upstream advisories, user's call); `TZ=UTC pnpm test` 9603 / 9605 — two failures off this fix's path (AS-BUILT › R3 — Close) |

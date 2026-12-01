@@ -53,7 +53,7 @@ One feature: the comment log follows a run cancel. R1 (the rule + the bulk cance
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | The rule (F-D7) beside the send-time skip rule, so both use the same skip-reason lists; the comment log's cancel write takes the cancel reason and, in the same statement, ends a `waiting` reply and hide by the rule (F-D8); the bulk end passes its reason through. Test first: Test 7a as a failing database test | service + repository | — | `/be-build-requirement` | AC-1, AC-2, AC-3, AC-4, AC-5, AC-8, AC-9, AC-10, AC-11, AC-12 | done |
 | R2 | The single-run cancel end writes the same rule for its one run (P6–P9), not only `overall_status`; check F-D11's path and record what it does | service | R1 | `/be-build-requirement` | AC-6, AC-7, AC-9, AC-12 | done |
-| R3 | Close: TSDoc on the changed methods, the automation-run overview, `AS-BUILT.md`, the gates; then the live re-test on the real account (Tests 7a, 7c, 7b, 2) | docs + verify | R1, R2 | the Close gates + manual re-test | AC-13, AC-14 | open |
+| R3 | Close: TSDoc on the changed methods, the automation-run overview, `AS-BUILT.md`, the gates; then the live re-test on the real account (Tests 7a, 7c, 7b, 2) | docs + verify | R1, R2 | the Close gates + manual re-test | AC-13, AC-14 | done |
 
 ## 6. Requirements index
 

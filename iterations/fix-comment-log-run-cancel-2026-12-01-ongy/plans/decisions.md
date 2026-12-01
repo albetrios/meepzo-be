@@ -15,6 +15,7 @@ Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open)
 | F-D9 | A **completed** run with its reply still waiting ("Reply like a person") | change it · leave it | **leave it** — the reply still goes out after the run ends (Test 2, re-test 2026-11-30); only `cancelled` ends write the rule | 2026-12-01 | Claude | SCOPE |
 | F-D10 | The reply was already being sent when the cancel came, and Meta then took it | — | the late `sent` result overwrites the log, as today (AR1, re-test Test 7a try 3); the rule writes nothing new for it | 2026-12-01 | Claude | AMBER |
 | F-D11 | A single-run cancel from a skipped step (path P9) whose waiting reply message may not itself be ended | end the message too · log only | **log only** in this fix; the build checks whether that path's waiting reply message is ended, and if it is not and is sent later, F-D10 writes `sent` over it — recorded in `AS-BUILT.md`. Ending the message itself is a scope change → ask | 2026-12-01 | Claude | AMBER |
+| F-D12 | AC-13 (the live re-test on the real account) before or after the freeze | before · after | **after** — the user's process tests the frozen version (step 8); the iteration is `done` with AC-13 `open`, and a failed re-test is a new `fix` iteration | 2026-12-01 | user | SCOPE |
 
 ## Source
 

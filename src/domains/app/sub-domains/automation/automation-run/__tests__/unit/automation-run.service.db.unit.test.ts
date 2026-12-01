@@ -510,6 +510,11 @@ describe('AutomationRunService (database, recording sending port)', () => {
         await tap(run.public_id, automation.public_id);
         await report('messages', 'sent');
         expect((await readRunRow(run.id))?.status).toBe('completed');
+        // fix-comment-log-run-cancel AC-10: a completed run leaves its reply and hide waiting to go out.
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'waiting',
+          hide_status: 'waiting',
+        });
         const trail = await readRunEventTrail(run.id);
 
         await report('public_reply', 'sent', null, '@jordan.lee Sent you a DM!');
@@ -661,6 +666,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
         'fix-comment-log-run-cancel AC-1/AC-2: a cancel with %s (%s) ends the waiting reply and hide with that reason, nothing reported back',
         async (reason, _way) => {
           const { run } = await replyingRun();
+          const stepsBefore = port.steps();
           await cancelBulk((databaseHandle) =>
             service.cancelContactOpenRuns({
               organizationId: organization.id,
@@ -669,6 +675,8 @@ describe('AutomationRunService (database, recording sending port)', () => {
               databaseHandle,
             }),
           );
+          // The cancel alone ends them — no message result is saved or reported.
+          expect(port.steps()).toEqual(stepsBefore);
           expect(await onlyLog()).toMatchObject({
             overall_status: 'cancelled',
             waiting_for: null,
@@ -737,6 +745,80 @@ describe('AutomationRunService (database, recording sending port)', () => {
           public_reply_skip_reason: null,
           hide_status: 'expired',
           hide_skip_reason: null,
+        });
+      });
+
+      it.each([
+        [
+          'skipped',
+          'duplicate',
+          { public_reply_status: 'skipped', public_reply_skip_reason: 'duplicate' },
+        ],
+        ['failed', 'rejected', { public_reply_status: 'failed', public_reply_skip_reason: null }],
+      ] as const)(
+        'fix-comment-log-run-cancel AC-9: a reply already %s (%s) and a hide never planned (`off`) are unchanged by a cancel',
+        async (result, reason, replyAfter) => {
+          await liveAutomation({
+            keywords: ['guide'],
+            is_public_reply_enabled: true,
+            public_reply_texts: ['Sent you a DM!'],
+            is_hide_comment_after_direct_message_enabled: false,
+          });
+          await comment();
+          await report('hello', 'sent');
+          expect(port.steps()).toEqual(['hello', 'public_reply']);
+          await report('public_reply', result, reason);
+          await cancelBulk((databaseHandle) =>
+            service.cancelContactOpenRuns({
+              organizationId: organization.id,
+              contactId: contact.id,
+              reason: 'contact_excluded',
+              databaseHandle,
+            }),
+          );
+          expect(await onlyLog()).toMatchObject({
+            overall_status: 'cancelled',
+            ...replyAfter,
+            hide_status: 'off',
+            hide_skip_reason: null,
+          });
+        },
+      );
+
+      it('fix-comment-log-run-cancel AC-12: a cancel of a DM run beside a comment run writes only the comment run’s log', async () => {
+        // The DM run first: a keyword while her comment run waits would answer that run instead.
+        const dmAutomation = await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['dk'] });
+        expect((await directMessage('dk')).outcome).toBe('run_started');
+        const commentAutomation = await liveAutomation({
+          keywords: ['guide'],
+          is_public_reply_enabled: true,
+          public_reply_texts: ['Sent you a DM!'],
+        });
+        expect((await comment()).result.outcome).toBe('run_started');
+        await report('hello', 'sent'); // the comment run's hello: its public reply now waits
+        expect(port.steps().at(-1)).toBe('public_reply');
+        const commentRun = (await readRunRows(organization.id)).find(
+          (row) => row.automation_id === commentAutomation.id,
+        )!;
+        expect(
+          (await readRunRows(organization.id)).some((row) => row.automation_id === dmAutomation.id),
+        ).toBe(true);
+        await cancelBulk((databaseHandle) =>
+          service.cancelContactOpenRuns({
+            organizationId: organization.id,
+            contactId: contact.id,
+            reason: 'contact_excluded',
+            databaseHandle,
+          }),
+        );
+        const runs = await readRunRows(organization.id);
+        expect(runs.map((row) => row.status)).toEqual(['cancelled', 'cancelled']);
+        const logs = await readCommentLogRows(organization.id);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatchObject({
+          automation_run_id: commentRun.id,
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'contact_excluded',
         });
       });
 

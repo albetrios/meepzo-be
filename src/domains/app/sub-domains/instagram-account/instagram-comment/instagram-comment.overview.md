@@ -21,7 +21,7 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
   their three checks and the settle's due index (migrations `20261130050000`, `20261130050001`)
 - `instagram-comment.constants.ts` — reply states, the `answered` filter (with `unconfirmed`), the text cap (2,200),
   the list cap (50), the 90-day keep time, the audit resource; the settle's 3 reads at +2 / +6 / +15 minutes, the
-  5-minute retry, the 1-hour cap, the 5-minute match margin and the 4-page read; the reply lock's 30-second TTL
+  5-minute retry, the 1-hour cap, the 5-minute match margin and the 4-page read; the reply lock's 60-second TTL
   (`INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS`, fix-instagram-pipeline-tuning T4)
 - `instagram-comment.repository.ts` — the keyset page (with the post, the contact and the automation's latest public
   reply from `app.automation_comment_logs`), one live comment, the intake's insert-once, the state update, the
@@ -29,8 +29,8 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
   (retention handle), claim (`FOR UPDATE SKIP LOCKED`, the cap), read and guarded writes
 - `instagram-comment.service.ts` — route 175's read; routes 176–179: the team check, the account, the comment, the
   send access (K4), one direct Meta call, the row saved once Meta answered; route 176's `409
-  instagram_comment_reply_unconfirmed` and its unconfirmed save; route 176's per-comment reply lock around the Meta
-  call (`409 instagram_comment_reply_in_progress`, fail open); the settle's read and record; `recordAutomationHide`
+  instagram_comment_reply_unconfirmed` and its unconfirmed save; route 176's per-comment reply lock over the whole write
+  (`409 instagram_comment_reply_in_progress`, fail open); the settle's read and record; `recordAutomationHide`
   — the run engine's hide (fix-instagram-automation-test-run IA1)
 - `workers/instagram-comment-reply-settle.processor.ts` (+ `.constants.ts`) — the duty `repair-comment-reply-settle`
   on `instagram-sending-repair` (every minute, `runDueDateQueue`, off unless `SENDING_ENABLED`) and the task
@@ -65,13 +65,15 @@ reply Meta did not answer as **unconfirmed** and settles it by up to three reads
   a read 5 minutes off uncounted; a gone comment is marked deleted; only `190` breaks the connection and gives the
   read up. Each settle task carries its claim's hold end, so of two tasks for one comment only the latest claim's
   reads and writes. The settle never posts. A delete clears the unconfirmed reply with the row.
-- **One reply at a time per comment (fix-instagram-pipeline-tuning T4, P-D8):** route 176 takes
-  `app:instagram_comment_reply_lock:<org_…>:<igco_…>` (`withRedisLock`, `SET NX EX` 30 s, no wait) only around its
-  Meta call and releases it in a `finally` — so two team members replying to one comment at the same moment with
-  different keys make one Meta call; the other answers `409 instagram_comment_reply_in_progress` before any Meta
-  call. Other comments are never blocked; a replay of a key is answered by the idempotency layer before the lock;
-  Redis unreachable → the reply goes ahead without the lock (`failOpen`, logged `redis-lock.acquire.failed_open`
-  with the key only). Replies one after another stay allowed.
+- **One reply at a time per comment (fix-instagram-pipeline-tuning T4, P-D8, P-D13):** route 176 takes
+  `app:instagram_comment_reply_lock:<org_…>:<igco_…>` (`withRedisLock`, `SET NX EX` 60 s, no wait) before it reads the
+  comment and checks for an unconfirmed reply, holds it through the Meta call until the row is saved, and releases it
+  in a `finally` — so two team members replying to one comment at the same moment with different keys make one Meta
+  call; the other answers `409 instagram_comment_reply_in_progress` before any Meta call, or, arriving right after a
+  maybe-sent first reply, reads it and answers `409 instagram_comment_reply_unconfirmed`. Other comments are never
+  blocked; a replay of a key is answered by the idempotency layer before the lock; a transient Redis error → the reply
+  goes ahead without the lock (`failOpen`, logged `redis-lock.acquire.failed_open` with the key only; the release is
+  still tried after it). Replies one after another stay allowed.
 - **A repeat changes nothing:** hiding a hidden comment or unhiding a shown one answers `200` with no Meta call; a
   comment Meta no longer has is marked deleted (`404` on 176–178, `204` on 179).
 - **Soft delete** (`deleted_at`) after Meta confirmed; the row stays for the 90 days and leaves the list.

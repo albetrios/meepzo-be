@@ -38,10 +38,13 @@ export interface RedisLockOptions {
    */
   client?: Pick<Redis, 'set' | 'eval'>;
   /**
-   * Run `fn` without the lock when Redis fails while acquiring it (logged
-   * `redis-lock.acquire.failed_open` with the key) instead of throwing — for a lock that only
-   * narrows a rare race whose caller must keep working through a Redis outage
-   * (fix-instagram-pipeline-tuning T4). Contention still throws {@link RedisLockUnavailableError}.
+   * Run `fn` without the lock when a transient Redis error (a timeout, a dropped connection) hits
+   * the acquire (logged `redis-lock.acquire.failed_open` with the key) instead of throwing — for a
+   * lock that only narrows a rare race whose caller must not fail on a Redis blip
+   * (fix-instagram-pipeline-tuning T4, P-D13). The `SET` may still have landed, so the
+   * compare-and-del release is tried best-effort after `fn`. Not a plan for a full Redis outage:
+   * there the caller's own Redis needs answer first (route 176's required idempotency key already
+   * fails closed with `503`). Contention still throws {@link RedisLockUnavailableError}.
    */
   failOpen?: boolean;
 }
@@ -72,6 +75,23 @@ async function acquireRedisLock({
   return false;
 }
 
+/** The nonce-guarded compare-and-del; a Redis error is logged, never thrown (the lock's TTL is the backstop). */
+async function releaseRedisLock({
+  client,
+  key,
+  nonce,
+}: {
+  client: Pick<Redis, 'eval'>;
+  key: string;
+  nonce: string;
+}): Promise<void> {
+  try {
+    await client.eval(REDIS_LOCK_RELEASE_IF_HELD_LUA, 1, key, nonce);
+  } catch (error) {
+    logger.warn({ error, key }, 'redis-lock.release.failed');
+  }
+}
+
 /**
  * Runs `fn` while holding a best-effort distributed lock on `options.key`.
  *
@@ -82,8 +102,9 @@ async function acquireRedisLock({
  *   never deleted by the wrong holder.
  * - **Failure modes:** throws {@link RedisLockUnavailableError} when the lock stays contended past
  *   `waitTimeoutMs`; a Redis error during acquire propagates unchanged — or, with `failOpen`, is
- *   logged and `fn` runs without the lock (nothing to release); `fn`'s errors propagate after the
- *   lock is released.
+ *   logged and `fn` runs without the lock, the compare-and-del still tried best-effort after it
+ *   (the `SET` may have landed before its reply was lost); `fn`'s errors propagate after the lock
+ *   is released.
  * - **Side effects:** `SET`/`EVAL` on Redis; whatever `fn` does.
  * - **Notes:** this is a *best-effort* serializer, not a correctness boundary — a TTL lapse or Redis
  *   outage can let two holders run concurrently, so the critical section must still be correct under
@@ -122,7 +143,11 @@ export async function withRedisLock<T>({
       { key, errorName: error instanceof Error ? error.name : typeof error },
       'redis-lock.acquire.failed_open',
     );
-    return fn();
+    try {
+      return await fn();
+    } finally {
+      await releaseRedisLock({ client, key, nonce });
+    }
   }
 
   if (!acquired) {
@@ -132,10 +157,6 @@ export async function withRedisLock<T>({
   try {
     return await fn();
   } finally {
-    try {
-      await client.eval(REDIS_LOCK_RELEASE_IF_HELD_LUA, 1, key, nonce);
-    } catch (error) {
-      logger.warn({ error, key }, 'redis-lock.release.failed');
-    }
+    await releaseRedisLock({ client, key, nonce });
   }
 }

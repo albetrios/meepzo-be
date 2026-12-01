@@ -119,12 +119,13 @@ export function instagramCommentReplyUnconfirmedError(): ConflictError {
 }
 
 /**
- * `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8): another reply
- * to the same comment is with Meta right now — refused before any Meta call.
+ * `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8, P-D13): another
+ * reply to the same comment is in progress right now (with Meta, or its answer being saved) — refused
+ * before any Meta call.
  *
  * @remarks
  * Notes: a state conflict (`docs/reference/api/response-codes.md`) that passes within seconds, once
- * the first reply's Meta call answered. The same idempotency key replays its first answer instead.
+ * the first reply's Meta call answered and its row was saved. The same idempotency key replays its first answer instead.
  * Detail `errors:instagramCommentReplyInProgress`.
  */
 export function instagramCommentReplyInProgressError(): ConflictError {
@@ -584,6 +585,34 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
       scope,
       channelAccountPublicId: target.channelAccountPublicId,
     });
+    const readCallAndSave = () =>
+      this.readCallAndSave({ caller, access, target, isAlreadyDone, write, change, goneIsDone });
+    if (write.reply === undefined) return readCallAndSave();
+    return this.withReplyLock({ scope, target, fn: readCallAndSave });
+  }
+
+  /**
+   * The write's locked part (for a reply, everything under the comment's reply lock): the comment
+   * read, the unconfirmed check, one Meta call and the row saved.
+   */
+  private async readCallAndSave({
+    caller,
+    access,
+    target,
+    isAlreadyDone,
+    write,
+    change,
+    goneIsDone,
+  }: {
+    caller: InstagramCommentCaller;
+    access: InstagramSendAccess;
+    target: InstagramCommentTarget;
+    isAlreadyDone: (comment: InstagramCommentViewRow) => boolean;
+    write: CommentWrite;
+    change: () => CommentChange;
+    goneIsDone: boolean;
+  }): Promise<InstagramCommentWriteResult> {
+    const { scope } = caller;
     const liveComment = await this.readLiveComment({ scope, access, target });
     if (isAlreadyDone(liveComment)) {
       return {
@@ -591,28 +620,23 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
         changed: false,
       };
     }
-    // A second reply while the last one may still be on Instagram (CM4) — before any Meta call.
+    // A second reply while the last one may still be on Instagram (CM4) — read under the lock, so
+    // a reply that held it just before has already kept its maybe-sent reply (P-D13).
     const comment =
       write.reply === undefined
         ? liveComment
         : await this.settleExpiredUnconfirmedReply({ scope, access, target, comment: liveComment });
     const encryptedAccessToken = await this.readGuardedToken({ scope, access });
-    const outcome = await this.runMetaCall({
+    const outcome = await this.callMeta({
       scope,
-      target,
+      access,
       write,
-      call: () =>
-        this.callMeta({
-          scope,
-          access,
-          write,
-          options: {
-            encryptedAccessToken,
-            instagramCommentId: comment.instagram_comment_id,
-            requestId: caller.requestId,
-            recordUsage: this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
-          },
-        }),
+      options: {
+        encryptedAccessToken,
+        instagramCommentId: comment.instagram_comment_id,
+        requestId: caller.requestId,
+        recordUsage: this.dependencies.sendAccessService.buildUsageRecorder({ scope, access }),
+      },
     });
     if (outcome.kind === 'error') throw outcome.error;
     if (outcome.kind === 'maybe') {
@@ -949,31 +973,32 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
   }
 
   /**
-   * Route 176's Meta call under the comment's reply lock (fix-instagram-pipeline-tuning T4, P-D8);
-   * the other writes call Meta as they are.
+   * Route 176's whole write under the comment's reply lock (fix-instagram-pipeline-tuning T4, P-D8,
+   * P-D13); the other writes take no lock.
    *
    * @remarks
    * - **Algorithm:** a reply takes `app:instagram_comment_reply_lock:<org>:<igco>` (`withRedisLock`,
-   *   `SET NX EX` {@link INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS}, no wait) only around the Meta
-   *   call, released in its `finally` (compare-and-del) before the row is saved.
+   *   `SET NX EX` {@link INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS}, no wait) before the comment is
+   *   read and the unconfirmed check runs, and holds it through the Meta call until the row is saved
+   *   (`keepUnconfirmedReply` / `settleReply`) — released in its `finally` (compare-and-del). So a
+   *   reply arriving right after a maybe-sent one released the lock reads it as unconfirmed.
    * - **Failure modes:** the lock held by another reply → `409 instagram_comment_reply_in_progress`
-   *   before any Meta call; Redis unreachable → the reply goes ahead without the lock (fail open,
-   *   logged `redis-lock.acquire.failed_open` with the key — ids only).
+   *   before any read or Meta call; a transient Redis error while acquiring → the reply goes ahead
+   *   without the lock (fail open, logged `redis-lock.acquire.failed_open` with the key — ids only;
+   *   the release still tried after it).
+   * - **Side effects:** a Redis `SET` and `EVAL` around the write.
    * - **Notes:** the idempotency layer answers a replay of the same key before the service runs,
    *   so a replay never meets the lock.
    */
-  private async runMetaCall({
+  private async withReplyLock({
     scope,
     target,
-    write,
-    call,
+    fn,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     target: InstagramCommentTarget;
-    write: CommentWrite;
-    call: () => Promise<MetaCallOutcome>;
-  }): Promise<MetaCallOutcome> {
-    if (write.reply === undefined) return call();
+    fn: () => Promise<InstagramCommentWriteResult>;
+  }): Promise<InstagramCommentWriteResult> {
     try {
       return await withRedisLock({
         options: {
@@ -984,7 +1009,7 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
           ttlSeconds: INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS,
           failOpen: true,
         },
-        fn: call,
+        fn,
       });
     } catch (error) {
       if (error instanceof RedisLockUnavailableError) throw instagramCommentReplyInProgressError();

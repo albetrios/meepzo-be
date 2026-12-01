@@ -264,7 +264,7 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
     expect(result.changed).toBe(true);
   });
 
-  it('holds the comment’s reply lock only around the Meta call, keyed by organization and comment (T4)', async () => {
+  it('holds the comment’s reply lock from before the comment read until the row is saved, keyed by organization and comment (T4, P-D13)', async () => {
     const { service, metaClient } = setup();
     metaClient.reply.mockImplementationOnce(async () => {
       // Taken before the call, not yet released during it.
@@ -279,14 +279,55 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
       `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,
       expect.any(String),
       'EX',
-      30,
+      60,
       'NX',
     );
-    // Released (compare-and-del) once Meta answered, before the row was saved.
-    expect(lockRedis.eval).toHaveBeenCalledOnce();
-    expect(lockRedis.eval.mock.invocationCallOrder[0]).toBeLessThan(
-      commentRepository.update.mock.invocationCallOrder[0] ?? 0,
+    // Taken before the comment is read (the unconfirmed check reads it under the lock) …
+    expect(lockRedis.set.mock.invocationCallOrder[0]).toBeLessThan(
+      commentRepository.findLiveViewByPublicId.mock.invocationCallOrder[0] ?? 0,
     );
+    // … and released (compare-and-del) only once the row was saved.
+    expect(lockRedis.eval).toHaveBeenCalledOnce();
+    expect(lockRedis.eval.mock.invocationCallOrder[0]).toBeGreaterThan(
+      commentRepository.update.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    );
+  });
+
+  it('a reply arriving right after a maybe-sent reply released the lock still reads it unconfirmed — 409, no second Meta call (P-D13)', async () => {
+    const { service, metaClient } = setup();
+    // The row as Postgres holds it: the first reply's unconfirmed save changes what the next read sees.
+    let row = commentRow();
+    commentRepository.findLiveViewByPublicId.mockImplementation(async () => row);
+    commentRepository.saveUnconfirmedReply.mockImplementation(
+      async ({ text, userId }: { text: string; userId: number }) => {
+        // A save that takes a moment: a reply let in before it lands would read the comment clean.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const at = new Date();
+        row = commentRow({
+          unconfirmed_reply_text: text,
+          unconfirmed_reply_at: at,
+          unconfirmed_reply_by_user_id: userId,
+          reply_check_at: at,
+        });
+      },
+    );
+    metaClient.reply.mockRejectedValueOnce(metaError({ code: null, category: 'timeout' }));
+    // The second reply (another key) starts the moment the first releases its lock.
+    let second: ReturnType<typeof refusalOf> | undefined;
+    lockRedis.eval.mockImplementationOnce(async () => {
+      second = refusalOf(service.replyToComment({ caller, target, input: { text: 'Hi again' } }));
+      return 1;
+    });
+
+    const first = await service.replyToComment({ caller, target, input: { text: 'Hi' } });
+
+    expect(first).toMatchObject({ changed: false, comment: { reply_state: 'unconfirmed' } });
+    expect(second).toBeDefined();
+    expect(await second).toEqual({
+      status: 409,
+      reason: 'instagram_comment_reply_unconfirmed',
+    });
+    expect(metaClient.reply).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a reply while another reply to the comment holds the lock — 409 in progress, no Meta call (T4)', async () => {
@@ -300,7 +341,7 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
     expect(commentRepository.update).not.toHaveBeenCalled();
   });
 
-  it('replies without the lock when Redis is unreachable — fail open, logged by the lock key only (T4)', async () => {
+  it('replies without the lock on a transient Redis error — fail open, logged by the lock key only (T4)', async () => {
     const { service, metaClient } = setup();
     lockRedis.set.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
     const { logger } = await import('@/shared/utils/infrastructure/logger.util.js');
@@ -310,7 +351,8 @@ describe('InstagramCommentService — the writes (routes 176–179)', () => {
 
     expect(metaClient.reply).toHaveBeenCalledOnce();
     expect(result.changed).toBe(true);
-    expect(lockRedis.eval).not.toHaveBeenCalled();
+    // The SET may have landed before its reply was lost: the release is still tried (P-D13).
+    expect(lockRedis.eval).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(
       {
         key: `app:instagram_comment_reply_lock:${ORGANIZATION_PUBLIC_ID}:${COMMENT_PUBLIC_ID}`,

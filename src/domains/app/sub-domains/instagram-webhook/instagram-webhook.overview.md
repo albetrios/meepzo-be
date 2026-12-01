@@ -78,10 +78,13 @@ service.
   7 days old, else its retry time emptied — WH17, WH21; then every waiting `intake-comments` job
   at the comments' normal priority 5 added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago is
   raised to the messages' priority 1 at the head of its priority (`raiseAgedInstagramCommentIntakeJobs`
-  in the queue file, BullMQ `changePriority`), so a steady stream of DM and Live intake (priority 1)
-  cannot starve comments; a flooded account's comment jobs (priority 10) are left alone (P-D12); a
-  raise is logged by job id, a failed one logged and skipped — fix-instagram-pipeline-tuning T3,
-  P-D7, WC-2) and
+  in the queue file, BullMQ `changePriority` with `lifo`, P-D11 — raised jobs share priority 1's head
+  score, so among themselves they order by job id, accepted), so a steady stream of DM and Live
+  intake (priority 1) cannot starve comments; only the priority-5 band of the prioritized set is read
+  (`ZRANGEBYSCORE` 5·2^32 to 6·2^32, add order), up to the first job younger than the cut-off; a
+  flooded account's comment jobs (priority 10) are left alone (P-D12); a raise is logged by job id, a
+  failed one logged and skipped, and a job that vanished or a worker took before its raise is a skip
+  (debug), never a failure or a raise (P-D13) — fix-instagram-pipeline-tuning T3, P-D7, WC-2) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
   `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
   `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on

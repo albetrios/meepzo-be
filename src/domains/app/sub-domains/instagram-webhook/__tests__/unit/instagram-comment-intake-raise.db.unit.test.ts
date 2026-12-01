@@ -25,7 +25,9 @@ import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains
  * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) at the comments' normal priority (5) goes to the
  * messages' priority (1); a younger one, a flooded account's (priority 10, P-D12), a DM or Live job
  * and a comment job already at 1 keep theirs; a job that cannot be loaded is logged
- * by id and skipped.
+ * by id and skipped. Only the priority-5 band is read, in add order, up to the first job younger
+ * than the cut-off; a job that vanished or a worker took between the read and its raise is a skip,
+ * never a failed or a counted raise (P-D13).
  */
 
 const MINUTE = 60_000;
@@ -50,6 +52,17 @@ async function addIntakeJob({
     INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES[intakeKind],
     { organizationPublicId: ORGANIZATION_PUBLIC_ID, channelAccountPublicId, intakeKind },
     { jobId, priority, timestamp: NOW - ageMinutes * MINUTE },
+  );
+  return jobId;
+}
+
+/** A tag-intake job at the same priority 5 (a non-comment member of the band). */
+async function addTagIntakeJob(): Promise<string> {
+  const jobId = `intake-tag-events-con_${randomUUID().replaceAll('-', '').slice(0, 21)}-${randomUUID()}`;
+  await queue.add(
+    'intake-tag-events',
+    { organizationPublicId: ORGANIZATION_PUBLIC_ID },
+    { jobId, priority: INSTAGRAM_INTAKE_PRIORITY.comments, timestamp: NOW - 30 * MINUTE },
   );
   return jobId;
 }
@@ -170,5 +183,100 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     );
     changePriority.mockRestore();
     warn.mockRestore();
+  });
+  it('skips a job that vanished before its raise (changePriority −1) — logged at debug, never failed (P-D13)', async () => {
+    const vanished = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 4 });
+    const raised = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const debug = vi.spyOn(logger, 'debug');
+    const warn = vi.spyOn(logger, 'warn');
+    const { Job } = await import('bullmq');
+    const original = Job.prototype.changePriority;
+    const changePriority = vi
+      .spyOn(Job.prototype, 'changePriority')
+      .mockImplementation(async function (this: InstanceType<typeof Job>, options) {
+        // Finished and removed between the band check and the raise: BullMQ's script answers −1.
+        if (this.id === vanished) await queue.remove(vanished);
+        return original.call(this, options);
+      });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
+    expect(await priorityOf(raised)).toBe(1);
+    expect(debug).toHaveBeenCalledWith(
+      { jobId: vanished, reason: 'gone' },
+      'app.instagram_webhook.comment_intake_raise_skipped',
+    );
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'app.instagram_webhook.comment_intake_raise_failed',
+    );
+    changePriority.mockRestore();
+    debug.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('never counts a job a worker took between the read and its raise, nor changes its priority (P-D13)', async () => {
+    const taken = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 4 });
+    const raised = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const debug = vi.spyOn(logger, 'debug');
+    const { Queue: QueueClass } = await import('bullmq');
+    const originalGetJob = QueueClass.prototype.getJob;
+    const getJob = vi.spyOn(QueueClass.prototype, 'getJob').mockImplementation(async function (
+      this: Queue,
+      jobId: string,
+    ) {
+      const job = await originalGetJob.call(this, jobId);
+      if (jobId === taken) {
+        // A worker's take, as BullMQ's moveToActive does it: out of the prioritized set, into active.
+        const client = await queue.getBackend().client;
+        await client
+          .multi()
+          .runCommand('zrem', [queue.toKey('prioritized'), taken])
+          .runCommand('lpush', [queue.toKey('active'), taken])
+          .exec();
+      }
+      return job;
+    });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
+    expect(await priorityOf(taken)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(raised)).toBe(1);
+    expect(debug).toHaveBeenCalledWith(
+      { jobId: taken, reason: 'taken' },
+      'app.instagram_webhook.comment_intake_raise_skipped',
+    );
+    getJob.mockRestore();
+    debug.mockRestore();
+  });
+
+  it('reads only the priority-5 band, in add order, and stops at the first job younger than the cut-off (P-D13)', async () => {
+    const tag = await addTagIntakeJob();
+    const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+    const young = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 1 });
+    // Added after the young one (a retry re-entering the band): left for a later minute.
+    const behindYoung = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 6 });
+    const flooded = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 9,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const { Queue: QueueClass } = await import('bullmq');
+    const getJob = vi.spyOn(QueueClass.prototype, 'getJob');
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
+    // Loaded: the aged job and the young one it stopped at — never the tag job, the job behind the
+    // young one, or the priority-10 band.
+    expect(getJob.mock.calls.map(([jobId]) => jobId)).toEqual([aged, young]);
+    expect(await priorityOf(aged)).toBe(1);
+    expect(await priorityOf(young)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(behindYoung)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(tag)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(flooded)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
+    getJob.mockRestore();
   });
 });

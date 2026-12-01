@@ -10,7 +10,8 @@ import { resetMetricsRegistryForTests } from '@/infrastructure/observability/met
  * organization, username or connection in any label.
  */
 
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 const NOW = Date.parse('2026-12-01T10:00:00Z');
 const ORGANIZATION = 'org_acmeshop0000000000001';
 
@@ -120,7 +121,54 @@ describe('pipeline wait metrics (fix-instagram-pipeline-tuning T1)', () => {
     expect(text).not.toContain('chc_');
   });
 
-  it('keeps the newest figure per asset and drops a connection after an hour without a Meta answer', async () => {
+  it('expires a reading 15 minutes after it was read, or at Meta’s regain time when that comes first (P-D13)', async () => {
+    const { prometheus } = await loadEnabledMetrics();
+    prometheus.recordMetaUsageReading({
+      connectionKey: `${ORGANIZATION}:chc_capped`,
+      entries: [{ assetId: '1', type: 'instagram', usagePercent: 85, waitUntil: null }],
+      readAtMilliseconds: NOW,
+    });
+    // Meta named a regain time 5 minutes out: the 97 stops counting then, not at the cap.
+    prometheus.recordMetaUsageReading({
+      connectionKey: `${ORGANIZATION}:chc_regain`,
+      entries: [
+        {
+          assetId: '1',
+          type: 'instagram',
+          usagePercent: 97,
+          waitUntil: new Date(NOW + 5 * MINUTE),
+        },
+      ],
+      readAtMilliseconds: NOW,
+    });
+    // A regain time past the cap never keeps a reading longer than 15 minutes.
+    prometheus.recordMetaUsageReading({
+      connectionKey: `${ORGANIZATION}:chc_late_regain`,
+      entries: [
+        { assetId: '1', type: 'instagram', usagePercent: 99, waitUntil: new Date(NOW + HOUR) },
+      ],
+      readAtMilliseconds: NOW,
+    });
+
+    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + 5 * MINUTE - 1 })).toEqual({
+      percentMax: 99,
+      connectionsByBand: { normal: 0, slow: 1, wait: 2 },
+    });
+    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + 5 * MINUTE })).toEqual({
+      percentMax: 99,
+      connectionsByBand: { normal: 0, slow: 1, wait: 1 },
+    });
+    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + 15 * MINUTE - 1 })).toEqual({
+      percentMax: 99,
+      connectionsByBand: { normal: 0, slow: 1, wait: 1 },
+    });
+    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + 15 * MINUTE })).toEqual({
+      percentMax: 0,
+      connectionsByBand: { normal: 0, slow: 0, wait: 0 },
+    });
+  });
+
+  it('keeps the newest figure per asset and drops a connection 15 minutes after its last Meta answer', async () => {
     const { prometheus } = await loadEnabledMetrics();
     const connectionKey = `${ORGANIZATION}:chc_one`;
 
@@ -148,10 +196,12 @@ describe('pipeline wait metrics (fix-instagram-pipeline-tuning T1)', () => {
       connectionsByBand: { normal: 1, slow: 0, wait: 0 },
     });
 
-    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + HOUR + 2_000 })).toEqual({
-      percentMax: 0,
-      connectionsByBand: { normal: 0, slow: 0, wait: 0 },
-    });
+    expect(prometheus.readMetaUsageSummary({ nowMilliseconds: NOW + 15 * MINUTE + 1_000 })).toEqual(
+      {
+        percentMax: 0,
+        connectionsByBand: { normal: 0, slow: 0, wait: 0 },
+      },
+    );
   });
 
   it('records nothing when metrics are disabled', async () => {

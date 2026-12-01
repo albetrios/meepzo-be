@@ -93,20 +93,55 @@ describe('withRedisLock', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it('with failOpen, runs fn without the lock when Redis fails while acquiring — logged, nothing released', async () => {
-    mockedRedisSet(redisConnection.set).mockRejectedValue(new Error('redis down'));
+  it('with failOpen, runs fn without the lock when Redis fails while acquiring — logged, then the compare-and-del tried after fn (P-D13)', async () => {
+    mockedRedisSet(redisConnection.set).mockRejectedValue(new Error('redis timeout'));
+    const fn = vi.fn(async () => {
+      expect(redisConnection.eval).not.toHaveBeenCalled();
+      return 'value';
+    });
 
     const result = await withRedisLock({
       options: { key: 'lock:f', ttlSeconds: 10, failOpen: true },
-      fn: async () => 'value',
+      fn,
     });
 
     expect(result).toBe('value');
-    expect(redisConnection.eval).not.toHaveBeenCalled();
+    expect(fn).toHaveBeenCalledOnce();
     expect(logger.warn).toHaveBeenCalledWith(
       { key: 'lock:f', errorName: 'Error' },
       'redis-lock.acquire.failed_open',
     );
+    // The SET may have landed before its reply was lost: released by the same nonce, best-effort.
+    const setArgs = mockedRedisSet(redisConnection.set).mock.calls[0]!;
+    const evalArgs = vi.mocked(redisConnection.eval).mock.calls[0]!;
+    expect(redisConnection.eval).toHaveBeenCalledOnce();
+    expect(evalArgs[2]).toBe('lock:f');
+    expect(evalArgs[3]).toBe(setArgs[1]);
+  });
+
+  it('with failOpen, a failing best-effort release is logged and never masks fn’s result or error (P-D13)', async () => {
+    mockedRedisSet(redisConnection.set).mockRejectedValue(new Error('redis timeout'));
+    vi.mocked(redisConnection.eval).mockRejectedValue(new Error('redis timeout'));
+
+    const result = await withRedisLock({
+      options: { key: 'lock:h', ttlSeconds: 10, failOpen: true },
+      fn: async () => 'value',
+    });
+    expect(result).toBe('value');
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'lock:h' }),
+      'redis-lock.release.failed',
+    );
+
+    await expect(
+      withRedisLock({
+        options: { key: 'lock:h', ttlSeconds: 10, failOpen: true },
+        fn: async () => {
+          throw new Error('boom');
+        },
+      }),
+    ).rejects.toThrow('boom');
+    expect(redisConnection.eval).toHaveBeenCalledTimes(2);
   });
 
   it('with failOpen, still refuses on contention and lets fn errors through', async () => {

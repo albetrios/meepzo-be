@@ -6,6 +6,7 @@ import {
 } from '@/infrastructure/queue/connection.js';
 import { isMetricsEnabled } from '@/infrastructure/observability/metrics/metrics-registry.js';
 import {
+  clearBullMQQueueOldestWaitingSeconds,
   recordBullMQJobDuration,
   setBullMQQueueCounts,
   setBullMQQueueOldestWaitingSeconds,
@@ -90,7 +91,7 @@ const clientsWithOldestWaitingCommand = new WeakSet<object>();
  *   keeps add order, so its head is its oldest; a job raised with `lifo` goes to the head), then
  *   each candidate's `timestamp` and `delay`; the age is from when the oldest became due (added,
  *   plus its delay).
- * - **Failure modes:** a Redis error propagates (the refresh logs it and keeps the last value).
+ * - **Failure modes:** a Redis error propagates (the refresh logs it and drops the queue's series).
  * - **Notes:** a job retried after a backoff keeps its first add time, so its age includes its
  *   earlier tries.
  */
@@ -126,12 +127,13 @@ export async function readQueueOldestWaitingSeconds({
 /**
  * Refreshes `bullmq_queue_{waiting,active,delayed,failed}` gauges and
  * `bullmq_queue_oldest_waiting_seconds` (fix-instagram-pipeline-tuning T1) for every queue in
- * `WORKER_QUEUE_NAMES` (`queue-catalog.ts`). No-op when metrics are disabled; per-queue Redis
- * errors are logged at warn and do not abort the pass.
+ * `WORKER_QUEUE_NAMES` (`queue-catalog.ts`). No-op when metrics are disabled; per-queue errors
+ * (the pooled queue client included) are logged at warn and never fail the pass or the scrape.
  *
  * @remarks
  * Notes: the counts and the oldest-waiting age are read apart — a failed age read is logged
- * (`metrics.bullmq.queue_oldest_waiting.failed`) and keeps the gauge's last value, the counts still set.
+ * (`metrics.bullmq.queue_oldest_waiting.failed`) and drops the queue's age series (no stale value
+ * to alert on, P-D13), the counts still set.
  */
 export async function refreshBullMQQueueGauges(): Promise<void> {
   if (!isMetricsEnabled()) {
@@ -140,17 +142,24 @@ export async function refreshBullMQQueueGauges(): Promise<void> {
 
   await Promise.all(
     WORKER_QUEUE_NAMES.map(async (queueName) => {
-      const queue = getOrCreateQueueClient(queueName);
       try {
         setBullMQQueueOldestWaitingSeconds({
           queueName,
-          seconds: await readQueueOldestWaitingSeconds({ queue }),
+          seconds: await readQueueOldestWaitingSeconds({
+            queue: getOrCreateQueueClient(queueName),
+          }),
         });
       } catch (error) {
+        clearBullMQQueueOldestWaitingSeconds({ queueName });
         logger.warn({ queueName, error }, 'metrics.bullmq.queue_oldest_waiting.failed');
       }
       try {
-        const counts = await queue.getJobCounts('waiting', 'active', 'delayed', 'failed');
+        const counts = await getOrCreateQueueClient(queueName).getJobCounts(
+          'waiting',
+          'active',
+          'delayed',
+          'failed',
+        );
         setBullMQQueueCounts({
           queueName,
           counts: {

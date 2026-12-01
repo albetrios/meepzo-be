@@ -727,12 +727,12 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 ## INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS
 
-- **Value**: 30 seconds
+- **Value**: 60 seconds
 - **Source**: [src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts](src/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.constants.ts)
-- **Rationale**: Two team members replying to the same comment at the same moment with different idempotency keys could both post (fix-instagram-pipeline-tuning T4, P-D8). Route 176 holds a per-comment Redis lock only around its Meta call — the Meta Graph call's own timeout is 10 s, so 30 s covers it, the token read and a slow release; the lock is released in a `finally` as soon as Meta answers, so the TTL only matters for a process that died holding it. A second reply while it is held is `409 instagram_comment_reply_in_progress`; Redis unreachable → the reply goes ahead (fail open).
+- **Rationale**: Two team members replying to the same comment at the same moment with different idempotency keys could both post (fix-instagram-pipeline-tuning T4, P-D8). Route 176 holds a per-comment Redis lock over its whole write — from before the comment is read and its unconfirmed check until the row is saved (P-D13), so a reply arriving right after a maybe-sent one reads it as unconfirmed. The locked section is the Meta Graph call (10 s timeout, no retry) plus a handful of database statements each capped at 5 s (the HTTP statement timeout); 60 s covers that worst case and a slow release (30 s did not once the save moved inside). The lock is released in a `finally` as soon as the row is saved, so the TTL only matters for a process that died holding it. A second reply while it is held is `409 instagram_comment_reply_in_progress`; a transient Redis error → the reply goes ahead (fail open; the release is still tried).
 - **Consequences of change**:
-  - Shorter than the Meta call's timeout → a second reply could pass while the first is still with Meta.
-  - Longer → after a crash mid-call the comment refuses new replies until the lock expires.
+  - Shorter than the locked section → a second reply could pass while the first is still with Meta or being saved.
+  - Longer → after a crash mid-write the comment refuses new replies until the lock expires.
 - **Last reviewed**: 2026-12-01
 
 ## INSTAGRAM_MENTION_TEXT_REREAD_MAX_COUNT / INSTAGRAM_MENTION_TEXT_REREAD_AFTER_MINUTES / INSTAGRAM_MENTION_TEXT_REREAD_HOLD_MINUTES

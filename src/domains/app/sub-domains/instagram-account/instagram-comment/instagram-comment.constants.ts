@@ -127,17 +127,21 @@ export const INSTAGRAM_COMMENT_REPLY_MATCH_EARLY_MINUTES = 5;
 export const INSTAGRAM_COMMENT_REPLY_CHECK_MAX_PAGES = 4;
 
 /**
- * Seconds the per-comment reply lock lives at most (fix-instagram-pipeline-tuning T4, P-D8): held
- * only around route 176's Meta call, so two team members replying to one comment at the same moment
- * with different idempotency keys post once — the second answers
- * `409 instagram_comment_reply_in_progress`.
+ * Seconds the per-comment reply lock lives at most (fix-instagram-pipeline-tuning T4, P-D8, P-D13):
+ * held over route 176's whole write — from before the comment is read and its unconfirmed check
+ * until the row is saved — so two team members replying to one comment at the same moment with
+ * different idempotency keys post once — the second answers `409 instagram_comment_reply_in_progress`,
+ * or, arriving after a maybe-sent first reply, `409 instagram_comment_reply_unconfirmed`.
  *
  * @remarks
- * Rationale: the Meta Graph call's own timeout is 10 s (`outbound-defaults.ts`, `meta-graph`); 30 s
- * covers it, the token read before it and a slow Redis release, so the lock never lapses
- * mid-call. It is released in a `finally` as soon as Meta answers — the TTL only matters for a
- * process that died holding it. Consequences of change: shorter than the Meta timeout → a second
- * reply could pass while the first is still with Meta; longer → after a crash the comment refuses
- * replies until it expires. Last reviewed: 2026-12-01.
+ * Rationale: the locked section is the Meta Graph call (its own timeout 10 s, `outbound-defaults.ts`,
+ * `meta-graph`, no retry) plus a handful of database statements around it (the comment read, the
+ * unconfirmed check, the pace read, the save — up to two tries), each capped by the HTTP statement
+ * timeout (5 s); 60 s covers that worst case and a slow Redis release, so the lock never lapses
+ * mid-write (30 s did not once the save moved inside, P-D13). It is released in a `finally` as soon
+ * as the row is saved — the TTL only matters for a process that died holding it. Consequences of
+ * change: shorter than the locked section → a second reply could pass while the first is still with
+ * Meta or being saved; longer → after a crash the comment refuses replies until it expires. Last
+ * reviewed: 2026-12-01.
  */
-export const INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS = 30;
+export const INSTAGRAM_COMMENT_REPLY_LOCK_TTL_SECONDS = 60;

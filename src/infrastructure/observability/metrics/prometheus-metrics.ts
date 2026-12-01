@@ -9,7 +9,7 @@ import {
   META_USAGE_SLOW_PERCENT,
   META_USAGE_WAIT_PERCENT,
 } from '@/shared/constants/instagram.constants.js';
-import { MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 
 /** Default latency histogram buckets (seconds) for fast HTTP / DB-checkout operations. */
 const DEFAULT_LATENCY_BUCKETS_SECONDS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
@@ -62,11 +62,12 @@ const WORKER_DATABASE_SLOT_WAIT_BUCKETS_SECONDS = [
 ];
 
 /**
- * How long one Meta usage reading counts in `meta_usage_*` (fix-instagram-pipeline-tuning T1,
- * P-D5): Meta's business use-case usage is a rolling one-hour figure, so a connection with no Meta
- * answer in the last hour leaves the bands.
+ * How long one Meta usage reading counts in `meta_usage_*` at most (fix-instagram-pipeline-tuning
+ * T1, P-D5, P-D13): Meta's figure decays while no call reads it again, so a reading 15 minutes old
+ * no longer says where the connection stands — it leaves the bands then, or at Meta's regain time
+ * when that comes first.
  */
-const META_USAGE_METRIC_WINDOW_MILLISECONDS = MILLISECONDS_PER_HOUR;
+const META_USAGE_METRIC_MAX_AGE_MILLISECONDS = 15 * MILLISECONDS_PER_MINUTE;
 
 /** One (connection, asset, type) usage figure this process last saw from Meta. */
 interface MetaUsageMetricReading {
@@ -74,6 +75,8 @@ interface MetaUsageMetricReading {
   connectionKey: string;
   usagePercent: number;
   readAtMilliseconds: number;
+  /** When the reading stops counting: the earlier of Meta's regain time and the 15-minute cap. */
+  expiresAtMilliseconds: number;
 }
 
 /** The latest Meta usage per connection, asset and type this process saw (`meta_usage_*`). */
@@ -255,7 +258,7 @@ function registerQueueMetrics(registry: Registry): void {
 function registerPipelineWaitMetrics(registry: Registry): void {
   bullmqQueueOldestWaitingSeconds = new Gauge({
     name: 'bullmq_queue_oldest_waiting_seconds',
-    help: 'Age in seconds of the oldest job waiting in a queue (waiting or prioritized, from when it was added or became due), read on each metrics refresh; 0 when none waits. A failed read keeps the last value (fix-instagram-pipeline-tuning T1). Alert: instagram-webhook or instagram-send-fast above 60 for 5 minutes',
+    help: 'Age in seconds of the oldest job waiting in a queue (waiting or prioritized, from when it was added or became due), read on each metrics refresh; 0 when none waits. A failed read drops the queue series until the next good read (fix-instagram-pipeline-tuning T1, P-D13). Alert: instagram-webhook or instagram-send-fast above 60 for 5 minutes',
     labelNames: ['queue'],
     registers: [registry],
   });
@@ -280,7 +283,7 @@ function registerPipelineWaitMetrics(registry: Registry): void {
   registry.registerMetric(
     new Gauge({
       name: 'meta_usage_percent_max',
-      help: "The highest Meta business use-case usage percent among the connections this process saw a Meta answer for in the last hour (fix-instagram-pipeline-tuning T1, P-D5); 0 when none. Per process: alert on the max across instances. 80 slows a connection's sends, 95 makes it wait",
+      help: "The highest Meta business use-case usage percent among the connections this process saw a Meta answer for in the last 15 minutes, a reading dropped earlier at Meta's regain time (fix-instagram-pipeline-tuning T1, P-D5, P-D13); 0 when none. Per process: alert on the max across instances. 80 slows a connection's sends, 95 makes it wait",
       registers: [],
       collect() {
         this.set(readMetaUsageSummary({ nowMilliseconds: Date.now() }).percentMax);
@@ -290,7 +293,7 @@ function registerPipelineWaitMetrics(registry: Registry): void {
   registry.registerMetric(
     new Gauge({
       name: 'meta_usage_connections',
-      help: 'Connections this process saw a Meta answer for in the last hour, by the band of their highest usage percent: normal (below 80), slow (80–94), wait (95 and over) (fix-instagram-pipeline-tuning T1, P-D5). Per process — a connection two processes call counts in each; read the max across instances',
+      help: "Connections this process saw a Meta answer for in the last 15 minutes (a reading dropped earlier at Meta's regain time), by the band of their highest usage percent: normal (below 80), slow (80–94), wait (95 and over) (fix-instagram-pipeline-tuning T1, P-D5, P-D13). Per process and a lower bound — each process counts only the connections it called; never alert on it, alert on max(meta_usage_percent_max)",
       labelNames: ['band'],
       registers: [],
       collect() {
@@ -1091,7 +1094,8 @@ export function recordUnscopedDatabaseQuery(): void {
  * metrics are disabled.
  *
  * @remarks
- * Notes: the refresh calls it only after a successful read, so a failed read keeps the last value.
+ * Notes: the refresh calls it only after a successful read; a failed read drops the series instead
+ * ({@link clearBullMQQueueOldestWaitingSeconds}).
  */
 export function setBullMQQueueOldestWaitingSeconds({
   queueName,
@@ -1103,6 +1107,20 @@ export function setBullMQQueueOldestWaitingSeconds({
   if (!isMetricsEnabled()) return;
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   bullmqQueueOldestWaitingSeconds?.set({ queue: queueName }, seconds);
+}
+
+/**
+ * Drops `bullmq_queue_oldest_waiting_seconds{queue}` for one queue (fix-instagram-pipeline-tuning
+ * P-D13) — the refresh's answer to a failed age read. No-op when metrics are disabled.
+ *
+ * @remarks
+ * Notes: a missing series reads as "no data" (an absent() alert can catch a queue that stays
+ * unread), never as the last age — a stale value would hold an alert open or keep one quiet.
+ */
+export function clearBullMQQueueOldestWaitingSeconds({ queueName }: { queueName: string }): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  bullmqQueueOldestWaitingSeconds?.remove({ queue: queueName });
 }
 
 /**
@@ -1154,9 +1172,10 @@ export function recordWorkerDatabaseSlotGivenBack({
  *
  * @remarks
  * - **Algorithm:** each entry replaces the kept one of its (connection, asset, type) unless the kept
- *   one was read later.
+ *   one was read later; it expires at the earlier of its `waitUntil` (Meta's regain time, when the
+ *   reading named one) and {@link META_USAGE_METRIC_MAX_AGE_MILLISECONDS} after it was read.
  * - **Notes:** `connectionKey` stays in this process's memory and never becomes a label; the
- *   scrape drops readings older than an hour ({@link readMetaUsageSummary}).
+ *   scrape drops expired readings ({@link readMetaUsageSummary}).
  */
 export function recordMetaUsageReading({
   connectionKey,
@@ -1164,7 +1183,13 @@ export function recordMetaUsageReading({
   readAtMilliseconds,
 }: {
   connectionKey: string;
-  entries: readonly { assetId: string; type: string; usagePercent: number }[];
+  entries: readonly {
+    assetId: string;
+    type: string;
+    usagePercent: number;
+    /** Meta's regain time for this entry, when the reading named one. */
+    waitUntil?: Date | null;
+  }[];
   readAtMilliseconds: number;
 }): void {
   if (!isMetricsEnabled()) return;
@@ -1172,10 +1197,13 @@ export function recordMetaUsageReading({
     const key = `${connectionKey}|${entry.assetId}|${entry.type}`;
     const kept = metaUsageReadings.get(key);
     if (kept !== undefined && kept.readAtMilliseconds > readAtMilliseconds) continue;
+    const capMilliseconds = readAtMilliseconds + META_USAGE_METRIC_MAX_AGE_MILLISECONDS;
+    const regainMilliseconds = entry.waitUntil?.getTime() ?? Number.POSITIVE_INFINITY;
     metaUsageReadings.set(key, {
       connectionKey,
       usagePercent: entry.usagePercent,
       readAtMilliseconds,
+      expiresAtMilliseconds: Math.min(capMilliseconds, regainMilliseconds),
     });
   }
 }
@@ -1192,7 +1220,8 @@ function metaUsageBandOf(percent: number): MetaUsageBand {
  * (fix-instagram-pipeline-tuning T1, P-D5).
  *
  * @remarks
- * - **Algorithm:** drops the readings older than an hour, takes each connection's highest percent
+ * - **Algorithm:** drops the expired readings (Meta's regain time passed, or older than 15 minutes —
+ *   {@link recordMetaUsageReading}), takes each connection's highest percent
  *   over its assets and types, then the maximum over connections (0 when none) and a count per band
  *   — `normal` below 80, `slow` 80–94, `wait` from 95.
  * - **Notes:** pure apart from the per-process map; exported for its unit test.
@@ -1203,7 +1232,7 @@ export function readMetaUsageSummary({ nowMilliseconds }: { nowMilliseconds: num
 } {
   const highestByConnection = new Map<string, number>();
   for (const [key, reading] of metaUsageReadings) {
-    if (nowMilliseconds - reading.readAtMilliseconds > META_USAGE_METRIC_WINDOW_MILLISECONDS) {
+    if (nowMilliseconds >= reading.expiresAtMilliseconds) {
       metaUsageReadings.delete(key);
       continue;
     }

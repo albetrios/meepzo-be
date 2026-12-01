@@ -793,7 +793,7 @@ sequenceDiagram
 - **Any other failure** → the try is kept, the lease ends and the group's job retries with backoff (only that group of that account waits); the 5th failed try marks the event `failed` with `next_attempt_at`; **a refusal** (an unreadable payload) fails it at once.
 - **An Instagram outage** → intake goes on (WH25): its only Meta calls are fail-open reads (a commented post not stored yet, a late comment's time — `createInstagramLateCommentTimeReader`, 3 s, R39).
 - **A lost job** (a Redis refusal at the receiver, a crash mid-event) → the stuck-event pick-up re-adds the account's job of that kind group every minute once the event waited 1 minute and no lease holds it (R39).
-- **A comment job behind a DM stream** (priority 5 behind priority 1) → the same pick-up raises a waiting `intake-comments` job at priority 5 (a flooded account's at 10 stays put, P-D12) added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago to priority 1, at the head of that priority, so it is the next job taken (fix-instagram-pipeline-tuning T3, P-D7, WC-2); a raise Redis refuses is logged by job id and tried again next minute.
+- **A comment job behind a DM stream** (priority 5 behind priority 1) → the same pick-up raises a waiting `intake-comments` job at priority 5 (a flooded account's at 10 stays put, P-D12) added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago to priority 1, at the head of that priority, so it is the next job taken (fix-instagram-pipeline-tuning T3, P-D7, WC-2); a raise Redis refuses is logged by job id and tried again next minute; a job that vanished or was taken before its raise is skipped, not counted (P-D13).
 - **A `failed` event** → the same pick-up sends it back to `received` (its 5 tries again) when `next_attempt_at` is due — an hour after each 5th failure — while its comment or message is under 7 days old; then it stays `failed` (R39, WH21).
 - **A comment Meta never delivered** (webhook off, an outage) → the 30-minute missed-comment sweep (with `SCALED_SWEEPS_ENABLED`: the every-minute due-date sweep over every account's `next_comment_check_at`, a webhook gap on a busy account bringing it forward, each look held to 20 % of the connection's calls — R14) hands each account with a due watched post a look on `instagram-tasks` — the full pass at the lowest priority when two rounds were missed — which reads the post's comments back (25 posts, 7 days, stopping at 80 % / 60 % Meta usage) and saves the new ones through the receiver's store function, so a comment also delivered is saved once (R39, WH17, P93).
 - A skipped event is never taken in later, even when the switch is turned back on. Nobody is told about a failed event; it shows in route 62.
@@ -1037,8 +1037,8 @@ sequenceDiagram
 
 - **Meta silent on a team reply** → never re-sent: the settle reads decide it; Meta down, busy or the pace at `wait`
   moves a read 5 minutes on uncounted; past the hour it counts as settled wherever it is read. Two simultaneous
-  replies with two new keys make one Meta call: a short per-comment Redis lock around route 176's Meta call refuses
-  the other `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8); Redis unreachable →
+  replies with two new keys make one Meta call: a short per-comment Redis lock over route 176's whole write (read, Meta call, save — P-D13) refuses
+  the other `409 instagram_comment_reply_in_progress` (fix-instagram-pipeline-tuning T4, P-D8); a transient Redis error →
   both may still reach Meta (the lock fails open, logged).
 - **The mention text read fails** → stored unread and re-read by the repair (Meta usage ≥ 80 % moves a read 15 minutes
   on uncounted); a re-read naming a writer erased since, of an erased contact or of a gone account gives up.

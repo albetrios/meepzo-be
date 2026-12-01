@@ -15,7 +15,7 @@ import type * as LoggerModule from '@/shared/utils/infrastructure/logger.util.js
  * `bullmq_queue_oldest_waiting_seconds{queue}` (fix-instagram-pipeline-tuning T1, WC-3) against
  * the real Redis in this worker's namespace: the age of the oldest job waiting in the `wait` list or
  * any priority level of the `prioritized` set (a `lifo` raise included), never a delayed job; the
- * metrics refresh sets it per queue, and a failed read is logged and keeps the last value.
+ * metrics refresh sets it per queue, and a failed read is logged and drops the queue's series.
  */
 
 const SECOND = 1_000;
@@ -103,7 +103,7 @@ describe('bullmq_queue_oldest_waiting_seconds (fix-instagram-pipeline-tuning T1)
     );
   });
 
-  it('sets the gauge on the metrics refresh; a failed read is logged and keeps the last value', async () => {
+  it('sets the gauge on the metrics refresh; a failed read is logged and drops the series (P-D13)', async () => {
     const queue = bullmqMetrics.getOrCreateQueueClient('instagram-webhook');
     // Suites before this one in the worker can leave jobs on the shared test queue.
     await queue.drain(true);
@@ -115,7 +115,7 @@ describe('bullmq_queue_oldest_waiting_seconds (fix-instagram-pipeline-tuning T1)
         /bullmq_queue_oldest_waiting_seconds\{[^}]*queue="instagram-webhook"[^}]*\} ([\d.]+)/.exec(
           await metrics.renderMetrics(),
         );
-      return Number(match?.[1]);
+      return match === null ? null : Number(match[1]);
     };
     const firstAge = await readAge();
     expect(firstAge).toBeGreaterThanOrEqual(120);
@@ -128,13 +128,21 @@ describe('bullmq_queue_oldest_waiting_seconds (fix-instagram-pipeline-tuning T1)
     const warn = vi.spyOn(logger, 'warn');
     await metrics.refreshMetricsBeforeScrape();
 
-    expect(await readAge()).toBe(firstAge);
+    // No stale age left to alert on (or to keep an alert quiet); the counts still set.
+    expect(await readAge()).toBeNull();
+    expect(await metrics.renderMetrics()).toMatch(
+      /bullmq_queue_waiting\{[^}]*queue="instagram-webhook"[^}]*\} \d+/,
+    );
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ queueName: 'instagram-webhook' }),
       'metrics.bullmq.queue_oldest_waiting.failed',
     );
     getBackend.mockRestore();
     warn.mockRestore();
+
+    // The next good read brings the series back.
+    await metrics.refreshMetricsBeforeScrape();
+    expect(await readAge()).toBeGreaterThanOrEqual(120);
     await queue.drain(true);
   });
 });

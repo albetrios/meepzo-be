@@ -118,6 +118,7 @@ function main(): number {
     return 0;
   }
   const tree = workingTreeHash(repositoryRoot);
+  const startedAt = new Date().toISOString();
   const base = mergeBase({ cwd: repositoryRoot, ref: resolveBase({ base: values.base }) });
   const reuse = findReusableCheck({ cwd: repositoryRoot, check: 'rls-role', base, tree });
   console.log(`Application-role tests: ${reuse.reused ? 'reused' : 'run'} — ${reuse.why}`);
@@ -132,6 +133,7 @@ function main(): number {
       scope: 'selected',
       base,
       command: 'pnpm test:rls-role:changed',
+      startedAt,
     });
   }
   return status;

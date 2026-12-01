@@ -55,6 +55,7 @@ if (isMain(import.meta.url)) {
   const vitestArguments = process.argv.slice(2);
   // Only the whole lane (no arguments) proves the check in full (rule T-4).
   const tree = vitestArguments.length === 0 ? workingTreeHash(process.cwd()) : null;
+  const startedAt = new Date().toISOString();
   const status = runVitestAsApplicationRole(vitestArguments);
   if (status === 0 && tree !== null) {
     recordGreenCheck({
@@ -63,6 +64,7 @@ if (isMain(import.meta.url)) {
       check: 'rls-role',
       scope: 'full',
       command: 'pnpm test:rls-role',
+      startedAt,
     });
   }
   process.exit(status);

@@ -47,6 +47,8 @@ export interface StampedCheck {
   /** The merge-base commit a `selected` run measured its change from; null for `full`. */
   base: string | null;
   command: string;
+  /** When the run started (its tree was hashed then); absent on stamps written without it. */
+  startedAt?: string;
   recordedAt: string;
 }
 
@@ -59,7 +61,7 @@ export interface TestStamp {
 
 /** Whether a check may be skipped, and why — printed by every caller. */
 export type StampReuse =
-  | { reused: true; tree: string; why: string }
+  | { reused: true; tree: string; why: string; green: StampedCheck }
   | { reused: false; why: string };
 
 const CODE_FILE =
@@ -123,6 +125,7 @@ export function recordGreenCheck(options: {
   scope: 'full' | 'selected';
   base?: string | null;
   command: string;
+  startedAt?: string;
 }): void {
   try {
     const directory = stampDirectory(options.cwd);
@@ -140,6 +143,7 @@ export function recordGreenCheck(options: {
       scope: options.scope,
       base: options.scope === 'full' ? null : (options.base ?? null),
       command: options.command,
+      ...(options.startedAt === undefined ? {} : { startedAt: options.startedAt }),
       recordedAt: new Date().toISOString(),
     };
     writeFileSync(path, `${JSON.stringify(stamp, null, 2)}\n`);
@@ -227,6 +231,7 @@ export function findReusableCheck(options: {
         return {
           reused: true,
           tree: stamp.tree,
+          green,
           why: `${options.check} green (${green.scope}, ${green.command}) on tree ${stamp.tree.slice(0, 12)} — ${verdict.why}`,
         };
       }

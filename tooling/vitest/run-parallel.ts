@@ -197,6 +197,7 @@ async function main(): Promise<void> {
 
   // The tree is hashed before any test starts, so an edit made during the run is never credited.
   const tree = workingTreeHash(process.cwd());
+  const startedAt = new Date().toISOString();
   for (const lane of LANES) {
     const laneResults = await runLane(lane);
     results.push(...laneResults);
@@ -209,6 +210,7 @@ async function main(): Promise<void> {
       check: `tests:${lane.name}` as StampCheck,
       scope: 'full',
       command: 'pnpm test',
+      startedAt,
     });
   }
 

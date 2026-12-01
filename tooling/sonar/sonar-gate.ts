@@ -411,6 +411,7 @@ function reportAndExit(options: {
   issues: SonarIssue[];
   hotspots: SonarHotspot[];
   tree: string | null;
+  startedAt: string;
 }): never {
   const { issues, hotspots } = options;
   const dashboard = `${SONAR_URL}/dashboard?id=${PROJECT_KEY}`;
@@ -422,6 +423,7 @@ function reportAndExit(options: {
       check: 'sonar',
       scope: 'full',
       command: 'pnpm sonar:scan',
+      startedAt: options.startedAt,
     });
     process.exit(0);
   }
@@ -436,6 +438,7 @@ async function main(): Promise<void> {
   });
   // A clean scan on a tree no code changed since is reused (rule T-4); `--fresh` scans anyway.
   const tree = workingTreeHash(process.cwd());
+  const startedAt = new Date().toISOString();
   if (values.fresh !== true) {
     const reuse = findReusableCheck({ cwd: process.cwd(), check: 'sonar', needsFull: true, tree });
     log(`${reuse.reused ? '○ reused' : 'scan'} — ${reuse.why}`);
@@ -446,7 +449,7 @@ async function main(): Promise<void> {
   const scanOutput = runScanner(token);
   await waitForAnalysis(token, parseCeTaskId(scanOutput));
   const [issues, hotspots] = await Promise.all([fetchOpenIssues(token), fetchOpenHotspots(token)]);
-  reportAndExit({ issues, hotspots, tree });
+  reportAndExit({ issues, hotspots, tree, startedAt });
 }
 
 if (isMain(import.meta.url)) {

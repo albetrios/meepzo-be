@@ -157,6 +157,7 @@ function stampContext(selection: TestSelection): {
 } {
   const off = commandLine.fresh === true || commandLine.files !== undefined;
   const tree = off ? null : workingTreeHash(REPOSITORY_ROOT);
+  const startedAt = new Date().toISOString();
   const base = off
     ? null
     : mergeBase({
@@ -189,6 +190,7 @@ function stampContext(selection: TestSelection): {
         scope,
         base,
         command: 'pnpm test:select --run',
+        startedAt,
       });
     },
   };

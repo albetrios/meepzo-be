@@ -7,6 +7,7 @@ import {
 import { testReportProblems } from '@tooling/iterations/iteration-freeze.util.js';
 import {
   areaOfFile,
+  checkNeeds,
   kindOfChange,
   LOG_HEADER,
   renderLogRow,
@@ -65,6 +66,36 @@ afterEach(() => removeScratchFolders());
  * row in the running log, and a frozen iteration opened from 2026-12-01 needs both.
  */
 describe('iteration test report', () => {
+  it('asks each check for the files this change needs, so a selected stamp is credited', () => {
+    const selected = input().selection;
+    const role = () => ['src/domains/billing/__tests__/integration/plan.integration.test.ts'];
+    expect(
+      checkNeeds({ check: 'tests:fast', selection: selected, applicationRoleFiles: role }),
+    ).toEqual({
+      needsFull: false,
+      files: [PLAN_TEST],
+    });
+    expect(
+      checkNeeds({ check: 'tests:db-bound', selection: selected, applicationRoleFiles: role }),
+    ).toEqual({
+      needsFull: false,
+      files: [SECURITY_TEST],
+    });
+    expect(
+      checkNeeds({ check: 'rls-role', selection: selected, applicationRoleFiles: role }).files,
+    ).toEqual(role());
+    expect(
+      checkNeeds({ check: 'sonar', selection: selected, applicationRoleFiles: role }).needsFull,
+    ).toBe(true);
+    const all = { mode: 'all' as const, reasons: [], projects: {}, why: {} };
+    expect(checkNeeds({ check: 'tests:fast', selection: all, applicationRoleFiles: role })).toEqual(
+      {
+        needsFull: true,
+        files: [],
+      },
+    );
+  });
+
   it('places files in areas and kinds', () => {
     expect(areaOfFile(PLAN_TEST)).toBe('billing/plan');
     expect(areaOfFile(AUTH_TEST)).toBe('auth');

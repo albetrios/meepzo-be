@@ -67,25 +67,60 @@ const PARTITION_OF = new RegExp(` partition of ${QUALIFIED}`);
 const NEUTRAL_STATEMENTS = /^(?:set |reset |begin$|commit$|start transaction)/;
 
 /**
- * Strip `--` comments and split on `;`. `null` (unreadable) for a dollar-quoted body, or a `--`
- * that may sit inside a string literal (an odd number of `'` before it on its line).
+ * Why a migration's SQL cannot be read statement by statement, or null when it can: a dollar-quoted
+ * body (a `DO` block, a function), an escape string (`E'…'`, `\\'`), or a string left open.
+ */
+export function unreadableSql(sql: string): string | null {
+  if (/\$[a-z0-9_]*\$/i.test(sql)) return 'a dollar-quoted body (a DO block or a function)';
+  if (/(?:^|[^a-z0-9_])e'/i.test(sql) || sql.includes("\\'")) {
+    return 'an escape string literal';
+  }
+  return scanStatements(sql) === null ? 'a string literal left open' : null;
+}
+
+/**
+ * The statements of the SQL, scanned once across lines: `--` comments dropped and `;` split only
+ * outside string literals (`''` is an escaped quote), so a string that holds either — also one
+ * spanning lines — stays whole. Null when a string is left open.
+ */
+function scanStatements(sql: string): string[] | null {
+  const statements: string[] = [];
+  let current = '';
+  let inString = false;
+  for (let index = 0; index < sql.length; index += 1) {
+    const character = sql[index] ?? '';
+    if (inString) {
+      current += character;
+      if (character === "'" && sql[index + 1] === "'") {
+        current += "'";
+        index += 1;
+      } else if (character === "'") {
+        inString = false;
+      }
+    } else if (character === '-' && sql[index + 1] === '-') {
+      while (index < sql.length && sql[index] !== '\n') index += 1;
+      current += '\n';
+    } else if (character === ';') {
+      statements.push(current);
+      current = '';
+    } else {
+      if (character === "'") inString = true;
+      current += character;
+    }
+  }
+  if (inString) return null;
+  statements.push(current);
+  return statements;
+}
+
+/**
+ * Strip `--` comments and split on `;`. `null` when the SQL is unreadable ({@link unreadableSql}).
  */
 export function splitStatements(sql: string): string[] | null {
-  if (/\$[a-z0-9_]*\$/i.test(sql)) return null;
-  const lines: string[] = [];
-  for (const line of sql.split('\n')) {
-    const comment = line.indexOf('--');
-    if (comment === -1) {
-      lines.push(line);
-      continue;
-    }
-    const before = line.slice(0, comment);
-    if ((before.match(/'/g)?.length ?? 0) % 2 === 1) return null;
-    lines.push(before);
-  }
-  return lines
-    .join('\n')
-    .split(';')
+  if (unreadableSql(sql) !== null) return null;
+  const statements = scanStatements(sql);
+  if (statements === null) return null;
+  return statements
     .map((statement) => statement.replace(/\s+/g, ' ').trim().toLowerCase())
     .filter((statement) => statement !== '');
 }
@@ -226,11 +261,12 @@ export function mapMigrations(options: {
     if (!(migration.endsWith('.sql') && existsSync(path))) {
       return { kind: 'all', reason: `${migration} cannot be read as SQL, so everything runs` };
     }
-    const statements = splitStatements(readFileSync(path, 'utf8'));
+    const source = readFileSync(path, 'utf8');
+    const statements = splitStatements(source);
     if (statements === null) {
       return {
         kind: 'all',
-        reason: `${migration} has a dollar-quoted body (a DO block or a function), so everything runs`,
+        reason: `${migration} has ${unreadableSql(source) ?? 'SQL it cannot read'}, so everything runs`,
       };
     }
     for (const statement of statements) {

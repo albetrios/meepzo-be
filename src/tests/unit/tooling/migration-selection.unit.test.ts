@@ -5,6 +5,7 @@ import {
   mapMigrations,
   splitStatements,
   statementTables,
+  unreadableSql,
 } from '@tooling/vitest/migration-selection.util.js';
 import { selectTests } from '@tooling/vitest/test-selection.util.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -131,9 +132,24 @@ describe('migration-aware selection', () => {
     expect(statementTables('alter table billing.plans set schema auth')).toBeNull();
     expect(statementTables('alter table billing.plans rename to tiers')).toBeNull();
     expect(statementTables('alter table billing.plans inherit notify.webhooks')).toBeNull();
+    // A `--` inside a string stays (the string scanned across lines); escape strings are unreadable.
     expect(
       splitStatements("insert into billing.plans (x) values ('a--b'); drop table auth.users;"),
+    ).toEqual(["insert into billing.plans (x) values ('a--b')", 'drop table auth.users']);
+    expect(
+      splitStatements(
+        "insert into billing.plans (x) values ('line one\n-- ; drop table auth.users;\n');",
+      ),
+    ).toEqual(["insert into billing.plans (x) values ('line one -- ; drop table auth.users; ')"]);
+    expect(
+      splitStatements(
+        "insert into billing.plans (x) values (E'it\\'s -- x'); drop table auth.users;",
+      ),
     ).toBeNull();
+    expect(unreadableSql("insert into billing.plans (x) values ('open")).toBe(
+      'a string literal left open',
+    );
+    expect(unreadableSql('DO $$ BEGIN END $$;')).toContain('dollar-quoted');
   });
 
   it('maps a one-domain migration to the schema file that declares its tables', () => {

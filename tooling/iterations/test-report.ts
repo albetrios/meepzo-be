@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { localDate } from '@tooling/setup/common/date.js';
 import { changedInWorkingTree, resolveBase } from '@tooling/setup/common/git-environment.js';
 import { isMain, parseCommandLine } from '@tooling/setup/common/script.js';
+import { applicationRoleTests } from '@tooling/vitest/changed-as-application-role.js';
 import { mapMigrations } from '@tooling/vitest/migration-selection.util.js';
 import { buildImportGraph, selectTests } from '@tooling/vitest/test-selection.util.js';
 import {
@@ -22,6 +23,7 @@ import {
   workingTreeHash,
 } from '@tooling/vitest/test-stamp.util.js';
 import {
+  checkNeeds,
   renderLogRow,
   renderTestReport,
   TEST_REPORT_FILE,
@@ -60,9 +62,26 @@ function main(): number {
   const migrationFiles = changedFiles.filter((file) => file.startsWith('migrations/'));
   const base = mergeBase({ cwd: REPOSITORY_ROOT, ref });
   const tree = workingTreeHash(REPOSITORY_ROOT);
+  // Each check is credited by a stamp that ran every file this change needs (or a full one).
   const checks = (Object.keys(STAMP_CHECKS) as StampCheck[]).map((check) => ({
     check,
-    reuse: findReusableCheck({ cwd: REPOSITORY_ROOT, check, base, tree }),
+    reuse: findReusableCheck({
+      cwd: REPOSITORY_ROOT,
+      check,
+      base,
+      tree,
+      ...checkNeeds({
+        check,
+        selection,
+        applicationRoleFiles: () =>
+          applicationRoleTests({
+            changedFiles,
+            testFiles: graph.tests,
+            select: (files) =>
+              selectTests({ changedFiles: files, repositoryRoot: REPOSITORY_ROOT, graph }),
+          }).files,
+      }),
+    }),
   }));
   const input = {
     iteration,

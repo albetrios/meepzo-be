@@ -41,6 +41,15 @@ closed, `--` in a string, a core reference, two tables one core, a function defa
 cases for file coverage and SonarQube configuration, tooling + CI policy units 137 files / 1,260
 tests green; typecheck, Biome green.
 
+Re-verification of `6b947720`: **pass** — the three majors closed; one minor introduced, one minor
+and a nit left, fixed after it (G-D14): the test report credits a `selected` stamp (`checkNeeds` —
+each check asks for the files this change needs; it had passed none, so § 5 showed every selected
+check as unproven); the migration reader scans each file once across lines (`scanStatements`: `--`
+and `;` only outside strings, `''` escaped), and an escape string (`E'…'`, `\'`) or a string left
+open is unreadable (`unreadableSql`, which also names the reason in place of "dollar-quoted").
+Tests: `checkNeeds` case, multi-line string, escape string, open string, the reasons; tooling + CI
+policy units 137 files / 1,261 tests green; typecheck, Biome green. Measured again: 47 of 203.
+
 ## Revisions to upcoming rows
 
 - none yet

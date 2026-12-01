@@ -8,9 +8,30 @@
  * green-run stamps that cover the current working tree (`tooling/vitest/test-stamp.util.ts`).
  * Pure apart from what the caller hands in: the CLI (`tooling/iterations/test-report.ts`) gathers it.
  */
+import { LANES, laneProjects } from '@tooling/vitest/lanes.js';
 import type { MigrationMapping } from '@tooling/vitest/migration-selection.util.js';
 import type { TestSelection } from '@tooling/vitest/test-selection.util.js';
 import type { StampCheck, StampReuse } from '@tooling/vitest/test-stamp.util.js';
+
+/**
+ * What a stamp must cover for `check` to count as green for this change: everything selected → a
+ * `full` stamp; otherwise the files the check would run (the lane's selected files, or the
+ * application-role plan) — a `selected` stamp counts only when it ran them all (rule T-4).
+ */
+export function checkNeeds(options: {
+  check: StampCheck;
+  selection: TestSelection;
+  applicationRoleFiles: () => string[];
+}): { needsFull: boolean; files: string[] } {
+  const { check, selection } = options;
+  if (selection.mode === 'all' || check === 'sonar') return { needsFull: true, files: [] };
+  if (check === 'rls-role') return { needsFull: false, files: options.applicationRoleFiles() };
+  const lane = LANES.find((candidate) => `tests:${candidate.name}` === check);
+  const files = lane
+    ? laneProjects(lane).flatMap((project) => selection.projects[project] ?? [])
+    : [];
+  return { needsFull: false, files };
+}
 
 /** The running log, one row per iteration. */
 export const TEST_SELECTION_LOG = 'docs/reference/testing/test-selection-log.md';

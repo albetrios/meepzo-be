@@ -220,6 +220,11 @@ describe('app query plans (database)', () => {
       }),
     );
     if (listing === undefined) throw new Error('the listing sent no statement');
+    // Fresh statistics on every part right before the plan is read (P-D9): under a loaded parallel
+    // run, autovacuum can rewrite a part's counts between the setup's `ANALYZE` and this plan, and
+    // the planner then read that part whole. `ANALYZE` on the partitioned parent recurses into every
+    // part, so the plan below is chosen from the rows the setup wrote — the assertion stays strict.
+    await operatorQuery.unsafe('ANALYZE app.automation_runs');
     const plan = await planStatement({ statement: listing });
     const parts = await partsOf('app.automation_runs');
     const waitingSinceIndexes = await partsOf('app.idx_automation_runs_waiting_since');

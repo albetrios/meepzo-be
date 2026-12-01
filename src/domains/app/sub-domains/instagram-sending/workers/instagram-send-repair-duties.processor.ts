@@ -86,9 +86,9 @@ import { runInstagramCommentReplySettleDuty } from '@/domains/app/sub-domains/in
  * reply settle (WC-5).
  *
  * @remarks
- * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute; the
- * repair worker routes them through `runInstagramSendingRepairDuty` beside R52's duties and R48's
- * watches.
+ * Notes: each is its own scheduler in `scheduler.ts` (`instagram-<job name>`), every minute at its
+ * own second — the order here sets it ({@link instagramSendRepairDutyCron}); the repair worker
+ * routes them through `runInstagramSendingRepairDuty` beside R52's duties and R48's watches.
  */
 export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES = {
   LOST_TURNS: 'repair-lost-turns',
@@ -147,12 +147,36 @@ export const INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAME_SET: ReadonlySet<string> = new 
 );
 
 /**
- * The cron of every one of them: every minute (SN6).
+ * The seconds between two neighbouring duties' starts inside the minute (fix-instagram-pipeline-tuning
+ * T2, P-D6, WC-1).
  *
  * @remarks
- * Notes: one cron for all of them.
+ * Notes: 19 duties × 3 s spread the starts over seconds 0–54, so they stop asking for the
+ * `instagram-database` limiter's slots at the same moment; room for 20 duties before the minute
+ * runs out ({@link instagramSendRepairDutyCron} refuses an offset past second 59).
  */
-export const INSTAGRAM_SEND_REPAIR_DUTY_CRON = '* * * * *';
+export const INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS = 3;
+
+/**
+ * The cron of the duty at `dutyIndex` in {@link INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES} order: once a
+ * minute (SN6), at its own second — the index × {@link INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS}
+ * (fix-instagram-pipeline-tuning T2, P-D6, WC-1).
+ *
+ * @remarks
+ * - **Algorithm:** a six-field cron `<offset> * * * * *` (seconds first — BullMQ 6's `cron-parser`
+ *   reads the leading seconds field), so the same duty always starts at the same second and still
+ *   runs once a minute.
+ * - **Failure modes:** throws on a negative or fractional index, or an offset past second 59 — a
+ *   registry bug the scheduler unit test catches before it ships.
+ * - **Side effects:** none.
+ */
+export function instagramSendRepairDutyCron(dutyIndex: number): string {
+  const offsetSeconds = dutyIndex * INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS;
+  if (!Number.isInteger(dutyIndex) || dutyIndex < 0 || offsetSeconds > 59) {
+    throw new Error(`repair duty ${dutyIndex} has no start second inside the minute`);
+  }
+  return `${offsetSeconds} * * * * *`;
+}
 
 /**
  * What R47's duties are built from (the worker composition root).

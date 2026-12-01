@@ -191,8 +191,61 @@ describe('infrastructure queue scheduler', () => {
         ['instagram-sending-repair', 'repair-mention-text-reread'],
         ['instagram-sending-repair', 'repair-comment-reply-settle'],
         ['instagram-sending-repair', 'repair-inbox-upkeep'],
-      ].map(([queueName, jobName]) => [queueName, jobName, `instagram-${jobName}`, '* * * * *']),
+      ].map(([queueName, jobName], dutyIndex) => [
+        queueName,
+        jobName,
+        `instagram-${jobName}`,
+        // fix-instagram-pipeline-tuning T2 (P-D6, WC-1): its own second, the index × 3 s.
+        `${dutyIndex * 3} * * * * *`,
+      ]),
     );
+  });
+
+  it('starts each repair duty at its own stable second, still once a minute (fix-instagram-pipeline-tuning T2, P-D6)', async () => {
+    const { getScheduledJobs } = await import('@/infrastructure/queue/scheduler.js');
+    // The real BullMQ cron reader (the module is mocked above for the queue only).
+    const { getNextMillis } = await vi.importActual<typeof import('bullmq')>('bullmq');
+    const duties = getScheduledJobs().filter(
+      (scheduledJob) =>
+        scheduledJob.jobName.startsWith('repair-') &&
+        !['repair-month-wake', 'repair-plan-stops'].includes(scheduledJob.jobName),
+    );
+    expect(duties).toHaveLength(19);
+    const start = Date.parse('2026-12-01T10:00:00.500Z');
+    const nextRun = ({ after, pattern }: { after: number; pattern: string }): number => {
+      const next = getNextMillis(after, { pattern });
+      if (next === undefined) throw new Error(`no next run for ${pattern}`);
+      return next;
+    };
+    const startSeconds = duties.map((duty) => {
+      const pattern = duty.cronPattern as string;
+      const first = nextRun({ after: start, pattern });
+      const second = nextRun({ after: first, pattern });
+      const third = nextRun({ after: second, pattern });
+      // Once a minute, at the same second every minute.
+      expect(second - first).toBe(60_000);
+      expect(third - second).toBe(60_000);
+      return new Date(first).getUTCSeconds();
+    });
+    expect(new Set(startSeconds).size).toBe(19);
+    expect(startSeconds).toEqual(Array.from({ length: 19 }, (_, dutyIndex) => dutyIndex * 3));
+    // Stable: a second build gives every duty the same cron.
+    expect(
+      getScheduledJobs()
+        .filter((scheduledJob) =>
+          duties.some((duty) => duty.schedulerId === scheduledJob.schedulerId),
+        )
+        .map((duty) => duty.cronPattern),
+    ).toEqual(duties.map((duty) => duty.cronPattern));
+  });
+
+  it('refuses a repair duty start past the minute (fix-instagram-pipeline-tuning T2)', async () => {
+    const { instagramSendRepairDutyCron } = await import(
+      '@/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.js'
+    );
+    expect(instagramSendRepairDutyCron(19)).toBe('57 * * * * *');
+    expect(() => instagramSendRepairDutyCron(20)).toThrow(/no start second/);
+    expect(() => instagramSendRepairDutyCron(-1)).toThrow(/no start second/);
   });
 
   it('gives the repair worker one place per duty on its queue (SN6, P94 — the R47 × R48 merge)', async () => {

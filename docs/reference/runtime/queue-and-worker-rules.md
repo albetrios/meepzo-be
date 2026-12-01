@@ -116,6 +116,10 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    month wake and the plan-stop backup, 3 watches, 19 repair duties, the canary; `scheduler.unit.test.ts` pins the two
    together) — with every database unit in a slot of the `instagram-database` limiter (P94, SN24). A scheduled job
    repeats by a cron or, under a minute, by `everyMilliseconds` (exactly one — `resolveScheduledJobRepeat`).
+   Schedulers that share a cadence and a limiter do not all start at second 0: a cron may lead with a
+   seconds field, and the 19 repair duties each start at their own second — their index × 3 s
+   (`instagramSendRepairDutyCron`, `<offset> * * * * *`, still once a minute; fix-instagram-pipeline-tuning
+   T2, P-D6) — pinned by `scheduler.unit.test.ts`.
 3. **Return a `WorkerHandle`** (`buildWorkerHandle`) and log the `stalled` event. Bootstrap attaches
    the dead-letter + Sentry hook, the job-duration histogram and the queue heartbeat to every
    registered worker — do not add your own `failed` handler that reports to Sentry.

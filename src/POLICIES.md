@@ -694,6 +694,17 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Decreasing below the scheduler count → a long duty delays the others (and the outage watch).
 - **Last reviewed**: 2026-11-30
 
+## INSTAGRAM_SEND_REPAIR_DUTY_OFFSET_SECONDS
+
+- **Value**: 3 seconds between two neighbouring repair duties' starts (duty index × 3 s — seconds 0–54 for the nineteen)
+- **Source**: [src/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.ts](src/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.ts) (domain-local constant; `instagramSendRepairDutyCron` builds each duty's six-field cron `<offset> * * * * *`)
+- **Rationale**: The nineteen every-minute repair duties all started at second 0 and asked for the same three `instagram-database` limiter slots at once, at a class above DM sends and intake (fix-instagram-pipeline-tuning T2, P-D6). A stable offset per duty — its index in `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` — spreads those asks over the minute while each duty still runs once a minute at the same second.
+- **Consequences of change**:
+  - Increasing → at 4 s the nineteenth duty would start past second 59; `instagramSendRepairDutyCron` refuses an offset past the minute, so a larger gap needs fewer duties (3 s fits twenty).
+  - Decreasing → the starts bunch up again toward second 0.
+  - Reordering `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` moves the duties' seconds — `scheduler.unit.test.ts` pins them.
+- **Last reviewed**: 2026-12-01
+
 ## INSTAGRAM_COMMENT_REPLY_CHECK_MAX_COUNT / INSTAGRAM_COMMENT_REPLY_CHECK_AFTER_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_RETRY_MINUTES / INSTAGRAM_COMMENT_REPLY_CHECK_CAP_MINUTES
 
 - **Value**: 3 reads at +2, +6 and +15 minutes after the reply; an uncounted wait of 5 minutes; a 60-minute cap

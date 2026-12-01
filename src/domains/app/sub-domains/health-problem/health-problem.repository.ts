@@ -110,8 +110,11 @@ function rowsOf<TRow>(result: unknown): TRow[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as TRow[];
 }
 
+/** A timestamp column as the driver may answer it. */
+type TimestampValue = string | Date | null;
+
 /** A nullable timestamp column read back as a `Date`. */
-function dateOrNull(value: string | Date | null): Date | null {
+function dateOrNull(value: TimestampValue): Date | null {
   return value === null ? null : new Date(value);
 }
 
@@ -158,7 +161,7 @@ export class HealthProblemRepository {
       id: number;
       status: string;
       scopes: string[] | null;
-      token_expires_at: string | Date | null;
+      token_expires_at: TimestampValue;
     }>(result).map((row) => ({
       id: Number(row.id),
       status: row.status,
@@ -185,8 +188,8 @@ export class HealthProblemRepository {
       channel_connection_id: number | null;
       connection_status: string;
       scopes: string[] | null;
-      messages_webhook_missing_at: string | Date | null;
-      webhooks_silent_since: string | Date | null;
+      messages_webhook_missing_at: TimestampValue;
+      webhooks_silent_since: TimestampValue;
     }>(result).map((row) => ({
       id: Number(row.id),
       channelConnectionId:
@@ -255,14 +258,14 @@ export class HealthProblemRepository {
       trigger_type: string;
       health_status: AutomationHealthStatus | null;
       health_reason: string | null;
-      health_since: string | Date | null;
-      last_delivered_at: string | Date | null;
-      last_failed_at: string | Date | null;
+      health_since: TimestampValue;
+      last_delivered_at: TimestampValue;
+      last_failed_at: TimestampValue;
       settled_count: number;
       failed_count: number;
       sent_count: number;
-      newest_sent_at: string | Date | null;
-      newest_failed_at: string | Date | null;
+      newest_sent_at: TimestampValue;
+      newest_failed_at: TimestampValue;
       run_count: number;
     }>(result).map((row) => ({
       id: Number(row.id),
@@ -492,12 +495,7 @@ export class HealthProblemRepository {
         },
         after,
       });
-    const stateCondition: SQL | undefined =
-      filter.state === 'open'
-        ? isNull(health_problems.resolved_at)
-        : filter.state === 'resolved'
-          ? isNotNull(health_problems.resolved_at)
-          : undefined;
+    const stateCondition = stateConditionOf(filter.state);
     const rows = (await this.db()
       .select({
         ...getTableColumns(health_problems),
@@ -694,21 +692,30 @@ export class HealthProblemRepository {
 
   /**
    * The organizations the evaluation visits (HP3), under the retention sweep's arm: those with a
-   * live automation, a connection not revoked, or an open episode to resolve.
+   * live automation, a connection not revoked, or an open episode to resolve — never a deleted one
+   * (its job scope could not read it).
    */
   async listOrganizationsToEvaluate(): Promise<string[]> {
     const result = await this.db().execute(sql`
       SELECT o.public_id FROM tenancy.organizations o
-      WHERE EXISTS (SELECT 1 FROM app.automations a
+      WHERE o.deleted_at IS NULL
+        AND (EXISTS (SELECT 1 FROM app.automations a
                     WHERE a.organization_id = o.id AND a.status = 'live' AND a.deleted_at IS NULL)
          OR EXISTS (SELECT 1 FROM app.channel_connections c
                     WHERE c.organization_id = o.id AND c.status <> 'revoked')
          OR EXISTS (SELECT 1 FROM app.health_problems p
-                    WHERE p.organization_id = o.id AND p.resolved_at IS NULL)
+                    WHERE p.organization_id = o.id AND p.resolved_at IS NULL))
       ORDER BY o.id
     `);
     return rowsOf<{ public_id: string }>(result).map((row) => row.public_id);
   }
+}
+
+/** Route 3's `state` filter (§ 2.8): open, resolved, or all (no condition). */
+function stateConditionOf(state: HealthProblemState): SQL | undefined {
+  if (state === 'open') return isNull(health_problems.resolved_at);
+  if (state === 'resolved') return isNotNull(health_problems.resolved_at);
+  return undefined;
 }
 
 /** The clean-up's due rows: resolved before `cutoff`. */

@@ -55,6 +55,22 @@ export interface AutomationOutcomeLookupRow {
   verdict: string | null;
 }
 
+/**
+ * The webhook events a lookup reads (AO6): hers on the account — none under an automation filter
+ * (the events name no automation) or without her Instagram id — or the comment's own event.
+ */
+function eventTargetSql(target: AutomationOutcomeLookupTarget): SQL {
+  if (target.kind === 'comment') {
+    const commentKey = 'comment:' + target.instagramCommentId;
+    const liveCommentKey = 'live_comment:' + target.instagramCommentId;
+    return sql`e.channel_account_id = ${target.channelAccountId}
+          AND e.event_key IN (${commentKey}, ${liveCommentKey})`;
+  }
+  if (target.instagramUserId === null || target.automationId !== undefined) return sql`FALSE`;
+  return sql`e.channel_account_id = ${target.channelAccountId}
+            AND e.contact_instagram_user_id = ${target.instagramUserId}`;
+}
+
 /** One summed line of a range: an automation's outcome with its reason and count. */
 export interface AutomationOutcomeSumRow {
   automationId: number;
@@ -203,13 +219,7 @@ export class AutomationOutcomeRepository {
       ? sql`l.contact_id = ${target.contactId}`
       : sql`l.instagram_comment_id = ${target.instagramCommentId}
           AND a.channel_account_id = ${target.channelAccountId}`;
-    const eventTarget = isContact
-      ? target.instagramUserId === null || target.automationId !== undefined
-        ? sql`FALSE`
-        : sql`e.channel_account_id = ${target.channelAccountId}
-            AND e.contact_instagram_user_id = ${target.instagramUserId}`
-      : sql`e.channel_account_id = ${target.channelAccountId}
-          AND e.event_key IN (${`comment:${target.instagramCommentId}`}, ${`live_comment:${target.instagramCommentId}`})`;
+    const eventTarget = eventTargetSql(target);
     const result = await this.db().execute(sql`
       (SELECT r.started_at AS at, 'run' AS source, a.public_id AS automation_public_id,
               a.name AS automation_name, 'triggered' AS outcome, NULL::varchar AS reason,

@@ -126,7 +126,7 @@ export class InstagramAccountHealthService {
           ? [...META_REQUIRED_PERMISSIONS]
           : read.triggerTypes.flatMap((type) => [...permissionsNeededBy(type)]),
       ),
-    ].sort();
+    ].sort((left, right) => left.localeCompare(right));
     const missing = needed.filter((permission) => !granted.includes(permission));
     const percent = Math.max(0, ...read.usage.map((entry) => entry.usagePercent));
     const waits = read.usage
@@ -144,7 +144,7 @@ export class InstagramAccountHealthService {
         last_check_error: checkErrorCodeOf(read.connection?.last_check_error ?? null),
       },
       permissions: {
-        granted: [...granted].sort(),
+        granted: [...granted].sort((left, right) => left.localeCompare(right)),
         needed,
         missing,
         fix: missing.length > 0 ? 'reconnect' : null,

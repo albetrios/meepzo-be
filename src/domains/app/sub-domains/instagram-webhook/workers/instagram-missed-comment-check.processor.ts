@@ -1106,9 +1106,10 @@ async function saveReadComments({
       .map((row) => row.occurred_at)
       .filter((at): at is Date => at instanceof Date)
       .map((at) => at.getTime());
+    if (rows.length === 0) return { count: 0, oldestAt: null };
     return {
       count: rows.length,
-      oldestAt: times.length === 0 ? (rows.length > 0 ? now : null) : new Date(Math.min(...times)),
+      oldestAt: times.length === 0 ? now : new Date(Math.min(...times)),
     };
   });
 }

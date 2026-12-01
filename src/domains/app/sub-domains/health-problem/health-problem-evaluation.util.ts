@@ -116,6 +116,17 @@ function connectionProblems({
   return problems;
 }
 
+/** The account's webhook silence (AH4): the missed-comment look's mark first, else the messages one. */
+function silenceOf(account: HealthAccountFacts): { source: string; since: Date } | null {
+  if (account.webhooksSilentSince !== null) {
+    return { source: 'missed_comments', since: account.webhooksSilentSince };
+  }
+  if (account.messagesWebhookMissingAt !== null) {
+    return { source: 'messages_webhook_missing', since: account.messagesWebhookMissingAt };
+  }
+  return null;
+}
+
 /** The accounts' problems (HP3): the connection broken, the insights refused, the webhooks silent. */
 function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealthProblem[] {
   const problems: PresentHealthProblem[] = [];
@@ -134,12 +145,7 @@ function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealth
         isCoveredByExistingNotice: false,
       });
     }
-    const silence =
-      account.webhooksSilentSince !== null
-        ? { source: 'missed_comments', since: account.webhooksSilentSince }
-        : account.messagesWebhookMissingAt !== null
-          ? { source: 'messages_webhook_missing', since: account.messagesWebhookMissingAt }
-          : null;
+    const silence = silenceOf(account);
     if (silence !== null) {
       // The missed-comment look's and the subscription check's own notices told the team (AH4, HP6).
       problems.push({

@@ -13,7 +13,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-schemas.js';
-import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
+import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
@@ -133,7 +133,7 @@ export const health_problems = appSchema
         sql.join(
           HEALTH_PROBLEM_SUBJECTS.map(
             (subject) =>
-              sql`(${table.subject} = ${sql.raw(`'${subject}'`)} AND ${table.kind} IN (${sqlLiteralList(kindsOf(subject))}))`,
+              sql`(${table.subject} = ${sqlLiteral(subject)} AND ${table.kind} IN (${sqlLiteralList(kindsOf(subject))}))`,
           ),
           sql` OR `,
         ),

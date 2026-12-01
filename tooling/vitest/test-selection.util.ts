@@ -655,11 +655,25 @@ function selectTableNamers(options: {
 }): void {
   for (const table of options.tables) {
     const name = table.split('.')[1] ?? table;
-    const word = new RegExp(String.raw`\b${name}\b`);
     for (const test of options.tests) {
-      if (word.test(options.source(test))) options.select(test, `names table ${table}`);
+      if (containsWord({ text: options.source(test), word: name })) {
+        options.select(test, `names table ${table}`);
+      }
     }
   }
+}
+
+/** Whether `word` occurs in `text` as a whole word (no letter, digit or `_` either side) — no regex built from data. */
+function containsWord(options: { text: string; word: string }): boolean {
+  const { text, word } = options;
+  const isWordCharacter = (character: string | undefined) =>
+    character !== undefined && /[A-Za-z0-9_]/.test(character);
+  for (let index = text.indexOf(word); index !== -1; index = text.indexOf(word, index + 1)) {
+    if (!(isWordCharacter(text[index - 1]) || isWordCharacter(text[index + word.length]))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** A changed test: itself, and each test-source policy the repository has ({@link TEST_SOURCE_POLICIES}). */

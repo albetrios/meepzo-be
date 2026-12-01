@@ -64,6 +64,16 @@ describe('green-run stamps', () => {
     expect(
       stillProven({ check: 'sonar', changedFiles: ['src/a.ts'], selection: selection({}) }).proven,
     ).toBe(false);
+    for (const configuration of [
+      'sonar-project.properties',
+      'tsconfig.json',
+      'tsconfig.build.json',
+    ]) {
+      expect(
+        stillProven({ check: 'sonar', changedFiles: [configuration], selection: selection({}) })
+          .proven,
+      ).toBe(false);
+    }
   });
 
   it('hashes the working tree with untracked files and leaves the real index alone', () => {
@@ -106,13 +116,19 @@ describe('green-run stamps', () => {
       check: 'rls-role',
       scope: 'selected',
       base: 'base-a',
+      files: ['b.test.ts', 'a.test.ts'],
       command: 'pnpm test:rls-role:changed',
     });
-    expect(findReusableCheck({ cwd: root, check: 'rls-role', base: 'base-a' }).reused).toBe(true);
-    expect(findReusableCheck({ cwd: root, check: 'rls-role', base: 'base-b' }).reused).toBe(false);
-    expect(
-      findReusableCheck({ cwd: root, check: 'rls-role', base: 'base-a', needsFull: true }).reused,
-    ).toBe(false);
+    const reuse = (options: { base: string; files?: string[]; needsFull?: boolean }) =>
+      findReusableCheck({ cwd: root, check: 'rls-role', ...options }).reused;
+    expect(reuse({ base: 'base-a', files: ['a.test.ts'] })).toBe(true);
+    expect(reuse({ base: 'base-a', files: ['a.test.ts', 'b.test.ts'] })).toBe(true);
+    // A run that needs a file the stamped run did not run is not covered (review finding): the
+    // same tree with a bigger plan, or a filtered run standing in for a whole one.
+    expect(reuse({ base: 'base-a', files: ['a.test.ts', 'c.test.ts'] })).toBe(false);
+    expect(reuse({ base: 'base-a' })).toBe(false);
+    expect(reuse({ base: 'base-b', files: ['a.test.ts'] })).toBe(false);
+    expect(reuse({ base: 'base-a', files: ['a.test.ts'], needsFull: true })).toBe(false);
     expect(findReusableCheck({ cwd: root, check: 'sonar' }).reused).toBe(false);
   });
 

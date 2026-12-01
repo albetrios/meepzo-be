@@ -12,14 +12,23 @@
  * - a dollar-quoted body (`DO` blocks, `CREATE FUNCTION` — shared code such as
  *   `fn_manage_time_partitions`, or dynamic SQL), a role, a schema, an extension, a `SELECT` call;
  * - a table no `*.schema.ts` declares (a dropped or a raw-SQL table), an index name no table owns;
- * - a table of a core domain ({@link CORE_DOMAINS}) — auth and audit are on the escalation list, and
- *   tenancy's tables back every organization-scoped query.
+ * - a table of a core domain ({@link CORE_DOMAINS}) or schema ({@link CORE_SCHEMAS}) — auth and audit
+ *   are on the escalation list, tenancy's tables back every organization-scoped query, and `auth`
+ *   holds the users every login reaches;
+ * - a statement that names any other `schema.name` outside its strings (a second table, a foreign
+ *   key's target, a function), moves or renames a table, or a `--` that may sit inside a string.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 /** Domains whose tables every test depends on: a migration touching them runs everything. */
 export const CORE_DOMAINS = ['auth', 'audit', 'tenancy'];
+
+/**
+ * Postgres schemas whose every table counts as core (the brief's "the `auth` / `tenancy` core
+ * tables"): `auth` also holds the user domain's tables (`auth.users`), which every login reaches.
+ */
+export const CORE_SCHEMAS = ['auth', 'audit', 'tenancy'];
 
 /** The consolidated baseline: it defines the shared roles, functions and every original table. */
 export const BASELINE_MIGRATION = 'migrations/00000000000000_init.sql';
@@ -57,21 +66,50 @@ const PARTITION_OF = new RegExp(` partition of ${QUALIFIED}`);
 /** Statements that change nothing a test can see. */
 const NEUTRAL_STATEMENTS = /^(?:set |reset |begin$|commit$|start transaction)/;
 
-/** Strip `--` comments and split on `;`, refusing dollar-quoted bodies (returned as `null`). */
+/**
+ * Strip `--` comments and split on `;`. `null` (unreadable) for a dollar-quoted body, or a `--`
+ * that may sit inside a string literal (an odd number of `'` before it on its line).
+ */
 export function splitStatements(sql: string): string[] | null {
-  if (/\$[a-z_]*\$/i.test(sql)) return null;
-  return sql
-    .split('\n')
-    .map((line) => line.replace(/--.*$/, ''))
+  if (/\$[a-z0-9_]*\$/i.test(sql)) return null;
+  const lines: string[] = [];
+  for (const line of sql.split('\n')) {
+    const comment = line.indexOf('--');
+    if (comment === -1) {
+      lines.push(line);
+      continue;
+    }
+    const before = line.slice(0, comment);
+    if ((before.match(/'/g)?.length ?? 0) % 2 === 1) return null;
+    lines.push(before);
+  }
+  return lines
     .join('\n')
     .split(';')
     .map((statement) => statement.replace(/\s+/g, ' ').trim().toLowerCase())
     .filter((statement) => statement !== '');
 }
 
+/** A statement that moves or renames a table: it changes more than the table it names. */
+const MOVES_TABLE = / (?:set schema|rename to|inherit|no inherit) /;
+
+/**
+ * Every `schema.name` a statement mentions outside its string literals (a policy's
+ * `current_setting('app.…')` is a value, not a table). Every one must be a declared table, so a
+ * statement that also touches another table, a function or a core table runs everything.
+ */
+function qualifiedNames(statement: string): string[] {
+  const outsideStrings = statement.replace(/'(?:[^']|'')*'/g, "''");
+  return [...outsideStrings.matchAll(new RegExp(QUALIFIED, 'g'))].map(
+    (match) => `${match[1]}.${match[2]}`,
+  );
+}
+
 /**
  * The tables one statement changes, as `schema.table` — `[]` for a neutral statement, `null` when
- * the statement is not one a single domain owns.
+ * the statement is not one a single domain owns. A table statement returns every qualified name in
+ * it (a `PARTITION OF` part is replaced by its parent), so `DROP TABLE app.a, auth.b` or a foreign
+ * key to `tenancy.organizations` is judged by all of them.
  */
 export function statementTables(statement: string): string[] | null {
   if (NEUTRAL_STATEMENTS.test(statement)) return [];
@@ -93,8 +131,12 @@ export function statementTables(statement: string): string[] | null {
   for (const pattern of TABLE_STATEMENTS) {
     const match = pattern.exec(statement);
     if (!match) continue;
+    if (MOVES_TABLE.test(statement)) return null;
+    const names = qualifiedNames(statement);
     const parent = PARTITION_OF.exec(statement);
-    return parent ? [`${parent[1]}.${parent[2]}`] : [`${match[1]}.${match[2]}`];
+    const part = `${match[1]}.${match[2]}`;
+    const tables = parent ? names.filter((name) => name !== part) : names;
+    return [...new Set(tables)];
   }
   return null;
 }
@@ -148,6 +190,13 @@ function domainOf(file: string): string {
 function indexOwner(options: { reference: string; owners: Map<string, string> }): string | null {
   const [schema, rest = ''] = options.reference.split('.index:');
   const bare = rest.replace(/^(?:idx|uq|ux|uniq|pk|fk|chk)_/, '');
+  // A schema shared by several domains cannot place an index by its name.
+  const domains = new Set(
+    [...options.owners]
+      .filter(([table]) => table.startsWith(`${schema}.`))
+      .map(([, file]) => domainOf(file)),
+  );
+  if (domains.size !== 1) return null;
   let best: string | null = null;
   for (const table of options.owners.keys()) {
     const [tableSchema, name = ''] = table.split('.');
@@ -201,10 +250,11 @@ export function mapMigrations(options: {
             reason: `${migration} changes ${reference.replace('.index:', '.')}, which no *.schema.ts declares, so everything runs`,
           };
         }
-        if (CORE_DOMAINS.includes(domainOf(file))) {
+        const schema = table.split('.')[0] ?? '';
+        if (CORE_DOMAINS.includes(domainOf(file)) || CORE_SCHEMAS.includes(schema)) {
           return {
             kind: 'all',
-            reason: `${migration} changes ${table}, a core ${domainOf(file)} table, so everything runs`,
+            reason: `${migration} changes ${table}, a core ${CORE_SCHEMAS.includes(schema) ? schema : domainOf(file)} table, so everything runs`,
           };
         }
         schemaFiles.add(file);

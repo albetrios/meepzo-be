@@ -103,14 +103,14 @@ function vitest(args: string[]): number {
  * selected and no `--lane` → `pnpm test` (its coverage and lane reporting); with `--lane`, only
  * that lane's projects, whole ({@link planLaneRuns}).
  */
-function run(selection: TestSelection): number {
+function run(selection: TestSelection, stamps: ReturnType<typeof stampContext>): number {
   const onlyLane = commandLine.lane;
-  const stamps = stampContext(selection);
+  const scope = selection.mode === 'all' ? 'full' : 'selected';
   if (selection.mode === 'all' && onlyLane === undefined) {
-    if (LANES.every((lane) => stamps.reused(lane.name))) return 0;
+    if (LANES.every((lane) => stamps.reused({ lane: lane.name, scope, files: [] }))) return 0;
     const code =
       spawnSync('pnpm', ['test'], { cwd: REPOSITORY_ROOT, stdio: 'inherit' }).status ?? 1;
-    if (code === 0) for (const lane of LANES) stamps.record(lane.name);
+    if (code === 0) for (const lane of LANES) stamps.record({ lane: lane.name, scope, files: [] });
     return code;
   }
   const runs = planLaneRuns({ mode: selection.mode, projects: selection.projects, onlyLane });
@@ -122,7 +122,8 @@ function run(selection: TestSelection): number {
   for (const laneRun of runs)
     byLane.set(laneRun.lane, [...(byLane.get(laneRun.lane) ?? []), laneRun]);
   for (const [lane, laneRuns] of byLane) {
-    if (stamps.reused(lane)) continue;
+    const files = laneRuns.flatMap((laneRun) => laneRun.files);
+    if (stamps.reused({ lane, scope, files })) continue;
     for (const laneRun of laneRuns) {
       const code = vitest([
         'run',
@@ -131,7 +132,7 @@ function run(selection: TestSelection): number {
       ]);
       if (code !== 0) return code;
     }
-    stamps.record(lane);
+    stamps.record({ lane, scope, files });
   }
   const ranProjects = new Set(
     LANES.filter((lane) => onlyLane === undefined || lane.name === onlyLane).flatMap(laneProjects),
@@ -146,16 +147,28 @@ function run(selection: TestSelection): number {
   return 0;
 }
 
+/** One lane's stamp question: its scope and the test files it runs (none: the whole lane). */
+interface LaneStamp {
+  lane: string;
+  scope: 'full' | 'selected';
+  files: readonly string[];
+}
+
 /**
- * The green-run stamps for this run (rule T-4): the tree is hashed before any test starts; a
- * `selected` run is credited for its merge base only; `--files` runs and `--fresh` neither read
- * nor write stamps.
+ * The green-run stamps for this run (rule T-4): the tree is hashed before the selection is built,
+ * so nothing changed in between is credited; a `selected` lane is credited for its merge base and
+ * the files it ran only. `--files`, `--fresh`, `--changed-only` and `--exclude` runs neither read
+ * nor write stamps — a filtered run never stands in for a whole one.
  */
-function stampContext(selection: TestSelection): {
-  reused: (lane: string) => boolean;
-  record: (lane: string) => void;
+function stampContext(): {
+  reused: (stamp: LaneStamp) => boolean;
+  record: (stamp: LaneStamp) => void;
 } {
-  const off = commandLine.fresh === true || commandLine.files !== undefined;
+  const off =
+    commandLine.fresh === true ||
+    commandLine.files !== undefined ||
+    commandLine['changed-only'] === true ||
+    (commandLine.exclude?.length ?? 0) > 0;
   const tree = off ? null : workingTreeHash(REPOSITORY_ROOT);
   const startedAt = new Date().toISOString();
   const base = off
@@ -164,16 +177,16 @@ function stampContext(selection: TestSelection): {
         cwd: REPOSITORY_ROOT,
         ref: resolveBase({ base: commandLine.base, cwd: REPOSITORY_ROOT }),
       });
-  const scope = selection.mode === 'all' ? 'full' : 'selected';
   const check = (lane: string) => `tests:${lane}` as StampCheck;
   return {
-    reused: (lane) => {
+    reused: ({ lane, scope, files }) => {
       if (off || tree === null) return false;
       const reuse = findReusableCheck({
         cwd: REPOSITORY_ROOT,
         check: check(lane),
         base,
         needsFull: scope === 'full',
+        files,
         tree,
       });
       console.log(
@@ -181,7 +194,7 @@ function stampContext(selection: TestSelection): {
       );
       return reuse.reused;
     },
-    record: (lane) => {
+    record: ({ lane, scope, files }) => {
       if (off) return;
       recordGreenCheck({
         cwd: REPOSITORY_ROOT,
@@ -189,6 +202,7 @@ function stampContext(selection: TestSelection): {
         check: check(lane),
         scope,
         base,
+        files,
         command: 'pnpm test:select --run',
         startedAt,
       });
@@ -196,7 +210,9 @@ function stampContext(selection: TestSelection): {
   };
 }
 
+// Stamps first: the tree is hashed before the selection reads it (rule T-4).
+const stamps = commandLine.run ? stampContext() : null;
 const selection = select();
 if (commandLine.json) console.log(JSON.stringify(selection, null, 2));
 else print(selection);
-if (commandLine.run) process.exitCode = run(selection);
+if (stamps) process.exitCode = run(selection, stamps);

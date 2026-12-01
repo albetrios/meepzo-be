@@ -53,6 +53,12 @@ const FIXTURE: Record<string, string> = {
   [migration('5_core_table')]: 'ALTER TABLE tenancy.memberships ADD COLUMN c INT;',
   [migration('6_unknown_table')]: 'ALTER TABLE billing.gone_table ADD COLUMN d INT;',
   [migration('7_role')]: 'GRANT meepzo_be_app TO meepzo_be_operator;',
+  [migration('8_core_reference')]:
+    'ALTER TABLE billing.plans ADD CONSTRAINT fk FOREIGN KEY (m) REFERENCES tenancy.memberships(id);',
+  [migration('9_two_tables_one_core')]:
+    'DROP TABLE IF EXISTS billing.plan_prices, tenancy.memberships;',
+  [migration('10_function_default')]:
+    'ALTER TABLE billing.plans ALTER COLUMN tier SET DEFAULT billing.fn_default_tier();',
 };
 
 let repositoryRoot = '';
@@ -98,6 +104,38 @@ describe('migration-aware selection', () => {
     expect(statementTables('select app.fn_manage_time_partitions()')).toBeNull();
   });
 
+  it('judges a statement by every table it names, outside its strings (review findings)', () => {
+    // Every qualified name counts: a second table, a foreign key's target, a function.
+    expect(statementTables('drop table billing.plans, notify.webhooks')).toEqual([
+      'billing.plans',
+      'notify.webhooks',
+    ]);
+    expect(
+      statementTables(
+        'alter table billing.plans add constraint fk foreign key (o) references tenancy.memberships(id) on delete cascade',
+      ),
+    ).toEqual(['billing.plans', 'tenancy.memberships']);
+    expect(statementTables('analyze billing.plans, tenancy.memberships')).toContain(
+      'tenancy.memberships',
+    );
+    expect(
+      statementTables('alter table billing.plans alter column x set default app.fn_x()'),
+    ).toEqual(['billing.plans', 'app.fn_x']);
+    // A policy's GUC name is a string, not a table.
+    expect(
+      statementTables(
+        "create policy p on billing.plans using (o = current_setting('app.current_organization_public_id'))",
+      ),
+    ).toEqual(['billing.plans']);
+    // Moving or renaming a table, and a `--` inside a string, fail closed.
+    expect(statementTables('alter table billing.plans set schema auth')).toBeNull();
+    expect(statementTables('alter table billing.plans rename to tiers')).toBeNull();
+    expect(statementTables('alter table billing.plans inherit notify.webhooks')).toBeNull();
+    expect(
+      splitStatements("insert into billing.plans (x) values ('a--b'); drop table auth.users;"),
+    ).toBeNull();
+  });
+
   it('maps a one-domain migration to the schema file that declares its tables', () => {
     expect(map(migration('1_plan_column'))).toEqual({
       kind: 'mapped',
@@ -124,6 +162,15 @@ describe('migration-aware selection', () => {
     });
     expect(map(migration('7_role'))).toMatchObject({ kind: 'all' });
     expect(map('migrations/20261201000000_missing.sql')).toMatchObject({ kind: 'all' });
+    expect(map(migration('8_core_reference'))).toMatchObject({
+      reason: expect.stringContaining('core tenancy table'),
+    });
+    expect(map(migration('9_two_tables_one_core'))).toMatchObject({
+      reason: expect.stringContaining('core tenancy table'),
+    });
+    expect(map(migration('10_function_default'))).toMatchObject({
+      reason: expect.stringContaining('billing.fn_default_tier, which no *.schema.ts declares'),
+    });
   });
 
   it('selects the owning domain’s tests, the migration readers and the table namers — not everything', () => {

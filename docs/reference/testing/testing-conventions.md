@@ -269,11 +269,15 @@ table — `CREATE` / `ALTER` / `DROP TABLE` (a `PARTITION OF` part counts as its
 policy, trigger or comment on it, a grant on it or its sequence, rows written to it — maps to the
 `*.schema.ts` that declares the table, and that schema file counts as changed; the tests that read
 the migrations and the tests that name a changed table (partition upkeep, query plans, clean-up)
-are added. Everything runs for the baseline, a dollar-quoted body (a `DO` block, a function — shared
-code such as `fn_manage_time_partitions`), a schema, role, extension or `SELECT` statement, a table no
-schema file declares, or a table of a core domain (auth, audit, tenancy). Measured on 1 Dec 2026:
-77 of the 203 migrations map to one domain set (app 62, billing 13, user 10, notify 7, upload 5);
-an `app.instagram_comments` column migration selects 411 of 1,509 test files instead of all.
+are added. Every `schema.name` a statement mentions outside its strings must be such a table, so a
+second table, a foreign key's target or a function default is judged too. Everything runs for the
+baseline, a dollar-quoted body (a `DO` block, a function — shared code such as
+`fn_manage_time_partitions`), a schema, role, extension or `SELECT` statement, a statement that moves
+or renames a table, a table no schema file declares, or a core table (the `auth`, `audit` and
+`tenancy` schemas — `auth` holds the users too). Measured on 1 Dec 2026: 47 of the 203 migrations
+map to one domain set (app 29, billing 14, notify 6, upload 2); most of the rest add a table with a
+partition `DO` block or a foreign key to `tenancy.organizations` / `auth.users`. The
+`app.instagram_comments` checks migration selects 412 of 1,511 test files instead of all.
 
 Tenancy and user left the list on 21 Oct 2026: they are judged by the import graph like any other
 domain, since a change there reaches far fewer tests than "everything". Measured on the real graph,
@@ -321,9 +325,13 @@ A later run of the same check — `test:select --run` per lane, `test:pre-push` 
 `test:rls-role:changed`, `sonar:scan` — first looks for a stamp that still covers the working tree:
 the files changed since the stamped tree go through the selector, and the check is reused when that
 selection picks nothing in its projects (SonarQube: when no code file, `package.json` or lockfile
-changed). A `selected` stamp counts only for the same merge base. It prints `reused — <why>` or
-`run — <why>`; anything uncertain reruns. `--fresh` (`test:select`, `sonar:scan`) ignores the stamps.
-So the push after a green Close, or after a docs-only commit, reruns nothing.
+changed). A `selected` stamp counts only for the same merge base, and only when it ran every test
+file the new run needs (it records them) — a filtered run (`--changed-only`, `--exclude`, `--files`)
+writes no stamp. It prints `reused — <why>` or `run — <why>`; anything uncertain reruns. `--fresh`
+(`test:select`, `sonar:scan`) ignores the stamps, and is the answer after a change to an ignored file
+the tests read (the machine-local env file). So the push after a green Close reruns nothing; after a
+docs-only commit, only a check whose tests read those docs reruns — usually the fast lane, whose
+docs and agent-os policy tests name them.
 
 `pnpm test:select --run --lane <lane>` runs only that lane, also when everything is selected (its
 projects whole); without `--lane`, everything selected hands over to `pnpm test`.

@@ -124,7 +124,6 @@ export function judgeIteration(options: {
   ];
 }
 
-/** An iteration's Status on `revision`, undefined when it has no README there. */
 /**
  * A frozen iteration opened on or after {@link TEST_REPORT_REQUIRED_FROM} carries its test report and
  * its row in the running log (rule T-8, `fix-gate-test-reuse`).
@@ -149,6 +148,7 @@ export function testReportProblems(options: {
   return problems;
 }
 
+/** An iteration's Status on `revision`, undefined when it has no README there. */
 function statusAt(options: {
   readonly repositoryRoot: string;
   readonly revision: string;

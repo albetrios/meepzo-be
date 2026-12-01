@@ -106,6 +106,9 @@ function main(): number {
     options: { base: { type: 'string' } },
   });
   const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+  // Hashed before the plan reads the tree, so nothing changed in between is credited (rule T-4).
+  const tree = workingTreeHash(repositoryRoot);
+  const startedAt = new Date().toISOString();
   const graph = buildImportGraph(repositoryRoot);
   const plan = applicationRoleTests({
     changedFiles: changedSince({ base: resolveBase({ base: values.base }) }),
@@ -117,10 +120,16 @@ function main(): number {
     console.log('Application-role tests: none selected');
     return 0;
   }
-  const tree = workingTreeHash(repositoryRoot);
-  const startedAt = new Date().toISOString();
   const base = mergeBase({ cwd: repositoryRoot, ref: resolveBase({ base: values.base }) });
-  const reuse = findReusableCheck({ cwd: repositoryRoot, check: 'rls-role', base, tree });
+  // Credited only by a stamp that ran every file this plan needs (a stamp keyed on the working
+  // tree may come from a plan built on fewer commits).
+  const reuse = findReusableCheck({
+    cwd: repositoryRoot,
+    check: 'rls-role',
+    base,
+    files: plan.files,
+    tree,
+  });
   console.log(`Application-role tests: ${reuse.reused ? 'reused' : 'run'} — ${reuse.why}`);
   if (reuse.reused) return 0;
   const projects = APPLICATION_ROLE_PROJECTS.flatMap((project) => ['--project', project]);
@@ -132,6 +141,7 @@ function main(): number {
       check: 'rls-role',
       scope: 'selected',
       base,
+      files: plan.files,
       command: 'pnpm test:rls-role:changed',
       startedAt,
     });

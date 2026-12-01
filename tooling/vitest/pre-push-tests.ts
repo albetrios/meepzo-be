@@ -81,6 +81,8 @@ function main(): void {
       cwd: repositoryRoot,
       check: 'tests:fast',
       base: mergeBase({ cwd: repositoryRoot, ref: base }),
+      needsFull: plan.run === 'all',
+      files: plan.files,
     });
     console.log(`Pre-push unit tests: ${reuse.reused ? 'reused' : 'run'} — ${reuse.why}`);
     if (reuse.reused) return;

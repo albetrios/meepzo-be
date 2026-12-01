@@ -1,3 +1,4 @@
+import { AUTOMATION_HEALTH_STATUSES } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { z } from 'zod';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
@@ -135,7 +136,7 @@ export const updateAutomationDto = z
 
 /**
  * Query of `GET /app/automations` (route 27, AU10): `channel_account_id` required (a well-formed
- * `cha_…`; unknown → an empty page), `status` and `trigger_type` comma-separated lists, `q` over the
+ * `cha_…`; unknown → an empty page), `status`, `trigger_type` and `health_status` comma-separated lists, `q` over the
  * name, `sort` (`created_at` default, `name`, `last_triggered_at`), `order`, cursor paging.
  */
 export const listAutomationsQueryDto = listSearchSortSchema(AUTOMATION_SORT_FIELDS)
@@ -145,6 +146,8 @@ export const listAutomationsQueryDto = listSearchSortSchema(AUTOMATION_SORT_FIEL
       .regex(publicIdPatternFor('channelAccount'), 'errors:validation.invalidPublicId'),
     status: valueListSchema(AUTOMATION_STATUSES).optional(),
     trigger_type: valueListSchema(AUTOMATION_TRIGGER_TYPES).optional(),
+    // feat-automation-health route 5: live automations by health (comma-separated).
+    health_status: valueListSchema(AUTOMATION_HEALTH_STATUSES).optional(),
   })
   .strict();
 

@@ -1,3 +1,4 @@
+import { isContactChatWindowOpen } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import { randomInt } from 'node:crypto';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -52,7 +53,6 @@ import {
   AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
   AUTOMATION_RUN_ASK_MAX_COUNT,
   AUTOMATION_RUN_CANCEL_REASONS,
-  AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS,
   AUTOMATION_RUN_ERROR_MESSAGE_MAX_LENGTH,
   AUTOMATION_RUN_NUDGE_AFTER_MILLISECONDS,
   AUTOMATION_RUN_PART_DROP_AFTER_DAYS,
@@ -352,10 +352,16 @@ function isCommentTrigger(triggerType: string): boolean {
   return AUTOMATION_COMMENT_TRIGGER_TYPES.includes(triggerType as AutomationTriggerType);
 }
 
-/** Whether her chat window is open now (plan §9): her last message or tap + 24 h − 15 min. */
+/**
+ * Whether her chat window is open now (plan §9): her last message or tap + 24 h − 15 min, or her
+ * ad-started first message + 7 days − 15 min (feat-automation-health AW3 — the contact's one rule).
+ */
 function isChatOpen({ contact, now }: { contact: ContactRow; now: Date }): boolean {
-  const last = contact.last_direct_message_received_at;
-  return last !== null && now.getTime() - last.getTime() < AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS;
+  return isContactChatWindowOpen({
+    lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+    adConversationStartedAt: contact.ad_conversation_started_at,
+    now,
+  });
 }
 
 /** The start of the comment-log months a comment's logs are read in (AU28: the last two). */
@@ -1390,9 +1396,13 @@ export class AutomationRunService {
       ]);
     };
     const gate = await this.commentGate({ unit, input, match: chosen });
-    if (gate === 'opted_out') return ignoredResult('opted_out');
+    const chosenId = chosen.automation.id;
+    if (gate === 'opted_out') {
+      return this.ignoredStart({ unit, automationId: chosenId, reason: 'opted_out' });
+    }
     if (gate !== null) {
       await writeLogs({ run: null, ignoredReason: gate });
+      await this.countOutcome({ unit, automationId: chosenId, outcome: 'ignored', reason: gate });
       return handlingResult({ outcome: 'comment_logged', ignoredReason: gate });
     }
     const started = await this.startRun({
@@ -1405,9 +1415,17 @@ export class AutomationRunService {
     });
     if (started.kind === 'held') {
       await writeLogs({ run: null, ignoredReason: commentLogReasonOf(started.reason) });
+      await this.countOutcome({
+        unit,
+        automationId: chosenId,
+        outcome: 'ignored',
+        reason: started.reason,
+      });
       return handlingResult({ outcome: 'comment_logged', ignoredReason: started.reason });
     }
-    if (started.kind === 'gone') return ignoredResult('automation_not_live');
+    if (started.kind === 'gone') {
+      return this.ignoredStart({ unit, automationId: chosenId, reason: 'automation_not_live' });
+    }
     logger.info(
       {
         organizationPublicId: unit.scope.organizationPublicId,
@@ -1749,6 +1767,46 @@ export class AutomationRunService {
   }
 
   /**
+   * An automation's outcome for her on the account's day (feat-automation-health AO2, AO3): a run
+   * started (`triggered`) or a start ignored with its reason — in the unit that decided it.
+   */
+  private async countOutcome({
+    unit,
+    automationId,
+    outcome,
+    reason = '',
+  }: {
+    unit: AutomationRunUnit;
+    automationId: number;
+    outcome: 'triggered' | 'ignored';
+    reason?: AutomationRunIgnoredReason | '';
+  }): Promise<void> {
+    await this.dependencies.dayCounts?.({
+      databaseHandle: unit.databaseHandle,
+      organizationId: unit.organizationId,
+      channelAccountId: unit.channelAccountId,
+      contactId: unit.contact.id,
+      automationId,
+      counts: {},
+      outcomes: [{ outcome, reason }],
+    });
+  }
+
+  /** A start of the automation ignored with its reason: counted, then the handling result. */
+  private async ignoredStart({
+    unit,
+    automationId,
+    reason,
+  }: {
+    unit: AutomationRunUnit;
+    automationId: number;
+    reason: AutomationRunIgnoredReason;
+  }): Promise<AutomationRunHandlingResult> {
+    await this.countOutcome({ unit, automationId, outcome: 'ignored', reason });
+    return ignoredResult(reason);
+  }
+
+  /**
    * Her text answers her waiting run (plan §4.3 level 1): an email, a phone, the hello's tap as
    * typed text, or `any`. `null` when no run of hers waits for a message.
    */
@@ -1997,9 +2055,12 @@ export class AutomationRunService {
     isRestart?: boolean;
     versionExtras?: AutomationRunVersionNumbers;
   }): Promise<AutomationRunHandlingResult> {
-    if (unit.contact.automations_off_at !== null) return ignoredResult('contact_excluded');
+    const automationId = match.automation.id;
+    if (unit.contact.automations_off_at !== null) {
+      return this.ignoredStart({ unit, automationId, reason: 'contact_excluded' });
+    }
     if (unit.contact.opted_out_at !== null) {
-      if (!isRestart) return ignoredResult('opted_out');
+      if (!isRestart) return this.ignoredStart({ unit, automationId, reason: 'opted_out' });
       await this.dependencies.contactService.clearContactOptOut({
         databaseHandle: unit.databaseHandle,
         organizationId: unit.organizationId,
@@ -2014,8 +2075,12 @@ export class AutomationRunService {
       isReplaceAllowed: false,
       versionExtras,
     });
-    if (started.kind === 'held') return ignoredResult(started.reason);
-    if (started.kind === 'gone') return ignoredResult('automation_not_live');
+    if (started.kind === 'held') {
+      return this.ignoredStart({ unit, automationId, reason: started.reason });
+    }
+    if (started.kind === 'gone') {
+      return this.ignoredStart({ unit, automationId, reason: 'automation_not_live' });
+    }
     return handlingResult({ outcome: 'run_started', runPublicIds: [started.run.public_id] });
   }
 
@@ -2137,6 +2202,7 @@ export class AutomationRunService {
       cameInRef: targets.cameInRef ?? null,
     });
     await unit.automations.markRunStarted({ organizationId, automationId: automation.id });
+    await this.countOutcome({ unit, automationId: automation.id, outcome: 'triggered' });
     await beforeFirstStep?.(run);
     await this.proceed({ unit, run, automation, from: 'hello' });
     return { kind: 'started', run, isReplacement };

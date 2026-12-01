@@ -62,7 +62,7 @@ Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing
 
 ## 1. Automation outcomes — final (rev 1, confirmed 2026-12-01)
 
-Code: the **`automation-outcome` nested sub-domain** — `app/sub-domains/automation/automation-outcome/` (schema,
+Code: the **`automation-outcome` nested sub-domain** — `app/sub-domains/automation-outcome/` (schema,
 repository, service, types, serializer; no controller of its own — its two routes are served by the contact and
 instagram-comment routes, which call its service, as `failed-messages/summary` is served today).
 

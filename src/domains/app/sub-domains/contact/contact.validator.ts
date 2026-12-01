@@ -11,6 +11,7 @@ import {
 } from './contact.constants.js';
 import {
   contactActivityQueryDto,
+  contactAutomationOutcomesQueryDto,
   contactBulkActionBodyDto,
   listContactTagsQueryDto,
   listContactsQueryDto,
@@ -166,6 +167,14 @@ export function validateContactActivityQuery(data: unknown): {
 } {
   const parsed = parseWithSchema({ schema: contactActivityQueryDto, data });
   return { limit: parsed.limit ?? CONTACT_ACTIVITY_LIMIT_DEFAULT, after: parsed.after };
+}
+
+/** Route 1's query (feat-automation-health § 1.8): the optional `aut_…` filter. */
+export function validateContactAutomationOutcomesQuery(data: unknown): {
+  automationPublicId: string | undefined;
+} {
+  const parsed = parseWithSchema({ schema: contactAutomationOutcomesQueryDto, data });
+  return { automationPublicId: parsed.automation_id };
 }
 
 /**

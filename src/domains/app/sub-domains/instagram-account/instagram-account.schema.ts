@@ -80,6 +80,16 @@ export const instagram_accounts = appSchema
        */
       messages_webhook_missing_at: timestamp('messages_webhook_missing_at', { withTimezone: true }),
       /**
+       * The last webhook event stored for the account (feat-automation-health AH3) — stamped by
+       * intake at most once every 5 minutes; empty until the first.
+       */
+      last_event_received_at: timestamp('last_event_received_at', { withTimezone: true }),
+      /**
+       * Webhooks went silent (AH4): set by the missed-comment look to the oldest comment Meta had
+       * that never arrived (kept if already set); emptied by the next event intake stores.
+       */
+      webhooks_silent_since: timestamp('webhooks_silent_since', { withTimezone: true }),
+      /**
        * The last "Allow access to messages" probe's answer (feat-meta-connect-flow IG1): `on` ·
        * `off` · `unknown` (the default, until the account set-up probe or route 154 runs).
        */

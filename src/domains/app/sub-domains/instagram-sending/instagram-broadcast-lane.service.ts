@@ -8,7 +8,6 @@ import {
 } from '@/shared/constants/ttl.constants.js';
 import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import { BROADCAST_ACTIVE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import type { InstagramOutgoingMessageReason } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import {
@@ -276,8 +275,8 @@ export class InstagramBroadcastLaneRules implements InstagramSendLaneRules {
     if (
       !isInstagramChatWindowOpen({
         lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+        adConversationStartedAt: contact.ad_conversation_started_at,
         now,
-        windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
       })
     ) {
       return { status: 'skipped', reason: 'window_closed' };

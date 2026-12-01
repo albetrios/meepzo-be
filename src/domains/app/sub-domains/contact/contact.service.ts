@@ -61,10 +61,12 @@ import {
   serializeContactDetail,
   serializeContactTagCount,
 } from './contact.serializer.js';
+import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
 import type {
   ContactActivityItemOutput,
   ContactActivityPageOutput,
   ContactAutomationFilterResolver,
+  ContactAutomationOutcomeReader,
   ContactBulkActionFilter,
   ContactBulkActionInput,
   ContactBulkActionOutput,
@@ -140,6 +142,8 @@ export interface ContactServicePorts {
   conversationSummaryReader?: ContactConversationSummaryReader;
   /** A new contact's `+1` on the account's day (feat-instagram-insights AN1, WC-4), in its commit. */
   dayCounts?: AnalyticsDayCountPort;
+  /** Route 1's read (feat-automation-health AO6) — the automation outcomes' lookup. */
+  automationOutcomeReader?: ContactAutomationOutcomeReader;
 }
 
 /**
@@ -203,6 +207,9 @@ function tagCountDeltas({
 
 /** "What happened" shows our messages of about this many days (CT14 `meta.message_horizon_days`, P13). */
 const CONTACT_MESSAGE_HORIZON_DAYS = 30;
+
+/** An internal id no automation has (ids start at 1): an `aut_…` filter of none matches no entry. */
+const NO_AUTOMATION_ID = 0;
 
 /** `404 contact_not_found` — absent, another organization's, or already erased (K1, CT9). */
 function contactNotFoundError(): NotFoundError {
@@ -561,6 +568,59 @@ export class ContactService {
     };
     const summary = await port?.summarizeFailedMessages(target);
     return serializeFailedMessagesSummary(summary ?? emptyFailedMessagesSummary());
+  }
+
+  /**
+   * Why she did — or didn't — get each automation's DM (feat-automation-health route 1, AO6): her
+   * runs, automation messages, webhook events' ignores and comment logs, newest first, at most 100.
+   *
+   * @remarks
+   * Algorithm: one unit — the team check (`404 team_organization_required`), the live contact
+   * (`404 contact_not_found` — an erased one too), the optional automation by public id (one of
+   * another organization or none matches no entry), then the reader. Failure modes: as above.
+   * Side effects: none. Notes: the container always wires the reader; without it the route fails.
+   */
+  async listContactAutomationOutcomes({
+    scope,
+    contactPublicId,
+    automationPublicId,
+  }: {
+    scope: ContactCaller['scope'];
+    contactPublicId: string;
+    automationPublicId: string | undefined;
+  }): Promise<AutomationOutcomesOutput> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        assertTeamOrganizationForRead({ organization });
+        const contact = await this.contactRepository.findLiveKeyByPublicId({
+          organizationId: organization.id,
+          contactPublicId,
+        });
+        if (contact === null) throw contactNotFoundError();
+        const reader = this.ports.automationOutcomeReader;
+        if (reader === undefined)
+          throw new Error('contact: the automation outcome reader is not wired');
+        const automationId =
+          automationPublicId === undefined
+            ? undefined
+            : ((await this.automationFilterResolver({
+                scope,
+                organizationId: organization.id,
+                automationPublicId,
+              })) ?? NO_AUTOMATION_ID);
+        return reader({
+          organizationId: organization.id,
+          contactId: contact.id,
+          channelAccountId: contact.channelAccountId,
+          instagramUserId: contact.instagramUserId,
+          automationId,
+        });
+      },
+    });
   }
 
   /**
@@ -1731,6 +1791,28 @@ export class ContactService {
       organizationId,
       contactId,
       change: { kind: 'first_message', at: occurredAt },
+    });
+  }
+
+  /**
+   * Her first message after a Click-to-Direct ad (feat-automation-health AW2): her standard window
+   * then lasts up to 7 days from it — `ad_conversation_started_at` moves forward, in the event's
+   * commit. Returns the contact, or `null` once erased.
+   *
+   * @remarks
+   * Algorithm: one guarded update of the activity row. Failure modes: none of its own. Side
+   * effects: one update.
+   */
+  async recordContactAdConversation({
+    databaseHandle,
+    organizationId,
+    contactId,
+    occurredAt,
+  }: ContactWorkerKey & { occurredAt: Date }): Promise<ContactRow | null> {
+    return createWorkerContactRepository(databaseHandle).recordActivity({
+      organizationId,
+      contactId,
+      change: { kind: 'ad_conversation', at: occurredAt },
     });
   }
 

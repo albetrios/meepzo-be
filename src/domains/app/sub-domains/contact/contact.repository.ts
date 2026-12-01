@@ -68,6 +68,7 @@ const CONTACT_ACTIVITY_JOIN = and(
 const CONTACT_ACTIVITY_COLUMNS = {
   last_message_received_at: contact_activities.last_message_received_at,
   last_direct_message_received_at: contact_activities.last_direct_message_received_at,
+  ad_conversation_started_at: contact_activities.ad_conversation_started_at,
   last_message_sent_at: contact_activities.last_message_sent_at,
   last_opening_message_at: contact_activities.last_opening_message_at,
   first_message_at: contact_activities.first_message_at,
@@ -501,9 +502,19 @@ export class ContactRepository {
   }: {
     organizationId: number;
     contactPublicId: string;
-  }): Promise<{ id: number; channel: string } | null> {
+  }): Promise<{
+    id: number;
+    channel: string;
+    channelAccountId: number;
+    instagramUserId: string | null;
+  } | null> {
     const [row] = await this.db()
-      .select({ id: contacts.id, channel: contacts.channel })
+      .select({
+        id: contacts.id,
+        channel: contacts.channel,
+        channelAccountId: contacts.channel_account_id,
+        instagramUserId: contacts.instagram_user_id,
+      })
       .from(contacts)
       .where(
         and(
@@ -1287,7 +1298,14 @@ export class ContactRepository {
 
 /** One activity of a contact (3.A.10): what happened and Instagram's (or our send's) time. */
 export interface ContactActivityChange {
-  kind: 'comment' | 'story' | 'first_message' | 'opening_message' | 'broadcast' | 'message_sent';
+  kind:
+    | 'comment'
+    | 'story'
+    | 'first_message'
+    | 'opening_message'
+    | 'broadcast'
+    | 'message_sent'
+    | 'ad_conversation';
   at: Date;
 }
 
@@ -1324,6 +1342,11 @@ function activityChangeValues(
     case 'message_sent':
       return {
         last_message_sent_at: sql`greatest(${contact_activities.last_message_sent_at}, ${at})`,
+      };
+    // feat-automation-health AW2: a later ad-started first message replaces the earlier one.
+    case 'ad_conversation':
+      return {
+        ad_conversation_started_at: sql`greatest(${contact_activities.ad_conversation_started_at}, ${at})`,
       };
   }
 }

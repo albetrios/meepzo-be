@@ -1,4 +1,4 @@
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import type {
   InstagramConversationSenderType,
   InstagramConversationState,
@@ -18,18 +18,24 @@ function isoOrNull(value: Date | null): string | null {
 
 /**
  * The 24-hour messaging window at `now` (I-D12): open while her last DM, story reply or tap plus
- * 23 h 45 m is ahead — the senders' `isInstagramChatWindowOpen` rule (`CONTACT_CHAT_WINDOW_MS`).
+ * 23 h 45 m is ahead, or her ad-started first message plus 7 days less 15 minutes — the contact's one
+ * rule (`contactChatWindowEndsAt`, feat-automation-health AW3).
  */
 export function serializeInstagramConversationWindow({
   last_direct_message_received_at,
+  ad_conversation_started_at = null,
   now,
 }: {
   last_direct_message_received_at: Date | null;
+  /** Her ad-started first message: the window then lasts up to 7 days (feat-automation-health AW5). */
+  ad_conversation_started_at?: Date | null;
   now: Date;
 }): InstagramConversationWindowOutput {
-  if (last_direct_message_received_at === null)
-    return { is_open: false, ends_at: null, kind: 'standard' };
-  const endsAt = new Date(last_direct_message_received_at.getTime() + CONTACT_CHAT_WINDOW_MS);
+  const endsAt = contactChatWindowEndsAt({
+    lastDirectMessageReceivedAt: last_direct_message_received_at,
+    adConversationStartedAt: ad_conversation_started_at,
+  });
+  if (endsAt === null) return { is_open: false, ends_at: null, kind: 'standard' };
   return {
     is_open: endsAt.getTime() > now.getTime(),
     ends_at: endsAt.toISOString(),
@@ -76,6 +82,7 @@ export function serializeInstagramConversation({
     },
     window: serializeInstagramConversationWindow({
       last_direct_message_received_at: row.last_direct_message_received_at,
+      ad_conversation_started_at: row.ad_conversation_started_at,
       now,
     }),
     first_response_at: isoOrNull(row.first_response_at),

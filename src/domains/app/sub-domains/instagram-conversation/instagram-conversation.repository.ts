@@ -1,3 +1,5 @@
+import { contactChatWindowEndsAtSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   and,
   arrayContains,
@@ -57,6 +59,8 @@ export type InstagramConversationViewRow = InstagramConversationRow & {
   taken_by_membership_public_id: string | null;
   /** Her last DM, story reply or tap — the window's start (I-D12). */
   last_direct_message_received_at: Date | null;
+  /** Her ad-started first message (feat-automation-health AW2) — the longer window's start. */
+  ad_conversation_started_at: Date | null;
   /** The newest message's kind, or `null` before the message store has it. */
   last_message_kind: string | null;
   /** Her Instagram-scoped id — the recipient of a direct call (ROUTE row R8). */
@@ -147,6 +151,7 @@ const VIEW_COLUMNS = {
   channel_account_public_id: channel_accounts.public_id,
   taken_by_membership_public_id: memberships.public_id,
   last_direct_message_received_at: contact_activities.last_direct_message_received_at,
+  ad_conversation_started_at: contact_activities.ad_conversation_started_at,
   last_message_kind: LAST_MESSAGE_KIND,
   contact_instagram_user_id: contacts.instagram_user_id,
 };
@@ -172,6 +177,12 @@ function listFilters(query: InstagramConversationRepositoryListQuery): SQL | und
       and(
         gt(contact_activities.last_direct_message_received_at, query.windowClosing.openAfter),
         lte(contact_activities.last_direct_message_received_at, query.windowClosing.closingBefore),
+        // An ad-started window that outlasts the 24 hours is not closing (feat-automation-health AW5).
+        sql`(${contact_activities.ad_conversation_started_at} IS NULL
+          OR ${contactChatWindowEndsAtSql({
+            lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+            adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+          })} <= ${contact_activities.last_direct_message_received_at} + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}))`,
       ),
     );
   }

@@ -1,3 +1,4 @@
+import { isContactChatWindowOpen } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import { createHash } from 'node:crypto';
 import type {
   ChannelMessageResult,
@@ -28,20 +29,22 @@ export interface InstagramOutgoingMessageNoPlace {
   reason: 'window_closed';
 }
 
-/** Whether her 24-hour window is open at `now` (D8): her last DM, story reply or tap + 24 h − 15 min. */
+/**
+ * Whether her standard window is open at `now` (D8): her last DM, story reply or tap + 24 h − 15 min,
+ * or her ad-started first message + 7 days − 15 min (feat-automation-health AW3 — the contact's one
+ * rule, `isContactChatWindowOpen`).
+ */
 export function isInstagramChatWindowOpen({
   lastDirectMessageReceivedAt,
+  adConversationStartedAt,
   now,
-  windowMilliseconds,
 }: {
   lastDirectMessageReceivedAt: Date | null;
+  /** Her ad-started first message (`contact_activities.ad_conversation_started_at`). */
+  adConversationStartedAt: Date | null;
   now: Date;
-  windowMilliseconds: number;
 }): boolean {
-  return (
-    lastDirectMessageReceivedAt !== null &&
-    lastDirectMessageReceivedAt.getTime() + windowMilliseconds > now.getTime()
-  );
+  return isContactChatWindowOpen({ lastDirectMessageReceivedAt, adConversationStartedAt, now });
 }
 
 /**

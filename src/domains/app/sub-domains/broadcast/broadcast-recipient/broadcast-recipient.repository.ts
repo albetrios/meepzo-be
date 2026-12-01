@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
@@ -12,7 +12,7 @@ import {
 } from '@/infrastructure/database/utils/batch-delete.util.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
@@ -323,7 +323,11 @@ export class BroadcastRecipientRepository {
     afterContactId: number;
     limit: number;
   }): Promise<Array<{ id: number; public_id: string }>> {
-    const chatOpenSince = sql`now() - make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}::double precision)`;
+    // Her window open now (feat-automation-health AW3 — the one rule, 24 h or an ad's 7 days).
+    const chatOpen = contactChatWindowOpenSql({
+      lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+      adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+    });
     return this.db()
       .select({ id: contacts.id, public_id: contacts.public_id })
       .from(contacts)
@@ -343,7 +347,7 @@ export class BroadcastRecipientRepository {
             automationIds,
           }),
           gt(contacts.id, afterContactId),
-          gte(contact_activities.last_direct_message_received_at, chatOpenSince),
+          chatOpen,
         ),
       )
       .orderBy(asc(contacts.id))

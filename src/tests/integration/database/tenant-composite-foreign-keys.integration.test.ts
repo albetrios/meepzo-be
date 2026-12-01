@@ -336,6 +336,45 @@ const CONVERSIONS: readonly Conversion[] = [
     'restrict',
     'instagram_analytics_day_counts_channel_account_fk',
   ),
+  // The automation outcome counts (feat-automation-health R1, AOC1): the account and the automation
+  // both CASCADE — the deleted-automation purge removes its counts with it.
+  link(
+    'app.automation_outcome_day_counts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'automation_outcome_day_counts_channel_account_fk',
+  ),
+  link(
+    'app.automation_outcome_day_counts',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_outcome_day_counts_automation_fk',
+  ),
+  // Health problems (feat-automation-health R2, HPC1): the automation, the account and the
+  // connection all CASCADE — a deleted subject takes its episodes with it (HP11).
+  link(
+    'app.health_problems',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'health_problems_automation_fk',
+  ),
+  link(
+    'app.health_problems',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'health_problems_channel_account_fk',
+  ),
+  link(
+    'app.health_problems',
+    'channel_connection_id',
+    'app.channel_connections',
+    'cascade',
+    'health_problems_channel_connection_fk',
+  ),
   // Deliberately not keyed: the day counts' `automation_id`, `broadcast_id` and Meta media id are
   // copied ids, so a day's history outlives a deleted automation or broadcast (feat-instagram-insights
   // AS-BUILT R1, the RLS review). Every write takes them from the same organization's unit and every
@@ -624,6 +663,33 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
     `INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
      VALUES ($1, $2, current_date, 0, 1)`,
     [organization.id, Number(channelAccount?.id)],
+  );
+  // One outcome count of the automation (feat-automation-health R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_outcome_day_counts (organization_id, channel_account_id, automation_id, day_date, outcome, reason, slot, count)
+     VALUES ($1, $2, $3, current_date, 'triggered', '', 0, 1)`,
+    [organization.id, Number(channelAccount?.id), Number(automation?.id)],
+  );
+  // One problem of the automation (feat-automation-health R2).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.health_problems (public_id, organization_id, subject, kind, automation_id, channel_account_id)
+     VALUES ($1, $2, 'automation', 'delivery_failing', $3, $4)`,
+    [
+      `hlpr_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(automation?.id),
+      Number(channelAccount?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.health_problems (public_id, organization_id, subject, kind, channel_connection_id)
+     SELECT $1, $2, 'channel_connection', 'token_expiring', ca.channel_connection_id
+     FROM app.channel_accounts ca WHERE ca.id = $3 AND ca.channel_connection_id IS NOT NULL`,
+    [
+      `hlpr_c${String(organization.id).padStart(20, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
   );
   // One account snapshot and one ended story of the account (feat-instagram-insights R2, R3).
   await operatorQuery.unsafe(

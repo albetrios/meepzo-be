@@ -1,0 +1,38 @@
+import { CONTACT_AD_CHAT_WINDOW_MS, CONTACT_CHAT_WINDOW_MS } from './contact.constants.js';
+
+/**
+ * When her standard window ends (feat-automation-health AW3 — the one rule): the later of her last
+ * DM, story reply or tap + 24 h and her ad-started first message + 7 days, each less 15 minutes;
+ * `null` when neither is known.
+ */
+export function contactChatWindowEndsAt({
+  lastDirectMessageReceivedAt,
+  adConversationStartedAt,
+}: {
+  lastDirectMessageReceivedAt: Date | null;
+  adConversationStartedAt: Date | null | undefined;
+}): Date | null {
+  const ends = [
+    lastDirectMessageReceivedAt === null
+      ? null
+      : lastDirectMessageReceivedAt.getTime() + CONTACT_CHAT_WINDOW_MS,
+    adConversationStartedAt === null || adConversationStartedAt === undefined
+      ? null
+      : adConversationStartedAt.getTime() + CONTACT_AD_CHAT_WINDOW_MS,
+  ].filter((end): end is number => end !== null);
+  return ends.length === 0 ? null : new Date(Math.max(...ends));
+}
+
+/** Whether her standard window is open at `now` (AW3) — {@link contactChatWindowEndsAt} is ahead. */
+export function isContactChatWindowOpen({
+  lastDirectMessageReceivedAt,
+  adConversationStartedAt,
+  now,
+}: {
+  lastDirectMessageReceivedAt: Date | null;
+  adConversationStartedAt: Date | null | undefined;
+  now: Date;
+}): boolean {
+  const endsAt = contactChatWindowEndsAt({ lastDirectMessageReceivedAt, adConversationStartedAt });
+  return endsAt !== null && endsAt.getTime() > now.getTime();
+}

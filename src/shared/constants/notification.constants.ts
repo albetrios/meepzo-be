@@ -47,6 +47,13 @@ export const NOTIFICATION_TYPES = [
   // feat-instagram-inbox CV10 (ROUTE row R12): the team inbox's two notices.
   'instagram.conversation_new_message',
   'instagram.conversation_window_closing',
+  // feat-automation-health HP7 (ROUTE row R2): the health problems' six notices.
+  'automation.delivery_failing',
+  'automation.delivery_stopped',
+  'instagram.token_expiring',
+  'instagram.permission_missing',
+  'instagram.insights_refused',
+  'instagram.webhooks_silent',
 ] as const;
 
 /** A notification type accepted by notification preference / policy endpoints. */
@@ -109,7 +116,17 @@ export interface NotificationKindDefinition {
 export const NOTIFICATION_KINDS = [
   {
     kind: 'automation_problem',
-    types: ['automation.stopped', 'instagram.reconnect_required'],
+    types: [
+      'automation.stopped',
+      'instagram.reconnect_required',
+      // The health problems' notices (feat-automation-health HP7) — one switch with the stop.
+      'automation.delivery_failing',
+      'automation.delivery_stopped',
+      'instagram.token_expiring',
+      'instagram.permission_missing',
+      'instagram.insights_refused',
+      'instagram.webhooks_silent',
+    ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
     defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
     lockedChannels: [],

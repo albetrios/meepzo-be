@@ -27,6 +27,7 @@ import { channel_connections } from '@/domains/app/sub-domains/channel-connectio
 import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
 import { instagram_accounts } from './instagram-account.schema.js';
+import { INSTAGRAM_EVENT_STAMP_MINUTES } from './instagram-account.constants.js';
 import { instagram_insight_snapshots } from './instagram-insight/instagram-insight.schema.js';
 
 /** `updated_at` for every change of an account — never before the row's `created_at`. */
@@ -560,6 +561,61 @@ export class InstagramAccountRepository {
           isNull(instagram_accounts.messages_webhook_missing_at),
           isNotNull(instagram_accounts.webhook_subscribed_at),
           isChannelAccountLive,
+        ),
+      )
+      .returning({ id: instagram_accounts.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * Intake stored an event of the account (feat-automation-health AH3, AH4): `last_event_received_at`
+   * now — at most once every 5 minutes, so a busy account does not queue on its row — and the
+   * silence mark emptied. Returns whether a row was written.
+   */
+  async recordEventReceived({
+    organizationId,
+    channelAccountId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_accounts)
+      .set({ last_event_received_at: databaseNowTimestamp, webhooks_silent_since: null })
+      .where(
+        and(
+          eq(instagram_accounts.organization_id, organizationId),
+          eq(instagram_accounts.channel_account_id, channelAccountId),
+          sql`(${instagram_accounts.last_event_received_at} IS NULL
+            OR ${instagram_accounts.last_event_received_at} < now() - interval '${sql.raw(String(INSTAGRAM_EVENT_STAMP_MINUTES))} minutes'
+            OR ${instagram_accounts.webhooks_silent_since} IS NOT NULL)`,
+        ),
+      )
+      .returning({ id: instagram_accounts.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * The missed-comment look found comments Meta has that never arrived (AH4): the silence mark set
+   * to the oldest one's time — kept when already set. Returns whether a row was written.
+   */
+  async recordWebhooksSilent({
+    organizationId,
+    channelAccountId,
+    since,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    since: Date;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_accounts)
+      .set({ webhooks_silent_since: since })
+      .where(
+        and(
+          eq(instagram_accounts.organization_id, organizationId),
+          eq(instagram_accounts.channel_account_id, channelAccountId),
+          isNull(instagram_accounts.webhooks_silent_since),
         ),
       )
       .returning({ id: instagram_accounts.id });

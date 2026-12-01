@@ -45,6 +45,9 @@ import { InstagramCommentService } from './sub-domains/instagram-account/instagr
 import { InstagramCommentRepository } from './sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
 import { InstagramMentionRepository } from './sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { InstagramMentionService } from './sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import { AutomationOutcomeService } from './sub-domains/automation-outcome/automation-outcome.service.js';
+import { HealthProblemService } from './sub-domains/health-problem/health-problem.service.js';
+import { InstagramAccountHealthService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-health.service.js';
 import { InstagramAnalyticsRepository } from './sub-domains/instagram-analytics/instagram-analytics.repository.js';
 import {
   InstagramAnalyticsService,
@@ -220,6 +223,10 @@ export type AppContainer = {
   instagramMentionService: InstagramMentionService;
   /** Routes 182–184 — our own analytics, and the one-time fill (feat-instagram-insights § 1). */
   instagramAnalyticsService: InstagramAnalyticsService;
+  /** The health problems (feat-automation-health § 2, ROUTE row R2): the evaluation and routes 3–4. */
+  healthProblemService: HealthProblemService;
+  /** One Instagram account's health (feat-automation-health § 3, ROUTE row R3): route 7. */
+  instagramAccountHealthService: InstagramAccountHealthService;
   /** Routes 185–187 and the daily snapshot's write — Meta's numbers (feat-instagram-insights § 2). */
   instagramInsightService: InstagramInsightService;
   /** Route 188 and the `story_insights` write — the ended stories' numbers (feat-instagram-insights § 2.B). */
@@ -779,6 +786,12 @@ function createContactServices({
         ).findContactSummary(input),
       // A new contact's day count (feat-instagram-insights AN1, WC-4).
       dayCounts: addAnalyticsDayCounts,
+      // Route 1's "why did — or didn't — she get it" (feat-automation-health AO6).
+      automationOutcomeReader: ({ organizationId, ...contact }) =>
+        new AutomationOutcomeService().lookup({
+          organizationId,
+          target: { kind: 'contact', ...contact },
+        }),
     },
   );
   return { contactService, contactTagEventService, contactErasureSteps };
@@ -988,6 +1001,8 @@ function createChannelSendingServices(late: {
     reopenRetriedRuns: (input) => late.automation().automationRunService.reopenRetriedRuns(input),
     // A sent automation or broadcast DM into her conversation, in the result's commit (CVC2, K1).
     recordConversationMessage: (input) => late.conversationMessages().recordSentMessage(input),
+    // An automation message's outcome on the account's day (feat-automation-health AO3).
+    dayCounts: addAnalyticsDayCounts,
   });
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
@@ -1548,6 +1563,16 @@ export function createAppContainer({
     ...sendAccess,
     ...conversations,
     instagramAnalyticsService,
+    // feat-automation-health R2: the evaluation reads the sending row's outage (§ 2.10).
+    healthProblemService: new HealthProblemService({
+      organizationService,
+      sendingStateService: sending.sendingStateService,
+    }),
+    instagramAccountHealthService: new InstagramAccountHealthService({
+      organizationService,
+      sendingService: instagramSendingService,
+      sendingStateService: sending.sendingStateService,
+    }),
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();

@@ -19,6 +19,7 @@ import { CONTACT_AUDIT_RESOURCE_TYPE } from './contact.constants.js';
 import type { ContactCaller, ContactService } from './contact.service.js';
 import {
   validateContactActivityQuery,
+  validateContactAutomationOutcomesQuery,
   validateContactBulkActionBody,
   validateListContactTagsQuery,
   validateListContactsQuery,
@@ -84,6 +85,14 @@ function createContactMessageHandlers(service: ContactService) {
         pagination: { per_page: page.limit, next: page.next_cursor, has_more: page.has_more },
         extraMeta: { message_horizon_days: page.messageHorizonDays },
       });
+    },
+    listContactAutomationOutcomes: async (request: ContactRequest, _reply: FastifyReply) => {
+      const data = await service.listContactAutomationOutcomes({
+        scope: requireOrganizationScope(request),
+        contactPublicId: contactPublicIdOf(request),
+        ...validateContactAutomationOutcomesQuery(request.query),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
     },
     summarizeContactFailedMessages: async (request: ContactRequest, _reply: FastifyReply) => {
       const data = await service.summarizeContactFailedMessages({

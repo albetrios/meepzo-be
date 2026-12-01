@@ -372,11 +372,20 @@
   "GET /api/v1/app/contacts/:contact_id/failed-messages/summary": {
     "model": "organization"
   },
+  "GET /api/v1/app/contacts/:contact_id/automation-outcomes": {
+    "model": "organization"
+  },
   "POST /api/v1/app/contacts/:contact_id/failed-messages/retry": {
     "model": "organization",
     "verifyNoMutation": true
   },
   "GET /api/v1/app/automations/:automation_id/failed-messages/summary": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/automations/:automation_id/health": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/health/problems": {
     "model": "organization"
   },
   "POST /api/v1/app/automations/:automation_id/failed-messages/retry": {
@@ -453,6 +462,12 @@
   "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": {
+    "model": "organization"
   },
   "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": {
     "model": "organization",

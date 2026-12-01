@@ -1,3 +1,5 @@
+import { HEALTH_PROBLEM_RESOLVED_KEEP_DAYS } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
+import { createRetentionHealthProblemRepository } from '@/domains/app/sub-domains/health-problem/health-problem.repository.js';
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
@@ -65,7 +67,26 @@ function buildHardeningCleanUpTables(now: Date): TimeBudgetedCleanUpTable[] {
   const echoCutoff = minutesBefore({ now, minutes: INSTAGRAM_ECHO_HOLD_MINUTES });
   const bulkActionCutoff = daysBefore({ now, days: CONTACT_BULK_ACTION_KEEP_DAYS });
   const checkCutoff = daysBefore({ now, days: CHANNEL_CONNECTION_CHECK_KEEP_DAYS });
+  const healthProblemCutoff = daysBefore({ now, days: HEALTH_PROBLEM_RESOLVED_KEEP_DAYS });
   return [
+    // feat-automation-health HP11: resolved health problems 90 days after they resolved.
+    {
+      table: 'app.health_problems',
+      maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.healthProblems,
+      deleteUnit: ({ maxBatches }) =>
+        runGlobalRetentionWorkerJob((handle) =>
+          createRetentionHealthProblemRepository(handle).deleteResolvedBefore({
+            cutoff: healthProblemCutoff,
+            maxBatches,
+          }),
+        ),
+      readOldestOverdueSeconds: () =>
+        runGlobalRetentionWorkerJob((handle) =>
+          createRetentionHealthProblemRepository(handle).readResolvedOverdueSeconds(
+            healthProblemCutoff,
+          ),
+        ),
+    },
     {
       table: 'app.instagram_unmatched_echoes',
       maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.instagramUnmatchedEchoes,

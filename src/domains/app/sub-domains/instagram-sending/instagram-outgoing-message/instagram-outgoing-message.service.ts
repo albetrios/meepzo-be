@@ -20,6 +20,7 @@ import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram
 import { settleCachedMessageMonthCountAfterWrite } from '@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type {
+  AnalyticsDayCountPort,
   ChannelActivityCursor,
   ChannelContactMessageEntry,
   ChannelFailedMessageBlock,
@@ -31,7 +32,6 @@ import type {
   SaveWaitingMessageInput,
   SaveWaitingMessageResult,
 } from '@/domains/app/app.channel-ports.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { InstagramOwnSentMessageLookup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
 import type {
   InstagramSendLaneTarget,
@@ -211,6 +211,12 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       recordConversationMessage?:
         | ((input: RecordSentConversationMessageInput) => Promise<void>)
         | undefined;
+      /**
+       * The analytics day-count seam (feat-automation-health AO3): an automation message's outcome
+       * — `sent`, `unknown`, `skipped`, `failed`, `expired` with its reason — in the result's
+       * commit; absent → nothing is counted.
+       */
+      dayCounts?: AnalyticsDayCountPort | undefined;
     },
   ) {}
 
@@ -238,7 +244,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
             automationRunStartedAt: input.source.automationRunStartedAt,
           })
         : null;
-    const lastDirectMessageReceivedAt = await repository.findLastDirectMessageReceivedAt({
+    const windowFacts = await repository.findChatWindowFacts({
       organizationId: input.organizationId,
       contactId: input.contactId,
     });
@@ -246,11 +252,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       step: input.step,
       triggerType,
       answersEventId: input.answersEventId,
-      isWindowOpen: isInstagramChatWindowOpen({
-        lastDirectMessageReceivedAt,
-        now,
-        windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
-      }),
+      isWindowOpen: isInstagramChatWindowOpen({ ...windowFacts, now }),
     });
     if (place.kind === 'skip') {
       return { messagePublicId: null, status: 'skipped', reason: place.reason };
@@ -1594,12 +1596,35 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     message,
     databaseHandle,
   }: {
-    input: Pick<InstagramSendResultInput, 'scope' | 'reason' | 'sent'>;
+    input: Pick<InstagramSendResultInput, 'scope' | 'reason' | 'sent'> &
+      Partial<Pick<InstagramSendResultInput, 'resultGroup'>>;
     status: Exclude<InstagramSendResultInput['status'], 'waiting'>;
     message: InstagramOutgoingMessageRow;
     databaseHandle: RequestScopedPostgresDatabase;
   }): Promise<void> {
     const occurredAt = new Date();
+    if (message.automation_id !== null && this.options.dayCounts !== undefined) {
+      // An automation message's outcome (AO2–AO4): a failure's reason is its send result group.
+      await this.options.dayCounts({
+        databaseHandle,
+        organizationId: message.organization_id,
+        channelAccountId: message.channel_account_id,
+        contactId: message.contact_id,
+        automationId: message.automation_id,
+        counts: {},
+        outcomes: [
+          {
+            outcome: status,
+            reason:
+              status === 'failed'
+                ? (input.resultGroup ?? '')
+                : status === 'skipped' || status === 'expired'
+                  ? (input.reason ?? '')
+                  : '',
+          },
+        ],
+      });
+    }
     const dayCounts = dayCountsOf({ status, reason: input.reason });
     if (dayCounts !== null) {
       await new InstagramSendDayCountRepository(databaseHandle).addToToday({

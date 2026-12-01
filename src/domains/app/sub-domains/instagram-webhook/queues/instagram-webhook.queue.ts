@@ -220,14 +220,15 @@ export interface InstagramCommentIntakeRaiseResult {
 
 /**
  * Raises every waiting comment intake job ({@link INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES} `comments`)
- * that has waited longer than {@link INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES} minutes to the messages'
- * priority (fix-instagram-pipeline-tuning T3, P-D7, WC-2) — run by the every-minute stuck-event
+ * at the comments' normal priority ({@link INSTAGRAM_INTAKE_PRIORITY} `comments`, 5) that has waited
+ * longer than {@link INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES} minutes to the messages' priority
+ * (fix-instagram-pipeline-tuning T3, P-D7, P-D12, WC-2) — run by the every-minute stuck-event
  * pick-up, so a steady stream of DM and Live intake jobs (priority 1) cannot leave comments waiting.
  *
  * @remarks
  * - **Algorithm:** reads the ids of the queue's prioritized (waiting) set in pages of 1,000 —
  *   ids only, no job bodies — keeps the ones starting `intake-comments-`, then loads each and, when
- *   it is still a comment intake job above priority 1 that was added before the cut-off
+ *   it is still a comment intake job at priority 5 that was added before the cut-off
  *   (`job.timestamp`), calls `job.changePriority({ priority: 1, lifo: true })` (BullMQ 6) — `lifo`
  *   puts it at the head of priority 1, so it is the next job taken even behind a backlog of DM jobs
  *   (AC-3). Every id is read before the first raise, so a raise moving a job up the set never hides
@@ -239,7 +240,10 @@ export interface InstagramCommentIntakeRaiseResult {
  *   log per raise (the job id and its wait, never the payload).
  * - **Notes:** a job taken between the read and its raise is gone from the set (`getJob` →
  *   `null`) or already runs — skipped. A raised job stays at 1, so the next minute skips it; DMs
- *   keep going first under normal load, since a comment job is raised only after 2 minutes.
+ *   keep going first under normal load, since a comment job is raised only after 2 minutes. A
+ *   flooded account's comment jobs and past-comments jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY},
+ *   10) are never raised (P-D12) — that priority is the flood protection that keeps one busy account
+ *   from crowding out the others.
  */
 export async function raiseAgedInstagramCommentIntakeJobs({
   now = Date.now(),
@@ -249,6 +253,7 @@ export async function raiseAgedInstagramCommentIntakeJobs({
 } = {}): Promise<InstagramCommentIntakeRaiseResult> {
   const queue = getInstagramWebhookQueue();
   const raisedPriority = INSTAGRAM_INTAKE_PRIORITY.messages;
+  const normalCommentPriority = INSTAGRAM_INTAKE_PRIORITY.comments;
   const addedBefore = now - INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES * MILLISECONDS_PER_MINUTE;
   const commentIdPrefix = intakeJobIdPrefix('comments');
   const commentJobIds: string[] = [];
@@ -269,7 +274,8 @@ export async function raiseAgedInstagramCommentIntakeJobs({
       if (
         job === undefined ||
         job.name !== INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES.comments ||
-        job.priority <= raisedPriority ||
+        // P-D12: only the comments' normal priority — a flooded account's (priority 10) stays put.
+        job.priority !== normalCommentPriority ||
         job.timestamp > addedBefore
       ) {
         continue;

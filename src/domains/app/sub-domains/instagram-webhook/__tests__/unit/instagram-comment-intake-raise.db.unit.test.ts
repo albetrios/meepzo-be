@@ -22,8 +22,9 @@ import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains
 /**
  * The aged comment intake raise (fix-instagram-pipeline-tuning T3, P-D7, WC-2) against the real
  * intake queue in this worker's Redis namespace: a comment intake job waiting longer than
- * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) goes to the messages' priority (1); a younger one, a
- * DM or Live job and a comment job already at 1 keep theirs; a job that cannot be loaded is logged
+ * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) at the comments' normal priority (5) goes to the
+ * messages' priority (1); a younger one, a flooded account's (priority 10, P-D12), a DM or Live job
+ * and a comment job already at 1 keep theirs; a job that cannot be loaded is logged
  * by id and skipped.
  */
 
@@ -82,11 +83,7 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
 
   it('raises a comment intake job waiting over 2 minutes to priority 1 and leaves a younger one', async () => {
     const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
-    const flooded = await addIntakeJob({
-      intakeKind: 'comments',
-      ageMinutes: 5,
-      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
-    });
+    const older = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 5 });
     const young = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 1 });
     const message = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 10 });
     const live = await addIntakeJob({ intakeKind: 'live', ageMinutes: 10 });
@@ -96,7 +93,7 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
 
     expect(result).toEqual({ raisedCount: 2, failedRaiseCount: 0 });
     expect(await priorityOf(aged)).toBe(1);
-    expect(await priorityOf(flooded)).toBe(1);
+    expect(await priorityOf(older)).toBe(1);
     expect(await priorityOf(young)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
     expect(await priorityOf(message)).toBe(1);
     expect(await priorityOf(live)).toBe(1);
@@ -107,6 +104,21 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
       'app.instagram_webhook.comment_intake_raised',
     );
     info.mockRestore();
+  });
+
+  it('leaves an aged priority-10 comment job (a flooded account) at its priority (P-D12)', async () => {
+    const flooded = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 5,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const normal = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 5 });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
+    expect(await priorityOf(flooded)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
+    expect(await priorityOf(normal)).toBe(1);
   });
 
   it('counts a raised job once: the next minute finds it at 1 and leaves it', async () => {

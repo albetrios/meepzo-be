@@ -163,8 +163,9 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  * minute, (1) hands each Instagram account's kind group whose events still wait back to intake — the
  * recovery for an intake add the receiver lost (WH9 step 8) and for a job that crashed mid-event —
  * and (2) sends the `failed` events whose hourly retry is due back to `received` (WH21), then (3)
- * raises every comment intake job waiting longer than `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) to
- * the messages' priority (fix-instagram-pipeline-tuning T3, P-D7, WC-2).
+ * raises every comment intake job at the comments' normal priority (5) waiting longer than
+ * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) to the messages' priority — never a flooded account's at
+ * 10 (fix-instagram-pipeline-tuning T3, P-D7, P-D12, WC-2).
  *
  * @remarks
  * - **Algorithm:** (1) one read across organizations under `runGlobalRetentionWorkerJob` (the

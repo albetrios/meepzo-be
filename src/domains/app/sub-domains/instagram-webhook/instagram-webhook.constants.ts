@@ -33,7 +33,8 @@ export const INSTAGRAM_INTAKE_PRIORITY = {
  * Minutes a comment intake job may wait in the queue before the every-minute pick-up raises it to
  * the messages' priority ({@link INSTAGRAM_INTAKE_PRIORITY} `messages`, 1) — fix-instagram-pipeline-tuning
  * T3, P-D7, WC-2: a steady stream of DM and Live intake jobs (priority 1) can no longer leave a
- * comment job (priority 5, or {@link INSTAGRAM_INTAKE_LOW_PRIORITY}) waiting for minutes.
+ * comment job at the comments' normal priority (5) waiting for minutes. A flooded account's comment
+ * jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) are never raised (P-D12).
  */
 export const INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES = 2;
 

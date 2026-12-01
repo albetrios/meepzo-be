@@ -76,11 +76,12 @@ service.
   pick-up: a waiting event over 1 minute old and not leased → its intake job; a `failed` event whose
   `next_attempt_at` is due → back to `received` with its tries from 0 while its trigger is under
   7 days old, else its retry time emptied — WH17, WH21; then every waiting `intake-comments` job
-  added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago is raised to the messages' priority 1 at
-  the head of its priority (`raiseAgedInstagramCommentIntakeJobs` in the queue file, BullMQ
-  `changePriority`), so a steady stream of DM and Live intake (priority 1) cannot starve comments
-  (priority 5 or 10); a raise is logged by job id, a failed one logged and skipped —
-  fix-instagram-pipeline-tuning T3, P-D7, WC-2) and
+  at the comments' normal priority 5 added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago is
+  raised to the messages' priority 1 at the head of its priority (`raiseAgedInstagramCommentIntakeJobs`
+  in the queue file, BullMQ `changePriority`), so a steady stream of DM and Live intake (priority 1)
+  cannot starve comments; a flooded account's comment jobs (priority 10) are left alone (P-D12); a
+  raise is logged by job id, a failed one logged and skipped — fix-instagram-pipeline-tuning T3,
+  P-D7, WC-2) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
   `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
   `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on
@@ -280,6 +281,7 @@ stateDiagram-v2
   5 s) while only that group of that account waits; the 5th failure marks the event `failed` with
   `next_attempt_at`, a refusal at once without (a code, never payload text); an Instagram outage
   never pauses it; a lost job is re-added by the every-minute pick-up, which also raises a comment
-  intake job waiting over 2 minutes to priority 1 (a raise Redis refuses keeps the job's priority
+  intake job at priority 5 waiting over 2 minutes to priority 1 (never a flooded account's priority-10
+  job, P-D12) (a raise Redis refuses keeps the job's priority
   until the next minute). Nobody is told about a failed event — it shows
   in route 62 (D13).

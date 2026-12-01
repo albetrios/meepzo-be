@@ -7,16 +7,16 @@ the current code (`feat/instagram-automation` at `d328d38f`).
 
 | Source (file:line) | Item | Requirement | Feature | Acceptance | Status |
 | --- | --- | --- | --- | --- | --- |
-| `BRIEF.md:5` | delivery funnel per automation — triggered, sent, skipped by reason, failed by reason, replied; 24 h / 7 d / 30 d; kept 13 months | data.delivery-counts, operations.automation-health | automation-health | AC-1 | open |
-| `BRIEF.md:10` | health status per automation — healthy / degraded / stopped, one deciding reason, since when | data.health-state, operations.automation-health | automation-health | AC-2 | open |
-| `BRIEF.md:13` | "why didn't she get it?" — per contact and per comment | operations.contact-lookup | contact-lookup | AC-3 | open |
-| `BRIEF.md:15` | account health in one view | operations.account-health | account-health | AC-4 | open |
-| `BRIEF.md:19` | webhook-silence detection | background.webhook-silence | account-health | AC-2, AC-5 | open |
-| `BRIEF.md:21–26` | alerts — when, who, how often | notifications.health-alerts, data.health-problems | health-alerts | AC-5 | open |
-| `BRIEF.md:27` | Meta's 7-day window for ad-started DMs | operations.ad-window | ad-window | AC-6 | open |
-| `BRIEF.md:41–44` | backend only; new read routes; existing routes extended additively | — | all | — | open |
-| `BRIEF.md:49–57` | rules: additive API, derived status, deduped alerts with preferences, no personal data, Meta's outage is Meta's, ad window only for ad referrals, RLS | quality.* | all | AC-1–AC-6 | open |
-| `BRIEF.md:61–71` | acceptance criteria AC-1 – AC-6 | — | — | AC-1–AC-6 | open |
+| `BRIEF.md:5` | delivery funnel per automation — triggered, sent, skipped by reason, failed by reason, replied; 24 h / 7 d / 30 d; kept 13 months | data.delivery-counts, operations.automation-health | automation-health | AC-1 | covered |
+| `BRIEF.md:10` | health status per automation — healthy / degraded / stopped, one deciding reason, since when | data.health-state, operations.automation-health | automation-health | AC-2 | covered |
+| `BRIEF.md:13` | "why didn't she get it?" — per contact and per comment | operations.contact-lookup | contact-lookup | AC-3 | covered |
+| `BRIEF.md:15` | account health in one view | operations.account-health | account-health | AC-4 | covered |
+| `BRIEF.md:19` | webhook-silence detection | background.webhook-silence | account-health | AC-2, AC-5 | covered |
+| `BRIEF.md:21–26` | alerts — when, who, how often | notifications.health-alerts, data.health-problems | health-alerts | AC-5 | covered |
+| `BRIEF.md:27` | Meta's 7-day window for ad-started DMs | operations.ad-window | ad-window | AC-6 | covered |
+| `BRIEF.md:41–44` | backend only; new read routes; existing routes extended additively | — | all | — | covered |
+| `BRIEF.md:49–57` | rules: additive API, derived status, deduped alerts with preferences, no personal data, Meta's outage is Meta's, ad window only for ad referrals, RLS | quality.* | all | AC-1–AC-6 | covered |
+| `BRIEF.md:61–71` | acceptance criteria AC-1 – AC-6 | — | — | AC-1–AC-6 | covered |
 | `BRIEF.md` › Out of scope | frontend screens, outbound customer webhooks / Zapier, agency view, public status page, AI, send or retry changes | — | — | — | out-of-scope ([H-D3](decisions.md)) |
 
 ## Reconciliation — the brief against the current code

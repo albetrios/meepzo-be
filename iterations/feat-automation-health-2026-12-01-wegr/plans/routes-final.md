@@ -1,5 +1,7 @@
 # Meepzo API — automation health, final routes, sub-domain by sub-domain
 
+**Route review final — 2026-12-01.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 Started from `feat/instagram-automation` at `8944e4e3` (planning Step 4). Written at be-iteration-planning Step 5 from
 [`routes-final-template.md`](../../../docs/design-workflow/process/routes-final-template.md); each sub-domain is
 confirmed by you before the next.
@@ -17,7 +19,7 @@ Paths are under `/api/v1/app`; `{x_id}` is a public id; **Gate** is the permissi
 | 1 | Automation outcomes | `automation/automation-outcome/` (nested under automation) | `contacts/{contact_id}/automation-outcomes`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes` | 2 | automation, automation-run, instagram-sending, contact, instagram-comment, instagram-analytics | **final (rev 1, confirmed 2026-12-01)** |
 | 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | **final (rev 1, confirmed 2026-12-01)** |
 | 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | **final (rev 1, confirmed 2026-12-01)** |
-| 4 | Ad window | `contact/` (the rule) and the 17 window callers (changes only) | — | 0 | contact, instagram-webhook, instagram-sending, broadcast | **rev 1 — awaiting your OK** |
+| 4 | Ad window | `contact/` (the rule) and the 17 window callers (changes only) | — | 0 | contact, instagram-webhook, instagram-sending, broadcast | **final (rev 1, confirmed 2026-12-01)** |
 
 Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing removed; the existing
 `failed-messages/summary` and `contacts/{contact_id}/activity` routes stay as they are.
@@ -430,7 +432,7 @@ token_expires_in_days, last_checked_at, last_check_error }` (AH6); `permissions`
 
 None — `instagram-account-health` is itself nested under instagram-account.
 
-## 4. Ad window — rev 1 (2026-12-01) — awaiting your OK
+## 4. Ad window — final (rev 1, confirmed 2026-12-01)
 
 Code: no new folder — the contact (`app/sub-domains/contact/`: the field and the one window rule), webhook intake (sets
 the field) and every place that computes the standard window today (it changes to call the rule).

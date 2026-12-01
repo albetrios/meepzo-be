@@ -88,9 +88,10 @@ iteration's Close, named concretely:
 
 ```text
 /goal iteration <iteration> is done: every KICKOFF.md ROUTE row done (or deferred with my OK) with
-its AS-BUILT.md row; the Close gates green (pnpm validate, pnpm ci:local, pnpm test:rls-role,
+its AS-BUILT.md row; the Close gates green (pnpm ci:local --selected, the application-role tests,
 pnpm sonar:scan); no open critical or major pre-merge finding; plans/acceptance.md has a Result and
-Evidence for every item; pnpm iteration:frontend-map <iteration> --check passes; Status done.
+Evidence for every item; plans/test-report.md and its log row written (pnpm iteration:test-report
+<iteration>); pnpm iteration:frontend-map <iteration> --check passes; Status done.
 Stop and ask on a scope change, a RED question or a conflict with plans/routes-final.md.
 ```
 
@@ -141,6 +142,24 @@ re-running the existing end-to-end tests for everything touched.
 Each driver runs the matching skill chain (schema-change, route-change, worker-change or new-domain
 — `agent-os/skills/chains.json`).
 
+## How tests are chosen — every run, never asked
+
+Every test run in an iteration — a row's verify, a fix round, Close — runs the tests its change can
+reach, chosen automatically; never ask the user which tests to run
+([testing-conventions.md › Selecting the affected tests](../../../docs/reference/testing/testing-conventions.md#selecting-the-affected-tests)):
+
+| Rule | What it means |
+| --- | --- |
+| T-1 Choose by the change | `pnpm test:select --run` (`--lane fast` / `--lane db-bound` for one lane); for a NEW table the staged-build prompt's Stage 3 runs them — read its Stage 4 test run |
+| T-2 Full only when shared code changes | the escalation list (dependencies, Vitest config and gate tooling, the test harness, auth, audit, `src/shared`, `src/core`, `src/infrastructure`) runs everything |
+| T-3 Migrations by domain | a migration selects the domain that owns its tables; a shared object, a `DO` block or a core table runs everything |
+| T-4 Never re-test unchanged code | a green check is stamped under `.git/`; a later run whose change since selects nothing in it is skipped, with the reason printed (`--fresh` to force) |
+| T-5 Lanes honoured | `--lane db-bound` runs only that lane, even when everything is selected |
+| T-6 Fix rounds are selected runs | a review or gate fix reruns only what its files reach |
+| T-7 Fails closed | any doubt selects everything, and says why |
+| T-8 A report at every Close | `pnpm iteration:test-report <iteration>` (Close) |
+| T-9 The push is proven | the final runs are green on the pushed tree, or on one the change since cannot reach (T-4) |
+
 ## Each ROUTE row — do → verify → record → check impact → stop
 
 Before marking a row in progress, check its dependencies are done, compare existing code with
@@ -150,8 +169,7 @@ for what each record owns. Keep the approved row order and scope; a preflight fi
 authorize changing either.
 
 1. **Do** — mark the row `in progress` in `KICKOFF.md` and build it through its driver.
-2. **Verify** — the row's acceptance, its tests (`pnpm test:select --run`; for a NEW table the
-   staged-build prompt's Stage 3 has run them — read its Stage 4 test run), `pnpm validate` — by
+2. **Verify** — the row's acceptance, its tests (How tests are chosen), `pnpm validate` — by
    the README's Intake mode:
    `full` / `overlay` → the acceptance traced to the PRD; `brief` → the `BRIEF.md` acceptance
    criteria the row covers, and the parts it touches still match the carried-forward PRD and
@@ -218,13 +236,13 @@ Read-only helpers (audits, docs comparisons, reviewers) run beside the builders 
 | 3 | Take the next free decision number in the lane's range, checked across all branches (`git log --all -p -- '*decisions.md'`). | Decision rows never clash. |
 | 4 | Never `git stash pop` / `drop` a stash you did not create; prefer not stashing. | The stash is shared by every worktree. |
 | 5 | Cap test workers (`--maxWorkers=2`) while several lanes share the machine. | The machine stays responsive. |
-| 6 | Verify a row with its narrow set — its sub-domain's unit, integration and e2e tests and `src/tests/global`, plus `src/tests/security/rls` and the permission matrix when it touched tables, routes or permissions. This replaces `pnpm test:select --run` per row; the full suites run at Close. | Lock waits stay short. |
+| 6 | Verify a row with its narrow set — its sub-domain's unit, integration and e2e tests and `src/tests/global`, plus `src/tests/security/rls` and the permission matrix when it touched tables, routes or permissions. This replaces `pnpm test:select --run` per row; Close runs the selection once (How tests are chosen). | Lock waits stay short. |
 | 7 | A row is done only after its final code state was re-run; every report says so. | No "done" without proof. |
 | 8 | `pnpm docs:all` before committing a route, schema or merge change. | Stale generated specs block the commit. |
 | 9 | A merge into lane A runs the static gates and the tests of the conflicted and changed files — re-run on lane A itself, not only in the lane — and logs every conflict (file · sides · resolution · risk) in `plans/merge-log.md`. | Lanes may use another database login than lane A; conflicts stay auditable. |
 | 10 | An idle lane may merge lane A and another lane first, so lane A fast-forwards. | Lane A's merges stay small. |
 | 11 | Never change lane A's working tree while a full gate runs on it. | The gate's result stays valid. |
-| 12 | **Push last, once** — only when the user wants a push, and only after everything is complete: every lane merged, the records written, and the Close gates (Close) green on that exact commit (re-run after any later change or a killed run). Unpushed commits wait for it; a backup push earlier only when the user asks. | The pushed code is the tested, finished code. |
+| 12 | **Push last, once** — only when the user wants a push, and only after everything is complete: every lane merged, the records written, and the Close gates (Close) green on that exact commit (re-run after any later change or a killed run — a later docs / records-only change reuses the green stamps, T-4). Unpushed commits wait for it; a backup push earlier only when the user asks. | The pushed code is the tested, finished code. |
 | 13 | A user request during the build: audit read-only first (code, third-party docs), show a gap table with a recommendation, ask once with every question batched, then build in separate lanes. | No rework on wrong guesses. |
 | 14 | Before the freeze, write `plans/pending-and-deferred.md`: deferred work, open owner questions, deploy steps, sibling-repository work. | Nothing is lost at the freeze. |
 
@@ -235,8 +253,16 @@ branch locally is part of the build.
 ## Close
 
 - Run **the Close gates** (the one list — the `/goal` line and Parallel lanes rule 12 point here):
-  `pnpm validate`, `pnpm ci:local` (its steps, the route and domain gates included, are
-  `tooling/validate/gates.ts`), `pnpm test:rls-role` and `pnpm sonar:scan`.
+  `pnpm ci:local --selected` (every static step of `tooling/validate/gates.ts` — `pnpm validate`, the
+  route and domain gates — and the tests the change can reach, the full suite only when the selection
+  escalates), the application-role tests (`pnpm test:rls-role` when the selection is everything, else
+  `pnpm test:rls-role:changed`) and `pnpm sonar:scan`. Each is computed, never asked (How tests are
+  chosen); a check already green on a tree the change since cannot reach is reused, and says so.
+- Write the test report: `pnpm iteration:test-report <iteration>` → `plans/test-report.md` (what
+  changed, how the tests were chosen, notable picks, skipped and why, the results from the green
+  stamps, where to tune) and the iteration's row in `docs/reference/testing/test-selection-log.md`.
+  Rerun it after the last fix round; `pnpm iteration:freeze-check` refuses a frozen iteration without
+  both. Add to the log row anything the report cannot know (a hand-picked selection, a miss).
 - Run `/be-pre-merge-review`. A **critical** or **major** finding is fixed, or explicitly accepted by
   the user, before `done`; **minor** and **nit** findings are reported only.
 - **The goal's condition.** When a `/goal` was set, check each of its criteria now, one line each

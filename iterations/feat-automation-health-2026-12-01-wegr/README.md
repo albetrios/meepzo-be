@@ -11,9 +11,9 @@
 | Baseline | none |
 | Status | planning |
 | Summary | Show the health of every automation and account — delivered, skipped or failed and why, a health status, alerts when delivery stops, a token expires or a permission goes missing — plus Meta's 7-day window for DMs that start from an ad |
-| Drop placed | — |
-| Drop source | — |
-| Intake mode | — |
-| Intake note | — |
+| Drop placed | 2026-12-01 |
+| Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/automation-health-intake |
+| Intake mode | brief |
+| Intake note | 1 received (BRIEF.md) · from scratch |
 | Schema-routes | — |
-| Intake hash | — |
+| Intake hash | dab4192df8d7 |

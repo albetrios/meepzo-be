@@ -1,0 +1,30 @@
+# Worker changes — feat-automation-health-2026-12-01-wegr
+
+Mode initial · Intake hash `dab4192df8d7` · 2026-12-01 · What happens without a user, in plain words; kickoff names the
+jobs and records them in `AS-BUILT.md`.
+
+| Change | Count |
+| --- | --- |
+| NEW | 4 |
+| CHANGED | 4 |
+| REMOVED | 0 |
+
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | NEW | count every automation outcome — triggered, sent, skipped (reason), failed (reason), replied — into the day counts | as each outcome is recorded, in the same unit of work | automation outcome day counts, the automation's last delivered / failed | the outcome's own retry; a count is never doubled | nobody | `data.delivery-counts` | `BRIEF.md:5` |
+| WC-2 | NEW | fill the day counts once from the rows still kept (about 30 days of messages, 90 days of runs and comment logs) | once, at deploy | automation outcome day counts | resumable; safe to rerun (no double counts) | nobody | `data.delivery-counts` | `BRIEF.md:5` |
+| WC-3 | NEW | evaluate the health of every live automation and every connected account; open, refresh or resolve its problems; set the automation's health status | every few minutes | health problems, automation health fields | retried next round; a missed round changes nothing | nobody directly (WC-6 tells) | `background.health-evaluation` | `BRIEF.md:10,63` |
+| WC-4 | CHANGED | the subscription check and the missed-comment check also open or resolve a "webhooks silent" problem, and record the last event received | as today (every 10 minutes; the missed-comment sweep) | instagram accounts, health problems | as today | via WC-6 | `background.webhook-silence` | `BRIEF.md:19` |
+| WC-5 | CHANGED | the daily token check also opens "token expiring" (7 days ahead), "token expired" and "permission missing" problems; the insights refusal opens "insights refused" | as today (daily; on the insights read) | health problems | as today | via WC-6 | `notifications.health-alerts` | `BRIEF.md:22` |
+| WC-6 | NEW | tell the team about a problem: once when it opens, again only when a resolved one comes back | when a problem opens | notifications (in-app + email), the problem's notified time | retried; never doubled (one notice per episode) | every owner and admin, by preference (pending Step 4) | `notifications.health-alerts` | `BRIEF.md:21–26` |
+| WC-7 | CHANGED | webhook intake: an ad referral starts the person's ad-started conversation | as each referral arrives | contact activity | as today | nobody | `operations.ad-window` | `BRIEF.md:27` |
+| WC-8 | CHANGED | clean-up: the day counts kept 13 months; resolved problems kept 90 days (pending Step 4) | daily, with the existing retention | automation outcome day counts, health problems | retried next day | nobody | `quality.retention` | `BRIEF.md:5` |
+
+## Before → after
+
+| # | Background work | What changes | Before | After | Why |
+| --- | --- | --- | --- | --- | --- |
+| WC-4 | subscription check, missed-comment check | also tracks silence | messages-webhook missing only; missed comments → `automation.stopped` | + last event received; a "webhooks silent" problem opened / resolved | `BRIEF.md:19` |
+| WC-5 | daily token check, insights read | also opens problems | expiry stamped and logged; permissions re-read; insights refusal recorded — no notice | + problems → alerts | `BRIEF.md:22` |
+| WC-7 | webhook intake | ad referral | stored on the first run only (`came_in_via`) | + the ad-started conversation's start time | `BRIEF.md:27` |
+| WC-8 | retention clean-up | new tables | — | + day counts 13 months, resolved problems 90 days | `BRIEF.md:5` |

@@ -3,6 +3,8 @@
 Mode initial · Intake hash `dab4192df8d7` · 2026-12-01 · Proposals: kickoff confirms each route; the built truth is
 `docs/routes.txt`. All reads (GET); no route changes how anything is sent.
 
+Route-review numbers ([`routes-final.md`](routes-final.md)): RC-1 = 4 · RC-2 = 5 · RC-3 = 6 · RC-4 = 7 · RC-5 = 1 · RC-6 = 2 · RC-7 = 3.
+
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
 | Automation health | 1 | 2 | 0 |

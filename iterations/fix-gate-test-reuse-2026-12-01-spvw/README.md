@@ -9,7 +9,7 @@
 | Opened | 2026-12-01 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | planning |
+| Status | implementing |
 | Summary | — |
 | Drop placed | 2026-12-01 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/gate-test-reuse-intake |
@@ -17,3 +17,7 @@
 | Intake note | 1 received (BRIEF.md) · from scratch |
 | Schema-routes | — |
 | Intake hash | eab4e91648b1 |
+
+## History
+
+- 2026-12-01 · planning → implementing · — · Claude

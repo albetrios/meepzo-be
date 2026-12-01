@@ -15,3 +15,4 @@ default, still open), `SCOPE` (a scope decision during implementation).
 | G-D8 | When a stamp is reused | a fixed docs / records path list · the selector on the diff since the stamped tree | **the selector**: a lane reruns only when the diff since the stamped tree selects a test in it — one rule, the same one that chose the tests; an error → rerun (T-7) | 2026-12-01 | Claude | AMBER |
 | G-D9 | This iteration's Close | selected · full | **full, once** — it changes `tooling/vitest/**`, on the escalation list (T-2) | 2026-12-01 | Claude | AMBER |
 | G-D10 | Narrow `src/shared` / `src/infrastructure` changes (additive vs behaviour-changed) | now · later | **later** — decided after a few log rows show the cost (pipeline-tuning report § 5) | 2026-12-01 | Claude | SCOPE |
+| G-D11 | Go | — | **go, 2026-12-01** — build all rows, rows run on and are reviewed at Close; G-D7, G-D8, G-D9 confirmed | 2026-12-01 | user | RED |

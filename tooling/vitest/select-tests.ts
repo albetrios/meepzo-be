@@ -15,7 +15,8 @@
  *   pnpm test:select --changed-only     # only the tests picked for the change: no always-run
  *                                       # tests, and nothing when everything is selected (the
  *                                       # full suite is the signal) — PR CI's early signal
- *   pnpm test:select --lane db-bound    # with --run: only that lane of tooling/vitest/lanes.ts
+ *   pnpm test:select --lane db-bound    # with --run: only that lane of tooling/vitest/lanes.ts —
+ *                                       # its projects whole when everything is selected
  *   pnpm test:select --exclude <glob>   # leave out the tests that match (repeatable)
  *
  * It fails closed: git that cannot name the changes, like any selector error, selects everything.
@@ -24,7 +25,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { git, resolveBase } from '@tooling/setup/common/git-environment.js';
 import { parseCommandLine } from '@tooling/setup/common/script.js';
-import { LANES } from '@tooling/vitest/lanes.js';
+import { LANES, laneProjects, planLaneRuns } from '@tooling/vitest/lanes.js';
 import {
   changedOnly,
   selectTests,
@@ -91,33 +92,34 @@ function vitest(args: string[]): number {
   );
 }
 
-/** Run the selection lane by lane, as `pnpm test` does; stop at the first failure. */
+/**
+ * Run the selection lane by lane, as `pnpm test` does; stop at the first failure. Everything
+ * selected and no `--lane` → `pnpm test` (its coverage and lane reporting); with `--lane`, only
+ * that lane's projects, whole ({@link planLaneRuns}).
+ */
 function run(selection: TestSelection): number {
-  if (selection.mode === 'none') return 0;
-  if (selection.mode === 'all') {
+  const onlyLane = commandLine.lane;
+  if (selection.mode === 'all' && onlyLane === undefined) {
     return spawnSync('pnpm', ['test'], { cwd: REPOSITORY_ROOT, stdio: 'inherit' }).status ?? 1;
   }
-  const onlyLane = commandLine.lane;
-  const lanes = onlyLane === undefined ? LANES : LANES.filter((lane) => lane.name === onlyLane);
-  if (lanes.length === 0) {
+  const runs = planLaneRuns({ mode: selection.mode, projects: selection.projects, onlyLane });
+  if (runs === null) {
     console.error(`No lane ${onlyLane} — one of ${LANES.map((lane) => lane.name).join(', ')}.`);
     return 1;
   }
-  const laneProjects = new Set<string>();
-  for (const lane of lanes) {
-    const projects = lane.args.filter((_, index) => lane.args[index - 1] === '--project');
-    for (const project of projects) laneProjects.add(project);
-    const selected = projects.filter((project) => selection.projects[project]?.length);
-    const groups = lane.serial ? selected.map((project) => [project]) : [selected];
-    for (const group of groups) {
-      if (group.length === 0) continue;
-      const files = group.flatMap((project) => selection.projects[project] ?? []);
-      const code = vitest(['run', ...group.flatMap((project) => ['--project', project]), ...files]);
-      if (code !== 0) return code;
-    }
+  for (const laneRun of runs) {
+    const code = vitest([
+      'run',
+      ...laneRun.projects.flatMap((project) => ['--project', project]),
+      ...laneRun.files,
+    ]);
+    if (code !== 0) return code;
   }
+  const ranProjects = new Set(
+    LANES.filter((lane) => onlyLane === undefined || lane.name === onlyLane).flatMap(laneProjects),
+  );
   for (const [project, tests] of Object.entries(selection.projects)) {
-    if (!laneProjects.has(project)) {
+    if (!ranProjects.has(project)) {
       console.log(
         `Not run here: ${project} (${tests.length} files) — ${onlyLane === undefined ? `its own pnpm test:${project}` : `outside the ${onlyLane} lane`}`,
       );

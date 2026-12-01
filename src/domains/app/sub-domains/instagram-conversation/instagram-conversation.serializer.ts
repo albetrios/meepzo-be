@@ -1,4 +1,4 @@
-import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
+import { contactRowChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import type {
   InstagramConversationSenderType,
   InstagramConversationState,
@@ -31,9 +31,9 @@ export function serializeInstagramConversationWindow({
   ad_conversation_started_at?: Date | null;
   now: Date;
 }): InstagramConversationWindowOutput {
-  const endsAt = contactChatWindowEndsAt({
-    lastDirectMessageReceivedAt: last_direct_message_received_at,
-    adConversationStartedAt: ad_conversation_started_at,
+  const endsAt = contactRowChatWindowEndsAt({
+    last_direct_message_received_at,
+    ad_conversation_started_at,
   });
   if (endsAt === null) return { is_open: false, ends_at: null, kind: 'standard' };
   return {

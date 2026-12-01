@@ -8,7 +8,7 @@ import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/org
 import { channelAccountNotFoundError } from '@/domains/app/sub-domains/channel-account/channel-account-error.util.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { ChannelConnectionRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
-import { ChannelConnectionTokenRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.repository.js';
+import type { ChannelConnectionTokenService } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.service.js';
 import { ChannelConnectionUsageRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.repository.js';
 import { META_REQUIRED_PERMISSIONS } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
 import { HealthProblemRepository } from '@/domains/app/sub-domains/health-problem/health-problem.repository.js';
@@ -46,6 +46,8 @@ export class InstagramAccountHealthService {
       organizationService: Pick<OrganizationService, 'requireOrganizationByPublicId'>;
       sendingService: Pick<InstagramSendingService, 'getSendingStatus'>;
       sendingStateService: Pick<SendingStateService, 'readSendingState'>;
+      /** The token's end only (MC9: the token is read through its service). */
+      tokenService: Pick<ChannelConnectionTokenService, 'findAccessToken'>;
     },
   ) {}
 
@@ -90,13 +92,6 @@ export class InstagramAccountHealthService {
                 organizationId: organization.id,
                 channelConnectionIds: [connectionId],
               });
-        const token =
-          connectionId === null
-            ? null
-            : await new ChannelConnectionTokenRepository().findByConnection({
-                organizationId: organization.id,
-                channelConnectionId: connectionId,
-              });
         const usage =
           connection === undefined
             ? []
@@ -114,9 +109,28 @@ export class InstagramAccountHealthService {
           channelAccountId: account.id,
           channelConnectionId: connectionId,
         });
-        return { account, instagram, connection, token, usage, triggerTypes, openProblems };
+        return {
+          organizationId: organization.id,
+          account,
+          instagram,
+          connection,
+          usage,
+          triggerTypes,
+          openProblems,
+        };
       },
     });
+    const connectionId = read.account.channel_connection_id;
+    const token =
+      connectionId === null
+        ? null
+        : await this.dependencies.tokenService.findAccessToken({
+            scope,
+            channelConnection: {
+              organizationId: read.organizationId,
+              channelConnectionId: connectionId,
+            },
+          });
     const sending = await this.readSendingStatus({ scope, channelAccountPublicId });
     const sendingState = await this.dependencies.sendingStateService.readSendingState();
     const granted = read.account.scopes ?? read.connection?.scopes ?? [];
@@ -132,7 +146,7 @@ export class InstagramAccountHealthService {
     const waits = read.usage
       .map((entry) => entry.waitUntil)
       .filter((at): at is Date => at !== null && at.getTime() > now.getTime());
-    const tokenExpiresAt = read.token?.expiresAt ?? null;
+    const tokenExpiresAt = token?.expiresAt ?? null;
     return {
       channel_account_id: read.account.public_id,
       connection: {

@@ -36,3 +36,17 @@ export function isContactChatWindowOpen({
   const endsAt = contactChatWindowEndsAt({ lastDirectMessageReceivedAt, adConversationStartedAt });
   return endsAt !== null && endsAt.getTime() > now.getTime();
 }
+
+/** Her activity row's two window times, as the rows name them (the serializers' input). */
+export interface ContactChatWindowRow {
+  last_direct_message_received_at: Date | null;
+  ad_conversation_started_at?: Date | null | undefined;
+}
+
+/** {@link contactChatWindowEndsAt} over an activity row (the serializers' form). */
+export function contactRowChatWindowEndsAt(row: ContactChatWindowRow): Date | null {
+  return contactChatWindowEndsAt({
+    lastDirectMessageReceivedAt: row.last_direct_message_received_at,
+    adConversationStartedAt: row.ad_conversation_started_at ?? null,
+  });
+}

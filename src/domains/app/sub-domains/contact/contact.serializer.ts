@@ -1,4 +1,4 @@
-import { isContactChatWindowOpen } from './contact-chat-window.util.js';
+import { contactRowChatWindowEndsAt } from './contact-chat-window.util.js';
 import type { ContactDetailOutput, ContactOutput, ContactTagCountOutput } from './contact.types.js';
 
 /** The columns the Contact object reads: the contact's, its activity row's and two public ids. */
@@ -113,11 +113,7 @@ export function serializeContact({
     comment_count: contact.comment_count,
     last_story_activity_at: isoOrNull(contact.last_story_activity_at),
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
-    is_chat_open: isContactChatWindowOpen({
-      lastDirectMessageReceivedAt: lastDirect,
-      adConversationStartedAt: contact.ad_conversation_started_at ?? null,
-      now,
-    }),
+    is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };

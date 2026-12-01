@@ -1572,6 +1572,7 @@ export function createAppContainer({
       organizationService,
       sendingService: instagramSendingService,
       sendingStateService: sending.sendingStateService,
+      tokenService: channelConnectionTokenService,
     }),
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.

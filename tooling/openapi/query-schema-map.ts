@@ -18,6 +18,7 @@ import { ListInstagramWebhookEventsQueryDto } from '@/domains/app/sub-domains/in
 import { InstagramWebhookSubscriptionQueryDto } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.dto.js';
 import {
   contactActivityQueryDto,
+  contactAutomationOutcomesQueryDto,
   listContactTagsQueryDto,
   listContactsQueryDto,
 } from '@/domains/app/sub-domains/contact/contact.dto.js';
@@ -60,6 +61,7 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.dto.js';
 import { listInstagramStoryInsightsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.dto.js';
 import { listLimitQuerySchema } from '@/shared/utils/http/pagination.util.js';
+import { listHealthProblemsQueryDto } from '@/domains/app/sub-domains/health-problem/health-problem.dto.js';
 
 export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   'GET /api/v1/audit/logs': ListAuditLogsQueryDto,
@@ -120,6 +122,8 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   'GET /api/v1/app/contacts': listContactsQueryDto,
   'GET /api/v1/app/contact-tags': listContactTagsQueryDto,
   'GET /api/v1/app/contacts/{contact_id}/activity': contactActivityQueryDto,
+  'GET /api/v1/app/contacts/{contact_id}/automation-outcomes': contactAutomationOutcomesQueryDto,
+  'GET /api/v1/app/health/problems': listHealthProblemsQueryDto,
   // App: automations (routes-final § 3.A.8, routes 11 and 15).
   'GET /api/v1/app/automations': listAutomationsQueryDto,
   'DELETE /api/v1/app/automations/{automation_id}': deleteAutomationQueryDto,

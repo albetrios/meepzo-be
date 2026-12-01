@@ -106,13 +106,15 @@ erDiagram
     datetime last_seen_at
     datetime resolved_at
     datetime notified_at
+    boolean notified_by_existing_notice "a check already told the team (HP6)"
   }
 ```
 
 ### automation · CHANGED
 
 - **Holds (added):** the automation's current health — status, the one deciding reason, since when — and when it last
-  delivered and last failed, so lists read it without counting (R2).
+  delivered and last failed, so lists read it without counting (R2). Written by the evaluation only, without changing
+  the automation's last-edited time ([routes-final § 2](routes-final.md) HP5).
 - **Table:** `app.automations` (existing).
 - **Sources:** `BRIEF.md:10`, `BRIEF.md:63`.
 
@@ -121,7 +123,7 @@ erDiagram
   automation["automation · CHANGED"] {
     id id PK
     choice status "draft, live, paused (unchanged)"
-    choice health_status "ADDED: healthy, degraded, stopped"
+    choice health_status "ADDED: healthy, degraded, stopped; empty unless live"
     choice health_reason "ADDED"
     datetime health_since "ADDED"
     datetime last_delivered_at "ADDED"

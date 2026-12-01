@@ -15,7 +15,7 @@ Mode initial · Intake hash `dab4192df8d7` · 2026-12-01 · Proposals: kickoff c
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | NEW | GET | `/api/v1/app/automations/{automation_id}/health` | automation · read | the funnel for 24 h / 7 d / 30 d with reasons, the health status, its open problems | `BRIEF.md:5,10,61,63` |
+| RC-1 | NEW | GET | `/api/v1/app/automations/{automation_id}/health` | automation · read | the funnel for today / last 7 days / last 30 days with reasons (HP9), the health status, its open problems | `BRIEF.md:5,10,61,63` |
 | RC-2 | CHANGED | GET | `/api/v1/app/automations` | automation · read | adds each automation's health status, reason and since | `BRIEF.md:10,44` |
 | RC-3 | CHANGED | GET | `/api/v1/app/automations/{automation_id}` | automation · read | the same health fields | `BRIEF.md:10,44` |
 
@@ -36,7 +36,7 @@ Mode initial · Intake hash `dab4192df8d7` · 2026-12-01 · Proposals: kickoff c
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | NEW | GET | `/api/v1/app/health/problems` | automation · read ([H-D11](decisions.md)) | the organization's open (and recently resolved) problems, filterable by subject, kind and state, with totals by status | `BRIEF.md:21–26,69` |
+| RC-7 | NEW | GET | `/api/v1/app/health/problems` | automation · read ([H-D11](decisions.md), [routes-final § 2](routes-final.md) HP10) | the organization's open (and recently resolved) problems, filterable by subject, kind, state, automation and account, with live automations by status | `BRIEF.md:21–26,69` |
 
 ## Before → after
 

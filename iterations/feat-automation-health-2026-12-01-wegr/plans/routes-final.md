@@ -14,8 +14,8 @@ Paths are under `/api/v1/app`; `{x_id}` is a public id; **Gate** is the permissi
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Automation outcomes | `automation/automation-outcome/` (nested under automation) | `contacts/{contact_id}/automation-outcomes`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes` | 2 | automation, automation-run, instagram-sending, contact, instagram-comment, instagram-analytics | **rev 1 — awaiting your OK** |
-| 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | draft |
+| 1 | Automation outcomes | `automation/automation-outcome/` (nested under automation) | `contacts/{contact_id}/automation-outcomes`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes` | 2 | automation, automation-run, instagram-sending, contact, instagram-comment, instagram-analytics | **final (rev 1, confirmed 2026-12-01)** |
+| 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | **rev 1 — awaiting your OK** |
 | 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | draft |
 | 4 | Ad window | `automation/automation-run/` and `contact/` (changes only) | — | 0 | contact, instagram-webhook | draft |
 
@@ -58,7 +58,7 @@ Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing
 
 ---
 
-## 1. Automation outcomes — rev 1 (2026-12-01) — awaiting your OK
+## 1. Automation outcomes — final (rev 1, confirmed 2026-12-01)
 
 Code: the **`automation-outcome` nested sub-domain** — `app/sub-domains/automation/automation-outcome/` (schema,
 repository, service, types, serializer; no controller of its own — its two routes are served by the contact and
@@ -196,10 +196,151 @@ None — `automation-outcome` is itself nested under automation.
 
 ---
 
-## 2. Health problems — draft
+## 2. Health problems — rev 1 (2026-12-01) — awaiting your OK
 
-Written after sub-domain 1 is confirmed: `app.health_problems`, the health evaluation, the automation health fields,
-alerts (WC-3, WC-6), routes 3–6.
+Code: a new **`health-problem` sub-domain** — `app/sub-domains/health-problem/` (schema, repository, service, controller,
+routes, dto, validator, serializer, types, workers) — plus the automation's health fields at the automation folder root.
+
+What it is: one record per problem episode, the health evaluation that opens, refreshes and resolves them from recorded
+facts, each automation's health status, the alerts, and the reads. Sources: `BRIEF.md:10,21–26,50–54,63,69`; coverage
+R2, R6–R11. Routes 3–6.
+
+### 2.1 Decisions (whole sub-domain)
+
+| # | Decision |
+| --- | --- |
+| HP1 | **Folder and table**: `health-problem/` (its own sub-domain — a problem may concern an automation, an account or a connection, so it belongs to none of them); `app.health_problems`, public-id prefix `hlpr_`. Today: no problem record; each check sends its own notice with a dedupe key (`notification-notice.service.ts:135`). |
+| HP2 | **Kinds** (stored values): `token_expiring` · `token_expired` · `permission_missing` · `insights_refused` · `webhooks_silent` · `account_disconnected` · `delivery_failing` · `delivery_stopped`. Each has one subject: `channel_connection` (token_expiring, token_expired, permission_missing), `instagram_account` (insights_refused, webhooks_silent, account_disconnected) or `automation` (delivery_failing, delivery_stopped). |
+| HP3 | **One evaluation decides everything, from recorded facts** (`BRIEF.md:50`): every 5 minutes, one job per organization with a live automation or a connected account reads what the checks already record — the connection's `status` and `last_check_error` (`token_expires_soon …`, refused codes), its token's `expires_at`, the granted `scopes` against what live features need (the capability list), the account's `connection_status`, the insights refusal on `channel_accounts.scopes`, the messages-webhook missing time and sub-domain 3's silence time, the automation messages of the last 24 hours and the runs of the last 24 hours — and opens, refreshes (`last_seen_at`) or resolves the episodes. The checks themselves (the daily token check, the subscription check, the insights read) are unchanged; they keep writing their facts. Other option: each check opens its own problems — rejected, eight writers for one record. |
+| HP4 | **Thresholds** (H-D13, named constants): `delivery_failing` — at least 20 automation messages settled in the last 24 h and 25 % or more `failed`; `delivery_stopped` — runs triggered in the last 24 h but no message `sent` in that time. An automation is **stopped** when its own `delivery_stopped` is open, or any `token_expired`, `account_disconnected`, `permission_missing` (for a permission its trigger needs) or `webhooks_silent` of its account or connection is open; **degraded** when `delivery_failing` is open; otherwise **healthy**. The one deciding reason is the first open problem in that order. Draft and paused automations have no health (`null`). |
+| HP5 | **The automation's health fields**: `health_status` · `health_reason` (the deciding problem kind) · `health_since` · `last_delivered_at` · `last_failed_at`, written by the evaluation only when they change, **without** touching `updated_at` (so a person's `expected_updated_at` save never meets a `409` the evaluation caused). Today: `status` draft / live / paused and `stopped_reason` bad_text / post_deleted (`automation.constants.ts:8,135`) — unchanged. Other option: a 1:1 `app.automation_health_states` table — rejected, one more join on every list for five fields. |
+| HP6 | **Alerts: one per episode, never twice for one problem.** When an episode opens, the team is told once (`notified_at` set; dedupe key `health_problem:<hlpr_…>`), through the existing notifier and its preferences. A fixed problem that returns is a new episode, so it alerts again (H-D6). Where a check **already** sends a notice for the same problem — the reconnect notice on a broken token or a disconnected account (`instagram.reconnect_required`), the messages-webhook-missing notice — no second notice goes out; the episode records `notified_by_existing_notice`. No notice when an episode resolves (H-D12). |
+| HP7 | **New notification types**, in the existing `automation_problem` kind (so the settings grid keeps one switch): `automation.delivery_failing`, `automation.delivery_stopped`, `instagram.token_expiring`, `instagram.permission_missing`, `instagram.insights_refused`, `instagram.webhooks_silent`. Copy as i18n keys (`en` then `es`), ids and counts only (K2). Defaults as the kind: email and in-app on. |
+| HP8 | **Recipients**: the kind's existing rule, `AUTOMATION_EDITORS` — the holders of `automation:update`: Owner, Admin and Editor (`notification.constants.ts:72`). This is what H-D7 meant by "every owner and admin, not only the person who connected" — Editors are already in today's audience; see open question 2.2. |
+| HP9 | **Funnel periods**: `today`, `last_7_days`, `last_30_days` in the organization's time zone, read from sub-domain 1's day counts (day-grained); the status (HP4) uses the exact last 24 hours from the messages and runs. The brief's "24 hours" for the funnel becomes "today" — the counts are per day. |
+| HP10 | **Who reads problems** (H-D11): `automation:read` for the list and the automation health read; problems carry no personal data (K2), so no second code is needed for account problems — this replaces H-D11's "account problems also need `instagram-account:read`". |
+| HP11 | **Retention** (H-D9): open episodes kept while open; resolved ones deleted 90 days after `resolved_at` by the daily clean-up. A deleted automation, account or connection takes its episodes with it. |
+
+### 2.2 Open questions
+
+1. **Recipients (HP8, RED — corrects my Step 4 question):** H-D7 asked "every owner and admin, or only automation editors
+   as today", but today's automation editors *are* Owner, Admin and Editor. Recommended: keep `AUTOMATION_EDITORS`
+   (Owner, Admin, Editor — the people who can fix an automation). Other option: Owner and Admin only (a new rule on
+   `membership:update`), which would also take Editors out of today's automation-stopped notices.
+
+### 2.3 Tables and relations
+
+| Table | Holds | Key rules |
+| --- | --- | --- |
+| `app.health_problems` | one problem episode | at most one open episode per subject and kind; opened, refreshed, resolved by the evaluation only (HP3); resolved kept 90 days |
+| `app.automations` (CHANGED) | + the five health fields (HP5) | written by the evaluation only, never bumping `updated_at` |
+
+```text
+tenancy.organizations
+   └──< app.health_problems ──┬──> app.automations        (subject automation)
+                              ├──> app.channel_accounts   (the account concerned)
+                              └──> app.channel_connections (subject connection)
+```
+
+**PostgreSQL design** — `app.health_problems` (standard columns `id`, `public_id varchar(28)` unique,
+`organization_id` → organizations `ON DELETE CASCADE`, `created_at` / `updated_at`; no soft delete):
+
+| Column | Type | Null | Default | Rule |
+| --- | --- | --- | --- | --- |
+| `subject` | `varchar(24)` | no | | `automation` · `instagram_account` · `channel_connection` |
+| `kind` | `varchar(32)` | no | | HP2's eight values; `CHECK` that the kind matches its subject |
+| `automation_id` | `bigint` | yes | | → automations `ON DELETE CASCADE`; set exactly when `subject = automation` |
+| `channel_account_id` | `bigint` | yes | | → channel accounts `ON DELETE CASCADE`; set for `automation` and `instagram_account` subjects |
+| `channel_connection_id` | `bigint` | yes | | → channel connections `ON DELETE CASCADE`; set exactly when `subject = channel_connection` |
+| `detail` | `jsonb` | no | `'{}'` | counts, Meta codes, permission names — no personal data (K2) |
+| `opened_at` | `timestamptz` | no | `now()` | |
+| `last_seen_at` | `timestamptz` | no | `now()` | `≥ opened_at` |
+| `resolved_at` | `timestamptz` | yes | | `≥ opened_at` |
+| `notified_at` | `timestamptz` | yes | | set by the alert; `notified_by_existing_notice boolean` beside it (HP6) |
+
+Indexes: partial unique `(organization_id, kind, automation_id, channel_account_id, channel_connection_id) NULLS NOT
+DISTINCT WHERE resolved_at IS NULL` (one open episode per subject and kind); `(organization_id, opened_at DESC, id)`
+for the list; `(organization_id, automation_id) WHERE resolved_at IS NULL`; `(resolved_at) WHERE resolved_at IS NOT
+NULL` for the clean-up. RLS: organization policy (USING + WITH CHECK), enabled and forced; the retention arm for the
+clean-up.
+
+`app.automations` + `health_status varchar(16)` (`healthy` · `degraded` · `stopped`, null unless live) ·
+`health_reason varchar(32)` (an HP2 kind, null when healthy) · `health_since timestamptz` · `last_delivered_at
+timestamptz` · `last_failed_at timestamptz`; `CHECK` health fields null while not live.
+
+### 2.4 Permissions
+
+No new code.
+
+| Code | Routes |
+| --- | --- |
+| `automation:read` | 3, 4, 5, 6 |
+
+### 2.5 Common to every route
+
+As 1.5. Lists: `limit` (1–100, default 25), `after` (cursor).
+
+### 2.6 Objects returned
+
+**Health problem**: `id` (`hlpr_…`), `subject`, `kind`, `automation` `{ id, name }` or `null`, `channel_account_id` or
+`null`, `channel_connection_id` or `null`, `detail`, `opened_at`, `last_seen_at`, `resolved_at`, `notified_at`,
+`is_open`.
+
+**Automation health** (route 4): `status` `{ health_status, health_reason, health_since, last_delivered_at,
+last_failed_at }`; `funnel` `{ today, last_7_days, last_30_days }`, each `{ triggered, ignored, sent, unknown, skipped,
+failed, expired, replied }` where `ignored`, `skipped`, `failed`, `expired` are `{ total, by_reason: [{ reason, count }] }`;
+`open_problems` (Health problem[], the automation's own and its account's and connection's).
+
+**Automation** (routes 5, 6, CHANGED): + `health` `{ status, reason, since }` (all `null` while not live).
+
+### 2.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 3 | GET | `/health/problems` | The organization's problems **(new)** | `automation:read` | |
+| 4 | GET | `/automations/{automation_id}/health` | One automation's status, funnel and open problems **(new)** | `automation:read` | |
+| 5 | GET | `/automations` | List automations — + `health` **(changed)** | `automation:read` | |
+| 6 | GET | `/automations/{automation_id}` | One automation — + `health` **(changed)** | `automation:read` | |
+
+### 2.8 Request details
+
+| # | Query | Body | Response |
+| --- | --- | --- | --- |
+| 3 | `state` = `open` (default) \| `resolved` \| `all`; `subject`, `kind` (several), `automation_id`, `channel_account_id`; `limit`, `after`; newest first | — | Health problem[]; `meta.totals` `{ healthy, degraded, stopped }` (live automations by status) |
+| 4 | — | — | Automation health |
+| 5 | as today, + `health_status` filter (several) | — | Automation[] |
+| 6 | — | — | Automation |
+
+### 2.9 Errors
+
+| Route | Status · reason | When |
+| --- | --- | --- |
+| 3 | `400` · `state` / `subject` / `kind` / `automation_id` / `channel_account_id` | not one of its values, or not a valid public id |
+| 5 | `400` · `health_status` | not one of its values |
+| 4, 6 | `404` | the automation is not in the organization |
+
+### 2.10 Rules worth knowing
+
+- A status is never set by hand and never guessed: it follows the open problems (HP4); fixing the cause resolves the
+  problem on the next evaluation, within about 5 minutes, and the status follows.
+- Meta's own outage (`sending_states.all_stop_reason = instagram_down`) opens no account or automation problem: the
+  evaluation skips delivery problems while it lasts, and sub-domain 3's account read shows it as Meta's (`BRIEF.md:54`).
+- The month limit keeps its own 80 % / 100 % notices (unchanged, `message-month-notice.service.ts:53`).
+
+### 2.11 Code changes
+
+| # | Change |
+| --- | --- |
+| HPC1 | HP1, HP2, HP11: new `app.health_problems` (migration, schema, RLS + retention arm, FORCE-RLS and purge lists, the clean-up); prefix `hlpr` in the public-id registry; the sub-domain folder and overview |
+| HPC2 | HP5: the five automation health fields (migration, schema, `CHECK`); the repository's guarded health update that leaves `updated_at` alone |
+| HPC3 | HP3, HP4: the evaluation — a duty every 5 minutes that lists organizations to evaluate (maintenance scope, as the repair duties) and one organization-scoped job each (`organizationPublicId`), safe to repeat; the thresholds as constants in `src/POLICIES.md` |
+| HPC4 | HP6, HP7, HP8: the six notification types in the `automation_problem` kind; the alert step after an episode opens; i18n keys `en`, `es`; the existing-notice map |
+| HPC5 | HP9, HP10: routes 3–4 (controller, dto, validator, serializer, OpenAPI blocks, route catalog); routes 5–6 serializers gain `health` and route 5 the `health_status` filter |
+| HPC6 | Tests: thresholds and the deciding reason (unit); an episode opens once, refreshes, resolves, and a return opens a new one that alerts again (db unit); no second notice where an existing one covers the problem (db unit); the evaluation never bumps `updated_at` (db unit); routes 3–6 (integration, also under `pnpm test:rls-role`); Meta's outage opens no delivery problem (db unit) |
+
+### 2.12 Nested sub-domains
+
+None.
 
 ## 3. Instagram account health — draft
 

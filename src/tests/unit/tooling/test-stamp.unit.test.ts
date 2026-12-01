@@ -15,12 +15,18 @@ import {
 } from '@tooling/vitest/test-stamp.util.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
+/**
+ * `from '<path>'` for a fixture import line, built from the path so the from-alias sequence never
+ * appears verbatim in the compiled dist (the `build:check` gate greps it) — as in
+ * `test-selection.unit.test.ts`.
+ */
+const from = (path: string): string => `from '${path}'`;
+
 const FILES = {
   'package.json': '{}',
   'docs/guide.md': '# Guide',
   'src/domains/plan/plan.service.ts': 'export const plan = 1;\n',
-  'src/domains/plan/__tests__/unit/plan.service.unit.test.ts':
-    "import { plan } from '@/domains/plan/plan.service.js';\n",
+  'src/domains/plan/__tests__/unit/plan.service.unit.test.ts': `import { plan } ${from('@/domains/plan/plan.service.js')};\n`,
 };
 
 const selection =

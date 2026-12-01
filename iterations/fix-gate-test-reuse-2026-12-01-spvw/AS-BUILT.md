@@ -61,6 +61,11 @@ fixed here in `pnpm-workspace.yaml` › overrides (be-dependency-security): `cro
 removed rather than left beside them. `pnpm deps:audit:prod` and `pnpm deps:audit:report`: no known
 vulnerabilities. The lockfile change is on the escalation list, so the Close run is full either way.
 
+The second Close run stopped at `pnpm build:check`: `test-stamp.unit.test.ts`'s fixture held a literal
+`from '@/…'` import string, which survives `tsc-alias` into `dist/` and trips the dist scan. Built
+from the path with a `from()` helper, as `test-selection.unit.test.ts` already does; `build:check`
+clean, the file 5/5.
+
 ## Revisions to upcoming rows
 
 - none yet

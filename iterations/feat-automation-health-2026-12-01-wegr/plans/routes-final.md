@@ -16,8 +16,8 @@ Paths are under `/api/v1/app`; `{x_id}` is a public id; **Gate** is the permissi
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Automation outcomes | `automation/automation-outcome/` (nested under automation) | `contacts/{contact_id}/automation-outcomes`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes` | 2 | automation, automation-run, instagram-sending, contact, instagram-comment, instagram-analytics | **final (rev 1, confirmed 2026-12-01)** |
 | 2 | Health problems | `health-problem/` | `health/problems`, `automations/{automation_id}/health`, `automations` (CHANGED), `automations/{automation_id}` (CHANGED) | 4 | 1, automation, notify | **final (rev 1, confirmed 2026-12-01)** |
-| 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | **rev 1 — awaiting your OK** |
-| 4 | Ad window | `automation/automation-run/` and `contact/` (changes only) | — | 0 | contact, instagram-webhook | draft |
+| 3 | Instagram account health | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/health` | 1 | 2, instagram-account, channel-connection, instagram-sending | **final (rev 1, confirmed 2026-12-01)** |
+| 4 | Ad window | `contact/` (the rule) and the 17 window callers (changes only) | — | 0 | contact, instagram-webhook, instagram-sending, broadcast | **rev 1 — awaiting your OK** |
 
 Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing removed; the existing
 `failed-messages/summary` and `contacts/{contact_id}/activity` routes stay as they are.
@@ -53,7 +53,7 @@ Domain total: **7 routes** (5 new, 2 changed), all reads. Against today: nothing
    every few minutes ─────────► health evaluated, problems opened / resolved   [worker] 2
    a problem opens ───────────► owners and admins told (in-app, email)          [worker] 2
    the token check / silence check ► token / permission / silence problems       [worker] 3
-   an ad referral arrives ────► the ad-started conversation's start time              4
+   an ad-started first message ► the ad conversation's start time; window up to 7 days  4
 ```
 
 ---
@@ -339,7 +339,7 @@ failed, expired, replied }` where `ignored`, `skipped`, `failed`, `expired` are 
 
 None.
 
-## 3. Instagram account health — rev 1 (2026-12-01) — awaiting your OK
+## 3. Instagram account health — final (rev 1, confirmed 2026-12-01)
 
 Code: a new **`instagram-account-health` nested sub-domain** — `app/sub-domains/instagram-account/instagram-account-health/`
 (service, controller, routes, serializer, types; no table) — plus two fields on `app.instagram_accounts` and small
@@ -430,6 +430,79 @@ token_expires_in_days, last_checked_at, last_check_error }` (AH6); `permissions`
 
 None — `instagram-account-health` is itself nested under instagram-account.
 
-## 4. Ad window — draft
+## 4. Ad window — rev 1 (2026-12-01) — awaiting your OK
 
-Written after sub-domain 3: Meta's policy check first (H-D10), then the stored start time and the 7-day rule (WC-7).
+Code: no new folder — the contact (`app/sub-domains/contact/`: the field and the one window rule), webhook intake (sets
+the field) and every place that computes the standard window today (it changes to call the rule).
+
+What it is: Meta's standard messaging window for a conversation started from a Click-to-Direct ad — up to 7 days from
+the person's first message after the ad, instead of 24 hours. Sources: `BRIEF.md:27,55,71`; coverage R12. No routes.
+
+**Meta check (H-D10) — done 2026-12-01:** the Instagram API with Instagram Login messaging page: "For most user actions,
+it lasts 24 hours" and, "When the user action is a person sending their first message after clicking a Click-to-Direct
+ad, … the window may last up to 7 days from that message"
+([Meta](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging-api)); the
+same in the platform policy ([Meta policy](https://developers.facebook.com/docs/messenger-platform/policy/policy-overview)).
+Neither page dates the rule or names the webhook field.
+
+### 4.1 Decisions (whole sub-domain)
+
+| # | Decision |
+| --- | --- |
+| AW1 | **Build it** (H-D10's condition is met — the Meta check above). |
+| AW2 | **What starts it**: an inbound message that carries an ad referral — intake's existing `referral` classification with an ad id (`instagram-webhook-event-classifier.util.ts:219`, dispatch's `adId` and `carriedMessage`, `instagram-webhook-event-dispatch.util.ts:121`). Its time is stored as `contact_activities.ad_conversation_started_at`; a later ad-started first message replaces it. A referral with no message (a click without a message) starts nothing. Today: the ad is stored only as `contacts.came_in_via` / `came_in_ref` on the first run and the run's `trigger_type = ad_message` — no time. The exact field Meta uses is confirmed at kickoff against a recorded webhook (the pages above do not name it). |
+| AW3 | **One rule, used everywhere**: the standard window ends at the later of the last message received + 24 h and `ad_conversation_started_at` + 7 days, each minus today's 15-minute safety margin (`AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS`, 24 h − 15 min). It lives once in the contact sub-domain — a function and its SQL expression — and every one of the 17 places that compute the window today calls it: the run engine, the four sending lanes, the result save, the repair, the inbox send and its window end, the window-closing notice, the contact and conversation serializers, and the broadcast audience and recipient reads. Today: two constants (`AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS`, `CONTACT_CHAT_WINDOW_MS`) applied to `last_direct_message_received_at` in each place. Other option: the run engine only — rejected: the senders would then skip, as `window_closed`, the messages the engine decided to send. |
+| AW4 | **Only the standard window**: private replies to comments (one, within 7 days of the comment) and comment replies keep their own rules (`instagram-outgoing-message.constants.ts:209–212`); no message tag (the human agent tag stays out of scope). |
+| AW5 | **Visible where windows already are**: the contact's and conversation's existing window-end fields now carry the longer end for ad-started conversations — same fields, a later value; the inbox's "window closing" notice follows it. No new output field. |
+
+### 4.2 Open questions
+
+None — every decision follows the recommendation.
+
+### 4.3 Tables and relations
+
+`app.contact_activities` + `ad_conversation_started_at timestamptz` (null when the current conversation did not start
+from an ad). No index (read with the contact's activity row, by key). RLS unchanged.
+
+### 4.4 Permissions
+
+None — no routes.
+
+### 4.5 Common to every route
+
+n/a — no routes.
+
+### 4.6 Objects returned
+
+No new object; the existing window-end fields of the contact and conversation objects follow AW3 (AW5).
+
+### 4.7 Routes
+
+None.
+
+### 4.8 Request details
+
+n/a.
+
+### 4.9 Errors
+
+n/a — the window-closed refusals keep their codes; only when the window ends changes.
+
+### 4.10 Rules worth knowing
+
+- The 7 days run from her first message after the ad, not from the ad click.
+- Each later message from her still gives 24 hours; the window ends at whichever is later.
+- A contact who came from an ad weeks ago gets no longer window unless she starts a new ad conversation.
+
+### 4.11 Code changes
+
+| # | Change |
+| --- | --- |
+| AWC1 | AW2: the field (migration, schema); webhook intake sets it from an ad-carrying message in the event's own commit |
+| AWC2 | AW3: the window rule in the contact sub-domain (function + SQL expression, named constants for 24 h, 7 d and the 15-minute margin in `src/POLICIES.md`); the 17 callers switched to it — no other window computation left (a policy test greps for the old pattern) |
+| AWC3 | AW5: the contact and conversation serializers' window ends; the window-closing notice |
+| AWC4 | Tests: the rule's cases (24 h only, ad 7 d, a later message after the ad, the margin) (unit); intake sets the time only for a message with an ad referral (db unit); the engine, a lane and the broadcast audience agree on one ad-started contact (integration); the policy test for a single window rule |
+
+### 4.12 Nested sub-domains
+
+None.

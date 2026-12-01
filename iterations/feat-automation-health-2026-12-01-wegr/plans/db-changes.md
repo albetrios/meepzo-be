@@ -67,7 +67,7 @@ erDiagram
   Click-to-Direct ad — so automations may follow up for up to 7 days instead of 24 hours (R12).
 - **Table:** `app.contact_activities` (existing).
 - **Sources:** `BRIEF.md:27`, `BRIEF.md:55`, `BRIEF.md:71`; coverage R12.
-- **Decided:** built only after Meta's policy page confirms the rule ([H-D10](decisions.md)).
+- **Decided:** built — Meta's Instagram Login messaging page confirms the 7-day rule (checked 2026-12-01, [H-D18](decisions.md)); one window rule for every caller ([routes-final § 4](routes-final.md) AW3).
 
 ```mermaid
 erDiagram

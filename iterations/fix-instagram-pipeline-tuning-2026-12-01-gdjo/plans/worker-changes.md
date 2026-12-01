@@ -1,0 +1,21 @@
+# Worker changes — fix-instagram-pipeline-tuning-2026-12-01-gdjo
+
+Lite · Intake mode `brief` · 2026-12-01.
+
+| NEW | CHANGED | REMOVED |
+| --- | --- | --- |
+| 0 | 3 | 0 |
+
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | CHANGED | the 19 every-minute repair duties | each at its own second of the minute (index × 3 s), still once a minute | the database slots' load | as today | nobody | T2 | BRIEF.md |
+| WC-2 | CHANGED | the every-minute webhook pick-up also raises old comment intake jobs | every minute, as today | comment intake jobs' priority | a failed raise is logged; the job keeps its priority | nobody | T3 | BRIEF.md |
+| WC-3 | CHANGED | the metrics refresh also reads the oldest waiting job per queue and the Meta usage bands | on each metrics refresh, as today | metrics only | a failed read is logged; the last value stays | nobody (alerts, when configured) | T1 | BRIEF.md |
+
+## Before → after
+
+| # | Background work | What changes | Before | After | Why |
+| --- | --- | --- | --- | --- | --- |
+| WC-1 | repair duties | start time | all 19 at second 0 | spread over seconds 0–54 | T2, P-D6 |
+| WC-2 | webhook pick-up | comment ageing | none — comments wait behind any DM job | a comment job waiting > 2 min is raised to priority 1 | T3, P-D7 |
+| WC-3 | metrics refresh | what it reads | queue counts | + oldest waiting age, Meta usage bands | T1, P-D5 |

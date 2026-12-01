@@ -59,7 +59,7 @@ function subjectCondition(subject: InstagramAnalyticsSubject): SQL {
 /** `sum(c.<counter>)` for every counter, zero when the period has no row. */
 const SUMMED_COUNTERS = sql.raw(
   INSTAGRAM_ANALYTICS_COUNTERS.map(
-    (counter) => 'coalesce(sum(c.' + counter + '), 0)::bigint AS ' + counter,
+    (counter) => `coalesce(sum(c.${counter}), 0)::bigint AS ${counter}`,
   ).join(', '),
 );
 

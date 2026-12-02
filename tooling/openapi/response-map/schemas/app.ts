@@ -2674,3 +2674,48 @@ export const automationContactTraceExample = {
   is_truncated: false,
   window: { kept_from: '2026-09-02T09:20:00.000Z' },
 };
+
+// ── Account diagnostics (feat-never-silent § 4 — route 4) ──
+
+/** Route 1's comment trace without the comment's text (SD2). */
+const diagnosticsCommentTraceSchema = {
+  ...automationCommentTraceSchema,
+  properties: {
+    ...automationCommentTraceSchema.properties,
+    comment: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        media_id: { type: 'string' },
+        commented_at: { type: 'string', format: 'date-time' },
+      },
+    },
+  },
+};
+
+export const instagramAccountDiagnosticsSchema = {
+  type: 'object',
+  properties: {
+    generated_at: { type: 'string', format: 'date-time' },
+    channel_account_id: { type: 'string', example: 'cha_k7x9m2pqr4w8n1v3a1b2c' },
+    account_health: instagramAccountHealthSchema,
+    open_problems: { type: 'array', items: healthProblemSchema },
+    funnel: {
+      type: 'object',
+      properties: { today: funnelSchema, last_7_days: funnelSchema },
+    },
+    comment_trace: { ...diagnosticsCommentTraceSchema, type: ['object', 'null'] },
+  },
+};
+
+export const instagramAccountDiagnosticsExample = {
+  generated_at: '2026-12-02T10:30:00.000Z',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  account_health: instagramAccountHealthExample,
+  open_problems: [],
+  funnel: { today: funnelExample, last_7_days: funnelExample },
+  comment_trace: (({ text: _text, ...comment }) => ({
+    ...automationCommentTraceExample,
+    comment,
+  }))(automationCommentTraceExample.comment),
+};

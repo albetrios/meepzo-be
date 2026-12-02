@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 252
+  Total routes: 253
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 105
+  Routes: 106
 ================================================================================
 
   — Sub Domains —
@@ -93,6 +93,7 @@ Legend:
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies  200  req  team  PERM: instagram-comment:manage
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace  200  -    team  PERM: instagram-account:read
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide  200  -    team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/health  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media  200  -    team  PERM: instagram-account:read
@@ -343,13 +344,13 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 252
+  Total routes    : 253
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 157
+  Perm-guarded    : 158
   Token-guarded   : 5
-  Team-only (O)   : 113
+  Team-only (O)   : 114
 
 ================================================================================
   IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required

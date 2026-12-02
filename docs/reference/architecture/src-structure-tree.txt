@@ -506,15 +506,19 @@ src/
     │   │   │   ├── instagram-account-health/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── instagram-account-diagnostics.integration.test.ts
     │   │   │   │   │   │   └── instagram-account-health.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   └── instagram-account-health.service.unit.test.ts
+    │   │   │   │   ├── instagram-account-diagnostics.service.ts
     │   │   │   │   ├── instagram-account-health.controller.ts
+    │   │   │   │   ├── instagram-account-health.dto.ts
     │   │   │   │   ├── instagram-account-health.overview.md
     │   │   │   │   ├── instagram-account-health.routes.ts
     │   │   │   │   ├── instagram-account-health.serializer.ts
     │   │   │   │   ├── instagram-account-health.service.ts
-    │   │   │   │   └── instagram-account-health.types.ts
+    │   │   │   │   ├── instagram-account-health.types.ts
+    │   │   │   │   └── instagram-account-health.validator.ts
     │   │   │   ├── instagram-account-settings/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── factories/

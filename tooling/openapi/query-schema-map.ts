@@ -55,6 +55,7 @@ import { listMyMembershipInvitationsQueryDto } from '@/domains/tenancy/sub-domai
 import { ListInstagramMediaQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.dto.js';
 import { listInstagramMentionsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.dto.js';
 import { instagramAnalyticsQueryDto } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.dto.js';
+import { instagramAccountDiagnosticsQueryDto } from '@/domains/app/sub-domains/instagram-account/instagram-account-health/instagram-account-health.dto.js';
 import {
   instagramInsightRangeQueryDto,
   listInstagramMediaInsightsQueryDto,
@@ -126,6 +127,9 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   // feat-never-silent route 2 — the same automation_id filter.
   'GET /api/v1/app/contacts/{contact_id}/trace': contactAutomationOutcomesQueryDto,
   'GET /api/v1/app/health/problems': listHealthProblemsQueryDto,
+  // feat-never-silent route 4 — the optional comment.
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/diagnostics':
+    instagramAccountDiagnosticsQueryDto,
   // App: automations (routes-final § 3.A.8, routes 11 and 15).
   'GET /api/v1/app/automations': listAutomationsQueryDto,
   'DELETE /api/v1/app/automations/{automation_id}': deleteAutomationQueryDto,

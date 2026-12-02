@@ -134,6 +134,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   // organization's account → 404 channel_account_not_found.
   'GET /api/v1/app/social/instagram/accounts/:channel_account_id/health':
     'cross-organization-resource: instagram account health',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics':
+    'cross-organization-resource: instagram account diagnostics',
   'GET /api/v1/app/contacts/:contact_id/automation-outcomes':
     'cross-organization-resource: contact automation outcomes',
   'GET /api/v1/app/contacts/:contact_id/trace': 'cross-organization-resource: contact trace',

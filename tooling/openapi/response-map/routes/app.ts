@@ -633,6 +633,15 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
       schema: wrapSuccess(schemas.automationOutcomesSchema, schemas.automationOutcomesExample),
       example: null,
     },
+  // feat-never-silent route 4: the support diagnostics, no personal data.
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/diagnostics': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramAccountDiagnosticsSchema,
+      schemas.instagramAccountDiagnosticsExample,
+    ),
+    example: null,
+  },
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/health': {
     statusCode: 200,
     schema: wrapSuccess(

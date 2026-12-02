@@ -154,26 +154,32 @@ export class AutomationOutcomeRepository {
 
   /**
    * The summed outcomes of the organization's automations from `fromDay` to `toDay`, both included
-   * — one automation's when `automationId` is given (the health funnel, sub-domain 2).
+   * — one automation's when `automationId` is given (the health funnel, sub-domain 2), one account's
+   * automations when `channelAccountId` is (feat-never-silent diagnostics, SD1).
    */
   async sumByAutomation({
     organizationId,
     automationId,
+    channelAccountId,
     fromDay,
     toDay,
   }: {
     organizationId: number;
     automationId?: number | undefined;
+    channelAccountId?: number | undefined;
     fromDay: string;
     toDay: string;
   }): Promise<AutomationOutcomeSumRow[]> {
     const oneAutomation =
       automationId === undefined ? sql`` : sql`AND c.automation_id = ${automationId}`;
+    const oneAccount =
+      channelAccountId === undefined ? sql`` : sql`AND c.channel_account_id = ${channelAccountId}`;
     const result = await this.db().execute(sql`
       SELECT c.automation_id, c.outcome, c.reason, sum(c.count)::int AS count
       FROM app.automation_outcome_day_counts c
       WHERE c.organization_id = ${organizationId}
         ${oneAutomation}
+        ${oneAccount}
         AND c.day_date >= ${fromDay}::date
         AND c.day_date <= ${toDay}::date
       GROUP BY c.automation_id, c.outcome, c.reason

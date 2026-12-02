@@ -250,5 +250,6 @@
   "GET /api/v1/app/automations/:automation_id/health": "team",
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": "team",
   "GET /api/v1/app/contacts/:contact_id/trace": "team",
-  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": "team"
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": "team",
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": "team"
 }

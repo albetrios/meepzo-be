@@ -49,6 +49,7 @@ import { AutomationOutcomeService } from './sub-domains/automation-outcome/autom
 import { AutomationTraceService } from '@/domains/app/sub-domains/automation-outcome/automation-trace.service.js';
 import { HealthProblemService } from './sub-domains/health-problem/health-problem.service.js';
 import { InstagramAccountHealthService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-health.service.js';
+import { InstagramAccountDiagnosticsService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-diagnostics.service.js';
 import { InstagramAnalyticsRepository } from './sub-domains/instagram-analytics/instagram-analytics.repository.js';
 import {
   InstagramAnalyticsService,
@@ -229,6 +230,8 @@ export type AppContainer = {
   healthProblemService: HealthProblemService;
   /** One Instagram account's health (feat-automation-health § 3, ROUTE row R3): route 7. */
   instagramAccountHealthService: InstagramAccountHealthService;
+  /** One account's support diagnostics (feat-never-silent route 4). */
+  instagramAccountDiagnosticsService: InstagramAccountDiagnosticsService;
   /** Routes 185–187 and the daily snapshot's write — Meta's numbers (feat-instagram-insights § 2). */
   instagramInsightService: InstagramInsightService;
   /** Route 188 and the `story_insights` write — the ended stories' numbers (feat-instagram-insights § 2.B). */
@@ -1544,6 +1547,12 @@ export function createAppContainer({
   // fix-dm-engine-hardening WH6: her erasure marker in the erase's commit — intake then skips her
   // events from before it (`erased`) instead of starting her afresh.
   contactErasureSteps.push((input) => instagramWebhookEventService.recordContactErasure(input));
+  const instagramAccountHealthService = new InstagramAccountHealthService({
+    organizationService,
+    sendingService: instagramSendingService,
+    sendingStateService: sending.sendingStateService,
+    tokenService: channelConnectionTokenService,
+  });
   const container = {
     ...sending,
     ...createInstagramAccountTaskWork({
@@ -1586,11 +1595,12 @@ export function createAppContainer({
       organizationService,
       sendingStateService: sending.sendingStateService,
     }),
-    instagramAccountHealthService: new InstagramAccountHealthService({
+    instagramAccountHealthService,
+    // feat-never-silent route 4: route 5's object, the account funnel and route 1's trace, no text.
+    instagramAccountDiagnosticsService: new InstagramAccountDiagnosticsService({
       organizationService,
-      sendingService: instagramSendingService,
-      sendingStateService: sending.sendingStateService,
-      tokenService: channelConnectionTokenService,
+      accountHealthService: instagramAccountHealthService,
+      commentService: conversations.instagramCommentService,
     }),
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.

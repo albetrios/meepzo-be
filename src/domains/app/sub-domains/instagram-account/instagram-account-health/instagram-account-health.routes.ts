@@ -5,20 +5,27 @@ import { requireOrganizationPermission } from '@/shared/utils/auth/authorization
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { channelAccountIdParamsDto } from '@/domains/app/sub-domains/channel-account/channel-account.dto.js';
 import { createInstagramAccountHealthController } from './instagram-account-health.controller.js';
+import type { InstagramAccountDiagnosticsService } from './instagram-account-diagnostics.service.js';
+import { instagramAccountDiagnosticsQueryDto } from './instagram-account-health.dto.js';
 import type { InstagramAccountHealthService } from './instagram-account-health.service.js';
 
 /**
  * Returns the Fastify plugin of one Instagram account's health (feat-automation-health
- * routes-final § 3.7 — ROUTE row R3, route 7), mounted under `/api/v1/app`.
+ * routes-final § 3.7 — ROUTE row R3, route 7) and its support diagnostics (feat-never-silent
+ * § 4 — route 4), mounted under `/api/v1/app`.
  *
  * @remarks
- * Gate (§ 3.4): `instagram-account:read`; a read only (K3), so no idempotency and the global
+ * Gate (§ 3.4, SD4): `instagram-account:read`; reads only (K3), so no idempotency and the global
  * limiter.
  */
-export function instagramAccountHealthRoutes(
-  service: InstagramAccountHealthService,
-): FastifyPluginAsync {
-  const controller = createInstagramAccountHealthController(service);
+export function instagramAccountHealthRoutes({
+  service,
+  diagnosticsService,
+}: {
+  service: InstagramAccountHealthService;
+  diagnosticsService: InstagramAccountDiagnosticsService;
+}): FastifyPluginAsync {
+  const controller = createInstagramAccountHealthController({ service, diagnosticsService });
 
   return async (app) => {
     const zodApplication = app.withTypeProvider<ZodTypeProvider>();
@@ -37,6 +44,23 @@ export function instagramAccountHealthRoutes(
         },
       },
       controller.getInstagramAccountHealth,
+    );
+    zodApplication.get<{ Params: { channel_account_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/diagnostics',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        config: { ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
+        schema: {
+          summary: "Get an Instagram account's support diagnostics",
+          description:
+            "Everything support needs to answer why an Instagram account's automations are not working, in one read and without anyone's personal data: generated_at, the account's health (the account health route's object, unchanged), its open problems (the account's, its automations' and its connection's), its funnel for today and the last 7 days (the organization's days: triggered, sent, unknown, replied, and ignored, skipped, failed and expired with their reasons and counts), and — with instagram_comment_id, a comment of this account — that comment's trace without the comment's text. Ids, counts, reason codes, Meta's numeric codes and times only: no message or comment text, no usernames, names or pictures. Nothing is stored; never calls Instagram. 400 on a malformed id or an unknown query field; 404 channel_account_not_found when it is not this organization's Instagram account; 404 instagram_comment_not_found when the comment is not one of the account's. Team organizations only (a personal one: 404 team_organization_required). Requires INSTAGRAM_ACCOUNT_READ permission.",
+          tags: ['Instagram account'],
+          params: channelAccountIdParamsDto,
+          querystring: instagramAccountDiagnosticsQueryDto,
+        },
+      },
+      controller.getInstagramAccountDiagnostics,
     );
   };
 }

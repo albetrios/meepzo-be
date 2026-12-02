@@ -1,4 +1,8 @@
-import type { HealthProblemOutput } from '@/domains/app/sub-domains/health-problem/health-problem.types.js';
+import type { AutomationCommentTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
+import type {
+  AutomationHealthFunnelOutput,
+  HealthProblemOutput,
+} from '@/domains/app/sub-domains/health-problem/health-problem.types.js';
 import type { InstagramSendingStatusOutput } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.types.js';
 
 /** Meta's usage band of a connection (§ 3.6): `normal` < 80 %, `slow` 80–94 %, `wait` ≥ 95 %. */
@@ -40,4 +44,29 @@ export interface InstagramAccountHealthOutput {
   /** The app-wide stop (AH5) — Meta's state, never the account's — or `null`. */
   meta_state: { stop_reason: string; until: string | null } | null;
   open_problems: HealthProblemOutput[];
+}
+
+/** Route 1's comment trace without the comment's text (feat-never-silent SD2). */
+export type InstagramAccountDiagnosticsCommentTrace = Omit<
+  AutomationCommentTraceOutput,
+  'comment'
+> & {
+  comment: Omit<AutomationCommentTraceOutput['comment'], 'text'>;
+};
+
+/**
+ * The account diagnostics object (feat-never-silent route 4, routes-final § 4.6): ids, counts, reason
+ * codes, Meta's numbers and times only — no text, username or name (SD2).
+ */
+export interface InstagramAccountDiagnosticsOutput {
+  generated_at: string;
+  channel_account_id: string;
+  /** Route 5's object, unchanged. */
+  account_health: InstagramAccountHealthOutput;
+  /** The account's, its automations' and its connection's open problems (route 5's list). */
+  open_problems: HealthProblemOutput[];
+  /** The account's outcomes for today and the last 7 days (the organization's days). */
+  funnel: { today: AutomationHealthFunnelOutput; last_7_days: AutomationHealthFunnelOutput };
+  /** With `instagram_comment_id`: its trace without the text; else `null`. */
+  comment_trace: InstagramAccountDiagnosticsCommentTrace | null;
 }

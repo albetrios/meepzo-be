@@ -469,6 +469,9 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": {
     "model": "organization"
   },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": {
+    "model": "organization"
+  },
   "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": {
     "model": "organization",
     "verifyNoMutation": true

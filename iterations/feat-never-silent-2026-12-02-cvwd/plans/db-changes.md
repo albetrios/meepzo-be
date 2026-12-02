@@ -1,6 +1,6 @@
 # DB changes — feat-never-silent-2026-12-02-cvwd
 
-MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · **draft after Steps 1–3** (open items wait on Step 4)
+MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · matched to the route review (final 2026-12-02)
 
 | Change | Count |
 | --- | --- |

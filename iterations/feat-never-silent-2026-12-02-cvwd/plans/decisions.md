@@ -18,3 +18,4 @@ Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open)
 | N-D12 | Route review — sub-domain 2 Automation test (AT1–AT5) | confirm · change | **confirmed** ("Okay") — final rev 1 | 2026-12-02 | user | RED |
 | N-D13 | Route review — sub-domain 3 Routing guard (RG1–RG6) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |
 | N-D14 | Route review — sub-domain 4 Support diagnostics (SD1–SD4) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |
+| N-D15 | Route review — sub-domain 5 Meta fixes: F1's retired account metrics | replace with `profile_links_taps`, `follows_and_unfollows` · drop with no replacement | **drop them, no replacement** ("if retired let's leave it totally") — the snapshot asks for reach, views, accounts engaged, total interactions; sub-domain 5 final rev 2, the rest of it as written | 2026-12-02 | user | RED |

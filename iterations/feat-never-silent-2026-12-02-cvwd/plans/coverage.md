@@ -6,25 +6,25 @@ MODE initial · Intake mode brief (from scratch: `intake-files/BRIEF.md` is the 
 
 | Source (file:line) | Item | Requirement | Feature | Acceptance | Status |
 | --- | --- | --- | --- | --- | --- |
-| BRIEF.md:7 | The comment trace — ordered steps, passed / stopped / not reached, reason and fix | `operations.comment-trace` | comment-trace | AC-1, AC-2 | open |
-| BRIEF.md:38 | The contact trace — her recent comments' and messages' traces | `operations.contact-trace` | comment-trace | AC-3 | open |
-| BRIEF.md:8 | "Test this automation" — dry run, no send, no write | `operations.automation-test` | automation-test | AC-4 | open |
-| BRIEF.md:9 | Routing guard — subcode 2534037 as its own reason | `data.routing-reason` | routing-guard | AC-5 | open |
-| BRIEF.md:9 | Routing guard — Meta's hand-off fields recorded | `data.handoff-facts` | routing-guard | AC-6 | open |
-| BRIEF.md:9 | Routing guard — the account problem "another app owns these conversations" | `background.routing-problem` | routing-guard | AC-5 | open |
-| BRIEF.md:9 | Routing guard — standby / handover webhooks if our login type gets them | `integrations.routing-webhooks` | routing-guard | AC-6 | open |
-| BRIEF.md:10 | F1 account-insight metric names | `integrations.insight-metric-names` | meta-fixes | AC-7 | open |
-| BRIEF.md:10 | F2 `message_edit` subscription | `integrations.message-edit` | meta-fixes | AC-8 | open |
-| BRIEF.md:10 | F3 story metric names | `integrations.story-metric-names` | meta-fixes | AC-9 | open |
-| BRIEF.md:11 | Support diagnostics read — no message text, no personal data | `operations.support-diagnostics`, `quality.no-personal-data` | support-diagnostics | AC-10 | open |
-| BRIEF.md:12 | The carried-over TSDoc fix (route 155 service) | `quality.carried-fixes` | meta-fixes | — | open |
-| BRIEF.md:26 | Rule: read-only explanations | `quality.read-only-explanations` | comment-trace, automation-test | AC-4 | open |
-| BRIEF.md:27 | Rule: from our records only; "not received" never guessed | `data.trace-from-records` | comment-trace | AC-1 | open |
-| BRIEF.md:28 | Rule: one reason vocabulary | `data.one-reason-vocabulary` | comment-trace, routing-guard | AC-1, AC-5 | open |
-| BRIEF.md:29 | Rule: team-only, organization-scoped, permission-gated; 404 across organizations | `access.trace-scope` | all routes | AC-1–AC-4, AC-10 | open |
-| BRIEF.md:31 | Rule: 2534037 is permanent for the conversation, counted once, never retried blindly | `data.routing-reason` | routing-guard | AC-5 | open |
-| BRIEF.md:32 | Rule: F1–F3 keep tables and routes; old rows stay | `data.meta-names-only` | meta-fixes | AC-7–AC-9 | open |
-| BRIEF.md:46 | Only the reachable tests; Close gates pass | `quality.reachable-tests` | — | AC-11 | open |
+| BRIEF.md:7 | The comment trace — ordered steps, passed / stopped / not reached, reason and fix | `operations.comment-trace` | comment-trace | AC-1, AC-2 | covered |
+| BRIEF.md:38 | The contact trace — her recent comments' and messages' traces | `operations.contact-trace` | comment-trace | AC-3 | covered |
+| BRIEF.md:8 | "Test this automation" — dry run, no send, no write | `operations.automation-test` | automation-test | AC-4 | covered |
+| BRIEF.md:9 | Routing guard — subcode 2534037 as its own reason | `data.routing-reason` | routing-guard | AC-5 | covered |
+| BRIEF.md:9 | Routing guard — Meta's hand-off fields recorded | `data.handoff-facts` | routing-guard | AC-6 | covered |
+| BRIEF.md:9 | Routing guard — the account problem "another app owns these conversations" | `background.routing-problem` | routing-guard | AC-5 | covered |
+| BRIEF.md:9 | Routing guard — standby / handover webhooks if our login type gets them | `integrations.routing-webhooks` | routing-guard | AC-6 | covered |
+| BRIEF.md:10 | F1 account-insight metric names | `integrations.insight-metric-names` | meta-fixes | AC-7 | covered |
+| BRIEF.md:10 | F2 `message_edit` subscription | `integrations.message-edit` | meta-fixes | AC-8 | covered |
+| BRIEF.md:10 | F3 story metric names | `integrations.story-metric-names` | meta-fixes | AC-9 | covered |
+| BRIEF.md:11 | Support diagnostics read — no message text, no personal data | `operations.support-diagnostics`, `quality.no-personal-data` | support-diagnostics | AC-10 | covered |
+| BRIEF.md:12 | The carried-over TSDoc fix (route 155 service) | `quality.carried-fixes` | meta-fixes | — | covered |
+| BRIEF.md:26 | Rule: read-only explanations | `quality.read-only-explanations` | comment-trace, automation-test | AC-4 | covered |
+| BRIEF.md:27 | Rule: from our records only; "not received" never guessed | `data.trace-from-records` | comment-trace | AC-1 | covered |
+| BRIEF.md:28 | Rule: one reason vocabulary | `data.one-reason-vocabulary` | comment-trace, routing-guard | AC-1, AC-5 | covered |
+| BRIEF.md:29 | Rule: team-only, organization-scoped, permission-gated; 404 across organizations | `access.trace-scope` | all routes | AC-1–AC-4, AC-10 | covered |
+| BRIEF.md:31 | Rule: 2534037 is permanent for the conversation, counted once, never retried blindly | `data.routing-reason` | routing-guard | AC-5 | covered |
+| BRIEF.md:32 | Rule: F1–F3 keep tables and routes; old rows stay | `data.meta-names-only` | meta-fixes | AC-7–AC-9 | covered |
+| BRIEF.md:46 | Only the reachable tests; Close gates pass | `quality.reachable-tests` | — | AC-11 | covered |
 | BRIEF.md:48–54 | Out of scope (screens, default-app change, Meta-or-me, AI, backfill) | — | — | — | out-of-scope (N-D1, N-D2) |
 
 ## Reconciliation — the brief against the code today (no PRD / schema-routes in a brief from scratch)

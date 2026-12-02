@@ -1,5 +1,7 @@
 # Meepzo API — never silent: final routes, sub-domain by sub-domain
 
+**Route review final — 2026-12-02.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 Started from `feat/instagram-automation` at `7b793f4f` (2026-12-02). Paths are under `/api/v1/app`; `{x_id}` is a public
 id; **Gate** is the permission the caller needs; **Idem** `req` = `X-Idempotency-Key` required; `*` = required.
 
@@ -13,7 +15,7 @@ Each sub-domain builds on the ones above it. Every one changes existing folders 
 | 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **final (rev 1, confirmed 2026-12-02)** |
 | 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | **final (rev 1, confirmed 2026-12-02)** |
 | 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | **final (rev 1, confirmed 2026-12-02)** |
-| 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | **rev 1 — awaiting your OK** |
+| 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | **final (rev 2, confirmed 2026-12-02)** |
 
 Domain total: **4 new routes, 3 changed** — the trace and test answer "why didn't it fire?" (1, 2), the routing guard names a
 silent stop (3), diagnostics bundle it for support (4), and three Meta-side names are fixed (5).
@@ -388,7 +390,7 @@ None.
 
 ---
 
-## 5. Meta fixes F1–F3 — rev 1 (2026-12-02) — awaiting your OK
+## 5. Meta fixes F1–F3 — final (rev 2, confirmed 2026-12-02)
 
 Code: **`instagram-account/instagram-insight/`** (F1), **`…/instagram-story-insight/`** (F3), **`channel-connection/channel-connection-meta/`**
 (F2), plus the carried-over TSDoc line in **`instagram-conversation/`**. No new route, no response shape change: stored metrics are
@@ -399,7 +401,7 @@ BRIEF.md:10, :12, :32, :42–44).
 
 | # | Decision |
 | --- | --- |
-| MF1 | **F1 account metrics** — today the daily snapshot asks for `reach`, `views`, `profile_views`, `accounts_engaged`, `total_interactions`, `website_clicks` in one call; Meta retired the time-series form of `profile_views` and `website_clicks` (effective 2025-01-08), so the call can fail as a whole. After: `reach`, `views`, `accounts_engaged`, `total_interactions`, `profile_links_taps`, `follows_and_unfollows`. Old snapshot rows keep their old names (BRIEF.md:32). |
+| MF1 | **F1 account metrics** (rev 2, your call) — today the daily snapshot asks for `reach`, `views`, `profile_views`, `accounts_engaged`, `total_interactions`, `website_clicks` in one call; Meta retired the time-series form of `profile_views` and `website_clicks` (effective 2025-01-08), so the call can fail as a whole. After: the two retired names are **dropped, with no replacement** — `reach`, `views`, `accounts_engaged`, `total_interactions`. Old snapshot rows keep their old names (BRIEF.md:32). Rev 1 proposed adding `profile_links_taps` and `follows_and_unfollows`; not taken. |
 | MF2 | **F2 edited DMs** — today `message_edit` is parsed but not subscribed. After: it joins the subscribed fields (connect and the 10-minute subscription check). If Meta refuses the field for our login type, the check records the refusal and keeps the other fields — owner test **OT-2** confirms an edit arrives. |
 | MF3 | **F3 story metrics** — today the stored-story constants list `impressions`, `reach`, `taps_forward`, `taps_back`, `exits`, `replies`. After: `reach`, `replies`, `navigation`, `shares`, `views`, `follows`, `profile_visits`, `total_interactions`. The intake keeps any name Meta sends (as today); the list documents what we expect and drives the description. Still owner test NO1 for the real payload. |
 | MF4 | **Carried-over fix** — the route 155 service's TSDoc says "bounds"; it becomes "the window-closing moment for the shared closing condition". |
@@ -444,7 +446,7 @@ None.
 
 | # | Change |
 | --- | --- |
-| MFC1 | MF1: the account metric list; its test and the contract fixture |
+| MFC1 | MF1: the account metric list without the two retired names; its test and the contract fixture |
 | MFC2 | MF2: `message_edit` in the subscribed fields, the subscription check's expected list, the refusal tolerance; tests |
 | MFC3 | MF3: the story metric list, route 188's description, OpenAPI regenerated |
 | MFC4 | MF4: the TSDoc line |

@@ -1,6 +1,6 @@
 # Route changes — feat-never-silent-2026-12-02-cvwd
 
-MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · **draft after Steps 1–3** (paths are proposals; Step 5's route review settles them)
+MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · matched to the route review (final 2026-12-02): RC-1 = route 1, RC-2 = 2, RC-3 = 3, RC-4 = 4, RC-5 = 5, RC-6 = 6, RC-7 = 7
 
 | Change | Count |
 | --- | --- |

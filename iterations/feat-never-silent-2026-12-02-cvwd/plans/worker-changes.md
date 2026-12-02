@@ -1,6 +1,6 @@
 # Worker changes — feat-never-silent-2026-12-02-cvwd
 
-MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · **draft after Steps 1–3**
+MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · matched to the route review (final 2026-12-02)
 
 | Change | Count |
 | --- | --- |
@@ -23,5 +23,5 @@ MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · **draft after Steps 
 | WC-1 | health evaluation | a new account problem | silent when another app owns threads | opens and resolves "another app owns these conversations" | BRIEF.md:9 |
 | WC-2 | webhook intake | hand-off notices | recognised and dropped | recorded on the account | RC-c |
 | WC-3 | webhook subscription | fields | eight (+ story insights) | + `message_edit` (+ routing fields if supported) | catalog v6 F2, F4 |
-| WC-4 | account-insight snapshot | metric names | includes retired `profile_views`, `website_clicks` | current names only | catalog v6 F1 |
+| WC-4 | account-insight snapshot | metric names | includes retired `profile_views`, `website_clicks` | the two retired names dropped, no replacement (N-D15) | catalog v6 F1 |
 | WC-5 | story-insights intake | metric names | `impressions`, `taps_forward`, `taps_back`, `exits` | current names (`navigation` and the rest) | catalog v6 F3 |

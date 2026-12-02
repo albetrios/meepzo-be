@@ -33,6 +33,7 @@ import type {
   HealthProblemState,
   HealthProblemSubject,
 } from './health-problem.constants.js';
+import { INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import { health_problems } from './health-problem.schema.js';
 
 /** One `app.health_problems` row. */
@@ -65,6 +66,15 @@ export interface HealthAccountFacts {
   messagesWebhookMissingAt: Date | null;
   /** The missed-comment look's silence mark (feat-automation-health AH4). */
   webhooksSilentSince: Date | null;
+  /**
+   * When Instagram last said another app owns a conversation (feat-never-silent RG4) — `null` when
+   * never, or when it is older than the kept send attempts (nothing left to tell a later send by).
+   */
+  routingOwnedElsewhereAt: Date | null;
+  /** A send got through after {@link routingOwnedElsewhereAt} (the problem resolves). */
+  isSentAfterRouting: boolean;
+  /** The last hand-off notice's reason, if any. */
+  lastHandoffReason: string | null;
 }
 
 /** One live automation's recorded facts of the window (HP3, HP4). */
@@ -174,7 +184,15 @@ export class HealthProblemRepository {
   async readAccountFacts(organizationId: number): Promise<HealthAccountFacts[]> {
     const result = await this.db().execute(sql`
       SELECT ca.id, ca.channel_connection_id, ca.connection_status, ca.scopes,
-             ia.messages_webhook_missing_at, ia.webhooks_silent_since
+             ia.messages_webhook_missing_at, ia.webhooks_silent_since,
+             CASE WHEN ia.routing_owned_elsewhere_at > now() - make_interval(days => ${INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS})
+                  THEN ia.routing_owned_elsewhere_at END AS routing_owned_elsewhere_at,
+             ia.last_handoff_reason,
+             (ia.routing_owned_elsewhere_at IS NOT NULL AND EXISTS (
+                SELECT 1 FROM app.instagram_send_attempts a
+                WHERE a.organization_id = ca.organization_id AND a.channel_account_id = ca.id
+                  AND a.started_at > ia.routing_owned_elsewhere_at AND a.result_group = 'sent'
+             )) AS is_sent_after_routing
       FROM app.channel_accounts ca
       JOIN app.instagram_accounts ia
         ON ia.organization_id = ca.organization_id AND ia.channel_account_id = ca.id
@@ -190,6 +208,9 @@ export class HealthProblemRepository {
       scopes: string[] | null;
       messages_webhook_missing_at: TimestampValue;
       webhooks_silent_since: TimestampValue;
+      routing_owned_elsewhere_at: TimestampValue;
+      last_handoff_reason: string | null;
+      is_sent_after_routing: boolean;
     }>(result).map((row) => ({
       id: Number(row.id),
       channelConnectionId:
@@ -198,6 +219,9 @@ export class HealthProblemRepository {
       scopes: row.scopes,
       messagesWebhookMissingAt: dateOrNull(row.messages_webhook_missing_at),
       webhooksSilentSince: dateOrNull(row.webhooks_silent_since),
+      routingOwnedElsewhereAt: dateOrNull(row.routing_owned_elsewhere_at),
+      isSentAfterRouting: row.is_sent_after_routing === true,
+      lastHandoffReason: row.last_handoff_reason,
     }));
   }
 

@@ -243,7 +243,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   the month's 16 slots against the plan's limit, the adds, `sending`, the attempt; the DM that fills the month starts
   `plan_limit` on every account of the organization (the reply lane goes on).
 - `instagram-send-error.util.ts` — Meta's answer → its one group (the code table `INSTAGRAM_SEND_ERROR_CODE_GROUPS` in
-  the settings file) → the message's outcome and the stop it starts.
+  the settings file) → the message's outcome and the stop it starts. Meta's 100 / 2534037 (another app or its
+  Business Agent owns her chat) is its own group and skipped reason `conversation_owned_elsewhere` (feat-never-silent
+  RG1); the send core then moves the account's `routing_owned_elsewhere_at` through its `routingPort` (RG3).
 - **The plan change and the month wake** (R52, WC-37, WC-38): `events/instagram-plan-change.event-handlers.ts` turns
   billing's `subscription.plan_state_changed` into one `plan-change` task on `instagram-database-tasks` (job id
   `plan-change-<org>-<change>-<key>` — the plan-state check's findings carry their key, so a repeat is dropped);

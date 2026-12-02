@@ -1061,6 +1061,8 @@ function createInstagramSendWork(
     },
     // A send's own access_off answer also stores `off` (feat-meta-connect-flow 3.10).
     messageAccessPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
+    // feat-never-silent RG3: a 2534037 refusal records the account's routing fact.
+    routingPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
     // The slow and reply lanes' own rules (R43), the fast lane's (R44) and the broadcast lane's (R45).
     laneRules: {
       broadcast: new InstagramBroadcastLaneRules({

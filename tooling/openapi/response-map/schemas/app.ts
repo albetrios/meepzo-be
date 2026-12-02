@@ -1027,6 +1027,18 @@ export const instagramAccountHealthSchema = {
         checked_at: { type: ['string', 'null'], format: 'date-time' },
       },
     },
+    // feat-never-silent RG4: another app or Meta's Business Agent owns her conversations.
+    conversation_routing: {
+      type: 'object',
+      properties: {
+        owned_elsewhere_since: { type: ['string', 'null'], format: 'date-time' },
+        last_handoff_reason: {
+          type: ['string', 'null'],
+          enum: ['purchase_intent', 'payment_received', 'human_requested', 'other', null],
+        },
+        fix: { type: ['string', 'null'], enum: ['check_conversation_routing', null] },
+      },
+    },
     sending: { type: ['object', 'null'], additionalProperties: true },
     meta_usage: {
       type: 'object',
@@ -1071,6 +1083,7 @@ export const instagramAccountHealthExample = {
     silent_since: null,
   },
   message_access: { state: 'on', checked_at: '2026-11-20T08:02:00.000Z' },
+  conversation_routing: { owned_elsewhere_since: null, last_handoff_reason: null, fix: null },
   sending: null,
   meta_usage: { percent: 12, band: 'normal', wait_until: null },
   meta_state: null,

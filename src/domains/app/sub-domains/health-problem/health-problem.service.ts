@@ -57,6 +57,10 @@ const NOTICE_OF_KIND: Partial<Record<HealthProblemKind, { type: NotificationType
     permission_missing: { type: 'instagram.permission_missing', key: 'healthPermissionMissing' },
     insights_refused: { type: 'instagram.insights_refused', key: 'healthInsightsRefused' },
     webhooks_silent: { type: 'instagram.webhooks_silent', key: 'healthWebhooksSilent' },
+    conversation_routing: {
+      type: 'instagram.conversation_routing',
+      key: 'healthConversationRouting',
+    },
   };
 
 /** The frontend page a health notice opens. */

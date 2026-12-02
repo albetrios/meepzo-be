@@ -27,3 +27,6 @@ table of its own; ROUTE row R3 built it with the account's two webhook facts.
 - **Meta's state is shown beside, never as, the account's problems** (AH5).
 - **The webhook facts:** intake stamps `last_event_received_at` at most every 5 minutes and empties
   `webhooks_silent_since`; the missed-comment look sets the silence mark to its oldest found comment.
+- **Conversation routing (feat-never-silent RG4):** `conversation_routing` shows the open problem's start, the
+  last hand-off notice's reason (`last_handoff_reason`) and the fix `check_conversation_routing` — `null` while no
+  such problem is open.

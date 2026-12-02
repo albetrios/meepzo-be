@@ -25,7 +25,10 @@ import {
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
 import { META_INSIGHTS_PERMISSION } from '@/domains/app/sub-domains/channel-connection/channel-connection.constants.js';
-import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
+import type {
+  InstagramHandoffReason,
+  InstagramMessageAccessState,
+} from '@/shared/constants/instagram.constants.js';
 import { instagram_accounts } from './instagram-account.schema.js';
 import { INSTAGRAM_EVENT_STAMP_MINUTES } from './instagram-account.constants.js';
 import { instagram_insight_snapshots } from './instagram-insight/instagram-insight.schema.js';
@@ -495,6 +498,44 @@ export class InstagramAccountRepository {
           channelAccountJoin,
           eq(instagram_accounts.organization_id, organizationId),
           eq(instagram_accounts.id, instagramAccountId),
+          isChannelAccountLive,
+        ),
+      )
+      .returning({ id: instagram_accounts.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * Instagram said another app or Meta's Business Agent owns a conversation of the account
+   * (feat-never-silent RG3): `routing_owned_elsewhere_at` moves forward to `at` (never back), and a
+   * hand-off notice's reason replaces `last_handoff_reason` — by the channel account, only while it
+   * is not revoked. Returns whether a row was written.
+   */
+  async recordRoutingOwnedElsewhere({
+    organizationId,
+    channelAccountId,
+    at,
+    handoffReason,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    at: Date;
+    /** A hand-off notice's reason; `undefined` for a refused send (the stored one stays). */
+    handoffReason?: InstagramHandoffReason | undefined;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(instagram_accounts)
+      .set({
+        routing_owned_elsewhere_at: sql`GREATEST(${instagram_accounts.routing_owned_elsewhere_at}, ${at.toISOString()}::timestamptz)`,
+        ...(handoffReason === undefined ? {} : { last_handoff_reason: handoffReason }),
+        updated_at: accountUpdatedAtTimestamp,
+      })
+      .from(channel_accounts)
+      .where(
+        and(
+          channelAccountJoin,
+          eq(instagram_accounts.organization_id, organizationId),
+          eq(instagram_accounts.channel_account_id, channelAccountId),
           isChannelAccountLive,
         ),
       )

@@ -16,8 +16,8 @@ export type HealthProblemSubject = (typeof HEALTH_PROBLEM_SUBJECTS)[number];
 
 /**
  * Every kind with its one subject (HP2): a connection's token about to end or ended and its missing
- * permission; an account's refused insights, silent webhooks and broken connection; an automation's
- * failing or stopped delivery. Mirrors `chk_health_problems_kind_subject`.
+ * permission; an account's refused insights, silent webhooks, broken connection and conversations
+ * owned by another app (feat-never-silent RG4); an automation's failing or stopped delivery. Mirrors `chk_health_problems_kind_subject`.
  */
 export const HEALTH_PROBLEM_KIND_SUBJECTS = {
   token_expiring: 'channel_connection',
@@ -26,6 +26,8 @@ export const HEALTH_PROBLEM_KIND_SUBJECTS = {
   insights_refused: 'instagram_account',
   webhooks_silent: 'instagram_account',
   account_disconnected: 'instagram_account',
+  // feat-never-silent RG4: Instagram said another app or Meta's Business Agent owns her chats.
+  conversation_routing: 'instagram_account',
   delivery_failing: 'automation',
   delivery_stopped: 'automation',
 } as const satisfies Record<string, HealthProblemSubject>;

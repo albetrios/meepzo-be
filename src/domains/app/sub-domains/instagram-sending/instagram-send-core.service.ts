@@ -257,6 +257,12 @@ export interface InstagramSendCoreDependencies {
    * that leaves it out.
    */
   messageAccessPort?: Pick<InstagramAccountExtensionService, 'recordMessageAccess'> | undefined;
+  /**
+   * Stores a send refused because another app or Meta's Business Agent owns her conversation as the
+   * account's `routing_owned_elsewhere_at` (feat-never-silent RG3) — the Instagram account's extension
+   * service; absent in a test that leaves it out.
+   */
+  routingPort?: Pick<InstagramAccountExtensionService, 'recordRoutingOwnedElsewhere'> | undefined;
   /** Each lane's own rules (R43 slow / reply, R44 fast, R45 broadcast); a lane without rules sends nothing. */
   laneRules: Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
   producers?: InstagramSendTicketProducers | undefined;
@@ -2281,6 +2287,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       await this.stopAutomationOnRefusedTexts({ target, automationId, context });
       return;
     }
+    if (reading.group === 'conversation_owned_elsewhere') {
+      await this.recordRoutingOwnedElsewhere({ target, context });
+      return;
+    }
     if (outcome?.stop != null) {
       await this.startStop({ target, access, stop: outcome.stop, reading, callError, context });
       return;
@@ -2311,6 +2321,35 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     if (stop !== null) {
       await this.startStop({ target, access, stop, reading, callError, context });
     }
+  }
+
+  /**
+   * The account's routing fact after a refusal with 100 / 2534037 (feat-never-silent RG3): the
+   * account's `routing_owned_elsewhere_at` moves to now. Best effort — a failure is logged, the
+   * message's own result is already saved.
+   */
+  private async recordRoutingOwnedElsewhere({
+    target,
+    context,
+  }: {
+    target: InstagramSendLaneTarget;
+    context: InstagramSendTicketContext;
+  }): Promise<void> {
+    const routingPort = this.dependencies.routingPort;
+    if (routingPort === undefined) return;
+    await this.untilSaved({
+      context,
+      what: 'conversation routing',
+      callback: () =>
+        routingPort.recordRoutingOwnedElsewhere({
+          scope: target.scope,
+          channelAccount: {
+            organizationId: target.organizationId,
+            channelAccountId: target.channelAccountId,
+          },
+          at: new Date(),
+        }),
+    });
   }
 
   /** Starts one stop (6.A.10): lanes with their ladder, the connection's or the account's break, the app limit. */

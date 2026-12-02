@@ -78,7 +78,9 @@
     "healthInsightsRefusedTitle": "Instagram rechazó las estadísticas",
     "healthInsightsRefusedMessage": "Instagram rechazó las estadísticas de tu cuenta. Vuelve a conectar la cuenta y permite las estadísticas para verlas de nuevo.",
     "healthWebhooksSilentTitle": "Instagram dejó de enviar novedades",
-    "healthWebhooksSilentMessage": "Una cuenta de Instagram no envía novedades aunque tiene actividad. Las automatizaciones pueden perder mensajes y comentarios."
+    "healthWebhooksSilentMessage": "Una cuenta de Instagram no envía novedades aunque tiene actividad. Las automatizaciones pueden perder mensajes y comentarios.",
+    "healthConversationRoutingTitle": "Otra app está respondiendo tus chats de Instagram",
+    "healthConversationRoutingMessage": "Instagram rechazó un mensaje porque el Business Agent de Meta u otra app gestiona la conversación. Revisa el enrutamiento de conversaciones en la configuración de Instagram para que tus automatizaciones vuelvan a responder."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "La llamada de Meta no coincide con ninguna cuenta",

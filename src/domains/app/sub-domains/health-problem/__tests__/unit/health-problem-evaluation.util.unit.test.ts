@@ -110,6 +110,9 @@ describe('health evaluation rules', () => {
           scopes: ['instagram_basic'],
           messagesWebhookMissingAt: new Date('2026-11-30T00:00:00.000Z'),
           webhooksSilentSince: null,
+          routingOwnedElsewhereAt: null,
+          isSentAfterRouting: false,
+          lastHandoffReason: null,
         },
       ],
     });
@@ -120,6 +123,49 @@ describe('health evaluation rules', () => {
       ['insights_refused', false],
       ['webhooks_silent', true],
     ]);
+  });
+
+  it('opens conversation_routing while no send got through since Instagram said another app owns the chat (RG4)', () => {
+    const since = new Date('2026-12-02T09:00:00.000Z');
+    const account = {
+      id: 10,
+      channelConnectionId: 5,
+      connectionStatus: 'active',
+      scopes: null,
+      messagesWebhookMissingAt: null,
+      webhooksSilentSince: null,
+      routingOwnedElsewhereAt: since,
+      isSentAfterRouting: false,
+      lastHandoffReason: 'human_requested',
+    };
+    const open = decidePresentHealthProblems({ ...none, automations: [], accounts: [account] });
+    expect(open).toEqual([
+      {
+        key: {
+          kind: 'conversation_routing',
+          automationId: null,
+          channelAccountId: 10,
+          channelConnectionId: null,
+        },
+        detail: { since: since.toISOString(), last_handoff_reason: 'human_requested' },
+        isCoveredByExistingNotice: false,
+      },
+    ]);
+    // A send after it, or no fact left in the kept window, resolves it.
+    expect(
+      decidePresentHealthProblems({
+        ...none,
+        automations: [],
+        accounts: [{ ...account, isSentAfterRouting: true }],
+      }),
+    ).toEqual([]);
+    expect(
+      decidePresentHealthProblems({
+        ...none,
+        automations: [],
+        accounts: [{ ...account, routingOwnedElsewhereAt: null }],
+      }),
+    ).toEqual([]);
   });
 
   it('decides stopped before degraded, by the first open stopping kind of its own subjects', () => {

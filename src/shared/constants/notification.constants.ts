@@ -54,6 +54,8 @@ export const NOTIFICATION_TYPES = [
   'instagram.permission_missing',
   'instagram.insights_refused',
   'instagram.webhooks_silent',
+  // feat-never-silent RG4: another app or Meta's Business Agent owns the account's conversations.
+  'instagram.conversation_routing',
 ] as const;
 
 /** A notification type accepted by notification preference / policy endpoints. */
@@ -126,6 +128,7 @@ export const NOTIFICATION_KINDS = [
       'instagram.permission_missing',
       'instagram.insights_refused',
       'instagram.webhooks_silent',
+      'instagram.conversation_routing',
     ],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
     defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },

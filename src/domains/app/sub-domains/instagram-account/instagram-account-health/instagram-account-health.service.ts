@@ -147,6 +147,9 @@ export class InstagramAccountHealthService {
       .map((entry) => entry.waitUntil)
       .filter((at): at is Date => at !== null && at.getTime() > now.getTime());
     const tokenExpiresAt = token?.expiresAt ?? null;
+    const routingProblem = read.openProblems.find(
+      (problem) => problem.kind === 'conversation_routing',
+    );
     return {
       channel_account_id: read.account.public_id,
       connection: {
@@ -173,6 +176,11 @@ export class InstagramAccountHealthService {
       message_access: {
         state: read.instagram?.message_access ?? 'unknown',
         checked_at: isoOrNull(read.instagram?.message_access_checked_at),
+      },
+      conversation_routing: {
+        owned_elsewhere_since: isoOrNull(routingProblem?.opened_at),
+        last_handoff_reason: read.instagram?.last_handoff_reason ?? null,
+        fix: routingProblem === undefined ? null : 'check_conversation_routing',
       },
       sending,
       meta_usage: {

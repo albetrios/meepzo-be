@@ -127,7 +127,10 @@ function silenceOf(account: HealthAccountFacts): { source: string; since: Date }
   return null;
 }
 
-/** The accounts' problems (HP3): the connection broken, the insights refused, the webhooks silent. */
+/**
+ * The accounts' problems (HP3): the connection broken, the insights refused, a conversation owned by
+ * another app with no send since (feat-never-silent RG4), the webhooks silent.
+ */
 function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealthProblem[] {
   const problems: PresentHealthProblem[] = [];
   for (const account of accounts) {
@@ -142,6 +145,17 @@ function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealth
       problems.push({
         key: keyOf({ kind: 'insights_refused', channelAccountId: account.id }),
         detail: { missing_permissions: [META_INSIGHTS_PERMISSION] },
+        isCoveredByExistingNotice: false,
+      });
+    }
+    if (account.routingOwnedElsewhereAt !== null && !account.isSentAfterRouting) {
+      // feat-never-silent RG4: Instagram said another app owns her chats and nothing got through since.
+      problems.push({
+        key: keyOf({ kind: 'conversation_routing', channelAccountId: account.id }),
+        detail: {
+          since: account.routingOwnedElsewhereAt.toISOString(),
+          last_handoff_reason: account.lastHandoffReason,
+        },
         isCoveredByExistingNotice: false,
       });
     }

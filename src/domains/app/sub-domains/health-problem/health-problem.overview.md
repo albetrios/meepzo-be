@@ -8,7 +8,8 @@ Parent: [App](../../app.overview.md)
 
 One record per problem episode and each live automation's health (feat-automation-health routes-final § 2,
 HP1–HP11): `app.health_problems` — an automation's failing or stopped delivery, an Instagram account's broken
-connection, refused insights or silent webhooks, a connection's ending or ended token or missing permission — opened,
+connection, refused insights, silent webhooks or conversations owned by another app (`conversation_routing`,
+feat-never-silent RG4), a connection's ending or ended token or missing permission — opened,
 refreshed and resolved by the health evaluation from what the checks already record; the automations' five health
 fields; one alert per episode; routes 3 (the problem list) and 4 (one automation's status, funnel and open problems),
 and the `health` of routes 5–6. ROUTE row R2 built it.
@@ -37,6 +38,9 @@ and the `health` of routes 5–6. ROUTE row R2 built it.
 - **Thresholds (HP4):** ≥ 20 settled with ≥ 25 % failed → `delivery_failing`; runs started (older than 30 minutes)
   but nothing sent → `delivery_stopped`. Stopped by the first open stopping kind, degraded by a failing delivery,
   else healthy; draft and paused automations have no health.
+- **Conversation routing (feat-never-silent RG4):** `conversation_routing` is open while the account's
+  `routing_owned_elsewhere_at` (a 2534037 refusal or a hand-off notice) is within the kept send attempts (8 days) and
+  no attempt was `sent` after it; its notice is `instagram.conversation_routing`.
 - **Meta's outage (§ 2.10):** while `sending_states.all_stop_reason = instagram_down`, no delivery problem opens or
   resolves.
 - **One alert per episode (HP6):** the dedupe key `health_problem:<hlpr_…>`, then `notified_at`; a kind an existing

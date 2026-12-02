@@ -106,7 +106,7 @@ export const instagram_send_attempts = appSchema
       ),
       check(
         'chk_instagram_send_attempts_result_group',
-        sql`${table.result_group} ~ '^[a-z_]{1,20}$'`,
+        sql`${table.result_group} ~ '^[a-z_]{1,30}$'`,
       ),
       check(
         'chk_instagram_send_attempts_http_status',

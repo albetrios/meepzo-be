@@ -724,6 +724,7 @@ Table app.instagram_accounts {
   instagram_user_id varchar(64) [not null]
   is_private boolean [not null]
   last_event_received_at timestamptz
+  last_handoff_reason varchar(20)
   media_count int [not null]
   message_access varchar(10) [not null]
   message_access_checked_at timestamptz
@@ -734,6 +735,7 @@ Table app.instagram_accounts {
   profile_erased_at timestamptz
   profile_picture_url text
   profile_synced_at timestamptz
+  routing_owned_elsewhere_at timestamptz
   starter_questions_set_at timestamptz
   updated_at timestamptz [not null]
   username varchar(64)
@@ -1056,7 +1058,7 @@ Table app.instagram_send_attempts {
   organization_id bigint [not null]
   payload_fingerprint varchar(64)
   provider_message_id varchar(1024)
-  result_group varchar(20)
+  result_group varchar(30)
   started_at timestamptz [not null]
   indexes {
     (id, started_at) [pk]

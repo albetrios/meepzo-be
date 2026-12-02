@@ -126,6 +126,8 @@ function accountRow(overrides: Partial<InstagramAccountRow> = {}): InstagramAcco
     webhooks_silent_since: null,
     message_access: 'unknown',
     message_access_checked_at: null,
+    routing_owned_elsewhere_at: null,
+    last_handoff_reason: null,
     starter_questions_set_at: null,
     connected_at: NOW,
     is_automation_enabled: true,

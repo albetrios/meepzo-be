@@ -25,6 +25,15 @@ export interface InstagramAccountHealthOutput {
     silent_since: string | null;
   };
   message_access: { state: string; checked_at: string | null };
+  /**
+   * Whether another app or Meta's Business Agent owns her conversations (feat-never-silent RG4): the
+   * open `conversation_routing` problem's start, the last hand-off notice's reason, and the fix.
+   */
+  conversation_routing: {
+    owned_elsewhere_since: string | null;
+    last_handoff_reason: string | null;
+    fix: 'check_conversation_routing' | null;
+  };
   /** Route 63's sending status as is; `null` while the account is not connected. */
   sending: InstagramSendingStatusOutput | null;
   meta_usage: { percent: number; band: MetaUsageBand; wait_until: string | null };

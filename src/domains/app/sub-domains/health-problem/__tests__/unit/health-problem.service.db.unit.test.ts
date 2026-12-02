@@ -17,7 +17,9 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
  * The health evaluation against the database (feat-automation-health routes-final § 2, HP3–HP6,
  * HPC6): an episode opens once and alerts once, refreshes, resolves when its cause is gone, and a
  * return opens a new one that alerts again; a problem an existing notice covers sends none; the
- * automation's health never bumps `updated_at`; Meta's outage opens no delivery problem.
+ * automation's health never bumps `updated_at`; Meta's outage opens no delivery problem; a
+ * conversation owned by another app opens `conversation_routing` until a send gets through
+ * (feat-never-silent RG4).
  */
 describe('HealthProblemService.evaluateOrganization (database)', () => {
   let organization: { id: number; public_id: string };
@@ -149,6 +151,39 @@ describe('HealthProblemService.evaluateOrganization (database)', () => {
     ]);
     expect(notices).toEqual([]);
     expect((await automationRow())?.health_reason).toBe('account_disconnected');
+  });
+
+  it('opens conversation_routing after Instagram said another app owns her chat, alerts once, and resolves after a send gets through (feat-never-silent RG4)', async () => {
+    await operatorQuery`UPDATE app.instagram_accounts
+      SET routing_owned_elsewhere_at = now() - interval '10 minutes', last_handoff_reason = 'human_requested'
+      WHERE channel_account_id = ${channelAccountId}`;
+
+    await evaluate();
+    expect(await problems()).toEqual([
+      expect.objectContaining({ kind: 'conversation_routing', resolved_at: null }),
+    ]);
+    expect(notices.map((notice) => notice.type)).toEqual(['instagram.conversation_routing']);
+
+    await operatorQuery`
+      INSERT INTO app.instagram_send_attempts
+        (organization_id, channel_account_id, instagram_message_id, contact_id, lane, count_group,
+         started_at, result_group)
+      VALUES (${organization.id}, ${channelAccountId}, 1, ${contactId}, 'slow', 'open', now(), 'sent')`;
+    await evaluate();
+    expect(await problems()).toEqual([
+      expect.objectContaining({ kind: 'conversation_routing', resolved_at: expect.any(Date) }),
+    ]);
+    expect(notices).toHaveLength(1);
+  });
+
+  it('opens no conversation_routing for a fact older than the kept send attempts', async () => {
+    await operatorQuery`UPDATE app.instagram_accounts
+      SET routing_owned_elsewhere_at = now() - interval '9 days'
+      WHERE channel_account_id = ${channelAccountId}`;
+
+    await evaluate();
+
+    expect(await problems()).toEqual([]);
   });
 
   it('opens no delivery problem while Meta is down, and keeps an open one open', async () => {

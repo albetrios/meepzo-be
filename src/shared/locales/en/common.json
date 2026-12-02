@@ -78,7 +78,9 @@
     "healthInsightsRefusedTitle": "Instagram insights refused",
     "healthInsightsRefusedMessage": "Instagram refused your account insights. Reconnect the account and allow insights to see them again.",
     "healthWebhooksSilentTitle": "Instagram stopped sending updates",
-    "healthWebhooksSilentMessage": "An Instagram account sends no updates although it has activity. Automations may miss messages and comments."
+    "healthWebhooksSilentMessage": "An Instagram account sends no updates although it has activity. Automations may miss messages and comments.",
+    "healthConversationRoutingTitle": "Another app is answering your Instagram chats",
+    "healthConversationRoutingMessage": "Instagram refused a message because Meta's Business Agent or another app owns the conversation. Check Conversation Routing in your Instagram settings to let your automations answer again."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "Meta callback matched no account",

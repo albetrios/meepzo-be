@@ -23,6 +23,11 @@ interface AccountHealthAnswer {
   permissions: { missing: string[]; fix: string | null };
   webhooks: { last_event_received_at: string | null; silent_since: string | null };
   message_access: { state: string };
+  conversation_routing: {
+    owned_elsewhere_since: string | null;
+    last_handoff_reason: string | null;
+    fix: string | null;
+  };
   sending: unknown;
   meta_usage: { percent: number; band: string };
   meta_state: unknown;
@@ -108,6 +113,32 @@ describe('Instagram account health route', () => {
     expect(data.meta_state).toBeNull();
     expect(data.sending).not.toBeNull();
     expect(data.open_problems.map((problem) => problem.id)).toEqual([problemPublicId]);
+    expect(data.conversation_routing).toEqual({
+      owned_elsewhere_since: null,
+      last_handoff_reason: null,
+      fix: null,
+    });
+  });
+
+  it('shows the routing state while a conversation_routing problem is open (feat-never-silent RG4)', async () => {
+    await operatorQuery`UPDATE app.instagram_accounts
+      SET routing_owned_elsewhere_at = now(), last_handoff_reason = 'purchase_intent'
+      WHERE channel_account_id = ${channelAccountId}`;
+    const openedAt = new Date('2026-12-02T09:00:00.000Z');
+    await operatorQuery`
+      INSERT INTO app.health_problems
+        (public_id, organization_id, subject, kind, channel_account_id, opened_at, last_seen_at)
+      VALUES (${generatePublicId('healthProblem')}, ${team.organization.id}, 'instagram_account',
+              'conversation_routing', ${channelAccountId}, ${openedAt}, ${openedAt})`;
+
+    const data = ((await get()).json() as { data: AccountHealthAnswer }).data;
+
+    expect(data.conversation_routing).toEqual({
+      owned_elsewhere_since: openedAt.toISOString(),
+      last_handoff_reason: 'purchase_intent',
+      fix: 'check_conversation_routing',
+    });
+    expect(data.open_problems.map((problem) => problem.kind)).toEqual(['conversation_routing']);
   });
 
   it('still answers for a disconnected account — its sending status empty', async () => {

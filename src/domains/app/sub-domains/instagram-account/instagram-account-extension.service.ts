@@ -9,7 +9,10 @@ import type {
   InstagramAccountRepository,
   InstagramAccountRow,
 } from './instagram-account.repository.js';
-import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
+import type {
+  InstagramHandoffReason,
+  InstagramMessageAccessState,
+} from '@/shared/constants/instagram.constants.js';
 
 /**
  * The one writer of the Instagram extension of a channel account (feat-instagram-dm-sending
@@ -240,6 +243,38 @@ export class InstagramAccountExtensionService {
     return withAppDatabaseContext({
       scope,
       callback: () => this.accountRepository.recordMessageAccess({ ...channelAccount, status }),
+    });
+  }
+
+  /**
+   * Instagram said another app or Meta's Business Agent owns a conversation of the account
+   * (feat-never-silent RG3): a send refused with 100 / 2534037, or a hand-off notice (with its
+   * reason). Returns whether a row was written.
+   *
+   * @remarks
+   * Algorithm: one guarded update (`routing_owned_elsewhere_at` only moves forward; not revoked),
+   * joining the caller's unit when one is open. Failure modes: none. Side effects: at most one row
+   * written. Notes: the health evaluation reads it for the `conversation_routing` problem (RG4).
+   */
+  async recordRoutingOwnedElsewhere({
+    scope,
+    channelAccount,
+    at,
+    handoffReason,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    channelAccount: { organizationId: number; channelAccountId: number };
+    at: Date;
+    handoffReason?: InstagramHandoffReason | undefined;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.accountRepository.recordRoutingOwnedElsewhere({
+          ...channelAccount,
+          at,
+          handoffReason,
+        }),
     });
   }
 

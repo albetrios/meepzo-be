@@ -332,6 +332,8 @@ export const INSTAGRAM_SEND_RESULT_GROUPS = [
   'live_ended',
   'attachment',
   'other_app',
+  // feat-never-silent RG1: Meta's Business Agent or another app owns her conversation (100 / 2534037).
+  'conversation_owned_elsewhere',
   'window_closed',
   'person',
   'wrong_permission',
@@ -380,7 +382,7 @@ export const INSTAGRAM_SEND_ERROR_CODE_GROUPS: readonly {
   { code: 10, subcode: 2_534_077, group: 'access_off' },
   { code: 200, subcode: 2_018_028, group: 'app_not_approved' },
   { code: 10, subcode: 2_018_300, group: 'other_app' },
-  { code: 100, subcode: 2_534_037, group: 'other_app' },
+  { code: 100, subcode: 2_534_037, group: 'conversation_owned_elsewhere' },
   { code: 10, subcode: 2_018_278, group: 'window_closed' },
   { code: 10, subcode: 2_534_022, group: 'window_closed' },
   { code: 551, subcode: 'any', group: 'person' },

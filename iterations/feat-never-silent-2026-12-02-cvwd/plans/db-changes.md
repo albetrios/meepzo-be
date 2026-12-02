@@ -86,3 +86,10 @@ erDiagram
 ## Stage 3 — Meta names only (F1–F3)
 
 No structural change expected: the account-insight snapshot and the story insights store their metrics by name; only the names asked for and accepted change (BRIEF.md:32). Kickoff confirms against the schema.
+
+## As built (R3, 2026-12-02)
+
+- `app.instagram_send_attempts.result_group`: varchar(20) → **varchar(30)**, shape CHECK `^[a-z_]{1,30}$` — `conversation_owned_elsewhere` is 28 characters (not in the plan; agent-os decided).
+- `app.instagram_accounts.routing_owned_elsewhere_at` (timestamptz, null) and `last_handoff_reason` (varchar(20), null, CHECK on `purchase_intent`, `payment_received`, `human_requested`, `other`) — as planned.
+- The three value CHECKs (outgoing-message reason, outcome-count reason, health-problem kind) restated with the new values — as planned. The `conversation_routing` problem reads `sent` send attempts after the fact (index `idx_instagram_send_attempts_account`); no new index.
+

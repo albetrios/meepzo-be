@@ -17,3 +17,4 @@ Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open)
 | N-D11 | Route review — sub-domain 1 Automation trace (TR1–TR6) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |
 | N-D12 | Route review — sub-domain 2 Automation test (AT1–AT5) | confirm · change | **confirmed** ("Okay") — final rev 1 | 2026-12-02 | user | RED |
 | N-D13 | Route review — sub-domain 3 Routing guard (RG1–RG6) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |
+| N-D14 | Route review — sub-domain 4 Support diagnostics (SD1–SD4) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |

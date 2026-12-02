@@ -12,8 +12,8 @@ Each sub-domain builds on the ones above it. Every one changes existing folders 
 | 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **final (rev 1, confirmed 2026-12-02)** |
 | 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **final (rev 1, confirmed 2026-12-02)** |
 | 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | **final (rev 1, confirmed 2026-12-02)** |
-| 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | **rev 1 — awaiting your OK** |
-| 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | draft |
+| 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | **final (rev 1, confirmed 2026-12-02)** |
+| 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | **rev 1 — awaiting your OK** |
 
 Domain total: **4 new routes, 3 changed** — the trace and test answer "why didn't it fire?" (1, 2), the routing guard names a
 silent stop (3), diagnostics bundle it for support (4), and three Meta-side names are fixed (5).
@@ -317,7 +317,7 @@ None.
 
 ---
 
-## 4. Support diagnostics — rev 1 (2026-12-02) — awaiting your OK
+## 4. Support diagnostics — final (rev 1, confirmed 2026-12-02)
 
 Code: **`instagram-account/instagram-account-health/`** — beside route 7 (account health), which it reuses. One read that bundles
 what support needs to answer "why isn't it working?" without seeing anyone's messages (BRIEF.md:11, :30, :45). Route 4.
@@ -383,5 +383,73 @@ Optional query `instagram_comment_id` (Meta's comment id on this account).
 | SDC3 | Tests: the bundle, the no-personal-data rule (no text or username anywhere in the JSON), BOLA 404, team-only |
 
 ### 4.12 Nested sub-domains
+
+None.
+
+---
+
+## 5. Meta fixes F1–F3 — rev 1 (2026-12-02) — awaiting your OK
+
+Code: **`instagram-account/instagram-insight/`** (F1), **`…/instagram-story-insight/`** (F3), **`channel-connection/channel-connection-meta/`**
+(F2), plus the carried-over TSDoc line in **`instagram-conversation/`**. No new route, no response shape change: stored metrics are
+returned by the names Meta gave, so only the names we ask for and the route 188 description text change (catalog v6 § 11a,
+BRIEF.md:10, :12, :32, :42–44).
+
+### 5.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| MF1 | **F1 account metrics** — today the daily snapshot asks for `reach`, `views`, `profile_views`, `accounts_engaged`, `total_interactions`, `website_clicks` in one call; Meta retired the time-series form of `profile_views` and `website_clicks` (effective 2025-01-08), so the call can fail as a whole. After: `reach`, `views`, `accounts_engaged`, `total_interactions`, `profile_links_taps`, `follows_and_unfollows`. Old snapshot rows keep their old names (BRIEF.md:32). |
+| MF2 | **F2 edited DMs** — today `message_edit` is parsed but not subscribed. After: it joins the subscribed fields (connect and the 10-minute subscription check). If Meta refuses the field for our login type, the check records the refusal and keeps the other fields — owner test **OT-2** confirms an edit arrives. |
+| MF3 | **F3 story metrics** — today the stored-story constants list `impressions`, `reach`, `taps_forward`, `taps_back`, `exits`, `replies`. After: `reach`, `replies`, `navigation`, `shares`, `views`, `follows`, `profile_visits`, `total_interactions`. The intake keeps any name Meta sends (as today); the list documents what we expect and drives the description. Still owner test NO1 for the real payload. |
+| MF4 | **Carried-over fix** — the route 155 service's TSDoc says "bounds"; it becomes "the window-closing moment for the shared closing condition". |
+
+### 5.2 Open questions
+
+None — MF1–MF4 follow catalog v6 § 11a; OT-2 and NO1 are owner tests.
+
+### 5.3 Tables and relations
+
+None changed (metric names are values, not columns).
+
+### 5.4 Permissions
+
+No change.
+
+### 5.5 Common to every route
+
+No route.
+
+### 5.6 Objects returned
+
+Unchanged shapes; route 188's metric keys follow whatever Meta sends (now documented with the current names).
+
+### 5.7 Routes
+
+None new; route 188's description text changes.
+
+### 5.8 Request details
+
+None.
+
+### 5.9 Errors
+
+None.
+
+### 5.10 Rules worth knowing
+
+- A metric Meta does not return for an account (under 100 followers, for example) stays absent, as today.
+
+### 5.11 Code changes
+
+| # | Change |
+| --- | --- |
+| MFC1 | MF1: the account metric list; its test and the contract fixture |
+| MFC2 | MF2: `message_edit` in the subscribed fields, the subscription check's expected list, the refusal tolerance; tests |
+| MFC3 | MF3: the story metric list, route 188's description, OpenAPI regenerated |
+| MFC4 | MF4: the TSDoc line |
+| MFC5 | Owner tests OT-2 (an edit arrives) beside NO1 in `plans/pending-and-deferred.md` |
+
+### 5.12 Nested sub-domains
 
 None.

@@ -526,7 +526,8 @@ export class InstagramAccountRepository {
     const rows = await this.db()
       .update(instagram_accounts)
       .set({
-        routing_owned_elsewhere_at: sql`GREATEST(${instagram_accounts.routing_owned_elsewhere_at}, ${at.toISOString()}::timestamptz)`,
+        // Never in the future (a skewed Meta time would keep the problem open for good).
+        routing_owned_elsewhere_at: sql`GREATEST(${instagram_accounts.routing_owned_elsewhere_at}, LEAST(${at.toISOString()}::timestamptz, now()))`,
         ...(handoffReason === undefined ? {} : { last_handoff_reason: handoffReason }),
         updated_at: accountUpdatedAtTimestamp,
       })
@@ -537,6 +538,12 @@ export class InstagramAccountRepository {
           eq(instagram_accounts.organization_id, organizationId),
           eq(instagram_accounts.channel_account_id, channelAccountId),
           isChannelAccountLive,
+          // A refused broadcast must not rewrite the hot row per recipient: a refusal moves the mark
+          // at most once a minute; a hand-off notice always writes (it carries a reason).
+          handoffReason === undefined
+            ? sql`(${instagram_accounts.routing_owned_elsewhere_at} IS NULL
+                OR ${instagram_accounts.routing_owned_elsewhere_at} < LEAST(${at.toISOString()}::timestamptz, now()) - interval '1 minute')`
+            : undefined,
         ),
       )
       .returning({ id: instagram_accounts.id });

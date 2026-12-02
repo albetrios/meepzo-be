@@ -482,7 +482,7 @@ export class AutomationOutcomeRepository {
             AND l.ignored_reason IS DISTINCT FROM 'comment_already_answered'
             ${target.automationId === undefined ? sql`` : sql`AND l.automation_id = ${target.automationId}`}`;
     const result = await this.db().execute(sql`
-      SELECT l.created_at, l.instagram_comment_id, l.instagram_media_id, l.comment_text,
+      SELECT l.created_at, l.instagram_comment_id, l.instagram_media_id,
              l.comment_occurred_at, l.overall_status, l.ignored_reason, a.public_id AS automation_public_id,
              l.automation_name, r.public_id AS run_public_id, l.public_reply_status,
              l.public_reply_skip_reason, l.public_reply_at, l.opening_dm_status, l.opening_dm_at,
@@ -517,7 +517,6 @@ export class AutomationOutcomeRepository {
       createdAt: new Date(row.created_at as string),
       instagramCommentId: String(row.instagram_comment_id),
       instagramMediaId: String(row.instagram_media_id),
-      commentText: (row.comment_text as string | null) ?? null,
       commentOccurredAt: dateOrNull(row.comment_occurred_at),
       overallStatus: String(row.overall_status),
       ignoredReason: (row.ignored_reason as string | null) ?? null,

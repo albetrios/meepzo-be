@@ -133,6 +133,12 @@ describe('Instagram account diagnostics route', () => {
       total: 2,
       by_reason: [{ reason: 'conversation_owned_elsewhere', count: 2 }],
     });
+    // An allow-list: exactly these three keys (SD2).
+    expect(Object.keys(data.comment_trace?.comment ?? {}).sort()).toEqual([
+      'commented_at',
+      'id',
+      'media_id',
+    ]);
     expect(data.comment_trace?.comment).toEqual({
       id: commentPublicId,
       media_id: '17900000000000001',

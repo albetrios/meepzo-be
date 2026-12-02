@@ -14,4 +14,5 @@ What this iteration leaves for a person or a later change, each with what closes
 
 | # | What | Why | Revisit when |
 | --- | --- | --- | --- |
+| D-2 | A best-effort webhook field Meta refuses (`message_edit`, `story_insights`) is re-tried on every 10-minute subscription check — up to 144 calls per account a day | The pre-merge hardening review (minor); a per-account "refused, retry tomorrow" marker needs storage (a Redis key or a column) this iteration does not add. The refusal no longer logs an info line, and carries the request id | OT-2 shows Meta refuses `message_edit` for our login type |
 | D-1 | The team inbox's direct reply (route 165) does not record the routing fact on a 2534037 refusal | That reply calls Meta outside the send core; RG3 named the send core and the hand-off notice | A team reply refused with 2534037 is reported, or the inbox moves onto the send core |

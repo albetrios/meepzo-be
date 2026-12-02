@@ -153,7 +153,7 @@ describe('HealthProblemService.evaluateOrganization (database)', () => {
     expect((await automationRow())?.health_reason).toBe('account_disconnected');
   });
 
-  it('opens conversation_routing after Instagram said another app owns her chat, alerts once, and resolves after a send gets through (feat-never-silent RG4)', async () => {
+  it('opens conversation_routing after Instagram said another app owns her chat, alerts once, holds it 24 hours, and resolves after a send gets through (feat-never-silent RG4)', async () => {
     await operatorQuery`UPDATE app.instagram_accounts
       SET routing_owned_elsewhere_at = now() - interval '10 minutes', last_handoff_reason = 'human_requested'
       WHERE channel_account_id = ${channelAccountId}`;
@@ -169,6 +169,15 @@ describe('HealthProblemService.evaluateOrganization (database)', () => {
         (organization_id, channel_account_id, instagram_message_id, contact_id, lane, count_group,
          started_at, result_group)
       VALUES (${organization.id}, ${channelAccountId}, 1, ${contactId}, 'slow', 'open', now(), 'sent')`;
+    // Within the 24-hour hold a send that got through keeps the episode (no flapping).
+    await evaluate();
+    expect(await problems()).toEqual([
+      expect.objectContaining({ kind: 'conversation_routing', resolved_at: null }),
+    ]);
+    // Past the hold, with the send after the mark, it resolves; one notice in all.
+    await operatorQuery`UPDATE app.instagram_accounts
+      SET routing_owned_elsewhere_at = now() - interval '25 hours'
+      WHERE channel_account_id = ${channelAccountId}`;
     await evaluate();
     expect(await problems()).toEqual([
       expect.objectContaining({ kind: 'conversation_routing', resolved_at: expect.any(Date) }),

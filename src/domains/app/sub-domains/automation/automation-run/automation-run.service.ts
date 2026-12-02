@@ -1410,8 +1410,9 @@ export class AutomationRunService {
             mediaId: input.mediaId,
             commentId: input.commentId,
             commentOccurredAt: input.event.occurredAt,
-            commentText: input.text,
-            commenterUsername: input.commenterUsername,
+            // No personal text on a miss (pre-merge review): the trace reads the comment inbox's row.
+            commentText: null,
+            commenterUsername: null,
             commenterUserId: unit.contact.instagram_user_id,
             overallStatus: 'nothing_matched',
             ignoredReason: null,

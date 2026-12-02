@@ -171,13 +171,19 @@ describe('Flow — never silent (e2e)', () => {
     expect(diagnostics.body).not.toContain('guide please');
     expect(diagnostics.body).not.toContain('riya');
 
-    // 3. A later DM gets through: the problem resolves.
+    // 3. A later DM gets through: within the 24-hour hold the problem stays one episode…
     await flow.commentAndProcess({
       person: flow.instagram.person('meera'),
       postId,
       text: 'guide',
     });
     await driver.drain({ passTime: true });
+    await evaluate();
+    expect(await routingProblems('open')).toHaveLength(1);
+    // …and past the hold, with that DM after the refusal, it resolves.
+    await operatorQuery`UPDATE app.instagram_accounts
+      SET routing_owned_elsewhere_at = routing_owned_elsewhere_at - interval '25 hours'
+      WHERE organization_id = ${flow.team.organization.id}`;
     await evaluate();
     expect(await routingProblems('open')).toHaveLength(0);
     expect(await routingProblems('resolved')).toHaveLength(1);

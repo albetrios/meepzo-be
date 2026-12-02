@@ -17,7 +17,6 @@ function log(overrides: Partial<AutomationTraceLogRow> = {}): AutomationTraceLog
     createdAt: LOGGED_AT,
     instagramCommentId: '17800000000000001',
     instagramMediaId: '17900000000000001',
-    commentText: 'price?',
     commentOccurredAt: COMMENTED_AT,
     overallStatus: 'completed',
     ignoredReason: null,

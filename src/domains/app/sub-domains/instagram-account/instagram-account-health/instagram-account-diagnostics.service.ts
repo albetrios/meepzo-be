@@ -24,12 +24,21 @@ function dayBefore({ today, days }: { today: string; days: number }): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** The comment trace without the comment's text (SD2) — every other field as route 1 answers it. */
+/**
+ * The comment trace without the comment's text (SD2): the comment's fields by an allow-list — its id,
+ * post and time — so a field added to route 1 later never reaches the diagnostics by itself.
+ */
 function traceWithoutText(
   trace: AutomationCommentTraceOutput,
 ): InstagramAccountDiagnosticsCommentTrace {
-  const { text: _text, ...comment } = trace.comment;
-  return { ...trace, comment };
+  return {
+    ...trace,
+    comment: {
+      id: trace.comment.id,
+      media_id: trace.comment.media_id,
+      commented_at: trace.comment.commented_at,
+    },
+  };
 }
 
 /**

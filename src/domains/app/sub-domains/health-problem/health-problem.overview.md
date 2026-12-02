@@ -40,7 +40,8 @@ and the `health` of routes 5–6. ROUTE row R2 built it.
   else healthy; draft and paused automations have no health.
 - **Conversation routing (feat-never-silent RG4):** `conversation_routing` is open while the account's
   `routing_owned_elsewhere_at` (a 2534037 refusal or a hand-off notice) is within the kept send attempts (8 days) and
-  no attempt was `sent` after it; its notice is `instagram.conversation_routing`.
+  either no attempt was `sent` after it or it is under 24 hours old (`HEALTH_CONVERSATION_ROUTING_HOLD_HOURS` — one
+  chat owned elsewhere never flaps the account's problem); its notice is `instagram.conversation_routing`.
 - **Meta's outage (§ 2.10):** while `sending_states.all_stop_reason = instagram_down`, no delivery problem opens or
   resolves.
 - **One alert per episode (HP6):** the dedupe key `health_problem:<hlpr_…>`, then `notified_at`; a kind an existing

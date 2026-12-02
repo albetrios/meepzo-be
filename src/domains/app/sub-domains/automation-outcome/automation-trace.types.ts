@@ -34,7 +34,6 @@ export interface AutomationTraceLogRow {
   createdAt: Date;
   instagramCommentId: string;
   instagramMediaId: string;
-  commentText: string | null;
   commentOccurredAt: Date | null;
   overallStatus: string;
   ignoredReason: string | null;

@@ -141,8 +141,8 @@ Note app.automation_backfills {
 
 Table app.automation_comment_logs {
   AND instagram
-  automation_id bigint
-  automation_name varchar(255)
+  automation_id bigint [not null]
+  automation_name varchar(255) [not null]
   automation_run_id bigint
   automation_run_started_at timestamptz
   button_clicked_at timestamptz
@@ -182,7 +182,7 @@ Table app.automation_comment_logs {
   opening_dm_at timestamptz
   opening_dm_status varchar(10) [not null]
   organization_id bigint [not null]
-  overall_status varchar(20) [not null]
+  overall_status varchar(10) [not null]
   phone_at timestamptz
   phone_received varchar(50)
   phone_status varchar(10) [not null]
@@ -1058,7 +1058,7 @@ Table app.instagram_send_attempts {
   organization_id bigint [not null]
   payload_fingerprint varchar(64)
   provider_message_id varchar(1024)
-  result_group varchar(30)
+  result_group varchar(20)
   started_at timestamptz [not null]
   indexes {
     (id, started_at) [pk]

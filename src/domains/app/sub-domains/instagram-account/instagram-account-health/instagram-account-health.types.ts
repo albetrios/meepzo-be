@@ -51,7 +51,7 @@ export type InstagramAccountDiagnosticsCommentTrace = Omit<
   AutomationCommentTraceOutput,
   'comment'
 > & {
-  comment: Omit<AutomationCommentTraceOutput['comment'], 'text'>;
+  comment: Pick<AutomationCommentTraceOutput['comment'], 'id' | 'media_id' | 'commented_at'>;
 };
 
 /**

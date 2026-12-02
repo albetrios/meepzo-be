@@ -41,6 +41,20 @@ export const HEALTH_PROBLEM_KINDS = Object.keys(HEALTH_PROBLEM_KIND_SUBJECTS) as
   ...HealthProblemKind[],
 ];
 
+/**
+ * How long `conversation_routing` stays present after Instagram last said another app owns a chat
+ * of the account (feat-never-silent RG4, the pre-merge review): 24 hours — even while other chats'
+ * sends get through.
+ *
+ * @remarks
+ * Rationale: one chat owned by Meta's Business Agent refuses on and off while the rest send; without
+ * a hold the problem would open, resolve and reopen with an email each cycle. With it, repeat refusals
+ * stay one episode with one notice, and it resolves once a send got through and 24 quiet hours passed.
+ * Consequences of change: shorter → faster to resolve, noisier; longer → slower. Last reviewed:
+ * 2026-12-02.
+ */
+export const HEALTH_CONVERSATION_ROUTING_HOLD_HOURS = 24;
+
 /** A live automation's health (HP4). Mirrors `chk_automations_health_status`. */
 export const AUTOMATION_HEALTH_STATUSES = ['healthy', 'degraded', 'stopped'] as const;
 

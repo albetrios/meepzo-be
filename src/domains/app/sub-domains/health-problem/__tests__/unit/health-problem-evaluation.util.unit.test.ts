@@ -125,8 +125,8 @@ describe('health evaluation rules', () => {
     ]);
   });
 
-  it('opens conversation_routing while no send got through since Instagram said another app owns the chat (RG4)', () => {
-    const since = new Date('2026-12-02T09:00:00.000Z');
+  it('opens conversation_routing while no send got through since Instagram said another app owns the chat, and holds it 24 hours (RG4)', () => {
+    const since = new Date(none.now.getTime() - 60 * 60 * 1000);
     const account = {
       id: 10,
       channelConnectionId: 5,
@@ -151,12 +151,26 @@ describe('health evaluation rules', () => {
         isCoveredByExistingNotice: false,
       },
     ]);
-    // A send after it, or no fact left in the kept window, resolves it.
+    // A send after it within the 24-hour hold keeps it (one episode, never flapping)…
     expect(
       decidePresentHealthProblems({
         ...none,
         automations: [],
         accounts: [{ ...account, isSentAfterRouting: true }],
+      }),
+    ).toHaveLength(1);
+    // …past the hold, a send after it resolves it; no fact left in the kept window resolves it too.
+    expect(
+      decidePresentHealthProblems({
+        ...none,
+        automations: [],
+        accounts: [
+          {
+            ...account,
+            isSentAfterRouting: true,
+            routingOwnedElsewhereAt: new Date(none.now.getTime() - 25 * 60 * 60 * 1000),
+          },
+        ],
       }),
     ).toEqual([]);
     expect(

@@ -1325,6 +1325,7 @@ export async function subscribeInstagramOptionalWebhookFields({
         {
           event: 'meta_graph.webhook.optional_field_not_subscribed',
           field,
+          requestId,
           failure: describeMetaGraphError(error),
         },
         'Meta did not take a best-effort webhook field',

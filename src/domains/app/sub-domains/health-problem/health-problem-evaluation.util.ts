@@ -8,6 +8,7 @@ import {
   AUTOMATION_DEGRADING_KINDS,
   AUTOMATION_STOPPING_KINDS,
   type AutomationHealthStatus,
+  HEALTH_CONVERSATION_ROUTING_HOLD_HOURS,
   HEALTH_DELIVERY_FAILING_MIN_SETTLED,
   HEALTH_DELIVERY_FAILING_SHARE,
   HEALTH_PROBLEM_KIND_SUBJECTS,
@@ -128,10 +129,34 @@ function silenceOf(account: HealthAccountFacts): { source: string; since: Date }
 }
 
 /**
- * The accounts' problems (HP3): the connection broken, the insights refused, a conversation owned by
- * another app with no send since (feat-never-silent RG4), the webhooks silent.
+ * Whether `conversation_routing` is present (feat-never-silent RG4): Instagram said another app owns
+ * a chat (within the kept attempts), and either no send got through since or it said so within
+ * {@link HEALTH_CONVERSATION_ROUTING_HOLD_HOURS}.
  */
-function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealthProblem[] {
+function isRoutingProblemPresent({
+  account,
+  now,
+}: {
+  account: HealthAccountFacts;
+  now: Date;
+}): boolean {
+  if (account.routingOwnedElsewhereAt === null) return false;
+  if (!account.isSentAfterRouting) return true;
+  const holdMilliseconds = HEALTH_CONVERSATION_ROUTING_HOLD_HOURS * 60 * 60 * 1000;
+  return now.getTime() - account.routingOwnedElsewhereAt.getTime() < holdMilliseconds;
+}
+
+/**
+ * The accounts' problems (HP3): the connection broken, the insights refused, a conversation owned by
+ * another app (feat-never-silent RG4, held 24 hours), the webhooks silent.
+ */
+function accountProblems({
+  accounts,
+  now,
+}: {
+  accounts: readonly HealthAccountFacts[];
+  now: Date;
+}): PresentHealthProblem[] {
   const problems: PresentHealthProblem[] = [];
   for (const account of accounts) {
     if (account.connectionStatus === 'error') {
@@ -148,12 +173,14 @@ function accountProblems(accounts: readonly HealthAccountFacts[]): PresentHealth
         isCoveredByExistingNotice: false,
       });
     }
-    if (account.routingOwnedElsewhereAt !== null && !account.isSentAfterRouting) {
-      // feat-never-silent RG4: Instagram said another app owns her chats and nothing got through since.
+    const routingSince = account.routingOwnedElsewhereAt;
+    if (routingSince !== null && isRoutingProblemPresent({ account, now })) {
+      // feat-never-silent RG4: Instagram said another app owns her chats — nothing got through since,
+      // or it said so within the hold (one episode, one notice, never flapping).
       problems.push({
         key: keyOf({ kind: 'conversation_routing', channelAccountId: account.id }),
         detail: {
-          since: account.routingOwnedElsewhereAt.toISOString(),
+          since: routingSince.toISOString(),
           last_handoff_reason: account.lastHandoffReason,
         },
         isCoveredByExistingNotice: false,
@@ -228,7 +255,7 @@ export function decidePresentHealthProblems({
 }): PresentHealthProblem[] {
   return [
     ...connectionProblems({ connections, now }),
-    ...accountProblems(accounts),
+    ...accountProblems({ accounts, now }),
     ...(isMetaDown ? [] : deliveryProblems(automations)),
   ];
 }

@@ -962,10 +962,12 @@ export async function processInstagramWebhookSubscriptionCheckTask({
       fields: missingOptionalFields,
       requestId: target.requestId,
     });
-    logger.info(
-      { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
-      'app.instagram_account.webhook_subscription_check.optional_fields_added',
-    );
+    if (addedFields.length > 0) {
+      logger.info(
+        { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
+        'app.instagram_account.webhook_subscription_check.optional_fields_added',
+      );
+    }
   }
   if (extraFields.length > 0) {
     // More fields on than the nine: selected in the app dashboard (Meta subscribes every account

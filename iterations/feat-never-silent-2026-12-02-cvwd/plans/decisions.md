@@ -1,0 +1,16 @@
+# Decisions — feat-never-silent-2026-12-02-cvwd
+
+Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open), `SCOPE`.
+
+| # | Question | Options | Decision | Date | Who | Kind |
+| --- | --- | --- | --- | --- | --- | --- |
+| N-D1 | Scope | core (rank 1 comment trace + test, rank 2 Conversation Routing guard, catalog v6 F1–F3, the carried-over TSDoc fix) · + rule clarity (rank 11) · + diagnostics in "Get help" (rank 9) | **core + diagnostics (rank 9)**; rule clarity not taken | 2026-12-02 | user | RED |
+| N-D2 | Process | feat full, backend only · feat full, both repositories · fix lite | **feat, full process, backend only** — meepzo-fe screens later from the frontend route map | 2026-12-02 | user | RED |
+| N-D3 | Branch | stay on `feat/instagram-automation` · new `feat/never-silent` | **stay on `feat/instagram-automation`** | 2026-12-02 | user | RED |
+| N-D4 | Push policy | push during the build · commit locally after every green row and push once after the freeze | **commit locally after every green row, push once after the freeze** | 2026-12-02 | user | RED |
+| N-D5 | Baseline | none · a named iteration | **none** (from scratch; the brief carries the change) | 2026-12-02 | user | RED |
+| N-D6 | Tests | the full suite · only the tests the change can reach | **only the reachable tests** (standing preference, as H-D21 / L-D13) | 2026-12-02 | user | RED |
+| N-D7 | A comment no automation matched (RC-b) | record it · re-check against today's automations | **record it** — log "nothing matched" for a comment on an account with a live comment automation, kept like the other comment logs (90 days); the trace shows what really happened | 2026-12-02 | user | RED |
+| N-D8 | Where the routing facts live (RC-c, RC-d) | on the account · per conversation | **only what Instagram itself sends, nothing speculative** (the user: "if it's coming in Instagram we will take it"): the 2534037 send refusal (its own reason, counted once, the account problem), Meta's hand-off fields when they arrive in a message, and standby / handover events only if Instagram delivers them to our login type — recorded on the account; no per-conversation marking, nothing for other channels | 2026-12-02 | user | RED |
+| N-D9 | Who may run "Test this automation" | automation · read · automation · update | **automation · read** — it never sends and never writes | 2026-12-02 | user | RED |
+| N-D10 | Steps 1–3 review | continue · change | **continue to Step 5** | 2026-12-02 | user | RED |

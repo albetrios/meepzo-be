@@ -1,0 +1,152 @@
+# Meepzo API — never silent: final routes, sub-domain by sub-domain
+
+Started from `feat/instagram-automation` at `7b793f4f` (2026-12-02). Paths are under `/api/v1/app`; `{x_id}` is a public
+id; **Gate** is the permission the caller needs; **Idem** `req` = `X-Idempotency-Key` required; `*` = required.
+
+## Sub-domains (in build order)
+
+Each sub-domain builds on the ones above it. Every one changes existing folders — no new domain, no new table.
+
+| # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **rev 1 — awaiting your OK** |
+| 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | draft |
+| 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | draft |
+| 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | draft |
+| 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | draft |
+
+Domain total: **4 new routes, 3 changed** — the trace and test answer "why didn't it fire?" (1, 2), the routing guard names a
+silent stop (3), diagnostics bundle it for support (4), and three Meta-side names are fixed (5).
+
+## Code layout and tables without routes
+
+No new table. The changed tables are persistence parts of their existing sub-domains; their owners write them.
+
+| Sub-domain | Table | Lives in | Written by |
+| --- | --- | --- | --- |
+| 1 | `app.automation_comment_logs` (+ `nothing_matched`) | `automation/automation-run/` | the run engine's comment handling |
+| 3 | `app.instagram_outgoing_messages`, `app.instagram_send_attempts` (+ the routing reason) | `instagram-sending/instagram-outgoing-message/` | the send core's result save |
+| 3 | `app.automation_outcome_day_counts` (+ the routing reason) | `automation-outcome/` | the analytics day-count seam |
+| 3 | `app.instagram_accounts` (+ routing facts) | `instagram-account/` | the send core (2534037), the webhook intake (hand-off fields) |
+| 3 | `app.health_problems` (+ a kind) | `health-problem/` | the health evaluation |
+
+## Rules for every sub-domain
+
+- **K1 Read-only explanations** — the trace, the test and diagnostics never send, never change a run, never write a row (BRIEF rules).
+- **K2 No personal data where it is not needed** — diagnostics carry ids, counts and codes only; the trace shows the comment text
+  only to callers who can already read that comment, as the comment inbox does.
+- **K3 One reason vocabulary** — every "stopped here" reason is an existing outcome, comment-log or send reason, plus the one
+  routing reason (3); no second list.
+- **K4 Team-only, organization-scoped** — the active organization comes from the token; another organization's id is `404`.
+- **K5 Only what Instagram sends** (N-D8) — routing facts are recorded only from Instagram's own signals.
+
+## Connections
+
+```text
+1) WHO POINTS AT WHOM
+   automation_comment_logs ──► automations (none for nothing_matched) · contacts · the comment's media
+   instagram_outgoing_messages ──► automation runs · contacts
+   health_problems ──► instagram account (conversation_routing)
+
+2) WHAT ONE ACTION SETS OFF
+   a comment with no match ─────► one comment log nothing_matched                    [intake worker]
+   a send refused 2534037 ──────► message skipped · conversation_owned_elsewhere,
+                                  routing fact on the account                          [send worker]
+   a hand-off notice arrives ───► routing fact on the account                          [intake worker]
+   the health evaluation ───────► opens / resolves conversation_routing               [5-minute worker]
+```
+
+---
+
+## 1. Automation trace — rev 1 (2026-12-02) — awaiting your OK
+
+Code: the trace service in **`automation-outcome/`** (a sibling of `automation/`, so automation stays channel-neutral — AUC13), its
+two routes hosted where routes 1–2 of automation health already live (`contact/` and `instagram-account/instagram-comment/`), and
+the no-match log written by the run engine (`automation/automation-run/`). Answers "why didn't it fire?" for one comment or one
+contact, from our own records only (BRIEF.md:7, :27, :36–38). Routes 1–2.
+
+### 1.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| TR1 | **Where it lives** — today the outcome lookups (routes 1–2 of automation health) are a service in `automation-outcome/` with routes in `contact/` and `instagram-comment/`. The trace follows the same split: `AutomationTraceService` beside `AutomationOutcomeService`, routes beside the lookups. Other option: a new `automation-trace/` sibling folder — more files for one service. |
+| TR2 | **The steps, in order** — `received` (the comment inbox row, or found later by the missed-comment look) → `matched` (the chosen automation, or `nothing_matched`, or answered by an older automation) → `allowed` (the comment gate: own comment, thread reply off, paused contact, opted out, waiting for another email) → `started` (or held: once per post, already waiting, run in progress) → `public_reply` → `opening_dm` (sent / skipped / failed / expired with Meta's reason) → `replied`. Each step: `passed`, `stopped`, `not_reached` or `unknown`, with a reason code from K3 and a short fix key. |
+| TR3 | **Today vs after** — a comment no automation matched writes no log today (`automation-run.service.ts:1399`). After (N-D7): a `nothing_matched` comment log is written when the account has a live comment automation, so the trace can say so; without any live comment automation nothing is logged and the trace says "no live comment automation". |
+| TR4 | **How far back** — runs and comment logs are kept 90 days, comments 90 days; past that the trace answers `older_than_kept` (RC-f). |
+| TR5 | **The contact trace** — her comments' traces (newest first) plus her messages' sends, capped at 20 entries, with `is_truncated`. Other option: paging — not needed for a 90-day window of one person. |
+| TR6 | **Comment text** — shown in the comment trace (the caller can already read the comment on route 175); not in the contact trace list (counts and reasons only) to keep it short. |
+
+### 1.2 Open questions
+
+None — TR1–TR6 follow the recommendation; N-D7 is yours.
+
+### 1.3 Tables and relations
+
+| Table | Holds | Key rules |
+| --- | --- | --- |
+| `app.automation_comment_logs` | one comment's handling per automation | **changed:** `overall_status` adds `nothing_matched`; `automation_id` may be null **only** for that status (a CHECK); month-split, 90 days, as today |
+
+```text
+instagram_comments (90 d) ─┐
+automation_comment_logs ───┼─► the comment trace (read only)
+automation_runs + events ──┤
+instagram_outgoing_messages┘
+```
+
+**PostgreSQL design** — one migration: the overall-status CHECK gains `nothing_matched`; the automation key's NOT NULL becomes a
+CHECK tied to that status; the existing indexes serve the reads (by comment id, by contact). No new index unless kickoff's plan check
+says so.
+
+### 1.4 Permissions
+
+| Code | Allows | Routes | Held by default |
+| --- | --- | --- | --- |
+| `instagram-account:read` | the comment trace | 1 | as today (route 2 of automation health) |
+| `contact:read` | the contact trace | 2 | as today (route 1 of automation health) |
+
+### 1.5 Common to every route
+
+As the outcome lookups: `Authorization: Bearer`; team organizations only (`404 team_organization_required` for a personal one);
+`200` with `{ data }`; no write, so no idempotency key; rate-limited like the lookups.
+
+### 1.6 Objects returned
+
+**Trace**: `subject` (`comment` | `contact`), `comment` (`id`, `media_id`, `text`, `received_at`, `found_by` — `webhook` |
+`missed_comment_look`) or `null`, `automation` (`id`, `name`) or `null`, `run_id` or `null`, `steps[]` (`step`, `state`, `reason`,
+`fix`, `at`), `outcome` (the last state), `window` (`kept_from`), `is_older_than_kept`.
+**Contact trace**: `contact_id`, `entries[]` (a comment trace without the comment text, or a message's send summary), `is_truncated`.
+
+### 1.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 1 | GET | `/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | Why this comment did or did not get a DM **(new)** | `instagram-account:read` | |
+| 2 | GET | `/contacts/{contact_id}/trace` | Her recent comments' and messages' traces **(new)** | `contact:read` | |
+
+### 1.8 Request details
+
+Route 1: path ids only (`{instagram_comment_id}` is Meta's comment id — like route 2 of automation health, not a public id).
+Route 2: optional `automation_id` filter (as route 1 of automation health).
+
+### 1.9 Errors
+
+`404 channel_account_not_found`, `404 instagram_comment_not_found` (no row in the inbox and no log), `404 contact_not_found`,
+`404 automation_not_found` (filter), `400 invalid_field`.
+
+### 1.10 Rules worth knowing
+
+- A comment Meta never delivered and the missed-comment look never found has no row: route 1 answers `404`, never a guessed trace.
+- The steps come only from stored rows; nothing calls Meta.
+
+### 1.11 Code changes
+
+| # | Change |
+| --- | --- |
+| TRC1 | TR3: the run engine writes a `nothing_matched` comment log (account with a live comment automation); the migration (CHECKs); the comment-log types and constants |
+| TRC2 | TR1, TR2: `AutomationTraceService` (steps from the comment row, the comment logs, the run and its events, the outgoing messages), with the reason → fix-key map |
+| TRC3 | Routes 1–2 in `instagram-comment/` and `contact/`, DTO / validator / serializer, OpenAPI, route catalog, the authorization model, i18n for the fix keys |
+| TRC4 | Tests: the trace service (each stop reason), the no-match log, both routes (BOLA 404, team-only) |
+
+### 1.12 Nested sub-domains
+
+None.

@@ -32,9 +32,9 @@ none
 
 ## Summary
 
-- Planned, not built (deferred — user OK): none. AC-6 (the real-account re-test) is step 8 of the bug-fix process, after the push.
+- Planned, not built (deferred — user OK): none. AC-6 is now the automated re-test — the quick-reply webhook replayed through the stack, `taps 1, replies 0` — step 8 of the bug-fix process (v4); the real-account re-test is dropped ([Q-D11](plans/decisions.md)).
 - Built, not planned: the team-inbox assertion (R1, [Q-D10](plans/decisions.md)) in the Q2 test, after Q1–Q3's commit.
-- Follow-ups for the next iteration: re-test Test 13 on the real account (AC-6); a broadcast quick-reply payload inside a referral stays a reply ([Q-D9](plans/decisions.md)) — revisit only if Meta ever sends one; the turn-end hook (`be-turn-end-tests.mjs`) can report an empty failure while another test run holds the machine — worth a look in agent-os.
+- Follow-ups for the next iteration: step 8's automated re-test (AC-6, [Q-D11](plans/decisions.md)); a broadcast quick-reply payload inside a referral stays a reply ([Q-D9](plans/decisions.md)) — revisit only if Meta ever sends one; the turn-end hook (`be-turn-end-tests.mjs`) can report an empty failure while another test run holds the machine — worth a look in agent-os.
 
 ## Standing deviations
 

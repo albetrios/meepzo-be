@@ -9,7 +9,7 @@
 | Opened | 2026-12-02 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Back-fills fix-comment-log-run-cancel's missing test report and test-selection log row, so the freeze check passes |
 | Drop placed | 2026-12-02 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/367e6728-07f1-5390-a4d0-5e5cae6ac2bf/scratchpad/comment-log-report-intake |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-12-02 · planning → implementing · — · Claude
+- 2026-12-02 · implementing → done · — · Claude

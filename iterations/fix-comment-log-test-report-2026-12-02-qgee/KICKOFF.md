@@ -25,8 +25,8 @@ B1, then B2 Close.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| B1 | B-1, B-2 — render the target's report and log row with `renderTestReport` / `renderLogRow` over its three commits' files (a scratch script, not committed), add the back-fill note and the `AS-BUILT.md` results | flow | — | be-docs-maintainer | AC-1–AC-3 | Claude | planned |
-| B2 | Close: static gates, freeze check, this iteration's test report and log row, acceptance | flow | B1 | — | AC-4 | Claude | planned |
+| B1 | B-1, B-2 — render the target's report and log row with `renderTestReport` / `renderLogRow` over its three commits' files (a scratch script, not committed), add the back-fill note and the `AS-BUILT.md` results | flow | — | be-docs-maintainer | AC-1–AC-3 | Claude | done |
+| B2 | Close: static gates, freeze check, this iteration's test report and log row, acceptance | flow | B1 | — | AC-4 | Claude | done |
 
 ## 6. Requirements index
 

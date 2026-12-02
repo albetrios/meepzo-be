@@ -13,10 +13,10 @@ import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
-  INSTAGRAM_INSIGHTS_WEBHOOK_FIELD,
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   instagramWebhookFieldsFor,
-  subscribeInstagramInsightsWebhookField,
+  instagramOptionalWebhookFieldsFor,
+  subscribeInstagramOptionalWebhookFields,
   type InstagramIceBreaker,
   type InstagramMessageAccess,
   deleteInstagramIceBreakers,
@@ -887,7 +887,7 @@ export async function processInstagramStarterQuestionSyncTask({
  * @remarks
  * - **The app dashboard:** Meta lets fields differ per app, never per account — every account gets
  *   the fields selected under the app's "Configure webhooks" (Unified Login tab). Select the eight of
- *   `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS` and `story_insights`, with "Include values" on; a field on
+ *   `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, `message_edit` and `story_insights`, with "Include values" on; a field on
  *   but not the account's own is logged here (`…webhook_subscription_check.extra_fields`, a warning).
  * - **Algorithm:** the account and token; `GET subscribed_apps`. All on → `subscribed` (an account
  *   not stamped yet is stamped — the set-up's chain lost). A field off
@@ -944,27 +944,27 @@ export async function processInstagramWebhookSubscriptionCheckTask({
     );
     return { outcome: 'unavailable' };
   }
-  // Only the eight core fields count as lost. `story_insights` (N-D13 — only with
-  // `instagram_manage_insights`, unverified, owner test NO1) is re-added best effort when missing:
-  // never a lost subscription, never a new set-up.
+  // Only the eight core fields count as lost. The best-effort fields — `message_edit` (MF2, owner test
+  // OT-2) and `story_insights` (N-D13, only with `instagram_manage_insights`, NO1) — are re-added one by
+  // one when missing: never a lost subscription, never a new set-up.
   const missingFields = INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter(
     (field) => !subscribedFields.includes(field),
   );
   const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
   const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
-  if (
-    missingFields.length === 0 &&
-    accountFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD) &&
-    !subscribedFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD)
-  ) {
-    const isAdded = await subscribeInstagramInsightsWebhookField({
+  const optionalFields = instagramOptionalWebhookFieldsFor(target.grantedScopes);
+  const missingOptionalFields = optionalFields.filter((field) => !subscribedFields.includes(field));
+  if (missingFields.length === 0 && missingOptionalFields.length > 0) {
+    const addedFields = await subscribeInstagramOptionalWebhookFields({
       encryptedAccessToken: target.encryptedAccessToken,
       instagramUserId: target.account.instagram_user_id,
+      keptFields: optionalFields.filter((field) => subscribedFields.includes(field)),
+      fields: missingOptionalFields,
       requestId: target.requestId,
     });
     logger.info(
-      { organizationPublicId, channelAccountPublicId, isAdded },
-      'app.instagram_account.webhook_subscription_check.insights_field_added',
+      { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
+      'app.instagram_account.webhook_subscription_check.optional_fields_added',
     );
   }
   if (extraFields.length > 0) {

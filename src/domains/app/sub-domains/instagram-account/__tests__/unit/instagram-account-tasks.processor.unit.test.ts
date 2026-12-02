@@ -14,7 +14,7 @@ const {
   connectionRepository: { findByIds: vi.fn() },
   instagramClient: {
     subscribeInstagramWebhookFields: vi.fn(),
-    subscribeInstagramInsightsWebhookField: vi.fn(),
+    subscribeInstagramOptionalWebhookFields: vi.fn(),
     readInstagramWebhookSubscribedFields: vi.fn(),
     setInstagramIceBreakers: vi.fn(),
     deleteInstagramIceBreakers: vi.fn(),
@@ -224,6 +224,7 @@ const ALL_FIELDS = [
   'message_reactions',
   'messaging_seen',
   'mentions',
+  'message_edit',
   'story_insights',
 ];
 
@@ -566,9 +567,11 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
     instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
       ALL_FIELDS.filter((field) => field !== 'story_insights'),
     );
-    instagramClient.subscribeInstagramInsightsWebhookField.mockResolvedValue(false);
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue([]);
     await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
-    expect(instagramClient.subscribeInstagramInsightsWebhookField).toHaveBeenCalledTimes(1);
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keptFields: ['message_edit'], fields: ['story_insights'] }),
+    );
     expect(extensionService.recordWebhookSubscriptionLost).not.toHaveBeenCalled();
     expect(taskQueue.enqueueInstagramTask).not.toHaveBeenCalledWith(
       expect.objectContaining({ jobName: INSTAGRAM_ACCOUNT_SETUP_JOB_NAME }),
@@ -577,12 +580,25 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
 
   it('never asks for story_insights without instagram_manage_insights (N-D13)', async () => {
     channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
-    instagramClient.subscribeInstagramInsightsWebhookField.mockClear();
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockClear();
     instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
       ALL_FIELDS.filter((field) => field !== 'story_insights'),
     );
     await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
-    expect(instagramClient.subscribeInstagramInsightsWebhookField).not.toHaveBeenCalled();
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).not.toHaveBeenCalled();
+  });
+
+  it('re-adds a missing message_edit best effort — never a lost subscription or a new set-up (MF2, OT-2)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'message_edit' && field !== 'story_insights'),
+    );
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue([]);
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keptFields: [], fields: ['message_edit'] }),
+    );
+    expect(extensionService.recordWebhookSubscriptionLost).not.toHaveBeenCalled();
   });
 
   it('leaves a not-yet-subscribed account to its set-up tries', async () => {

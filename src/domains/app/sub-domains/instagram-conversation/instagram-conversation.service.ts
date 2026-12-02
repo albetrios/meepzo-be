@@ -209,8 +209,9 @@ export class InstagramConversationService {
    * @remarks
    * Algorithm: one unit — the team check; `assignee` resolved (`me` → the caller's membership, a
    * `mem_…` → that membership; an unknown one, or `me` for an API key, gives an empty page); an
-   * unknown `channel_account_id` gives an empty page; the window-closing bounds from now. Failure
-   * modes: `404 team_organization_required`. Side effects: none.
+   * unknown `channel_account_id` gives an empty page; the window-closing moment (`now`) for the
+   * shared closing condition (fix-automation-leftovers L-D5). Failure modes:
+   * `404 team_organization_required`. Side effects: none.
    */
   async listConversations({
     caller,

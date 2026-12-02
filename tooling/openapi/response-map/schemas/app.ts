@@ -2435,7 +2435,7 @@ export const instagramAccountInsightsExample = {
   insights_status: 'available',
   latest: {
     snapshot_date: '2026-11-28',
-    metrics: { reach: 1240, views: 3100, profile_views: 86, accounts_engaged: 140 },
+    metrics: { reach: 1240, views: 3100, accounts_engaged: 140, total_interactions: 212 },
     demographics: null,
   },
   series: [
@@ -2524,7 +2524,7 @@ export const instagramStoryInsightExample = {
   instagram_story_id: '17900000000000006',
   permalink: null,
   media_type: null,
-  metrics: { impressions: 52, reach: 40, taps_forward: 12, taps_back: 2, exits: 3, replies: 1 },
+  metrics: { reach: 40, replies: 1 },
   story_posted_at: null,
   received_at: '2026-11-28T09:00:00.000Z',
 };

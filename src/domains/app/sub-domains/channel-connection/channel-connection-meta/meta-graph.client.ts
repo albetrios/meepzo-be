@@ -67,14 +67,33 @@ export const INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS = [
 export const INSTAGRAM_INSIGHTS_WEBHOOK_FIELD = 'story_insights';
 
 /**
+ * Her edited DMs (feat-never-silent MF2): intake already reads `message_edit`; subscribed best effort —
+ * whether Meta takes the field for our login type is owner test OT-2, so a refusal keeps the core on.
+ */
+export const INSTAGRAM_MESSAGE_EDIT_WEBHOOK_FIELD = 'message_edit';
+
+/**
+ * The best-effort webhook fields of one account (feat-never-silent MF2, N-D13): `message_edit`
+ * always, and `story_insights` when its granted scopes hold `instagram_manage_insights`. Pure.
+ */
+export function instagramOptionalWebhookFieldsFor(
+  grantedScopes: readonly string[],
+): readonly string[] {
+  return grantedScopes.includes(META_INSIGHTS_PERMISSION)
+    ? [INSTAGRAM_MESSAGE_EDIT_WEBHOOK_FIELD, INSTAGRAM_INSIGHTS_WEBHOOK_FIELD]
+    : [INSTAGRAM_MESSAGE_EDIT_WEBHOOK_FIELD];
+}
+
+/**
  * The webhook fields one account is subscribed to (WC-30, N-D13): the eight of
- * {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}, plus `story_insights` when its granted scopes hold
- * `instagram_manage_insights`. Pure.
+ * {@link INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS}, then its best-effort fields
+ * ({@link instagramOptionalWebhookFieldsFor}). Pure.
  */
 export function instagramWebhookFieldsFor(grantedScopes: readonly string[]): readonly string[] {
-  return grantedScopes.includes(META_INSIGHTS_PERMISSION)
-    ? [...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS, INSTAGRAM_INSIGHTS_WEBHOOK_FIELD]
-    : INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS;
+  return [
+    ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+    ...instagramOptionalWebhookFieldsFor(grantedScopes),
+  ];
 }
 
 /** An Instagram professional account's profile fields (the pick's read, the profile refresh). */
@@ -1209,18 +1228,18 @@ function assertInstagramSuccessAnswer({
 
 /**
  * Subscribes the account to its webhook fields (`POST /{instagram_user_id}/subscribed_apps`, WC-30,
- * IA8, N-D13): the eight core fields first, then — only with `instagram_manage_insights` — the nine
- * with `story_insights`, best effort.
+ * IA8, N-D13): the eight core fields first, then its best-effort fields one by one — `message_edit`
+ * (feat-never-silent MF2) and, only with `instagram_manage_insights`, `story_insights`.
  *
  * @remarks
  * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps?subscribed_fields=comments,live_comments,
  *   messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions` with the
- *   token in the `Authorization` header; Instagram answers `{ success: true }`. Then, with the
- *   permission, the same call with `,story_insights` ({@link subscribeInstagramInsightsWebhookField}).
+ *   token in the `Authorization` header; Instagram answers `{ success: true }`. Then each best-effort
+ *   field on top ({@link subscribeInstagramOptionalWebhookFields}).
  * - **Failure modes:** the core call's `MetaGraphApiError` (any answer but `success: true` →
- *   `outage`); the `story_insights` call never fails this one — whether Meta takes the field is
- *   unverified (owner test NO1), so its refusal is logged and the eight stay on.
- * - **Side effects:** one or two Instagram calls — Meta starts sending this account's events.
+ *   `outage`); a best-effort field never fails this one — whether Meta takes it is unverified (owner
+ *   tests OT-2, NO1), so its refusal is logged and the eight stay on.
+ * - **Side effects:** two or three Instagram calls — Meta starts sending this account's events.
  * - **Notes:** safe to repeat. The connect logs a failure and never fails on it.
  */
 export async function subscribeInstagramWebhookFields({
@@ -1242,59 +1261,77 @@ export async function subscribeInstagramWebhookFields({
     recordUsage,
   });
   assertInstagramSuccessAnswer({ answer, operation: 'the webhook subscription' });
-  if (!grantedScopes.includes(META_INSIGHTS_PERMISSION)) return;
-  await subscribeInstagramInsightsWebhookField({
+  await subscribeInstagramOptionalWebhookFields({
     encryptedAccessToken,
     instagramUserId,
+    keptFields: [],
+    fields: instagramOptionalWebhookFieldsFor(grantedScopes),
     requestId,
     recordUsage,
   });
 }
 
 /**
- * Adds `story_insights` to an account already subscribed to the eight core fields (N-D13) — best
- * effort: the nine fields in one call, so a refusal changes nothing and the eight stay on.
+ * Adds best-effort fields to an account already subscribed to the eight core fields (feat-never-silent
+ * MF2, N-D13) — one field per call on top of the core, the `keptFields` already on and those added so
+ * far, so Meta refusing one (a field not served for the login type) keeps every other on. Answers the
+ * fields added.
  *
  * @remarks
- * - **Algorithm:** `POST /v27.0/{id}/subscribed_apps` with the eight and `story_insights`.
+ * - **Algorithm:** per field, `POST /v27.0/{id}/subscribed_apps` with the eight, `keptFields`, the
+ *   fields added so far and this one.
  * - **Failure modes:** none thrown — a refusal or outage is logged
- *   (`meta_graph.webhook.insights_field_not_subscribed`) and answered `false`; the next subscription
- *   check tries again.
- * - **Side effects:** one Instagram call.
- * - **Notes:** called only for an account whose granted scopes hold `instagram_manage_insights`.
+ *   (`meta_graph.webhook.optional_field_not_subscribed`, with the field) and that field left off; the
+ *   next subscription check tries again.
+ * - **Side effects:** one Instagram call per field.
+ * - **Notes:** `message_edit` (owner test OT-2) and `story_insights` (only with
+ *   `instagram_manage_insights`, owner test NO1) are the two.
  */
-export async function subscribeInstagramInsightsWebhookField({
+export async function subscribeInstagramOptionalWebhookFields({
   encryptedAccessToken,
   instagramUserId,
+  keptFields,
+  fields,
   requestId,
   recordUsage,
-}: InstagramWebhookSubscriptionOptions): Promise<boolean> {
-  try {
-    const answer = await callMetaGraphWithToken<{ success?: unknown }>({
-      encryptedAccessToken,
-      path: `${encodeURIComponent(instagramUserId)}/subscribed_apps`,
-      query: {
-        subscribed_fields: [
-          ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
-          INSTAGRAM_INSIGHTS_WEBHOOK_FIELD,
-        ].join(','),
-      },
-      method: 'POST',
-      requestId,
-      recordUsage,
-    });
-    assertInstagramSuccessAnswer({ answer, operation: 'the story insights subscription' });
-    return true;
-  } catch (error) {
-    logger.warn(
-      {
-        event: 'meta_graph.webhook.insights_field_not_subscribed',
-        failure: describeMetaGraphError(error),
-      },
-      'Meta did not take the story_insights webhook field',
-    );
-    return false;
+}: InstagramWebhookSubscriptionOptions & {
+  /** Best-effort fields already on (kept in every call). */
+  keptFields: readonly string[];
+  /** The best-effort fields to add, in order. */
+  fields: readonly string[];
+}): Promise<string[]> {
+  const added: string[] = [];
+  for (const field of fields) {
+    try {
+      const answer = await callMetaGraphWithToken<{ success?: unknown }>({
+        encryptedAccessToken,
+        path: `${encodeURIComponent(instagramUserId)}/subscribed_apps`,
+        query: {
+          subscribed_fields: [
+            ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+            ...keptFields,
+            ...added,
+            field,
+          ].join(','),
+        },
+        method: 'POST',
+        requestId,
+        recordUsage,
+      });
+      assertInstagramSuccessAnswer({ answer, operation: `the ${field} subscription` });
+      added.push(field);
+    } catch (error) {
+      logger.warn(
+        {
+          event: 'meta_graph.webhook.optional_field_not_subscribed',
+          field,
+          failure: describeMetaGraphError(error),
+        },
+        'Meta did not take a best-effort webhook field',
+      );
+    }
   }
+  return added;
 }
 
 /**

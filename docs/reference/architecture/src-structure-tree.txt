@@ -172,7 +172,8 @@ src/
     │   │   │   │   │   └── automation-outcome.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── automation-outcome-reasons.policy.unit.test.ts
-    │   │   │   │   │   └── automation-outcome.repository.db.unit.test.ts
+    │   │   │   │   │   ├── automation-outcome.repository.db.unit.test.ts
+    │   │   │   │   │   └── automation-outcome.service.unit.test.ts
     │   │   │   ├── automation-outcome.constants.ts
     │   │   │   ├── automation-outcome.overview.md
     │   │   │   ├── automation-outcome.repository.ts
@@ -452,7 +453,9 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── health-evaluation.processor.db.unit.test.ts
     │   │   │   │   │   ├── health-problem-evaluation.util.unit.test.ts
-    │   │   │   │   │   └── health-problem.service.db.unit.test.ts
+    │   │   │   │   │   ├── health-problem.repository.db.unit.test.ts
+    │   │   │   │   │   ├── health-problem.service.db.unit.test.ts
+    │   │   │   │   │   └── health-problem.service.unit.test.ts
     │   │   │   ├── queues/
     │   │   │   │   └── health-evaluation.job.schema.ts
     │   │   │   ├── workers/
@@ -495,8 +498,10 @@ src/
     │   │   │   │   │   └── instagram-reconnect-notice.processor.unit.test.ts
     │   │   │   ├── instagram-account-health/
     │   │   │   │   ├── __tests__/
-    │   │   │   │   │   └── integration/
+    │   │   │   │   │   ├── integration/
     │   │   │   │   │   │   └── instagram-account-health.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── instagram-account-health.service.unit.test.ts
     │   │   │   │   ├── instagram-account-health.controller.ts
     │   │   │   │   ├── instagram-account-health.overview.md
     │   │   │   │   ├── instagram-account-health.routes.ts

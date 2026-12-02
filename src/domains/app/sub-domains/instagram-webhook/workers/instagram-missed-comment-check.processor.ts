@@ -460,7 +460,8 @@ export async function runInstagramMissedCommentSweepDuty({
           'app.instagram_webhook.missed_comment_disconnected_moved_on',
         );
       }
-      return connectedClaimedCount;
+      // Every claim is work done (a moved-on account is a write too); the log above gives the split.
+      return claimed.size;
     },
   });
 }

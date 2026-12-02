@@ -312,10 +312,13 @@ export class InstagramMediaRepository {
         organizationPublicId: organizations.public_id,
         channelAccountId: instagram_accounts.channel_account_id,
         channelAccountPublicId: channel_accounts.public_id,
+        // The watched posts' state only for a connected account — a not-connected one gets no look.
         lastCheckedAt: sql<
           string | null
-        >`(SELECT max(watched.comments_checked_at) FROM ${watched})`,
-        isDue: sql<boolean>`EXISTS (SELECT 1 FROM ${watched} AND watched.comments_next_check_at <= now())`,
+        >`CASE WHEN ${channel_accounts.connection_status} = 'connected'
+          THEN (SELECT max(watched.comments_checked_at) FROM ${watched}) END`,
+        isDue: sql<boolean>`CASE WHEN ${channel_accounts.connection_status} = 'connected'
+          THEN EXISTS (SELECT 1 FROM ${watched} AND watched.comments_next_check_at <= now()) ELSE false END`,
         isConnected: sql<boolean>`${channel_accounts.connection_status} = 'connected'`,
       })
       .from(instagram_accounts)

@@ -23,7 +23,8 @@ export function contactChatWindowEndsAtSql({
 
 /**
  * Whether the window is open at `at` (default `now()`) in SQL (AW3) — written as two range tests on
- * the columns, so an index on either still serves it.
+ * the columns (an index serves the OR only when both columns have one; read by the activity row's
+ * key, it is a filter).
  */
 export function contactChatWindowOpenSql({
   lastDirectMessageReceivedAt,
@@ -53,7 +54,7 @@ export function contactChatWindowClosingSql({
   at: SQL;
   leadMilliseconds: number;
 }): SQL {
-  const lead = sql.raw(`make_interval(secs => ${Number(leadMilliseconds) / 1000})`);
   return sql`(${contactChatWindowOpenSql({ lastDirectMessageReceivedAt, adConversationStartedAt, at })}
-    AND ${contactChatWindowEndsAtSql({ lastDirectMessageReceivedAt, adConversationStartedAt })} <= ${at} + ${lead})`;
+    AND ${contactChatWindowEndsAtSql({ lastDirectMessageReceivedAt, adConversationStartedAt })}
+      <= ${at} + make_interval(secs => ${leadMilliseconds / 1000}))`;
 }

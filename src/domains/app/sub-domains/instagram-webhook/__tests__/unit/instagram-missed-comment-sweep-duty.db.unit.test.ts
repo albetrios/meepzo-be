@@ -124,7 +124,8 @@ describe('runInstagramMissedCommentSweepDuty (database)', () => {
       UPDATE app.instagram_accounts SET next_comment_check_at = now() - interval '1 minute'
        WHERE organization_id = ${organization.id}`;
 
-    await expect(runDuty()).resolves.toEqual({ done: 1, backlog: 0 });
+    // Both claimed (the revoked one only moved on); neither gets a look.
+    await expect(runDuty()).resolves.toEqual({ done: 2, backlog: 0 });
     expect(looks).toEqual([]);
     const checks = await nextChecks();
     expect(checks.get(quiet.public_id)!.getTime()).toBeGreaterThan(Date.now());

@@ -29,7 +29,7 @@ R1 (both runners, one helper-free change each, with their tests), then R2 Close.
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | F-1–F-3 — `run-parallel.ts` and `select-tests.ts` take `startedAt` per lane (the tree still hashed once, first); `select-tests.ts` drops its re-record after delegating to `pnpm test`; `StampedCheck.startedAt` TSDoc; unit tests for both runners' lane starts | flow | — | `/be-build-requirement` (be-test-generator, be-tsdoc-export-guard) | AC-1–AC-3 | Claude | planned |
-| R2 | Close: full once (F-D6), `pnpm test:rls-role`, `pnpm sonar:scan`, pre-merge review, test report and log row, acceptance | flow | R1 | — | AC-4 | Claude | planned |
+| R2 | Close: the affected tests only (F-D7), `pnpm sonar:scan`, pre-merge review, test report and log row, acceptance | flow | R1 | — | AC-4 | Claude | planned |
 
 ## 6. Requirements index
 

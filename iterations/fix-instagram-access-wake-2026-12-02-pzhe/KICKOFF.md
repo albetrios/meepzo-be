@@ -40,7 +40,7 @@ One flow: the access-on wake. A1 (the failing test) → A2 (the fix) → A3 (Clo
 | A1 | The bug test, red first: route 154 answering `on` after an `access_off` stop with a due waiting fast message on the account → its fast ticket is promoted or added; a later-dated one is not; a repeat `on` adds none (extends the route 154 integration suite and the lane service's held-wake suite) | flow | — | `/be-build-requirement` (be-test-generator) | AC-1–AC-3 | Claude | done |
 | A2 | The fix: the contact wake takes an optional contact (account-wide when absent, due now, cap 20); the access check's `on` path calls it instead of the plain lane wake; the port type, TSDoc and the wake comments move with it | flow | A1 | `/be-build-requirement` (be-change-completeness-guard, be-tsdoc-export-guard) | AC-1–AC-4 | Claude | done |
 | A3 | Close: the gates by the Test selection rule (each listed, the user picks), pre-merge review, `plans/acceptance.md`, `plans/test-report.md`, `done` → `frozen` | flow | A2 | `/be-iteration` (close) | AC-6 | Claude | done |
-| A4 | Step 8 automated re-test on the frozen version: the bug test, a route 154 replay through the running stack (Meta stubbed to `on`, fast message checked `sent` in the database), the neighbouring tests — all by the Test selection rule | flow | A3 | bug fix process v4 step 8 | AC-5, AC-6 | Claude | open |
+| A4 | Step 8 automated re-test on the frozen version: the bug test, a route 154 replay through the running stack (Meta stubbed to `on`, fast message checked `sent` in the database), the neighbouring tests — all by the Test selection rule | flow | A3 | bug fix process v4 step 8 | AC-5, AC-6 | Claude | done |
 
 ## 6. Requirements index
 

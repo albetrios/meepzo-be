@@ -128,6 +128,7 @@ and in [`AS-BUILT.md` › Test runs](../AS-BUILT.md).
 | Close gates | `pnpm validate`, `test:rls-role:changed`, `sonar:scan`, pre-merge review | ✓; 59 files / 882 tests (app role); 0 issues / 0 hotspots; verifier PASS |
 | Hook (not a pick) | `iteration-freeze.unit`, `iteration-test-report.unit` | failed on the database suite lock held by the RLS run; rerun after it: 12 passed ([W-D12](decisions.md)) |
 | Review fix round | held-wake, route 154, idle-wake, `test:global` | 56 tests; `test:global` 177 — all passed |
+| Step 8 (frozen `b6df51b`) | held-wake, route 154, replay, idle-wake, fast-lane service, domain wiring, `test:global` | 78 tests + 177 global passed; replay: `sent` 391 ms after `on` (Meta's send at 314 ms) |
 
 Skipped by the user, with the risk given at the pick: the 492-file selection (`pnpm ci:local --selected` / `pnpm
 test:select --run`) — another test reaching the three changed files not rerun, low; `test:rls-role:changed` after the

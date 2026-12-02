@@ -9,7 +9,7 @@
 | Opened | 2026-12-01 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Count a tap on a broadcast quick reply as a tap, not a reply (F2: broadcast taps always 0) |
 | Drop placed | 2026-12-01 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/04a8895c-85dd-5ae7-b331-fc8d3f257ccb/scratchpad/f2-brief |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-12-01 · planning → implementing · — · Claude
+- 2026-12-02 · implementing → done · — · Claude

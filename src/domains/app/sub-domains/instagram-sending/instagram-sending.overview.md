@@ -61,7 +61,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   rows per account made at the pick; the turn, lease, box, the slow lane's day count and test claim and stored
   estimate (S29), the fast lane's `sending_count`, and the lane's **error stop** only. Guarded updates: a stronger stop
   wins; a turn is claimed only while the lane is not `working` and the ticket's turn is the lane's (never two turns);
-  a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
+  a release only by its own turn. A wake or an ended stop marks the slow, reply and broadcast lanes due now but leaves
+  the fast lane with no `next_run_at` — it never takes a turn, so a `now()` there would read as a late lane for ever
+  (fix-fast-lane-next-run F4). `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
   conversation is released — or, with no contact (fix-instagram-access-wake F3), the account's due waiting fast

@@ -41,7 +41,7 @@ comment-trace → automation-test → routing-guard → support-diagnostics; met
 | R4 | Support diagnostics — routes-final § 4 (SD1–SD4, SDC1–SDC3): route 4 | sub-domain | R1, R3 | `/be-build-requirement` | AC-10 | Claude | done |
 | R5 | Meta fixes F1–F3 — routes-final § 5 (MF1–MF4, MFC1–MFC5) | background | — | `/be-build-requirement` | AC-7, AC-8, AC-9 | Claude | done |
 | R6 | Flow — a comment that misses is explained by the trace; a 2534037 refusal opens the problem and shows in diagnostics | flow | R1–R5 | `/be-build-requirement` (flow e2e) | AC-1, AC-5, AC-10 | Claude | done |
-| R7 | Close — gates on the reachable tests, application-role, SonarQube, pre-merge review, acceptance, frontend route map, test report; done → frozen → one push | verify | R1–R6 | the Close gates | AC-11 | Claude | open |
+| R7 | Close — gates on the reachable tests, application-role, SonarQube, pre-merge review, acceptance, frontend route map, test report; done → frozen → one push | verify | R1–R6 | the Close gates | AC-11 | Claude | done |
 
 ### 5b. Row details — what each row builds, and when it is done
 

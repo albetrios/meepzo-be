@@ -9,7 +9,7 @@
 | Opened | 2026-12-02 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Every automation miss gets a reason: a per-comment trace and a test button, a guard for Meta's Business Agent owning conversations, support diagnostics, and three Meta-side fixes (insight and story metric names, the message_edit subscription) |
 | Drop placed | 2026-12-02 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/never-silent-intake/BRIEF.md |
@@ -23,3 +23,4 @@
 - 2026-12-02 · planning → ready-for-approval · — · Claude
 - 2026-12-02 · ready-for-approval → approved · — · Claude
 - 2026-12-02 · approved → implementing · — · Claude
+- 2026-12-02 · implementing → done · — · Claude

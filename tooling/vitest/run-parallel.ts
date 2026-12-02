@@ -21,7 +21,7 @@
  * `tooling/ci/coverage-thresholds.json`.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { LANES, type Lane } from '@tooling/vitest/lanes.js';
+import { LANES, type Lane, runLanesInOrder } from '@tooling/vitest/lanes.js';
 import {
   recordGreenCheck,
   type StampCheck,
@@ -197,22 +197,23 @@ async function main(): Promise<void> {
 
   // The tree is hashed before any test starts, so an edit made during the run is never credited.
   const tree = workingTreeHash(process.cwd());
-  const startedAt = new Date().toISOString();
-  for (const lane of LANES) {
-    const laneResults = await runLane(lane);
-    results.push(...laneResults);
-    if (laneResults.some((result) => result.code !== 0)) {
-      break;
-    }
-    recordGreenCheck({
-      cwd: process.cwd(),
-      tree,
-      check: `tests:${lane.name}` as StampCheck,
-      scope: 'full',
-      command: 'pnpm test',
-      startedAt,
-    });
-  }
+  await runLanesInOrder({
+    lanes: LANES,
+    runLane: async (lane) => {
+      const laneResults = await runLane(lane);
+      results.push(...laneResults);
+      return laneResults.some((result) => result.code !== 0) ? 'failed' : 'green';
+    },
+    recordGreen: (lane, startedAt) =>
+      recordGreenCheck({
+        cwd: process.cwd(),
+        tree,
+        check: `tests:${lane.name}` as StampCheck,
+        scope: 'full',
+        command: 'pnpm test',
+        startedAt,
+      }),
+  });
 
   const overallMs = performance.now() - overallStart;
 

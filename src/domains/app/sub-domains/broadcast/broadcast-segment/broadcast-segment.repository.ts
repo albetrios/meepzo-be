@@ -43,7 +43,7 @@ import {
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
@@ -667,11 +667,14 @@ export class BroadcastSegmentRepository {
     await this.db().execute(
       sql`SET LOCAL statement_timeout = ${sql.raw(String(Math.trunc(statementTimeoutMilliseconds)))}`,
     );
-    const chatOpenSince = sql`now() - make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}::double precision)`;
+    const chatOpen = contactChatWindowOpenSql({
+      lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+      adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+    });
     const rows = await this.db()
       .select({
         matched: sql<number>`count(*)::int`,
-        can_receive_now: sql<number>`(count(*) FILTER (WHERE ${contact_activities.last_direct_message_received_at} >= ${chatOpenSince}))::int`,
+        can_receive_now: sql<number>`(count(*) FILTER (WHERE ${chatOpen}))::int`,
         counted_at: sql<string>`now()`,
       })
       .from(contacts)

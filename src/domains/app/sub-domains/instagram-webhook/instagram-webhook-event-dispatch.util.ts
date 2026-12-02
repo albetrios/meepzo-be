@@ -1,4 +1,7 @@
-import { parseBroadcastButtonPayload } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient-button-payload.util.js';
+import {
+  type BroadcastButtonPayload,
+  parseBroadcastButtonPayload,
+} from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient-button-payload.util.js';
 import type { ChannelInboundEventKind } from '@/domains/app/app.channel-ports.js';
 import { AUTOMATION_REF_CODE_MAX_LENGTH } from '@/domains/app/sub-domains/automation/automation.constants.js';
 import { CONTACT_USERNAME_MAX_LENGTH } from '@/domains/app/sub-domains/contact/contact.constants.js';
@@ -82,7 +85,8 @@ interface CommentDispatchFields {
  * - `postback` — `handleButtonClick` with our payload's two public ids (`button: null` for a
  *   payload this engine never sent) and the message the button was on (`messagePublicId`, when
  *   the payload names it); a broadcast message's button (`<brc_…>::<igm_…>`, § 7.A.10) carries
- *   `broadcastPublicId` and its message instead;
+ *   `broadcastPublicId` and its message instead — a `message` whose quick reply carries that
+ *   payload is the same tap and dispatches as this `postback` (fix-broadcast-quick-reply-taps);
  * - `starter_question` — `handleButtonClick` with the question's text;
  * - `referral` — `handleButtonClick` with the link's `ref` code or the ad's id, and the message it
  *   rode on (`carriedMessage`) for the match to fall back to;
@@ -292,7 +296,32 @@ function readComment({
   };
 }
 
-/** A stored message, story reply or mention, or shared post. */
+/**
+ * A tap on a broadcast message's button — a postback's payload, or a quick reply's, which Meta
+ * delivers as a message (fix-broadcast-quick-reply-taps Q-D3): the broadcast's and the message's
+ * ids, no run.
+ */
+function broadcastTapDispatch({
+  contactInstagramUserId,
+  broadcastButton,
+}: {
+  contactInstagramUserId: string;
+  broadcastButton: BroadcastButtonPayload;
+}): InstagramWebhookEventDispatch {
+  return {
+    inboundKind: 'postback',
+    contactInstagramUserId,
+    button: null,
+    messagePublicId: broadcastButton.messagePublicId,
+    broadcastPublicId: broadcastButton.broadcastPublicId,
+  };
+}
+
+/**
+ * A stored message, story reply or mention, or shared post. A message whose quick reply carries a
+ * broadcast button's `<brc_…>::<igm_…>` is her tap on that button, read as the postback a button
+ * tap is (§ 7.A.10) — her `taps`, never her reply (fix-broadcast-quick-reply-taps Q-D3).
+ */
 function readMessage({
   inboundKind,
   payload,
@@ -304,6 +333,13 @@ function readMessage({
 }): InstagramWebhookEventDispatch {
   const message = asMetaObject(readMessagingItem(payload).message);
   if (message === null) throw invalidPayload('message_missing');
+  const carried = readCarriedMessage(message);
+  if (inboundKind === 'message' && carried.quickReplyPayload !== null) {
+    const broadcastButton = parseBroadcastButtonPayload(carried.quickReplyPayload);
+    if (broadcastButton !== null) {
+      return broadcastTapDispatch({ contactInstagramUserId, broadcastButton });
+    }
+  }
   let storyId: string | null = null;
   if (inboundKind === 'story_reply') {
     storyId = requireInstagramId({
@@ -316,7 +352,7 @@ function readMessage({
   return {
     inboundKind,
     contactInstagramUserId,
-    ...readCarriedMessage(message),
+    ...carried,
     storyId,
     sharedMediaId:
       inboundKind === 'shared_post'
@@ -366,13 +402,7 @@ function readPostback({
   }
   const broadcastButton = parseBroadcastButtonPayload(buttonPayload);
   if (broadcastButton !== null) {
-    return {
-      inboundKind: 'postback',
-      contactInstagramUserId,
-      button: null,
-      messagePublicId: broadcastButton.messagePublicId,
-      broadcastPublicId: broadcastButton.broadcastPublicId,
-    };
+    return broadcastTapDispatch({ contactInstagramUserId, broadcastButton });
   }
   const parts = buttonPayload.split(BUTTON_PAYLOAD_SEPARATOR);
   const messagePublicId = parts.length === 3 ? (parts[2] ?? null) : null;

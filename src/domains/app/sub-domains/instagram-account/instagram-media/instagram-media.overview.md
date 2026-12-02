@@ -25,8 +25,9 @@ IA17), in two halves:
   `last_comment_at`; D40) and a Live's end (`recordLiveEnded` — `live_ended_at`); erased per account
   by `deleteForAccount` on Meta's data deletion and the team delete. The repository also holds the
   missed-comment sweep's due-date reads (fix-dm-engine-hardening R14, IA1–IA2): `listCommentChecksDue`
-  (retention scope, `app.instagram_accounts.next_comment_check_at` passed, connected accounts of live
-  organizations), `claimCommentChecks` (`FOR UPDATE SKIP LOCKED`, next check 30 minutes on),
+  (retention scope, `app.instagram_accounts.next_comment_check_at` passed, accounts of live
+  organizations with `isConnected` — a not-connected one is listed so the sweep moves it on,
+  fix-automation-leftovers L-D9), `claimCommentChecks` (`FOR UPDATE SKIP LOCKED`, next check 30 minutes on),
   `listCommentCheckGaps` and `bringCommentChecksForward` (the webhook gap: the account and its watched
   posts due now).
 

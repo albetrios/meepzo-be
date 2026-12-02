@@ -21,7 +21,7 @@ import {
   assertTeamOrganization,
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import {
   type InstagramOutgoingMessage,
   type InstagramSenderAction,
@@ -233,11 +233,15 @@ function membershipRequiredError(): ForbiddenError {
   return new ForbiddenError('errors:forbidden').withReason('membership_required');
 }
 
-/** Her window's end at her last DM, story reply or tap (I-D12), or `null` when she never wrote. */
-function windowEndOf(lastReceivedAt: Date | null): Date | null {
-  return lastReceivedAt === null
-    ? null
-    : new Date(lastReceivedAt.getTime() + CONTACT_CHAT_WINDOW_MS);
+/**
+ * Her window's end (I-D12): her last DM, story reply or tap + 24 h, or her ad-started first message +
+ * 7 days (feat-automation-health AW3), or `null` when she never wrote.
+ */
+function windowEndOf(conversation: InstagramConversationViewRow): Date | null {
+  return contactChatWindowEndsAt({
+    lastDirectMessageReceivedAt: conversation.last_direct_message_received_at,
+    adConversationStartedAt: conversation.ad_conversation_started_at,
+  });
 }
 
 /**
@@ -802,6 +806,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         contactId: input.contactId,
         counts: { replies_received: 1 },
       });
+      await this.countAutomationReply({ input, conversation, messages });
     }
     const change: InstagramConversationChange = isReaction
       ? {}
@@ -1546,6 +1551,39 @@ export class InstagramConversationMessageService implements InstagramConversatio
   }
 
   /**
+   * Her message right after an automation's DM is that automation's `replied` (feat-automation-health
+   * AO2), in the intake's commit — nothing when the conversation's last message was not an
+   * automation's.
+   */
+  private async countAutomationReply({
+    input,
+    conversation,
+    messages,
+  }: {
+    input: RecordInboundConversationMessageInput;
+    conversation: { id: number; last_message_sender_type: string; last_message_at: Date };
+    messages: InstagramConversationMessageRepository;
+  }): Promise<void> {
+    if (this.dependencies.dayCounts === undefined) return;
+    if (conversation.last_message_sender_type !== 'automation') return;
+    const automationId = await messages.findNewestAutomationId({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      lastMessageAt: conversation.last_message_at,
+    });
+    if (automationId === null) return;
+    await this.dependencies.dayCounts({
+      databaseHandle: input.databaseHandle,
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId: input.contactId,
+      automationId,
+      counts: {},
+      outcomes: [{ outcome: 'replied', reason: '' }],
+    });
+  }
+
+  /**
    * A team reply answering her (she wrote last) is one response on the account's day, timed from
    * her newest message (feat-instagram-insights AN1, WC-4) — in the reply's commit.
    */
@@ -1693,7 +1731,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
   /** `409 instagram_conversation_window_closed` unless her 24-hour window is open. */
   private assertWindowOpen(conversation: InstagramConversationViewRow): void {
     if (!isWindowOpen(conversation)) {
-      throw windowClosedError(windowEndOf(conversation.last_direct_message_received_at));
+      throw windowClosedError(windowEndOf(conversation));
     }
   }
 
@@ -1749,8 +1787,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
 function isWindowOpen(conversation: InstagramConversationViewRow): boolean {
   return isInstagramChatWindowOpen({
     lastDirectMessageReceivedAt: conversation.last_direct_message_received_at,
+    adConversationStartedAt: conversation.ad_conversation_started_at,
     now: new Date(),
-    windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
   });
 }
 

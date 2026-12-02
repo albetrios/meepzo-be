@@ -2,6 +2,7 @@ import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { ChannelAccountChannel } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
+import type { AutomationOutcomeCount } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.types.js';
 
 /**
  * The app kernel's channel seams (feat-instagram-dm-sending routes-final § 4 AU35, rev 3 — P48, P50):
@@ -308,6 +309,12 @@ export interface AnalyticsDayCountAdd {
   /** The run whose post to copy when `instagramMediaId` is not given (its `trigger_instagram_media_id`). */
   automationRun?: { id: number; startedAt: Date } | null | undefined;
   counts: Partial<AnalyticsDayCountValues>;
+  /**
+   * The automation's outcomes this commit records (feat-automation-health AO3) — written to
+   * `app.automation_outcome_day_counts` in the same transaction; counted only with an
+   * `automationId` (AO4).
+   */
+  outcomes?: readonly AutomationOutcomeCount[] | undefined;
 }
 
 /**

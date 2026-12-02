@@ -180,6 +180,7 @@ export interface InstagramWebhookIntakeServices {
     | 'lockInboundContact'
     | 'recordInboundContactEvent'
     | 'recordContactOptOut'
+    | 'recordContactAdConversation'
     | 'findLiveContactByUsername'
   >;
   instagramMediaService: Pick<
@@ -1272,6 +1273,19 @@ async function runEventTransaction({
           occurredAt: prepared.occurredAt,
           username: isComment ? dispatch.username : null,
         });
+        if (
+          dispatch.inboundKind === 'referral' &&
+          dispatch.adId !== null &&
+          dispatch.carriedMessage !== null
+        ) {
+          // feat-automation-health AW2: her first message after an ad — the 7-day window's start.
+          await services.contactService.recordContactAdConversation({
+            databaseHandle,
+            organizationId,
+            contactId: recorded.contact.id,
+            occurredAt: prepared.occurredAt,
+          });
+        }
         const decided = await decideAfterContact({ context, prepared, databaseHandle, recorded });
         // Her comment into the comment inbox (WC-1) — matched or not, after the engine.
         await recordCommentRow({

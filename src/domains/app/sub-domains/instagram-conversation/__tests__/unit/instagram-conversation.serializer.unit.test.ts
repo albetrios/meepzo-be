@@ -42,6 +42,7 @@ function buildRow(
     channel_account_public_id: 'cha_abcdefghij0123456789k',
     taken_by_membership_public_id: 'mem_abcdefghij0123456789k',
     last_direct_message_received_at: at,
+    ad_conversation_started_at: null,
     last_message_kind: 'text',
     contact_instagram_user_id: '17841400000000001',
     ...overrides,

@@ -7,6 +7,7 @@ import type { ContactService } from './contact.service.js';
 import { createContactController } from './contact.controller.js';
 import {
   contactActivityQueryDto,
+  contactAutomationOutcomesQueryDto,
   contactBulkActionBodyDto,
   contactIdParamsDto,
   emptyContactActionBodyDto,
@@ -133,6 +134,22 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
         },
       },
       controller.listContactActivity,
+    );
+    zodApplication.get<{ Params: { contact_id: string } }>(
+      '/contacts/:contact_id/automation-outcomes',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_READ)],
+        schema: {
+          summary: "Show why a contact did or didn't get each automation's DM",
+          description:
+            "Why one contact did — or didn't — get each automation's message: her runs (triggered), the automation messages that ended (sent, unknown — Instagram did not answer and it may have arrived, skipped, failed or expired, with the reason), her messages ignored (the run did not start, with the reason) and her comments an automation ignored, newest first, at most 100 entries (is_truncated when more were found; no paging). Each entry: at, automation (id and name, or null when no automation matched), outcome, reason, source (run, message, event or comment_log), run_id, message_type, and for a failed message meta_error (Instagram's code and subcode) and retry (is_possible, and why_not: too_old, chat_closed, final_for_person, text_refused, broadcast or already_retried — retrying stays on the failed-messages retry route). windows gives the oldest moment each source still covers (runs and comment logs about 90 days, messages about 30, ignored messages 8). Filter: automation_id (one automation's only; then ignored messages, which name no automation, are left out). Changes nothing and never calls Instagram. 400 when automation_id is not an automation id. 404 contact_not_found when it is not this organization's or was deleted. Team organizations only. Requires CONTACT_READ permission.",
+          tags: ['Contact'],
+          params: contactIdParamsDto,
+          querystring: contactAutomationOutcomesQueryDto,
+        },
+      },
+      controller.listContactAutomationOutcomes,
     );
     zodApplication.get<{ Params: { contact_id: string } }>(
       '/contacts/:contact_id/failed-messages/summary',

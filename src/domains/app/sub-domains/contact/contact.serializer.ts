@@ -1,4 +1,4 @@
-import { CONTACT_CHAT_WINDOW_MS } from './contact.constants.js';
+import { contactRowChatWindowEndsAt } from './contact-chat-window.util.js';
 import type { ContactDetailOutput, ContactOutput, ContactTagCountOutput } from './contact.types.js';
 
 /** The columns the Contact object reads: the contact's, its activity row's and two public ids. */
@@ -24,6 +24,8 @@ export interface ContactSerializableRow {
   first_seen_at: Date;
   last_message_received_at: Date;
   last_direct_message_received_at: Date | null;
+  /** Her ad-started first message (feat-automation-health AW2) — the longer window; absent → none. */
+  ad_conversation_started_at?: Date | null;
   last_message_sent_at: Date | null;
   first_message_at: Date | null;
   last_comment_at: Date | null;
@@ -111,8 +113,7 @@ export function serializeContact({
     comment_count: contact.comment_count,
     last_story_activity_at: isoOrNull(contact.last_story_activity_at),
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
-    is_chat_open:
-      lastDirect !== null && lastDirect.getTime() + CONTACT_CHAT_WINDOW_MS > now.getTime(),
+    is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };

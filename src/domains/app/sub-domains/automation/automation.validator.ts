@@ -1,3 +1,4 @@
+import type { AutomationHealthStatus } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { randomBytes } from 'node:crypto';
 import { ValidationError, type ValidationErrorItem } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
@@ -140,6 +141,7 @@ export function validateListAutomationsQuery(data: unknown): AutomationListQuery
     order: parsed.order,
     channelAccountPublicId: parsed.channel_account_id,
     statuses: (parsed.status?.split(',') ?? []) as AutomationStatus[],
+    healthStatuses: (parsed.health_status?.split(',') ?? []) as AutomationHealthStatus[],
     triggerTypes: (parsed.trigger_type?.split(',') ?? []) as AutomationTriggerType[],
   };
 }

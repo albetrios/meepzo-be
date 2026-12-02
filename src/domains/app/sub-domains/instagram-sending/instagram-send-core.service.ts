@@ -30,7 +30,7 @@ import { describeMetaGraphError } from '@/domains/app/sub-domains/channel-connec
 import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import { INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramAttachmentService } from './instagram-attachment/instagram-attachment.service.js';
 import type { InstagramOutgoingMessageService } from './instagram-outgoing-message/instagram-outgoing-message.service.js';
@@ -2849,22 +2849,22 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       return new Date(commentAt.getTime() + INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS);
     }
     if (message.channel !== 'direct') return null;
-    const lastHers = await this.untilSaved({
+    const windowFacts = await this.untilSaved({
       context,
       what: 'chat window',
       callback: () =>
         withAppDatabaseContext({
           scope: target.scope,
           callback: () =>
-            new InstagramOutgoingMessageRepository().findLastDirectMessageReceivedAt({
+            new InstagramOutgoingMessageRepository().findChatWindowFacts({
               organizationId: target.organizationId,
               contactId: message.contact_id,
             }),
         }),
     });
-    return lastHers === null || lastHers === undefined
-      ? new Date()
-      : new Date(lastHers.getTime() + CONTACT_CHAT_WINDOW_MS);
+    // The one window rule (feat-automation-health AW3): 24 h after her last DM, or 7 days after an
+    // ad-started first message, whichever is later.
+    return (windowFacts == null ? null : contactChatWindowEndsAt(windowFacts)) ?? new Date();
   }
 
   /**

@@ -6,7 +6,6 @@ import {
 import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { readInstagramUserProfile } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { AutomationRunRepository } from '@/domains/app/sub-domains/automation/automation-run/automation-run.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import {
   INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS,
@@ -153,8 +152,8 @@ export class InstagramFastLaneRules implements InstagramSendLaneRules {
     if (message.channel !== 'direct') return { kind: 'send' };
     const isWindowOpen = isInstagramChatWindowOpen({
       lastDirectMessageReceivedAt: lastHers,
+      adConversationStartedAt: contact.ad_conversation_started_at,
       now,
-      windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
     });
     if (isWindowOpen) return { kind: 'send' };
     return this.whenWindowClosed({ scope, key, message, triggerType, now, end });

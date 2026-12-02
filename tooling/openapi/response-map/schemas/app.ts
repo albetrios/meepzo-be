@@ -873,6 +873,306 @@ export const contactBulkActionResultExample = {
   is_queued: true,
 };
 
+// feat-automation-health routes 5–6 (§ 2.6): an automation's health — all null while not live.
+export const automationHealthSummarySchema = {
+  type: 'object',
+  properties: {
+    status: { type: ['string', 'null'], enum: ['healthy', 'degraded', 'stopped', null] },
+    reason: { type: ['string', 'null'] },
+    since: { type: ['string', 'null'], format: 'date-time' },
+  },
+};
+
+// feat-automation-health routes 3–4 (§ 2.6 Health problem) — mirrors serializeHealthProblem.
+export const healthProblemSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    subject: { type: 'string', enum: ['automation', 'instagram_account', 'channel_connection'] },
+    kind: { type: 'string' },
+    automation: {
+      type: ['object', 'null'],
+      properties: { id: { type: 'string' }, name: { type: 'string' } },
+    },
+    channel_account_id: { type: ['string', 'null'] },
+    channel_connection_id: { type: ['string', 'null'] },
+    detail: { type: 'object', additionalProperties: true },
+    opened_at: { type: 'string', format: 'date-time' },
+    last_seen_at: { type: 'string', format: 'date-time' },
+    resolved_at: { type: ['string', 'null'], format: 'date-time' },
+    notified_at: { type: ['string', 'null'], format: 'date-time' },
+    is_open: { type: 'boolean' },
+  },
+};
+
+export const healthProblemExample = {
+  id: 'hlpr_q4w7e1r5t6y0uk3j9x2m8',
+  subject: 'automation',
+  kind: 'delivery_failing',
+  automation: { id: 'aut_k3j9x2m8q4w7e1r5t6y0u', name: 'Price list' },
+  channel_account_id: 'cha_m8q4w7e1r5t6y0uk3j9x2',
+  channel_connection_id: null,
+  detail: { settled_count: 40, failed_count: 14 },
+  opened_at: '2026-12-01T09:15:00.000Z',
+  last_seen_at: '2026-12-01T10:15:00.000Z',
+  resolved_at: null,
+  notified_at: '2026-12-01T09:15:02.000Z',
+  is_open: true,
+};
+
+export const healthProblemTotalsMetaProperty = {
+  totals: {
+    type: 'object',
+    properties: {
+      healthy: { type: 'integer', minimum: 0 },
+      degraded: { type: 'integer', minimum: 0 },
+      stopped: { type: 'integer', minimum: 0 },
+    },
+  },
+};
+
+const reasonCountSchema = {
+  type: 'object',
+  properties: {
+    total: { type: 'integer', minimum: 0 },
+    by_reason: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { reason: { type: 'string' }, count: { type: 'integer', minimum: 0 } },
+      },
+    },
+  },
+};
+
+const funnelSchema = {
+  type: 'object',
+  properties: {
+    triggered: { type: 'integer', minimum: 0 },
+    ignored: reasonCountSchema,
+    sent: { type: 'integer', minimum: 0 },
+    unknown: { type: 'integer', minimum: 0 },
+    skipped: reasonCountSchema,
+    failed: reasonCountSchema,
+    expired: reasonCountSchema,
+    replied: { type: 'integer', minimum: 0 },
+  },
+};
+
+// feat-automation-health route 4 (§ 2.6 Automation health) — mirrors getAutomationHealth.
+export const automationHealthSchema = {
+  type: 'object',
+  properties: {
+    status: {
+      type: 'object',
+      properties: {
+        health_status: { type: ['string', 'null'], enum: ['healthy', 'degraded', 'stopped', null] },
+        health_reason: { type: ['string', 'null'] },
+        health_since: { type: ['string', 'null'], format: 'date-time' },
+        last_delivered_at: { type: ['string', 'null'], format: 'date-time' },
+        last_failed_at: { type: ['string', 'null'], format: 'date-time' },
+      },
+    },
+    funnel: {
+      type: 'object',
+      properties: { today: funnelSchema, last_7_days: funnelSchema, last_30_days: funnelSchema },
+    },
+    open_problems: { type: 'array', items: healthProblemSchema },
+  },
+};
+
+const funnelExample = {
+  triggered: 120,
+  ignored: { total: 8, by_reason: [{ reason: 'once_per_post', count: 8 }] },
+  sent: 100,
+  unknown: 2,
+  skipped: { total: 4, by_reason: [{ reason: 'window_closed', count: 4 }] },
+  failed: { total: 6, by_reason: [{ reason: 'too_fast', count: 6 }] },
+  expired: { total: 0, by_reason: [] },
+  replied: 41,
+};
+
+export const automationHealthExample = {
+  status: {
+    health_status: 'degraded',
+    health_reason: 'delivery_failing',
+    health_since: '2026-12-01T09:15:00.000Z',
+    last_delivered_at: '2026-12-01T10:12:40.000Z',
+    last_failed_at: '2026-12-01T10:13:05.000Z',
+  },
+  funnel: { today: funnelExample, last_7_days: funnelExample, last_30_days: funnelExample },
+  open_problems: [healthProblemExample],
+};
+
+// feat-automation-health route 7 (§ 3.6 Instagram account health) — mirrors getAccountHealth.
+export const instagramAccountHealthSchema = {
+  type: 'object',
+  properties: {
+    channel_account_id: { type: 'string' },
+    connection: { type: 'object', additionalProperties: true },
+    permissions: {
+      type: 'object',
+      properties: {
+        granted: { type: 'array', items: { type: 'string' } },
+        needed: { type: 'array', items: { type: 'string' } },
+        missing: { type: 'array', items: { type: 'string' } },
+        fix: { type: ['string', 'null'], enum: ['reconnect', null] },
+      },
+    },
+    webhooks: { type: 'object', additionalProperties: true },
+    message_access: {
+      type: 'object',
+      properties: {
+        state: { type: 'string' },
+        checked_at: { type: ['string', 'null'], format: 'date-time' },
+      },
+    },
+    sending: { type: ['object', 'null'], additionalProperties: true },
+    meta_usage: {
+      type: 'object',
+      properties: {
+        percent: { type: 'integer', minimum: 0, maximum: 100 },
+        band: { type: 'string', enum: ['normal', 'slow', 'wait'] },
+        wait_until: { type: ['string', 'null'], format: 'date-time' },
+      },
+    },
+    meta_state: {
+      type: ['object', 'null'],
+      properties: {
+        stop_reason: { type: 'string' },
+        until: { type: ['string', 'null'], format: 'date-time' },
+      },
+    },
+    open_problems: { type: 'array', items: healthProblemSchema },
+  },
+};
+
+export const instagramAccountHealthExample = {
+  channel_account_id: 'cha_m8q4w7e1r5t6y0uk3j9x2',
+  connection: {
+    status: 'connected',
+    status_changed_at: '2026-11-20T08:00:00.000Z',
+    token_expires_at: null,
+    token_expires_in_days: null,
+    last_checked_at: '2026-12-01T03:10:00.000Z',
+    last_check_error: null,
+  },
+  permissions: {
+    granted: ['instagram_basic', 'instagram_manage_comments', 'instagram_manage_messages'],
+    needed: ['instagram_basic', 'instagram_manage_comments', 'instagram_manage_messages'],
+    missing: [],
+    fix: null,
+  },
+  webhooks: {
+    subscribed_at: '2026-11-20T08:01:00.000Z',
+    last_event_received_at: '2026-12-01T09:55:00.000Z',
+    messages_webhook_seen_at: '2026-12-01T09:00:00.000Z',
+    messages_webhook_missing_at: null,
+    silent_since: null,
+  },
+  message_access: { state: 'on', checked_at: '2026-11-20T08:02:00.000Z' },
+  sending: null,
+  meta_usage: { percent: 12, band: 'normal', wait_until: null },
+  meta_state: null,
+  open_problems: [],
+};
+
+// feat-automation-health routes 1–2 (§ 1.6 Automation outcomes) — mirrors serializeAutomationOutcomes.
+export const automationOutcomesSchema = {
+  type: 'object',
+  properties: {
+    entries: {
+      type: 'array',
+      maxItems: 100,
+      items: {
+        type: 'object',
+        properties: {
+          at: { type: 'string', format: 'date-time' },
+          automation: {
+            type: ['object', 'null'],
+            properties: { id: { type: 'string' }, name: { type: 'string' } },
+          },
+          outcome: {
+            type: 'string',
+            enum: [
+              'triggered',
+              'ignored',
+              'sent',
+              'unknown',
+              'skipped',
+              'failed',
+              'expired',
+              'replied',
+            ],
+          },
+          reason: { type: ['string', 'null'] },
+          source: { type: 'string', enum: ['run', 'message', 'event', 'comment_log'] },
+          run_id: { type: ['string', 'null'] },
+          message_type: { type: ['string', 'null'] },
+          meta_error: {
+            type: ['object', 'null'],
+            properties: {
+              code: { type: ['integer', 'null'] },
+              subcode: { type: ['integer', 'null'] },
+            },
+          },
+          retry: {
+            type: ['object', 'null'],
+            properties: {
+              is_possible: { type: 'boolean' },
+              why_not: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    is_truncated: { type: 'boolean' },
+    windows: {
+      type: 'object',
+      properties: {
+        runs_from: { type: 'string', format: 'date-time' },
+        messages_from: { type: 'string', format: 'date-time' },
+        events_from: { type: 'string', format: 'date-time' },
+        comment_logs_from: { type: 'string', format: 'date-time' },
+      },
+    },
+  },
+};
+
+export const automationOutcomesExample = {
+  entries: [
+    {
+      at: '2026-12-01T09:14:05.000Z',
+      automation: { id: 'aut_k3j9x2m8q4w7e1r5t6y0u', name: 'Price list' },
+      outcome: 'failed',
+      reason: 'too_fast',
+      source: 'message',
+      run_id: 'run_p0o9i8u7y6t5r4e3w2q1a',
+      message_type: 'opening_message',
+      meta_error: { code: 4, subcode: 2207051 },
+      retry: { is_possible: true, why_not: null },
+    },
+    {
+      at: '2026-12-01T09:14:02.000Z',
+      automation: { id: 'aut_k3j9x2m8q4w7e1r5t6y0u', name: 'Price list' },
+      outcome: 'triggered',
+      reason: null,
+      source: 'run',
+      run_id: 'run_p0o9i8u7y6t5r4e3w2q1a',
+      message_type: null,
+      meta_error: null,
+      retry: null,
+    },
+  ],
+  is_truncated: false,
+  windows: {
+    runs_from: '2026-09-02T09:20:00.000Z',
+    messages_from: '2026-11-01T09:20:00.000Z',
+    events_from: '2026-11-23T09:20:00.000Z',
+    comment_logs_from: '2026-09-02T09:20:00.000Z',
+  },
+};
+
 // Routes 25 and 36 (3.A.6 Failed messages summary) — mirrors serializeFailedMessagesSummary.
 export const failedMessagesSummarySchema = {
   type: 'object',
@@ -1115,6 +1415,7 @@ export const automationSchema = {
     is_hide_comment_after_direct_message_enabled: { type: 'boolean' },
     steps: { type: 'object', description: 'hello, follow, email, phone, messages[], tags' },
     stopped_reason: { type: 'string', nullable: true },
+    health: automationHealthSummarySchema,
     stopped_at: { type: 'string', format: 'date-time', nullable: true },
     cancelled_before_at: { type: 'string', format: 'date-time', nullable: true },
     counts: automationCountsSchema,
@@ -1171,6 +1472,7 @@ export const automationExample = {
     tags: { on: true, list: ['guide'] },
   },
   stopped_reason: null,
+  health: { status: 'healthy', reason: null, since: '2026-12-01T09:00:00.000Z' },
   stopped_at: null,
   cancelled_before_at: null,
   counts: {
@@ -1198,6 +1500,7 @@ export const automationListRowSchema = {
     status: { type: 'string', enum: [...AUTOMATION_STATUSES] },
     trigger_type: { type: 'string', enum: [...AUTOMATION_TRIGGER_TYPES] },
     stopped_reason: { type: 'string', nullable: true },
+    health: automationHealthSummarySchema,
     runs_started: { type: 'integer', minimum: 0 },
     tapped_percent: { type: 'number', nullable: true },
     last_triggered_at: { type: 'string', format: 'date-time', nullable: true },
@@ -1213,6 +1516,7 @@ export const automationListRowExample = {
   status: 'live',
   trigger_type: 'comment',
   stopped_reason: null,
+  health: { status: 'healthy', reason: null, since: '2026-12-01T09:00:00.000Z' },
   runs_started: 1300,
   tapped_percent: 51,
   last_triggered_at: '2026-11-21T09:00:00.000Z',

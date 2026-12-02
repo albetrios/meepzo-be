@@ -50,7 +50,7 @@ are small, so they run in order R1 → R2 → R3 → R4 (Close).
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | The window's real end for "closing" (L-D5): one SQL closing condition beside the rule's other SQL forms, used by the notice's organization read and route 155's filter; the key's start from the window that ends last (L-D6); the first read across organizations looks back 7 days (L-D7); one 2-hour lead (L-D8); TSDoc and the instagram-conversation overview | background + route behaviour | — | `/be-build-requirement` | AC-1–AC-6 | done |
 | R2 | The sweep moves a due, not-connected account forward one cadence (L-D9): the due listing also returns due not-connected accounts (a deleted organization still left out, L-D11), the per-organization step claims the connected ones and moves the others forward, and the run's counts say how many it moved; TSDoc and the overview | background | — | `/be-build-requirement` | AC-7, AC-8 | done |
-| R3 | `idx_health_problems_automation` partial (L-D12): the schema and a new append-only migration with its safety note | table (index only) | — | the schema-change chain (`be-sql-design-guard`, `be-db-migration-maintainer`) | AC-9 | open |
+| R3 | `idx_health_problems_automation` partial (L-D12): the schema and a new append-only migration with its safety note | table (index only) | — | the schema-change chain (`be-sql-design-guard`, `be-db-migration-maintainer`) | AC-9 | done |
 | R4 | Close: the gates on the reachable tests, the application-role tests, SonarQube, the pre-merge review, `plans/acceptance.md`, `AS-BUILT.md`, the test report; done → frozen → one push | verify | R1–R3 | the Close gates | AC-10 | open |
 
 ## 6. Requirements index

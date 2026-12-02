@@ -96,8 +96,11 @@ export const health_problems = appSchema
         table.opened_at.desc(),
         table.id,
       ),
-      // An automation's problems (route 4) and its key's CASCADE.
-      index('idx_health_problems_automation').on(table.organization_id, table.automation_id),
+      // An automation's problems (route 4) and its key's CASCADE — automation rows only
+      // (fix-automation-leftovers L-D12).
+      index('idx_health_problems_automation')
+        .on(table.organization_id, table.automation_id)
+        .where(sql`${table.automation_id} IS NOT NULL`),
       // The account's and the connection's keys' CASCADE (and route 7's read).
       index('idx_health_problems_channel_account')
         .on(table.organization_id, table.channel_account_id)

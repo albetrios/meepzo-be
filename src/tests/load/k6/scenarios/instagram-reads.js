@@ -89,12 +89,12 @@ export function setup() {
   if (![VUS, ITERATIONS].every((value) => Number.isInteger(value) && value > 0)) {
     throw new Error('VUS and ITERATIONS must be positive integers');
   }
-  const account = listOf('/app/social/channel-accounts').find(
-    (row) => row.channel === 'instagram',
-  );
+  const account = listOf('/app/social/channel-accounts').find((row) => row.channel === 'instagram');
   const ids = { accountId: account?.id };
   if (ids.accountId) {
-    ids.commentId = listOf(`/app/social/instagram/accounts/${ids.accountId}/comments?limit=1`)[0]?.id;
+    ids.commentId = listOf(
+      `/app/social/instagram/accounts/${ids.accountId}/comments?limit=1`,
+    )[0]?.id;
     ids.contactId = listOf(`/app/contacts?channel_account_id=${ids.accountId}&limit=1`)[0]?.id;
   }
   const reads = READS.filter((read) => read.needs.every((key) => Boolean(ids[key])));
@@ -102,7 +102,8 @@ export function setup() {
   if (reads.length === 0) {
     throw new Error('No Instagram account found for the load actor — seed demo data first');
   }
-  if (skipped.length > 0) console.warn(`instagram-reads: skipped (no id found): ${skipped.join(', ')}`);
+  if (skipped.length > 0)
+    console.warn(`instagram-reads: skipped (no id found): ${skipped.join(', ')}`);
   return { ids, readNames: reads.map((read) => read.name) };
 }
 

@@ -26,8 +26,28 @@ none
 
 ## Summary
 
-(written at Close)
+Four rows, lite process, backend only. **R1** narrows the test-selection escalation: `src/shared/**` became the seven folders
+other than `src/shared/constants/` plus the root files, so a constants file is judged by its importers (S-D6) — a change to
+`instagram.constants.ts` alone now selects 1,230 of 1,533 files instead of all; a narrow constants file gains more. **R2** records
+the never-silent selector miss and the constants case as fixtures in `tooling/vitest/selector-fixtures.json`, checked by
+`pnpm agent-os:check`. **R3** adds the k6 scenario for the four Instagram reads (no `package.json` script). **R4** splits
+`createAppContainer` and `getAccountHealth` under Biome's 100 lines with no behaviour change, and corrects the migration guidance:
+a partitioned table takes a `NOT VALID` CHECK; only a `NOT VALID` foreign key is refused (checked on PostgreSQL 17.10).
+
+Close (S-D5 — only the affected tests): one combined run of the files R1–R4 touch, 16 files and 156 tests green; `pnpm validate`,
+`pnpm tsdoc:check` 0/0, `pnpm agent-os:check` 0 errors, migration lint 216 files / 0 violations; `pnpm sonar:scan` as recorded in
+Verification. Acceptance: AC-1, 2, 3, 5, 6 pass; **AC-4 partial** (the k6 reads need an environment with a connected Instagram
+account).
 
 ## Standing deviations
 
-(written at Close)
+- **meepzo-fe mirror (not done, backend only — S-D3):** meepzo-fe's own test selection has the same shape; if its escalation list
+  holds a whole shared-constants folder, the same narrowing and a selector-fixtures file would follow this iteration's pattern
+  (CLAUDE.md "Same task, same pattern").
+- **AC-4 partial:** `instagram-reads.js` has never run its four reads; the first run needs a seeded or connected Instagram account
+  for the load actor's team (the local demo team has none).
+- **Older migration notes** keep the false "a partitioned table takes no NOT VALID check" reason as history (S-D7); the guidance and
+  the lint advice now say otherwise, so a new migration should not copy it.
+- **Biome warnings left (not touched here):** `automation-outcome.repository.ts` (two `useTemplate`), `automation.schema.ts`
+  (function length), `instagram-webhook-intake.processor.ts` and `rls-matrix.helper.ts` (cognitive complexity) — a later debt row.
+- **The hooks** were left out by the user (S-D4).

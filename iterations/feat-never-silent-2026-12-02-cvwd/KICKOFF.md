@@ -43,6 +43,74 @@ comment-trace → automation-test → routing-guard → support-diagnostics; met
 | R6 | Flow — a comment that misses is explained by the trace; a 2534037 refusal opens the problem and shows in diagnostics | flow | R1–R5 | `/be-build-requirement` (flow e2e) | AC-1, AC-5, AC-10 | Claude | open |
 | R7 | Close — gates on the reachable tests, application-role, SonarQube, pre-merge review, acceptance, frontend route map, test report; done → frozen → one push | verify | R1–R6 | the Close gates | AC-11 | Claude | open |
 
+### 5b. Row details — what each row builds, and when it is done
+
+Each row builds its route-review section **as written** (ditto); where agent-os cannot, it stops and asks. Paths are under
+`src/domains/app/sub-domains/`.
+
+**R1 — Automation trace** (routes-final § 1)
+
+| Part | Build |
+| --- | --- |
+| Migration | `automation_comment_logs`: `overall_status` CHECK adds `nothing_matched`; `automation_id` NOT NULL → a CHECK "null only when `nothing_matched`"; schema + constants (`AUTOMATION_COMMENT_LOG_OVERALL_STATUSES`) |
+| Engine | `automation/automation-run/automation-run.service.ts` `handleComment`: when no automation matched and the account has a live comment automation, write one `nothing_matched` log (no outcome count — no automation) |
+| Readers made null-safe | every reader of comment logs: `automation-outcome.repository.ts` (lookups), `instagram-comment.repository.ts` (comment inbox), `broadcast-segment.repository.ts` (segments), the bulk seed — a `nothing_matched` row never counts as an automation's |
+| Service | `automation-outcome/automation-trace.service.ts` (+ types, serializer): steps `received → matched → allowed → started → public_reply → opening_dm → replied`, reason → fix-key map, the 90-day window |
+| Routes | route 1 in `instagram-account/instagram-comment/`, route 2 in `contact/`: controller, DTO / validator, OpenAPI, route catalog, authorization model, i18n (en, es) for the fix keys |
+| Tests | trace service unit (every AC-1 reason); comment-log repository db (`nothing_matched` written, readers skip it); routes 1–2 integration (200, BOLA 404, team-only, 404 unknown comment) |
+| Done when | AC-1, AC-2, AC-3 pass; the comment inbox, lookups and segments tests still green |
+
+**R2 — Automation test** (routes-final § 2)
+
+| Part | Build |
+| --- | --- |
+| Read-only checks | the comment gate and start limits made callable **without locks or writes** — today `commentGate` locks her waiting runs (`lockWaitingRunsOfContact`); the test reads them plainly instead. The engine's own path is unchanged |
+| Service | `automation/automation-test.service.ts`: the engine's pure matcher (`automation-run-matching.util.ts`), `not_checked` without post or contact, `automation_not_testable` for other kinds |
+| Route | route 3 in `automation/automation.routes.ts` (`POST`, no idempotency key), DTO (exactly one of `text` / `instagram_comment_id`), OpenAPI, catalog, authorization model |
+| Tests | unit for each step state; db test "row counts before = after" (nothing written); integration (400 not testable, 404s, BOLA) |
+| Done when | AC-4 passes; the run engine's tests still green |
+
+**R3 — Routing guard** (routes-final § 3)
+
+| Part | Build |
+| --- | --- |
+| Migration | CHECKs regenerated from constants: `instagram_send_attempts.result_group`, `instagram_outgoing_messages.reason`, `automation_outcome_day_counts.reason`, `health_problems.kind`; `instagram_accounts` + `routing_owned_elsewhere_at`, `last_handoff_reason` (+ CHECK on its four values) |
+| Sending | `instagram-sending/instagram-sending.constants.ts`: 2534037 → group `conversation_owned_elsewhere`; `instagram-send-error.util.ts`: → skipped · `conversation_owned_elsewhere`; every list built from them (run skip reasons, broadcast recipient reasons) |
+| Facts | the send core's result save writes `routing_owned_elsewhere_at` on that result; the webhook classifier records a hand-off notice's time and reason, then still ignores it for automations |
+| Problem | `health-problem/`: kind `conversation_routing` (account), decide open / resolve from the account facts vs its last sent message; notification type, en / es copy, dedupe key |
+| Routes | routes 5–7 serializers and OpenAPI; the fix key |
+| Tests | error-table unit; settled reason + outcome count; facts from both sources (db); problem open → resolve (db); routes 5–7 integration |
+| Done when | AC-5, AC-6 pass (OT-1 recorded in `plans/pending-and-deferred.md`); the send-core and intake tests still green |
+
+**R4 — Support diagnostics** (routes-final § 4)
+
+| Part | Build |
+| --- | --- |
+| Service | `instagram-account/instagram-account-health/instagram-account-diagnostics.service.ts`: route 5's object + open problems + the account funnel (a new sum-by-account in the outcome repository) + the trace without text |
+| Route | route 4 beside route 5: query DTO, OpenAPI, catalog, authorization model |
+| Tests | integration: the bundle; a scan of the whole JSON for comment text, usernames and names (none); BOLA 404; team-only |
+| Done when | AC-10 passes |
+
+**R5 — Meta fixes** (routes-final § 5)
+
+| Part | Build |
+| --- | --- |
+| F1 | `instagram-insight.constants.ts`: drop `profile_views`, `website_clicks` (N-D15); test and the contract fixture |
+| F2 | `channel-connection-meta/meta-graph.client.ts`: `message_edit` in the subscribed fields; the 10-minute subscription check's expected list; a refusal of that one field recorded, the others kept |
+| F3 | `instagram-story-insight.constants.ts`: the current names; route 188's description; OpenAPI regenerated |
+| MF4 | the route 155 service's TSDoc line |
+| Tests | the metric list, the subscription list and the refusal tolerance; OT-2 recorded |
+| Done when | AC-7, AC-8 (code side), AC-9 pass |
+
+**R6 — Flow** (end-to-end)
+
+| Part | Build |
+| --- | --- |
+| Test | `app/__tests__/e2e/never-silent-flow.e2e.test.ts`: a comment that matches nothing → the trace says so; a comment that matches but whose DM Meta refuses with 2534037 → the trace names it, the funnel counts it, the account problem opens, the diagnostics show it without text; a later sent DM resolves the problem |
+| Done when | the flow is green |
+
+**R7 — Close** — as section 9; the frontend route map lists routes 1–4 and the changes to 5–7 for meepzo-fe.
+
 ## 6. Requirements index
 
 [data](plans/requirements/data.md): `data.trace-from-records`, `data.no-match-log`, `data.routing-reason`, `data.handoff-facts`,

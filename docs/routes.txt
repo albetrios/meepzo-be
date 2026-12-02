@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 250
+  Total routes: 252
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 103
+  Routes: 105
 ================================================================================
 
   — Sub Domains —
@@ -50,6 +50,7 @@ Legend:
   GET    /api/v1/app/contacts/:contact_id/automation-outcomes     200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/:contact_id/failed-messages/retry   200  req  team  PERM: contact:update
   GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts/:contact_id/trace                   200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
   GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
   GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
@@ -90,6 +91,7 @@ Legend:
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes  200  -    team  PERM: instagram-account:read
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide  200  -    team  PERM: instagram-comment:manage
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies  200  req  team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace  200  -    team  PERM: instagram-account:read
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide  200  -    team  PERM: instagram-comment:manage
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/health  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights  200  -    team  PERM: instagram-account:read
@@ -341,13 +343,13 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 250
+  Total routes    : 252
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 155
+  Perm-guarded    : 157
   Token-guarded   : 5
-  Team-only (O)   : 111
+  Team-only (O)   : 113
 
 ================================================================================
   IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required

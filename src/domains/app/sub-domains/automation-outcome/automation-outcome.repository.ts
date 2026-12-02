@@ -18,6 +18,17 @@ import {
 } from './automation-outcome.constants.js';
 import { automationOutcomeReasonCheck } from './automation-outcome.schema.js';
 import type { AutomationOutcomeCount } from './automation-outcome.types.js';
+import type { AutomationTraceLogRow, AutomationTraceMessageRow } from './automation-trace.types.js';
+
+/** A timestamp column as a `Date`, or `null`. */
+function dateOrNull(value: unknown): Date | null {
+  return value === null || value === undefined ? null : new Date(value as string);
+}
+
+/** A numeric column as a number, or `null`. */
+function numberOrNull(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
 
 /** The rows an `execute` answered, whatever the driver's shape. */
 function rowsOf<TRow>(result: unknown): TRow[] {
@@ -438,6 +449,140 @@ export class AutomationOutcomeRepository {
     `);
     const [row] = rowsOf<{ written_count: number }>(result);
     return Number(row?.written_count ?? 0);
+  }
+
+  /**
+   * The comment logs a trace reads (feat-never-silent routes-final § 1, TR2–TR5): one comment's, or
+   * one contact's, newest first, within the runs' keep time, each with its automation, run, opening
+   * message (status, reason, its last attempt's result group and Meta codes) and her last DM. A
+   * contact's read leaves out `comment_already_answered` logs (each comment once); `limit` caps it.
+   */
+  async listTraceLogs({
+    organizationId,
+    target,
+    limit,
+  }: {
+    organizationId: number;
+    target:
+      | { kind: 'comment'; instagramCommentId: string }
+      | { kind: 'contact'; contactId: number; automationId?: number | undefined };
+    limit: number;
+  }): Promise<AutomationTraceLogRow[]> {
+    const runKeep = sql.raw(`'${AUTOMATION_RUN_KEEP_DAYS} days'`);
+    const where =
+      target.kind === 'comment'
+        ? sql`l.instagram_comment_id = ${target.instagramCommentId}`
+        : sql`l.contact_id = ${target.contactId}
+            AND l.ignored_reason IS DISTINCT FROM 'comment_already_answered'
+            ${target.automationId === undefined ? sql`` : sql`AND l.automation_id = ${target.automationId}`}`;
+    const result = await this.db().execute(sql`
+      SELECT l.created_at, l.instagram_comment_id, l.instagram_media_id, l.comment_text,
+             l.comment_occurred_at, l.overall_status, l.ignored_reason, a.public_id AS automation_public_id,
+             l.automation_name, r.public_id AS run_public_id, l.public_reply_status,
+             l.public_reply_skip_reason, l.public_reply_at, l.opening_dm_status, l.opening_dm_at,
+             m.status AS message_status, m.reason AS message_reason, sa.result_group, sa.error_code,
+             sa.error_subcode, ca.last_direct_message_received_at
+      FROM app.automation_comment_logs l
+      LEFT JOIN app.automations a ON a.organization_id = l.organization_id AND a.id = l.automation_id
+      LEFT JOIN app.automation_runs r ON r.organization_id = l.organization_id
+        AND r.id = l.automation_run_id AND r.started_at = l.automation_run_started_at
+      LEFT JOIN LATERAL (
+        SELECT om.id, om.status, om.reason, om.created_at FROM app.instagram_outgoing_messages om
+        WHERE om.organization_id = l.organization_id AND om.automation_run_id = l.automation_run_id
+          AND om.automation_run_started_at = l.automation_run_started_at
+          AND om.message_type = 'opening_message'
+        ORDER BY om.created_at, om.id LIMIT 1
+      ) m ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT att.result_group, att.error_code, att.error_subcode FROM app.instagram_send_attempts att
+        WHERE att.organization_id = l.organization_id AND att.instagram_message_id = m.id
+          AND att.started_at >= m.created_at
+        ORDER BY att.started_at DESC LIMIT 1
+      ) sa ON TRUE
+      LEFT JOIN app.contact_activities ca ON ca.organization_id = l.organization_id
+        AND ca.contact_id = l.contact_id
+      WHERE l.organization_id = ${organizationId}
+        AND (${where})
+        AND l.created_at >= now() - interval ${runKeep}
+      ORDER BY l.created_at DESC, l.id DESC
+      LIMIT ${limit}
+    `);
+    return rowsOf<Record<string, unknown>>(result).map((row) => ({
+      createdAt: new Date(row.created_at as string),
+      instagramCommentId: String(row.instagram_comment_id),
+      instagramMediaId: String(row.instagram_media_id),
+      commentText: (row.comment_text as string | null) ?? null,
+      commentOccurredAt: dateOrNull(row.comment_occurred_at),
+      overallStatus: String(row.overall_status),
+      ignoredReason: (row.ignored_reason as string | null) ?? null,
+      automationPublicId: (row.automation_public_id as string | null) ?? null,
+      automationName: (row.automation_name as string | null) ?? null,
+      runPublicId: (row.run_public_id as string | null) ?? null,
+      publicReplyStatus: String(row.public_reply_status),
+      publicReplySkipReason: (row.public_reply_skip_reason as string | null) ?? null,
+      publicReplyAt: dateOrNull(row.public_reply_at),
+      openingDmStatus: String(row.opening_dm_status),
+      openingDmAt: dateOrNull(row.opening_dm_at),
+      messageStatus: (row.message_status as string | null) ?? null,
+      messageReason: (row.message_reason as string | null) ?? null,
+      resultGroup: (row.result_group as string | null) ?? null,
+      errorCode: numberOrNull(row.error_code),
+      errorSubcode: numberOrNull(row.error_subcode),
+      lastDirectMessageReceivedAt: dateOrNull(row.last_direct_message_received_at),
+    }));
+  }
+
+  /**
+   * Her automation messages outside a comment run (TR5): newest first within the messages' keep
+   * time, each with how it ended and its last attempt's result group and Meta codes.
+   */
+  async listTraceMessages({
+    organizationId,
+    contactId,
+    automationId,
+    limit,
+  }: {
+    organizationId: number;
+    contactId: number;
+    /** One automation's only (route 2's filter). */
+    automationId?: number | undefined;
+    limit: number;
+  }): Promise<AutomationTraceMessageRow[]> {
+    const messageKeep = sql.raw(`'${INSTAGRAM_MESSAGE_KEEP_DAYS} days'`);
+    const result = await this.db().execute(sql`
+      SELECT coalesce(m.sent_at, m.created_at) AS at, a.public_id AS automation_public_id, a.name AS automation_name,
+             r.public_id AS run_public_id, m.message_type, m.status, m.reason, sa.result_group,
+             sa.error_code, sa.error_subcode
+      FROM app.instagram_outgoing_messages m
+      JOIN app.automation_runs r ON r.organization_id = m.organization_id
+        AND r.id = m.automation_run_id AND r.started_at = m.automation_run_started_at
+      LEFT JOIN app.automations a ON a.organization_id = m.organization_id AND a.id = m.automation_id
+      LEFT JOIN LATERAL (
+        SELECT att.result_group, att.error_code, att.error_subcode FROM app.instagram_send_attempts att
+        WHERE att.organization_id = m.organization_id AND att.instagram_message_id = m.id
+          AND att.started_at >= m.created_at
+        ORDER BY att.started_at DESC LIMIT 1
+      ) sa ON TRUE
+      WHERE m.organization_id = ${organizationId}
+        AND m.contact_id = ${contactId}
+        AND r.trigger_type NOT IN ('comment', 'live_comment', 'ad_comment')
+        ${automationId === undefined ? sql`` : sql`AND m.automation_id = ${automationId}`}
+        AND m.created_at >= now() - interval ${messageKeep}
+      ORDER BY m.created_at DESC, m.id DESC
+      LIMIT ${limit}
+    `);
+    return rowsOf<Record<string, unknown>>(result).map((row) => ({
+      at: new Date(row.at as string),
+      automationPublicId: (row.automation_public_id as string | null) ?? null,
+      automationName: (row.automation_name as string | null) ?? null,
+      runPublicId: (row.run_public_id as string | null) ?? null,
+      messageType: String(row.message_type),
+      status: String(row.status),
+      reason: (row.reason as string | null) ?? null,
+      resultGroup: (row.result_group as string | null) ?? null,
+      errorCode: numberOrNull(row.error_code),
+      errorSubcode: numberOrNull(row.error_subcode),
+    }));
   }
 }
 

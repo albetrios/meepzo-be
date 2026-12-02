@@ -152,6 +152,22 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
       controller.listContactAutomationOutcomes,
     );
     zodApplication.get<{ Params: { contact_id: string } }>(
+      '/contacts/:contact_id/trace',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_READ)],
+        schema: {
+          summary: "Trace why a contact's comments and messages did or didn't get through",
+          description:
+            "One contact's recent traces, newest first, at most 20 entries (is_truncated when more were found; no paging), from what was stored — never guessed, never calls Instagram. A comment entry (kind comment) is that comment's step-by-step trace without its text: received, matched, allowed, started, public_reply, opening_dm and replied, each with state (passed, stopped, not_reached or unknown), reason, fix (a stable code such as check_keywords, or null) and at, plus outcome. A message entry (kind message) is one of her automation messages outside a comment run: message_type, state, reason, fix and meta_error (Instagram's code and subcode, or null). window.kept_from is how far back runs and comment logs are kept (about 90 days). Filter: automation_id (one automation's only). 400 when automation_id is not an automation id. 404 contact_not_found when it is not this organization's or was deleted. Team organizations only. Requires CONTACT_READ permission.",
+          tags: ['Contact'],
+          params: contactIdParamsDto,
+          querystring: contactAutomationOutcomesQueryDto,
+        },
+      },
+      controller.getContactTrace,
+    );
+    zodApplication.get<{ Params: { contact_id: string } }>(
       '/contacts/:contact_id/failed-messages/summary',
       {
         onRequest: [app.authenticate],

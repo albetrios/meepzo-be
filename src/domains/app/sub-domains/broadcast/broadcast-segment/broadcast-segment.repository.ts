@@ -245,6 +245,8 @@ function commentedCondition(
     FROM ${automation_comment_logs}
     WHERE ${automation_comment_logs.organization_id} = ${contacts.organization_id}
       AND ${automation_comment_logs.contact_id} = ${contacts.id}
+      -- A comment no automation matched is not counted, as before it was logged (feat-never-silent TR3).
+      AND ${automation_comment_logs.overall_status} <> 'nothing_matched'
       ${filters === undefined ? sql`` : sql`AND ${filters}`}
   ) >= ${atLeast}`;
 }

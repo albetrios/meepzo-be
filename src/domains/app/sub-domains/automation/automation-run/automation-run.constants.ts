@@ -110,8 +110,10 @@ export const AUTOMATION_COMMENT_LOG_STEP_STATUSES = [
 export type AutomationCommentLogStepStatus = (typeof AUTOMATION_COMMENT_LOG_STEP_STATUSES)[number];
 
 /**
- * A comment log's overall status: the run's open and final statuses, `cancelled` and `ignored` (no
- * run). Mirrors `chk_automation_comment_logs_overall_status`.
+ * A comment log's overall status: the run's open and final statuses, `cancelled`, `ignored` (no
+ * run) and `nothing_matched` (no automation matched the comment on an account that has a live comment
+ * automation — feat-never-silent TR3, N-D7; the only status without an automation). Mirrors
+ * `chk_automation_comment_logs_overall_status`.
  */
 export const AUTOMATION_COMMENT_LOG_OVERALL_STATUSES = [
   'started',
@@ -120,6 +122,7 @@ export const AUTOMATION_COMMENT_LOG_OVERALL_STATUSES = [
   'failed',
   'cancelled',
   'ignored',
+  'nothing_matched',
 ] as const;
 
 /** One value of {@link AUTOMATION_COMMENT_LOG_OVERALL_STATUSES}. */

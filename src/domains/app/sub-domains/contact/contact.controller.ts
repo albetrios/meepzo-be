@@ -94,6 +94,14 @@ function createContactMessageHandlers(service: ContactService) {
       });
       return successResponse({ data, request_id: getRequestIdentifier(request) });
     },
+    getContactTrace: async (request: ContactRequest, _reply: FastifyReply) => {
+      const data = await service.traceContact({
+        scope: requireOrganizationScope(request),
+        contactPublicId: contactPublicIdOf(request),
+        ...validateContactAutomationOutcomesQuery(request.query),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
     summarizeContactFailedMessages: async (request: ContactRequest, _reply: FastifyReply) => {
       const data = await service.summarizeContactFailedMessages({
         scope: requireOrganizationScope(request),

@@ -27,8 +27,10 @@ export type AutomationCommentLogChanges = PgUpdateSetSource<typeof automation_co
 /** One comment and automation log as the comment's choice writes it (AU23, AU28). */
 export interface AutomationCommentLogInsertValues {
   organizationId: number;
-  automationId: number;
-  automationName: string;
+  /** `null` only for `nothing_matched` (feat-never-silent TR3). */
+  automationId: number | null;
+  /** `null` only for `nothing_matched`. */
+  automationName: string | null;
   /** The run it started, with its start month; `null` when ignored. */
   automationRun: { id: number; startedAt: Date } | null;
   contactId: number;
@@ -38,7 +40,10 @@ export interface AutomationCommentLogInsertValues {
   commentText: string | null;
   commenterUsername: string | null;
   commenterUserId: string | null;
-  overallStatus: Extract<AutomationCommentLogOverallStatus, 'started' | 'ignored'>;
+  overallStatus: Extract<
+    AutomationCommentLogOverallStatus,
+    'started' | 'ignored' | 'nothing_matched'
+  >;
   ignoredReason: AutomationCommentLogIgnoredReason | null;
 }
 

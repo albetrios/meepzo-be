@@ -248,5 +248,7 @@
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes": 200,
   "GET /api/v1/app/health/problems": 200,
   "GET /api/v1/app/automations/:automation_id/health": 200,
-  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": 200
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": 200,
+  "GET /api/v1/app/contacts/:contact_id/trace": 200,
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": 200
 }

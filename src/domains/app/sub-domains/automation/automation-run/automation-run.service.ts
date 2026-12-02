@@ -1396,7 +1396,30 @@ export class AutomationRunService {
       mediaPublishedAt: input.mediaPublishedAt ?? null,
       text: input.text,
     });
-    if (chosen === null) return handlingResult({ outcome: 'nothing_matched' });
+    if (chosen === null) {
+      // The comment trace's record of a miss (feat-never-silent TR3, N-D7): only on an account that
+      // has a live comment automation — no automation, no outcome count.
+      if (candidates.some((candidate) => isCommentTrigger(candidate.trigger_type))) {
+        await unit.commentLogs.insertMany([
+          {
+            organizationId: unit.organizationId,
+            automationId: null,
+            automationName: null,
+            automationRun: null,
+            contactId: unit.contact.id,
+            mediaId: input.mediaId,
+            commentId: input.commentId,
+            commentOccurredAt: input.event.occurredAt,
+            commentText: input.text,
+            commenterUsername: input.commenterUsername,
+            commenterUserId: unit.contact.instagram_user_id,
+            overallStatus: 'nothing_matched',
+            ignoredReason: null,
+          },
+        ]);
+      }
+      return handlingResult({ outcome: 'nothing_matched' });
+    }
     const logOf = ({
       automation,
       run,

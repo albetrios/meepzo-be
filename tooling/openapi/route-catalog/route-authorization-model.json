@@ -480,5 +480,11 @@
   "DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id": {
     "model": "organization",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contacts/:contact_id/trace": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": {
+    "model": "organization"
   }
 }

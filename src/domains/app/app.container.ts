@@ -46,6 +46,7 @@ import { InstagramCommentRepository } from './sub-domains/instagram-account/inst
 import { InstagramMentionRepository } from './sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { InstagramMentionService } from './sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
 import { AutomationOutcomeService } from './sub-domains/automation-outcome/automation-outcome.service.js';
+import { AutomationTraceService } from '@/domains/app/sub-domains/automation-outcome/automation-trace.service.js';
 import { HealthProblemService } from './sub-domains/health-problem/health-problem.service.js';
 import { InstagramAccountHealthService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-health.service.js';
 import { InstagramAnalyticsRepository } from './sub-domains/instagram-analytics/instagram-analytics.repository.js';
@@ -792,6 +793,8 @@ function createContactServices({
           organizationId,
           target: { kind: 'contact', ...contact },
         }),
+      // Route 2 of feat-never-silent: her recent traces (TR5).
+      automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
     },
   );
   return { contactService, contactTagEventService, contactErasureSteps };

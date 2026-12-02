@@ -62,11 +62,13 @@ import {
   serializeContactTagCount,
 } from './contact.serializer.js';
 import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
+import type { AutomationContactTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
 import type {
   ContactActivityItemOutput,
   ContactActivityPageOutput,
   ContactAutomationFilterResolver,
   ContactAutomationOutcomeReader,
+  ContactAutomationTraceReader,
   ContactBulkActionFilter,
   ContactBulkActionInput,
   ContactBulkActionOutput,
@@ -144,6 +146,8 @@ export interface ContactServicePorts {
   dayCounts?: AnalyticsDayCountPort;
   /** Route 1's read (feat-automation-health AO6) — the automation outcomes' lookup. */
   automationOutcomeReader?: ContactAutomationOutcomeReader;
+  /** Route 2's read of feat-never-silent (TR5) — the automation trace. */
+  automationTraceReader?: ContactAutomationTraceReader;
 }
 
 /**
@@ -617,6 +621,57 @@ export class ContactService {
           contactId: contact.id,
           channelAccountId: contact.channelAccountId,
           instagramUserId: contact.instagramUserId,
+          automationId,
+        });
+      },
+    });
+  }
+
+  /**
+   * Her recent traces (feat-never-silent route 2, TR5): why her comments and automation messages did
+   * or did not get through, newest first, capped — read like route 1 of automation health.
+   *
+   * @remarks
+   * Algorithm: the team check, her live contact (`404 contact_not_found`), the automation filter
+   * (an `aut_…` of another organization or none matches no entry), then the trace reader. Failure
+   * modes: as above. Side effects: none. Notes: the container always wires the reader.
+   */
+  async traceContact({
+    scope,
+    contactPublicId,
+    automationPublicId,
+  }: {
+    scope: ContactCaller['scope'];
+    contactPublicId: string;
+    automationPublicId: string | undefined;
+  }): Promise<AutomationContactTraceOutput> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        assertTeamOrganizationForRead({ organization });
+        const contact = await this.contactRepository.findLiveKeyByPublicId({
+          organizationId: organization.id,
+          contactPublicId,
+        });
+        if (contact === null) throw contactNotFoundError();
+        const reader = this.ports.automationTraceReader;
+        if (reader === undefined)
+          throw new Error('contact: the automation trace reader is not wired');
+        const automationId =
+          automationPublicId === undefined
+            ? undefined
+            : ((await this.automationFilterResolver({
+                scope,
+                organizationId: organization.id,
+                automationPublicId,
+              })) ?? NO_AUTOMATION_ID);
+        return reader({
+          organizationId: organization.id,
+          contactId: contact.id,
+          contactPublicId,
           automationId,
         });
       },

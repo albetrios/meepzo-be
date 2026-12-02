@@ -1,4 +1,5 @@
 import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
+import type { AutomationContactTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
 import type {
   ChannelActivityCursor,
   ChannelInboundEventKind,
@@ -181,6 +182,18 @@ export interface ContactErasureStepInput {
  * that transaction; a throw rolls the whole erase back.
  */
 export type ContactErasureStep = (input: ContactErasureStepInput) => Promise<void>;
+
+/**
+ * Route 2's read of feat-never-silent (TR5): one contact's recent traces — the automation trace
+ * service, wired by the container like the outcome reader.
+ */
+export type ContactAutomationTraceReader = (input: {
+  organizationId: number;
+  contactId: number;
+  contactPublicId: string;
+  /** One automation's only; an `aut_…` of none answers no entry. */
+  automationId?: number | undefined;
+}) => Promise<AutomationContactTraceOutput>;
 
 /**
  * The "why did — or didn't — she get it" read (feat-automation-health route 1, AO6): her runs, her

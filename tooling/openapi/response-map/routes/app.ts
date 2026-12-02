@@ -295,6 +295,14 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapPaginated(schemas.contactActivityItemSchema, [schemas.contactActivityItemExample]),
     example: null,
   },
+  'GET /api/v1/app/contacts/{contact_id}/trace': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.automationContactTraceSchema,
+      schemas.automationContactTraceExample,
+    ),
+    example: null,
+  },
   'GET /api/v1/app/contacts/{contact_id}/automation-outcomes': {
     statusCode: 200,
     schema: wrapSuccess(schemas.automationOutcomesSchema, schemas.automationOutcomesExample),
@@ -610,6 +618,15 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     ]),
     example: null,
   },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(
+        schemas.automationCommentTraceSchema,
+        schemas.automationCommentTraceExample,
+      ),
+      example: null,
+    },
   'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes':
     {
       statusCode: 200,

@@ -123,6 +123,8 @@ export const routeQuerySchemaMap: Record<string, ZodTypeAny> = {
   'GET /api/v1/app/contact-tags': listContactTagsQueryDto,
   'GET /api/v1/app/contacts/{contact_id}/activity': contactActivityQueryDto,
   'GET /api/v1/app/contacts/{contact_id}/automation-outcomes': contactAutomationOutcomesQueryDto,
+  // feat-never-silent route 2 — the same automation_id filter.
+  'GET /api/v1/app/contacts/{contact_id}/trace': contactAutomationOutcomesQueryDto,
   'GET /api/v1/app/health/problems': listHealthProblemsQueryDto,
   // App: automations (routes-final § 3.A.8, routes 11 and 15).
   'GET /api/v1/app/automations': listAutomationsQueryDto,

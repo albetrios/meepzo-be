@@ -1,5 +1,7 @@
 import { AutomationOutcomeService } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.service.js';
 import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
+import { AutomationTraceService } from '@/domains/app/sub-domains/automation-outcome/automation-trace.service.js';
+import type { AutomationCommentTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -186,6 +188,8 @@ export interface InstagramCommentServiceDependencies {
   metaClient?: InstagramCommentMetaClient | undefined;
   /** Route 2's read (feat-automation-health AO6); absent → a fresh {@link AutomationOutcomeService}. */
   automationOutcomeService?: Pick<AutomationOutcomeService, 'lookup'> | undefined;
+  /** Route 1's trace (feat-never-silent TR1); absent → a fresh {@link AutomationTraceService}. */
+  automationTraceService?: Pick<AutomationTraceService, 'traceComment'> | undefined;
 }
 
 /**
@@ -349,6 +353,51 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
             kind: 'comment',
             channelAccountId,
             instagramCommentId: comment.instagram_comment_id,
+          },
+        });
+      },
+    });
+  }
+
+  /**
+   * Why this comment did or did not get a DM (feat-never-silent route 1, TR1–TR6): the account and
+   * the comment resolved as route 2 of automation health, then the trace from stored rows.
+   *
+   * @remarks
+   * Algorithm: the send access (`404 channel_account_not_found`), the live comment
+   * (`404 instagram_comment_not_found`), then {@link AutomationTraceService.traceComment} in the same
+   * unit. Never calls Meta. Failure modes: as above. Side effects: none.
+   */
+  async traceComment({
+    scope,
+    target,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    target: InstagramCommentTarget;
+  }): Promise<AutomationCommentTraceOutput> {
+    const access = await this.dependencies.sendAccessService.readSendAccess({
+      scope,
+      channelAccountPublicId: target.channelAccountPublicId,
+    });
+    const { organizationId, channelAccountId } = access.channelAccount;
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const comment = await new InstagramCommentRepository().findLiveViewByPublicId({
+          organizationId,
+          channelAccountId,
+          commentPublicId: target.commentPublicId,
+        });
+        if (comment === null) throw instagramCommentNotFoundError();
+        const traces = this.dependencies.automationTraceService ?? new AutomationTraceService();
+        return traces.traceComment({
+          organizationId,
+          comment: {
+            publicId: comment.public_id,
+            instagramCommentId: comment.instagram_comment_id,
+            instagramMediaId: comment.instagram_media_id,
+            text: comment.text,
+            commentedAt: new Date(comment.commented_at),
           },
         });
       },

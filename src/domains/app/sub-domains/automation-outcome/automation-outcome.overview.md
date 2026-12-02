@@ -23,6 +23,11 @@ ROUTE row R1 built it.
 - `automation-outcome.repository.ts` — the add (`addToToday`), the funnel's sums (`sumByAutomation`), the lookup's
   merged read (`listLookupRows`) and the one-time fill's rebuild (`rebuildAccountDays`)
 - `automation-outcome.service.ts` — `addAutomationOutcomeCounts` (the seam's outcome half) and the lookup
+- `automation-trace.service.ts` / `.util.ts` / `.types.ts` — the trace (feat-never-silent routes 1–2, TR1–TR6): "why did — or
+  didn't — this comment get a DM", step by step (received → matched → allowed → started → public reply → opening DM →
+  replied), each passed, stopped, not reached or unknown with a reason and a fix code; one contact's recent traces (no
+  comment text). Built only from stored rows (`listTraceLogs`, `listTraceMessages` in the repository); never writes,
+  never calls Meta. Routes in `contact/` and `instagram-account/instagram-comment/`
 - `automation-outcome.serializer.ts` / `.types.ts` — the Automation outcomes object (§ 1.6)
 - `__tests__/unit/` — the table's database suite and the reason-CHECK policy
 - `__tests__/integration/` — routes 1–2 over HTTP

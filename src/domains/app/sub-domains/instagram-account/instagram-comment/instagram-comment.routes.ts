@@ -68,6 +68,21 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
       },
       controller.listInstagramCommentAutomationOutcomes,
     );
+    zodApplication.get<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        schema: {
+          summary: "Trace why a comment did or didn't get a DM",
+          description:
+            "Why one comment did — or didn't — get the automation's DM, step by step from what was stored (never guessed, never calls Instagram): received, matched (an automation, or nothing_matched), allowed (the comment gate: own comment, thread replies off, a paused or opted-out contact, waiting for another email), started (or held by a once rule), public_reply, opening_dm (sent, skipped, failed with Instagram's reason, expired, or unknown) and replied (she wrote back after the DM). Each step: state (passed, stopped, not_reached or unknown), reason, fix (a stable code such as check_keywords or reconnect, or null) and at. outcome is the first stopped or unknown step's state, else passed. matched is unknown with reason no_record when nothing was recorded for the comment (no live comment automation then, or before 2026-12-02). window.kept_from is how far back runs and comment logs are kept (about 90 days); is_older_than_kept is true for an older comment. 404 channel_account_not_found when it is not this organization's Instagram account or was removed; 404 instagram_comment_not_found when it is not this account's comment or was deleted. Team organizations only (a personal one: 404 team_organization_required). Requires INSTAGRAM_ACCOUNT_READ permission.",
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+        },
+      },
+      controller.getInstagramCommentTrace,
+    );
     zodApplication.post<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
       '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies',
       {

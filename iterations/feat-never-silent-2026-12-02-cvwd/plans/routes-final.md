@@ -60,7 +60,7 @@ No new table. The changed tables are persistence parts of their existing sub-dom
 
 ---
 
-## 1. Automation trace — final (rev 1, confirmed 2026-12-02)
+## 1. Automation trace — final (rev 2, confirmed 2026-12-02)
 
 Code: the trace service in **`automation-outcome/`** (a sibling of `automation/`, so automation stays channel-neutral — AUC13), its
 two routes hosted where routes 1–2 of automation health already live (`contact/` and `instagram-account/instagram-comment/`), and
@@ -113,8 +113,8 @@ As the outcome lookups: `Authorization: Bearer`; team organizations only (`404 t
 
 ### 1.6 Objects returned
 
-**Trace**: `subject` (`comment` | `contact`), `comment` (`id`, `media_id`, `text`, `received_at`, `found_by` — `webhook` |
-`missed_comment_look`) or `null`, `automation` (`id`, `name`) or `null`, `run_id` or `null`, `steps[]` (`step`, `state`, `reason`,
+**Trace**: `subject` (`comment` | `contact`), `comment` (`id`, `media_id`, `text`, `commented_at`) or `null` (rev 2: no
+`found_by` — nothing stored tells a webhook from a missed-comment find, N-D18), `automation` (`id`, `name`) or `null`, `run_id` or `null`, `steps[]` (`step`, `state`, `reason`,
 `fix`, `at`), `outcome` (the last state), `window` (`kept_from`), `is_older_than_kept`.
 **Contact trace**: `contact_id`, `entries[]` (a comment trace without the comment text, or a message's send summary), `is_truncated`.
 
@@ -127,7 +127,7 @@ As the outcome lookups: `Authorization: Bearer`; team organizations only (`404 t
 
 ### 1.8 Request details
 
-Route 1: path ids only (`{instagram_comment_id}` is Meta's comment id — like route 2 of automation health, not a public id).
+Route 1: path ids only (`{instagram_comment_id}` is the comment's public id, as route 2 of automation health — rev 2, N-D18).
 Route 2: optional `automation_id` filter (as route 1 of automation health).
 
 ### 1.9 Errors
@@ -203,8 +203,8 @@ close) or `null`, `steps[]` (as 1.6, states `passed` | `stopped` | `not_checked`
 
 ### 2.8 Request details
 
-Body: exactly one of `text*` (1–1,000 characters) or `instagram_comment_id` (a stored comment of the automation's account — its
-text and post are used); optional `instagram_media_id`, `contact_id`. Unknown fields → `400`.
+Body: exactly one of `text*` (1–1,000 characters) or `instagram_comment_id` (the public id of a stored comment of the automation's
+account — its text and post are used); optional `instagram_media_id`, `contact_id`. Unknown fields → `400`.
 
 ### 2.9 Errors
 
@@ -365,7 +365,7 @@ problem object), `funnel` (`today`, `last_7_days` — each outcome's count and i
 
 ### 4.8 Request details
 
-Optional query `instagram_comment_id` (Meta's comment id on this account).
+Optional query `instagram_comment_id` (a comment's public id on this account — N-D18).
 
 ### 4.9 Errors
 

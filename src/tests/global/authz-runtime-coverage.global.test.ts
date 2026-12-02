@@ -136,6 +136,9 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-resource: instagram account health',
   'GET /api/v1/app/contacts/:contact_id/automation-outcomes':
     'cross-organization-resource: contact automation outcomes',
+  'GET /api/v1/app/contacts/:contact_id/trace': 'cross-organization-resource: contact trace',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace':
+    'cross-organization-resource: comment trace',
   'GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes':
     'cross-organization-resource: comment automation outcomes',
   'GET /api/v1/app/contacts/:contact_id/failed-messages/summary':

@@ -252,4 +252,107 @@ describe('Automation outcome routes (contact, comment)', () => {
     expect(theirsUnderMine.statusCode).toBe(404);
     expect(reasonOf(theirsUnderMine)).toBe('instagram_comment_not_found');
   });
+
+  describe('the trace (feat-never-silent routes 1–2)', () => {
+    interface TraceStep {
+      step: string;
+      state: string;
+      reason: string | null;
+      fix: string | null;
+    }
+
+    function commentTracePath(comment = commentPublicId): string {
+      return testApiPath(
+        `/app/social/instagram/accounts/${account.publicId}/comments/${comment}/trace`,
+      );
+    }
+
+    function stepsOf(steps: TraceStep[]): Array<[string, string, string | null]> {
+      return steps.map((each) => [each.step, each.state, each.reason]);
+    }
+
+    it('traces a held comment: matched and allowed, then stopped at started with its reason (AC-1)', async () => {
+      const response = await get(commentTracePath());
+
+      expect(response.statusCode).toBe(200);
+      const data = (
+        response.json() as {
+          data: {
+            steps: TraceStep[];
+            outcome: string;
+            automation: unknown;
+            comment: { text: string };
+          };
+        }
+      ).data;
+      expect(stepsOf(data.steps).slice(0, 4)).toEqual([
+        ['received', 'passed', null],
+        ['matched', 'passed', null],
+        ['allowed', 'passed', null],
+        ['started', 'stopped', 'already_waiting'],
+      ]);
+      expect(data.outcome).toBe('stopped');
+      expect(data.comment.text).toBe('Price?');
+      expect(data.automation).toEqual({ id: automation.public_id, name: 'Fixture automation' });
+    });
+
+    it('traces a comment no automation matched: stopped at matched, fix check_keywords (AC-1)', async () => {
+      const instagramCommentId = metaId('17802');
+      const otherComment = generatePublicId('instagramComment');
+      await operatorQuery`
+        INSERT INTO app.instagram_comments
+          (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+           contact_id, commenter_username, text, commented_at)
+        VALUES (${otherComment}, ${team.organization.id}, ${account.channelAccountId},
+                '17900000000000001', ${instagramCommentId}, ${account.contactId}, 'pune.bakes',
+                'hello', now())`;
+      await insertAutomationCommentLog({
+        organizationId: team.organization.id,
+        automationId: null,
+        contactId: account.contactId,
+        instagram_comment_id: instagramCommentId,
+      });
+
+      const response = await get(commentTracePath(otherComment));
+
+      expect(response.statusCode).toBe(200);
+      const data = (response.json() as { data: { steps: TraceStep[]; automation: unknown } }).data;
+      expect(data.steps[1]).toMatchObject({
+        step: 'matched',
+        state: 'stopped',
+        reason: 'nothing_matched',
+        fix: 'check_keywords',
+      });
+      expect(data.steps.slice(2).every((each) => each.state === 'not_reached')).toBe(true);
+      expect(data.automation).toBeNull();
+    });
+
+    it("traces a contact's comments without their text, newest first (AC-3)", async () => {
+      const response = await get(testApiPath(`/app/contacts/${account.contactPublicId}/trace`));
+
+      expect(response.statusCode).toBe(200);
+      const data = (
+        response.json() as {
+          data: { entries: Array<Record<string, unknown>>; is_truncated: boolean };
+        }
+      ).data;
+      expect(data.entries).toHaveLength(1);
+      expect(data.entries[0]).toMatchObject({ kind: 'comment', outcome: 'stopped' });
+      expect(JSON.stringify(data.entries)).not.toContain('Price?');
+      expect(data.is_truncated).toBe(false);
+    });
+
+    it("answers 404 for another organization's contact and comment (BOLA)", async () => {
+      const other = await createInstagramTeam();
+      const contact = await get(
+        testApiPath(`/app/contacts/${account.contactPublicId}/trace`),
+        other.ownerToken,
+      );
+      expect(contact.statusCode).toBe(404);
+      expect(reasonOf(contact)).toBe('contact_not_found');
+      const comment = await get(commentTracePath(), other.ownerToken);
+      expect(comment.statusCode).toBe(404);
+      expect(reasonOf(comment)).toBe('channel_account_not_found');
+    });
+  });
 });

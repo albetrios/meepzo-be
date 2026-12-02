@@ -27,7 +27,7 @@ reader (the contact's "what happened").
 | --- | --- |
 | `automation-run.schema.ts` | runs, split by month of `started_at` (P96, AU36); keys carry the split key |
 | `automation-run-event.schema.ts` | run events, split by their run's start month (`automation_run_started_at`) |
-| `automation-comment-log.schema.ts` | comment logs, split by month of `created_at`; the run is a copy, no reference |
+| `automation-comment-log.schema.ts` | comment logs, split by month of `created_at` (a comment no automation matched is logged `nothing_matched` with no automation — feat-never-silent TR3); the run is a copy, no reference |
 | `automation-run-open-key.schema.ts` | the open-run key table (AU37, P100), plain |
 | `automation-run.repository.ts`, `automation-run-event.repository.ts`, `automation-comment-log.repository.ts`, `automation-run-open-key.repository.ts` | Drizzle access; every statement names the organization |
 | `automation-run.service.ts` | the engine: entry points, steps, results, cancels, the open-key repair |

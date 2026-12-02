@@ -173,14 +173,18 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── automation-outcome-reasons.policy.unit.test.ts
     │   │   │   │   │   ├── automation-outcome.repository.db.unit.test.ts
-    │   │   │   │   │   └── automation-outcome.service.unit.test.ts
+    │   │   │   │   │   ├── automation-outcome.service.unit.test.ts
+    │   │   │   │   │   └── automation-trace.util.unit.test.ts
     │   │   │   ├── automation-outcome.constants.ts
     │   │   │   ├── automation-outcome.overview.md
     │   │   │   ├── automation-outcome.repository.ts
     │   │   │   ├── automation-outcome.schema.ts
     │   │   │   ├── automation-outcome.serializer.ts
     │   │   │   ├── automation-outcome.service.ts
-    │   │   │   └── automation-outcome.types.ts
+    │   │   │   ├── automation-outcome.types.ts
+    │   │   │   ├── automation-trace.service.ts
+    │   │   │   ├── automation-trace.types.ts
+    │   │   │   └── automation-trace.util.ts
     │   │   ├── broadcast/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/

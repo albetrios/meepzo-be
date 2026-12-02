@@ -2480,3 +2480,149 @@ export const instagramStoryInsightExample = {
   story_posted_at: null,
   received_at: '2026-11-28T09:00:00.000Z',
 };
+
+// feat-never-silent routes 1–2 (routes-final § 1.6 Trace) — mirrors AutomationTraceService.
+const automationTraceStepsSchema = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      step: {
+        type: 'string',
+        enum: [
+          'received',
+          'matched',
+          'allowed',
+          'started',
+          'public_reply',
+          'opening_dm',
+          'replied',
+        ],
+      },
+      state: { type: 'string', enum: ['passed', 'stopped', 'not_reached', 'unknown'] },
+      reason: { type: ['string', 'null'] },
+      fix: { type: ['string', 'null'] },
+      at: { type: ['string', 'null'], format: 'date-time' },
+    },
+  },
+};
+
+const automationTraceAutomationSchema = {
+  type: ['object', 'null'],
+  properties: { id: { type: 'string' }, name: { type: 'string' } },
+};
+
+const automationTraceStateSchema = {
+  type: 'string',
+  enum: ['passed', 'stopped', 'not_reached', 'unknown'],
+};
+
+export const automationCommentTraceSchema = {
+  type: 'object',
+  properties: {
+    subject: { type: 'string', enum: ['comment'] },
+    comment: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        media_id: { type: 'string' },
+        text: { type: ['string', 'null'] },
+        commented_at: { type: 'string', format: 'date-time' },
+      },
+    },
+    automation: automationTraceAutomationSchema,
+    run_id: { type: ['string', 'null'] },
+    steps: automationTraceStepsSchema,
+    outcome: automationTraceStateSchema,
+    window: { type: 'object', properties: { kept_from: { type: 'string', format: 'date-time' } } },
+    is_older_than_kept: { type: 'boolean' },
+  },
+};
+
+export const automationCommentTraceExample = {
+  subject: 'comment',
+  comment: {
+    id: 'igco_k3j9x2m8q4w7e1r5t6y0u',
+    media_id: '17895695668004550',
+    text: 'price?',
+    commented_at: '2026-12-01T09:14:00.000Z',
+  },
+  automation: { id: 'aut_k3j9x2m8q4w7e1r5t6y0u', name: 'Price list' },
+  run_id: 'run_p0o9i8u7y6t5r4e3w2q1a',
+  steps: [
+    { step: 'received', state: 'passed', reason: null, fix: null, at: '2026-12-01T09:14:00.000Z' },
+    { step: 'matched', state: 'passed', reason: null, fix: null, at: '2026-12-01T09:14:02.000Z' },
+    { step: 'allowed', state: 'passed', reason: null, fix: null, at: null },
+    { step: 'started', state: 'passed', reason: null, fix: null, at: '2026-12-01T09:14:02.000Z' },
+    { step: 'public_reply', state: 'not_reached', reason: 'not_used', fix: null, at: null },
+    {
+      step: 'opening_dm',
+      state: 'stopped',
+      reason: 'window_closed',
+      fix: 'reply_within_window',
+      at: null,
+    },
+    { step: 'replied', state: 'not_reached', reason: null, fix: null, at: null },
+  ],
+  outcome: 'stopped',
+  window: { kept_from: '2026-09-02T09:20:00.000Z' },
+  is_older_than_kept: false,
+};
+
+export const automationContactTraceSchema = {
+  type: 'object',
+  properties: {
+    subject: { type: 'string', enum: ['contact'] },
+    contact_id: { type: 'string' },
+    entries: {
+      type: 'array',
+      maxItems: 20,
+      items: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['comment', 'message'] },
+          at: { type: 'string', format: 'date-time' },
+          instagram_comment_id: { type: 'string' },
+          media_id: { type: 'string' },
+          automation: automationTraceAutomationSchema,
+          run_id: { type: ['string', 'null'] },
+          steps: automationTraceStepsSchema,
+          outcome: automationTraceStateSchema,
+          message_type: { type: 'string' },
+          state: automationTraceStateSchema,
+          reason: { type: ['string', 'null'] },
+          fix: { type: ['string', 'null'] },
+          meta_error: {
+            type: ['object', 'null'],
+            properties: {
+              code: { type: ['integer', 'null'] },
+              subcode: { type: ['integer', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    is_truncated: { type: 'boolean' },
+    window: { type: 'object', properties: { kept_from: { type: 'string', format: 'date-time' } } },
+  },
+};
+
+export const automationContactTraceExample = {
+  subject: 'contact',
+  contact_id: 'con_a1s2d3f4g5h6j7k8l9z0x',
+  entries: [
+    {
+      kind: 'message',
+      at: '2026-12-01T10:02:00.000Z',
+      automation: { id: 'aut_q1w2e3r4t5y6u7i8o9p0a', name: 'Welcome' },
+      run_id: 'run_z9x8c7v6b5n4m3l2k1j0h',
+      message_type: 'opening_message',
+      state: 'passed',
+      reason: null,
+      fix: null,
+      meta_error: null,
+    },
+  ],
+  is_truncated: false,
+  window: { kept_from: '2026-09-02T09:20:00.000Z' },
+};

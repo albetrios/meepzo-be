@@ -10,8 +10,8 @@ Each sub-domain builds on the ones above it. Every one changes existing folders 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **final (rev 1, confirmed 2026-12-02)** |
-| 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **rev 1 — awaiting your OK** |
-| 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | draft |
+| 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **final (rev 1, confirmed 2026-12-02)** |
+| 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | **rev 1 — awaiting your OK** |
 | 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | draft |
 | 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | draft |
 
@@ -153,7 +153,7 @@ None.
 
 ---
 
-## 2. Automation test — rev 1 (2026-12-02) — awaiting your OK
+## 2. Automation test — final (rev 1, confirmed 2026-12-02)
 
 Code: the **`automation/` folder root** — the test runs the run engine's own pure matching (`automation-run-matching.util.ts`) and
 reads the same limits, so the answer can never drift from what the engine does. Channel-neutral (AUC13): it matches text against
@@ -223,5 +223,94 @@ text and post are used); optional `instagram_media_id`, `contact_id`. Unknown fi
 | ATC3 | Tests: each step state, `automation_not_testable`, no row written (row counts before = after), BOLA 404 |
 
 ### 2.12 Nested sub-domains
+
+None.
+
+---
+
+## 3. Routing guard — rev 1 (2026-12-02) — awaiting your OK
+
+Code: the reason in **`instagram-sending/`** (the error table and the result save), the facts on the **`instagram-account/`** row,
+the hand-off notice in the **`instagram-webhook/`** intake, the kind in **`health-problem/`**. No new route; routes 5–7 below are
+automation health's routes 7, 1–2 and 3, changed. Only what Instagram sends is recorded (N-D8, K5) (BRIEF.md:9, :31, :40–41).
+
+### 3.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| RG1 | **Its own reason** — today Meta's error 100 / subcode 2534037 (and 10 / 2018300) map to the result group `other_app`, which settles the message **skipped · `person_error`**, the same as a person who blocked us (`instagram-send-error.util.ts:437–439`). After: 2534037 gets its own group and reason **`conversation_owned_elsewhere`** (skipped), so the funnel, the trace and the inbox can name it. 2018300 stays `other_app` · `person_error` (a different Meta case). Other option: keep the group and add only a reason — the attempts table would still hide it. |
+| RG2 | **Counted once, never retried blindly** — a skipped message is final today; it stays so. The next message to the same person tries again (Meta may have passed control back) — no per-conversation block (N-D8). |
+| RG3 | **Account facts, from Instagram only** — two fields on the Instagram account: `routing_owned_elsewhere_at` (the last time Instagram refused a send with 2534037 or sent a hand-off notice) and `last_handoff_reason` (Meta's `handoff_reason` when a notice carried one: `purchase_intent`, `payment_received`, `human_requested`, `other`). Today the intake recognises hand-off notices and drops them (`instagram-webhook-event-classifier.util.ts:254`); after, it records the fact, then still ignores the notice for automations. |
+| RG4 | **The problem** — a new account kind **`conversation_routing`**: the health evaluation opens it when `routing_owned_elsewhere_at` is newer than the account's last sent message, and resolves it when a message is sent after it. One alert per episode, as every other kind (existing notice mechanism, a new notification type and its copy). |
+| RG5 | **Standby / handover webhooks** — Meta lists `standby` and `messaging_handover` for Instagram Login, not for our Unified Login (catalog v6 F4). Recorded as **owner test OT-1**: try the subscription on the developer app. Until it passes, they are not subscribed; if it passes, a standby event updates `routing_owned_elsewhere_at` the same way (a later small change, no new design). |
+| RG6 | **No automatic fix** — becoming the default app in Conversation Routing is the business's own setting (out of scope); the problem's fix text says where to change it. |
+
+### 3.2 Open questions
+
+None — RG1–RG6 follow the recommendation and N-D8. OT-1 is an owner test, not a question.
+
+### 3.3 Tables and relations
+
+| Table | Holds | Key rules |
+| --- | --- | --- |
+| `app.instagram_send_attempts` | each Meta call's result | **changed:** `result_group` adds `conversation_owned_elsewhere` |
+| `app.instagram_outgoing_messages` | each message | **changed:** `reason` adds `conversation_owned_elsewhere` (skipped only) |
+| `app.automation_outcome_day_counts` | the funnel | **changed:** the skipped reason list adds it (the CHECK is built from the constants) |
+| `app.instagram_accounts` | the account's Instagram part | **added:** `routing_owned_elsewhere_at` (timestamp, null), `last_handoff_reason` (text, null, one of four values) |
+| `app.health_problems` | problem episodes | **changed:** `kind` adds `conversation_routing` (account subject) |
+
+**PostgreSQL design** — one migration: the value CHECKs regenerated from the constants (as automation health did), the two nullable
+columns with a CHECK on the hand-off values; no backfill (old rows keep `person_error`); no new index (the evaluation reads one
+account row).
+
+### 3.4 Permissions
+
+No new code — routes 5–7 keep their gates.
+
+### 3.5 Common to every route
+
+As 1.5.
+
+### 3.6 Objects returned
+
+**Instagram account health** (route 5, changed): adds `conversation_routing` — `owned_elsewhere_since` (or `null`), `last_handoff_reason`
+(or `null`), `fix` (`check_conversation_routing` or `null`).
+**Automation outcomes** (route 6, changed): `reason` may be `conversation_owned_elsewhere`.
+**Health problem** (route 7, changed): `kind` may be `conversation_routing`.
+
+### 3.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 5 | GET | `/social/instagram/accounts/{channel_account_id}/health` | Account health **(changed: routing state)** | `instagram-account:read` | |
+| 6 | GET | `/contacts/{contact_id}/automation-outcomes` and `…/comments/{instagram_comment_id}/automation-outcomes` | Outcome lookups **(changed: one reason)** | as today | |
+| 7 | GET | `/health/problems` | Problems list **(changed: one kind)** | `automation:read` | |
+
+### 3.8 Request details
+
+Unchanged; route 7's `kind` filter accepts the new kind.
+
+### 3.9 Errors
+
+Unchanged.
+
+### 3.10 Rules worth knowing
+
+- A refusal with 2534037 is **not** a failure of our app or of her: the funnel shows it apart from `person_error`, and the trace's
+  fix says "Meta's Business Agent or another app owns this conversation — check Instagram Conversation Routing".
+- Nothing here calls Meta beyond the sends that already happen.
+
+### 3.11 Code changes
+
+| # | Change |
+| --- | --- |
+| RGC1 | RG1: the error table entry for 2534037 → the new group; the decision → skipped · `conversation_owned_elsewhere`; the group and reason lists and every list built from them (outcome reasons, run skip reasons, broadcast recipient reasons); the migration for their CHECKs |
+| RGC2 | RG3: the two account fields (schema + migration); the send core writes the fact on a 2534037 result; the intake writes it on a hand-off notice |
+| RGC3 | RG4: the kind (constants, schema CHECK, evaluation decide + facts read), the notification type and en / es copy, the dedupe key |
+| RGC4 | Routes 5–7 serializers and OpenAPI; i18n for the fix key |
+| RGC5 | RG5: owner test OT-1 in `plans/pending-and-deferred.md`; no subscription change until it passes |
+| RGC6 | Tests: the error mapping, the settled reason and its outcome count, the facts from both sources, the problem's open / resolve, routes 5–7 |
+
+### 3.12 Nested sub-domains
 
 None.

@@ -15,3 +15,4 @@ Add-only. Kind: `RED` (answered by the user), `AMBER` (safe default, still open)
 | N-D9 | Who may run "Test this automation" | automation · read · automation · update | **automation · read** — it never sends and never writes | 2026-12-02 | user | RED |
 | N-D10 | Steps 1–3 review | continue · change | **continue to Step 5** | 2026-12-02 | user | RED |
 | N-D11 | Route review — sub-domain 1 Automation trace (TR1–TR6) | confirm · change | **confirmed** ("Ok") — final rev 1 | 2026-12-02 | user | RED |
+| N-D12 | Route review — sub-domain 2 Automation test (AT1–AT5) | confirm · change | **confirmed** ("Okay") — final rev 1 | 2026-12-02 | user | RED |

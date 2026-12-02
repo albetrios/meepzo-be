@@ -11,8 +11,8 @@ Each sub-domain builds on the ones above it. Every one changes existing folders 
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **final (rev 1, confirmed 2026-12-02)** |
 | 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **final (rev 1, confirmed 2026-12-02)** |
-| 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | **rev 1 — awaiting your OK** |
-| 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | draft |
+| 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | **final (rev 1, confirmed 2026-12-02)** |
+| 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | **rev 1 — awaiting your OK** |
 | 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | draft |
 
 Domain total: **4 new routes, 3 changed** — the trace and test answer "why didn't it fire?" (1, 2), the routing guard names a
@@ -228,7 +228,7 @@ None.
 
 ---
 
-## 3. Routing guard — rev 1 (2026-12-02) — awaiting your OK
+## 3. Routing guard — final (rev 1, confirmed 2026-12-02)
 
 Code: the reason in **`instagram-sending/`** (the error table and the result save), the facts on the **`instagram-account/`** row,
 the hand-off notice in the **`instagram-webhook/`** intake, the kind in **`health-problem/`**. No new route; routes 5–7 below are
@@ -312,5 +312,76 @@ Unchanged.
 | RGC6 | Tests: the error mapping, the settled reason and its outcome count, the facts from both sources, the problem's open / resolve, routes 5–7 |
 
 ### 3.12 Nested sub-domains
+
+None.
+
+---
+
+## 4. Support diagnostics — rev 1 (2026-12-02) — awaiting your OK
+
+Code: **`instagram-account/instagram-account-health/`** — beside route 7 (account health), which it reuses. One read that bundles
+what support needs to answer "why isn't it working?" without seeing anyone's messages (BRIEF.md:11, :30, :45). Route 4.
+
+### 4.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| SD1 | **What it bundles** — today support asks the customer for screenshots. After: one answer with (a) the account health (route 7's object, unchanged), (b) the open health problems of the account and its automations, (c) the account's funnel by outcome and reason for today and the last 7 days, and (d) when `instagram_comment_id` is given, that comment's trace **without** the comment text. |
+| SD2 | **No personal data** (K2) — ids, counts, reason codes, Meta's numeric codes and timestamps only: no comment or message text, no usernames, no names, no profile pictures. The trace part drops `comment.text`. |
+| SD3 | **Read-only, nothing stored** (K1) — no "support ticket" record; the caller copies or sends the JSON through their own support channel. Other option: store a snapshot with a short reference code — more data kept, not needed yet. |
+| SD4 | **Gate** — `instagram-account:read`, like route 7: whoever can see the account's health can produce its diagnostics. |
+
+### 4.2 Open questions
+
+None — SD1–SD4 follow the recommendation.
+
+### 4.3 Tables and relations
+
+None changed — reads what routes 1, 5 and 7 read, plus `app.automation_outcome_day_counts` summed by account.
+
+### 4.4 Permissions
+
+| Code | Allows | Routes | Held by default |
+| --- | --- | --- | --- |
+| `instagram-account:read` | the diagnostics | 4 | as route 7 |
+
+### 4.5 Common to every route
+
+As 1.5.
+
+### 4.6 Objects returned
+
+**Account diagnostics**: `generated_at`, `channel_account_id`, `account_health` (route 5's object), `open_problems[]` (the Health
+problem object), `funnel` (`today`, `last_7_days` — each outcome's count and its reasons' counts), `comment_trace` (1.6 without
+`comment.text`) or `null`.
+
+### 4.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 4 | GET | `/social/instagram/accounts/{channel_account_id}/diagnostics` | Everything support needs, no personal data **(new)** | `instagram-account:read` | |
+
+### 4.8 Request details
+
+Optional query `instagram_comment_id` (Meta's comment id on this account).
+
+### 4.9 Errors
+
+`404 channel_account_not_found`, `404 instagram_comment_not_found` (only when the id is given and unknown), `400 invalid_field`.
+
+### 4.10 Rules worth knowing
+
+- The answer is the same data the team already sees on routes 1, 5 and 7 — nothing new is exposed, only bundled and stripped of
+  personal data.
+
+### 4.11 Code changes
+
+| # | Change |
+| --- | --- |
+| SDC1 | SD1–SD3: `InstagramAccountDiagnosticsService` composing account health, problems, the account funnel (a sum by account in the outcome repository) and the trace without text |
+| SDC2 | Route 4, query DTO / validator / serializer, OpenAPI, route catalog, authorization model |
+| SDC3 | Tests: the bundle, the no-personal-data rule (no text or username anywhere in the JSON), BOLA 404, team-only |
+
+### 4.12 Nested sub-domains
 
 None.

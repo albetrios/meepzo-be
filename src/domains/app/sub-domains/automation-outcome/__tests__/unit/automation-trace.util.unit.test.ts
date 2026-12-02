@@ -126,6 +126,23 @@ describe('the automation comment trace', () => {
       }),
     );
     expect(failed[5]).toEqual(['opening_dm', 'stopped', 'wrong_permission']);
+    // Meta's code rides on the refused step (AC-1, "with Meta's code").
+    const refused = buildAutomationCommentTraceSteps({
+      commentedAt: COMMENTED_AT,
+      log: log({
+        messageStatus: 'skipped',
+        messageReason: 'conversation_owned_elsewhere',
+        errorCode: 100,
+        errorSubcode: 2_534_037,
+      }),
+    });
+    expect(refused[5]).toMatchObject({
+      state: 'stopped',
+      reason: 'conversation_owned_elsewhere',
+      fix: 'check_conversation_routing',
+      metaError: { code: 100, subcode: 2_534_037 },
+    });
+    expect(refused[1]?.metaError).toBeNull();
   });
 
   it('stops a cancelled run at the opening DM, and marks a waiting one in progress', () => {

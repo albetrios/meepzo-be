@@ -37,6 +37,7 @@ function serializeStep(step: AutomationTraceStep): AutomationCommentTraceOutput[
     reason: step.reason,
     fix: step.fix,
     at: step.at === null ? null : step.at.toISOString(),
+    meta_error: step.metaError,
   };
 }
 

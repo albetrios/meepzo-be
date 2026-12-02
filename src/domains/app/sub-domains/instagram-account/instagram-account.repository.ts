@@ -528,7 +528,14 @@ export class InstagramAccountRepository {
       .set({
         // Never in the future (a skewed Meta time would keep the problem open for good).
         routing_owned_elsewhere_at: sql`GREATEST(${instagram_accounts.routing_owned_elsewhere_at}, LEAST(${at.toISOString()}::timestamptz, now()))`,
-        ...(handoffReason === undefined ? {} : { last_handoff_reason: handoffReason }),
+        // Only the newest notice's reason (an older, late notice keeps the stored one).
+        ...(handoffReason === undefined
+          ? {}
+          : {
+              last_handoff_reason: sql`CASE WHEN LEAST(${at.toISOString()}::timestamptz, now())
+                  >= COALESCE(${instagram_accounts.routing_owned_elsewhere_at}, '-infinity'::timestamptz)
+                THEN ${handoffReason} ELSE ${instagram_accounts.last_handoff_reason} END`,
+            }),
         updated_at: accountUpdatedAtTimestamp,
       })
       .from(channel_accounts)

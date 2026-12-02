@@ -49,11 +49,13 @@ function step({
   state,
   reason = null,
   at = null,
+  metaError = null,
 }: {
   name: AutomationTraceStepName;
   state: AutomationTraceStepState;
   reason?: string | null;
   at?: Date | null;
+  metaError?: AutomationTraceStep['metaError'];
 }): AutomationTraceStep {
   return {
     step: name,
@@ -61,7 +63,15 @@ function step({
     reason,
     fix: state === 'stopped' ? automationTraceFixOf(reason) : null,
     at,
+    metaError,
   };
+}
+
+/** Meta's code on a log's opening DM (AC-1), or `null` when it stored none. */
+function metaErrorOf(log: AutomationTraceLogRow): AutomationTraceStep['metaError'] {
+  return log.errorCode === null && log.errorSubcode === null
+    ? null
+    : { code: log.errorCode, subcode: log.errorSubcode };
 }
 
 /** The steps after `from`, all `not_reached`. */
@@ -85,13 +95,20 @@ function openingDmStep(log: AutomationTraceLogRow): AutomationTraceStep {
       return step({ name: 'opening_dm', state: 'passed', at });
     case 'skipped':
     case 'expired':
-      return step({ name: 'opening_dm', state: 'stopped', reason: log.messageReason, at });
+      return step({
+        name: 'opening_dm',
+        state: 'stopped',
+        reason: log.messageReason,
+        at,
+        metaError: metaErrorOf(log),
+      });
     case 'failed':
       return step({
         name: 'opening_dm',
         state: 'stopped',
         reason: log.resultGroup ?? log.messageReason,
         at,
+        metaError: metaErrorOf(log),
       });
     case 'unknown':
       return step({ name: 'opening_dm', state: 'unknown', reason: 'no_answer', at });

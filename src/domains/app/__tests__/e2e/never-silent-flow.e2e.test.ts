@@ -25,6 +25,7 @@ interface TraceStep {
   state: string;
   reason: string | null;
   fix: string | null;
+  meta_error: { code: number | null; subcode: number | null } | null;
 }
 
 /**
@@ -147,6 +148,7 @@ describe('Flow — never silent (e2e)', () => {
       state: 'stopped',
       reason: 'conversation_owned_elsewhere',
       fix: 'check_conversation_routing',
+      meta_error: { code: 100, subcode: 2_534_037 },
     });
     const health = await get(`/app/automations/${automation.public_id}/health`);
     const skipped = (

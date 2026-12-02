@@ -813,10 +813,22 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
 
     /** Rows an automation test must never write (AT4). */
     async function writtenRowCounts(): Promise<Record<string, number>> {
-      const [row] = await operatorQuery<Array<{ runs: number; logs: number; outcomes: number }>>`
+      const [row] = await operatorQuery<
+        Array<{
+          runs: number;
+          logs: number;
+          outcomes: number;
+          messages: number;
+          attempts: number;
+          openKeys: number;
+        }>
+      >`
         SELECT (SELECT count(*)::int FROM app.automation_runs) AS runs,
                (SELECT count(*)::int FROM app.automation_comment_logs) AS logs,
-               (SELECT count(*)::int FROM app.automation_outcome_day_counts) AS outcomes`;
+               (SELECT count(*)::int FROM app.automation_outcome_day_counts) AS outcomes,
+               (SELECT count(*)::int FROM app.instagram_outgoing_messages) AS messages,
+               (SELECT count(*)::int FROM app.instagram_send_attempts) AS attempts,
+               (SELECT count(*)::int FROM app.automation_run_open_keys) AS "openKeys"`;
       return { ...row };
     }
 

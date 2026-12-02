@@ -24,6 +24,8 @@ export interface AutomationTraceStep {
   /** A stable fix code the frontend renders (`check_keywords`, `reconnect`, …), or `null`. */
   fix: string | null;
   at: Date | null;
+  /** Meta's numeric error on a refused send (AC-1, "with Meta's code"), else `null`. */
+  metaError: { code: number | null; subcode: number | null } | null;
 }
 
 /**
@@ -83,6 +85,7 @@ export interface AutomationCommentTraceOutput {
     reason: string | null;
     fix: string | null;
     at: string | null;
+    meta_error: { code: number | null; subcode: number | null } | null;
   }>;
   outcome: AutomationTraceStepState;
   window: { kept_from: string };

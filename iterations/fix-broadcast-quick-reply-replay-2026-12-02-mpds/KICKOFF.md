@@ -30,7 +30,7 @@ P1 the test → P2 Close.
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | P1 | `instagram-broadcast-quick-reply.e2e.test.ts`: a connected account and a contact; a broadcast with a quick-replies message sent to her over the routes (`sendBroadcastOverRoutes`, the broadcast lane, Meta by nock); then her tap delivered signed to route 61 (`message.quick_reply.payload = <brc_…>::<igm_…>`, text "Yes please") → 200, one stored `message` event → intake (`processInstagramEvents`) → assert from the database: `taps` 1, `replies` 0, the message `sent`, the inbox message "Yes please". Second case: automations off → skipped `automation_disabled`, `taps` 1, `replies` 0. Before any run, the test table to the user (P-D3) | flow | — | `/be-build-requirement` (be-test-generator) | AC-1–AC-5 | Claude | done |
-| P2 | Close: `pnpm validate`, `tsdoc:check`, Sonar, the tests the user picks, `/be-pre-merge-review`, `plans/acceptance.md`, `AS-BUILT.md`, `pnpm iteration:test-report` (+ the user's picks), then `done` → `frozen`; F2's AC-6 filled with this evidence; ask before the one push | flow | P1 | be-kickoff-iteration › Close | AC-1–AC-5 | Claude | open |
+| P2 | Close: `pnpm validate`, `tsdoc:check`, Sonar, the tests the user picks, `/be-pre-merge-review`, `plans/acceptance.md`, `AS-BUILT.md`, `pnpm iteration:test-report` (+ the user's picks), then `done` → `frozen`; F2's AC-6 filled with this evidence; ask before the one push | flow | P1 | be-kickoff-iteration › Close | AC-1–AC-5 | Claude | done |
 
 ## 6. Requirements index
 

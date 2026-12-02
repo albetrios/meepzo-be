@@ -167,6 +167,7 @@ describe('Flow — a broadcast quick-reply tap through the stack (F2 step 8)', (
       WHERE public_id = ${messagePublicId}`;
 
     // The receiver answers 200 (the fixture throws on anything else) and stores one `message` event.
+    expect(await readBroadcast(broadcastPublicId)).toMatchObject({ taps: 0, replies: 0 });
     await deliverInstagramEvents({ app, team, messaging: [quickReplyTap(quickReplyPayload)] });
     expect(await storedTaps()).toEqual([{ status: 'received', skip_reason: null }]);
 
@@ -178,10 +179,11 @@ describe('Flow — a broadcast quick-reply tap through the stack (F2 step 8)', (
       (row) => row.public_id === messagePublicId,
     );
     expect(tapped?.status).toBe('sent');
-    const inbox = await operatorQuery<Array<{ sender_type: string; text: string | null }>>`
-      SELECT sender_type, text FROM app.instagram_conversation_messages
+    // Her messages in the team inbox: only her tap's text.
+    const inbox = await operatorQuery<Array<{ text: string | null }>>`
+      SELECT text FROM app.instagram_conversation_messages
       WHERE organization_id = ${team.organization.id} AND sender_type = 'contact'`;
-    expect(inbox).toEqual([{ sender_type: 'contact', text: 'Yes please' }]);
+    expect(inbox).toEqual([{ text: 'Yes please' }]);
   });
 
   it("with automations off: her tap is skipped `automation_disabled`, yet the broadcast's taps 1, replies 0 (AC-4, WH3)", async () => {
@@ -194,6 +196,7 @@ describe('Flow — a broadcast quick-reply tap through the stack (F2 step 8)', (
     });
     expect(switchedOff.statusCode).toBe(200);
 
+    expect(await readBroadcast(broadcastPublicId)).toMatchObject({ taps: 0, replies: 0 });
     await deliverInstagramEvents({ app, team, messaging: [quickReplyTap(quickReplyPayload)] });
     await processInstagramEvents({ app, team });
 

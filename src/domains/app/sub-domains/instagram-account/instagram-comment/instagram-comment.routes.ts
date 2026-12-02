@@ -23,7 +23,8 @@ const COMMENT_WRITE_RATE_LIMIT_CONFIG = {
 /**
  * Returns the Fastify plugin that registers the comment inbox routes (feat-instagram-engage
  * routes-final § 1 — ROUTE row R3), mounted under `/api/v1/app`: the list (175), reply (176), hide
- * (177), unhide (178) and delete (179).
+ * (177), unhide (178) and delete (179) — and the comment's automation outcomes (feat-automation-health
+ * route 2, `instagram-account:read`).
  *
  * @remarks
  * Gates (§ 1.4): `instagram-account:read` on 175; `instagram-comment:manage` on 176–179. Route 176
@@ -51,6 +52,21 @@ export function instagramCommentRoutes(service: InstagramCommentService): Fastif
         },
       },
       controller.listInstagramComments,
+    );
+    zodApplication.get<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
+      '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ)],
+        schema: {
+          summary: "Show why automations did or didn't answer a comment",
+          description:
+            "Why each automation did — or didn't — answer one comment: the runs it started (triggered), their messages that ended (sent, unknown — Instagram did not answer and it may have arrived, skipped, failed or expired, with the reason), the automations that ignored it (comment logs) and its webhook event ignored, newest first, at most 100 entries (is_truncated when more were found; no paging). Each entry: at, automation (id and name, or null), outcome, reason, source (run, message, event or comment_log), run_id, message_type, and for a failed message meta_error (Instagram's code and subcode) and retry (is_possible, and why_not: too_old, chat_closed, final_for_person, text_refused, broadcast or already_retried — retrying stays on the failed-messages retry routes). windows gives the oldest moment each source still covers (runs and comment logs about 90 days, messages about 30, webhook events 8). Changes nothing and never calls Instagram. 404 channel_account_not_found when it is not this organization's Instagram account or was removed; 404 instagram_comment_not_found when it is not this account's comment or was deleted. Team organizations only (a personal one: 404 team_organization_required). Requires INSTAGRAM_ACCOUNT_READ permission.",
+          tags: ['Instagram comment'],
+          params: instagramCommentParamsDto,
+        },
+      },
+      controller.listInstagramCommentAutomationOutcomes,
     );
     zodApplication.post<{ Params: { channel_account_id: string; instagram_comment_id: string } }>(
       '/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies',

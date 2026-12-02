@@ -17,12 +17,10 @@ import {
 } from '@/shared/errors/index.js';
 import { encodeListCursor, parseListCursor } from '@/shared/utils/http/pagination.util.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   INSTAGRAM_CONVERSATION_CHANGES_MAX_AGE_HOURS,
   INSTAGRAM_CONVERSATION_CHANGES_PAGE_SIZE,
   INSTAGRAM_CONVERSATION_CHANGES_SETTLE_SECONDS,
-  INSTAGRAM_CONVERSATION_WINDOW_CLOSING_HOURS,
 } from './instagram-conversation.constants.js';
 import type {
   InstagramConversationChange,
@@ -258,17 +256,7 @@ export class InstagramConversationService {
             state: query.state,
             takenByMembershipId,
             isUnread: query.isUnread,
-            windowClosing:
-              query.isWindowClosing === true
-                ? {
-                    openAfter: new Date(now.getTime() - CONTACT_CHAT_WINDOW_MS),
-                    closingBefore: new Date(
-                      now.getTime() -
-                        CONTACT_CHAT_WINDOW_MS +
-                        INSTAGRAM_CONVERSATION_WINDOW_CLOSING_HOURS * HOUR_MILLISECONDS,
-                    ),
-                  }
-                : undefined,
+            windowClosing: query.isWindowClosing === true ? { at: now } : undefined,
             channelAccountId,
             tag: query.tag,
             q: query.q,

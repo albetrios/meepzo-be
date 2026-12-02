@@ -30,3 +30,14 @@ export const INSTAGRAM_ACCOUNT_FRONTEND_PATH = '/instagram';
  * result without calling Meta, so Meta's usage is spent once a minute at most per account.
  */
 export const MESSAGE_ACCESS_RECHECK_MIN_SECONDS = 60;
+
+/**
+ * How often intake stamps an account's `last_event_received_at` at most, in minutes
+ * (feat-automation-health AH3).
+ *
+ * @remarks
+ * Rationale: a busy account stores events every second; one write per 5 minutes keeps its row free
+ * while the silence check still sees a fresh time. Consequences of change: lower → more row writes;
+ * higher → a coarser "last event" time. Last reviewed: 2026-12-01.
+ */
+export const INSTAGRAM_EVENT_STAMP_MINUTES = 5;

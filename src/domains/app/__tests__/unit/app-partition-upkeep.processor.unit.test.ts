@@ -135,6 +135,7 @@ describe('runAppPartitionUpkeepJob', () => {
       ['app.instagram_analytics_day_counts', 60, 396, true, 1],
       ['app.instagram_insight_snapshots', 60, 396, true, 1],
       ['app.instagram_story_insights', 60, 396, true, 1],
+      ['app.automation_outcome_day_counts', 60, 396, true, 1],
       ['app.automation_run_events', 60, 98, true, 1],
       ['app.automation_runs', 60, 98, true, 1],
     ]);

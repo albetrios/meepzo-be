@@ -203,6 +203,7 @@ describe('app tables: updated_at when the row was created after this transaction
           const logCount = await commentLogRepository.markRunsCancelled({
             organizationId: organization.id,
             runIds,
+            waitingStepEnds: { publicReply: null, hide: null },
           });
           return { runIds, logCount };
         },

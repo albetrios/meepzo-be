@@ -19,7 +19,7 @@ import { EMPTY_MESSAGE_HISTORY_PORT_PARTS } from '@/domains/app/sub-domains/auto
 import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { buildAutomationButtonPayload } from '@/domains/app/sub-domains/automation/automation-run/automation-run-button-payload.util.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
-import { AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   readMetaGraphErrorResponse,
   toMetaGraphApiError,
@@ -697,8 +697,7 @@ export class InstagramCommentFlow {
       } else {
         const isWindowOpen =
           contact.lastDirectMessageReceivedAt !== null &&
-          Date.now() - contact.lastDirectMessageReceivedAt.getTime() <
-            AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS;
+          Date.now() - contact.lastDirectMessageReceivedAt.getTime() < CONTACT_CHAT_WINDOW_MS;
         this.instagram.calls.push({
           kind: 'direct_message',
           recipient:

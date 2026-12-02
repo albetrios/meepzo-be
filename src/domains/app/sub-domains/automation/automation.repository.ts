@@ -241,6 +241,13 @@ export class AutomationRepository {
       ),
       LIVE_AUTOMATION,
       query.statuses.length === 0 ? undefined : inArray(automations.status, query.statuses),
+      // A live automation not evaluated yet reads as healthy (feat-automation-health route 5).
+      query.healthStatuses.length === 0
+        ? undefined
+        : and(
+            eq(automations.status, 'live'),
+            inArray(sql`coalesce(${automations.health_status}, 'healthy')`, query.healthStatuses),
+          ),
       query.triggerTypes.length === 0
         ? undefined
         : inArray(automations.trigger_type, query.triggerTypes),
@@ -266,6 +273,7 @@ export class AutomationRepository {
         filters: {
           channel_account_id: query.channelAccountPublicId,
           status: query.statuses.join(','),
+          health_status: query.healthStatuses.join(','),
           trigger_type: query.triggerTypes.join(','),
         },
         after: query.after,
@@ -523,6 +531,10 @@ export class AutomationRepository {
       .update(automations)
       .set({
         status: change.status,
+        // A live automation's health only (feat-automation-health HP5, `chk_automations_health_live`).
+        ...(change.status === 'live'
+          ? {}
+          : { health_status: null, health_reason: null, health_since: null }),
         ...(change.nextPost === undefined
           ? {}
           : {

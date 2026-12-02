@@ -1,3 +1,4 @@
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql as drizzleSql } from 'drizzle-orm';
 import { database } from '@/infrastructure/database/connection.js';
@@ -53,6 +54,8 @@ describe('Security: Instagram sending tables RLS', () => {
     'app.instagram_send_day_counts',
     // Our analytics day counts (feat-instagram-insights R1): keyed counter rows too.
     'app.instagram_analytics_day_counts',
+    // The automation outcome counts (feat-automation-health R1): keyed counter rows too.
+    'app.automation_outcome_day_counts',
   ])('%s shows an organization only its own rows', async (table) => {
     const organizationA = await createTestOrganization({
       ownerUserId: (await createTestUser()).id,
@@ -80,6 +83,13 @@ describe('Security: Instagram sending tables RLS', () => {
       await operatorQuery`
         INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
         VALUES (${organization.id}, ${account.id}, current_date, 0, 1)`;
+      const automation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.id,
+      });
+      await operatorQuery`
+        INSERT INTO app.automation_outcome_day_counts (organization_id, channel_account_id, automation_id, day_date, outcome, reason, slot, count)
+        VALUES (${organization.id}, ${account.id}, ${automation.id}, current_date, 'triggered', '', 0, 1)`;
     }
 
     const visible = await executeAsMeepzoBeAppTenant(organizationA.public_id, (transaction) =>

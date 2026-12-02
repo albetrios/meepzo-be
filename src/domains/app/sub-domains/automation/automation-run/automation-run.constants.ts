@@ -321,9 +321,6 @@ export const AUTOMATION_RUN_ONCE_KEY_MAX_LENGTH = 255;
 /** The highest message number of the list (`last_message_number`, 1–10). */
 export const AUTOMATION_RUN_LAST_MESSAGE_NUMBER_MAX = 10;
 
-/** Her chat window (plan §9): her last message or tap + 24 hours − 15 minutes. */
-export const AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS = (24 * 60 - 15) * MILLISECONDS_PER_MINUTE;
-
 /** When the nudge goes after a hello that got no tap (`NUDGE_AFTER_MINUTES`, D30). */
 export const AUTOMATION_RUN_NUDGE_AFTER_MILLISECONDS = 60 * MILLISECONDS_PER_MINUTE;
 

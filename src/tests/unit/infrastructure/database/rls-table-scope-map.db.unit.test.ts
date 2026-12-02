@@ -70,6 +70,13 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // The automation outcome counts (feat-automation-health R1): the part upkeep reads across organizations.
+  'app.automation_outcome_day_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Health problems (feat-automation-health R2): the daily clean-up deletes resolved ones across organizations.
+  'app.health_problems': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // Meta's numbers (feat-instagram-insights R2, R3): the part upkeep reads across organizations.
   'app.instagram_insight_snapshots': [
     'app.current_organization_public_id',

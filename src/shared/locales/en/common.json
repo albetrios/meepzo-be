@@ -66,7 +66,19 @@
     "instagramConversationWindowClosingTitle": "Reply window closing",
     "instagramConversationWindowClosingMessage": "Less than 2 hours left to reply to @{{username}} before Instagram closes the conversation window.",
     "instagramConversationWindowClosingUnnamedTitle": "Reply window closing",
-    "instagramConversationWindowClosingUnnamedMessage": "Less than 2 hours left to reply to a contact before Instagram closes the conversation window."
+    "instagramConversationWindowClosingUnnamedMessage": "Less than 2 hours left to reply to a contact before Instagram closes the conversation window.",
+    "healthDeliveryFailingTitle": "Automation is failing to deliver",
+    "healthDeliveryFailingMessage": "{{count}} messages of one automation failed in the last 24 hours. Open the health page to see why.",
+    "healthDeliveryStoppedTitle": "Automation stopped delivering",
+    "healthDeliveryStoppedMessage": "An automation started in the last 24 hours but sent no message. Open the health page to see why.",
+    "healthTokenExpiringTitle": "Instagram connection expires soon",
+    "healthTokenExpiringMessage": "An Instagram connection expires within a week. Reconnect it to keep your automations running.",
+    "healthPermissionMissingTitle": "Instagram permission missing",
+    "healthPermissionMissingMessage": "An Instagram connection is missing a permission your automations need. Reconnect it and allow every permission.",
+    "healthInsightsRefusedTitle": "Instagram insights refused",
+    "healthInsightsRefusedMessage": "Instagram refused your account insights. Reconnect the account and allow insights to see them again.",
+    "healthWebhooksSilentTitle": "Instagram stopped sending updates",
+    "healthWebhooksSilentMessage": "An Instagram account sends no updates although it has activity. Automations may miss messages and comments."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "Meta callback matched no account",

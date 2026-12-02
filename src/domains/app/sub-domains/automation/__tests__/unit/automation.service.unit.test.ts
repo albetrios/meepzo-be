@@ -136,6 +136,7 @@ function listQuery(overrides: Partial<AutomationListQuery> = {}): AutomationList
     order: undefined,
     channelAccountPublicId: ACCOUNT_PUBLIC_ID,
     statuses: [],
+    healthStatuses: [],
     triggerTypes: [],
     ...overrides,
   };

@@ -34,6 +34,8 @@ export const APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN = {
   contactBulkActions: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
   /** Decided token checks 90 days on (WC-23) — one per callback, plus a sweep's per connection. */
   channelConnectionChecks: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
+  /** Resolved health problems 90 days on (feat-automation-health HP11) — a few per account a month. */
+  healthProblems: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
 } as const;
 
 /**

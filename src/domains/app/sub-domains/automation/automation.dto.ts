@@ -174,15 +174,30 @@ export const emptyAutomationActionDto = z.object({}).strict().nullish();
 export const pauseAutomationDto = z.object({ mode: z.enum(AUTOMATION_PAUSE_MODES) }).strict();
 
 /**
- * Body of `POST /app/automations/{automation_id}/keyword-test` (route 35, AU17): `text` (1–1,000)
- * and an optional `source` (`comment`, `dm`, `story_reply`).
+ * Body of `POST /app/automations/{automation_id}/keyword-test` (route 35, AU17; feat-never-silent
+ * N-D19): exactly one of `text` (1–1,000) or `instagram_comment_id` (`igco_…`, a stored comment of
+ * the automation's account), an optional `source` (`comment`, `dm`, `story_reply`), and the optional
+ * context `instagram_media_id` and `contact_id` (`con_…`). Strict.
  */
 export const keywordTestAutomationDto = z
   .object({
-    text: trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH }),
+    text: trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH }).optional(),
     source: z.enum(AUTOMATION_KEYWORD_TEST_SOURCES).optional(),
+    instagram_comment_id: z
+      .string()
+      .regex(publicIdPatternFor('instagramComment'), 'errors:validation.invalidPublicId')
+      .optional(),
+    instagram_media_id: instagramIdSchema.optional(),
+    contact_id: z
+      .string()
+      .regex(publicIdPatternFor('contact'), 'errors:validation.invalidPublicId')
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => (value.text === undefined) !== (value.instagram_comment_id === undefined), {
+    path: ['text'],
+    message: 'errors:validation.automationTestTextOrComment',
+  });
 
 /** The parsed body of {@link createAutomationDto}. */
 export type CreateAutomationInput = z.infer<typeof createAutomationDto>;

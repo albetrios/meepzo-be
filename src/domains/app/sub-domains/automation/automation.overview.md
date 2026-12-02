@@ -12,8 +12,8 @@ account — how it starts (one of 16 ways — `mention` with its `mention_source
 starter questions, the ad, the trigger tag), its public reply and "Reply like a person" pacing, and
 one `steps` object for what it sends (hello, follow, email, phone, 1–10 messages of 7 kinds, tags)
 (`app.automations`). `draft` → `live` ⇄ `paused`, by actions only. The team lists one account's
-automations, saves drafts, reads, saves content, deletes, goes live, pauses, duplicates and tries a
-keyword (routes 27–35, `/api/v1/app/automations`; its failed messages' summary and retry, routes
+automations, saves drafts, reads, saves content, deletes, goes live, pauses, duplicates and tests an
+automation — would it start for this text or stored comment, step by step (routes 27–35, `/api/v1/app/automations`; its failed messages' summary and retry, routes
 36–37 `…/{automation_id}/failed-messages/summary` · `/retry`, over the channel's sending port — R19). All-time counts live in 16 slot rows
 (`app.automation_counts`) and the reply pacing in `app.automation_reply_states`. Event processing
 (sub-domain 5) links waiting "next post" automations to a new post through this service, and every
@@ -40,8 +40,13 @@ the read job at R41); the automation object shows the open one as `open_backfill
   writes it in the event's commit) and the sums the list and the read show
 - `automation-reply-state.{schema,repository,service}.ts` — the "Reply like a person" pacing the
   channel's reply lane reads and writes
-- `automation.service.ts` — routes 27–35, the go-live list (every check at once), the warnings,
+- `automation.service.ts` — routes 27–34, the go-live list (every check at once), the warnings,
   `linkNextPostAutomations` and `findAutomationIdForFilter` (CT5)
+- `automation-test.{service,util}.ts` — route 35, "would this automation start?" (AU17; extended by
+  feat-never-silent AT1–AT5, N-D19): the keyword answer through the engine's own matcher, then the
+  steps `live` → `matched` → `allowed` → `started` (the post, the comment gate, her once rule read
+  without a lock), each `passed`, `stopped` or `not_checked`; the stored comment and her limits
+  come through the container's ports (AUC13); nothing written
 - `automation.validator.ts` — the parsers, the merges, `listAutomationContentProblems` (go-live
   checks 1 and 6–17, pure, each with its step path), the feature-check parts, the uploads, ref codes
 - `automation.types.ts` — the objects, the later rows' ports (`AutomationStarterQuestionSyncQueue`,

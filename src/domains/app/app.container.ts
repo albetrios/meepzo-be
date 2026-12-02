@@ -114,6 +114,7 @@ import type {
   AutomationOpenRunCancelStep,
 } from './sub-domains/automation/automation.types.js';
 import { AutomationService } from './sub-domains/automation/automation.service.js';
+import { AutomationTestService } from './sub-domains/automation/automation-test.service.js';
 import { AutomationBackfillRepository } from './sub-domains/automation/automation-backfill/automation-backfill.repository.js';
 import { AutomationBackfillService } from './sub-domains/automation/automation-backfill/automation-backfill.service.js';
 import { AutomationRunService } from './sub-domains/automation/automation-run/automation-run.service.js';
@@ -242,6 +243,8 @@ export type AppContainer = {
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
+  /** Route 35's test — would an automation start (feat-never-silent N-D19). */
+  automationTestService: AutomationTestService;
   /** The past-comments reads (4.C, routes 38–39 — R15); the read job joins at R41. */
   automationBackfillService: AutomationBackfillService;
   /** The automations' all-time counts (AU19) — the run engine writes through it from R14. */
@@ -917,9 +920,19 @@ function createAutomationServices({
     automationRunService.cancelAutomationOpenRuns(input),
   );
   contactErasureSteps.push((input) => automationRunService.eraseContactRunCopies(input));
+  // Route 35's test (feat-never-silent N-D19): reads only; the stored comment through Instagram's
+  // comment table, her limits through the contact service (AUC13 — the automation folder imports neither).
+  const instagramCommentRepository = new InstagramCommentRepository();
+  const automationTestService = new AutomationTestService({
+    organizationService,
+    channelAccountService,
+    readComment: (input) => instagramCommentRepository.findAutomationTestFactsByPublicId(input),
+    readContact: (input) => contactService.readAutomationTestContact(input),
+  });
   return {
     contactErasureSteps,
     automationService,
+    automationTestService,
     automationBackfillService,
     automationCountService,
     automationReplyStateService,

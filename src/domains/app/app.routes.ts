@@ -64,7 +64,12 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(instagramStoryInsightRoutes(appDomain.instagramStoryInsightService));
   await app.register(instagramSendingRoutes(appDomain.instagramSendingService));
   await app.register(contactRoutes(appDomain.contactService));
-  await app.register(automationRoutes({ automationService: appDomain.automationService }));
+  await app.register(
+    automationRoutes({
+      automationService: appDomain.automationService,
+      automationTestService: appDomain.automationTestService,
+    }),
+  );
   await app.register(broadcastRoutes({ broadcastService: appDomain.broadcastService }));
   await app.register(broadcastSegmentRoutes(appDomain.broadcastSegmentService));
   await app.register(instagramConversationRoutes(appDomain.instagramConversationService));

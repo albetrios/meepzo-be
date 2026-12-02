@@ -60,11 +60,12 @@ vi.mock('@/domains/app/sub-domains/automation/automation.serializer.js', () => (
 }));
 
 /**
- * The automation service's own decisions (routes-final § 4.A — routes 27, 29, 31, 33–35; AU3,
- * AU10, AU14–AU17) with its repository, the count, organization, plan and channel-account services
+ * The automation service's own decisions (routes-final § 4.A — routes 27, 29, 31, 33–34; AU3,
+ * AU10, AU14–AU16) with its repository, the count, organization, plan and channel-account services
  * and the later rows' ports faked: the team checks, an unknown account's empty page and the default
  * order, the pause's transitions and no-ops, the delete's cancel steps and the channel's
- * waiting-message cancel, what a duplicate copies, and route 35's answer. Go-live and the saves are
+ * waiting-message cancel and what a duplicate copies (route 35's answer:
+ * `automation-test.service.unit.test.ts`). Go-live and the saves are
  * in the integration test; the SQL in `automation.repository.db.unit.test.ts`.
  */
 
@@ -145,14 +146,12 @@ function listQuery(overrides: Partial<AutomationListQuery> = {}): AutomationList
 function setup({
   organizationType = 'TEAM',
   stored = automationRow() as AutomationWithAccountRow | null,
-  liveOfAccount = [] as AutomationWithAccountRow[],
   cancelSteps = [] as Array<() => Promise<number>>,
   withSendingPort = false,
   withStarterSync = false,
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
   stored?: AutomationWithAccountRow | null;
-  liveOfAccount?: AutomationWithAccountRow[];
   cancelSteps?: Array<() => Promise<number>>;
   withSendingPort?: boolean;
   withStarterSync?: boolean;
@@ -173,7 +172,6 @@ function setup({
       ...automationRow({ id: 12, public_id: 'aut_copy0000000000000000', status: 'draft' }),
       ...fields,
     })),
-    listLiveOfAccount: vi.fn(async () => liveOfAccount),
     findByPublicIdIncludingDeleted: vi.fn(async () => stored),
   };
   const countService = {
@@ -490,75 +488,6 @@ describe('AutomationService.duplicateAutomation (route 34)', () => {
         target_instagram_media_id: null,
       },
     });
-  });
-});
-
-describe('AutomationService.testAutomationKeyword (route 35)', () => {
-  const keywordTest = (text: string) => ({
-    scope,
-    automationPublicId: AUTOMATION_PUBLIC_ID,
-    text,
-    source: undefined,
-  });
-
-  it('matches when this live automation answers first', async () => {
-    const stored = automationRow();
-    const { service } = setup({ stored, liveOfAccount: [stored] });
-
-    await expect(service.testAutomationKeyword(keywordTest('send me the guide'))).resolves.toEqual({
-      is_match: true,
-      matched_keyword: 'guide',
-      match_kind: 'exact',
-      first_answering_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Guide' },
-      reason: null,
-    });
-  });
-
-  it('names the older automation that would answer first', async () => {
-    const stored = automationRow();
-    const older = automationRow({ id: 3, public_id: 'aut_older000000000000000', name: 'Older' });
-    const { service } = setup({ stored, liveOfAccount: [older, stored] });
-
-    await expect(service.testAutomationKeyword(keywordTest('guide please'))).resolves.toMatchObject(
-      {
-        is_match: false,
-        matched_keyword: 'guide',
-        first_answering_automation: { id: 'aut_older000000000000000', name: 'Older' },
-        reason: 'other_answers_first',
-      },
-    );
-  });
-
-  it('reports not_live for a paused automation whose keyword matches', async () => {
-    const { service } = setup({ stored: automationRow({ status: 'paused' }) });
-
-    await expect(service.testAutomationKeyword(keywordTest('guide'))).resolves.toMatchObject({
-      is_match: false,
-      matched_keyword: 'guide',
-      first_answering_automation: null,
-      reason: 'not_live',
-    });
-  });
-
-  it('reports no_keyword when nothing matches', async () => {
-    const stored = automationRow();
-    const { service } = setup({ stored, liveOfAccount: [stored] });
-
-    await expect(service.testAutomationKeyword(keywordTest('hello there'))).resolves.toMatchObject({
-      is_match: false,
-      matched_keyword: null,
-      match_kind: null,
-      reason: 'no_keyword',
-    });
-  });
-
-  it('never matches a DM source against a comment automation', async () => {
-    const stored = automationRow();
-    const { service } = setup({ stored, liveOfAccount: [stored] });
-
-    await expect(
-      service.testAutomationKeyword({ ...keywordTest('guide'), source: 'dm' }),
-    ).resolves.toMatchObject({ is_match: false, reason: 'no_keyword' });
   });
 });
 

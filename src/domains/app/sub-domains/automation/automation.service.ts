@@ -45,7 +45,6 @@ import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snaps
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
-import { matchAutomationKeyword } from './automation-run/automation-run-matching.util.js';
 import {
   AUTOMATION_CATCH_ALL_TRIGGER_TYPES,
   AUTOMATION_COMMENT_TRIGGER_TYPES,
@@ -53,7 +52,6 @@ import {
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
   AUTOMATION_STARTER_QUESTIONS_MAX_COUNT,
-  type AutomationKeywordTestSource,
   type AutomationSortField,
   type AutomationTriggerType,
 } from './automation.constants.js';
@@ -74,8 +72,6 @@ import type {
   AutomationDeleteResult,
   AutomationGetInput,
   AutomationGoLiveInput,
-  AutomationKeywordTestInput,
-  AutomationKeywordTestOutput,
   AutomationLinkNextPostInput,
   AutomationListInput,
   AutomationMessageFilePort,
@@ -249,10 +245,10 @@ function isReplyStepChanged({
 }
 
 /**
- * The automation service (feat-instagram-dm-sending routes-final § 4.A — routes 27–35): list one
- * account's automations, save drafts, read, save content, delete, go live, pause, duplicate and try a
- * keyword, shared by every channel (P48) — and "next post" linking and the contacts filter's id
- * lookup.
+ * The automation service (feat-instagram-dm-sending routes-final § 4.A — routes 27–34): list one
+ * account's automations, save drafts, read, save content, delete, go live, pause and duplicate, shared
+ * by every channel (P48) — and "next post" linking and the contacts filter's id lookup. Route 35's
+ * test is `AutomationTestService` (feat-never-silent N-D19).
  *
  * @remarks
  * Algorithm:
@@ -1050,63 +1046,6 @@ export class AutomationService {
   }
 
   /**
-   * Tries a text against an automation (route 35, AU17, D39): through the same matching function
-   * intake uses, over this automation and the account's live ones — whether it matches, the word and
-   * `exact` / `close`, and which automation would answer first (oldest first). Saves and sends nothing.
-   *
-   * @remarks
-   * Algorithm: one read-only unit. A source applies to an automation that starts from it (`comment`:
-   * the comment kinds; `story_reply`: a story reply or "also start from" story replies; `dm`: a DM
-   * keyword or "also start from" DMs); no keywords matches every comment and story reply but never a
-   * DM. Failure modes: `404`, `404 team_organization_required`. Side effects: none.
-   */
-  async testAutomationKeyword({
-    scope,
-    automationPublicId,
-    text,
-    source,
-  }: AutomationKeywordTestInput): Promise<AutomationKeywordTestOutput> {
-    return withAppDatabaseContext({
-      scope,
-      callback: async () => {
-        const organization = await this.organizationService.requireOrganizationByPublicId(
-          scope.organizationPublicId,
-        );
-        assertTeamOrganizationForRead({ organization });
-        const automation = await this.automationRepository.findLiveByPublicId({
-          organizationId: organization.id,
-          automationPublicId,
-        });
-        if (automation === null) throw automationNotFoundError();
-        const effectiveSource = source ?? defaultKeywordTestSource(automation);
-        const ownMatch = keywordTestMatch({ automation, text, source: effectiveSource });
-        const liveOnes = await this.automationRepository.listLiveOfAccount({
-          organizationId: organization.id,
-          channelAccountId: automation.channel_account_id,
-        });
-        const first =
-          liveOnes.find(
-            (candidate) =>
-              keywordTestMatch({ automation: candidate, text, source: effectiveSource }) !== null,
-          ) ?? null;
-        const isThisFirst = first?.id === automation.id;
-        return {
-          is_match: ownMatch !== null && automation.status === 'live' && isThisFirst,
-          matched_keyword: ownMatch?.keyword ?? null,
-          match_kind: ownMatch?.kind ?? null,
-          first_answering_automation:
-            first === null ? null : { id: first.public_id, name: first.name },
-          reason: keywordTestReason({
-            hasOwnMatch: ownMatch !== null,
-            isLive: automation.status === 'live',
-            isThisFirst,
-          }),
-        };
-      },
-    });
-  }
-
-  /**
    * The account's live, not-stopped comment and ad-comment automations — what the missed-comment
    * look (WC-26, sub-domain 5) asks whether a watched post is still watched.
    *
@@ -1785,39 +1724,6 @@ export class AutomationService {
   }
 }
 
-/** Whether the automation starts from the keyword test's source — its own way or "also start from". */
-function startsFromKeywordTestSource({
-  automation,
-  source,
-}: {
-  automation: AutomationRow;
-  source: AutomationKeywordTestSource;
-}): boolean {
-  const type = automation.trigger_type;
-  if (source === 'comment') {
-    return AUTOMATION_COMMENT_TRIGGER_TYPES.includes(type as AutomationTriggerType);
-  }
-  if (source === 'story_reply') {
-    return type === 'story_reply' || automation.also_start_from.includes('story_reply');
-  }
-  return type === 'dm_keyword' || automation.also_start_from.includes('dm');
-}
-
-/** Why a keyword test does not answer with this automation, or `null` when it does (route 35). */
-function keywordTestReason({
-  hasOwnMatch,
-  isLive,
-  isThisFirst,
-}: {
-  hasOwnMatch: boolean;
-  isLive: boolean;
-  isThisFirst: boolean;
-}): 'no_keyword' | 'not_live' | 'other_answers_first' | null {
-  if (!hasOwnMatch) return 'no_keyword';
-  if (!isLive) return 'not_live';
-  return isThisFirst ? null : 'other_answers_first';
-}
-
 /**
  * The go-live time of a `next` target (AU20): kept while the stored scope is already `next`, else
  * none for a draft and now for a saved automation.
@@ -1831,30 +1737,4 @@ function nextTargetStartsAt({
 }): Date | null {
   if (isStillNext) return stored.target_starts_at;
   return stored.status === 'draft' ? null : new Date();
-}
-
-/** The source a keyword test reads by default: the automation's way to start (AU17). */
-function defaultKeywordTestSource(automation: AutomationRow): AutomationKeywordTestSource {
-  if (AUTOMATION_COMMENT_TRIGGER_TYPES.includes(automation.trigger_type as AutomationTriggerType)) {
-    return 'comment';
-  }
-  return automation.trigger_type === 'story_reply' ? 'story_reply' : 'dm';
-}
-
-/** Whether an automation starts from a source and its keywords match the text (route 35). */
-function keywordTestMatch({
-  automation,
-  text,
-  source,
-}: {
-  automation: AutomationRow;
-  text: string;
-  source: AutomationKeywordTestSource;
-}): { keyword: string | null; kind: 'exact' | 'close' | null } | null {
-  if (!startsFromKeywordTestSource({ automation, source })) return null;
-  if (automation.keywords.length === 0) {
-    return source === 'dm' ? null : { keyword: null, kind: null };
-  }
-  const match = matchAutomationKeyword({ keywords: automation.keywords, text });
-  return match === null ? null : { keyword: match.keyword, kind: match.kind };
 }

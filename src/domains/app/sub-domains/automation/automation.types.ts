@@ -286,19 +286,42 @@ export interface AutomationWithWarningsOutput {
   isChanged: boolean;
 }
 
-/** Route 35's input (AU17). */
+/** Route 35's input (AU17; feat-never-silent N-D19): exactly one of `text` / `commentPublicId`. */
 export interface AutomationKeywordTestInput extends AutomationGetInput {
-  text: string;
+  text: string | undefined;
   source: AutomationKeywordTestSource | undefined;
+  /** `igco_…` of a stored comment of the automation's account — its text, post and commenter are used. */
+  commentPublicId: string | undefined;
+  /** The post's Meta id, for an automation tied to a post or a "posts between" window (AT3). */
+  mediaId: string | undefined;
+  /** `con_…` — checks her limits (AT3). */
+  contactPublicId: string | undefined;
 }
 
-/** Route 35's answer — the Keyword test result (4.A.6). */
+/** One step of an automation test (feat-never-silent AT1): passed, stopped there, or not checked. */
+export interface AutomationTestStep {
+  step: 'live' | 'matched' | 'allowed' | 'started';
+  state: 'passed' | 'stopped' | 'not_checked';
+  reason: string | null;
+}
+
+/** Route 35's answer — the Keyword test result (4.A.6), with feat-never-silent's steps (AT1). */
 export interface AutomationKeywordTestOutput {
   is_match: boolean;
   matched_keyword: string | null;
   match_kind: 'exact' | 'close' | null;
   first_answering_automation: { id: string; name: string } | null;
   reason: 'no_keyword' | 'not_live' | 'other_answers_first' | null;
+  /** No step stopped: a run would start (sending still depends on Meta, her window and pacing). */
+  would_start: boolean;
+  steps: AutomationTestStep[];
+  /** What the test used — the given text, or the stored comment's. */
+  checked_with: {
+    text: string;
+    instagram_comment_id: string | null;
+    instagram_media_id: string | null;
+    contact_id: string | null;
+  };
 }
 
 /** The "next post" linking input (AU20): one new post of one account. */

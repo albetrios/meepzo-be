@@ -528,6 +528,40 @@ export class ContactRepository {
   }
 
   /**
+   * The organization's live contact's limits as an automation test reads them (feat-never-silent
+   * AT3): her id, whether the owner paused automations for her and whether she opted out — or `null`.
+   */
+  async findAutomationTestFlagsByPublicId({
+    organizationId,
+    contactPublicId,
+  }: {
+    organizationId: number;
+    contactPublicId: string;
+  }): Promise<{ id: number; isPaused: boolean; isOptedOut: boolean } | null> {
+    const [row] = await this.db()
+      .select({
+        id: contacts.id,
+        automationsOffAt: contacts.automations_off_at,
+        optedOutAt: contacts.opted_out_at,
+      })
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.public_id, contactPublicId),
+          LIVE_CONTACT,
+        ),
+      )
+      .limit(1);
+    if (row === undefined) return null;
+    return {
+      id: row.id,
+      isPaused: row.automationsOffAt !== null,
+      isOptedOut: row.optedOutAt !== null,
+    };
+  }
+
+  /**
    * The organization's live contact with this public id as the routes show it (route 19, CT13): the
    * view row, her first automation's name and how many of her runs are open. `null` when absent,
    * another organization's or erased.

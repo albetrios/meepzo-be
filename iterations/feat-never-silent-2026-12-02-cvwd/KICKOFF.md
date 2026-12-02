@@ -36,7 +36,7 @@ comment-trace → automation-test → routing-guard → support-diagnostics; met
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | Automation trace — routes-final § 1 (TR1–TR6, TRC1–TRC4): the `nothing_matched` comment log + migration, `AutomationTraceService`, routes 1–2 | sub-domain | — | `/be-build-requirement` (CHANGE table + routes) | AC-1, AC-2, AC-3 | Claude | done |
-| R2 | Automation test — routes-final § 2 (AT1–AT5, ATC1–ATC3): `AutomationTestService`, route 3 | sub-domain | R1 | `/be-build-requirement` | AC-4 | Claude | open |
+| R2 | Automation test — routes-final § 2 (AT1–AT5, ATC1–ATC3): `AutomationTestService`, route 3 | sub-domain | R1 | `/be-build-requirement` | AC-4 | Claude | done |
 | R3 | Routing guard — routes-final § 3 (RG1–RG6, RGC1–RGC6): the reason + migration, account facts, intake hand-off, problem kind + alert, routes 5–7 | sub-domain | R1 | `/be-build-requirement` (CHANGE tables, background) | AC-5, AC-6 | Claude | open |
 | R4 | Support diagnostics — routes-final § 4 (SD1–SD4, SDC1–SDC3): route 4 | sub-domain | R1, R3 | `/be-build-requirement` | AC-10 | Claude | open |
 | R5 | Meta fixes F1–F3 — routes-final § 5 (MF1–MF4, MFC1–MFC5) | background | — | `/be-build-requirement` | AC-7, AC-8, AC-9 | Claude | open |

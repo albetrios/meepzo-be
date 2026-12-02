@@ -155,7 +155,14 @@ None.
 
 ---
 
-## 2. Automation test — final (rev 1, confirmed 2026-12-02)
+## 2. Automation test — final (rev 2, 2026-12-02 — N-D19)
+
+> **Rev 2 (N-D19, R2 build):** route 35 `POST /automations/{automation_id}/keyword-test` already answered the keyword half, so
+> route 3 folds into it instead of a second route: `text` becomes optional (exactly one of `text` / `instagram_comment_id`),
+> every field of its answer stays and `would_start`, `steps[]`, `checked_with` are added; `400 automation_not_testable` is
+> dropped — a kind outside the gate check answers `allowed` / `started` `not_checked` (`kind_not_checked`); a stored comment's
+> commenter is her contact when `contact_id` is not given. Route 35 is served by `AutomationTestService`. Rev 1 text below
+> is kept for the record; where it says route 3 / `/test` / `automation_not_testable`, rev 2 wins.
 
 Code: the **`automation/` folder root** — the test runs the run engine's own pure matching (`automation-run-matching.util.ts`) and
 reads the same limits, so the answer can never drift from what the engine does. Channel-neutral (AUC13): it matches text against

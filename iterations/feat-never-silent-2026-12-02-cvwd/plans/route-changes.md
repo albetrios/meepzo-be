@@ -14,7 +14,7 @@ MODE initial · Intake hash `05090ad57aca` · 2026-12-02 · matched to the route
 | --- | --- | --- | --- | --- | --- | --- |
 | RC-1 | NEW | GET | `/api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | instagram-account · read | the comment trace | BRIEF.md:7 |
 | RC-2 | NEW | GET | `/api/v1/app/contacts/{contact_id}/trace` | contact · read | the contact trace | BRIEF.md:38 |
-| RC-3 | NEW | POST | `/api/v1/app/automations/{automation_id}/test` | automation · read (a dry run; no write) | test this automation | BRIEF.md:8 |
+| RC-3 | CHANGED (N-D19 — was NEW `/test`) | POST | `/api/v1/app/automations/{automation_id}/keyword-test` (route 35) | automation · read (a dry run; no write) | test this automation: + `instagram_comment_id`, `instagram_media_id`, `contact_id`; + `would_start`, `steps[]`, `checked_with` | BRIEF.md:8 |
 
 ## Support
 

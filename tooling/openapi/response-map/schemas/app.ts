@@ -1566,6 +1566,28 @@ export const automationKeywordTestSchema = {
       enum: ['no_keyword', 'not_live', 'other_answers_first'],
       nullable: true,
     },
+    // feat-never-silent AT1 (N-D19): the steps a run would pass.
+    would_start: { type: 'boolean' },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          step: { type: 'string', enum: ['live', 'matched', 'allowed', 'started'] },
+          state: { type: 'string', enum: ['passed', 'stopped', 'not_checked'] },
+          reason: { type: 'string', nullable: true },
+        },
+      },
+    },
+    checked_with: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        instagram_comment_id: { type: 'string', nullable: true },
+        instagram_media_id: { type: 'string', nullable: true },
+        contact_id: { type: 'string', nullable: true },
+      },
+    },
   },
 };
 
@@ -1578,6 +1600,19 @@ export const automationKeywordTestExample = {
     name: 'Comment GUIDE for the free guide',
   },
   reason: null,
+  would_start: false,
+  steps: [
+    { step: 'live', state: 'passed', reason: null },
+    { step: 'matched', state: 'passed', reason: null },
+    { step: 'allowed', state: 'stopped', reason: 'contact_excluded' },
+    { step: 'started', state: 'passed', reason: null },
+  ],
+  checked_with: {
+    text: 'guida please',
+    instagram_comment_id: 'igco_a1b2c3d4e5f6g7h8i9j0k',
+    instagram_media_id: '17900000000000001',
+    contact_id: 'con_a1b2c3d4e5f6g7h8i9j0k',
+  },
 };
 
 // ── Instagram sending (feat-instagram-dm-sending § 6.A — routes 63–64) ──

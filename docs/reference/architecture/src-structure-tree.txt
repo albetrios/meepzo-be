@@ -60,6 +60,7 @@ src/
     │   │   │   │   │       └── worker/
     │   │   │   │   │       │   └── automation-tombstone-retention.worker.unit.test.ts
     │   │   │   │   │   ├── automation-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── automation-test.service.unit.test.ts
     │   │   │   │   │   ├── automation-tombstone-retention.processor.db.unit.test.ts
     │   │   │   │   │   ├── automation.repository.db.unit.test.ts
     │   │   │   │   │   ├── automation.serializer.unit.test.ts
@@ -155,6 +156,8 @@ src/
     │   │   │   ├── automation-reply-state.schema.ts
     │   │   │   ├── automation-reply-state.service.ts
     │   │   │   ├── automation-steps.dto.ts
+    │   │   │   ├── automation-test.service.ts
+    │   │   │   ├── automation-test.util.ts
     │   │   │   ├── automation.constants.ts
     │   │   │   ├── automation.controller.ts
     │   │   │   ├── automation.dto.ts

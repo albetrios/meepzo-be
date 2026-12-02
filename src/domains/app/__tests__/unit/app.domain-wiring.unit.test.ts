@@ -58,6 +58,7 @@ describe('app domain wiring', () => {
       'automationReplyStateService',
       'automationRunService',
       'automationService',
+      'automationTestService',
       'broadcastRecipientService',
       'broadcastSegmentService',
       'broadcastService',

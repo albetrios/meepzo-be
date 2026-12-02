@@ -628,6 +628,27 @@ export class ContactService {
   }
 
   /**
+   * Her limits as an automation test reads them (feat-never-silent AT3, route 35): her id, paused,
+   * opted out — or `null` when absent, another organization's or erased.
+   *
+   * @remarks
+   * Algorithm: one read in the caller's unit (the test's `withAppDatabaseContext`). Failure modes:
+   * none of its own. Side effects: none.
+   */
+  async readAutomationTestContact({
+    organizationId,
+    contactPublicId,
+  }: {
+    organizationId: number;
+    contactPublicId: string;
+  }): Promise<{ id: number; isPaused: boolean; isOptedOut: boolean } | null> {
+    return this.contactRepository.findAutomationTestFlagsByPublicId({
+      organizationId,
+      contactPublicId,
+    });
+  }
+
+  /**
    * Her recent traces (feat-never-silent route 2, TR5): why her comments and automation messages did
    * or did not get through, newest first, capped — read like route 1 of automation health.
    *

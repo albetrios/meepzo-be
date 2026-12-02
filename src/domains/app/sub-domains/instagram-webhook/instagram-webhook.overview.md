@@ -56,7 +56,9 @@ service.
 - `instagram-webhook-event-dispatch.util.ts` — the inbound seam's map (WH27,
   `INSTAGRAM_INBOUND_EVENT_KIND_OF`: each saved kind → its `ChannelInboundEventKind`; `edit` and
   `unknown` never cross) and the one pure reader of a saved event (the person and the item's ids
-  for contacts and the run engine); an unreadable payload is `InstagramWebhookEventPermanentError`
+  for contacts and the run engine); an unreadable payload is `InstagramWebhookEventPermanentError`.
+  A message whose quick reply carries a broadcast button's `<brc_…>::<igm_…>` is read as the
+  postback a button tap is — her broadcast's `taps`, never her reply (fix-broadcast-quick-reply-taps)
 - `instagram-webhook.dto.ts` — route 60's `hub.*` query and the delivery / entry shapes the service
   parses after the signature passed; `instagram-webhook.types.ts` (with
   `InstagramWebhookEventPermanentError`), `instagram-webhook.constants.ts`,

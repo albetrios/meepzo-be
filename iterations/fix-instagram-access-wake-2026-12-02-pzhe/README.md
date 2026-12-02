@@ -9,7 +9,7 @@
 | Opened | 2026-12-02 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | When "Allow access to messages" comes back on, the account's waiting fast DMs are re-ticketed at once (F3: 64 s → ~3 s). |
 | Drop placed | 2026-12-02 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/76dc1305-334a-524e-90e1-1a89044c994b/scratchpad/f3-drop/BRIEF.md |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-12-02 · planning → implementing · — · Claude
+- 2026-12-02 · implementing → done · — · Claude

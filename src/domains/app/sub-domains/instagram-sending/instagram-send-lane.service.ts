@@ -342,10 +342,12 @@ export class InstagramSendLaneService
    *   `FAST_LANE_SETTINGS.contactHeldWakeMax`) in the caller's scope — with `contactId`, hers
    *   whatever their `not_before`; without, the account's due now only (`not_before` null or
    *   ≤ now; a later-dated one keeps its own delayed ticket, any above the cap stays with the
-   *   repair); each `delayed` ticket promoted (`promoteInstagramSendFastMessages`); then
-   *   `addMissingInstagramSendFastMessages` for the tickets it did not promote only — a queued one
-   *   is only counted, a lost or finished one is added under the same id (its `asks` and `tries`);
-   *   a promoted one is not looked up twice; then {@link wakeLaneTurns} for the account. Each
+   *   repair); with `contactId`, each `delayed` ticket promoted (`promoteInstagramSendFastMessages`)
+   *   — without, none is (the stop dropped its tickets; a `delayed` one waits for another reason, a
+   *   hold or a limit, and keeps its wait); then `addMissingInstagramSendFastMessages` for the
+   *   tickets it did not promote only — a queued one is only counted, a lost or finished one is
+   *   added under the same id (its `asks` and `tries`); a promoted one is not looked up twice; then
+   *   {@link wakeLaneTurns} for the account. Each
    *   database unit runs inside `runInDatabaseSlot` (the upkeep's slot), every queue call outside
    *   it.
    * - **Failure modes:** every error (database, Redis) is logged
@@ -399,7 +401,11 @@ export class InstagramSendLaneService
           tries: row.tries,
           reopenCount: row.asks,
         }));
-        const { notPromoted } = await promoteFastMessages(tickets);
+        // Account-wide (F3, pre-merge review M1): the stop dropped those tickets, so only a lost or
+        // finished one is added; a `delayed` one waits for another reason (a hold, a limit) and is
+        // left alone — promoted, it would run early, be refused and restart its wait.
+        const notPromoted =
+          contactId === undefined ? tickets : (await promoteFastMessages(tickets)).notPromoted;
         if (notPromoted.length > 0) await addFastMessages(notPromoted);
       }
     } catch (error) {

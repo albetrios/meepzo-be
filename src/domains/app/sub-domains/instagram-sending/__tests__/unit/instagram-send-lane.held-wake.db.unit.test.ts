@@ -460,14 +460,9 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
 
         await service.wakeContactHeldMessages({
           ...accountTarget(),
-          // Riya's is promoted (a `delayed` hold); Sam's is not (its ticket was dropped at the stop).
-          promoteFastMessages: async (tickets) => {
-            promoted.push(...(tickets as unknown as readonly FastTicket[]));
-            const notPromoted = tickets.filter(
-              (ticket) => ticket.instagramMessagePublicId === samDue.public_id,
-            );
-            return { promoted: tickets.length - notPromoted.length, notPromoted };
-          },
+          // Account-wide, nothing is promoted (review M1): the stop dropped the tickets, so the
+          // add alone re-tickets them; a `delayed` one is only counted there and keeps its wait.
+          promoteFastMessages: recordingPromote(promoted),
           addFastMessages: async (tickets) => {
             added.push(...tickets);
             return { added: tickets.length, present: 0 };
@@ -477,14 +472,12 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
           },
         });
 
-        expect(promoted.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
+        expect(promoted).toEqual([]);
+        expect(added.map((ticket) => instagramSendFastMessageJobId(ticket)).sort()).toEqual(
           [`fast-${riyaDue.public_id}-0`, `fast-${samDue.public_id}-r1-0`].sort(),
         );
-        expect(added.map((ticket) => instagramSendFastMessageJobId(ticket))).toEqual([
-          `fast-${samDue.public_id}-r1-0`,
-        ]);
         expect(
-          promoted.every(
+          added.every(
             (ticket) =>
               ticket.organizationPublicId === organization.public_id &&
               ticket.channelAccountPublicId === account.public_id,
@@ -516,12 +509,14 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
           });
           inserted.push({ publicId: message.public_id, notBefore });
         }
-        const promoted: FastTicket[] = [];
+        const added: FastTicket[] = [];
 
         await service.wakeContactHeldMessages({
           ...accountTarget(),
-          promoteFastMessages: recordingPromote(promoted),
-          addFastMessages: async () => ({ added: 0, present: 0 }),
+          addFastMessages: async (tickets) => {
+            added.push(...tickets);
+            return { added: tickets.length, present: 0 };
+          },
           enqueueLaneTurn: async () => undefined,
         });
 
@@ -529,7 +524,7 @@ describe('InstagramSendLaneService.wakeContactHeldMessages (database)', () => {
           .sort((left, right) => left.notBefore - right.notBefore)
           .slice(0, maximum)
           .map((message) => message.publicId);
-        expect(promoted.map((ticket) => ticket.instagramMessagePublicId)).toEqual(oldestFirst);
+        expect(added.map((ticket) => ticket.instagramMessagePublicId)).toEqual(oldestFirst);
       },
     );
 

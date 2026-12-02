@@ -66,8 +66,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
   conversation is released — or, with no contact (fix-instagram-access-wake F3), the account's due waiting fast
   messages (`not_before` null or ≤ now, oldest first, at most 20) after route 154's `on` ends a stop: the waiting fast
-  tickets (`listWaitingFastMessages`) promoted out of `delayed` (`promoteInstagramSendFastMessages`,
-  which answers the ones it did not promote) and only those re-added under their id, then the account's lane turns
+  tickets (`listWaitingFastMessages`) — for a contact, promoted out of `delayed` (`promoteInstagramSendFastMessages`,
+  which answers the ones it did not promote) and only those re-added under their id; with no contact, none promoted
+  (a `delayed` one waits for a hold or a limit and keeps its wait) and the lost or finished ones re-added under their
+  id (`addMissingInstagramSendFastMessages`) — then the account's lane turns
   (`wakeLaneTurns`); it logs and never throws. A caller's `runInDatabaseSlot` wraps each database unit, never a
   queue call. Its callers (R14): route 161 and route 159's unassign / close (an after-commit task, run after the
   response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route

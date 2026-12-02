@@ -198,7 +198,10 @@ describe('Instagram message-access check (route 154)', () => {
     });
   }
 
-  /** Reads one fast ticket's job (and removes it: other suites share the test queue). */
+  /**
+   * Reads one fast ticket's job and its state (and removes it: other suites share the test queue);
+   * `undefined` when there is none.
+   */
   async function takeFastJob(message: { public_id: string; tries: number; asks: number }) {
     const queue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
       connection: getBullMQConnectionOptions(),
@@ -212,8 +215,10 @@ describe('Instagram message-access check (route 154)', () => {
           reopenCount: message.asks,
         }),
       );
-      await job?.remove();
-      return job;
+      if (job === undefined || job === null) return undefined;
+      const state = await job.getState();
+      await job.remove();
+      return { job, state };
     } finally {
       await queue.close();
     }
@@ -327,7 +332,26 @@ describe('Instagram message-access check (route 154)', () => {
         const on = await check(account.id);
 
         expect(dataOf(on)).toMatchObject({ status: 'on', is_from_meta: true });
-        expect(await takeFastJob(waiting)).toBeDefined();
+        // At once: the ticket is ready now (`waiting`), not added with a delay (review M2).
+        expect((await takeFastJob(waiting))?.state).toBe('waiting');
+        // Only this test's own lane-turn jobs (review N2): other suites share the test queue.
+        const queue = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        try {
+          for (const lane of await readLaneRows(account.internalId)) {
+            if (lane.lane === 'fast') continue;
+            const jobId = instagramSendLaneTurnJobId({
+              lane: lane.lane as 'slow' | 'reply' | 'broadcast',
+              channelAccountPublicId: account.id,
+              turnNumber: Number(lane.turn_number),
+            });
+            await (await queue.getJob(jobId))?.remove();
+          }
+        } finally {
+          await queue.close();
+        }
       });
 
       it('a repeat `on` that ends no stop adds no fast ticket for a waiting fast message (F3)', async () => {

@@ -66,6 +66,20 @@ export interface AutomationOutcomeLookupRow {
   verdict: string | null;
 }
 
+/** The trace's log filter: one comment's logs, or one contact's (optionally one automation's). */
+function traceLogTargetSql(
+  target:
+    | { kind: 'comment'; instagramCommentId: string }
+    | { kind: 'contact'; contactId: number; automationId?: number | undefined },
+): SQL {
+  if (target.kind === 'comment') return sql`l.instagram_comment_id = ${target.instagramCommentId}`;
+  const oneAutomation =
+    target.automationId === undefined ? sql`` : sql`AND l.automation_id = ${target.automationId}`;
+  return sql`l.contact_id = ${target.contactId}
+    AND l.ignored_reason IS DISTINCT FROM 'comment_already_answered'
+    ${oneAutomation}`;
+}
+
 /**
  * The webhook events a lookup reads (AO6): hers on the account — none under an automation filter
  * (the events name no automation) or without her Instagram id — or the comment's own event.
@@ -475,12 +489,7 @@ export class AutomationOutcomeRepository {
     limit: number;
   }): Promise<AutomationTraceLogRow[]> {
     const runKeep = sql.raw(`'${AUTOMATION_RUN_KEEP_DAYS} days'`);
-    const where =
-      target.kind === 'comment'
-        ? sql`l.instagram_comment_id = ${target.instagramCommentId}`
-        : sql`l.contact_id = ${target.contactId}
-            AND l.ignored_reason IS DISTINCT FROM 'comment_already_answered'
-            ${target.automationId === undefined ? sql`` : sql`AND l.automation_id = ${target.automationId}`}`;
+    const where = traceLogTargetSql(target);
     const result = await this.db().execute(sql`
       SELECT l.created_at, l.instagram_comment_id, l.instagram_media_id,
              l.comment_occurred_at, l.overall_status, l.ignored_reason, a.public_id AS automation_public_id,

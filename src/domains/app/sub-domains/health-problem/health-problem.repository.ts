@@ -26,14 +26,16 @@ import { finishKeysetPage, resolveKeysetSort } from '@/shared/utils/http/list-qu
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
-import { INSTAGRAM_MESSAGE_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
+import {
+  INSTAGRAM_MESSAGE_KEEP_DAYS,
+  INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type {
   AutomationHealthStatus,
   HealthProblemKind,
   HealthProblemState,
   HealthProblemSubject,
 } from './health-problem.constants.js';
-import { INSTAGRAM_SEND_ATTEMPT_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import { health_problems } from './health-problem.schema.js';
 
 /** One `app.health_problems` row. */

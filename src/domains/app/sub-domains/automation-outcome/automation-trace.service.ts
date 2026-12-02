@@ -50,9 +50,10 @@ function chosenLogOf(logs: readonly AutomationTraceLogRow[]): AutomationTraceLog
 function automationOf(
   log: AutomationTraceLogRow | null,
 ): AutomationCommentTraceOutput['automation'] {
-  return log === null || log.automationPublicId === null
+  const automationPublicId = log?.automationPublicId ?? null;
+  return automationPublicId === null
     ? null
-    : { id: log.automationPublicId, name: log.automationName ?? '' };
+    : { id: automationPublicId, name: log?.automationName ?? '' };
 }
 
 /**

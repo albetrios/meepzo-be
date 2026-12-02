@@ -880,6 +880,53 @@ export async function processInstagramStarterQuestionSyncTask({
 }
 
 /**
+ * The subscription check's best-effort and extra fields (feat-never-silent MF2, N-D13): with the core
+ * on, a missing best-effort field (`message_edit`, `story_insights`) is re-added one by one; a field on
+ * that the account should not have is logged — never a lost subscription, never a new set-up.
+ */
+async function reconcileOptionalAndExtraWebhookFields({
+  target,
+  subscribedFields,
+  isCoreSubscribed,
+  organizationPublicId,
+  channelAccountPublicId,
+}: {
+  target: AccountTaskTarget;
+  subscribedFields: readonly string[];
+  isCoreSubscribed: boolean;
+  organizationPublicId: string;
+  channelAccountPublicId: string;
+}): Promise<void> {
+  const optionalFields = instagramOptionalWebhookFieldsFor(target.grantedScopes);
+  const missingOptionalFields = optionalFields.filter((field) => !subscribedFields.includes(field));
+  if (isCoreSubscribed && missingOptionalFields.length > 0) {
+    const addedFields = await subscribeInstagramOptionalWebhookFields({
+      encryptedAccessToken: target.encryptedAccessToken,
+      instagramUserId: target.account.instagram_user_id,
+      keptFields: optionalFields.filter((field) => subscribedFields.includes(field)),
+      fields: missingOptionalFields,
+      requestId: target.requestId,
+    });
+    if (addedFields.length > 0) {
+      logger.info(
+        { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
+        'app.instagram_account.webhook_subscription_check.optional_fields_added',
+      );
+    }
+  }
+  const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
+  const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
+  if (extraFields.length > 0) {
+    // More fields on than the account's: selected in the app dashboard (Meta subscribes every account
+    // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
+    logger.warn(
+      { organizationPublicId, channelAccountPublicId, extraFields },
+      'app.instagram_account.webhook_subscription_check.extra_fields',
+    );
+  }
+}
+
+/**
  * One account's webhook subscription check (WC-25, AC-16.22): are the eight core fields on for our
  * app? With `instagram_manage_insights` a missing `story_insights` is added best effort (N-D13) — it
  * never counts as a lost subscription.
@@ -950,33 +997,13 @@ export async function processInstagramWebhookSubscriptionCheckTask({
   const missingFields = INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter(
     (field) => !subscribedFields.includes(field),
   );
-  const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
-  const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
-  const optionalFields = instagramOptionalWebhookFieldsFor(target.grantedScopes);
-  const missingOptionalFields = optionalFields.filter((field) => !subscribedFields.includes(field));
-  if (missingFields.length === 0 && missingOptionalFields.length > 0) {
-    const addedFields = await subscribeInstagramOptionalWebhookFields({
-      encryptedAccessToken: target.encryptedAccessToken,
-      instagramUserId: target.account.instagram_user_id,
-      keptFields: optionalFields.filter((field) => subscribedFields.includes(field)),
-      fields: missingOptionalFields,
-      requestId: target.requestId,
-    });
-    if (addedFields.length > 0) {
-      logger.info(
-        { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
-        'app.instagram_account.webhook_subscription_check.optional_fields_added',
-      );
-    }
-  }
-  if (extraFields.length > 0) {
-    // More fields on than the nine: selected in the app dashboard (Meta subscribes every account
-    // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
-    logger.warn(
-      { organizationPublicId, channelAccountPublicId, extraFields },
-      'app.instagram_account.webhook_subscription_check.extra_fields',
-    );
-  }
+  await reconcileOptionalAndExtraWebhookFields({
+    target,
+    subscribedFields,
+    isCoreSubscribed: missingFields.length === 0,
+    organizationPublicId,
+    channelAccountPublicId,
+  });
   const isStamped = target.account.webhook_subscribed_at !== null;
   if (missingFields.length === 0) {
     if (!isStamped) {

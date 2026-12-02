@@ -247,11 +247,14 @@ export function buildAutomationTestSteps({
       { step: 'started', state: 'not_checked', reason: 'kind_not_checked' },
     ];
   }
-  const started: AutomationTestStep =
-    facts.heldReason === undefined
-      ? { step: 'started', state: 'not_checked', reason: 'contact_not_given' }
-      : facts.heldReason === null
-        ? { step: 'started', state: 'passed', reason: null }
-        : { step: 'started', state: 'stopped', reason: facts.heldReason };
-  return [live, matched, allowedStep({ automation, source, facts }), started];
+  return [live, matched, allowedStep({ automation, source, facts }), startedStep(facts.heldReason)];
+}
+
+/** The `started` step from her once rule's hold: not checked, free, or held with its reason. */
+function startedStep(heldReason: string | null | undefined): AutomationTestStep {
+  if (heldReason === undefined) {
+    return { step: 'started', state: 'not_checked', reason: 'contact_not_given' };
+  }
+  if (heldReason === null) return { step: 'started', state: 'passed', reason: null };
+  return { step: 'started', state: 'stopped', reason: heldReason };
 }

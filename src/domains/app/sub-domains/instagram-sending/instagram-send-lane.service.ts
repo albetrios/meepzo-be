@@ -330,25 +330,33 @@ export class InstagramSendLaneService
   }
 
   /**
-   * Wakes a contact's held messages (fix-instagram-automation-test-run SN7): once her conversation
-   * is released, her waiting fast messages' held tickets run now and the account's lanes get their
-   * turns — instead of the 5-minute `conversation_taken` delay or the repair. Never throws.
+   * Wakes held fast messages and the account's lanes: a contact's (fix-instagram-automation-test-run
+   * SN7 — once her conversation is released, her waiting fast messages' held tickets run now instead
+   * of the 5-minute `conversation_taken` delay or the repair) or, with no contact, the account's due
+   * ones (fix-instagram-access-wake F3 — once route 154's `on` ends an `access_off` stop, the fast
+   * tickets that met the stop and were dropped are re-ticketed instead of waiting for the repair).
+   * Never throws.
    *
    * @remarks
-   * - **Algorithm:** one read of her waiting fast messages on the account (oldest first, at most
-   *   `FAST_LANE_SETTINGS.contactHeldWakeMax`) in the caller's scope; each `delayed` ticket promoted
-   *   (`promoteInstagramSendFastMessages`); then `addMissingInstagramSendFastMessages` for the
+   * - **Algorithm:** one read of the waiting fast messages on the account (oldest first, at most
+   *   `FAST_LANE_SETTINGS.contactHeldWakeMax`) in the caller's scope — with `contactId`, hers
+   *   whatever their `not_before`; without, the account's due now only (`not_before` null or
+   *   ≤ now; a later-dated one keeps its own delayed ticket, any above the cap stays with the
+   *   repair); with `contactId`, each `delayed` ticket promoted (`promoteInstagramSendFastMessages`)
+   *   — without, none is (the stop dropped its tickets; a `delayed` one waits for another reason, a
+   *   hold or a limit, and keeps its wait); then `addMissingInstagramSendFastMessages` for the
    *   tickets it did not promote only — a queued one is only counted, a lost or finished one is
    *   added under the same id (its `asks` and `tries`); a promoted one is not looked up twice; then
-   *   {@link wakeLaneTurns} for the account. Each database unit runs inside `runInDatabaseSlot`
-   *   (the upkeep's slot), every queue call outside it.
+   *   {@link wakeLaneTurns} for the account. Each
+   *   database unit runs inside `runInDatabaseSlot` (the upkeep's slot), every queue call outside
+   *   it.
    * - **Failure modes:** every error (database, Redis) is logged
    *   (`app.instagram_send.held_wake_failed`) and swallowed — the held ticket's own delay and the
    *   repair (WC-13) still send them; a ticket's claim takes a `waiting` row once, so a duplicate
    *   ticket sends nothing twice.
    * - **Side effects:** fast-queue jobs promoted or added; the lane rows and their turn tickets.
-   * - **Notes:** call it after the release's commit (the claim re-reads the conversation). The
-   *   queue producers are parameters so a test can record them.
+   * - **Notes:** call it after the commit that freed the messages (the release, the stop's end —
+   *   the claim re-reads them). The queue producers are parameters so a test can record them.
    */
   async wakeContactHeldMessages({
     scope,
@@ -362,7 +370,8 @@ export class InstagramSendLaneService
     runInDatabaseSlot = <T>(callback: () => Promise<T>): Promise<T> => callback(),
   }: InstagramSendLaneTarget & {
     channelAccountPublicId: string;
-    contactId: number;
+    /** The released contact; absent → the account's due waiting fast messages (the access-on wake). */
+    contactId?: number | undefined;
     promoteFastMessages?: typeof promoteInstagramSendFastMessages;
     addFastMessages?: typeof addMissingInstagramSendFastMessages;
     enqueueLaneTurn?: typeof enqueueInstagramSendLaneTurn;
@@ -374,10 +383,11 @@ export class InstagramSendLaneService
         withAppDatabaseContext({
           scope,
           callback: (databaseHandle) =>
-            new InstagramOutgoingMessageRepository(databaseHandle).listContactWaitingFastMessages({
+            new InstagramOutgoingMessageRepository(databaseHandle).listWaitingFastMessages({
               organizationId,
               channelAccountId,
               contactId,
+              dueBy: contactId === undefined ? new Date() : undefined,
               limit: FAST_LANE_SETTINGS.contactHeldWakeMax,
             }),
         }),
@@ -391,7 +401,11 @@ export class InstagramSendLaneService
           tries: row.tries,
           reopenCount: row.asks,
         }));
-        const { notPromoted } = await promoteFastMessages(tickets);
+        // Account-wide (F3, pre-merge review M1): the stop dropped those tickets, so only a lost or
+        // finished one is added; a `delayed` one waits for another reason (a hold, a limit) and is
+        // left alone — promoted, it would run early, be refused and restart its wait.
+        const notPromoted =
+          contactId === undefined ? tickets : (await promoteFastMessages(tickets)).notPromoted;
         if (notPromoted.length > 0) await addFastMessages(notPromoted);
       }
     } catch (error) {

@@ -19,6 +19,7 @@ src/
     │   │   │   ├── instagram-acceptance-gaps.helper.ts
     │   │   │   ├── instagram-broadcast-flow.e2e.test.ts
     │   │   │   ├── instagram-broadcast-flow.helper.ts
+    │   │   │   ├── instagram-broadcast-quick-reply.e2e.test.ts
     │   │   │   ├── instagram-comment-flow.helper.ts
     │   │   │   ├── instagram-comment-to-dm.e2e.test.ts
     │   │   │   ├── instagram-data-deletion-erase-flow.e2e.test.ts

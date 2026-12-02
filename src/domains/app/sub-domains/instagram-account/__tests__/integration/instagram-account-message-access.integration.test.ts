@@ -36,6 +36,14 @@ import {
   channelAccountPath,
 } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import { readLaneRows } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
+import {
+  INSTAGRAM_SEND_FAST_QUEUE_NAME,
+  instagramSendFastMessageJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramOutgoingMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 
 /** Route 154's answer. */
 interface MessageAccessCheck {
@@ -152,6 +160,65 @@ describe('Instagram message-access check (route 154)', () => {
       WHERE channel_account_id = ${internalId}`;
   }
 
+  /**
+   * One due waiting fast DM of the account, with no fast ticket on the queue — as after an
+   * `access_off` stop dropped its ticket (fix-instagram-access-wake F3).
+   */
+  async function insertWaitingFastMessage(channelAccountId: number) {
+    const [row] = await operatorQuery<Array<{ organization_id: string; id: string }>>`
+      SELECT organization_id::text, id::text FROM app.instagram_accounts
+      WHERE channel_account_id = ${channelAccountId}`;
+    const organizationId = Number(row?.organization_id);
+    const contact = await insertContact({
+      organizationId,
+      instagramAccountId: Number(row?.id),
+      username: 'riya.k',
+      last_direct_message_received_at: new Date(),
+    });
+    const automation = await insertAutomation({
+      organizationId,
+      channelAccountId,
+      status: 'live',
+    });
+    const run = await insertAutomationRun({
+      organizationId,
+      automationId: automation.id,
+      contactId: contact.id,
+      isOpenKeyLeftOut: true,
+    });
+    return insertInstagramOutgoingMessage({
+      run,
+      channelAccountId,
+      lane: 'fast',
+      channel: 'direct',
+      status: 'waiting',
+      reason: null,
+      sent_at: null,
+      not_before: new Date(Date.now() - 1000),
+    });
+  }
+
+  /** Reads one fast ticket's job (and removes it: other suites share the test queue). */
+  async function takeFastJob(message: { public_id: string; tries: number; asks: number }) {
+    const queue = new Queue(INSTAGRAM_SEND_FAST_QUEUE_NAME, {
+      connection: getBullMQConnectionOptions(),
+      prefix: getBullMQKeyPrefix(),
+    });
+    try {
+      const job = await queue.getJob(
+        instagramSendFastMessageJobId({
+          instagramMessagePublicId: message.public_id,
+          tries: message.tries,
+          reopenCount: message.asks,
+        }),
+      );
+      await job?.remove();
+      return job;
+    } finally {
+      await queue.close();
+    }
+  }
+
   it('stores off and stops every lane, then on ends the stop (IG2)', async () => {
     const account = await connectOne();
     probe(account.instagramUserId).reply(403, graphError(200));
@@ -246,6 +313,35 @@ describe('Instagram message-access check (route 154)', () => {
             turn_number: earlier?.turn_number ?? lane.turn_number,
           });
         }
+      });
+
+      // fix-instagram-access-wake F3: the fast lane's waiting DMs are woken with the other lanes.
+      it('after an `off`, the `on` answer re-tickets the account’s waiting fast message at once (F3) — no repair', async () => {
+        const account = await connectOne();
+        probe(account.instagramUserId).reply(403, graphError(200));
+        expect((await check(account.id)).statusCode).toBe(200);
+        const waiting = await insertWaitingFastMessage(account.internalId);
+        await ageLastCheck(account.internalId);
+        probe(account.instagramUserId).reply(200, { data: [] });
+
+        const on = await check(account.id);
+
+        expect(dataOf(on)).toMatchObject({ status: 'on', is_from_meta: true });
+        expect(await takeFastJob(waiting)).toBeDefined();
+      });
+
+      it('a repeat `on` that ends no stop adds no fast ticket for a waiting fast message (F3)', async () => {
+        const account = await connectOne();
+        const waiting = await insertWaitingFastMessage(account.internalId);
+        probe(account.instagramUserId).reply(200, { data: [] });
+
+        expect(dataOf(await check(account.id))).toMatchObject({ status: 'on', is_from_meta: true });
+        expect(dataOf(await check(account.id))).toMatchObject({
+          status: 'on',
+          is_from_meta: false,
+        });
+
+        expect(await takeFastJob(waiting)).toBeUndefined();
       });
     },
   });

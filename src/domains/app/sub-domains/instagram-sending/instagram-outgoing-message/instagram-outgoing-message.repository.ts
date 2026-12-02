@@ -1694,21 +1694,31 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * One contact's waiting fast messages on one account, oldest `not_before` first, at most `limit`
-   * — the ones a released conversation wakes (fix-instagram-automation-test-run SN7), with their
-   * ticket fields.
+   * The account's waiting fast messages, oldest `not_before` first (then `id`), at most `limit`,
+   * with their ticket fields — one contact's when `contactId` is given (a released conversation's
+   * wake, fix-instagram-automation-test-run SN7), else the whole account's (the access-on wake,
+   * fix-instagram-access-wake F3); only the due ones (`not_before` null or ≤ `dueBy`) when
+   * `dueBy` is given. The account-wide form reads `idx_instagram_outgoing_messages_pick`
+   * (account, lane, `not_before`, waiting rows).
    */
-  async listContactWaitingFastMessages({
+  async listWaitingFastMessages({
     organizationId,
     channelAccountId,
     contactId,
+    dueBy,
     limit,
   }: {
     organizationId: number;
     channelAccountId: number;
-    contactId: number;
+    contactId?: number | undefined;
+    dueBy?: Date | undefined;
     limit: number;
   }): Promise<InstagramFastTicketRow[]> {
+    const contactFilter = contactId === undefined ? sql`` : sql`AND m.contact_id = ${contactId}`;
+    const dueFilter =
+      dueBy === undefined
+        ? sql``
+        : sql`AND (m.not_before IS NULL OR m.not_before <= ${dueBy.toISOString()}::timestamptz)`;
     const result = await this.db().execute(sql`
       SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
         m.tries, m.asks
@@ -1716,7 +1726,7 @@ export class InstagramOutgoingMessageRepository {
       JOIN app.channel_accounts a
         ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       WHERE m.organization_id = ${organizationId} AND m.channel_account_id = ${channelAccountId}
-        AND m.contact_id = ${contactId} AND m.lane = 'fast' AND m.status = 'waiting'
+        AND m.lane = 'fast' AND m.status = 'waiting' ${contactFilter} ${dueFilter}
       ORDER BY m.not_before, m.id
       LIMIT ${limit}`);
     return rowsOf<InstagramFastTicketRow>(result).map((row) => ({

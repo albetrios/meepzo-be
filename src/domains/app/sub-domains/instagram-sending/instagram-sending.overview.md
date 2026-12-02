@@ -64,12 +64,14 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
-  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`,
+  conversation is released — or, with no contact (fix-instagram-access-wake F3), the account's due waiting fast
+  messages (`not_before` null or ≤ now, oldest first, at most 20) after route 154's `on` ends a stop: the waiting fast
+  tickets (`listWaitingFastMessages`) promoted out of `delayed` (`promoteInstagramSendFastMessages`,
   which answers the ones it did not promote) and only those re-added under their id, then the account's lane turns
   (`wakeLaneTurns`); it logs and never throws. A caller's `runInDatabaseSlot` wraps each database unit, never a
   queue call. Its callers (R14): route 161 and route 159's unassign / close (an after-commit task, run after the
   response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route
-  154's `on` answer calls `wakeLaneTurns` (IA3).
+  154's `on` answer that ended a stop calls it with no contact (IA3, F3).
   `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
   (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after the
   commit of a slow or reply message due now the lane gets a new turn now and its ticket; a message dated later

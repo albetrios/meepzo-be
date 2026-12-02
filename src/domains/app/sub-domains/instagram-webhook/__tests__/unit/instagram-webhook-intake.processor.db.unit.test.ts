@@ -746,8 +746,21 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     const tapped: string[] = [];
     const taps: number[] = [];
     const replies: number[] = [];
+    const inbox: Array<{ kind: string; text: string | null }> = [];
     services = {
       ...services,
+      // Her tap still reaches the team inbox — read from the raw `message` event (Q-D6).
+      instagramConversationMessageService: {
+        recordInboundMessage: async ({ message }) => {
+          inbox.push({ kind: message.kind, text: message.text });
+          return null;
+        },
+        recordInstagramAppMessage: async () => undefined,
+        applyMessageChange: async () => {
+          throw new Error('no message change expected');
+        },
+        deleteCopiedFiles: async () => undefined,
+      },
       broadcastRecipientService: {
         ...services.broadcastRecipientService,
         findBroadcastTap: async ({ broadcastPublicId: named }) =>
@@ -782,7 +795,7 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
         },
       },
     });
-    return { stored, messagePublicId, tapped, taps, replies };
+    return { stored, messagePublicId, tapped, taps, replies, inbox };
   }
 
   it("a tap on a broadcast quick reply (a message event): its message `sent`, the automation it names starts for her, the broadcast's taps + 1, never her reply (fix-broadcast-quick-reply-taps)", async () => {
@@ -792,13 +805,13 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       is_opening_message_enabled: false,
       opening_message: null,
     });
-    const { stored, messagePublicId, tapped, taps, replies } = await storeBroadcastQuickReplyTap(
-      automation.public_id,
-    );
+    const { stored, messagePublicId, tapped, taps, replies, inbox } =
+      await storeBroadcastQuickReplyTap(automation.public_id);
 
     await runJob('messages');
 
     expect((await readTestInstagramWebhookEvent(stored.id))?.status).toBe('processed');
+    expect(inbox).toEqual([{ kind: 'text', text: 'Yes please' }]);
     expect(tapped).toEqual([messagePublicId]);
     expect(taps).toEqual([77]);
     expect(replies).toEqual([]);

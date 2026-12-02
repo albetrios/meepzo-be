@@ -20,7 +20,7 @@ type LookInput = Parameters<typeof enqueueInstagramMissedCommentCheck>[0];
  * The missed-comment sweep as a due-date queue (fix-dm-engine-hardening R14, IA1–IA2, IAC2–IAC4,
  * WC-14, F13) against the real tables: every connected account is taken by its own due time — 6,000
  * of them in one round, beyond the old 5,000 cap — claimed once and moved on 30 minutes; a revoked
- * account is left; a webhook gap on a normally busy account brings its check (and its posts)
+ * account is moved on too but never looked at (fix-automation-leftovers L-D9); a webhook gap on a normally busy account brings its check (and its posts)
  * forward; with `SCALED_SWEEPS_ENABLED` off the duty does nothing.
  */
 describe('runInstagramMissedCommentSweepDuty (database)', () => {
@@ -114,7 +114,7 @@ describe('runInstagramMissedCommentSweepDuty (database)', () => {
     expect(looks).toEqual([]);
   });
 
-  it('claims a due account without watched posts and adds no look; leaves a revoked account', async () => {
+  it('claims a due account without watched posts and adds no look; moves a revoked one on without a look (AC-7, AC-8)', async () => {
     const quiet = await insertInstagramAccount({ organizationId: organization.id });
     const revoked = await insertInstagramAccount({
       organizationId: organization.id,
@@ -128,7 +128,20 @@ describe('runInstagramMissedCommentSweepDuty (database)', () => {
     expect(looks).toEqual([]);
     const checks = await nextChecks();
     expect(checks.get(quiet.public_id)!.getTime()).toBeGreaterThan(Date.now());
-    expect(checks.get(revoked.public_id)!.getTime()).toBeLessThan(Date.now());
+    // Moved on one cadence, so the next runs no longer read past it (L-D9).
+    const revokedNext = checks.get(revoked.public_id)!.getTime();
+    expect(revokedNext).toBeGreaterThan(Date.now() + 29 * 60_000);
+    expect(revokedNext).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
+    await expect(runDuty()).resolves.toEqual({ done: 0, backlog: 0 });
+
+    // Reconnected, it is due again when its date passes — within the one cadence (L-D10).
+    await operatorQuery`
+      UPDATE app.channel_accounts SET connection_status = 'connected', disconnected_at = NULL
+       WHERE id = ${revoked.channel_account_id}`;
+    await operatorQuery`
+      UPDATE app.instagram_accounts SET next_comment_check_at = now() - interval '1 minute'
+       WHERE id = ${revoked.id}`;
+    await expect(runDuty()).resolves.toEqual({ done: 1, backlog: 0 });
   });
 
   describe('the webhook gap (IA2)', () => {

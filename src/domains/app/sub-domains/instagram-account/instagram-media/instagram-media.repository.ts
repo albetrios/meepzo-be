@@ -76,9 +76,10 @@ export interface InstagramMediaWatchedAccount {
 }
 
 /**
- * One connected Instagram account whose missed-comment check is due (fix-dm-engine-hardening R14,
- * IA1): the due-date queue's row (its `app.instagram_accounts` id and due time) with what its look
- * needs — the public ids, and its watched posts' state.
+ * One Instagram account whose missed-comment check is due (fix-dm-engine-hardening R14, IA1): the
+ * due-date queue's row (its `app.instagram_accounts` id and due time) with what its look needs —
+ * the public ids, its watched posts' state, and whether it is connected (a not-connected one is only
+ * moved on, never looked at — fix-automation-leftovers L-D9).
  */
 export interface InstagramCommentCheckDueRow {
   /** `app.instagram_accounts.id`. */
@@ -93,6 +94,8 @@ export interface InstagramCommentCheckDueRow {
   lastCheckedAt: Date | null;
   /** A watched post's `comments_next_check_at` has passed. */
   isDue: boolean;
+  /** Its channel account is `connected` — only a connected account gets a look (L-D9). */
+  isConnected: boolean;
 }
 
 /** One account the webhook-gap pass brings forward (IA2): its row and organization. */
@@ -102,11 +105,16 @@ export interface InstagramCommentCheckGapRow {
   organizationPublicId: string;
 }
 
+/** An Instagram channel account of a live organization, connected or not — the due listing's join (L-D9). */
+const LIVE_INSTAGRAM_ACCOUNT = and(
+  eq(channel_accounts.channel, 'instagram'),
+  isNull(organizations.deleted_at),
+);
+
 /** A connected Instagram channel account of a live organization — the sweep's join (IA1, IA2). */
 const CONNECTED_INSTAGRAM_ACCOUNT = and(
-  eq(channel_accounts.channel, 'instagram'),
+  LIVE_INSTAGRAM_ACCOUNT,
   eq(channel_accounts.connection_status, 'connected'),
-  isNull(organizations.deleted_at),
 );
 
 /** The one stored post of an account, by its Instagram media id — every statement names the organization. */
@@ -277,11 +285,13 @@ export class InstagramMediaRepository {
   }
 
   /**
-   * Up to `limit` connected Instagram accounts of live organizations whose missed-comment check is
-   * due by the database's clock (`next_comment_check_at <= now()`), oldest due first, after `after` in
+   * Up to `limit` Instagram accounts of live organizations whose missed-comment check is due by the
+   * database's clock (`next_comment_check_at <= now()`), oldest due first, after `after` in
    * `(next_comment_check_at, id)` order — the sweep's due-date read (fix-dm-engine-hardening R14,
    * IA1, IAC2; `idx_instagram_accounts_next_comment_check`), each with its watched posts' state for
-   * the look's mode. Runs only on a retention handle ({@link createRetentionInstagramMediaRepository}).
+   * the look's mode and whether it is connected. A not-connected account is listed too, so the sweep
+   * moves its date on instead of reading past it every run (fix-automation-leftovers L-D9). Runs
+   * only on a retention handle ({@link createRetentionInstagramMediaRepository}).
    */
   async listCommentChecksDue({
     after,
@@ -306,6 +316,7 @@ export class InstagramMediaRepository {
           string | null
         >`(SELECT max(watched.comments_checked_at) FROM ${watched})`,
         isDue: sql<boolean>`EXISTS (SELECT 1 FROM ${watched} AND watched.comments_next_check_at <= now())`,
+        isConnected: sql<boolean>`${channel_accounts.connection_status} = 'connected'`,
       })
       .from(instagram_accounts)
       .innerJoin(
@@ -319,7 +330,7 @@ export class InstagramMediaRepository {
       .where(
         and(
           lte(instagram_accounts.next_comment_check_at, sql`now()`),
-          CONNECTED_INSTAGRAM_ACCOUNT,
+          LIVE_INSTAGRAM_ACCOUNT,
           after === null
             ? undefined
             : sql`(${instagram_accounts.next_comment_check_at}, ${instagram_accounts.id}) > (${after.dueAt.toISOString()}::timestamptz, ${after.id})`,
@@ -331,6 +342,7 @@ export class InstagramMediaRepository {
       ...row,
       lastCheckedAt: row.lastCheckedAt === null ? null : new Date(row.lastCheckedAt),
       isDue: row.isDue === true,
+      isConnected: row.isConnected === true,
     }));
   }
 

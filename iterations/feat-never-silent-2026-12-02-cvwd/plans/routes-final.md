@@ -9,8 +9,8 @@ Each sub-domain builds on the ones above it. Every one changes existing folders 
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **rev 1 — awaiting your OK** |
-| 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | draft |
+| 1 | Automation trace | `automation-outcome/` (the trace service) · routes hosted by `contact/` and `instagram-account/instagram-comment/` (as routes 1–2 of automation health) · the no-match log in `automation/automation-run/` | `contacts/{contact_id}/trace`, `social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace` | 2 | automation health, comment logs | **final (rev 1, confirmed 2026-12-02)** |
+| 2 | Automation test | `automation/` (folder root) | `automations/{automation_id}/test` | 1 | 1 | **rev 1 — awaiting your OK** |
 | 3 | Routing guard | `instagram-sending/` (the reason) · `instagram-account/` (the facts) · `health-problem/` (the kind) · `instagram-webhook/` (the intake) | routes 7, 1–2 and 3 of automation health change | 0 new (3 changed) | 1 | draft |
 | 4 | Support diagnostics | `instagram-account/instagram-account-health/` | `social/instagram/accounts/{channel_account_id}/diagnostics` | 1 | 1, 3 | draft |
 | 5 | Meta fixes F1–F3 | `instagram-account/instagram-insight/` · `…/instagram-story-insight/` · `channel-connection/channel-connection-meta/` | none | 0 | — | draft |
@@ -58,7 +58,7 @@ No new table. The changed tables are persistence parts of their existing sub-dom
 
 ---
 
-## 1. Automation trace — rev 1 (2026-12-02) — awaiting your OK
+## 1. Automation trace — final (rev 1, confirmed 2026-12-02)
 
 Code: the trace service in **`automation-outcome/`** (a sibling of `automation/`, so automation stays channel-neutral — AUC13), its
 two routes hosted where routes 1–2 of automation health already live (`contact/` and `instagram-account/instagram-comment/`), and
@@ -148,5 +148,80 @@ Route 2: optional `automation_id` filter (as route 1 of automation health).
 | TRC4 | Tests: the trace service (each stop reason), the no-match log, both routes (BOLA 404, team-only) |
 
 ### 1.12 Nested sub-domains
+
+None.
+
+---
+
+## 2. Automation test — rev 1 (2026-12-02) — awaiting your OK
+
+Code: the **`automation/` folder root** — the test runs the run engine's own pure matching (`automation-run-matching.util.ts`) and
+reads the same limits, so the answer can never drift from what the engine does. Channel-neutral (AUC13): it matches text against
+the automation; Instagram facts come only through the ports the engine already uses. Route 3 (BRIEF.md:8, :39).
+
+### 2.1 Decisions
+
+| # | Decision |
+| --- | --- |
+| AT1 | **What it tests** — today nothing lets a team member check an automation without a real comment. After: given a comment text (or one stored comment), the answer walks `matched` → `allowed` → `started` with the same step object as the trace (1.6), each `passed`, `stopped` or `not_checked`, and says which keyword matched (exact or close). |
+| AT2 | **Which automations** — comment, Live-comment and ad-comment automations, and keyword DM automations (text matching is the same). Other kinds (first message, story reply without keywords, tag change, …) answer `400 automation_not_testable` with the reason. Other option: comment automations only — narrower, but keyword DMs are the same check. |
+| AT3 | **Optional context** — `instagram_media_id` (for an automation tied to a post or a "posts between" window) and `contact_id` (to check her once-per-post, paused, opted-out and waiting-for-email limits). Without them those steps are `not_checked`, never guessed. |
+| AT4 | **Never writes, never sends** (K1) — no run, no comment log, no outcome count, no Meta call; `POST` only because it takes a body, so no idempotency key (nothing to replay). Gate `automation:read` (N-D9). |
+| AT5 | **A paused or draft automation** can be tested — the answer adds a first step `live` = `stopped · automation_not_live`, then still shows what the rest would do, so a draft can be checked before going live. |
+
+### 2.2 Open questions
+
+None — AT1–AT5 follow the recommendation; N-D9 is yours.
+
+### 2.3 Tables and relations
+
+None changed — reads `app.automations`, and with `contact_id` her contact, her open runs and comment logs.
+
+### 2.4 Permissions
+
+| Code | Allows | Routes | Held by default |
+| --- | --- | --- | --- |
+| `automation:read` | test an automation | 3 | every role that views automations |
+
+### 2.5 Common to every route
+
+As 1.5; the body is JSON; rate-limited like the other automation reads.
+
+### 2.6 Objects returned
+
+**Automation test**: `automation` (`id`, `name`, `status`), `would_start` (boolean), `matched_keyword` (`keyword`, `kind` exact |
+close) or `null`, `steps[]` (as 1.6, states `passed` | `stopped` | `not_checked`), `checked_with` (`text`, `instagram_media_id`,
+`contact_id` — what was given).
+
+### 2.7 Routes
+
+| # | Method | Path | Purpose | Gate | Idem |
+| --- | --- | --- | --- | --- | --- |
+| 3 | POST | `/automations/{automation_id}/test` | Would this automation start for this text? **(new)** | `automation:read` | |
+
+### 2.8 Request details
+
+Body: exactly one of `text*` (1–1,000 characters) or `instagram_comment_id` (a stored comment of the automation's account — its
+text and post are used); optional `instagram_media_id`, `contact_id`. Unknown fields → `400`.
+
+### 2.9 Errors
+
+`404 automation_not_found`, `404 instagram_comment_not_found`, `404 contact_not_found`, `400 automation_not_testable`,
+`400 invalid_field`.
+
+### 2.10 Rules worth knowing
+
+- The same pure functions as the engine decide the match, so a change to matching changes the test with it.
+- The test never says "it will send": sending depends on Meta, the window and pacing at send time; it says whether a run would start.
+
+### 2.11 Code changes
+
+| # | Change |
+| --- | --- |
+| ATC1 | AT1–AT5: `AutomationTestService` (match, gate and limit checks without writes); the engine's gate and limit checks made callable read-only where today they are bound to a write unit (no behaviour change for the engine) |
+| ATC2 | Route 3 in `automation.routes.ts`, DTO / validator / serializer, OpenAPI, route catalog, authorization model, i18n |
+| ATC3 | Tests: each step state, `automation_not_testable`, no row written (row counts before = after), BOLA 404 |
+
+### 2.12 Nested sub-domains
 
 None.

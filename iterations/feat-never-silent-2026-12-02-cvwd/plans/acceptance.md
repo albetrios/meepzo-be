@@ -12,6 +12,6 @@ Filled at Close: Result `pass` (Evidence: test file › test name), `partial`, `
 | AC-6 Hand-off fields are recorded when present; the standby decision recorded (OT-1) | BRIEF.md:41 | | |
 | AC-7 The daily account-insight read no longer asks for retired names (F1, N-D15) | BRIEF.md:42 | | |
 | AC-8 `message_edit` is subscribed and an edited DM updates the stored text (OT-2 for the live check) | BRIEF.md:43 | | |
-| AC-9 Story insights are documented with Meta's current names (F3) | BRIEF.md:44 | | |
+| AC-9 Story insights no longer list retired metric names (F3, N-D16) | BRIEF.md:44 | | |
 | AC-10 Diagnostics return health, problems, the funnel and an optional trace with no message text or personal data | BRIEF.md:45 | | |
 | AC-11 Only the reachable tests run; the Close gates pass | BRIEF.md:46 | | |

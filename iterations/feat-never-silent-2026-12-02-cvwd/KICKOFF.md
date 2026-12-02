@@ -97,7 +97,7 @@ Each row builds its route-review section **as written** (ditto); where agent-os 
 | --- | --- |
 | F1 | `instagram-insight.constants.ts`: drop `profile_views`, `website_clicks` (N-D15); test and the contract fixture |
 | F2 | `channel-connection-meta/meta-graph.client.ts`: `message_edit` in the subscribed fields; the 10-minute subscription check's expected list; a refusal of that one field recorded, the others kept |
-| F3 | `instagram-story-insight.constants.ts`: the current names; route 188's description; OpenAPI regenerated |
+| F3 | `instagram-story-insight.constants.ts`: the retired names removed, no replacement (N-D16) — `reach`, `replies`; route 188's description; OpenAPI regenerated |
 | MF4 | the route 155 service's TSDoc line |
 | Tests | the metric list, the subscription list and the refusal tolerance; OT-2 recorded |
 | Done when | AC-7, AC-8 (code side), AC-9 pass |

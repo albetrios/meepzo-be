@@ -294,8 +294,10 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
-      // fix-dm-engine-hardening WC-23: none of these tables holds a row here.
+      // fix-dm-engine-hardening WC-23 and feat-automation-health HP11: none of these tables holds
+      // a row here.
       ...[
+        'app.health_problems',
         'app.instagram_unmatched_echoes',
         'app.contact_bulk_actions',
         'app.channel_connection_checks',

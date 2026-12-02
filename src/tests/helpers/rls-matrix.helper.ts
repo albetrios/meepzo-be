@@ -43,6 +43,7 @@ import { instagram_conversations } from '@/domains/app/sub-domains/instagram-con
 import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
 import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
+import { health_problems } from '@/domains/app/sub-domains/health-problem/health-problem.schema.js';
 import { instagram_story_insights } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.schema.js';
 import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.schema.js';
 import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
@@ -1087,6 +1088,29 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'instagram_story_insights' }),
     storyInsightIds,
+  );
+
+  // Health problems (feat-automation-health R2): one open account problem per channel account.
+  const healthProblemIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [problem] = await database
+      .insert(health_problems)
+      .values({
+        public_id: generatePublicId('healthProblem'),
+        organization_id: organization.id,
+        subject: 'instagram_account',
+        kind: 'insights_refused',
+        channel_account_id: channelAccountIds[side],
+      })
+      .returning();
+    healthProblemIds[side] = problem!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'health_problems' }),
+    healthProblemIds,
   );
 
   // Conversation notes (feat-instagram-inbox R4): one note per conversation, by the organization's owner.

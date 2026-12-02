@@ -14,6 +14,7 @@ src/
     ├── app/
     │   ├── __tests__/
     │   │   ├── e2e/
+    │   │   │   ├── automation-health-flow.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.helper.ts
     │   │   │   ├── instagram-broadcast-flow.e2e.test.ts
@@ -165,6 +166,20 @@ src/
     │   │   │   ├── automation.service.ts
     │   │   │   ├── automation.types.ts
     │   │   │   └── automation.validator.ts
+    │   │   ├── automation-outcome/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── automation-outcome.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── automation-outcome-reasons.policy.unit.test.ts
+    │   │   │   │   │   └── automation-outcome.repository.db.unit.test.ts
+    │   │   │   ├── automation-outcome.constants.ts
+    │   │   │   ├── automation-outcome.overview.md
+    │   │   │   ├── automation-outcome.repository.ts
+    │   │   │   ├── automation-outcome.schema.ts
+    │   │   │   ├── automation-outcome.serializer.ts
+    │   │   │   ├── automation-outcome.service.ts
+    │   │   │   └── automation-outcome.types.ts
     │   │   ├── broadcast/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
@@ -371,6 +386,8 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
     │   │   │   │   │   ├── contact-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-chat-window.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-chat-window.util.unit.test.ts
     │   │   │   │   │   ├── contact-tag-count-fold.db.unit.test.ts
     │   │   │   │   │   ├── contact.repository.db.unit.test.ts
     │   │   │   │   │   ├── contact.serializer.unit.test.ts
@@ -413,6 +430,8 @@ src/
     │   │   │   │   ├── contact-bulk-action.processor.ts
     │   │   │   │   └── contact-tag-count-fold.processor.ts
     │   │   │   ├── contact-activity.schema.ts
+    │   │   │   ├── contact-chat-window.repository.ts
+    │   │   │   ├── contact-chat-window.util.ts
     │   │   │   ├── contact-tag-count-delta.schema.ts
     │   │   │   ├── contact-tag-count.schema.ts
     │   │   │   ├── contact.constants.ts
@@ -426,6 +445,30 @@ src/
     │   │   │   ├── contact.service.ts
     │   │   │   ├── contact.types.ts
     │   │   │   └── contact.validator.ts
+    │   │   ├── health-problem/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── health-problem.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── health-evaluation.processor.db.unit.test.ts
+    │   │   │   │   │   ├── health-problem-evaluation.util.unit.test.ts
+    │   │   │   │   │   └── health-problem.service.db.unit.test.ts
+    │   │   │   ├── queues/
+    │   │   │   │   └── health-evaluation.job.schema.ts
+    │   │   │   ├── workers/
+    │   │   │   │   └── health-evaluation.processor.ts
+    │   │   │   ├── health-problem-evaluation.util.ts
+    │   │   │   ├── health-problem.constants.ts
+    │   │   │   ├── health-problem.controller.ts
+    │   │   │   ├── health-problem.dto.ts
+    │   │   │   ├── health-problem.overview.md
+    │   │   │   ├── health-problem.repository.ts
+    │   │   │   ├── health-problem.routes.ts
+    │   │   │   ├── health-problem.schema.ts
+    │   │   │   ├── health-problem.serializer.ts
+    │   │   │   ├── health-problem.service.ts
+    │   │   │   ├── health-problem.types.ts
+    │   │   │   └── health-problem.validator.ts
     │   │   ├── instagram-account/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── e2e/
@@ -440,6 +483,7 @@ src/
     │   │   │   │   │   └── instagram-reconnect-notice.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── instagram-account-erasure.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-event-health.db.unit.test.ts
     │   │   │   │   │   ├── instagram-account-queues.unit.test.ts
     │   │   │   │   │   ├── instagram-account-seed.db.unit.test.ts
     │   │   │   │   │   ├── instagram-account-tasks.processor.unit.test.ts
@@ -449,6 +493,16 @@ src/
     │   │   │   │   │   ├── instagram-account.service.unit.test.ts
     │   │   │   │   │   ├── instagram-messages-webhook-watch.util.unit.test.ts
     │   │   │   │   │   └── instagram-reconnect-notice.processor.unit.test.ts
+    │   │   │   ├── instagram-account-health/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── integration/
+    │   │   │   │   │   │   └── instagram-account-health.integration.test.ts
+    │   │   │   │   ├── instagram-account-health.controller.ts
+    │   │   │   │   ├── instagram-account-health.overview.md
+    │   │   │   │   ├── instagram-account-health.routes.ts
+    │   │   │   │   ├── instagram-account-health.serializer.ts
+    │   │   │   │   ├── instagram-account-health.service.ts
+    │   │   │   │   └── instagram-account-health.types.ts
     │   │   │   ├── instagram-account-settings/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── factories/

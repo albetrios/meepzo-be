@@ -34,6 +34,8 @@ import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domain
 import { runInstagramOwnerProblemEmailJob } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.processor.js';
 import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
 import { InstagramConversationNoticeService } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
+import { HEALTH_EVALUATION_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/health-problem/queues/health-evaluation.job.schema.js';
+import { runHealthEvaluationSweepJob } from '@/domains/app/sub-domains/health-problem/workers/health-evaluation.processor.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
 import { runInstagramConversationWindowCheckJob } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.processor.js';
 import { runMessageMonthNoticeCheckJob } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.processor.js';
@@ -146,6 +148,11 @@ export function createInstagramWebhookWorker({
         const monthNotice = services.monthNotice;
         if (monthNotice === undefined) return { skipped: true };
         return runMessageMonthNoticeCheckJob({ monthNotice });
+      }
+      // The health evaluation's sweep rides this queue too (feat-automation-health HPC3); its
+      // per-organization tasks run on `instagram-database-tasks`.
+      if (job.name === HEALTH_EVALUATION_SWEEP_JOB_NAME) {
+        return runHealthEvaluationSweepJob();
       }
       // The team inbox's window-closing check rides this queue too (feat-instagram-inbox WC-9, R12).
       if (job.name === INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME) {

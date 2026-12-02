@@ -2,6 +2,8 @@ import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { AutomationOutcomeRepository } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.repository.js';
+import { addAutomationOutcomeCounts } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.service.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
@@ -41,11 +43,14 @@ export interface InstagramAnalyticsServiceRepositories {
   channelAccounts: Pick<ChannelAccountRepository, 'findByPublicId' | 'listLive'>;
   automations: Pick<AutomationRepository, 'findByPublicIdIncludingDeleted'>;
   broadcasts: Pick<BroadcastRepository, 'findLiveByPublicId'>;
+  /** The fill's outcomes step (feat-automation-health AO8); absent → a fresh repository. */
+  outcomes?: Pick<AutomationOutcomeRepository, 'rebuildAccountDays'> | undefined;
 }
 
 /**
  * The analytics day-count seam's one implementation (AN1, WC-4): adds one source commit's numbers to
- * today's row on that commit's own handle — wired as the `AnalyticsDayCountPort` of the contacts, the
+ * today's row on that commit's own handle — and its automation outcomes to theirs (feat-automation-health
+ * AO3, `addAutomationOutcomeCounts`) — wired as the `AnalyticsDayCountPort` of the contacts, the
  * run engine and the conversation messages.
  *
  * @remarks
@@ -57,8 +62,18 @@ export interface InstagramAnalyticsServiceRepositories {
  */
 export const addAnalyticsDayCounts: AnalyticsDayCountPort = async ({
   databaseHandle,
+  outcomes,
   ...input
 }) => {
+  // The automation's outcomes ride the same commit (feat-automation-health AO3).
+  await addAutomationOutcomeCounts({
+    databaseHandle,
+    organizationId: input.organizationId,
+    channelAccountId: input.channelAccountId,
+    automationId: input.automationId,
+    contactId: input.contactId,
+    outcomes,
+  });
   const isWritten = await createWorkerInstagramAnalyticsRepository(
     databaseHandle as WorkerDatabaseHandle,
   ).addToToday(input);
@@ -171,7 +186,8 @@ export class InstagramAnalyticsService {
 
   /**
    * Rebuilds one organization's past days from what is still stored (WC-5, AN4): each live Instagram
-   * account, one month at a time, today left to the source commits.
+   * account, one month at a time, today left to the source commits — the day counts and, in the same
+   * unit, the automation outcomes (feat-automation-health AO8, `AutomationOutcomeRepository.rebuildAccountDays`).
    *
    * @remarks
    * Algorithm: the accounts and the months in one unit, then one unit per account and month
@@ -179,7 +195,9 @@ export class InstagramAnalyticsService {
    * ones inserted), each run in `runInUnit` (the fill's own one-at-a-time limiter). Failure modes: a
    * database error propagates — that month rolls back, the months before it stay rebuilt, and a new
    * run rebuilds every month again (never counts twice, but for the seconds after an organization's
-   * midnight — see `rebuildAccountDays`). Side effects: day-count rows.
+   * midnight — see `rebuildAccountDays`). Side effects: day-count and outcome rows. Notes: the
+   * outcomes come from sources kept 30–90 days, so a run long after the deploy rebuilds older months
+   * of them from less than the first run had — it is the deploy's one-time step.
    */
   async fillOrganizationPastDays({
     scope,
@@ -208,19 +226,23 @@ export class InstagramAnalyticsService {
       }),
     );
     const { accounts, months } = plan;
+    const outcomes = this.repositories.outcomes ?? new AutomationOutcomeRepository();
     let rowCount = 0;
     for (const account of accounts) {
       for (const month of months) {
+        const days = {
+          organizationId: account.organizationId,
+          channelAccountId: account.id,
+          fromDay: month.fromDay,
+          toDay: month.toDay,
+        };
         rowCount += await runInUnit(() =>
           withAppDatabaseContext({
             scope,
-            callback: () =>
-              this.repositories.analytics.rebuildAccountDays({
-                organizationId: account.organizationId,
-                channelAccountId: account.id,
-                fromDay: month.fromDay,
-                toDay: month.toDay,
-              }),
+            callback: async () =>
+              // The automation outcomes ride the same month unit (feat-automation-health AO8).
+              (await this.repositories.analytics.rebuildAccountDays(days)) +
+              (await outcomes.rebuildAccountDays(days)),
           }),
         );
       }

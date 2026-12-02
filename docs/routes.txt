@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 245
+  Total routes: 250
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 98
+  Routes: 103
 ================================================================================
 
   — Sub Domains —
@@ -31,6 +31,7 @@ Legend:
   POST   /api/v1/app/automations/:automation_id/failed-messages/retry  200  req  team  PERM: automation:update
   GET    /api/v1/app/automations/:automation_id/failed-messages/summary  200  -    team  PERM: automation:read
   POST   /api/v1/app/automations/:automation_id/go-live           200  -    team  PERM: automation:update
+  GET    /api/v1/app/automations/:automation_id/health            200  -    team  PERM: automation:read
   POST   /api/v1/app/automations/:automation_id/keyword-test      200  -    team  PERM: automation:read
   POST   /api/v1/app/automations/:automation_id/pause             200  -    team  PERM: automation:update
   GET    /api/v1/app/broadcasts                                   200  -    team  PERM: automation:read
@@ -46,9 +47,11 @@ Legend:
   PATCH  /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:update
   DELETE /api/v1/app/contacts/:contact_id                         204  -    team  PERM: contact:delete
   GET    /api/v1/app/contacts/:contact_id/activity                200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts/:contact_id/automation-outcomes     200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/:contact_id/failed-messages/retry   200  req  team  PERM: contact:update
   GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
+  GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
   GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
   POST   /api/v1/app/saved-replies                                200  req  team  PERM: contact:update
   GET    /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:read
@@ -84,9 +87,11 @@ Legend:
   POST   /api/v1/app/social/channel-connections/meta/webhooks/instagram  200  -    both  PUBLIC
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments  200  -    team  PERM: instagram-account:read
   DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id  204  -    team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes  200  -    team  PERM: instagram-account:read
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide  200  -    team  PERM: instagram-comment:manage
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies  200  req  team  PERM: instagram-comment:manage
   POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide  200  -    team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/health  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media  200  -    team  PERM: instagram-account:read
   GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id  200  -    team  PERM: instagram-account:read
@@ -336,13 +341,13 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 245
+  Total routes    : 250
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 150
+  Perm-guarded    : 155
   Token-guarded   : 5
-  Team-only (O)   : 106
+  Team-only (O)   : 111
 
 ================================================================================
   IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required

@@ -317,6 +317,11 @@ describe('AutomationRunService', () => {
       expect(commentLogs.markRunsCancelled).toHaveBeenCalledWith({
         organizationId: ORGANIZATION_ID,
         runIds: [1, 2],
+        // fix-comment-log-run-cancel R1: a waiting reply and hide end with the cancel's reason.
+        waitingStepEnds: {
+          publicReply: { status: 'skipped', skipReason: 'automation_deleted' },
+          hide: { status: 'skipped', skipReason: 'automation_deleted' },
+        },
       });
     });
 

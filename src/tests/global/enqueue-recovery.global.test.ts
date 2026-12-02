@@ -137,6 +137,8 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   // change-instagram-ux-polish WC-5: the comment's `reply_check_at` is the outbox — the claim's
   // 5-minute hold brings a lost settle read due again (the 1-hour cap clears it at worst).
   'comment-reply-settle': { sweep: 'repair-comment-reply-settle' },
+  // feat-automation-health HPC3: the five-minute sweep adds every organization's task again.
+  'health-evaluation': { sweep: 'sweep-health-evaluation' },
   'instagram-analytics-fill': {
     reason:
       'a one-time ops fill (`pnpm ops:instagram-analytics-fill`): each month is delete-then-insert, so a lost task is redone by running the script again',

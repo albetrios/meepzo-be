@@ -526,6 +526,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'check-owner-problem-emails': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       'check-month-limit-notices': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       'check-conversation-window-closing': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
+      // feat-automation-health HPC3: one evaluation task per organization — each declares its gate.
+      'sweep-health-evaluation': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
     },
     family: 'instagram',
     logLabel: 'Instagram intake worker',
@@ -674,6 +676,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'plan-change': { open: JOB_PLAN_GATE_OPEN_REASON.ENFORCES_PLAN },
       'month-wake': { open: JOB_PLAN_GATE_OPEN_REASON.ENFORCES_PLAN },
       'instagram-analytics-fill': { open: JOB_PLAN_GATE_OPEN_REASON.ANALYTICS },
+      // feat-automation-health HP3: reads recorded facts and tells the team — no paid work.
+      'health-evaluation': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
     },
     family: 'instagram',
     logLabel: 'Instagram database task worker',

@@ -1,3 +1,5 @@
+import { AutomationOutcomeService } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.service.js';
+import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -182,6 +184,8 @@ export interface InstagramCommentServiceDependencies {
   >;
   breakPort: InstagramSendBreakPort;
   metaClient?: InstagramCommentMetaClient | undefined;
+  /** Route 2's read (feat-automation-health AO6); absent → a fresh {@link AutomationOutcomeService}. */
+  automationOutcomeService?: Pick<AutomationOutcomeService, 'lookup'> | undefined;
 }
 
 /**
@@ -302,6 +306,51 @@ export class InstagramCommentService implements InstagramCommentRecorder, Channe
           after: query.after,
         });
         return { ...page, items: await this.serializeRows(page.items) };
+      },
+    });
+  }
+
+  /**
+   * Why each automation did — or didn't — answer one comment (feat-automation-health route 2, AO6):
+   * its comment logs, its runs, their messages and its webhook event, newest first, at most 100.
+   *
+   * @remarks
+   * Algorithm: the account's access (`readSendAccess` — team check `404 team_organization_required`,
+   * account `404 channel_account_not_found`), then one unit: the live comment (`404
+   * instagram_comment_not_found`) and the merged read by Meta's comment id. Never calls Meta.
+   * Failure modes: as above. Side effects: none.
+   */
+  async listCommentAutomationOutcomes({
+    scope,
+    target,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    target: InstagramCommentTarget;
+  }): Promise<AutomationOutcomesOutput> {
+    const access = await this.dependencies.sendAccessService.readSendAccess({
+      scope,
+      channelAccountPublicId: target.channelAccountPublicId,
+    });
+    const { organizationId, channelAccountId } = access.channelAccount;
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const comment = await new InstagramCommentRepository().findLiveViewByPublicId({
+          organizationId,
+          channelAccountId,
+          commentPublicId: target.commentPublicId,
+        });
+        if (comment === null) throw instagramCommentNotFoundError();
+        const outcomes =
+          this.dependencies.automationOutcomeService ?? new AutomationOutcomeService();
+        return outcomes.lookup({
+          organizationId,
+          target: {
+            kind: 'comment',
+            channelAccountId,
+            instagramCommentId: comment.instagram_comment_id,
+          },
+        });
       },
     });
   }

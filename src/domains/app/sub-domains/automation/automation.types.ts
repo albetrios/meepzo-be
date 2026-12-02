@@ -1,3 +1,4 @@
+import type { AutomationHealthStatus } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type { AutomationBackfillOutput } from './automation-backfill/automation-backfill.types.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
@@ -126,6 +127,8 @@ export interface AutomationOutput {
   stopped_reason: string | null;
   stopped_at: string | null;
   cancelled_before_at: string | null;
+  /** Its health (feat-automation-health § 2.6) — all `null` while not live. */
+  health: AutomationHealthSummaryOutput;
   counts: AutomationCountsOutput;
   /** The PRO parts it uses that the plan ignores now — the editor's "PRO, off on your plan" (D57). */
   pro_parts_off: ChannelFeature[];
@@ -138,6 +141,13 @@ export interface AutomationOutput {
   updated_at: string;
 }
 
+/** An automation's health on routes 27–28 (feat-automation-health routes 5–6, § 2.6). */
+export interface AutomationHealthSummaryOutput {
+  status: string | null;
+  reason: string | null;
+  since: string | null;
+}
+
 /** The Automation list row of route 27 (routes-final § 4.A.6). */
 export interface AutomationListRowOutput {
   id: string;
@@ -146,6 +156,8 @@ export interface AutomationListRowOutput {
   status: AutomationStatus;
   trigger_type: AutomationTriggerType;
   stopped_reason: string | null;
+  /** Its health (feat-automation-health § 2.6) — all `null` while not live. */
+  health: AutomationHealthSummaryOutput;
   runs_started: number;
   tapped_percent: number | null;
   last_triggered_at: string | null;
@@ -162,6 +174,8 @@ export interface AutomationListQuery {
   order: 'asc' | 'desc' | undefined;
   channelAccountPublicId: string;
   statuses: AutomationStatus[];
+  /** feat-automation-health route 5: live automations of these health statuses only. */
+  healthStatuses: AutomationHealthStatus[];
   triggerTypes: AutomationTriggerType[];
 }
 

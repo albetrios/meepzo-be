@@ -1,3 +1,4 @@
+import { InstagramAccountRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -231,9 +232,15 @@ export class InstagramWebhookEventService {
     requestId,
     events,
     now: givenNow,
+    isWebhookDelivery = true,
   }: InstagramWebhookEventAccountTarget & {
     requestId: string | null;
     events: readonly NewInstagramWebhookEvent[];
+    /**
+     * Whether Meta delivered them as webhooks (default) — the account's last event is stamped and its
+     * silence mark emptied (feat-automation-health AH3, AH4); `false` for the missed-comment look's finds.
+     */
+    isWebhookDelivery?: boolean;
     /**
      * The received time the replay guard and a time-less event's day read; defaults to now — the
      * database's `now()` with `SCALED_SWEEPS_ENABLED` (WH9), else this server's clock.
@@ -270,12 +277,38 @@ export class InstagramWebhookEventService {
         const newEvents = unseen.filter((event) =>
           newKeySet.has(`${dayOf(event)}|${event.eventKey}`),
         );
-        return this.eventRepository.insertEvents({
+        const inserted = await this.eventRepository.insertEvents({
           ...channelAccount,
           requestId,
           events: newEvents,
         });
+        if (inserted.length > 0 && isWebhookDelivery) {
+          // feat-automation-health AH3, AH4: the account's last event, throttled; webhooks speak again.
+          await new InstagramAccountRepository().recordEventReceived(channelAccount);
+        }
+        return inserted;
       },
+    });
+  }
+
+  /**
+   * The missed-comment look found comments Meta had that never arrived (feat-automation-health AH4):
+   * the account's silence mark, set to the oldest one's time — kept when already set — in its own
+   * unit of the look's scope.
+   *
+   * @remarks
+   * Algorithm: one guarded update (`InstagramAccountRepository.recordWebhooksSilent`). Failure
+   * modes: a database error propagates. Side effects: at most one row.
+   */
+  async recordWebhooksSilent({
+    scope,
+    channelAccount,
+    since,
+  }: InstagramWebhookEventAccountTarget & { since: Date }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: () =>
+        new InstagramAccountRepository().recordWebhooksSilent({ ...channelAccount, since }),
     });
   }
 

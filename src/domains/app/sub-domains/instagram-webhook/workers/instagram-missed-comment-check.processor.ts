@@ -550,7 +550,8 @@ export interface InstagramMissedCommentCheckServices {
   instagramAccountSettingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
   automationService: Pick<AutomationService, 'listLiveCommentAutomations'>;
   instagramMediaService: Pick<InstagramMediaService, 'listWatchedPosts' | 'updateCommentWatch'>;
-  instagramWebhookEventService: Pick<InstagramWebhookEventService, 'recordReceivedEvents'>;
+  instagramWebhookEventService: Pick<InstagramWebhookEventService, 'recordReceivedEvents'> &
+    Partial<Pick<InstagramWebhookEventService, 'recordWebhooksSilent'>>;
 }
 
 /**
@@ -570,6 +571,8 @@ export interface InstagramMissedCommentLookResult {
   stoppedWatchCount: number;
   callCount: number;
   foundCommentCount: number;
+  /** The oldest found comment's time (feat-automation-health AH4); `null` when none was found. */
+  oldestFoundAt?: Date | null;
 }
 
 /**
@@ -1039,9 +1042,15 @@ async function lookAtPost({
   }
   result.callCount += read.callCount;
   if (read.isStopped && read.callCount === 0) return 'paused';
-  const savedCount = await saveReadComments({ post, read, look, runInDatabaseSlot, services });
+  const saved = await saveReadComments({ post, read, look, runInDatabaseSlot, services });
   result.readPostCount += 1;
-  result.foundCommentCount += savedCount;
+  result.foundCommentCount += saved.count;
+  if (
+    saved.oldestAt !== null &&
+    (result.oldestFoundAt == null || saved.oldestAt.getTime() < result.oldestFoundAt.getTime())
+  ) {
+    result.oldestFoundAt = saved.oldestAt;
+  }
   return read.isStopped ? 'paused' : 'next';
 }
 
@@ -1058,7 +1067,7 @@ async function saveReadComments({
   look: LookAtPostContext;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   services: InstagramMissedCommentCheckServices;
-}): Promise<number> {
+}): Promise<{ count: number; oldestAt: Date | null }> {
   const { scope, access, channelAccount, now, requestId } = look;
   const events = toInstagramCommentEvents({
     comments: read.comments,
@@ -1078,6 +1087,8 @@ async function saveReadComments({
       requestId,
       events,
       now,
+      // The look's finds are not Meta's webhooks: they never mark the account's webhooks alive (AH4).
+      isWebhookDelivery: false,
     });
     await services.instagramMediaService.updateCommentWatch({
       scope,
@@ -1091,7 +1102,15 @@ async function saveReadComments({
         ...lastSeen,
       },
     });
-    return rows.length;
+    const times = rows
+      .map((row) => row.occurred_at)
+      .filter((at): at is Date => at instanceof Date)
+      .map((at) => at.getTime());
+    if (rows.length === 0) return { count: 0, oldestAt: null };
+    return {
+      count: rows.length,
+      oldestAt: times.length === 0 ? now : new Date(Math.min(...times)),
+    };
   });
 }
 
@@ -1276,6 +1295,16 @@ async function runMissedCommentLook({
     }
   }
   if (result.foundCommentCount > 0) {
+    // feat-automation-health AH4: Meta had comments its webhooks never sent — the silence mark.
+    const silentSince = result.oldestFoundAt ?? now;
+    await runInDatabaseSlot(
+      async () =>
+        await services.instagramWebhookEventService.recordWebhooksSilent?.({
+          scope,
+          channelAccount,
+          since: silentSince,
+        }),
+    );
     await tellMissedCommentsFound({
       scope,
       channelAccountPublicId,

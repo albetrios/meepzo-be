@@ -87,7 +87,16 @@ describe('NotificationDispatch — the check before send (UN11, AC-14.7)', () =>
     await dispatch.createAndDispatchNotification({ input: input() });
     expect(repository.listNotificationChoices).toHaveBeenCalledExactlyOnceWith({
       userInternalIds: [1, 2],
-      types: ['automation.stopped', 'instagram.reconnect_required'],
+      types: [
+        'automation.stopped',
+        'instagram.reconnect_required',
+        'automation.delivery_failing',
+        'automation.delivery_stopped',
+        'instagram.token_expiring',
+        'instagram.permission_missing',
+        'instagram.insights_refused',
+        'instagram.webhooks_silent',
+      ],
     });
   });
 

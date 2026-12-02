@@ -1,3 +1,5 @@
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import { sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
@@ -444,8 +446,12 @@ export class InstagramSendingRepairRepository {
       LEFT JOIN app.contact_activities c
         ON c.organization_id = m.organization_id AND c.contact_id = m.contact_id
       WHERE m.status = 'waiting' AND m.lane = 'fast' AND m.channel = 'direct'
-        AND (c.last_direct_message_received_at IS NULL
-          OR c.last_direct_message_received_at < ${windowOpenSince.toISOString()}::timestamptz)
+        -- Her window closed (feat-automation-health AW3 — the one rule, 24 h or an ad's 7 days).
+        AND NOT coalesce(${contactChatWindowOpenSql({
+          lastDirectMessageReceivedAt: sql`c.last_direct_message_received_at`,
+          adConversationStartedAt: sql`c.ad_conversation_started_at`,
+          at: sql`${windowOpenSince.toISOString()}::timestamptz + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000})`,
+        })}, false)
         AND m.id > ${afterId}
       ORDER BY m.id
       LIMIT ${limit}`);

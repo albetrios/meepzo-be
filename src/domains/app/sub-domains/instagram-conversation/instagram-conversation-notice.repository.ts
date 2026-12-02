@@ -1,4 +1,6 @@
-import { and, eq, gt, isNull, lte, sql } from 'drizzle-orm';
+import { contactChatWindowEndsAtSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { and, eq, gt, isNull, lte, type SQL, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
@@ -11,6 +13,18 @@ import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/memb
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversations } from './instagram-conversation.schema.js';
+
+/**
+ * Whether her ad-started window (7 days) ends no later than her 24-hour one — so the 24-hour end is
+ * her window's end (feat-automation-health AW3, AW5).
+ */
+function isAdWindowNotLonger(): SQL {
+  return sql`(${contact_activities.ad_conversation_started_at} IS NULL
+    OR ${contactChatWindowEndsAtSql({
+      lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+      adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+    })} <= ${contact_activities.last_direct_message_received_at} + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}))`;
+}
 
 /**
  * Who a conversation notice is about (feat-instagram-inbox CV10): the conversation's public id, its
@@ -73,6 +87,8 @@ function closingWindowCondition({
     eq(instagram_conversations.taken_by, 'team_member'),
     gt(contact_activities.last_direct_message_received_at, startedAfter),
     lte(contact_activities.last_direct_message_received_at, startedBefore),
+    // An ad-started window that outlasts the 24 hours is not closing (feat-automation-health AW5).
+    isAdWindowNotLonger(),
   );
 }
 

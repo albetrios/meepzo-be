@@ -23,7 +23,9 @@ runs, their history, the per-comment logs and the run engine are the nested
 [`automation-run/`](automation-run/automation-run.overview.md) (§ 4.B — rebuilt at ROUTE row R14). Its
 past-comments reads (routes 38–39, `app.automation_backfills`) are the nested
 [`automation-backfill/`](automation-backfill/automation-backfill.overview.md) (§ 4.C — ROUTE row R15;
-the read job at R41); the automation object shows the open one as `open_backfill`.
+the read job at R41); the automation object shows the open one as `open_backfill`. Every outcome by reason per day
+(`app.automation_outcome_day_counts`) and the contact / comment lookups are the sibling
+[`automation-outcome/`](../automation-outcome/automation-outcome.overview.md) (feat-automation-health § 1 — ROUTE row R1).
 
 ## Layout
 

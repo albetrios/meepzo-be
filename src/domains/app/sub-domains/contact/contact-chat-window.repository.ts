@@ -1,0 +1,38 @@
+import { type SQL, sql } from 'drizzle-orm';
+import { CONTACT_AD_CHAT_WINDOW_MS, CONTACT_CHAT_WINDOW_MS } from './contact.constants.js';
+
+/** The two windows as interval literals (the SQL side of the rule). */
+const CHAT_WINDOW_INTERVAL = sql.raw(`make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000})`);
+const AD_CHAT_WINDOW_INTERVAL = sql.raw(
+  `make_interval(secs => ${CONTACT_AD_CHAT_WINDOW_MS / 1000})`,
+);
+
+/**
+ * The window's end in SQL (AW3), over an activity row's two columns: `greatest` of both ends — a
+ * missing one is skipped; `NULL` when both are.
+ */
+export function contactChatWindowEndsAtSql({
+  lastDirectMessageReceivedAt,
+  adConversationStartedAt,
+}: {
+  lastDirectMessageReceivedAt: SQL;
+  adConversationStartedAt: SQL;
+}): SQL {
+  return sql`greatest(${lastDirectMessageReceivedAt} + ${CHAT_WINDOW_INTERVAL}, ${adConversationStartedAt} + ${AD_CHAT_WINDOW_INTERVAL})`;
+}
+
+/**
+ * Whether the window is open at `at` (default `now()`) in SQL (AW3) — written as two range tests on
+ * the columns, so an index on either still serves it.
+ */
+export function contactChatWindowOpenSql({
+  lastDirectMessageReceivedAt,
+  adConversationStartedAt,
+  at = sql`now()`,
+}: {
+  lastDirectMessageReceivedAt: SQL;
+  adConversationStartedAt: SQL;
+  at?: SQL;
+}): SQL {
+  return sql`(${lastDirectMessageReceivedAt} > ${at} - ${CHAT_WINDOW_INTERVAL} OR ${adConversationStartedAt} > ${at} - ${AD_CHAT_WINDOW_INTERVAL})`;
+}

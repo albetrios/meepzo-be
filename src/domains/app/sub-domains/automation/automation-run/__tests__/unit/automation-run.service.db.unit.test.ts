@@ -510,6 +510,11 @@ describe('AutomationRunService (database, recording sending port)', () => {
         await tap(run.public_id, automation.public_id);
         await report('messages', 'sent');
         expect((await readRunRow(run.id))?.status).toBe('completed');
+        // fix-comment-log-run-cancel AC-10: a completed run leaves its reply and hide waiting to go out.
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'waiting',
+          hide_status: 'waiting',
+        });
         const trail = await readRunEventTrail(run.id);
 
         await report('public_reply', 'sent', null, '@jordan.lee Sent you a DM!');
@@ -642,6 +647,308 @@ describe('AutomationRunService (database, recording sending port)', () => {
         expect(await readRunRow(run.id)).toMatchObject({
           status: 'cancelled',
           cancel_reason: 'contact_excluded',
+        });
+      });
+
+      /** Runs one bulk cancel of the open comment run in the organization's job unit. */
+      function cancelBulk(
+        cancel: (
+          databaseHandle: Parameters<Parameters<typeof withAppDatabaseContext>[0]['callback']>[0],
+        ) => Promise<unknown>,
+      ) {
+        return withAppDatabaseContext({ scope: scope(), callback: cancel });
+      }
+
+      it.each([
+        ['contact_excluded', 'the owner pauses her (re-test 7a)'],
+        ['opted_out', 'she says "stop" (re-test 7c)'],
+      ] as const)(
+        'fix-comment-log-run-cancel AC-1/AC-2: a cancel with %s (%s) ends the waiting reply and hide with that reason, nothing reported back',
+        async (reason, _way) => {
+          const { run } = await replyingRun();
+          const stepsBefore = port.steps();
+          await cancelBulk((databaseHandle) =>
+            service.cancelContactOpenRuns({
+              organizationId: organization.id,
+              contactId: contact.id,
+              reason,
+              databaseHandle,
+            }),
+          );
+          // The cancel alone ends them — no message result is saved or reported.
+          expect(port.steps()).toEqual(stepsBefore);
+          expect(await onlyLog()).toMatchObject({
+            overall_status: 'cancelled',
+            waiting_for: null,
+            public_reply_status: 'skipped',
+            public_reply_skip_reason: reason,
+            hide_status: 'skipped',
+            hide_skip_reason: reason,
+          });
+          expect(await readRunRow(run.id)).toMatchObject({
+            status: 'cancelled',
+            cancel_reason: reason,
+          });
+        },
+      );
+
+      it('fix-comment-log-run-cancel AC-3: her erase ends the waiting reply and hide `contact_deleted`', async () => {
+        await replyingRun();
+        await cancelBulk(() =>
+          service.eraseContactRunCopies({
+            organizationId: organization.id,
+            contactId: contact.id,
+            instagramUserId: contact.instagram_user_id ?? '',
+          }),
+        );
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'contact_deleted',
+          hide_status: 'skipped',
+          hide_skip_reason: 'contact_deleted',
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-4: the automation delete ends them `automation_deleted`', async () => {
+        const { automation } = await replyingRun();
+        await cancelBulk((databaseHandle) =>
+          service.cancelAutomationOpenRuns({
+            organizationId: organization.id,
+            automationId: automation.id,
+            databaseHandle,
+          }),
+        );
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'automation_deleted',
+          hide_status: 'skipped',
+          hide_skip_reason: 'automation_deleted',
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-5: the hourly 7-day cancel ends them `expired`, no reason', async () => {
+        const { run } = await replyingRun();
+        await cancelBulk((databaseHandle) =>
+          service.cancelExpiredWaitingRuns({
+            databaseHandle,
+            organizationId: organization.id,
+            runIds: [run.id],
+            waitingSinceBefore: new Date(Date.now() + 60_000),
+          }),
+        );
+        expect(await readRunRow(run.id)).toMatchObject({ cancel_reason: 'wait_expired' });
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'expired',
+          public_reply_skip_reason: null,
+          hide_status: 'expired',
+          hide_skip_reason: null,
+        });
+      });
+
+      it.each([
+        [
+          'skipped',
+          'duplicate',
+          { public_reply_status: 'skipped', public_reply_skip_reason: 'duplicate' },
+        ],
+        ['failed', 'rejected', { public_reply_status: 'failed', public_reply_skip_reason: null }],
+      ] as const)(
+        'fix-comment-log-run-cancel AC-9: a reply already %s (%s) and a hide never planned (`off`) are unchanged by a cancel',
+        async (result, reason, replyAfter) => {
+          await liveAutomation({
+            keywords: ['guide'],
+            is_public_reply_enabled: true,
+            public_reply_texts: ['Sent you a DM!'],
+            is_hide_comment_after_direct_message_enabled: false,
+          });
+          await comment();
+          await report('hello', 'sent');
+          expect(port.steps()).toEqual(['hello', 'public_reply']);
+          await report('public_reply', result, reason);
+          await cancelBulk((databaseHandle) =>
+            service.cancelContactOpenRuns({
+              organizationId: organization.id,
+              contactId: contact.id,
+              reason: 'contact_excluded',
+              databaseHandle,
+            }),
+          );
+          expect(await onlyLog()).toMatchObject({
+            overall_status: 'cancelled',
+            ...replyAfter,
+            hide_status: 'off',
+            hide_skip_reason: null,
+          });
+        },
+      );
+
+      it('fix-comment-log-run-cancel AC-12: a cancel of a DM run beside a comment run writes only the comment run’s log', async () => {
+        // The DM run first: a keyword while her comment run waits would answer that run instead.
+        const dmAutomation = await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['dk'] });
+        expect((await directMessage('dk')).outcome).toBe('run_started');
+        const commentAutomation = await liveAutomation({
+          keywords: ['guide'],
+          is_public_reply_enabled: true,
+          public_reply_texts: ['Sent you a DM!'],
+        });
+        expect((await comment()).result.outcome).toBe('run_started');
+        await report('hello', 'sent'); // the comment run's hello: its public reply now waits
+        expect(port.steps().at(-1)).toBe('public_reply');
+        const commentRun = (await readRunRows(organization.id)).find(
+          (row) => row.automation_id === commentAutomation.id,
+        )!;
+        expect(
+          (await readRunRows(organization.id)).some((row) => row.automation_id === dmAutomation.id),
+        ).toBe(true);
+        await cancelBulk((databaseHandle) =>
+          service.cancelContactOpenRuns({
+            organizationId: organization.id,
+            contactId: contact.id,
+            reason: 'contact_excluded',
+            databaseHandle,
+          }),
+        );
+        const runs = await readRunRows(organization.id);
+        expect(runs.map((row) => row.status)).toEqual(['cancelled', 'cancelled']);
+        const logs = await readCommentLogRows(organization.id);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toMatchObject({
+          automation_run_id: commentRun.id,
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'contact_excluded',
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-9/AC-11: a step already ended keeps its result; a late `sent` after the cancel still writes `sent`', async () => {
+        await replyingRun();
+        await report('public_reply', 'sent', null, '@jordan.lee Sent you a DM!');
+        await cancelBulk((databaseHandle) =>
+          service.cancelContactOpenRuns({
+            organizationId: organization.id,
+            contactId: contact.id,
+            reason: 'contact_excluded',
+            databaseHandle,
+          }),
+        );
+        expect(await onlyLog()).toMatchObject({
+          public_reply_status: 'sent',
+          public_reply_skip_reason: null,
+          public_reply_text: '@jordan.lee Sent you a DM!',
+          hide_status: 'skipped',
+          hide_skip_reason: 'contact_excluded',
+        });
+
+        // The hide was already in flight: Meta's late `sent` overwrites the cancel's skip (AR1).
+        await report('hide_comment', 'sent');
+        expect(await onlyLog()).toMatchObject({
+          hide_status: 'sent',
+          hide_skip_reason: null,
+          hidden_at: expect.any(Date),
+        });
+      });
+
+      /** The comment log of one run (a test with two runs). */
+      async function logOfRun(runId: number) {
+        const log = (await readCommentLogRows(organization.id)).find(
+          (row) => row.automation_run_id === runId,
+        );
+        if (log === undefined) throw new Error(`no comment log for run ${runId}`);
+        return log;
+      }
+
+      it('fix-comment-log-run-cancel AC-6: a comment that replaces her open run ends the old run’s waiting reply and hide `replaced`', async () => {
+        const { run } = await replyingRun();
+        const { result } = await comment({ mediaId: OTHER_POST });
+        expect(result.outcome).toBe('run_replaced');
+        expect(await readRunRow(run.id)).toMatchObject({ cancel_reason: 'replaced' });
+        expect(await logOfRun(run.id)).toMatchObject({
+          overall_status: 'cancelled',
+          waiting_for: null,
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'replaced',
+          hide_status: 'skipped',
+          hide_skip_reason: 'replaced',
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-6: one run’s 7-day expiry ends them `expired`, no reason', async () => {
+        const { run } = await replyingRun();
+        const expired = await service.expireContactWaitingRuns({
+          scope: scope(),
+          organizationId: organization.id,
+          contactId: contact.id,
+          waitLimitMilliseconds: 0,
+        });
+        expect(expired).toBe(1);
+        expect(await readRunRow(run.id)).toMatchObject({ cancel_reason: 'wait_expired' });
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'expired',
+          public_reply_skip_reason: null,
+          hide_status: 'expired',
+          hide_skip_reason: null,
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-6: a DM step skipped `paused_by_owner` cancels the run `contact_excluded` and ends them with it', async () => {
+        const { automation, run } = await replyingRun();
+        await tap(run.public_id, automation.public_id);
+        await report('messages', 'skipped', 'paused_by_owner');
+        expect(await readRunRow(run.id)).toMatchObject({
+          status: 'cancelled',
+          cancel_reason: 'contact_excluded',
+        });
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'contact_excluded',
+          hide_status: 'skipped',
+          hide_skip_reason: 'contact_excluded',
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-8: `window_closed` ends the waiting reply with it and leaves the hide (not in its list)', async () => {
+        const { automation, run } = await replyingRun();
+        await tap(run.public_id, automation.public_id);
+        await report('messages', 'skipped', 'window_closed');
+        expect(await readRunRow(run.id)).toMatchObject({
+          status: 'cancelled',
+          cancel_reason: 'window_closed',
+        });
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          public_reply_status: 'skipped',
+          public_reply_skip_reason: 'window_closed',
+          hide_status: 'waiting',
+          hide_skip_reason: null,
+        });
+      });
+
+      it('fix-comment-log-run-cancel AC-7: her unsend (`unsent`) leaves a waiting reply and hide as they are (F-D3)', async () => {
+        const { commentId, run } = await replyingRun();
+        const ended = await withAppDatabaseContext({
+          scope: scope(),
+          callback: (databaseHandle) =>
+            service.endUnsentMessageRuns({
+              databaseHandle,
+              scope: scope(),
+              organizationId: organization.id,
+              contactId: contact.id,
+              eventKey: `comment:${commentId}`,
+            }),
+        });
+        expect(ended).toBe(1);
+        expect(await readRunRow(run.id)).toMatchObject({ cancel_reason: 'unsent' });
+        expect(await onlyLog()).toMatchObject({
+          overall_status: 'cancelled',
+          waiting_for: null,
+          public_reply_status: 'waiting',
+          public_reply_skip_reason: null,
+          hide_status: 'waiting',
+          hide_skip_reason: null,
         });
       });
 

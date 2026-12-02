@@ -752,7 +752,8 @@ describe('Instagram retention and erasure flow (e2e)', () => {
    * The tables the organization-delete fixture writes no row to: Meta's usage (only answers carrying
    * the usage headers write it — the mocks send none) and the fix-dm-engine-hardening tables whose
    * rows only a flag-driven path writes (tag-count deltas, held echoes, bulk actions, callback
-   * checks).
+   * checks), and the health problems (feat-automation-health R2 — only the five-minute evaluation
+   * writes one; their CASCADE is in `tenant-composite-foreign-keys.integration.test.ts`).
    */
   const TABLES_THIS_FIXTURE_LEAVES_EMPTY: ReadonlySet<string> = new Set([
     'channel_connection_usages',
@@ -760,6 +761,7 @@ describe('Instagram retention and erasure flow (e2e)', () => {
     'instagram_unmatched_echoes',
     'contact_bulk_actions',
     'channel_connection_checks',
+    'health_problems',
   ]);
 
   describe('an organization delete (AC-12.12)', () => {

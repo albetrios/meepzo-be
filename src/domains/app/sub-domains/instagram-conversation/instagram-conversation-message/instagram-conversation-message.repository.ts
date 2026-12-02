@@ -157,6 +157,40 @@ export class InstagramConversationMessageRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * The automation of the conversation's newest automation message at or before `lastMessageAt`
+   * (feat-automation-health AO2 `replied`) — read from an hour before it, so only the parts that can
+   * hold it are scanned; `null` when there is none.
+   */
+  async findNewestAutomationId({
+    organizationId,
+    conversationId,
+    lastMessageAt,
+  }: {
+    organizationId: number;
+    conversationId: number;
+    lastMessageAt: Date;
+  }): Promise<number | null> {
+    const rows = await this.db()
+      .select({ automation_id: instagram_conversation_messages.automation_id })
+      .from(instagram_conversation_messages)
+      .where(
+        and(
+          eq(instagram_conversation_messages.organization_id, organizationId),
+          eq(instagram_conversation_messages.instagram_conversation_id, conversationId),
+          eq(instagram_conversation_messages.sender_type, 'automation'),
+          sql`${instagram_conversation_messages.sent_at} <= ${lastMessageAt.toISOString()}::timestamptz`,
+          sql`${instagram_conversation_messages.sent_at} >= ${lastMessageAt.toISOString()}::timestamptz - interval '1 hour'`,
+        ),
+      )
+      .orderBy(
+        sql`${instagram_conversation_messages.sent_at} DESC`,
+        sql`${instagram_conversation_messages.id} DESC`,
+      )
+      .limit(1);
+    return rows[0]?.automation_id ?? null;
+  }
+
   /** Inserts one message; `null` when the unique Meta id (with its `sent_at`) is already there. */
   async insert(
     values: NewInstagramConversationMessage,

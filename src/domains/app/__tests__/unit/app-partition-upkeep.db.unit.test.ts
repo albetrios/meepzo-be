@@ -209,6 +209,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'instagram_analytics_day_counts',
       'instagram_insight_snapshots',
       'instagram_story_insights',
+      'automation_outcome_day_counts',
       'automation_run_events',
       'automation_runs',
     ]);
@@ -494,6 +495,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       'app.instagram_analytics_day_counts',
       'app.instagram_insight_snapshots',
       'app.instagram_story_insights',
+      // The automation outcome counts keep 13 months too (feat-automation-health R1).
+      'app.automation_outcome_day_counts',
     ]) {
       await operatorQuery`SELECT app.fn_create_monthly_partitions(${table}::regclass, ${oldInsightsMonthDay}::date, ${oldInsightsMonthDay}::date)`;
     }
@@ -514,6 +517,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       monthPart('instagram_analytics_day_counts', oldInsightsMonth),
       monthPart('instagram_insight_snapshots', oldInsightsMonth),
       monthPart('instagram_story_insights', oldInsightsMonth),
+      monthPart('automation_outcome_day_counts', oldInsightsMonth),
       monthPart('automation_run_events', oldMonth),
       monthPart('automation_runs', oldMonth),
     ];

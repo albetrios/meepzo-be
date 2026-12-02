@@ -258,10 +258,13 @@ All tiers share one root **`vitest.config.ts`**. Named projects live in **`tooli
 | Always run | on any source change under `src/`: the security project (RLS, the permission matrix), `src/tests/e2e/`, the global scans, every test that imports nothing from the repository, and every **unreachable** test — one a change it depends on would not select: an app-booting test outside every domain (the API contract and OpenAPI response suites, the cross-cutting integration and performance suites), or one that reaches non-escalating code only through the harness or a wiring file (63 today) |
 
 Everything runs when a change touches the escalation list (dependencies, Vitest config and
-`tooling/vitest/`, the test harness, auth, audit, `src/shared/`, `src/core/`,
-`src/infrastructure/`, the app entry files), a path outside the known roots, a deleted file
-nothing imports any more, or when the selector fails. So an app sub-domain change gets a small
-selection and a core-domain change runs everything — by design.
+`tooling/vitest/`, the test harness, auth, audit, `src/shared/` — every folder but
+`src/shared/constants/` —, `src/core/`, `src/infrastructure/`, the app entry files), a path outside
+the known roots, a deleted file nothing imports any more, or when the selector fails. So an app
+sub-domain change gets a small selection and a core-domain change runs everything — by design. A
+shared constants file is imported like domain code, so it is judged by its importers
+(fix-selection-and-debt S-D6: one list added to `instagram.constants.ts` had run all 1,533 files); a
+unit test keeps every other `src/shared/` folder on the list.
 
 **Migrations are judged by their tables** (`tooling/vitest/migration-selection.util.ts`,
 `fix-gate-test-reuse` G1). Each statement is read on its own: one that changes a schema-qualified
@@ -354,7 +357,7 @@ becomes a fixture and a rule, a wasted full run a narrower rule.
 `.husky/pre-push` runs its unit tests through `pnpm test:pre-push`
 (`tooling/vitest/pre-push-tests.ts`): only the unit-project files the selection picks for the
 pushed commits, always-run files included. A core-domain change (auth, audit,
-`src/shared/`, `src/core/`, `src/infrastructure/`) escalates, so it runs the whole unit project
+`src/shared/` but its `constants/`, `src/core/`, `src/infrastructure/`) escalates, so it runs the whole unit project
 (`pnpm test:unit`), as does a selection that cannot be built. A fast lane already green on a tree
 the pushed changes since cannot reach is reused (green-run stamps, above), and so are the
 application-role tests and SonarQube. CI still runs every suite. `pnpm test:affected` previews it.

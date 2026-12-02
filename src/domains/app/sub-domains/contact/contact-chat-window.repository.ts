@@ -36,3 +36,24 @@ export function contactChatWindowOpenSql({
 }): SQL {
   return sql`(${lastDirectMessageReceivedAt} > ${at} - ${CHAT_WINDOW_INTERVAL} OR ${adConversationStartedAt} > ${at} - ${AD_CHAT_WINDOW_INTERVAL})`;
 }
+
+/**
+ * Whether the window is closing at `at` in SQL (fix-automation-leftovers L-D5): it is still open and
+ * its end — the later of the 24-hour and the ad window, the one rule — is at most `leadMilliseconds`
+ * after `at`. The team inbox's window-closing notice and route 155's `is_window_closing` share it.
+ */
+export function contactChatWindowClosingSql({
+  lastDirectMessageReceivedAt,
+  adConversationStartedAt,
+  at,
+  leadMilliseconds,
+}: {
+  lastDirectMessageReceivedAt: SQL;
+  adConversationStartedAt: SQL;
+  at: SQL;
+  leadMilliseconds: number;
+}): SQL {
+  const lead = sql.raw(`make_interval(secs => ${Number(leadMilliseconds) / 1000})`);
+  return sql`(${contactChatWindowOpenSql({ lastDirectMessageReceivedAt, adConversationStartedAt, at })}
+    AND ${contactChatWindowEndsAtSql({ lastDirectMessageReceivedAt, adConversationStartedAt })} <= ${at} + ${lead})`;
+}

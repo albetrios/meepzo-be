@@ -1,5 +1,4 @@
-import { contactChatWindowEndsAtSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowClosingSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import {
   and,
   arrayContains,
@@ -9,7 +8,6 @@ import {
   gt,
   ilike,
   isNull,
-  lte,
   ne,
   or,
   type SQL,
@@ -36,6 +34,7 @@ import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_conversations } from './instagram-conversation.schema.js';
+import { INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS } from './instagram-conversation-notice.constants.js';
 import type { InstagramConversationRepositoryListQuery } from './instagram-conversation.types.js';
 
 /**
@@ -173,17 +172,14 @@ function listFilters(query: InstagramConversationRepositoryListQuery): SQL | und
     );
   }
   if (query.windowClosing !== undefined) {
+    // The same closing condition as the window-closing notice (fix-automation-leftovers L-D5).
     conditions.push(
-      and(
-        gt(contact_activities.last_direct_message_received_at, query.windowClosing.openAfter),
-        lte(contact_activities.last_direct_message_received_at, query.windowClosing.closingBefore),
-        // An ad-started window that outlasts the 24 hours is not closing (feat-automation-health AW5).
-        sql`(${contact_activities.ad_conversation_started_at} IS NULL
-          OR ${contactChatWindowEndsAtSql({
-            lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
-            adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
-          })} <= ${contact_activities.last_direct_message_received_at} + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}))`,
-      ),
+      contactChatWindowClosingSql({
+        lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+        adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+        at: sql`${query.windowClosing.at.toISOString()}::timestamptz`,
+        leadMilliseconds: INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS,
+      }),
     );
   }
   if (query.channelAccountId !== undefined) {

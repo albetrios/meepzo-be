@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   contactChatWindowEndsAt,
+  contactChatWindowStartedAt,
   isContactChatWindowOpen,
 } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 
@@ -49,5 +50,41 @@ describe('the contact chat window rule', () => {
         now: START,
       }),
     ).toBe(false);
+  });
+
+  it('starts at the window that ends last — a tie keeps her last DM (fix-automation-leftovers L-D6)', () => {
+    const adStartedAt = START;
+    expect(
+      contactChatWindowStartedAt({
+        lastDirectMessageReceivedAt: new Date(START.getTime() + DAY),
+        adConversationStartedAt: adStartedAt,
+      }),
+    ).toEqual(adStartedAt);
+    const lateDirectMessage = new Date(START.getTime() + 7 * DAY);
+    expect(
+      contactChatWindowStartedAt({
+        lastDirectMessageReceivedAt: lateDirectMessage,
+        adConversationStartedAt: adStartedAt,
+      }),
+    ).toEqual(lateDirectMessage);
+    const tie = new Date(START.getTime() + 6 * DAY);
+    expect(
+      contactChatWindowStartedAt({
+        lastDirectMessageReceivedAt: tie,
+        adConversationStartedAt: adStartedAt,
+      }),
+    ).toEqual(tie);
+    expect(
+      contactChatWindowStartedAt({
+        lastDirectMessageReceivedAt: null,
+        adConversationStartedAt: adStartedAt,
+      }),
+    ).toEqual(adStartedAt);
+    expect(
+      contactChatWindowStartedAt({
+        lastDirectMessageReceivedAt: null,
+        adConversationStartedAt: null,
+      }),
+    ).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
-import { contactChatWindowEndsAtSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
-import { and, eq, gt, isNull, lte, type SQL, sql } from 'drizzle-orm';
+import {
+  contactChatWindowClosingSql,
+  contactChatWindowEndsAtSql,
+} from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
   assertWorkerDatabaseContext,
@@ -13,18 +15,7 @@ import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/memb
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversations } from './instagram-conversation.schema.js';
-
-/**
- * Whether her ad-started window (7 days) ends no later than her 24-hour one — so the 24-hour end is
- * her window's end (feat-automation-health AW3, AW5).
- */
-function isAdWindowNotLonger(): SQL {
-  return sql`(${contact_activities.ad_conversation_started_at} IS NULL
-    OR ${contactChatWindowEndsAtSql({
-      lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
-      adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
-    })} <= ${contact_activities.last_direct_message_received_at} + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000}))`;
-}
+import { INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS } from './instagram-conversation-notice.constants.js';
 
 /**
  * Who a conversation notice is about (feat-instagram-inbox CV10): the conversation's public id, its
@@ -37,10 +28,15 @@ export interface InstagramConversationNoticeSubject {
   contact_username: string | null;
 }
 
-/** One conversation whose 24-hour window is closing (CV10), with when her window started. */
+/**
+ * One conversation whose window is closing (CV10, fix-automation-leftovers L-D5), with her two window
+ * times — the 24-hour window's start and the ad window's start.
+ */
 export interface InstagramConversationClosingWindowRow extends InstagramConversationNoticeSubject {
-  /** Her last DM, story reply or tap — the window's start (I-D12). */
-  last_direct_message_received_at: Date;
+  /** Her last DM, story reply or tap — the 24-hour window's start (I-D12). */
+  last_direct_message_received_at: Date | null;
+  /** Her ad-started first message — the 7-day window's start (feat-automation-health AW3). */
+  ad_conversation_started_at: Date | null;
 }
 
 /** The conversation's live contact. */
@@ -71,24 +67,26 @@ const SUBJECT_COLUMNS = {
   contact_username: contacts.username,
 };
 
+/** Her two window times as the closing condition reads them. */
+const WINDOW_TIMES = {
+  lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+  adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+};
+
 /**
  * A conversation the window-closing notice is for (CV10, AC-5.2): waiting on the team, held by a
- * member, her window started in `(startedAfter, startedBefore]`.
+ * member, her window — the 24-hour or the ad one, whichever ends later — ends within the lead after
+ * `at` and has not ended (fix-automation-leftovers L-D5).
  */
-function closingWindowCondition({
-  startedAfter,
-  startedBefore,
-}: {
-  startedAfter: Date;
-  startedBefore: Date;
-}) {
+function closingWindowCondition(at: Date) {
   return and(
     eq(instagram_conversations.state, 'waiting_on_us'),
     eq(instagram_conversations.taken_by, 'team_member'),
-    gt(contact_activities.last_direct_message_received_at, startedAfter),
-    lte(contact_activities.last_direct_message_received_at, startedBefore),
-    // An ad-started window that outlasts the 24 hours is not closing (feat-automation-health AW5).
-    isAdWindowNotLonger(),
+    contactChatWindowClosingSql({
+      ...WINDOW_TIMES,
+      at: sql`${at.toISOString()}::timestamptz`,
+      leadMilliseconds: INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS,
+    }),
   );
 }
 
@@ -143,7 +141,8 @@ export class InstagramConversationNoticeRepository {
    * @remarks
    * A superset: `app.contact_activities` (the window's start) has no retention arm, so this read
    * keeps to the conversation — waiting on the team, held by a member, its newest message after
-   * `startedAfter` (her last DM is never newer than the conversation's newest message). The
+   * `startedAfter` (neither window's start — her last DM, her ad-started message — is newer than the
+   * conversation's newest message). The
    * organization's own read ({@link InstagramConversationNoticeRepository.listClosingWindows}) applies the exact window.
    */
   async listOrganizationsWithClosingWindows({
@@ -166,41 +165,31 @@ export class InstagramConversationNoticeRepository {
     return rows.map((row) => row.public_id);
   }
 
-  /** One organization's conversations whose window is closing, oldest window first, at most `limit`. */
+  /** One organization's conversations whose window is closing at `at`, soonest end first, at most `limit`. */
   async listClosingWindows({
     organizationPublicId,
-    startedAfter,
-    startedBefore,
+    at,
     limit,
   }: {
     /** `org_…` of the job's organization. */
     organizationPublicId: string;
-    startedAfter: Date;
-    startedBefore: Date;
+    at: Date;
     limit: number;
   }): Promise<InstagramConversationClosingWindowRow[]> {
-    const rows = await this.db()
+    return this.db()
       .select({
         ...SUBJECT_COLUMNS,
         last_direct_message_received_at: contact_activities.last_direct_message_received_at,
+        ad_conversation_started_at: contact_activities.ad_conversation_started_at,
       })
       .from(instagram_conversations)
       .innerJoin(contacts, CONTACT_JOIN)
       .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
       .innerJoin(organizations, eq(organizations.id, instagram_conversations.organization_id))
       .leftJoin(memberships, ACTIVE_HOLDER_JOIN)
-      .where(
-        and(
-          eq(organizations.public_id, organizationPublicId),
-          closingWindowCondition({ startedAfter, startedBefore }),
-        ),
-      )
-      .orderBy(sql`${contact_activities.last_direct_message_received_at} ASC`)
+      .where(and(eq(organizations.public_id, organizationPublicId), closingWindowCondition(at)))
+      .orderBy(sql`${contactChatWindowEndsAtSql(WINDOW_TIMES)} ASC`, instagram_conversations.id)
       .limit(limit);
-    return rows.filter(
-      (row): row is InstagramConversationClosingWindowRow =>
-        row.last_direct_message_received_at !== null,
-    );
   }
 }
 

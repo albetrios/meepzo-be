@@ -39,7 +39,7 @@ One flow, built test-first: R1 reproduces the bug, R2 fixes it and removes the l
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | The regression test: the webhook test factory accepts an Instagram id; one organization with three live accounts, one signed delivery with an entry per account → every entry stored, none unknown. It must fail on today's code (P-D7) | flow | — | `/be-build-requirement` (be-test-generator) | AC-1 (red half) | Claude | done |
 | R2 | The fix: the account read by Instagram id inside the organization replaces the oldest-first read; the webhook account state uses it; the two unused oldest-first methods, their type and the freed settings dependency removed (P-D4, P-D6); the unit cases that pinned the old behaviour rewritten; TSDoc and the account overview updated | flow | R1 | `/be-build-requirement` (be-change-completeness-guard, be-tsdoc-export-guard, be-rls-tenant-isolation-guard, be-overview-doc-maintainer) | AC-1 (green half), AC-2, AC-3, AC-5 | Claude | done |
-| R3 | Close and freeze: the Close gates as the user picks them, the pre-merge review, `plans/acceptance.md`, `AS-BUILT.md`, `plans/test-report.md` and its log row; then the step 8 replay on the frozen version (P-D9) | flow | R1, R2 | `/be-iteration` (be-kickoff-iteration › Close) | AC-4, AC-5 | Claude | open |
+| R3 | Close and freeze: the Close gates as the user picks them, the pre-merge review, `plans/acceptance.md`, `AS-BUILT.md`, `plans/test-report.md` and its log row; then the step 8 replay on the frozen version (P-D9) | flow | R1, R2 | `/be-iteration` (be-kickoff-iteration › Close) | AC-4, AC-5 | Claude | done |
 
 ## 6. Requirements index
 

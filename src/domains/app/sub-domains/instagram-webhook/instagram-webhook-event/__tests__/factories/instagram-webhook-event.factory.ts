@@ -47,6 +47,8 @@ export async function insertTestInstagramAccount(
 /**
  * Inserts a connected Instagram account with this Instagram user id for the organization, as the
  * operator — for an organization holding more than one account (fix-instagram-multi-account-webhook).
+ * The id must be unique across every live account in the database, not only this organization's:
+ * the live-account unique index (`idx_channel_accounts_provider_account_live`) refuses a repeat.
  */
 export async function insertTestInstagramAccountWithUserId({
   organizationId,

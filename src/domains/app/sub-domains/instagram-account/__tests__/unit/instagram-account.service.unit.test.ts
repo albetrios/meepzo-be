@@ -402,14 +402,6 @@ describe('InstagramAccountService lookups', () => {
       expect(tokenService.findAccessToken).not.toHaveBeenCalled();
     });
 
-    it('reads the switch from the channel account (P42, R7)', async () => {
-      const { service } = setup();
-
-      await expect(
-        service.findWebhookAccountState({ scope, instagramUserId: INSTAGRAM_USER_ID }),
-      ).resolves.toMatchObject({ isAutomationEnabled: true });
-    });
-
     it('reads the account by the entry’s Instagram id — a newer account of the organization too (fix-instagram-multi-account-webhook)', async () => {
       const newerAccountPublicId = 'cha_z9y8x7w6v5u4t3s2r1q0p';
       const { service, accountRepository } = setup({

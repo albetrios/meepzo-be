@@ -643,13 +643,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     }
     if (await this.isDownTestUnclear({ target, access, turn })) {
       // §33.5 rule 2: Instagram still gives no clear answer — no person is used as the test.
-      await this.extendTestedStop({
-        target,
-        access,
-        row: turn.row,
-        delayMilliseconds: null,
-        context,
-      });
+      await this.extendTestedStop({ target, access, row: turn.row, context });
       return { nextRunAt: null, isHeld: false, waitReason: null };
     }
     const pick = await context.runInDatabaseSlot(
@@ -1022,7 +1016,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       turn: { row: testRow, isTest: true },
     });
     if (!isUnclear) return false;
-    await this.extendTestedStop({ target, access, row: testRow, delayMilliseconds: null, context });
+    await this.extendTestedStop({ target, access, row: testRow, context });
     return true;
   }
 
@@ -2469,7 +2463,7 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       UNCLEAR_GROUPS.includes(result.group) ||
       (await this.isLastTestTurn({ target, row, context }))
     ) {
-      await this.extendTestedStop({ target, access, row, delayMilliseconds: null, context });
+      await this.extendTestedStop({ target, access, row, context });
       return;
     }
     await this.endTest({ target, access, lane, context });
@@ -2513,26 +2507,21 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     target,
     access,
     row,
-    delayMilliseconds,
     context,
   }: {
     target: InstagramSendLaneTarget;
     access: InstagramSendAccess;
     row: InstagramSendLaneRow;
-    /** `null` = the stop's own time again. */
-    delayMilliseconds: number | null;
     context: InstagramSendTicketContext;
   }): Promise<void> {
     const reason = row.stop_reason as InstagramSendStopReason | null;
     if (reason !== null) {
       const again =
-        delayMilliseconds ??
         stopDurationOf({
           reason,
           stopCount: Math.max(row.stop_count - 1, 0),
           lane: row.lane as InstagramSendLane,
-        }) ??
-        SETTINGS.accessTestMinutes * MILLISECONDS_PER_MINUTE;
+        }) ?? SETTINGS.accessTestMinutes * MILLISECONDS_PER_MINUTE;
       await this.untilSaved({
         context,
         what: 'test unclear',
@@ -2882,9 +2871,11 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       if (!isSlowQueueLane(row.lane) || row.state === 'working') continue;
       const dueAt = row.state === 'stopped' ? row.stop_until : row.next_run_at;
       if (dueAt === null) continue;
-      // SN10: a stopped lane whose stop is already over is held for the account's test — woken by
-      // the test's end or the held-lane wake when it has work, never re-ticketed in a loop.
-      if (env.FAIR_SENDING_ENABLED && row.state === 'stopped' && dueAt.getTime() <= now) continue;
+      // SN10, whatever `FAIR_SENDING_ENABLED` (fix-idle-lane-test-loop): a stopped lane whose stop is
+      // already over is held for the account's test, never re-ticketed at once in a loop. It is woken
+      // by the test's end or the held-lane wake (flag on), or by the repair's late-lane pass once a
+      // minute (flag off).
+      if (row.state === 'stopped' && dueAt.getTime() <= now) continue;
       await this.enqueueQuietly(() =>
         this.producers.enqueueLaneTurn({
           organizationPublicId: target.scope.organizationPublicId,

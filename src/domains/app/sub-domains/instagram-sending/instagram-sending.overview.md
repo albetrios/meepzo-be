@@ -195,7 +195,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   hold a fast or slow lane's too fast stop forever); a lane meeting
   another's test parks (no 30 s poll); every test end wakes the account's held lanes that have work, and
   `repair-lost-turns` wakes them too once the test is free (WC-15) — a stopped lane is no longer re-ticketed just
-  because its stop ended. **Organization first** (K12): a deleted, suspended or erased organization's lanes are held
+  because its stop ended, and this too holds whatever the flag (fix-idle-lane-test-loop: with the flag off the
+  repair's late-lane pass brings it back once a minute, never an at-once re-ticket loop). **Organization first** (K12): a deleted, suspended or erased organization's lanes are held
   stopped and no duty wakes them. **Database slots by class** (K5): a step after the claim takes the `result` class,
   the repair duties `repair`, claims `claim`, intake `intake`. **A Meta circuit per class** (K8): sends, reads and
   token calls trip apart.

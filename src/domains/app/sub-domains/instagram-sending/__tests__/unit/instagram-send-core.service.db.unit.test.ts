@@ -47,6 +47,7 @@ import type { InstagramSendLane } from '@/domains/app/sub-domains/instagram-send
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -932,31 +933,48 @@ describe('InstagramSendCoreService (database)', () => {
       expect(enqueued.filter((ticket) => ticket.lane === 'slow')).toEqual([]);
     });
 
-    /** fix-idle-lane-test-loop AC-1, AC-2: the loop the flag-off push-back caused (D19 whatever the flag). */
-    it('flag off: an idle broadcast lane taking the test never pushes the too fast stop back; the slow lane then tests and sends', () =>
-      withFairSendingOff(async () => {
-        // A 429 on the slow lane stops the slow and the broadcast lane; its time is over.
-        await endedStop(['slow', 'broadcast'], 'too_fast');
-        await waitingOpeningMessage();
-        const slowEnd = (await laneRow(account, 'slow')).stop_until!.getTime();
-        const broadcastEnd = (await laneRow(account, 'broadcast')).stop_until!.getTime();
+    /**
+     * fix-idle-lane-test-loop AC-1, AC-2, AC-7: the loop the flag-off push-back caused, and the
+     * at-once re-ticket that replaced it — D19 and the SN10 hold whatever the hardening flags.
+     */
+    it.each([false, true])(
+      'an idle broadcast lane taking the test never pushes the too fast stop back nor re-tickets a lane at once; the slow lane then tests and sends (hardening flags on: %s)',
+      (isOn) =>
+        withHardeningFlags({
+          isOn,
+          run: async () => {
+            // A 429 on the slow lane stops the slow and the broadcast lane; its time is over.
+            await endedStop(['slow', 'broadcast'], 'too_fast');
+            await waitingOpeningMessage();
+            const slowEnd = (await laneRow(account, 'slow')).stop_until!.getTime();
+            const broadcastEnd = (await laneRow(account, 'broadcast')).stop_until!.getTime();
+            enqueued.length = 0;
 
-        // The broadcast lane has nothing to send: it takes the test and hands it on.
-        await turn('broadcast');
-        expect((await laneRow(account, 'slow')).stop_until!.getTime()).toBe(slowEnd);
-        expect((await laneRow(account, 'broadcast')).stop_until!.getTime()).toBe(broadcastEnd);
-        expect(await laneRow(account, 'slow')).toMatchObject({
-          state: 'stopped',
-          testing_lane: null,
-        });
+            // The broadcast lane has nothing to send: it takes the test and hands it on.
+            await turn('broadcast');
+            expect((await laneRow(account, 'slow')).stop_until!.getTime()).toBe(slowEnd);
+            expect((await laneRow(account, 'broadcast')).stop_until!.getTime()).toBe(broadcastEnd);
+            expect(await laneRow(account, 'slow')).toMatchObject({
+              state: 'stopped',
+              testing_lane: null,
+            });
+            // Neither stopped lane is re-ticketed at once: no loop of empty turns.
+            expect(
+              enqueued.filter((ticket) => ticket.lane === 'slow' || ticket.lane === 'broadcast'),
+            ).toEqual([]);
 
-        // The slow lane, with a message, takes the free test and sends; the passed test ends the stop.
-        const meta = metaAnswers(200, { recipient_id: '9001', message_id: 'mid.test-after-idle' });
-        await turn('slow');
-        expect(meta.isDone()).toBe(true);
-        expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
-        expect((await laneRow(account, 'broadcast')).stop_reason).toBeNull();
-      }));
+            // The slow lane, with a message, takes the free test and sends; the passed test ends the stop.
+            const meta = metaAnswers(200, {
+              recipient_id: '9001',
+              message_id: 'mid.test-after-idle',
+            });
+            await turn('slow');
+            expect(meta.isDone()).toBe(true);
+            expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
+            expect((await laneRow(account, 'broadcast')).stop_reason).toBeNull();
+          },
+        }),
+    );
 
     it('only the lane holding the test ends it; a lane meeting it parks — no 30 s poll (D18)', async () => {
       await endedStop(['slow'], 'too_fast');

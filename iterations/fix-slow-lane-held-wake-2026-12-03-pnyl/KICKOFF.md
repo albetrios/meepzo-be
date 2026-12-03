@@ -34,10 +34,10 @@ One flow: the wake. R1 (save-time wake + the bug test) → R2 (the repair) → R
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | The bug test first (red today: a lane asleep on a held opening DM is not woken by a new person's save), then widen the save-time idle rule to a lane asleep on `not_before` with a later next run; the TSDoc and the D19 wording (WC-1) | background | — | `/be-build-requirement` (be-workers-events, be-test-generator, be-tsdoc-export-guard) | AC-1, AC-2, AC-4 | Claude | open |
-| R2 | The minute repair's idle wake follows the same wider rule; one repair test (WC-2) | background | R1 | `/be-build-requirement` (be-workers-events, be-test-generator) | AC-3, AC-4 | Claude | open |
-| R3 | The step 8 replay test: a signed comment webhook from a new person while another person's opening DM is held, Meta mocked — the new DM is sent, the held one still waits | flow | R1 | `/be-build-requirement` (be-test-generator) | AC-5 | Claude | open |
-| R4 | Acceptance and close — `plans/acceptance.md`, the Close gates under the Test selection rule, the overviews that state the idle rule, `pnpm iteration:test-report` | flow | R1–R3 | — | AC-1–AC-5 | Claude | open |
+| R1 | The bug test first (red today: a lane asleep on a held opening DM is not woken by a new person's save), then widen the save-time idle rule to a lane asleep on `not_before` with a later next run; the TSDoc and the D19 wording (WC-1) | background | — | `/be-build-requirement` (be-workers-events, be-test-generator, be-tsdoc-export-guard) | AC-1, AC-2, AC-4 | Claude | done |
+| R2 | The minute repair's idle wake follows the same wider rule; one repair test (WC-2) | background | R1 | `/be-build-requirement` (be-workers-events, be-test-generator) | AC-3, AC-4 | Claude | done |
+| R3 | The step 8 replay test: a signed comment webhook from a new person while another person's opening DM is held, Meta mocked — the new DM is sent, the held one still waits | flow | R1 | `/be-build-requirement` (be-test-generator) | AC-5 | Claude | done |
+| R4 | Acceptance and close — `plans/acceptance.md`, the Close gates under the Test selection rule, the overviews that state the idle rule, `pnpm iteration:test-report` | flow | R1–R3 | — | AC-1–AC-5 | Claude | done |
 
 ## 6. Requirements index
 

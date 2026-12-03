@@ -9,7 +9,7 @@
 | Opened | 2026-12-03 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | frozen |
 | Summary | Wake a slow lane asleep on a held opening DM (24-hour rule) when a new person's DM is saved, so new DMs are not held back up to 24 hours |
 | Drop placed | 2026-12-03 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/3aa68e3e-b888-571c-92f2-67ef57c52449/scratchpad/slow-lane-held-wake-intake/BRIEF.md |
@@ -21,3 +21,5 @@
 ## History
 
 - 2026-12-03 · planning → implementing · — · Claude
+- 2026-12-03 · implementing → done · — · Claude
+- 2026-12-03 · done → frozen · — · Claude

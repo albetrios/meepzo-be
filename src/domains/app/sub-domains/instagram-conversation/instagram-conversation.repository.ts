@@ -1,3 +1,4 @@
+import { contactChatWindowClosingSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import {
   and,
   arrayContains,
@@ -7,7 +8,6 @@ import {
   gt,
   ilike,
   isNull,
-  lte,
   ne,
   or,
   type SQL,
@@ -34,6 +34,7 @@ import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message/instagram-conversation-message.schema.js';
 import { instagram_conversations } from './instagram-conversation.schema.js';
+import { INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS } from './instagram-conversation-notice.constants.js';
 import type { InstagramConversationRepositoryListQuery } from './instagram-conversation.types.js';
 
 /**
@@ -57,6 +58,8 @@ export type InstagramConversationViewRow = InstagramConversationRow & {
   taken_by_membership_public_id: string | null;
   /** Her last DM, story reply or tap — the window's start (I-D12). */
   last_direct_message_received_at: Date | null;
+  /** Her ad-started first message (feat-automation-health AW2) — the longer window's start. */
+  ad_conversation_started_at: Date | null;
   /** The newest message's kind, or `null` before the message store has it. */
   last_message_kind: string | null;
   /** Her Instagram-scoped id — the recipient of a direct call (ROUTE row R8). */
@@ -147,6 +150,7 @@ const VIEW_COLUMNS = {
   channel_account_public_id: channel_accounts.public_id,
   taken_by_membership_public_id: memberships.public_id,
   last_direct_message_received_at: contact_activities.last_direct_message_received_at,
+  ad_conversation_started_at: contact_activities.ad_conversation_started_at,
   last_message_kind: LAST_MESSAGE_KIND,
   contact_instagram_user_id: contacts.instagram_user_id,
 };
@@ -168,11 +172,14 @@ function listFilters(query: InstagramConversationRepositoryListQuery): SQL | und
     );
   }
   if (query.windowClosing !== undefined) {
+    // The same closing condition as the window-closing notice (fix-automation-leftovers L-D5).
     conditions.push(
-      and(
-        gt(contact_activities.last_direct_message_received_at, query.windowClosing.openAfter),
-        lte(contact_activities.last_direct_message_received_at, query.windowClosing.closingBefore),
-      ),
+      contactChatWindowClosingSql({
+        lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+        adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+        at: sql`${query.windowClosing.at.toISOString()}::timestamptz`,
+        leadMilliseconds: INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS,
+      }),
     );
   }
   if (query.channelAccountId !== undefined) {

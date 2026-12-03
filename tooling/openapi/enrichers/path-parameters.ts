@@ -49,6 +49,7 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   instagramMessage: 'Instagram message',
   broadcast: 'broadcast',
   organizationEntitlementOverride: 'entitlement override',
+  healthProblem: 'health problem',
 };
 
 /** Stable, realistic 21-char example core (alphabet [a-z0-9]). */

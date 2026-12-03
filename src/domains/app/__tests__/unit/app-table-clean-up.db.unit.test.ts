@@ -9,6 +9,7 @@ import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { instagram_send_stops } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.schema.js';
 import { message_month_counts } from '@/domains/app/sub-domains/instagram-sending/message-month-count.schema.js';
+import { instagram_send_day_counts } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.schema.js';
 import {
   insertContact,
   insertInstagramAccount,
@@ -32,7 +33,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * WC-53, WC-54, WC-62; routes-final § 7 BCC3, § 7.C BCC9; P75, P92): deleted broadcasts and
  * segments 90 days after their delete (a broadcast with its recipients; a segment only once no
  * live broadcast points at it), recipients and ended stops after 90 days, tag events after 8 days,
- * month counts after 13 months; contacts never by age (AC-18.4); each table's oldest-row gauge;
+ * month counts after 13 months, send day counts after 7 days (fix-loose-ends R1); contacts never by age (AC-18.4); each table's oldest-row gauge;
  * a second run changes nothing (BCC3, BCC9). Runs under the retention context. fix-dm-engine-hardening
  * R16: with `SCALED_SWEEPS_ENABLED` on (the harness) the recipients leave by part instead (WC-18);
  * whatever the flags, held echoes go after 15 minutes, finished bulk actions and decided token checks
@@ -233,7 +234,7 @@ describe('runAppTableCleanUpJob (database)', () => {
     expect(segmentReport?.oldestOverdueSeconds).toBe(0);
   });
 
-  it('deletes ended stops after 90 days, tag events after 8 days and month counts after 13 months; leaves recipients to the partition upkeep; keeps contacts whatever their age (AC-18.4, AC-18.7, WC-18)', async () => {
+  it('deletes ended stops after 90 days, tag events after 8 days, month counts after 13 months and send day counts after 7 days; leaves recipients to the partition upkeep; keeps contacts whatever their age (AC-18.4, AC-18.7, WC-18)', async () => {
     const liveBroadcast = await insertBroadcast({ deletedAt: null });
     const oldRecipient = await insertRecipient({
       broadcastId: liveBroadcast,
@@ -254,6 +255,22 @@ describe('runAppTableCleanUpJob (database)', () => {
         { organization_id: organizationId, period_start: monthStartBefore(14), slot: 0, count: 3 },
         { organization_id: organizationId, period_start: monthStartBefore(14), slot: 1, count: 4 },
         { organization_id: organizationId, period_start: monthStartBefore(12), slot: 0, count: 5 },
+      ]);
+    await getOperatorDatabase()
+      .insert(instagram_send_day_counts)
+      .values([
+        {
+          organization_id: organizationId,
+          channel_account_id: channelAccountId,
+          day_date: daysBefore(8).toISOString().slice(0, 10),
+          sent_count: 2,
+        },
+        {
+          organization_id: organizationId,
+          channel_account_id: channelAccountId,
+          day_date: daysBefore(6).toISOString().slice(0, 10),
+          sent_count: 1,
+        },
       ]);
 
     const reports = await runAppTableCleanUpJob({ now });
@@ -286,6 +303,12 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
+      {
+        table: 'app.instagram_send_day_counts',
+        deletedCount: 1,
+        stoppedBy: 'done',
+        oldestOverdueSeconds: 0,
+      },
       // fix-dm-engine-hardening WC-17: the masked webhook payloads — none expired here (the
       // hygiene suite clears one).
       {
@@ -294,8 +317,10 @@ describe('runAppTableCleanUpJob (database)', () => {
         stoppedBy: 'done',
         oldestOverdueSeconds: 0,
       },
-      // fix-dm-engine-hardening WC-23: none of these tables holds a row here.
+      // fix-dm-engine-hardening WC-23 and feat-automation-health HP11: none of these tables holds
+      // a row here.
       ...[
+        'app.health_problems',
         'app.instagram_unmatched_echoes',
         'app.contact_bulk_actions',
         'app.channel_connection_checks',
@@ -327,6 +352,10 @@ describe('runAppTableCleanUpJob (database)', () => {
       .select({ monthStart: message_month_counts.period_start })
       .from(message_month_counts);
     expect(months).toEqual([{ monthStart: monthStartBefore(12) }]);
+    const days = await database
+      .select({ day: instagram_send_day_counts.day_date })
+      .from(instagram_send_day_counts);
+    expect(days).toEqual([{ day: daysBefore(6).toISOString().slice(0, 10) }]);
     // A contact made 400 days ago is never removed by age.
     const contactRows = await database
       .select({ id: contacts.id })

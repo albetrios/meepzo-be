@@ -174,8 +174,12 @@ function isPostLinked<T extends AutomationMatchCandidate>({
  * Which group of {@link chooseCommentAutomation} a keyword-matching candidate joins: `linked` (a
  * post-linked comment automation, or the ad-comment automation of the comment's ad), `any_post`
  * (an "any post" comment automation, or a Live automation for a Live comment), or `null` (none).
+ *
+ * @remarks
+ * Pure; also the automation test's post check (feat-never-silent AT1), so the test can never drift
+ * from the engine.
  */
-function commentCandidateGroup<T extends AutomationMatchCandidate>({
+export function commentCandidateGroup<T extends AutomationMatchCandidate>({
   candidate,
   kind,
   mediaId,

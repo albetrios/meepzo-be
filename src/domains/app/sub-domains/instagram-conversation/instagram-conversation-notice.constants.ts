@@ -5,7 +5,8 @@
 
 /**
  * The window-closing notice goes once a conversation waiting on the team has at most this long left
- * of Meta's 24-hour messaging window (CV10, AC-5.2).
+ * of its messaging window — the 24-hour one or the 7-day ad one, whichever ends later (CV10, AC-5.2,
+ * fix-automation-leftovers L-D5); route 155's `is_window_closing` reads the same lead (L-D8).
  *
  * @remarks
  * Rationale: two hours leaves a member time to answer before Meta closes the window. Consequences of

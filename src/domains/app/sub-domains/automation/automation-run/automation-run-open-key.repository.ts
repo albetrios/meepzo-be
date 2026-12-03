@@ -87,6 +87,33 @@ export class AutomationRunOpenKeyRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * The key of one automation and person without a lock (feat-never-silent AT1: the automation test
+   * reads it and changes nothing); `null` when no run is open.
+   */
+  async findForAutomationAndContact({
+    organizationId,
+    automationId,
+    contactId,
+  }: {
+    organizationId: number;
+    automationId: number;
+    contactId: number;
+  }): Promise<AutomationRunOpenKeyRow | null> {
+    const rows = await this.db()
+      .select()
+      .from(automation_run_open_keys)
+      .where(
+        and(
+          eq(automation_run_open_keys.organization_id, organizationId),
+          eq(automation_run_open_keys.automation_id, automationId),
+          eq(automation_run_open_keys.contact_id, contactId),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
   /** The automations of the contact's open runs, each once, ascending — the lock order (D47). */
   async listAutomationIdsOfContact({
     organizationId,

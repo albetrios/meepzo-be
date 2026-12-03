@@ -110,8 +110,10 @@ export const AUTOMATION_COMMENT_LOG_STEP_STATUSES = [
 export type AutomationCommentLogStepStatus = (typeof AUTOMATION_COMMENT_LOG_STEP_STATUSES)[number];
 
 /**
- * A comment log's overall status: the run's open and final statuses, `cancelled` and `ignored` (no
- * run). Mirrors `chk_automation_comment_logs_overall_status`.
+ * A comment log's overall status: the run's open and final statuses, `cancelled`, `ignored` (no
+ * run) and `nothing_matched` (no automation matched the comment on an account that has a live comment
+ * automation — feat-never-silent TR3, N-D7; the only status without an automation). Mirrors
+ * `chk_automation_comment_logs_overall_status`.
  */
 export const AUTOMATION_COMMENT_LOG_OVERALL_STATUSES = [
   'started',
@@ -120,6 +122,7 @@ export const AUTOMATION_COMMENT_LOG_OVERALL_STATUSES = [
   'failed',
   'cancelled',
   'ignored',
+  'nothing_matched',
 ] as const;
 
 /** One value of {@link AUTOMATION_COMMENT_LOG_OVERALL_STATUSES}. */
@@ -320,9 +323,6 @@ export const AUTOMATION_RUN_ONCE_KEY_MAX_LENGTH = 255;
 
 /** The highest message number of the list (`last_message_number`, 1–10). */
 export const AUTOMATION_RUN_LAST_MESSAGE_NUMBER_MAX = 10;
-
-/** Her chat window (plan §9): her last message or tap + 24 hours − 15 minutes. */
-export const AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS = (24 * 60 - 15) * MILLISECONDS_PER_MINUTE;
 
 /** When the nudge goes after a hello that got no tap (`NUDGE_AFTER_MINUTES`, D30). */
 export const AUTOMATION_RUN_NUDGE_AFTER_MILLISECONDS = 60 * MILLISECONDS_PER_MINUTE;

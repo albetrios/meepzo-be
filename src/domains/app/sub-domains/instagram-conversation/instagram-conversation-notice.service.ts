@@ -6,10 +6,16 @@ import {
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notification/notification-notice.service.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  contactChatWindowEndsAt,
+  contactChatWindowStartedAt,
+} from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
+import {
+  CONTACT_AD_CHAT_WINDOW_MS,
+  CONTACT_CHAT_WINDOW_MS,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   INSTAGRAM_CONVERSATION_WINDOW_CLOSING_BATCH_SIZE,
-  INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS,
   INSTAGRAM_INBOX_FRONTEND_PATH,
 } from './instagram-conversation-notice.constants.js';
 import {
@@ -31,36 +37,27 @@ function noticeCopy({
 }
 
 /**
- * The window a notice's check reads at `now` (CV10): her window started in `(startedAfter,
- * startedBefore]` → it ends within {@link INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS}
- * and has not ended yet.
+ * How far back the window-closing check's first read looks at `now` (CV10, fix-automation-leftovers
+ * L-D7): the longer of the two windows, so a conversation whose only open window is an ad window
+ * (7 days) is still found.
  *
  * @remarks
- * Pure; exported for the unit test and the check's first read. The window is
- * `CONTACT_CHAT_WINDOW_MS` (23 h 45 m), the senders' own rule (I-D12).
+ * Pure; exported for the unit test and the check's first read — a superset the organization's own
+ * read narrows to the exact closing condition.
  */
-export function instagramConversationClosingWindowBounds(now: Date): {
-  startedAfter: Date;
-  startedBefore: Date;
-} {
-  const startedAfter = new Date(now.getTime() - CONTACT_CHAT_WINDOW_MS);
-  return {
-    startedAfter,
-    startedBefore: new Date(
-      startedAfter.getTime() + INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS,
-    ),
-  };
+export function instagramConversationClosingWindowLookback(now: Date): Date {
+  return new Date(now.getTime() - Math.max(CONTACT_CHAT_WINDOW_MS, CONTACT_AD_CHAT_WINDOW_MS));
 }
 
 /**
  * The team inbox's two notices (feat-instagram-inbox CV10, ROUTE row R12): a new DM, and a
- * conversation whose 24-hour window is closing — each to the conversation's holder while she is an
+ * conversation whose window (24-hour or ad) is closing — each to the conversation's holder while she is an
  * active member, else to the `contact:update` holders, each person by their own choices.
  *
  * @remarks
  * - **Algorithm:** one read of the subject, then one `notifyOrganizationKind` per conversation;
  *   the new message is keyed by the message (`instagram-conversation-new-message:<igcm_…>`), the
- *   window by the conversation and the window's start
+ *   window by the conversation and the start of the window that ends last
  *   (`instagram-conversation-window-closing:<igcv_…>:<start>`) — once per window.
  * - **Failure modes:** the new-message notice is caught and logged (a notice never undoes the
  *   message's write); the window check's errors propagate to its job.
@@ -142,23 +139,28 @@ export class InstagramConversationNoticeService {
       callback: async () => {
         const rows = await new InstagramConversationNoticeRepository().listClosingWindows({
           organizationPublicId: scope.organizationPublicId,
-          ...instagramConversationClosingWindowBounds(now),
+          at: now,
           limit: INSTAGRAM_CONVERSATION_WINDOW_CLOSING_BATCH_SIZE,
         });
         let notifiedCount = 0;
         for (const row of rows) {
+          const windowTimes = {
+            lastDirectMessageReceivedAt: row.last_direct_message_received_at,
+            adConversationStartedAt: row.ad_conversation_started_at,
+          };
+          const startedAt = contactChatWindowStartedAt(windowTimes);
+          const endsAt = contactChatWindowEndsAt(windowTimes);
+          if (startedAt === null || endsAt === null) continue;
           const notified = await notifyOrganizationKind({
             scope,
             type: 'instagram.conversation_window_closing',
             copy: noticeCopy({ key: 'instagramConversationWindowClosing', subject: row }),
-            dedupeKey: `instagram-conversation-window-closing:${row.public_id}:${row.last_direct_message_received_at.toISOString()}`,
+            dedupeKey: `instagram-conversation-window-closing:${row.public_id}:${startedAt.toISOString()}`,
             actionPath: `${INSTAGRAM_INBOX_FRONTEND_PATH}/${row.public_id}`,
             subjectUserId: row.holder_user_id,
             data: {
               instagram_conversation_id: row.public_id,
-              window_ends_at: new Date(
-                row.last_direct_message_received_at.getTime() + CONTACT_CHAT_WINDOW_MS,
-              ).toISOString(),
+              window_ends_at: endsAt.toISOString(),
             },
           });
           if (!notified.deduplicated) notifiedCount += notified.createdCount;

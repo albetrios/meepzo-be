@@ -27,6 +27,8 @@ import {
   rebuildInstagramGateOneFromPostgres,
   runInstagramSendingWatchDuty,
 } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.processor.js';
+import { INSTAGRAM_SEND_STOP_ENDED_BY } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -261,6 +263,68 @@ describe('instagram sending watches (database)', () => {
       );
       await runInstagramSendingWatchDuty({ duty: 'outage-check', dependencies: dependencies() });
       expect((await readInstagramLateLaneGauge())?.count).toBe(1);
+    });
+
+    /**
+     * fix-fast-lane-next-run (F4): the fast lane never takes a turn, so a freed or woken fast lane
+     * keeps no next run — else its `now()` stays behind and readiness counts a late lane for ever.
+     */
+    describe('a freed or woken fast lane is never late (F4)', () => {
+      const laneService = new InstagramSendLaneService(
+        new InstagramSendLaneRepository(),
+        new InstagramSendStopRepository(),
+      );
+      const target = () => ({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      const nextRunByLane = async () =>
+        Object.fromEntries(
+          (
+            await operatorQuery<{ lane: string; next_run_at: Date | null }[]>`
+              SELECT lane, next_run_at FROM app.instagram_send_lanes
+              WHERE channel_account_id = ${account.channel_account_id}`
+          ).map((row) => [row.lane, row.next_run_at]),
+        );
+
+      it('access off → on: the fast lane has no next run and readiness counts no late lane', async () => {
+        await laneService.startLaneStop({
+          ...target(),
+          lanes: 'all',
+          reason: 'access_off',
+          stopUntil: new Date(Date.now() + 60 * 60_000),
+        });
+        const freed = await laneService.endLaneStops({
+          ...target(),
+          reasons: ['access_off'],
+          endedBy: INSTAGRAM_SEND_STOP_ENDED_BY.OWNER,
+        });
+        expect([...freed].sort()).toEqual(['broadcast', 'fast', 'reply', 'slow']);
+        expect((await nextRunByLane()).fast).toBeNull();
+        // The slow, reply and broadcast lanes take their turns and go idle; the fast lane takes
+        // none. Then the clock moves past the late limit.
+        await operatorQuery`
+          UPDATE app.instagram_send_lanes SET state = 'sleeping', next_run_at = NULL
+          WHERE channel_account_id = ${account.channel_account_id} AND lane <> 'fast'`;
+        await operatorQuery`
+          UPDATE app.instagram_send_lanes SET next_run_at = next_run_at - interval '5 minutes'
+          WHERE channel_account_id = ${account.channel_account_id}`;
+        const { readInstagramLateLaneGauge } = await import(
+          '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.processor.js'
+        );
+        await runInstagramSendingWatchDuty({ duty: 'outage-check', dependencies: dependencies() });
+        expect((await readInstagramLateLaneGauge())?.count).toBe(0);
+      });
+
+      it('a wake gives the fast lane no next run and the other lanes one now', async () => {
+        await laneService.stopLanes(target());
+        await laneService.wakeLanes(target());
+        const nextRun = await nextRunByLane();
+        expect(nextRun.fast).toBeNull();
+        for (const lane of ['slow', 'reply', 'broadcast'])
+          expect(nextRun[lane]).toBeInstanceOf(Date);
+      });
     });
   });
 

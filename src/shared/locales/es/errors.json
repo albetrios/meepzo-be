@@ -103,6 +103,7 @@
     "contactTagInBothLists": "Una etiqueta no puede añadirse y quitarse a la vez",
     "contactIdsRepeated": "Cada contacto puede indicarse una sola vez",
     "contactBulkSelection": "Envía contact_ids o filter, no ambos",
+    "automationTestTextOrComment": "Envía text o instagram_comment_id, no ambos",
     "contactBulkTag": "Envía una etiqueta para las acciones de etiqueta y ninguna para las de pausa",
     "invalidPaymentMethodId": "Debe ser un id de tarjeta de Stripe: pm_ y de 1 a 250 letras o dígitos",
     "segmentMessageNumber": "Envía message_number con got_message, y solo con él",

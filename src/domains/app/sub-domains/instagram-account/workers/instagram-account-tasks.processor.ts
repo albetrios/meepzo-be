@@ -11,12 +11,17 @@ import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+import {
+  INSTAGRAM_OPTIONAL_FIELD_REFUSED_KEY_PREFIX,
+  INSTAGRAM_OPTIONAL_FIELD_REFUSED_TTL_SECONDS,
+} from '@/domains/app/sub-domains/instagram-account/instagram-account.constants.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
-  INSTAGRAM_INSIGHTS_WEBHOOK_FIELD,
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
   instagramWebhookFieldsFor,
-  subscribeInstagramInsightsWebhookField,
+  instagramOptionalWebhookFieldsFor,
+  subscribeInstagramOptionalWebhookFields,
   type InstagramIceBreaker,
   type InstagramMessageAccess,
   deleteInstagramIceBreakers,
@@ -879,6 +884,129 @@ export async function processInstagramStarterQuestionSyncTask({
   return { outcome: 'synced', questionCount: starters.questionCount };
 }
 
+/** The refused-field marker's key for one account and field (fix-loose-ends R3). */
+function optionalFieldRefusedKey({
+  channelAccountPublicId,
+  field,
+}: {
+  channelAccountPublicId: string;
+  field: string;
+}): string {
+  return `${INSTAGRAM_OPTIONAL_FIELD_REFUSED_KEY_PREFIX}:${channelAccountPublicId}:${field}`;
+}
+
+/**
+ * The missing best-effort fields Meta has not refused for this account in the last 24 hours
+ * (fix-loose-ends R3, L-D5). Fails open: without Redis every field is asked, as before.
+ */
+async function withoutRecentlyRefusedFields({
+  channelAccountPublicId,
+  fields,
+}: {
+  channelAccountPublicId: string;
+  fields: readonly string[];
+}): Promise<string[]> {
+  try {
+    const marks = await redisConnection.mget(
+      fields.map((field) => optionalFieldRefusedKey({ channelAccountPublicId, field })),
+    );
+    return fields.filter((_, index) => marks[index] === null || marks[index] === undefined);
+  } catch (error) {
+    logger.warn(
+      { error_name: (error as Error | null)?.name, channelAccountPublicId },
+      'app.instagram_account.webhook_subscription_check.refused_marks_unread',
+    );
+    return [...fields];
+  }
+}
+
+/**
+ * Holds back each best-effort field Meta did not take (a refusal or an outage) for 24 hours
+ * (fix-loose-ends R3). Best effort: a Redis failure is logged and the next check asks again.
+ */
+async function markOptionalFieldsRefused({
+  channelAccountPublicId,
+  fields,
+}: {
+  channelAccountPublicId: string;
+  fields: readonly string[];
+}): Promise<void> {
+  for (const field of fields) {
+    try {
+      await redisConnection.set(
+        optionalFieldRefusedKey({ channelAccountPublicId, field }),
+        '1',
+        'EX',
+        INSTAGRAM_OPTIONAL_FIELD_REFUSED_TTL_SECONDS,
+      );
+    } catch (error) {
+      logger.warn(
+        { error_name: (error as Error | null)?.name, channelAccountPublicId, field },
+        'app.instagram_account.webhook_subscription_check.refused_mark_failed',
+      );
+    }
+  }
+}
+
+/**
+ * The subscription check's best-effort and extra fields (feat-never-silent MF2, N-D13): with the core
+ * on, a missing best-effort field (`message_edit`, `story_insights`) is re-added one by one — unless
+ * Meta refused it for this account in the last 24 hours (fix-loose-ends R3); a field on that the
+ * account should not have is logged — never a lost subscription, never a new set-up.
+ */
+async function reconcileOptionalAndExtraWebhookFields({
+  target,
+  subscribedFields,
+  isCoreSubscribed,
+  organizationPublicId,
+  channelAccountPublicId,
+}: {
+  target: AccountTaskTarget;
+  subscribedFields: readonly string[];
+  isCoreSubscribed: boolean;
+  organizationPublicId: string;
+  channelAccountPublicId: string;
+}): Promise<void> {
+  const optionalFields = instagramOptionalWebhookFieldsFor(target.grantedScopes);
+  const missingOptionalFields = optionalFields.filter((field) => !subscribedFields.includes(field));
+  const fieldsToAsk =
+    isCoreSubscribed && missingOptionalFields.length > 0
+      ? await withoutRecentlyRefusedFields({
+          channelAccountPublicId,
+          fields: missingOptionalFields,
+        })
+      : [];
+  if (fieldsToAsk.length > 0) {
+    const addedFields = await subscribeInstagramOptionalWebhookFields({
+      encryptedAccessToken: target.encryptedAccessToken,
+      instagramUserId: target.account.instagram_user_id,
+      keptFields: optionalFields.filter((field) => subscribedFields.includes(field)),
+      fields: fieldsToAsk,
+      requestId: target.requestId,
+    });
+    await markOptionalFieldsRefused({
+      channelAccountPublicId,
+      fields: fieldsToAsk.filter((field) => !addedFields.includes(field)),
+    });
+    if (addedFields.length > 0) {
+      logger.info(
+        { organizationPublicId, channelAccountPublicId, addedFields, fieldsToAsk },
+        'app.instagram_account.webhook_subscription_check.optional_fields_added',
+      );
+    }
+  }
+  const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
+  const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
+  if (extraFields.length > 0) {
+    // More fields on than the account's: selected in the app dashboard (Meta subscribes every account
+    // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
+    logger.warn(
+      { organizationPublicId, channelAccountPublicId, extraFields },
+      'app.instagram_account.webhook_subscription_check.extra_fields',
+    );
+  }
+}
+
 /**
  * One account's webhook subscription check (WC-25, AC-16.22): are the eight core fields on for our
  * app? With `instagram_manage_insights` a missing `story_insights` is added best effort (N-D13) — it
@@ -887,7 +1015,7 @@ export async function processInstagramStarterQuestionSyncTask({
  * @remarks
  * - **The app dashboard:** Meta lets fields differ per app, never per account — every account gets
  *   the fields selected under the app's "Configure webhooks" (Unified Login tab). Select the eight of
- *   `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS` and `story_insights`, with "Include values" on; a field on
+ *   `INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS`, `message_edit` and `story_insights`, with "Include values" on; a field on
  *   but not the account's own is logged here (`…webhook_subscription_check.extra_fields`, a warning).
  * - **Algorithm:** the account and token; `GET subscribed_apps`. All on → `subscribed` (an account
  *   not stamped yet is stamped — the set-up's chain lost). A field off
@@ -944,37 +1072,19 @@ export async function processInstagramWebhookSubscriptionCheckTask({
     );
     return { outcome: 'unavailable' };
   }
-  // Only the eight core fields count as lost. `story_insights` (N-D13 — only with
-  // `instagram_manage_insights`, unverified, owner test NO1) is re-added best effort when missing:
-  // never a lost subscription, never a new set-up.
+  // Only the eight core fields count as lost. The best-effort fields — `message_edit` (MF2, owner test
+  // OT-2) and `story_insights` (N-D13, only with `instagram_manage_insights`, NO1) — are re-added one by
+  // one when missing: never a lost subscription, never a new set-up.
   const missingFields = INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS.filter(
     (field) => !subscribedFields.includes(field),
   );
-  const accountFields = instagramWebhookFieldsFor(target.grantedScopes);
-  const extraFields = subscribedFields.filter((field) => !accountFields.includes(field));
-  if (
-    missingFields.length === 0 &&
-    accountFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD) &&
-    !subscribedFields.includes(INSTAGRAM_INSIGHTS_WEBHOOK_FIELD)
-  ) {
-    const isAdded = await subscribeInstagramInsightsWebhookField({
-      encryptedAccessToken: target.encryptedAccessToken,
-      instagramUserId: target.account.instagram_user_id,
-      requestId: target.requestId,
-    });
-    logger.info(
-      { organizationPublicId, channelAccountPublicId, isAdded },
-      'app.instagram_account.webhook_subscription_check.insights_field_added',
-    );
-  }
-  if (extraFields.length > 0) {
-    // More fields on than the nine: selected in the app dashboard (Meta subscribes every account
-    // to the app's fields) — harmless to intake, but each one is traffic and a permission to keep.
-    logger.warn(
-      { organizationPublicId, channelAccountPublicId, extraFields },
-      'app.instagram_account.webhook_subscription_check.extra_fields',
-    );
-  }
+  await reconcileOptionalAndExtraWebhookFields({
+    target,
+    subscribedFields,
+    isCoreSubscribed: missingFields.length === 0,
+    organizationPublicId,
+    channelAccountPublicId,
+  });
   const isStamped = target.account.webhook_subscribed_at !== null;
   if (missingFields.length === 0) {
     if (!isStamped) {

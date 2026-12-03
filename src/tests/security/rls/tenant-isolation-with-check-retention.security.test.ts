@@ -79,6 +79,8 @@ const ORG_SCOPED_TABLES = [
   // Meta's numbers (feat-instagram-insights R2, R3): the sweep arm in USING only (K3).
   { schemaName: 'app', tableName: 'instagram_insight_snapshots' },
   { schemaName: 'app', tableName: 'instagram_story_insights' },
+  // Health problems (feat-automation-health R2): the clean-up's sweep arm in USING only.
+  { schemaName: 'app', tableName: 'health_problems' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

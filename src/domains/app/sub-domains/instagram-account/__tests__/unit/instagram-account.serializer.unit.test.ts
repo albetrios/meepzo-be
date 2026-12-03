@@ -18,6 +18,8 @@ describe('serializeInstagramAccountExtension (2.A.6)', () => {
     profile_synced_at: null,
     message_access: 'unknown',
     message_access_checked_at: null,
+    routing_owned_elsewhere_at: null,
+    last_handoff_reason: null,
   };
 
   it('names exactly the 2.A.6 keys, the private flag and the times as ISO 8601', () => {

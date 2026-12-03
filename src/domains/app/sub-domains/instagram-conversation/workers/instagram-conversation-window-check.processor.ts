@@ -4,7 +4,7 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { createRetentionInstagramConversationNoticeRepository } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.repository.js';
 import {
   type InstagramConversationNoticeService,
-  instagramConversationClosingWindowBounds,
+  instagramConversationClosingWindowLookback,
 } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_BUDGET_MILLISECONDS } from './instagram-conversation-window-check.constants.js';
 
@@ -25,8 +25,9 @@ export interface InstagramConversationWindowCheckResult {
 
 /**
  * The team inbox's window-closing check (feat-instagram-inbox WC-9, CV10, ROUTE row R12): every few
- * minutes, each held conversation waiting on the team whose 24-hour window ends within two hours
- * tells its holder (else the `contact:update` holders), once per window.
+ * minutes, each held conversation waiting on the team whose window — the 24-hour or the ad one,
+ * whichever ends later (fix-automation-leftovers L-D5) — ends within two hours tells its holder (else
+ * the `contact:update` holders), once per window.
  *
  * @remarks
  * - **Algorithm:** one read under the retention sweep arm — the organizations that may hold such a
@@ -50,7 +51,7 @@ export async function runInstagramConversationWindowCheckJob({
   budgetMilliseconds?: number;
 }): Promise<InstagramConversationWindowCheckResult> {
   const startedAt = Date.now();
-  const { startedAfter } = instagramConversationClosingWindowBounds(now);
+  const startedAfter = instagramConversationClosingWindowLookback(now);
   const organizationPublicIds = await runGlobalRetentionWorkerJob((databaseHandle) =>
     createRetentionInstagramConversationNoticeRepository(
       databaseHandle,

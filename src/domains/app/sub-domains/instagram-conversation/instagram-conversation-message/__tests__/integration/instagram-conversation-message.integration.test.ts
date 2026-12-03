@@ -55,8 +55,16 @@ interface MessageAnswer {
 }
 
 /** Meta's error body. */
-function graphError(code: number) {
-  return { error: { message: 'Instagram error', type: 'OAuthException', code, fbtrace_id: 't' } };
+function graphError(code: number, subcode?: number) {
+  return {
+    error: {
+      message: 'Instagram error',
+      type: 'OAuthException',
+      code,
+      ...(subcode === undefined ? {} : { error_subcode: subcode }),
+      fbtrace_id: 't',
+    },
+  };
 }
 
 let accountSequence = 0;
@@ -286,6 +294,24 @@ describe('Instagram conversation message routes (thread, reply, reaction, typing
       SELECT send_status FROM app.instagram_conversation_messages
       WHERE instagram_conversation_id = ${conversation.id}`;
     expect(stored?.send_status).toBe('failed');
+  });
+
+  it('records the routing fact when Meta refuses the reply with 100 / 2534037, the answer unchanged (165, fix-loose-ends R2)', async () => {
+    metaSend().reply(400, graphError(100, 2_534_037));
+    const response = await request({
+      method: 'POST',
+      url: conversationPath(conversation.public_id, 'messages'),
+      payload: { text: 'Are you there?' },
+      idempotencyKey: randomUUID(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(dataOf<{ send_status: string; failure_reason: string | null }>(response)).toMatchObject({
+      send_status: 'failed',
+    });
+    const [account] = await operatorQuery<Array<{ routing_owned_elsewhere_at: Date | null }>>`
+      SELECT ia.routing_owned_elsewhere_at FROM app.instagram_accounts ia
+      WHERE ia.channel_account_id = ${conversation.channel_account_id}`;
+    expect(account?.routing_owned_elsewhere_at).toBeInstanceOf(Date);
   });
 
   it('replays a repeat with the same key: one Meta call, one reply (165, idempotency)', async () => {

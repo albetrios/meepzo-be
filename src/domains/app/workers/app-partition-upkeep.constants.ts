@@ -116,6 +116,7 @@ export const APP_PARTITION_UPKEEP_SPECS: readonly AppPartitionUpkeepSpec[] = [
   { table: 'app.instagram_analytics_day_counts', keepDays: INSTAGRAM_INSIGHTS_KEEP_DAYS },
   { table: 'app.instagram_insight_snapshots', keepDays: INSTAGRAM_INSIGHT_KEEP_DAYS },
   { table: 'app.instagram_story_insights', keepDays: INSTAGRAM_STORY_INSIGHT_KEEP_DAYS },
+  { table: 'app.automation_outcome_day_counts', keepDays: INSTAGRAM_INSIGHTS_KEEP_DAYS },
   { table: 'app.automation_run_events', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
   { table: 'app.automation_runs', keepDays: AUTOMATION_RUN_PART_DROP_AFTER_DAYS },
 ];

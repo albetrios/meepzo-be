@@ -1,4 +1,4 @@
-import { type SQL, and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, gte, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -244,6 +244,35 @@ export class AutomationRunRepository {
           eq(automation_runs.contact_id, contactId),
           eq(automation_runs.once_key, onceKey),
           isNotNull(automation_runs.direct_message_sent_at),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  /**
+   * Whether the contact has a `waiting` run of another automation that waits for her email — read
+   * without a lock (feat-never-silent AT1: the automation test's `waiting_for_other_email` check).
+   */
+  async hasEmailWaitOfOtherAutomation({
+    organizationId,
+    contactId,
+    automationId,
+  }: {
+    organizationId: number;
+    contactId: number;
+    automationId: number;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .select({ id: automation_runs.id })
+      .from(automation_runs)
+      .where(
+        and(
+          eq(automation_runs.organization_id, organizationId),
+          eq(automation_runs.contact_id, contactId),
+          eq(automation_runs.status, 'waiting'),
+          eq(automation_runs.waiting_for, 'email'),
+          ne(automation_runs.automation_id, automationId),
         ),
       )
       .limit(1);

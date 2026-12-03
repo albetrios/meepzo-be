@@ -565,6 +565,7 @@ export class InstagramWebhookService {
           return event === null ? [] : [event];
         });
         await this.recordMessagesWebhookSeen({ scope, account, events: classified, requestId });
+        await this.recordHandoffNotices({ scope, channelAccount, events: classified });
         const ownSentMessageIds = await this.readOwnSentMessageIds({
           scope,
           channelAccount,
@@ -597,6 +598,37 @@ export class InstagramWebhookService {
           receivedIntakeGroups: receivedIntakeGroupsOf(rows),
         };
       },
+    });
+  }
+
+  /**
+   * feat-never-silent RG3: a Meta Business Agent hand-off notice in the entry moves the account's
+   * routing fact (`routing_owned_elsewhere_at` to the notice's time, its reason kept), in the entry's
+   * unit — the notice itself is still saved skipped (`unsupported`) and never starts an automation.
+   */
+  private async recordHandoffNotices({
+    scope,
+    channelAccount,
+    events,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    channelAccount: { organizationId: number; channelAccountId: number };
+    events: readonly ClassifiedInstagramWebhookEvent[];
+  }): Promise<void> {
+    const notices = events.filter((event) => event.handoffReason !== undefined);
+    const latest = notices.reduce<ClassifiedInstagramWebhookEvent | null>(
+      (newest, event) =>
+        newest === null || (event.occurredAt?.getTime() ?? 0) >= (newest.occurredAt?.getTime() ?? 0)
+          ? event
+          : newest,
+      null,
+    );
+    if (latest === null) return;
+    await this.accountService.recordRoutingOwnedElsewhere({
+      scope,
+      channelAccount,
+      at: latest.occurredAt ?? new Date(),
+      handoffReason: latest.handoffReason,
     });
   }
 

@@ -32,7 +32,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * only a `waiting` row of the claimed lane and channel is claimed, only a `sending` row takes a
  * result or goes back to `waiting` (a repeat does nothing), cancel / skip and a lane move touch
  * `waiting` rows only — and the reads the sender and route 63 use (her sent messages of the last
- * hour, the waiting count per lane, the own-echo lookup). Every statement runs in the organization's
+ * hour, the waiting count per lane, the own-echo lookup, the waiting fast list's order). Every statement runs in the organization's
  * job scope (`pnpm test:rls-role` safe).
  */
 describe('InstagramOutgoingMessageRepository (database)', () => {
@@ -219,6 +219,32 @@ describe('InstagramOutgoingMessageRepository (database)', () => {
     expect(await inUnit((repository) => repository.findByKey(keyOf(sent)))).toMatchObject({
       status: 'sent',
     });
+  });
+
+  it('lists the waiting fast messages with a null not_before first, then the oldest (N1)', async () => {
+    const later = await waitingMessage({ not_before: new Date(Date.now() - 60_000) });
+    const earlier = await waitingMessage({
+      message_number: 2,
+      not_before: new Date(Date.now() - 120_000),
+    });
+    const dueNow = await waitingMessage({ message_number: 3, not_before: null });
+    const listed = await inUnit((repository) =>
+      repository.listWaitingFastMessages({ organizationId, channelAccountId, limit: 2 }),
+    );
+    expect(listed.map((row) => row.public_id)).toEqual([dueNow.public_id, earlier.public_id]);
+    const all = await inUnit((repository) =>
+      repository.listWaitingFastMessages({
+        organizationId,
+        channelAccountId,
+        dueBy: new Date(),
+        limit: 10,
+      }),
+    );
+    expect(all.map((row) => row.public_id)).toEqual([
+      dueNow.public_id,
+      earlier.public_id,
+      later.public_id,
+    ]);
   });
 
   it("reads her sent messages of the last hour, the waiting count per lane and the account's own ids", async () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -84,6 +84,13 @@ const FIXTURE: Record<string, string> = {
   'src/tests/helpers/record-contract.helper.ts': `import { services } ${from('@/domains/tenancy/records.container.js')};\nexport const contract = services;`,
   [`${UPLOAD}/__tests__/unit/upload.contract.unit.test.ts`]: `import { contract } ${from('@/tests/helpers/record-contract.helper.js')};`,
   'src/tests/unit/records-wiring.unit.test.ts': `import { services } ${from('@/domains/tenancy/records.container.js')};`,
+  // A shared constants file (fix-selection-and-debt S-D6): off the escalation list, judged by its
+  // importers; a locale and a shared util stay on it.
+  'src/shared/constants/channel.constants.ts': "export const CHANNELS = ['instagram'];",
+  [`${UPLOAD}/upload.constants-reader.ts`]: `import { CHANNELS } ${from('@/shared/constants/channel.constants.js')};\nexport const channels = CHANNELS;`,
+  [`${UPLOAD}/__tests__/unit/upload.constants-reader.unit.test.ts`]: `import { channels } ${from('@/domains/upload/upload.constants-reader.js')};`,
+  'src/shared/locales/en/errors.json': '{}',
+  'src/shared/utils/x.util.ts': 'export const x = 1;',
   // A tenancy sub-domain: off the escalation list, so judged by its imports like any other.
   [`${MEMBERSHIP}/membership.service.ts`]: 'export const membershipService = {};',
   [`${MEMBERSHIP}/__tests__/unit/membership.service.unit.test.ts`]: `import { membershipService } ${from('@/domains/tenancy/sub-domains/membership/membership.service.js')};`,
@@ -282,6 +289,30 @@ describe('selectTests', () => {
       unitLevel: true,
     });
     expect(withAuth.reasons[0]).toContain('escalation list');
+  });
+
+  it('judges a shared constants file by its importers; a locale or another shared path still runs everything (S-D6)', () => {
+    const constants = select('src/shared/constants/channel.constants.ts');
+    expect(constants.mode).not.toBe('all');
+    expect(selected('src/shared/constants/channel.constants.ts')).toContain(
+      `${UPLOAD}/__tests__/unit/upload.constants-reader.unit.test.ts`,
+    );
+    expect(selected('src/shared/constants/channel.constants.ts')).not.toContain(
+      `${PLAN}/__tests__/unit/plan.service.unit.test.ts`,
+    );
+    expect(select('src/shared/locales/en/errors.json').reasons[0]).toContain('escalation list');
+    expect(select('src/shared/utils/x.util.ts').reasons[0]).toContain('escalation list');
+  });
+
+  it('keeps every src/shared folder but constants on the escalation list', () => {
+    const folders = readdirSync(join(process.cwd(), 'src/shared'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    for (const folder of folders) {
+      const listed = ESCALATION_GLOBS.includes(`src/shared/${folder}/**`);
+      expect(listed, folder).toBe(folder !== 'constants');
+    }
+    expect(ESCALATION_GLOBS).toContain('src/shared/*');
   });
 
   it('fails closed: the escalation list, an unknown path, an untraceable deletion, any error', () => {

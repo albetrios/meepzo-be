@@ -51,6 +51,9 @@ import type { InstagramSendLaneService } from './sub-domains/instagram-sending/i
 import type { InstagramTaskHandler } from './sub-domains/instagram-sending/instagram-sending.types.js';
 import type { InstagramAnalyticsService } from './sub-domains/instagram-analytics/instagram-analytics.service.js';
 import { INSTAGRAM_ANALYTICS_FILL_JOB_NAME } from './sub-domains/instagram-analytics/queues/instagram-analytics-fill.job.schema.js';
+import type { HealthProblemService } from './sub-domains/health-problem/health-problem.service.js';
+import { HEALTH_EVALUATION_JOB_NAME } from './sub-domains/health-problem/queues/health-evaluation.job.schema.js';
+import { createHealthEvaluationTaskHandler } from './sub-domains/health-problem/workers/health-evaluation.processor.js';
 import { createInstagramAnalyticsFillTaskHandler } from './sub-domains/instagram-analytics/workers/instagram-analytics-fill.processor.js';
 import { enqueueInstagramDatabaseTask } from './sub-domains/instagram-sending/queues/instagram-database-tasks.queue.js';
 import { enqueueInstagramTask } from './sub-domains/instagram-sending/queues/instagram-tasks.queue.js';
@@ -425,6 +428,8 @@ export interface AppTaskServices {
   automationService: Pick<AutomationService, 'countAutomationsWithQuestionStepsOn'>;
   /** The one-time analytics fill (feat-instagram-insights WC-5). */
   instagramAnalyticsService: Pick<InstagramAnalyticsService, 'fillOrganizationPastDays'>;
+  /** One organization's health evaluation (feat-automation-health HPC3); absent → no handler. */
+  healthProblemService?: Pick<HealthProblemService, 'evaluateOrganization'>;
 }
 
 /** The plan change and the month wake (WC-37, WC-38 — ROUTE row R52): one handler, two job names. */
@@ -514,6 +519,14 @@ export function createAppTaskHandlers(
       attachmentService: services.instagramAttachmentService,
     }),
     [INSTAGRAM_PLAN_CHANGE_JOB_NAME]: createInstagramPlanChangeTaskHandler(services),
+    // One organization's health evaluation every five minutes (feat-automation-health HPC3).
+    ...(services.healthProblemService === undefined
+      ? {}
+      : {
+          [HEALTH_EVALUATION_JOB_NAME]: createHealthEvaluationTaskHandler({
+            healthProblemService: services.healthProblemService,
+          }),
+        }),
     // One organization's one-time analytics fill (feat-instagram-insights WC-5).
     [INSTAGRAM_ANALYTICS_FILL_JOB_NAME]: createInstagramAnalyticsFillTaskHandler({
       analyticsService: services.instagramAnalyticsService,

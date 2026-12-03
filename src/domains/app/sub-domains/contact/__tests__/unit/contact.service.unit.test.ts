@@ -101,6 +101,7 @@ function contactRow(overrides: Partial<ContactRow> = {}): ContactRow {
     first_seen_at: now,
     last_message_received_at: now,
     last_direct_message_received_at: null,
+    ad_conversation_started_at: null,
     last_message_sent_at: null,
     last_opening_message_at: null,
     first_message_at: null,

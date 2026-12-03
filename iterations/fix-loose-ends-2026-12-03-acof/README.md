@@ -9,7 +9,7 @@
 | Opened | 2026-12-03 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Fix the confirmed Instagram loose ends: day counts never cleaned, the inbox reply's routing fact, refused webhook fields re-asked every 10 min, account_type / is_private never real, the early follow / any tap, and the small debt |
 | Drop placed | 2026-12-03 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/loose-ends-intake/BRIEF.md |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-12-03 · planning → implementing · — · Claude
+- 2026-12-03 · implementing → done · — · Claude

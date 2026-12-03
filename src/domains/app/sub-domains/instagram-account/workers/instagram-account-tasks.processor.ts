@@ -11,6 +11,11 @@ import { env } from '@/shared/config/env.config.js';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
 import { MILLISECONDS_PER_MINUTE } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+import {
+  INSTAGRAM_OPTIONAL_FIELD_REFUSED_KEY_PREFIX,
+  INSTAGRAM_OPTIONAL_FIELD_REFUSED_TTL_SECONDS,
+} from '@/domains/app/sub-domains/instagram-account/instagram-account.constants.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import {
   INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
@@ -879,10 +884,75 @@ export async function processInstagramStarterQuestionSyncTask({
   return { outcome: 'synced', questionCount: starters.questionCount };
 }
 
+/** The refused-field marker's key for one account and field (fix-loose-ends R3). */
+function optionalFieldRefusedKey({
+  channelAccountPublicId,
+  field,
+}: {
+  channelAccountPublicId: string;
+  field: string;
+}): string {
+  return `${INSTAGRAM_OPTIONAL_FIELD_REFUSED_KEY_PREFIX}:${channelAccountPublicId}:${field}`;
+}
+
+/**
+ * The missing best-effort fields Meta has not refused for this account in the last 24 hours
+ * (fix-loose-ends R3, L-D5). Fails open: without Redis every field is asked, as before.
+ */
+async function withoutRecentlyRefusedFields({
+  channelAccountPublicId,
+  fields,
+}: {
+  channelAccountPublicId: string;
+  fields: readonly string[];
+}): Promise<string[]> {
+  try {
+    const marks = await redisConnection.mget(
+      fields.map((field) => optionalFieldRefusedKey({ channelAccountPublicId, field })),
+    );
+    return fields.filter((_, index) => marks[index] === null || marks[index] === undefined);
+  } catch (error) {
+    logger.warn(
+      { error_name: (error as Error | null)?.name, channelAccountPublicId },
+      'app.instagram_account.webhook_subscription_check.refused_marks_unread',
+    );
+    return [...fields];
+  }
+}
+
+/**
+ * Holds back each best-effort field Meta did not take (a refusal or an outage) for 24 hours
+ * (fix-loose-ends R3). Best effort: a Redis failure is logged and the next check asks again.
+ */
+async function markOptionalFieldsRefused({
+  channelAccountPublicId,
+  fields,
+}: {
+  channelAccountPublicId: string;
+  fields: readonly string[];
+}): Promise<void> {
+  for (const field of fields) {
+    try {
+      await redisConnection.set(
+        optionalFieldRefusedKey({ channelAccountPublicId, field }),
+        '1',
+        'EX',
+        INSTAGRAM_OPTIONAL_FIELD_REFUSED_TTL_SECONDS,
+      );
+    } catch (error) {
+      logger.warn(
+        { error_name: (error as Error | null)?.name, channelAccountPublicId, field },
+        'app.instagram_account.webhook_subscription_check.refused_mark_failed',
+      );
+    }
+  }
+}
+
 /**
  * The subscription check's best-effort and extra fields (feat-never-silent MF2, N-D13): with the core
- * on, a missing best-effort field (`message_edit`, `story_insights`) is re-added one by one; a field on
- * that the account should not have is logged — never a lost subscription, never a new set-up.
+ * on, a missing best-effort field (`message_edit`, `story_insights`) is re-added one by one — unless
+ * Meta refused it for this account in the last 24 hours (fix-loose-ends R3); a field on that the
+ * account should not have is logged — never a lost subscription, never a new set-up.
  */
 async function reconcileOptionalAndExtraWebhookFields({
   target,
@@ -899,17 +969,28 @@ async function reconcileOptionalAndExtraWebhookFields({
 }): Promise<void> {
   const optionalFields = instagramOptionalWebhookFieldsFor(target.grantedScopes);
   const missingOptionalFields = optionalFields.filter((field) => !subscribedFields.includes(field));
-  if (isCoreSubscribed && missingOptionalFields.length > 0) {
+  const fieldsToAsk =
+    isCoreSubscribed && missingOptionalFields.length > 0
+      ? await withoutRecentlyRefusedFields({
+          channelAccountPublicId,
+          fields: missingOptionalFields,
+        })
+      : [];
+  if (fieldsToAsk.length > 0) {
     const addedFields = await subscribeInstagramOptionalWebhookFields({
       encryptedAccessToken: target.encryptedAccessToken,
       instagramUserId: target.account.instagram_user_id,
       keptFields: optionalFields.filter((field) => subscribedFields.includes(field)),
-      fields: missingOptionalFields,
+      fields: fieldsToAsk,
       requestId: target.requestId,
+    });
+    await markOptionalFieldsRefused({
+      channelAccountPublicId,
+      fields: fieldsToAsk.filter((field) => !addedFields.includes(field)),
     });
     if (addedFields.length > 0) {
       logger.info(
-        { organizationPublicId, channelAccountPublicId, addedFields, missingOptionalFields },
+        { organizationPublicId, channelAccountPublicId, addedFields, fieldsToAsk },
         'app.instagram_account.webhook_subscription_check.optional_fields_added',
       );
     }

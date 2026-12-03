@@ -665,19 +665,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     );
     if (pick.key === null) {
       await this.finishAllTest({ allTest, outcome: 'none', context });
-      if (turn.isTest && env.FAIR_SENDING_ENABLED) {
-        // SN10, D19: an idle lane's test never pushes the stop back — it hands the test on at once
-        // (the held lanes with work take it); the idle lane waits for work and the held-lane wake.
-        await this.endTest({ target, access, lane, context });
-      } else if (turn.isTest) {
-        await this.extendTestedStop({
-          target,
-          access,
-          row: turn.row,
-          delayMilliseconds: SETTINGS.idleTurnSeconds * MILLISECONDS_PER_SECOND,
-          context,
-        });
-      }
+      // SN10, D19 — whatever `FAIR_SENDING_ENABLED` (fix-idle-lane-test-loop): an idle lane's test never
+      // pushes the stop back; it hands the test on at once and the next lane with a message takes it.
+      // Pushing it back let an empty broadcast lane hold a fast or slow lane's too fast stop forever.
+      if (turn.isTest) await this.endTest({ target, access, lane, context });
       return { nextRunAt: pick.nextRunAt, isHeld: false, waitReason: pick.waitReason };
     }
     const limits = await rules.readLimits({ scope: target.scope, access, now });

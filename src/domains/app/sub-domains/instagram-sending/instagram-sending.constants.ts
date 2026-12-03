@@ -465,8 +465,6 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   neverConnectedBackoff: { baseMilliseconds: 5_000, maximumMilliseconds: 10 * 60_000 },
   /** A follow check that could not read the follow tries once more, then counts as following (§30.9). */
   followCheckTries: 1,
-  /** A lane turn with nothing to send looks again after this many seconds. */
-  idleTurnSeconds: 60,
 } as const;
 
 /**

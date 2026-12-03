@@ -222,7 +222,7 @@ describe('InstagramSendCoreService (database)', () => {
     return rows.find((row) => row.lane === lane)!;
   }
 
-  async function turn(lane: 'slow' | 'reply', target: TestAccount = account) {
+  async function turn(lane: 'slow' | 'reply' | 'broadcast', target: TestAccount = account) {
     const row = await laneRow(target, lane);
     await core.workLaneTurn({
       ticket: {
@@ -901,6 +901,13 @@ describe('InstagramSendCoreService (database)', () => {
     beforeEach(() => {
       woken = [];
       core = buildCore({
+        // The broadcast lane's plug too: its oldest waiting broadcast message (none unless a test adds one).
+        laneRules: {
+          slow: rulesOf('slow'),
+          reply: rulesOf('reply'),
+          fast: rulesOf('fast'),
+          broadcast: rulesOf('broadcast'),
+        },
         producers: {
           enqueueLaneTurn: async (input) => {
             enqueued.push(input);
@@ -924,6 +931,32 @@ describe('InstagramSendCoreService (database)', () => {
       expect(after).toMatchObject({ state: 'stopped', testing_lane: null });
       expect(enqueued.filter((ticket) => ticket.lane === 'slow')).toEqual([]);
     });
+
+    /** fix-idle-lane-test-loop AC-1, AC-2: the loop the flag-off push-back caused (D19 whatever the flag). */
+    it('flag off: an idle broadcast lane taking the test never pushes the too fast stop back; the slow lane then tests and sends', () =>
+      withFairSendingOff(async () => {
+        // A 429 on the slow lane stops the slow and the broadcast lane; its time is over.
+        await endedStop(['slow', 'broadcast'], 'too_fast');
+        await waitingOpeningMessage();
+        const slowEnd = (await laneRow(account, 'slow')).stop_until!.getTime();
+        const broadcastEnd = (await laneRow(account, 'broadcast')).stop_until!.getTime();
+
+        // The broadcast lane has nothing to send: it takes the test and hands it on.
+        await turn('broadcast');
+        expect((await laneRow(account, 'slow')).stop_until!.getTime()).toBe(slowEnd);
+        expect((await laneRow(account, 'broadcast')).stop_until!.getTime()).toBe(broadcastEnd);
+        expect(await laneRow(account, 'slow')).toMatchObject({
+          state: 'stopped',
+          testing_lane: null,
+        });
+
+        // The slow lane, with a message, takes the free test and sends; the passed test ends the stop.
+        const meta = metaAnswers(200, { recipient_id: '9001', message_id: 'mid.test-after-idle' });
+        await turn('slow');
+        expect(meta.isDone()).toBe(true);
+        expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
+        expect((await laneRow(account, 'broadcast')).stop_reason).toBeNull();
+      }));
 
     it('only the lane holding the test ends it; a lane meeting it parks — no 30 s poll (D18)', async () => {
       await endedStop(['slow'], 'too_fast');

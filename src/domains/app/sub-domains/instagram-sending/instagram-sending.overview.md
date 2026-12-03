@@ -190,7 +190,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   applies at once. **The app limit is the organization's** (K7): Meta's code 4 stops every lane of that organization's
   accounts as `too_fast` for the 15 · 30 · 60-minute ladder (`startOrganizationLaneStop`); a second, different
   organization within 5 minutes starts the all-accounts stop. **One owned account test** (D18, D19): only the lane
-  holding `testing_lane` ends it; an idle lane taking it hands it on at once (no 60 s push back); a lane meeting
+  holding `testing_lane` ends it; an idle lane taking it hands it on at once, never pushing the stop back — this one
+  rule holds whatever the flag (fix-idle-lane-test-loop: the old flag-off 60 s push back let an empty broadcast lane
+  hold a fast or slow lane's too fast stop forever); a lane meeting
   another's test parks (no 30 s poll); every test end wakes the account's held lanes that have work, and
   `repair-lost-turns` wakes them too once the test is free (WC-15) — a stopped lane is no longer re-ticketed just
   because its stop ended. **Organization first** (K12): a deleted, suspended or erased organization's lanes are held

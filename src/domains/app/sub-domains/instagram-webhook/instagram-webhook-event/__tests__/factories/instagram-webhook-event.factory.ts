@@ -38,7 +38,23 @@ export interface TestInstagramAccount {
 export async function insertTestInstagramAccount(
   organizationId: number,
 ): Promise<TestInstagramAccount> {
-  const instagramUserId = `9${String(organizationId).padStart(15, '0')}`;
+  return insertTestInstagramAccountWithUserId({
+    organizationId,
+    instagramUserId: `9${String(organizationId).padStart(15, '0')}`,
+  });
+}
+
+/**
+ * Inserts a connected Instagram account with this Instagram user id for the organization, as the
+ * operator — for an organization holding more than one account (fix-instagram-multi-account-webhook).
+ */
+export async function insertTestInstagramAccountWithUserId({
+  organizationId,
+  instagramUserId,
+}: {
+  organizationId: number;
+  instagramUserId: string;
+}): Promise<TestInstagramAccount> {
   const channelAccount = await insertChannelAccount({
     organizationId,
     providerAccountId: instagramUserId,

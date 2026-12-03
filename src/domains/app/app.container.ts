@@ -380,7 +380,6 @@ function createInstagramAccountServices({
     instagramAccountExtensionService,
     channelAccountRepository,
     channelConnectionTokenService,
-    instagramAccountSettingsService,
     organizationService,
   );
   return {

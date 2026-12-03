@@ -13,7 +13,6 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { MILLISECONDS_PER_SECOND } from '@/shared/constants/ttl.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 import type {
   ChannelAccountKey,
   ChannelAccountRepository,
@@ -39,7 +38,6 @@ import type {
   InstagramAccountReadAccess,
   InstagramAccountMetaDisconnectInput,
   InstagramAccountVisibleConnectionStatus,
-  InstagramAutomationAccountAccess,
   InstagramWebhookAccountState,
   InstagramWebhookProcessingAccount,
 } from './instagram-account.types.js';
@@ -117,35 +115,8 @@ export class InstagramAccountService {
     private readonly extensionService: InstagramAccountExtensionService,
     private readonly channelAccountRepository: ChannelAccountRepository,
     private readonly connectionTokenService: ChannelConnectionTokenService,
-    private readonly settingsService: InstagramAccountSettingsService,
     private readonly organizationService: OrganizationService,
   ) {}
-
-  /**
-   * The organization's not-revoked account — `connected` or `error`, the account route 2
-   * reads (IA13) — or `null` when it has none: the account an automation is created on (routes-final
-   * § 3.A AU27).
-   *
-   * @remarks
-   * Algorithm: one read in the caller's organization scope; a caller already inside a unit of work
-   * for that organization (the automation create) joins it, so the account is read in the same
-   * transaction as the insert. Failure modes: none of its own — no team check (the caller makes
-   * it) and no 404 (the caller answers `409 instagram_not_connected`). Side effects: none — never
-   * Instagram; the token is never read.
-   */
-  async findLiveAccount({
-    scope,
-    organizationId,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    /** `tenancy.organizations.id` of the scope's organization. */
-    organizationId: number;
-  }): Promise<InstagramAccountRow | null> {
-    return withAppDatabaseContext({
-      scope,
-      callback: () => this.accountRepository.findLiveByOrganizationId(organizationId),
-    });
-  }
 
   /**
    * The named Instagram account, its connection's status and its encrypted token, for a Meta read
@@ -277,11 +248,12 @@ export class InstagramAccountService {
    *
    * @remarks
    * Algorithm: one unit of work in the caller's organization scope (the receiver's verified scope —
-   * it joins the receiver's open unit): the organization, its live account (it must carry this
-   * webhook user id) with its channel account's automation switch (P42). Failure modes: none of
-   * its own — the organization gone, no live account, or a live account with another Instagram id
-   * (disconnected and another connected since the resolver ran) are all `null`. Side effects: none
-   * — reads only; never the token, never Instagram.
+   * it joins the receiver's open unit): the organization, then its live account with this webhook
+   * user id — one row by the `(organization_id, instagram_user_id)` index, whichever of the
+   * organization's accounts it is (fix-instagram-multi-account-webhook) — with its channel
+   * account's automation switch (P42). Failure modes: none of its own — the organization gone, or no
+   * live account with this Instagram id (never connected here, revoked since the resolver ran) are
+   * all `null`. Side effects: none — reads only; never the token, never Instagram.
    */
   async findWebhookAccountState({
     scope,
@@ -297,8 +269,11 @@ export class InstagramAccountService {
           scope.organizationPublicId,
         );
         if (organization === null) return null;
-        const account = await this.accountRepository.findLiveByOrganizationId(organization.id);
-        if (account === null || account.instagram_user_id !== instagramUserId) return null;
+        const account = await this.accountRepository.findLiveByInstagramUserId({
+          organizationId: organization.id,
+          instagramUserId,
+        });
+        if (account === null) return null;
         const instagramAccount: InstagramAccountKey = {
           organizationId: organization.id,
           instagramAccountId: account.id,
@@ -330,63 +305,6 @@ export class InstagramAccountService {
     instagramAccount: InstagramAccountKey;
   }): Promise<boolean> {
     return this.extensionService.recordMessagesWebhookSeen(input);
-  }
-
-  /**
-   * The event's account as the run engine sends with it (routes-final § 3.B, AU5, AU27): the
-   * organization's not-revoked account when its public id is `instagramAccountPublicId`, with its
-   * encrypted token and its settings; `null` when the organization holds no such account (gone,
-   * revoked, or another account connected since the event).
-   *
-   * @remarks
-   * Algorithm: one unit of work in the caller's organization scope (the job's, relayed by the
-   * engine): the organization, its live account (it must carry this public id), the token
-   * (through {@link ChannelConnectionTokenService}) and the settings row. Failure modes: none of its
-   * own. Side effects: none — reads only, never Instagram. Notes: an `error` account
-   * is returned with its status — the engine sends nothing for it; the token stays ciphertext
-   * (IA5).
-   */
-  async findAutomationAccountAccess({
-    scope,
-    instagramAccountPublicId,
-  }: {
-    scope: OrganizationPrincipalDatabaseScope;
-    /** `cha_…` — the event's account. */
-    instagramAccountPublicId: string;
-  }): Promise<InstagramAutomationAccountAccess | null> {
-    return withAppDatabaseContext({
-      scope,
-      callback: async () => {
-        const organization = await this.organizationService.findOrganizationByPublicId(
-          scope.organizationPublicId,
-        );
-        if (organization === null) return null;
-        const account = await this.accountRepository.findLiveByOrganizationId(organization.id);
-        if (account === null || account.public_id !== instagramAccountPublicId) return null;
-        const instagramAccount: InstagramAccountKey = {
-          organizationId: organization.id,
-          instagramAccountId: account.id,
-        };
-        const token = await this.findAccountToken({ scope, account });
-        const settings = await this.settingsService.findSettings({
-          scope,
-          channelAccount: {
-            organizationId: organization.id,
-            channelAccountId: account.channel_account_id,
-          },
-        });
-        return {
-          instagramAccount,
-          channelAccountId: account.channel_account_id,
-          instagramAccountPublicId: account.public_id,
-          instagramUserId: account.instagram_user_id,
-          username: account.username,
-          connectionStatus: account.connection_status as InstagramAccountVisibleConnectionStatus,
-          encryptedAccessToken: token?.encryptedAccessToken ?? null,
-          settings,
-        };
-      },
-    });
   }
 
   /**

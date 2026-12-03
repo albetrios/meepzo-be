@@ -230,13 +230,29 @@ describe('InstagramAccountRepository (database)', () => {
     );
     expect(live.map((row) => row.id)).toEqual([first.account.id, second.account.id]);
     await expect(
-      inOrganization(organization, () => repository.findLiveByOrganizationId(organization.id)),
-    ).resolves.toMatchObject({ id: first.account.id });
-    await expect(
       inOrganization(otherOrganization, () =>
-        repository.findLiveByOrganizationId(otherOrganization.id),
+        repository.listLiveByOrganizationId(otherOrganization.id),
       ),
-    ).resolves.toBeNull();
+    ).resolves.toEqual([]);
+  });
+
+  it('reads a live account by its Instagram id — the newer of two too; a revoked, another organization’s or an unknown id is null (fix-instagram-multi-account-webhook)', async () => {
+    await pickAccount();
+    const second = await pickAccount({ instagramUserId: OTHER_INSTAGRAM_USER_ID });
+    await pickAccount({ instagramUserId: '17841400000000003', connectionStatus: 'revoked' });
+    await pickAccount({ owner: otherOrganization, instagramUserId: '17841400000000004' });
+    const find = ({ instagramUserId }: { instagramUserId: string }) =>
+      inOrganization(organization, () =>
+        repository.findLiveByInstagramUserId({ organizationId: organization.id, instagramUserId }),
+      );
+
+    await expect(find({ instagramUserId: OTHER_INSTAGRAM_USER_ID })).resolves.toMatchObject({
+      id: second.account.id,
+      instagram_user_id: OTHER_INSTAGRAM_USER_ID,
+    });
+    await expect(find({ instagramUserId: '17841400000000003' })).resolves.toBeNull();
+    await expect(find({ instagramUserId: '17841400000000004' })).resolves.toBeNull();
+    await expect(find({ instagramUserId: '17841400000000009' })).resolves.toBeNull();
   });
 
   it('clears the webhook stamp on a revoke and stamps only while the channel account is live', async () => {

@@ -78,7 +78,8 @@ export class InstagramSendLaneService
 
   /**
    * A newly picked account's four `ready` lanes (MC7, SN12), in the pick's commit; a reconnect or a
-   * pick back keeps the rows it has.
+   * pick back keeps the rows it has — a pick back then wakes them with {@link endLoginStops}
+   * (fix-reconnect-lane-wake P-D1).
    *
    * @remarks
    * Algorithm: one insert of the four rows, conflicts ignored. Failure modes: none of its own. Side
@@ -454,7 +455,8 @@ export class InstagramSendLaneService
 
   /**
    * A reconnected account's reconnect stops ended — `login_expired`, `account_not_shared`,
-   * `wrong_permission` (MC6, SN5) — and its lanes given a turn again.
+   * `wrong_permission` (MC6, SN5) — and its lanes given a turn again; also an account the pick
+   * brings back from `revoked` (fix-reconnect-lane-wake P-D1).
    *
    * @remarks
    * Algorithm: one unit — the lanes' stops of those groups ended, their history ended (`owner`),

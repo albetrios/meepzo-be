@@ -316,7 +316,10 @@ export interface ChannelConnectionLanePort {
   createLanesForAccount(
     options: ChannelConnectionAccountScope & { channelAccountId: number },
   ): Promise<void>;
-  /** A reconnected account's login stops ended and its lanes woken (MC6), in the caller's unit. */
+  /**
+   * A reconnected account's login stops ended and its lanes woken (MC6), in the caller's unit — also
+   * an account the pick brings back from `revoked` (fix-reconnect-lane-wake P-D1).
+   */
   endLoginStops(
     options: ChannelConnectionAccountScope & { channelAccountId: number },
   ): Promise<void>;

@@ -1230,6 +1230,147 @@ describe('Channel connection routes', () => {
         expect(await readStopRows(account.channelAccountId)).toEqual(account.stops);
       }
     });
+
+    /** The account's lanes with their wait reason, slow first. */
+    function readLaneWaits(channelAccountId: number) {
+      return operatorQuery<
+        Array<{
+          lane: string;
+          state: string;
+          wait_reason: string | null;
+          stop_reason: string | null;
+        }>
+      >`
+        SELECT lane, state, wait_reason, stop_reason FROM app.instagram_send_lanes
+        WHERE channel_account_id = ${channelAccountId}
+        ORDER BY array_position(ARRAY['slow', 'reply', 'fast', 'broadcast']::varchar[], lane)`;
+    }
+
+    /** Connects one account, then "Disconnect business"; answers the account's channel account id. */
+    async function connectThenDisconnect({
+      account,
+      clientBusinessId,
+      beforeDisconnect,
+    }: {
+      account: TestAssignedAccount;
+      clientBusinessId: string;
+      beforeDisconnect?: (channelAccountId: number) => Promise<void>;
+    }): Promise<number> {
+      const { channelConnectionPublicId } = await connectInstagramAccountsThroughRoutes({
+        app,
+        token: team.ownerToken,
+        accounts: [account],
+        clientBusinessId,
+      });
+      const [row] = await readInstagramAccountRows(team.organization.id);
+      const channelAccountId = Number(row?.channel_account_id);
+      await beforeDisconnect?.(channelAccountId);
+      nock('https://graph.facebook.com')
+        .delete(/subscribed_apps/)
+        .query(true)
+        .reply(200, { success: true });
+      const disconnect = await injectAuthenticated(app, {
+        method: 'DELETE',
+        url: channelConnectionPath(channelConnectionPublicId),
+        token: team.ownerToken,
+      });
+      expect(disconnect.statusCode, disconnect.body).toBe(204);
+      expect((await readLaneRows(channelAccountId)).map((lane) => lane.state)).toEqual([
+        'stopped',
+        'stopped',
+        'stopped',
+        'stopped',
+      ]);
+      return channelAccountId;
+    }
+
+    it('wakes the lanes of a disconnected account picked again through the login and the picker (fix-reconnect-lane-wake AC-1)', async () => {
+      const account = nextAccount();
+      const clientBusinessId = nextClientBusinessId();
+      const channelAccountId = await connectThenDisconnect({ account, clientBusinessId });
+      const turnsBefore = (await readLaneRows(channelAccountId)).map((lane) =>
+        Number(lane.turn_number),
+      );
+
+      // The owner connects the same account again: the login, then the picker.
+      await connectInstagramAccountsThroughRoutes({
+        app,
+        token: team.ownerToken,
+        accounts: [account],
+        clientBusinessId,
+      });
+
+      // The pick brought the same channel account back (the organization's own revoked row).
+      const rows = await readInstagramAccountRows(team.organization.id);
+      expect(rows.map((row) => [Number(row.channel_account_id), row.connection_status])).toEqual([
+        [channelAccountId, 'connected'],
+      ]);
+      expect(await readLaneWaits(channelAccountId)).toEqual([
+        { lane: 'slow', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'reply', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'fast', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'broadcast', state: 'ready', wait_reason: null, stop_reason: null },
+      ]);
+      const lanes = await readLaneRows(channelAccountId);
+      for (const [index, lane] of lanes.entries()) {
+        // A new turn: the disconnect's stopped turn is never claimed again.
+        expect(Number(lane.turn_number)).toBe((turnsBefore[index] ?? 0) + 1);
+        if (lane.lane === 'fast') expect(lane.next_run_at).toBeNull();
+        else expect(lane.next_run_at?.getTime()).toBeLessThanOrEqual(Date.now());
+      }
+      expect(
+        (await readStopRows(channelAccountId)).filter((stop) => stop.ended_at === null),
+      ).toEqual([]);
+    });
+
+    it('ends a login stop the account held when it was disconnected, then wakes its lanes on the pick (fix-reconnect-lane-wake AC-2)', async () => {
+      const account = nextAccount();
+      const clientBusinessId = nextClientBusinessId();
+      const channelAccountId = await connectThenDisconnect({
+        account,
+        clientBusinessId,
+        // The login broke before the owner disconnected: every lane holds `login_expired` (CA4).
+        beforeDisconnect: async (heldId) => {
+          await operatorQuery`
+            UPDATE app.instagram_send_lanes
+            SET state = 'stopped', wait_reason = 'stop', next_run_at = NULL,
+                stop_reason = 'login_expired', stop_count = 1
+            WHERE channel_account_id = ${heldId}`;
+          await operatorQuery`
+            INSERT INTO app.instagram_send_stops
+              (organization_id, channel_account_id, lane, reason, started_at)
+            VALUES (${team.organization.id}, ${heldId}, 'all', 'login_expired', now())`;
+        },
+      });
+      expect((await readLaneRows(channelAccountId)).map((lane) => lane.stop_reason)).toEqual([
+        'login_expired',
+        'login_expired',
+        'login_expired',
+        'login_expired',
+      ]);
+
+      await connectInstagramAccountsThroughRoutes({
+        app,
+        token: team.ownerToken,
+        accounts: [account],
+        clientBusinessId,
+      });
+
+      expect(await readLaneWaits(channelAccountId)).toEqual([
+        { lane: 'slow', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'reply', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'fast', state: 'ready', wait_reason: null, stop_reason: null },
+        { lane: 'broadcast', state: 'ready', wait_reason: null, stop_reason: null },
+      ]);
+      expect(await readStopRows(channelAccountId)).toEqual([
+        expect.objectContaining({
+          lane: 'all',
+          reason: 'login_expired',
+          ended_at: expect.any(Date),
+          ended_by: 'owner',
+        }),
+      ]);
+    });
   });
 
   describe("another organization's connection (BOLA)", () => {

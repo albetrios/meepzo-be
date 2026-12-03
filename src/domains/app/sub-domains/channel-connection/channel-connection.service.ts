@@ -1207,7 +1207,11 @@ export class ChannelConnectionService {
     };
   }
 
-  /** The pick's one commit (MC7 step 3). */
+  /**
+   * The pick's one commit (MC7 step 3): each new pick connected with its lanes; an account brought
+   * back from `revoked` also has its reconnect stops ended and its lanes woken
+   * (fix-reconnect-lane-wake P-D1).
+   */
   private async commitPick({
     scope,
     caller,
@@ -1257,6 +1261,12 @@ export class ChannelConnectionService {
             .filter((account) => account.connectionStatus !== 'revoked')
             .map((account) => [account.providerAccountId, account]),
         );
+        // The organization's own revoked rows the pick brings back (fix-reconnect-lane-wake P-D5).
+        const revokedHere = new Set(
+          existing
+            .filter((account) => account.connectionStatus === 'revoked')
+            .map((account) => account.providerAccountId),
+        );
         const toConnect = candidates.filter((identifier) => !liveHere.has(identifier));
         const liveCount = await this.accountPort.countLiveAccounts({ scope, organizationId });
         if (liveCount + toConnect.length > accountsMax) {
@@ -1291,6 +1301,16 @@ export class ChannelConnectionService {
             organizationId,
             channelAccountId: account.internalId,
           });
+          if (revokedHere.has(identifier)) {
+            // A revived account keeps the four lanes its disconnect stopped (the insert above skips
+            // them): its reconnect stops are ended and its lanes woken, as the login's reconnect
+            // does (MC6) — else its DMs wait for ever (fix-reconnect-lane-wake P-D1).
+            await this.lanePort?.endLoginStops({
+              scope,
+              organizationId,
+              channelAccountId: account.internalId,
+            });
+          }
           picked.set(identifier, { result: 'connected', account });
         }
         if (isTrialing && toConnect.length > 0) {

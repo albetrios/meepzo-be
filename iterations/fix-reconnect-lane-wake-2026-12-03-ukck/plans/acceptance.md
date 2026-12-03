@@ -1,0 +1,10 @@
+# Acceptance — fix-reconnect-lane-wake-2026-12-03-ukck
+
+Brief mode: each item is a `BRIEF.md` acceptance criterion. Result and Evidence are filled at Close.
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 — connected, disconnected ("Disconnect business"), picked again through the login and the picker: four lanes `ready`, no wait reason, no stop, a new turn; slow / reply / broadcast due now, fast with no next run. Red today, green with the fix | `intake-files/BRIEF.md` (Acceptance, item 1) | pass | new case "wakes the lanes of a disconnected account picked again… (fix-reconnect-lane-wake AC-1)" in `channel-connection.integration.test.ts`: red on the old code (four `stopped` lanes, `wait_reason 'stop'`), green with the fix — four `ready` lanes, no wait, no stop, turn + 1, slow / reply / broadcast due now, fast no next run, no open stop row ([AS-BUILT](../AS-BUILT.md) › Verification 1–2) |
+| AC-2 — the same with a `login_expired` stop held at disconnect: the stop ended on the lanes and in the history (`ended_by = 'owner'`), lanes `ready` | `intake-files/BRIEF.md` (item 2) | pass | new case "ends a login stop the account held when it was disconnected… (AC-2)": red on the old code (lanes still `login_expired`), green with the fix — the stop ended on the lanes and its history row ended `owner` (Verification 1–2) |
+| AC-3 — a brand-new account's pick still leaves four fresh `ready` lanes (turn 0, no next run); the existing pick and disconnect tests stay green | `intake-files/BRIEF.md` (item 3) | pass | the existing pick cases ("connects the picks…", the plan limit, the races) and "stops every account's sending lanes… (MC8)" (its "the pick left four ready lanes" check) green — 41 / 41 in the file (Verification 2) |
+| AC-4 — the nearby channel-connection and instagram-sending tests green; lint and typecheck pass | `intake-files/BRIEF.md` (item 4) | pass | lane service + connection service unit files 23 / 23; instagram-sending, channel-account and Meta-callback integration files 62 / 62; `pnpm lint` and `pnpm typecheck` clean (Verification 3–5) |

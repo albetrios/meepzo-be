@@ -30,8 +30,32 @@ none
 
 ## Summary
 
-(written at Close)
+Six loose ends from the 2026-12-03 backlog, fixed with no route, table or answer-shape change and one migration (a drop):
+
+- **R1 (P414):** the hourly clean-up deletes `app.instagram_send_day_counts` rows older than 7 days; the repository TSDoc is true.
+- **R2 (D-1):** route 165's direct team reply records the routing fact on Meta's 2534037 refusal, best effort.
+- **R3 (D-2):** a refused optional webhook field waits 24 hours (a Redis marker) before it is asked again — about 144 calls a
+  day per account → 1; without Redis it asks as before.
+- **R4 (P120):** `account_type` / `is_private` are documented as not served by Meta for our login (OpenAPI + TSDoc).
+- **R5 (P264):** a follow tap that overtakes the follow ask's send result is kept and applied once; an `unknown` hello or
+  follow result with a kept tap goes on as `sent`.
+- **R6:** the 5 Biome warnings cleared with no behaviour change; N1 (null `not_before` first); P202's `lav` triggers and function
+  dropped (`20261203031803_tenancy_chip_tone_lavender_contract.sql`).
+
+Tests: the union of what each change reaches, run on the final tree (L-D3) — see `plans/test-report.md` › What actually ran.
 
 ## Standing deviations
 
-(written at Close)
+- **Full suite not run (L-D3):** `pnpm test:select` escalates to everything because the P202 migration touches
+  `tenancy.roles`, a core tenancy table. By the user's rule only the reached tests ran: every row's own tests, the run engine's
+  importers, the intake and conversation tests, `src/tests/security/rls/`, and the tenancy member-roles, membership and
+  organization tests (they write the tone).
+- **`account_private` go-live warning** (`automation.service.ts`) reads `is_private`, which Meta does not serve for our login, so it
+  never fires — kept with a comment; in `plans/pending-and-deferred.md` §2.
+- **`version_numbers` carries run state** (L-D10): `follow_asks` / `follow_tapped_ask` are the engine's memory of the follow ask;
+  a later engine change that saves the follow ask must go through `saveFollowAsk`, or an early tap is matched to the wrong ask.
+- **An early tap on a list message's button** before an `unknown` result is still not kept (it proves no pending blocking message).
+- **meepzo-fe mirror (backend only, L-D2):** no shared task changed. meepzo-fe should not present `account_type` / `is_private` as
+  real values (R4) — a note for its next account-screen change, not a sibling PR.
+- Everything else from the backlog stays in `plans/pending-and-deferred.md` (owner tests, Meta capabilities, competitor features,
+  tech debt including the AC-4 k6 seed, owner decisions).

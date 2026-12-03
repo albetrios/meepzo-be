@@ -94,7 +94,7 @@ export interface InstagramAccountPickValues {
   biography: string | null;
   website: string | null;
   profilePictureUrl: string | null;
-  /** `business` · `creator`, or `null` when Meta did not tell (P120). */
+  /** `business` · `creator`, or `null` — Meta does not serve it for our login (P120, fix-loose-ends R4). */
   accountType: string | null;
   /** The private flag; `false` when Meta did not tell (P120). */
   isPrivate: boolean;

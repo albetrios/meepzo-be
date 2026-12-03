@@ -29,9 +29,16 @@ export interface InstagramAccountExtensionOutput {
   instagram_user_id: string;
   /** `null` only after the erasure. */
   username: string | null;
-  /** `business` · `creator`; `null` until Meta tells (P120). */
+  /**
+   * `business` · `creator`. Meta's IG User node does not serve it for our login (Facebook Login for
+   * Business, Graph v27.0 — checked 2026-12-03, fix-loose-ends R4, P120), so it stays `null`.
+   */
   account_type: string | null;
-  /** A private account gets no comment or mention webhooks — the editor warns (AC-2.12). */
+  /**
+   * A private account gets no comment or mention webhooks — the editor warns (AC-2.12). Meta does
+   * not serve it for our login (fix-loose-ends R4, P120): always `false`, as a professional
+   * Instagram account is public.
+   */
   is_private: boolean;
   followers_count: number;
   profile_picture_url: string | null;

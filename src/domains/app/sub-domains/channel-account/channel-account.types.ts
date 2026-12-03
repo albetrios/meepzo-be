@@ -225,7 +225,10 @@ export interface AutomationChannelAccount {
   channel_connection_status: string | null;
   /** The Instagram username (the `ig.me` link), `null` when unknown. */
   username: string | null;
-  /** A private Instagram account gets no comment webhooks (the go-live warning). */
+  /**
+   * A private Instagram account gets no comment webhooks (the go-live warning). Meta does not serve
+   * it for our login, so it is `false` today (fix-loose-ends R4, P120).
+   */
   is_private: boolean;
 }
 

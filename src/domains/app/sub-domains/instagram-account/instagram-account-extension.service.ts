@@ -137,7 +137,8 @@ export class InstagramAccountExtensionService {
    * @remarks
    * Algorithm: one guarded update in the caller's unit. Failure modes: none. Side effects: at most
    * one row written; returns whether it was. Notes: a username or count Meta left out keeps its
-   * stored value; Meta's profile read carries no `account_type` / `is_private` (P120), so they stay.
+   * stored value; Meta's IG User node serves no `account_type` / `is_private` for our login
+   * (P120, checked 2026-12-03 — fix-loose-ends R4), so they stay `null` / `false`.
    */
   async recordProfileRefresh({
     scope,

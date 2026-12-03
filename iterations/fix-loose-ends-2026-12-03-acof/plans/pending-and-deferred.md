@@ -27,6 +27,7 @@ competitor research v3 (2026-12-02) and roadmap v2 (2026-12-01). "Unverified" me
 | --- | --- | --- | --- | --- |
 | D77 #3 | fix-dm-engine-hardening | Meta's deauthorize / data-deletion callbacks match the system-user `provider_user_id`, not the app-scoped user (possible) | waits on owner test O1 | O1 is run |
 | Q-D9 | fix-broadcast-quick-reply-taps | A broadcast quick-reply payload inside a referral counts as a reply | Meta has never been seen sending one | a referral with a payload is logged |
+| `account_private` warning | fix-loose-ends R4 | The editor's go-live warning for a private account reads `is_private`, which Meta does not serve for our login — it never fires | a lite fix changes no behaviour; a professional account is public anyway | Meta serves `is_private`, or the warning is removed in a later cleanup |
 | `media_url` null | capability check | Whether a copyrighted or download-disabled video without `media_url` (Meta changelog 2026-07-30) is handled | not checked (unverified) | the next media change |
 
 ## 3. Meta capabilities we don't build yet (Unified Login)

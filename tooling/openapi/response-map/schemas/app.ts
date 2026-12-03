@@ -191,8 +191,18 @@ export const channelAccountSchema = {
       properties: {
         instagram_user_id: { type: 'string' },
         username: { type: 'string', nullable: true },
-        account_type: { type: 'string', enum: ['business', 'creator'], nullable: true },
-        is_private: { type: 'boolean' },
+        account_type: {
+          type: 'string',
+          enum: ['business', 'creator'],
+          nullable: true,
+          description:
+            'Not served by Meta for this login (Facebook Login for Business): null unless a later login tells',
+        },
+        is_private: {
+          type: 'boolean',
+          description:
+            'Not served by Meta for this login: false (a professional Instagram account is public)',
+        },
         followers_count: { type: 'integer' },
         profile_picture_url: { type: 'string', nullable: true },
         starter_questions_set_at: { type: 'string', format: 'date-time', nullable: true },

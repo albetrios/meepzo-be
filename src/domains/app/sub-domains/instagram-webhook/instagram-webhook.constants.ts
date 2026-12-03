@@ -34,9 +34,22 @@ export const INSTAGRAM_INTAKE_PRIORITY = {
  * the messages' priority ({@link INSTAGRAM_INTAKE_PRIORITY} `messages`, 1) — fix-instagram-pipeline-tuning
  * T3, P-D7, WC-2: a steady stream of DM and Live intake jobs (priority 1) can no longer leave a
  * comment job at the comments' normal priority (5) waiting for minutes. A flooded account's comment
- * jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) are never raised (P-D12).
+ * jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) wait {@link INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES}.
  */
 export const INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES = 2;
+
+/**
+ * Minutes a comment intake job at {@link INSTAGRAM_INTAKE_LOW_PRIORITY} (10 — a flooded account's,
+ * or a past-comments read's) may wait before the every-minute pick-up raises it to priority 1, at the
+ * tail of that priority — behind the DM jobs already waiting (fix-webhook-intake-load P-D7–P-D9).
+ *
+ * @remarks
+ * Narrows fix-instagram-pipeline-tuning P-D12 ("never raised"): BullMQ always takes the lowest
+ * priority number first, so under a steady DM stream a priority-10 job was never taken and its
+ * comments could miss Meta's 7-day private-reply window. For its first 10 minutes a flood still
+ * yields to DMs and normal comments. Rationale: `src/POLICIES.md`.
+ */
+export const INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES = 10;
 
 /**
  * The lowest intake priority (plan `INTAKE_LOW_PRIORITY`): an account's comments while more than

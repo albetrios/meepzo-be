@@ -1,0 +1,11 @@
+# Acceptance — fix-webhook-intake-load-2026-12-03-apah
+
+Brief mode: each item is a `BRIEF.md` acceptance criterion. Result and Evidence are filled at Close.
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 — one delivery, 1,000 entries of one account (500 comments, 500 DMs): 200, all 1,000 stored once in delivery order, at most 4 store units; red today (1,000), green with the fix; time recorded | `intake-files/BRIEF.md` (Acceptance, item 1) | pass | "stores all 1,000 events once, in delivery order, in at most 4 store units, and answers OK fast": red on the old code (1,000 units, 29.6 s), green with the fix (4 units, ~1.2 s); the service unit case: 4 lookups, 4 units of 250 ([AS-BUILT](../AS-BUILT.md) › Verification 1–2, 5) |
+| AC-2 — the same delivery again stores nothing new and answers 200 | `intake-files/BRIEF.md` (item 2) | pass | "the same delivery again stores nothing new and answers OK": 1,000 rows after both, the repeat logged 1,000 duplicates (Verification 2) |
+| AC-3 — a refused entry in a batch: the account's other entries stored, the answer not 200 (D53); existing receiver tests green (updated only where they pinned one unit per entry) | `intake-files/BRIEF.md` (item 3) | pass | "one entry the database refuses inside an account's batch …": 500, the two other entries stored; service unit: a data error retried one by one, a timeout not; three cases rewritten (AS-BUILT R2), the rest of the receiver suites green (Verification 2, 5, 6) |
+| AC-4 — a priority-10 comment job waiting over 10 min raised to priority 1 behind the waiting priority-1 jobs; 9 min not; red today, green with the fix; the priority-5 raise unchanged | `intake-files/BRIEF.md` (item 4) | pass | "raises a priority-10 comment job waiting over 10 minutes …": red on the old code (raised 1 of 3), green with the fix — take order normal, DM, 11-min, 30-min, 9-min still at 10; the priority-5 cases and the ageing integration green (Verification 3–4) |
+| AC-5 — lint, typecheck; instagram-webhook unit, unit-db, integration green | `intake-files/BRIEF.md` (item 5) | pass | unit + unit-db 30 files 471 passed / 2 skipped (already skipped); integration 3 files 86 / 86; lint, typecheck, tsdoc clean (Verification 5–7) |

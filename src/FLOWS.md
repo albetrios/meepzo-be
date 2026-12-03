@@ -712,15 +712,15 @@ sequenceDiagram
   Parser->>Plugin: raw bytes
   Plugin->>Plugin: HMAC-SHA256 of the raw bytes with the Meta app secret (wrong: counted, 400 / 429; unset: 503), then parse them — a valid one is never counted
   Plugin->>Receiver: signed delivery — object instagram? (else 200 OK, nothing saved)
-  loop each entry[] (the account's webhook user id), its text cleaned of NUL and lone surrogates
-    Receiver->>Resolver: which organization holds this account, not revoked?
+  loop each batch of one account's entry[] (delivery order, up to 250 events — fix-webhook-intake-load), each entry's text cleaned of NUL and lone surrogates
+    Receiver->>Resolver: which organization holds this account, not revoked? (once per batch)
     alt nobody (never connected, or revoked)
       Receiver->>Receiver: log instagram.webhook.unknown_account + metric; nothing saved
     else an organization
       Receiver->>DB: SET LOCAL statement_timeout = 3 s (the unit's first statement)
       Receiver->>Account: account state in its VERIFIED scope (status, automation switch, both ids, cha_ id)
       Receiver->>Receiver: classify every item — read receipts, edits, unsends kept for the inbox (R11); our own echoes dropped (own-message lookup, R19)
-      Receiver->>Events: recordReceivedEvents — 8-day replay guard, keys ON CONFLICT DO NOTHING, then only the new keys' events; COMMIT
+      Receiver->>Events: recordReceivedEvents — 8-day replay guard, keys ON CONFLICT DO NOTHING, then only the new keys' events (one multi-row insert each for the batch); COMMIT — a data error: the batch again entry by entry (P-D4)
       Receiver->>Receiver: after commit — one intake job per kind group that got events (the rows stay received, S25)
     end
   end
@@ -794,7 +794,7 @@ sequenceDiagram
 - **Any other failure** → the try is kept, the lease ends and the group's job retries with backoff (only that group of that account waits); the 5th failed try marks the event `failed` with `next_attempt_at`; **a refusal** (an unreadable payload) fails it at once.
 - **An Instagram outage** → intake goes on (WH25): its only Meta calls are fail-open reads (a commented post not stored yet, a late comment's time — `createInstagramLateCommentTimeReader`, 3 s, R39).
 - **A lost job** (a Redis refusal at the receiver, a crash mid-event) → the stuck-event pick-up re-adds the account's job of that kind group every minute once the event waited 1 minute and no lease holds it (R39).
-- **A comment job behind a DM stream** (priority 5 behind priority 1) → the same pick-up raises a waiting `intake-comments` job at priority 5 (a flooded account's at 10 stays put, P-D12) added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago to priority 1, at the head of that priority, so it is the next job taken (fix-instagram-pipeline-tuning T3, P-D7, WC-2); a raise Redis refuses is logged by job id and tried again next minute; a job that vanished or was taken before its raise is skipped, not counted (P-D13).
+- **A comment job behind a DM stream** (priority 5 behind priority 1) → the same pick-up raises a waiting `intake-comments` job at priority 5 (a flooded account's or a past-comments read's at 10 after `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES` (10), to the tail of priority 1 — behind the DMs already waiting — fix-webhook-intake-load, narrowing P-D12) added over `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) ago to priority 1, at the head of that priority, so it is the next job taken (fix-instagram-pipeline-tuning T3, P-D7, WC-2); a raise Redis refuses is logged by job id and tried again next minute; a job that vanished or was taken before its raise is skipped, not counted (P-D13).
 - **A `failed` event** → the same pick-up sends it back to `received` (its 5 tries again) when `next_attempt_at` is due — an hour after each 5th failure — while its comment or message is under 7 days old; then it stays `failed` (R39, WH21).
 - **A comment Meta never delivered** (webhook off, an outage) → the 30-minute missed-comment sweep (with `SCALED_SWEEPS_ENABLED`: the every-minute due-date sweep over every account's `next_comment_check_at`, a webhook gap on a busy account bringing it forward, each look held to 20 % of the connection's calls — R14) hands each account with a due watched post a look on `instagram-tasks` — the full pass at the lowest priority when two rounds were missed — which reads the post's comments back (25 posts, 7 days, stopping at 80 % / 60 % Meta usage) and saves the new ones through the receiver's store function, so a comment also delivered is saved once (R39, WH17, P93).
 - A skipped event is never taken in later, even when the switch is turned back on. Nobody is told about a failed event; it shows in route 62.

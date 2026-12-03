@@ -11,15 +11,18 @@ import {
   toDatabaseSlotRunner,
 } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import { getEnv } from '@/shared/config/env.config.js';
+import { ServiceUnavailableError } from '@/shared/errors/index.js';
 import {
   INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY,
   INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME,
+  INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS,
   INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS,
   INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR,
   INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME,
   INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS,
 } from '@/shared/constants/instagram.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { isDatabaseUnavailableError } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { cleanStorableJson } from '@/shared/utils/text/storable-text.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramWebhookAccountState } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
@@ -60,16 +63,38 @@ import {
   NO_OWN_SENT_MESSAGES,
 } from './instagram-webhook.types.js';
 
-/** What storing one delivery entry came to (the delivery's counts add these up). */
+/**
+ * What storing one account's batch of entries came to (the delivery's counts add these up): its
+ * account unknown (`entryCount` entries), or stored.
+ */
 type EntryOutcome =
-  | { outcome: 'dropped' }
-  | { outcome: 'unknown_account' }
+  | { outcome: 'unknown_account'; entryCount: number }
   | {
       outcome: 'stored';
       storedEventCount: number;
       duplicateEventCount: number;
       droppedEventCount: number;
     };
+
+/** One `entry[]` item of a delivery as received, with its place in the delivery. */
+interface DeliveryEntry {
+  entryIndex: number;
+  rawEntry: unknown;
+}
+
+/** One entry read and cleaned: its account's Instagram user id, its items and Meta's entry time. */
+interface ReadEntry {
+  entryIndex: number;
+  instagramUserId: string;
+  items: InstagramWebhookEntryItem[];
+  entryTime: unknown;
+}
+
+/** What reading one entry came to: dropped (no account id), empty (no items), or read. */
+type ReadEntryOutcome =
+  | { outcome: 'dropped' }
+  | { outcome: 'empty' }
+  | ({ outcome: 'read' } & ReadEntry);
 
 /**
  * Whether the presented verify token equals the expected one — compared in constant time over the
@@ -190,20 +215,58 @@ function receivedIntakeGroupsOf(
 }
 
 /**
- * Runs `storeOne` over a delivery's entries, at most
- * {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY} accounts at once (and `storeOne` takes a slot of
- * the process-wide limiter of the same size, so every delivery in flight shares it): the entries of one account
- * (the same `entry.id`) one after another in delivery order; an entry without a readable id on its
- * own. `storeOne` never throws (it records its failure).
+ * The items an entry carries before it is read — its `changes` and `messaging` lengths — which
+ * size the batches (fix-webhook-intake-load P-D5).
+ */
+function rawEntryItemCount(rawEntry: unknown): number {
+  if (typeof rawEntry !== 'object' || rawEntry === null) return 0;
+  const { changes, messaging } = rawEntry as { changes?: unknown; messaging?: unknown };
+  return (
+    (Array.isArray(changes) ? changes.length : 0) +
+    (Array.isArray(messaging) ? messaging.length : 0)
+  );
+}
+
+/**
+ * Cuts one account's entries (in delivery order) into batches of at most
+ * {@link INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS} items, keeping the order; an entry with more items is
+ * a batch alone (fix-webhook-intake-load P-D1, P-D5).
+ */
+function batchAccountEntries(queue: readonly DeliveryEntry[]): DeliveryEntry[][] {
+  const batches: DeliveryEntry[][] = [];
+  let batch: DeliveryEntry[] = [];
+  let batchItemCount = 0;
+  for (const entry of queue) {
+    const itemCount = rawEntryItemCount(entry.rawEntry);
+    if (batch.length > 0 && batchItemCount + itemCount > INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS) {
+      batches.push(batch);
+      batch = [];
+      batchItemCount = 0;
+    }
+    batch.push(entry);
+    batchItemCount += itemCount;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}
+
+/**
+ * Runs `storeBatch` over a delivery's entries, at most
+ * {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY} accounts at once (and each store unit takes a
+ * slot of the process-wide limiter of the same size, so every delivery in flight shares it): the
+ * entries of one account (the same `entry.id`) in batches of up to
+ * {@link INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS} items, one batch after another in delivery order
+ * (fix-webhook-intake-load); an entry without a readable id on its own. `storeBatch` never throws
+ * (it records its failure).
  */
 async function storeEntriesByAccount({
   entries,
-  storeOne,
+  storeBatch,
 }: {
   entries: readonly unknown[];
-  storeOne: (entry: { entryIndex: number; rawEntry: unknown }) => Promise<void>;
+  storeBatch: (batch: readonly DeliveryEntry[]) => Promise<void>;
 }): Promise<void> {
-  const accountQueues = new Map<string, Array<{ entryIndex: number; rawEntry: unknown }>>();
+  const accountQueues = new Map<string, DeliveryEntry[]>();
   for (const [entryIndex, rawEntry] of entries.entries()) {
     const entryId =
       typeof rawEntry === 'object' && rawEntry !== null
@@ -220,11 +283,55 @@ async function storeEntriesByAccount({
     while (nextQueue < queues.length) {
       const queue = queues[nextQueue] ?? [];
       nextQueue += 1;
-      for (const entry of queue) await storeOne(entry);
+      for (const batch of batchAccountEntries(queue)) await storeBatch(batch);
     }
   };
   const runnerCount = Math.min(INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY, queues.length);
   await Promise.all(Array.from({ length: runnerCount }, runner));
+}
+
+/**
+ * Whether a failed batch is stored again entry by entry (fix-webhook-intake-load P-D4): a batch of
+ * more than one entry whose failure is a data error — never a timeout, a full store (both `503` from
+ * {@link toInstagramWebhookStoreFailure}) or Postgres unreachable, which every entry would meet alike.
+ */
+function isBatchRetriedPerEntry({
+  entryCount,
+  error,
+  failure,
+}: {
+  entryCount: number;
+  error: unknown;
+  failure: unknown;
+}): boolean {
+  return (
+    entryCount > 1 &&
+    !(failure instanceof ServiceUnavailableError) &&
+    !isDatabaseUnavailableError(error)
+  );
+}
+
+/** Two batch outcomes added up (an unknown account and a stored one count as stored). */
+function addEntryOutcomes({
+  left,
+  right,
+}: {
+  left: EntryOutcome;
+  right: EntryOutcome;
+}): EntryOutcome {
+  if (left.outcome === 'unknown_account' && right.outcome === 'unknown_account') {
+    return { outcome: 'unknown_account', entryCount: left.entryCount + right.entryCount };
+  }
+  const storedOf = (outcome: EntryOutcome) =>
+    outcome.outcome === 'stored'
+      ? outcome
+      : { storedEventCount: 0, duplicateEventCount: 0, droppedEventCount: 0 };
+  return {
+    outcome: 'stored',
+    storedEventCount: storedOf(left).storedEventCount + storedOf(right).storedEventCount,
+    duplicateEventCount: storedOf(left).duplicateEventCount + storedOf(right).duplicateEventCount,
+    droppedEventCount: storedOf(left).droppedEventCount + storedOf(right).droppedEventCount,
+  };
 }
 
 /**
@@ -244,7 +351,10 @@ async function storeEntriesByAccount({
  *   entry is dropped with a log line), instagram-account's resolver for the organization (step 4 —
  *   `null`: an account no organization holds or a revoked one, logged and counted, never saved,
  *   WH3) — up to {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY} accounts at once, one account's
- *   entries in delivery order, each in a slot of the process's store limiter (P262; with
+ *   entries in delivery order in batches of up to {@link INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS}
+ *   events (fix-webhook-intake-load: one organization lookup and one unit per batch, so a
+ *   1,000-entry delivery of one account is 4 units), each batch in a slot of the process's store
+ *   limiter (P262; with
  *   `FAIR_SENDING_ENABLED`, fix-dm-engine-hardening WH3 / D20: the organization is resolved first
  *   — the lookup in a slot of its own lookup limiter, as many slots as the store and no
  *   per-organization cap, so lookups waiting for store slots never take more connections than
@@ -257,7 +367,7 @@ async function storeEntriesByAccount({
  *   rest born `received` or `skipped` with its reason and handed to 5.B's store function
  *   (`recordReceivedEvents`: the 8-day replay guard, the keys first, then the events of only the new
  *   keys — steps 5–6), then the commit (step 7).
- * - After each commit (step 8), through the wired {@link InstagramWebhookIntakeEnqueue} (the app
+ * - After each batch's commit (step 8), through the wired {@link InstagramWebhookIntakeEnqueue} (the app
  *   container's `enqueueInstagramWebhookIntake`): one intake job per kind group that got `received`
  *   events (`intake-messages`, `intake-live`, `intake-comments`, WH5); the rows stay `received`
  *   (S25, P97 — no `queued` update).
@@ -265,7 +375,9 @@ async function storeEntriesByAccount({
  * Failure modes:
  * - `503 instagram_webhook_not_configured`, `400 invalid_webhook_verify_token` (route 60).
  * - A store failure never stops the delivery's other entries (other organizations'): each is
- *   handled, then the first failure is thrown — the answer is `500` / `503`, never `200`, so Meta
+ *   handled — a batch that failed with a data error again entry by entry, so one entry the
+ *   database refuses never costs its account's other entries (fix-webhook-intake-load P-D4) —
+ *   then the first failure is thrown — the answer is `500` / `503`, never `200`, so Meta
  *   delivers again and the part already saved is a repeat (D53). A unit over its time — a statement
  *   or lock wait cancelled — is a `503` (WH2, {@link toInstagramWebhookStoreFailure}), as is an
  *   entry that found no store slot within 2 s (the store full, or its organization at its 2 —
@@ -319,14 +431,18 @@ export class InstagramWebhookService {
    * and returns what it saved, in counts.
    *
    * @remarks
-   * Algorithm: as the class describes for route 61; each entry is stored in its own unit of work,
+   * Algorithm: as the class describes for route 61; one account's entries are stored in batches of
+   * up to {@link INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS} events, each batch in its own unit of work,
    * whatever happened to the others — up to {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY}
-   * accounts at once, one account's entries one after another in delivery order; with
+   * accounts at once, one account's batches one after another in delivery order
+   * (fix-webhook-intake-load); a batch whose unit fails with a data error is stored again entry by
+   * entry (P-D4); with
    * `FAIR_SENDING_ENABLED` (read per delivery, WH3) each store unit waits for a slot of its own
    * organization (at most {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS}), its organization
    * lookup first in a slot of the lookup limiter (as many as the store). Failure modes:
-   * after every entry, the failure of the first failed entry (in delivery order) is thrown (the answer is not `200`); each is one error log line — the
-   * request id, the entry's place and the error's name. Side effects: inserts events; log lines; the
+   * after every entry, the failure of the first failed entry (in delivery order) is thrown (the
+   * answer is not `200`); each failed unit is one error log line — the request id, its first
+   * entry's place (and its entry count when more than one) and the error's name. Side effects: inserts events; log lines; the
    * unknown-account metric; the intake enqueue per kind group.
    */
   async receiveDelivery({
@@ -374,49 +490,95 @@ export class InstagramWebhookService {
             organizationKey: organizationPublicId,
           })
       : RUN_IN_HELD_SLOT;
-    const storeOne = async ({
-      entryIndex,
-      rawEntry,
+    // P262: the whole unit (lookup and store) in a first-come slot with the flag off; fair, the
+    // unit takes its lookup and store slots itself (WH3).
+    const runEntryUnit = <T>(callback: () => Promise<T>): Promise<T> =>
+      isFairStore ? callback() : limiter.runInSlot({ callback });
+    const addOutcome = (entryOutcome: EntryOutcome) => {
+      if (entryOutcome.outcome === 'unknown_account') {
+        result.unknownAccountEntryCount += entryOutcome.entryCount;
+        return;
+      }
+      result.storedEventCount += entryOutcome.storedEventCount;
+      result.duplicateEventCount += entryOutcome.duplicateEventCount;
+      result.droppedEventCount += entryOutcome.droppedEventCount;
+    };
+    const addFailure = ({
+      entries,
+      error,
     }: {
-      entryIndex: number;
-      rawEntry: unknown;
+      entries: readonly { entryIndex: number }[];
+      error: unknown;
     }) => {
-      try {
-        // One process-wide cap across every delivery in flight, not only this one (P262): each
-        // unit holds one connection of the HTTP pool, so a burst of deliveries cannot take it all.
-        const storeThisEntry = () =>
-          this.storeEntry({
-            rawEntry: cleanStorableJson(rawEntry),
-            entryIndex,
-            requestId,
-            runInLookupSlot,
-            runInStoreSlot,
-          });
-        const entryOutcome = isFairStore
-          ? await storeThisEntry()
-          : await limiter.runInSlot({ callback: storeThisEntry });
-        if (entryOutcome.outcome === 'dropped') result.droppedEntryCount += 1;
-        else if (entryOutcome.outcome === 'unknown_account') result.unknownAccountEntryCount += 1;
-        else {
-          result.storedEventCount += entryOutcome.storedEventCount;
-          result.duplicateEventCount += entryOutcome.duplicateEventCount;
-          result.droppedEventCount += entryOutcome.droppedEventCount;
+      const firstEntryIndex = entries[0]?.entryIndex ?? 0;
+      // D53: one account's failure must not cost the other accounts their events.
+      failures.push({
+        entryIndex: firstEntryIndex,
+        failure: toInstagramWebhookStoreFailure(error),
+      });
+      result.failedEntryCount += entries.length;
+      logger.error(
+        {
+          requestId,
+          entryIndex: firstEntryIndex,
+          ...(entries.length > 1 ? { entryCount: entries.length } : {}),
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        'instagram.webhook.entry_store_failed',
+      );
+    };
+    const storeReadEntries = (entries: readonly ReadEntry[]) =>
+      runEntryUnit(() =>
+        this.storeAccountEntries({ entries, requestId, runInLookupSlot, runInStoreSlot }),
+      );
+    const readBatch = (batch: readonly DeliveryEntry[]): ReadEntry[] => {
+      const readEntries: ReadEntry[] = [];
+      for (const entry of batch) {
+        try {
+          const read = this.readEntry({ ...entry, requestId });
+          if (read.outcome === 'dropped') result.droppedEntryCount += 1;
+          else if (read.outcome === 'read') readEntries.push(read);
+        } catch (error) {
+          addFailure({ entries: [entry], error });
         }
-      } catch (error) {
-        // D53: one entry is one organization's — its failure must not cost the others their events.
-        failures.push({ entryIndex, failure: toInstagramWebhookStoreFailure(error) });
-        result.failedEntryCount += 1;
-        logger.error(
-          {
-            requestId,
-            entryIndex,
-            errorName: error instanceof Error ? error.name : typeof error,
-          },
-          'instagram.webhook.entry_store_failed',
-        );
+      }
+      return readEntries;
+    };
+    const storeOneByOne = async (readEntries: readonly ReadEntry[]) => {
+      for (const entry of readEntries) {
+        try {
+          addOutcome(await storeReadEntries([entry]));
+        } catch (error) {
+          addFailure({ entries: [entry], error });
+        }
       }
     };
-    await storeEntriesByAccount({ entries: delivery.data.entry, storeOne });
+    const storeBatch = async (batch: readonly DeliveryEntry[]) => {
+      const readEntries = readBatch(batch);
+      if (readEntries.length === 0) return;
+      try {
+        addOutcome(await storeReadEntries(readEntries));
+      } catch (error) {
+        const failure = toInstagramWebhookStoreFailure(error);
+        if (!isBatchRetriedPerEntry({ entryCount: readEntries.length, error, failure })) {
+          addFailure({ entries: readEntries, error });
+          return;
+        }
+        // P-D4: a data error — each entry in its own unit again, so one entry the database
+        // refuses never costs the account's other entries their events (D53).
+        logger.warn(
+          {
+            requestId,
+            entryIndex: readEntries[0]?.entryIndex,
+            entryCount: readEntries.length,
+            errorName: error instanceof Error ? error.name : typeof error,
+          },
+          'instagram.webhook.entry_batch_store_failed',
+        );
+        await storeOneByOne(readEntries);
+      }
+    };
+    await storeEntriesByAccount({ entries: delivery.data.entry, storeBatch });
     logger.info({ requestId, ...result }, 'instagram.webhook.delivery_received');
     failures.sort((left, right) => left.entryIndex - right.entryIndex);
     const firstFailure = failures[0];
@@ -425,24 +587,16 @@ export class InstagramWebhookService {
   }
 
   /**
-   * One `entry[]` item (its text already cleaned): resolve its organization — through
-   * `runInLookupSlot` (WH3: a lookup slot with the fair store) — then store its events in that
-   * organization's unit — through `runInStoreSlot` (WH3: the organization's store slot).
+   * Reads one `entry[]` item: its text cleaned of what Postgres refuses (D53), its Instagram user id
+   * (none → `dropped`, with a log line) and its items (none → `empty`; with only `changed_fields`, a
+   * warning).
    */
-  private async storeEntry({
-    rawEntry,
+  private readEntry({
     entryIndex,
+    rawEntry,
     requestId,
-    runInLookupSlot,
-    runInStoreSlot,
-  }: {
-    rawEntry: unknown;
-    entryIndex: number;
-    requestId: string;
-    runInLookupSlot: LookupSlotRunner;
-    runInStoreSlot: StoreSlotRunner;
-  }): Promise<EntryOutcome> {
-    const entry = InstagramWebhookEntryDto.safeParse(rawEntry);
+  }: DeliveryEntry & { requestId: string }): ReadEntryOutcome {
+    const entry = InstagramWebhookEntryDto.safeParse(cleanStorableJson(rawEntry));
     const instagramUserId = entry.success ? readInstagramWebhookUserId(entry.data.id) : null;
     if (!entry.success || instagramUserId === null) {
       logger.warn({ requestId, entryIndex }, 'instagram.webhook.entry_without_account_id');
@@ -461,19 +615,75 @@ export class InstagramWebhookService {
         // nothing to save (a dashboard setting; the field names only, never a value).
         logger.warn({ requestId, instagramUserId }, 'instagram.webhook.entry_without_values');
       }
-      return {
-        outcome: 'stored',
-        storedEventCount: 0,
-        duplicateEventCount: 0,
-        droppedEventCount: 0,
-      };
+      return { outcome: 'empty' };
     }
+    return { outcome: 'read', entryIndex, instagramUserId, items, entryTime: entry.data.time };
+  }
 
+  /**
+   * One batch of one account's read entries (fix-webhook-intake-load P-D1): resolve its
+   * organization once — through `runInLookupSlot` (WH3: a lookup slot with the fair store) — then
+   * store every entry's events in one unit of that organization — through `runInStoreSlot` (WH3:
+   * the organization's store slot) — one `entry_stored` line and the intake adds after its commit.
+   * Entries of another Instagram user id (never, as the batches are cut per account) go in their
+   * own unit after.
+   */
+  private async storeAccountEntries({
+    entries,
+    requestId,
+    runInLookupSlot,
+    runInStoreSlot,
+  }: {
+    entries: readonly ReadEntry[];
+    requestId: string;
+    runInLookupSlot: LookupSlotRunner;
+    runInStoreSlot: StoreSlotRunner;
+  }): Promise<EntryOutcome> {
+    const instagramUserId = entries[0]?.instagramUserId ?? '';
+    const ownEntries = entries.filter((entry) => entry.instagramUserId === instagramUserId);
+    const otherEntries = entries.filter((entry) => entry.instagramUserId !== instagramUserId);
+    const outcome = await this.storeOneAccountEntries({
+      instagramUserId,
+      entries: ownEntries,
+      requestId,
+      runInLookupSlot,
+      runInStoreSlot,
+    });
+    if (otherEntries.length === 0) return outcome;
+    const otherOutcome = await this.storeAccountEntries({
+      entries: otherEntries,
+      requestId,
+      runInLookupSlot,
+      runInStoreSlot,
+    });
+    return addEntryOutcomes({ left: outcome, right: otherOutcome });
+  }
+
+  /** {@link storeAccountEntries} for entries that all carry `instagramUserId`. */
+  private async storeOneAccountEntries({
+    instagramUserId,
+    entries,
+    requestId,
+    runInLookupSlot,
+    runInStoreSlot,
+  }: {
+    instagramUserId: string;
+    entries: readonly ReadEntry[];
+    requestId: string;
+    runInLookupSlot: LookupSlotRunner;
+    runInStoreSlot: StoreSlotRunner;
+  }): Promise<EntryOutcome> {
+    const itemCount = entries.reduce((total, entry) => total + entry.items.length, 0);
     const organizationPublicId = await runInLookupSlot(() =>
       this.accountService.resolveOrganizationPublicIdForInstagramUser(instagramUserId),
     );
     if (organizationPublicId === null) {
-      return this.recordUnknownAccount({ requestId, instagramUserId, eventCount: items.length });
+      return this.recordUnknownAccount({
+        requestId,
+        instagramUserId,
+        entryCount: entries.length,
+        eventCount: itemCount,
+      });
     }
 
     // WH9: a signed Meta delivery is a flow-proved id — the resolver named the organization.
@@ -484,13 +694,17 @@ export class InstagramWebhookService {
         this.storeEntryEvents({
           scope,
           instagramUserId,
-          items,
-          entryTime: entry.data.time,
+          entries,
           requestId,
         }),
     });
     if (stored === null) {
-      return this.recordUnknownAccount({ requestId, instagramUserId, eventCount: items.length });
+      return this.recordUnknownAccount({
+        requestId,
+        instagramUserId,
+        entryCount: entries.length,
+        eventCount: itemCount,
+      });
     }
 
     const { account, eventCount, receivedIntakeGroups, storedEventCount, droppedEventCount } =
@@ -501,6 +715,7 @@ export class InstagramWebhookService {
         instagramUserId,
         organizationPublicId,
         channelAccountPublicId: account.instagramAccountPublicId,
+        entryCount: entries.length,
         eventCount,
         storedEventCount,
         droppedEventCount,
@@ -526,14 +741,13 @@ export class InstagramWebhookService {
   private async storeEntryEvents({
     scope,
     instagramUserId,
-    items,
-    entryTime,
+    entries,
     requestId,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     instagramUserId: string;
-    items: readonly InstagramWebhookEntryItem[];
-    entryTime: unknown;
+    /** One account's entries of the batch, in delivery order — each item read with its entry's time. */
+    entries: readonly Pick<ReadEntry, 'items' | 'entryTime'>[];
     requestId: string;
   }): Promise<{
     account: InstagramWebhookAccountState;
@@ -560,10 +774,13 @@ export class InstagramWebhookService {
         };
         // Under Unified Login the id send URLs take is the Instagram user id (2.A IA8).
         const accountIds = { instagramUserId: account.instagramUserId };
-        const classified = items.flatMap((entryItem) => {
-          const event = classifyInstagramWebhookItem({ ...entryItem, accountIds, entryTime });
-          return event === null ? [] : [event];
-        });
+        const classified = entries.flatMap(({ items, entryTime }) =>
+          items.flatMap((entryItem) => {
+            const event = classifyInstagramWebhookItem({ ...entryItem, accountIds, entryTime });
+            return event === null ? [] : [event];
+          }),
+        );
+        const itemCount = entries.reduce((total, entry) => total + entry.items.length, 0);
         await this.recordMessagesWebhookSeen({ scope, account, events: classified, requestId });
         await this.recordHandoffNotices({ scope, channelAccount, events: classified });
         const ownSentMessageIds = await this.readOwnSentMessageIds({
@@ -594,7 +811,7 @@ export class InstagramWebhookService {
           account,
           eventCount: events.length,
           storedEventCount: rows.length,
-          droppedEventCount: items.length - kept.length,
+          droppedEventCount: itemCount - kept.length,
           receivedIntakeGroups: receivedIntakeGroupsOf(rows),
         };
       },
@@ -694,15 +911,25 @@ export class InstagramWebhookService {
   private recordUnknownAccount({
     requestId,
     instagramUserId,
+    entryCount,
     eventCount,
   }: {
     requestId: string;
     instagramUserId: string;
+    entryCount: number;
     eventCount: number;
   }): EntryOutcome {
-    logger.info({ requestId, instagramUserId, eventCount }, 'instagram.webhook.unknown_account');
-    recordInstagramWebhookUnknownAccountEntry();
-    return { outcome: 'unknown_account' };
+    logger.info(
+      {
+        requestId,
+        instagramUserId,
+        ...(entryCount > 1 ? { entryCount } : {}),
+        eventCount,
+      },
+      'instagram.webhook.unknown_account',
+    );
+    for (let entry = 0; entry < entryCount; entry += 1) recordInstagramWebhookUnknownAccountEntry();
+    return { outcome: 'unknown_account', entryCount };
   }
 
   /**

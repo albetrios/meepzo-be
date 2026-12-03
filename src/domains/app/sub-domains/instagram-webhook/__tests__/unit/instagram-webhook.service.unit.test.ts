@@ -597,9 +597,17 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
 
   it('a failing entry never stops the others; the delivery still fails, so Meta delivers it again (D53)', async () => {
     const { service, eventService } = setup();
-    eventService.recordReceivedEvents
-      .mockRejectedValueOnce(new Error('unsupported Unicode escape sequence'))
-      .mockRejectedValueOnce(new Error('connection terminated'));
+    const recordReceivedEvents = eventService.recordReceivedEvents.getMockImplementation();
+    // fix-webhook-intake-load P-D4: the account's batch fails on its data error, then each entry is
+    // stored on its own — so only the entries the database refuses fail.
+    eventService.recordReceivedEvents.mockImplementation(
+      async (input: { events: readonly NewInstagramWebhookEvent[] }) => {
+        const keys = input.events.map((event) => event.eventKey);
+        if (keys.includes('comment:1')) throw new Error('unsupported Unicode escape sequence');
+        if (keys.includes('comment:2')) throw new Error('connection terminated');
+        return recordReceivedEvents?.(input) ?? [];
+      },
+    );
 
     await expect(
       service.receiveDelivery({
@@ -617,7 +625,16 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
       eventService.recordReceivedEvents.mock.calls.map(([input]) =>
         input.events.map((event) => event.eventKey),
       ),
-    ).toEqual([['comment:1'], ['comment:2'], ['comment:3']]);
+    ).toEqual([
+      ['comment:1', 'comment:2', 'comment:3'],
+      ['comment:1'],
+      ['comment:2'],
+      ['comment:3'],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { requestId: REQUEST_ID, entryIndex: 0, entryCount: 3, errorName: 'Error' },
+      'instagram.webhook.entry_batch_store_failed',
+    );
     expect(logger.error.mock.calls).toEqual([
       [
         { requestId: REQUEST_ID, entryIndex: 0, errorName: 'Error' },
@@ -637,7 +654,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     );
   });
 
-  it('stores up to 8 accounts at once, one account’s entries in delivery order; one failure still stores the others and fails the delivery with the first failed entry (WH2, D53)', async () => {
+  it('stores up to 8 accounts at once, one account’s entries in delivery order (one batch); one failure still stores the others and fails the delivery with the first failed entry (WH2, D53)', async () => {
     const { service, accountService, eventService } = setup();
     accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
       async () => ORGANIZATION_PUBLIC_ID,
@@ -645,6 +662,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     let running = 0;
     let mostRunning = 0;
     const order: string[] = [];
+    const units: string[][] = [];
     eventService.recordReceivedEvents.mockImplementation(
       async ({ events }: { events: readonly NewInstagramWebhookEvent[] }) => {
         running += 1;
@@ -653,6 +671,7 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
         running -= 1;
         const key = events[0]?.eventKey ?? '';
         order.push(key);
+        units.push(events.map((event) => event.eventKey));
         if (key === 'comment:5' || key === 'comment:3') throw new Error(`store failed ${key}`);
         return events.map((event, index) => ({
           id: index,
@@ -678,8 +697,9 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     ).rejects.toThrow('store failed comment:3');
 
     expect(mostRunning).toBe(8);
-    expect(order).toHaveLength(13);
-    expect(order.indexOf('comment:0')).toBeLessThan(order.indexOf('comment:12'));
+    // fix-webhook-intake-load: the first account's two entries are one batch, in delivery order.
+    expect(order).toHaveLength(12);
+    expect(units).toContainEqual(['comment:0', 'comment:12']);
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({ entryCount: 13, failedEntryCount: 2, storedEventCount: 11 }),
       'instagram.webhook.delivery_received',
@@ -736,22 +756,79 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     );
   });
 
-  it('a failing organization lookup is an entry failure too — the next entry is stored', async () => {
+  it('a failing organization lookup is an entry failure too — the next account is stored', async () => {
     const { service, accountService, eventService } = setup();
-    accountService.resolveOrganizationPublicIdForInstagramUser.mockRejectedValueOnce(
-      new Error('resolver down'),
+    accountService.resolveOrganizationPublicIdForInstagramUser.mockImplementation(
+      async (instagramUserId: string) => {
+        if (instagramUserId === '17841400000000999') throw new Error('resolver down');
+        return ORGANIZATION_PUBLIC_ID;
+      },
     );
 
     await expect(
       service.receiveDelivery({
         body: delivery([
-          { id: INSTAGRAM_USER_ID, changes: [comment('1')] },
+          { id: '17841400000000999', changes: [comment('1')] },
           { id: INSTAGRAM_USER_ID, changes: [comment('2')] },
         ]),
         requestId: REQUEST_ID,
       }),
     ).rejects.toThrow('resolver down');
     expect(storedEvents(eventService).map((event) => event.eventKey)).toEqual(['comment:2']);
+  });
+
+  it('stores one account’s entries in batches of up to 250 events: one lookup and one unit per batch, in delivery order (fix-webhook-intake-load)', async () => {
+    const { service, accountService, eventService } = setup();
+    const entries = Array.from({ length: 1000 }, (_, index) => ({
+      id: INSTAGRAM_USER_ID,
+      changes: [comment(String(index))],
+    }));
+
+    const result = await service.receiveDelivery({
+      body: delivery(entries),
+      requestId: REQUEST_ID,
+    });
+
+    expect(result).toMatchObject({ entryCount: 1000, storedEventCount: 1000, failedEntryCount: 0 });
+    expect(accountService.resolveOrganizationPublicIdForInstagramUser).toHaveBeenCalledTimes(4);
+    expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(4);
+    const units = eventService.recordReceivedEvents.mock.calls.map(([input]) =>
+      (input as { events: NewInstagramWebhookEvent[] }).events.map((event) => event.eventKey),
+    );
+    expect(units.map((keys) => keys.length)).toEqual([250, 250, 250, 250]);
+    expect(units.flat()).toEqual(entries.map((_, index) => `comment:${index}`));
+    expect(
+      logger.info.mock.calls.filter(([, message]) => message === 'instagram.webhook.entry_stored'),
+    ).toHaveLength(4);
+  });
+
+  it('an entry with more than 250 items is a batch alone; a timeout fails the whole batch without a retry entry by entry (P-D4, P-D5)', async () => {
+    const { service, eventService } = setup();
+    const timeout = Object.assign(new Error('canceling statement due to statement timeout'), {
+      code: '57014',
+    });
+    eventService.recordReceivedEvents.mockRejectedValueOnce(timeout);
+    const big = Array.from({ length: 251 }, (_, index) => comment(`big${index}`));
+
+    await expect(
+      service.receiveDelivery({
+        body: delivery([
+          { id: INSTAGRAM_USER_ID, changes: [comment('1')] },
+          { id: INSTAGRAM_USER_ID, changes: [comment('2')] },
+          { id: INSTAGRAM_USER_ID, changes: big },
+        ]),
+        requestId: REQUEST_ID,
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableError);
+
+    // The first batch (entries 0–1) timed out: no retry one by one; the big entry is its own batch.
+    expect(
+      eventService.recordReceivedEvents.mock.calls.map(([input]) => input.events.length),
+    ).toEqual([2, 251]);
+    expect(logger.error).toHaveBeenCalledWith(
+      { requestId: REQUEST_ID, entryIndex: 0, entryCount: 2, errorName: 'Error' },
+      'instagram.webhook.entry_store_failed',
+    );
   });
 
   it('cleans the text Postgres refuses — the stored payload and the event key (D53)', async () => {

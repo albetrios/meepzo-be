@@ -164,8 +164,10 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  * recovery for an intake add the receiver lost (WH9 step 8) and for a job that crashed mid-event —
  * and (2) sends the `failed` events whose hourly retry is due back to `received` (WH21), then (3)
  * raises every comment intake job at the comments' normal priority (5) waiting longer than
- * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) to the messages' priority — never a flooded account's at
- * 10 (fix-instagram-pipeline-tuning T3, P-D7, P-D12, WC-2).
+ * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) to the messages' priority, and a flooded account's at 10
+ * waiting longer than `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES` (10) to the tail of that
+ * priority (fix-instagram-pipeline-tuning T3, P-D7, WC-2; fix-webhook-intake-load P-D7–P-D9,
+ * narrowing P-D12).
  *
  * @remarks
  * - **Algorithm:** (1) one read across organizations under `runGlobalRetentionWorkerJob` (the
@@ -180,8 +182,9 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  *   comment or message is under 7 days old, else the retry time emptied (it stays `failed`). Then,
  *   with every context closed, one intake add per pair (`intake-<kind>`); each job works inside its
  *   own organization's scope (`organizationPublicId`). (3) `raiseAgedInstagramCommentIntakeJobs`:
- *   the queue's waiting `intake-comments` jobs added over 2 minutes ago → priority 1, so a stream
- *   of DM and Live intake jobs cannot starve comments; no database read.
+ *   the queue's waiting `intake-comments` jobs at priority 5 added over 2 minutes ago → the head
+ *   of priority 1, and at priority 10 over 10 minutes ago → its tail, so a stream of DM and Live
+ *   intake jobs cannot starve comments; no database read.
  * - **Failure modes:** a failed read or write throws to BullMQ (the next minute reads again; a
  *   retried event already `received` is then a stuck one); a failed add is logged
  *   (`app.instagram_webhook.reclaim_enqueue_failed`) and the account is found again next minute; a

@@ -566,6 +566,124 @@ describe('Instagram webhook — routes 16–17', () => {
       ).toEqual(new Set(accounts.map((connected) => connected.channelAccountPublicId)));
     });
 
+    describe('a delivery of 1,000 entries of one account (fix-webhook-intake-load, TB-28)', () => {
+      const ENTRY_COUNT = 1000;
+
+      /** Entry `index`: a comment (even) or a DM (odd) of the contact, one item each, as Meta batches them. */
+      function manyEntriesBody(): string {
+        return JSON.stringify({
+          object: 'instagram',
+          entry: Array.from({ length: ENTRY_COUNT }, (_, index) =>
+            index % 2 === 0
+              ? {
+                  id: account.instagramUserId,
+                  time: ENTRY_TIME_SECONDS,
+                  changes: [
+                    {
+                      field: 'comments',
+                      value: {
+                        id: `1810000000${String(index).padStart(5, '0')}`,
+                        from: { id: TEST_CONTACT_INSTAGRAM_USER_ID, username: 'acme_customer' },
+                        text: 'Price please?',
+                      },
+                    },
+                  ],
+                }
+              : {
+                  id: account.instagramUserId,
+                  time: ENTRY_TIME_SECONDS,
+                  messaging: [
+                    {
+                      sender: { id: TEST_CONTACT_INSTAGRAM_USER_ID },
+                      recipient: { id: account.instagramUserId },
+                      timestamp: ITEM_TIME_MILLISECONDS,
+                      message: { mid: `m_many_${index}`, text: 'hello' },
+                    },
+                  ],
+                },
+          ),
+        });
+      }
+
+      /** The event key entry `index` of {@link manyEntriesBody} carries. */
+      function manyEntriesKey(index: number): string {
+        return index % 2 === 0
+          ? `comment:1810000000${String(index).padStart(5, '0')}`
+          : `message:m_many_${index}`;
+      }
+
+      it('stores all 1,000 events once, in delivery order, in at most 4 store units, and answers OK fast', async () => {
+        const eventService = app.appDomain.instagramWebhookEventService;
+        const store = vi.spyOn(eventService, 'recordReceivedEvents');
+        try {
+          const startedAt = performance.now();
+          const response = await deliver({ rawBody: manyEntriesBody() });
+          const elapsedMilliseconds = performance.now() - startedAt;
+
+          expect(response.statusCode).toBe(200);
+          // One store unit (its key insert and its event insert) per batch of up to 250 events —
+          // not one per entry (1,000 before the fix).
+          expect(store.mock.calls.length).toBeLessThanOrEqual(4);
+          expect(elapsedMilliseconds).toBeLessThan(5000);
+          const events = await storedEvents(team.organization.id);
+          expect(events).toHaveLength(ENTRY_COUNT);
+          expect(events.map((event) => event.event_key)).toEqual(
+            Array.from({ length: ENTRY_COUNT }, (_, index) => manyEntriesKey(index)),
+          );
+          expect(new Set(events.map((event) => event.status))).toEqual(new Set(['received']));
+        } finally {
+          store.mockRestore();
+        }
+      });
+
+      it('the same delivery again stores nothing new and answers OK', async () => {
+        const rawBody = manyEntriesBody();
+
+        expect((await deliver({ rawBody })).statusCode).toBe(200);
+        const repeat = await deliver({ rawBody });
+
+        expect(repeat.statusCode).toBe(200);
+        expect(await storedEvents(team.organization.id)).toHaveLength(ENTRY_COUNT);
+      });
+    });
+
+    it('one entry the database refuses inside an account’s batch: the account’s other entries stored, 500 (D53, fix-webhook-intake-load)', async () => {
+      const commentEntry = (commentId: string) => ({
+        id: account.instagramUserId,
+        time: ENTRY_TIME_SECONDS,
+        changes: [
+          {
+            field: 'comments',
+            value: { id: commentId, from: { id: TEST_CONTACT_INSTAGRAM_USER_ID }, text: 'Hi' },
+          },
+        ],
+      });
+      const rawBody = JSON.stringify({
+        object: 'instagram',
+        entry: [commentEntry('1800005'), commentEntry('1800006'), commentEntry('1800007')],
+      });
+      const eventService = app.appDomain.instagramWebhookEventService;
+      const recordReceivedEvents = eventService.recordReceivedEvents.bind(eventService);
+      const store = vi
+        .spyOn(eventService, 'recordReceivedEvents')
+        .mockImplementation(async (input) => {
+          if (input.events.some((event) => event.eventKey === 'comment:1800006')) {
+            throw new Error('the database refused this insert');
+          }
+          return recordReceivedEvents(input);
+        });
+      try {
+        const response = await deliver({ rawBody });
+
+        expect(response.statusCode).toBe(500);
+        expect(
+          (await storedEvents(team.organization.id)).map(({ event_key }) => event_key),
+        ).toEqual(['comment:1800005', 'comment:1800007']);
+      } finally {
+        store.mockRestore();
+      }
+    });
+
     it('a repeat delivery stores nothing new and still answers OK', async () => {
       const rawBody = deliveryBody();
 

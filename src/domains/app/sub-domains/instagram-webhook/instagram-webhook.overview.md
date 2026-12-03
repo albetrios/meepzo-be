@@ -84,7 +84,9 @@ service.
   score, so among themselves they order by job id, accepted), so a steady stream of DM and Live
   intake (priority 1) cannot starve comments; only the priority-5 band of the prioritized set is read
   (`ZRANGEBYSCORE` 5·2^32 to 6·2^32, add order), up to the first job younger than the cut-off; a
-  flooded account's comment jobs (priority 10) are left alone (P-D12); a raise is logged by job id, a
+  flooded account's comment jobs (priority 10) wait `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES`
+  (10), then go to the tail of priority 1, behind the DM jobs already waiting (fix-webhook-intake-load
+  P-D7–P-D9, narrowing P-D12, under which they waited without end); a raise is logged by job id, a
   failed one logged and skipped, and a job that vanished or a worker took before its raise is a skip
   (debug), never a failure or a raise (P-D13) — fix-instagram-pipeline-tuning T3, P-D7, WC-2) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
@@ -138,7 +140,11 @@ service.
 - **The UI sheds first** (S10, P97): route 61 is `overloadShedLast` — the overload guard sheds it
   only at twice each threshold (`OVERLOAD_SHED_LAST_FACTOR`). No pool of its own (WH2): the API and
   the workers already run in separate processes.
-- **Saved once, before the answer; saved only** (WH9, P32): per entry one unit of work in the
+- **Saved once, before the answer; saved only** (WH9, P32): one account's entries of a delivery in
+  batches of up to 250 events (`INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS`, fix-webhook-intake-load — one
+  organization lookup, one unit and one multi-row key and event insert per batch, so a 1,000-entry
+  delivery of one account answers in about a second, not a minute; a batch that fails with a data
+  error is stored again entry by entry, P-D4); per batch one unit of work in the
   organization's `PRINCIPAL_SCOPE.VERIFIED` scope whose first statement caps each statement at 3 s
   (`statement_timeout`); the account's state; every item classified; a read receipt without its
   message id and our own echoes dropped; then 5.B's store function — the 8-day replay guard, the keys
@@ -179,7 +185,7 @@ service.
 - **No audit entry, no `*_by_user_id`** — nobody signed in acts here (WH6, K6, K9); logs carry ids,
   kinds, keys, statuses and counts, never a payload or message text.
 - **The intake hook** (WH5, S25): the app container wires `enqueueInstagramWebhookIntake` into
-  `InstagramWebhookService`; after each entry's commit one intake job per kind group that got
+  `InstagramWebhookService`; after each batch's commit one intake job per kind group that got
   `received` events is added; the rows stay `received` (no `queued` update); a failed add is only
   logged (the stuck-event pick-up takes over).
 - **Intake decides and saves, never sends** (WH12, AC-16.7): each event's writes are **one
@@ -291,7 +297,7 @@ stateDiagram-v2
   5 s) while only that group of that account waits; the 5th failure marks the event `failed` with
   `next_attempt_at`, a refusal at once without (a code, never payload text); an Instagram outage
   never pauses it; a lost job is re-added by the every-minute pick-up, which also raises a comment
-  intake job at priority 5 waiting over 2 minutes to priority 1 (never a flooded account's priority-10
-  job, P-D12) (a raise Redis refuses keeps the job's priority
+  intake job at priority 5 waiting over 2 minutes to priority 1 (a flooded account's priority-10 job
+  after 10 minutes, to the tail — fix-webhook-intake-load) (a raise Redis refuses keeps the job's priority
   until the next minute). Nobody is told about a failed event — it shows
   in route 62 (D13).

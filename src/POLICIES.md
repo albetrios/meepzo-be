@@ -307,11 +307,21 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 2 minutes
 - **Source**: [src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts](src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts) (domain-local constant)
-- **Rationale**: Intake runs chat and Live events at priority 1 and comments at 5 (10 for a flooded account or a past-comments read, `INSTAGRAM_INTAKE_PRIORITY`), so taps and typed answers never wait behind comments — but a steady stream of DM intake jobs could leave a comment job waiting for minutes (fix-instagram-pipeline-tuning T3, P-D7). The every-minute stuck-event pick-up raises a waiting comment intake job at the comments' normal priority (5) added longer ago than this to priority 1, at the head of that priority — never a flooded account's or past-comments job at 10, which is the flood protection that keeps one busy account from crowding out the others (P-D12): DMs still go first under normal load, and a comment waits at most about this long plus one pick-up minute behind a DM flood.
+- **Rationale**: Intake runs chat and Live events at priority 1 and comments at 5 (10 for a flooded account or a past-comments read, `INSTAGRAM_INTAKE_PRIORITY`), so taps and typed answers never wait behind comments — but a steady stream of DM intake jobs could leave a comment job waiting for minutes (fix-instagram-pipeline-tuning T3, P-D7). The every-minute stuck-event pick-up raises a waiting comment intake job at the comments' normal priority (5) added longer ago than this to priority 1, at the head of that priority — a flooded account's or past-comments job at 10 only after `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES` (the flood protection, P-D12 as narrowed by fix-webhook-intake-load): DMs still go first under normal load, and a comment waits at most about this long plus one pick-up minute behind a DM flood.
 - **Consequences of change**:
   - Decreasing → comments jump ahead of DMs sooner; under a flood more comment jobs (each up to `INSTAGRAM_WEBHOOK_EVENTS_PER_JOB` events) run before waiting DMs.
   - Increasing → comments wait longer behind a DM stream before the pick-up raises them.
 - **Last reviewed**: 2026-12-01
+
+## INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES
+
+- **Value**: 10 minutes
+- **Source**: [src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts](src/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.ts) (domain-local constant)
+- **Rationale**: A flooded account's comment intake jobs (more than `INSTAGRAM_INTAKE_ACCOUNT_SOFT_LIMIT` waiting) and a past-comments read's run at the lowest priority (10) so one busy account never crowds out the others. BullMQ always takes the lowest priority number first, so under a steady DM stream (priority 1) those jobs were never taken — fake test 3 Dec: 17–26 minutes with no attempt while 1,700 DMs a 5 minutes went through — and their comments could miss Meta's 7-day private-reply window (fix-webhook-intake-load P-D7, narrowing fix-instagram-pipeline-tuning P-D12). The every-minute pick-up raises such a job waiting longer than this to priority 1 at the **tail** (`lifo: false`): it goes after the DM jobs already waiting (at most one per account and kind — the deduplication) and before any added later, so the wait is bounded and no waiting DM is delayed. Each raised job handles `INSTAGRAM_WEBHOOK_EVENTS_PER_JOB` (25) events in each of the account's 4 comment slots — about 100 comments per ~11 minutes under a full DM stream, at once when the queue is idle.
+- **Consequences of change**:
+  - Decreasing → a flood's comments catch up sooner; the flood protection holds for a shorter time.
+  - Increasing → a flooded account's comments wait longer behind DMs and normal comments (at the old "never", they could wait without end).
+- **Last reviewed**: 2026-12-03
 
 ## INSTAGRAM_WEBHOOK_EVENTS_PER_JOB
 
@@ -347,11 +357,21 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 8 accounts
 - **Source**: [src/shared/constants/instagram.constants.ts](src/shared/constants/instagram.constants.ts)
-- **Rationale**: How many accounts' entries of one Meta delivery the receiver (route 61) stores at once (feat-instagram-dm-sending WH9, WH2; P253). Meta batches up to 1,000 updates across accounts; stored one after another, a few slow units (each capped at `INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS`) would pass Meta's answer budget and the whole batch would come again. One account's entries still go in delivery order.
+- **Rationale**: How many accounts' entries of one Meta delivery the receiver (route 61) stores at once (feat-instagram-dm-sending WH9, WH2; P253). Meta batches up to 1,000 updates across accounts; stored one after another, a few slow units (each capped at `INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS`) would pass Meta's answer budget and the whole batch would come again. One account's entries still go in delivery order, in batches of `INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS` (fix-webhook-intake-load).
 - **Consequences of change**:
   - Decreasing → a large multi-account batch takes longer to answer; at 1 the old serial store.
   - Increasing → one delivery holds more connections of the HTTP pool (`DATABASE_POOL_MAX`) at once, less headroom for the UI and other deliveries.
 - **Last reviewed**: 2026-11-25
+
+## INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS
+
+- **Value**: 250 events
+- **Source**: [src/shared/constants/instagram.constants.ts](src/shared/constants/instagram.constants.ts)
+- **Rationale**: Meta batches up to 1,000 updates in one webhook delivery, often all of one account. Stored one entry at a time (one organization lookup and one unit each, ~10 round trips), a 1,000-entry delivery of one account took ~60 s under load (fake test TB-28) — far past Meta's ~20 s, so it delivered again. The receiver now stores one account's consecutive entries in batches of up to this many items: one lookup, one unit, one multi-row key insert (`ON CONFLICT DO NOTHING`, every event still once) and one multi-row event insert per batch — 1,000 entries are 4 units, about a second (fix-webhook-intake-load P-D1, P-D5). Order holds: one batch's insert takes its ids in delivery order, and one account's batches run one after another. A batch that fails with a data error is stored again entry by entry (P-D4), so one refused entry costs only itself.
+- **Consequences of change**:
+  - Decreasing → more units per big delivery (slower answer), a refused entry's retry touches fewer entries.
+  - Increasing → larger inserts per unit (closer to `INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS` and Postgres' bind-parameter limit); a timeout fails more entries at once.
+- **Last reviewed**: 2026-12-03
 
 ## INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS
 

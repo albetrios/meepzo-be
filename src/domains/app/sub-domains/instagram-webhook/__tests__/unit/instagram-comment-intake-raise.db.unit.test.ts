@@ -8,6 +8,7 @@ import {
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES,
+  INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES,
   INSTAGRAM_INTAKE_LOW_PRIORITY,
   INSTAGRAM_INTAKE_PRIORITY,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
@@ -23,10 +24,11 @@ import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains
  * The aged comment intake raise (fix-instagram-pipeline-tuning T3, P-D7, WC-2) against the real
  * intake queue in this worker's Redis namespace: a comment intake job waiting longer than
  * `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` (2) at the comments' normal priority (5) goes to the
- * messages' priority (1); a younger one, a flooded account's (priority 10, P-D12), a DM or Live job
- * and a comment job already at 1 keep theirs; a job that cannot be loaded is logged
- * by id and skipped. Only the priority-5 band is read, in add order, up to the first job younger
- * than the cut-off; a job that vanished or a worker took between the read and its raise is a skip,
+ * messages' priority (1) at its head; a flooded account's (priority 10) waiting longer than
+ * `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES` (10) goes to priority 1 at its tail, behind the
+ * waiting DMs (fix-webhook-intake-load, narrowing P-D12); a younger one, a DM or Live job and a
+ * comment job already at 1 keep theirs; a job that cannot be loaded is logged by id and skipped.
+ * Each band is read in add order, up to the first job younger than its cut-off; a job that vanished or a worker took between the read and its raise is a skip,
  * never a failed or a counted raise (P-D13).
  */
 
@@ -119,7 +121,7 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     info.mockRestore();
   });
 
-  it('leaves an aged priority-10 comment job (a flooded account) at its priority (P-D12)', async () => {
+  it('leaves a priority-10 comment job (a flooded account) under 10 minutes at its priority (P-D12, fix-webhook-intake-load P-D9)', async () => {
     const flooded = await addIntakeJob({
       intakeKind: 'comments',
       ageMinutes: 5,
@@ -132,6 +134,40 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
     expect(await priorityOf(flooded)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
     expect(await priorityOf(normal)).toBe(1);
+  });
+
+  it('raises a priority-10 comment job waiting over 10 minutes to priority 1 behind the waiting DM jobs; a 9-minute one stays (fix-webhook-intake-load, P-D8)', async () => {
+    const message = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 1 });
+    const flooded = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 11,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const pastComments = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 30,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const floodedYoung = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 9,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
+    });
+    const normal = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
+
+    expect(result).toEqual({ raisedCount: 3, failedRaiseCount: 0 });
+    expect(await priorityOf(flooded)).toBe(1);
+    expect(await priorityOf(floodedYoung)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
+    expect(await priorityOf(normal)).toBe(1);
+    expect(await priorityOf(pastComments)).toBe(1);
+    // The take order: the normal comment at the head of 1 (lifo), the DM already waiting, then the
+    // flooded ones at the tail of 1 in their add order — never ahead of a waiting DM.
+    const client = await queue.getBackend().client;
+    const order = await client.zrange(queue.toKey('prioritized'), 0, -1);
+    expect(order).toEqual([normal, message, flooded, pastComments, floodedYoung]);
+    expect(INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES).toBe(10);
   });
 
   it('counts a raised job once: the next minute finds it at 1 and leaves it', async () => {
@@ -252,7 +288,7 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     debug.mockRestore();
   });
 
-  it('reads only the priority-5 band, in add order, and stops at the first job younger than the cut-off (P-D13)', async () => {
+  it('reads each band in add order and stops at the first job younger than its cut-off (P-D13; the priority-10 band since fix-webhook-intake-load)', async () => {
     const tag = await addTagIntakeJob();
     const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
     const young = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 1 });
@@ -269,9 +305,9 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
 
     expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
-    // Loaded: the aged job and the young one it stopped at — never the tag job, the job behind the
-    // young one, or the priority-10 band.
-    expect(getJob.mock.calls.map(([jobId]) => jobId)).toEqual([aged, young]);
+    // Loaded: the aged job and the young one it stopped at, then the priority-10 band's first job
+    // (9 minutes, under its 10) — never the tag job or the job behind the young one.
+    expect(getJob.mock.calls.map(([jobId]) => jobId)).toEqual([aged, young, flooded]);
     expect(await priorityOf(aged)).toBe(1);
     expect(await priorityOf(young)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
     expect(await priorityOf(behindYoung)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);

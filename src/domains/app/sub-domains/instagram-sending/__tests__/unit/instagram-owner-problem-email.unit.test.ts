@@ -62,6 +62,30 @@ describe('owner problem emails and month lines (R53)', () => {
     ).toEqual(['message_access_off', 'plan_ended', 'plan_switch_off', 'connection_stopped']);
   });
 
+  it('tells a ladder of back-to-back stops of one group an hour after its first start (fix-stop-history-replace AC-3)', () => {
+    // 15 minutes, then 30 (each ended the moment the next started), then 60 still on.
+    const told = decideOwnerProblems({
+      stops: [stop('too_fast', 70, 55), stop('too_fast', 55, 25), stop('too_fast', 25)],
+      now,
+    });
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'long_stop', dueAt: at(10) });
+    // Back-to-back but all over before the hour: none, as for one short stop.
+    expect(
+      decideOwnerProblems({
+        stops: [stop('too_fast', 90, 75), stop('too_fast', 75, 40)],
+        now,
+      }),
+    ).toEqual([]);
+    // Another group does not join: an instagram_down row right after is its own stop.
+    expect(
+      decideOwnerProblems({
+        stops: [stop('too_fast', 70, 50), stop('instagram_down', 50)],
+        now,
+      }),
+    ).toEqual([]);
+  });
+
   it('decides the highest month line only', () => {
     expect(decideMessageMonthLine({ used: 799, limit: 1000 })).toBeNull();
     expect(decideMessageMonthLine({ used: 800, limit: 1000 })).toBe(80);

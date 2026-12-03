@@ -507,10 +507,13 @@ export class InstagramSendLaneService
    * now holds — a lane already holding a stronger stop keeps it.
    *
    * @remarks
-   * Algorithm: one unit — the guarded stop update, then one history row (lane `all` when every lane
-   * took it, else one per lane that did). Failure modes: none of its own. Side effects: the lane and
-   * history rows. Notes: the stop groups' rules (which answer stops what, for how long) are the send
-   * core's (ROUTE row R42).
+   * Algorithm: one unit — the guarded stop update; then the open history rows of the same group on
+   * the lanes that took it (and `all` when every lane did) ended now, `test` — a send's answer
+   * replaced them (fix-stop-history-replace P-D1); then one history row (lane `all` when every lane
+   * took it, else one per lane that did), starting the moment the old ones ended. Failure modes: none
+   * of its own. Side effects: the lane and history rows. Notes: the stop groups' rules (which answer
+   * stops what, for how long) are the send core's (ROUTE row R42); a stronger group replacing a
+   * weaker one leaves the weaker row open, as before (P-D4).
    */
   async startLaneStop({
     scope,
@@ -535,8 +538,17 @@ export class InstagramSendLaneService
           errorCode,
           errorSubcode,
         });
-        const historyLanes =
-          stopped.length === INSTAGRAM_SEND_LANES.length ? (['all'] as const) : stopped;
+        const isEveryLane = stopped.length === INSTAGRAM_SEND_LANES.length;
+        const historyLanes = isEveryLane ? (['all'] as const) : stopped;
+        // The next stop of the same group on these lanes (the ladder's next step) replaces their
+        // open row: it ends now, when the new row starts (fix-stop-history-replace P-D1). An `all`
+        // row ends only when every lane took the new stop — else it still holds the other lanes.
+        await this.stopRepository.endOpenStops({
+          ...key,
+          reasons: [reason],
+          lanes: isEveryLane ? ['all', ...stopped] : stopped,
+          endedBy: INSTAGRAM_SEND_STOP_ENDED_BY.TEST,
+        });
         for (const lane of historyLanes) {
           await this.stopRepository.insertStop({
             ...key,

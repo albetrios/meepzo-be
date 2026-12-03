@@ -89,16 +89,23 @@ export class InstagramSendStopRepository {
     return row;
   }
 
-  /** Ends the account's open stops of these reasons; returns how many it ended. */
+  /**
+   * Ends the account's open stops of these reasons — of these history lanes only when `lanes` is
+   * given (a stop replaced by the next of its group, fix-stop-history-replace) — and returns how many
+   * it ended. `ended_at` is the unit's `now()`, so a row inserted after it in the same unit starts
+   * exactly when this one ended.
+   */
   async endOpenStops({
     reasons,
+    lanes,
     endedBy,
     ...key
   }: ChannelAccountKey & {
     reasons: readonly InstagramSendStopHistoryReason[];
+    lanes?: readonly InstagramSendStopLane[];
     endedBy: InstagramSendStopEndedBy;
   }): Promise<number> {
-    if (reasons.length === 0) return 0;
+    if (reasons.length === 0 || lanes?.length === 0) return 0;
     const rows = await this.db()
       .update(instagram_send_stops)
       .set({
@@ -110,6 +117,7 @@ export class InstagramSendStopRepository {
           this.keyOf(key),
           isNull(instagram_send_stops.ended_at),
           inArray(instagram_send_stops.reason, [...reasons]),
+          lanes === undefined ? undefined : inArray(instagram_send_stops.lane, [...lanes]),
         ),
       )
       .returning({ id: instagram_send_stops.id });

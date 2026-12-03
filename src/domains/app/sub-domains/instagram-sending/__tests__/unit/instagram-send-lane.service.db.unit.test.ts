@@ -18,6 +18,30 @@ import {
   readStopRows,
 } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
 import { entitlementSnapshotOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
+
+/** The account's stop history with its times, oldest first. */
+function readStopHistory(channelAccountId: number) {
+  return operatorQuery<
+    Array<{
+      lane: string;
+      reason: string;
+      started_at: Date;
+      ended_at: Date | null;
+      ended_by: string | null;
+    }>
+  >`
+    SELECT lane, reason, started_at, ended_at, ended_by FROM app.instagram_send_stops
+    WHERE channel_account_id = ${channelAccountId} ORDER BY id`;
+}
+
+/** The account's lanes' stop group and count, slow first. */
+function readLaneStopCounts(channelAccountId: number) {
+  return operatorQuery<Array<{ lane: string; stop_reason: string | null; stop_count: number }>>`
+    SELECT lane, stop_reason, stop_count FROM app.instagram_send_lanes
+    WHERE channel_account_id = ${channelAccountId}
+    ORDER BY array_position(ARRAY['slow', 'reply', 'fast', 'broadcast']::varchar[], lane)`;
+}
 
 /**
  * The lanes and their stops in the database (feat-instagram-dm-sending routes-final § 6.A SNC10):
@@ -97,6 +121,99 @@ describe('InstagramSendLaneService (database)', () => {
     expect((await readStopRows(target.channelAccountId)).map((row) => row.reason)).toEqual([
       'too_fast',
       'blocked',
+    ]);
+  });
+
+  it('ends a lane’s open stop row when the next stop of its group starts (fix-stop-history-replace AC-1)', async () => {
+    await service.startLaneStop({
+      ...target,
+      lanes: ['broadcast', 'fast'],
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 15 * 60_000),
+    });
+    // Another group on another lane is not the same stop — it stays open.
+    await service.startLaneStop({
+      ...target,
+      lanes: ['slow'],
+      reason: 'instagram_down',
+      stopUntil: new Date(Date.now() + 5 * 60_000),
+    });
+    // The ladder's next step (a failed test): the same group again on the same lanes.
+    await service.startLaneStop({
+      ...target,
+      lanes: ['broadcast', 'fast'],
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 30 * 60_000),
+    });
+
+    const rows = await readStopHistory(target.channelAccountId);
+    expect(rows.map(({ lane, reason, ended_by }) => [lane, reason, ended_by])).toEqual([
+      ['broadcast', 'too_fast', 'test'],
+      ['fast', 'too_fast', 'test'],
+      ['slow', 'instagram_down', null],
+      ['broadcast', 'too_fast', null],
+      ['fast', 'too_fast', null],
+    ]);
+    // Ended the moment the next one started.
+    expect(rows[0]?.ended_at).toEqual(rows[3]?.started_at);
+    expect(rows[1]?.ended_at).toEqual(rows[4]?.started_at);
+    // The ladder still counts on the lane row.
+    expect(
+      (await readLaneStopCounts(target.channelAccountId)).filter(
+        (lane) => lane.stop_reason === 'too_fast',
+      ),
+    ).toEqual([
+      { lane: 'fast', stop_reason: 'too_fast', stop_count: 2 },
+      { lane: 'broadcast', stop_reason: 'too_fast', stop_count: 2 },
+    ]);
+  });
+
+  it('an every-lane stop of the group ends the earlier all and lane rows; a some-lanes one leaves all open (AC-2)', async () => {
+    await service.startLaneStop({
+      ...target,
+      lanes: ['fast'],
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 15 * 60_000),
+    });
+    await service.startLaneStop({
+      ...target,
+      lanes: 'all',
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 30 * 60_000),
+    });
+    let rows = await readStopHistory(target.channelAccountId);
+    expect(rows.map(({ lane, ended_by }) => [lane, ended_by])).toEqual([
+      ['fast', 'test'],
+      ['all', null],
+    ]);
+
+    // A stop on some lanes only: their own rows open, the `all` row still holds the others.
+    await service.startLaneStop({
+      ...target,
+      lanes: ['reply'],
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 60 * 60_000),
+    });
+    rows = await readStopHistory(target.channelAccountId);
+    expect(rows.map(({ lane, ended_by }) => [lane, ended_by])).toEqual([
+      ['fast', 'test'],
+      ['all', null],
+      ['reply', null],
+    ]);
+
+    // Every lane again: the `all` row and the reply row end; one open row is left.
+    await service.startLaneStop({
+      ...target,
+      lanes: 'all',
+      reason: 'too_fast',
+      stopUntil: new Date(Date.now() + 60 * 60_000),
+    });
+    rows = await readStopHistory(target.channelAccountId);
+    expect(rows.map(({ lane, ended_by }) => [lane, ended_by])).toEqual([
+      ['fast', 'test'],
+      ['all', 'test'],
+      ['reply', 'test'],
+      ['all', null],
     ]);
   });
 

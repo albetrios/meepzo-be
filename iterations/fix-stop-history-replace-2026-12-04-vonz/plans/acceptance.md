@@ -1,0 +1,10 @@
+# Acceptance — fix-stop-history-replace-2026-12-04-vonz
+
+Brief mode: each item is a `BRIEF.md` acceptance criterion. Result and Evidence are filled at Close.
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 — a lane's second stop of the same group ends the first row at the new row's start (`test`); the new row open; `stop_count` 2. Red today, green with the fix | `intake-files/BRIEF.md` (Acceptance, item 1) | pass | new case "ends a lane’s open stop row when the next stop of its group starts (fix-stop-history-replace AC-1)" in `instagram-send-lane.service.db.unit.test.ts`: red on the old code (both `too_fast` rows of each lane open), green with the fix — the first rows ended `test` at the new rows' `started_at`, `stop_count` 2 ([AS-BUILT](../AS-BUILT.md) › Verification 1–2) |
+| AC-2 — an `all` re-stop ends the earlier `all` row and the lanes' own rows; another group's row and an `all` row against a some-lanes stop stay open | `intake-files/BRIEF.md` (item 2) | pass | new case "an every-lane stop of the group ends the earlier all and lane rows; a some-lanes one leaves all open (AC-2)": red on the old code, green with the fix; the `instagram_down` row in AC-1's case stays open (Verification 1–2) |
+| AC-3 — the `long_stop` email: a 15 + 30 + still-on ladder is told an hour after the first start; a stop that ended before its hour, alone, sends none | `intake-files/BRIEF.md` (item 3) | pass | new case "tells a ladder of back-to-back stops of one group an hour after its first start (AC-3)" in `instagram-owner-problem-email.unit.test.ts`: red on the old code (no `long_stop`), green with the fix; the existing "ended before its hour sends none" case still green (Verification 1–2) |
+| AC-4 — the nearby instagram-sending tests green; lint, typecheck and the one-options-object rule pass | `intake-files/BRIEF.md` (item 4) | pass | nearby unit files 11 / 11 (163 tests), integration and e2e files 9 / 9 (133 tests); `pnpm lint`, `pnpm typecheck`, `pnpm tsdoc:check`, object-params 2 / 2 clean (Verification 3–5) |

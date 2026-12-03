@@ -21,7 +21,9 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
  * started, its planned end, and when and by what it ended (`time` · `test` · `owner` · `team`).
  *
  * @remarks
- * - Written in the commit that starts the stop; its end sets `ended_at` and `ended_by` together.
+ * - Written in the commit that starts the stop; its end sets `ended_at` and `ended_by` together. The
+ *   next stop of the same group on a lane ends that lane's open row as it starts (`test`,
+ *   fix-stop-history-replace).
  *   Route 63 shows each lane's current stop from the lane row; this history serves the team and the
  *   "stop over 1 hour" email (WC-57).
  * - A plain table, deleted after 90 days by the hourly, time-budgeted clean-up (WC-53, P92).

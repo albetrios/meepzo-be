@@ -86,7 +86,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   or `stopped` is never touched, so nothing is woken earlier than its turn; it logs and never throws.
   `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
-  `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
+  `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53). The next stop of the same group on a
+  lane (the ladder's next step) ends that lane's open row the moment its own row starts (`test`), so a lane holds at
+  most one open row per group; the owners' `long_stop` email reads touching rows of one group as one stop
+  (fix-stop-history-replace).
 - `instagram-send-minute-count.schema.ts` / `.repository.ts` — gate 2's minute counts per account and group.
 - `message-month-count.schema.ts` / `.repository.ts` / `.service.ts` / `.cache.ts` — `app.message_month_counts`
   (shared, P43): per organization, month of its time zone and 16 slots — with `BILLING_PERIOD_COUNTERS_ENABLED`,

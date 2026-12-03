@@ -60,6 +60,41 @@ function kindOfStop(reason: string): OwnerProblemKind | null {
   return OWNER_PROBLEM_KIND_BY_STOP_REASON[reason] ?? 'long_stop';
 }
 
+/**
+ * The stops with each row's end read as the end of the one stop it belongs to: rows of one account
+ * and reason that touch or overlap are one stop — a stop replaced by the next of its group ends the
+ * moment the next starts (fix-stop-history-replace P-D5), so a 15 → 30 → 60 ladder is still one
+ * stop "over 1 hour", as when its rows all ended together.
+ */
+function withJoinedStopEnds(
+  stops: readonly InstagramSendStopAcrossRow[],
+): InstagramSendStopAcrossRow[] {
+  const ordered = [...stops].sort(
+    (left, right) => left.startedAt.getTime() - right.startedAt.getTime(),
+  );
+  const openJoin = new Map<string, { rows: InstagramSendStopAcrossRow[]; endsAt: number }>();
+  const joins: Array<{ rows: InstagramSendStopAcrossRow[]; endsAt: number }> = [];
+  for (const stop of ordered) {
+    const key = `${stop.channelAccountPublicId}:${stop.reason}`;
+    const endsAt = stop.endedAt === null ? Number.POSITIVE_INFINITY : stop.endedAt.getTime();
+    const join = openJoin.get(key);
+    if (join !== undefined && join.endsAt >= stop.startedAt.getTime()) {
+      join.rows.push(stop);
+      join.endsAt = Math.max(join.endsAt, endsAt);
+      continue;
+    }
+    const next = { rows: [stop], endsAt };
+    openJoin.set(key, next);
+    joins.push(next);
+  }
+  return joins.flatMap(({ rows, endsAt }) =>
+    rows.map((stop) => ({
+      ...stop,
+      endedAt: endsAt === Number.POSITIVE_INFINITY ? null : new Date(endsAt),
+    })),
+  );
+}
+
 /** One stop's problem when it came due by `now` and was not over before then; else `null`. */
 function dueProblemOf({
   stop,
@@ -91,9 +126,10 @@ function dueProblemOf({
  * - **Algorithm:** a stop's kind ({@link OWNER_PROBLEM_KIND_BY_STOP_REASON}; any other reason is a
  *   `long_stop`; `login_expired` and `plan_limit` are told elsewhere); it comes due at its start
  *   (a `long_stop` an hour later) and counts only when it was still on then (a stop that ended
- *   before its email was due sends none). Per account and kind, in due order, a due stop is told
- *   when no told one came due in the 6 hours before it — one email of a kind per account per
- *   6 hours. Only those due within the last 6 hours are returned (older ones were told by earlier
+ *   before its email was due sends none — rows of one account and reason that touch or overlap
+ *   are one stop and share its end, {@link withJoinedStopEnds}). Per account and kind, in due
+ *   order, a due stop is told when no told one came due in the 6 hours before it — one email of a
+ *   kind per account per 6 hours. Only those due within the last 6 hours are returned (older ones were told by earlier
  *   runs; they still hold their window).
  * - **Failure modes:** none.
  * - **Side effects:** none.
@@ -107,7 +143,7 @@ export function decideOwnerProblems({
   now: Date;
 }): OwnerProblemToTell[] {
   const windowMilliseconds = OWNER_PROBLEM_EMAIL_EVERY_HOURS * MILLISECONDS_PER_HOUR;
-  const due = stops
+  const due = withJoinedStopEnds(stops)
     .map((stop) => dueProblemOf({ stop, now }))
     .filter((problem): problem is OwnerProblemToTell => problem !== null);
   due.sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime());

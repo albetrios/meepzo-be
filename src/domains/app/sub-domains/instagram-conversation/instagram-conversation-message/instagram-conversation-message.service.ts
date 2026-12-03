@@ -16,6 +16,7 @@ import {
 } from '@/shared/errors/index.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import type { InstagramAccountExtensionService } from '@/domains/app/sub-domains/instagram-account/instagram-account-extension.service.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import {
   assertTeamOrganization,
@@ -191,6 +192,11 @@ export interface InstagramConversationMessageServiceDependencies {
    * team response add to the account's day in the commit that stores them; absent → nothing.
    */
   dayCounts?: AnalyticsDayCountPort | undefined;
+  /**
+   * The account's routing fact (fix-loose-ends R2, never-silent D-1): a team reply Meta refuses with
+   * 100 / 2534037 records it, as the send core's refusals do; absent → nothing.
+   */
+  routingPort?: Pick<InstagramAccountExtensionService, 'recordRoutingOwnedElsewhere'> | undefined;
 }
 
 /** `404 instagram_conversation_not_found` (2.9). */
@@ -1718,6 +1724,10 @@ export class InstagramConversationMessageService implements InstagramConversatio
     if (reading.group === 'access_off') {
       return { group: reading.group, error: sendingStoppedError('access_off') };
     }
+    if (reading.group === 'conversation_owned_elsewhere') {
+      await this.recordRoutingOwnedElsewhere({ scope, access });
+      return { group: reading.group, error: null };
+    }
     if (UNAVAILABLE_GROUPS.has(reading.group)) {
       const retryAfterSeconds =
         reading.retryAfterMilliseconds === null
@@ -1726,6 +1736,33 @@ export class InstagramConversationMessageService implements InstagramConversatio
       return { group: reading.group, error: instagramUnavailableError(retryAfterSeconds) };
     }
     return { group: reading.group, error: null };
+  }
+
+  /**
+   * The account's routing fact after Meta refused a team reply with 100 / 2534037 (fix-loose-ends
+   * R2): best effort — a failure is logged and the reply's answer stays as it was.
+   */
+  private async recordRoutingOwnedElsewhere({
+    scope,
+    access,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+  }): Promise<void> {
+    const routingPort = this.dependencies.routingPort;
+    if (routingPort === undefined) return;
+    try {
+      await routingPort.recordRoutingOwnedElsewhere({
+        scope,
+        channelAccount: access.channelAccount,
+        at: new Date(),
+      });
+    } catch (error) {
+      logger.warn(
+        { error, requestId: INBOX_REQUEST_ID },
+        'app.instagram_conversation.team_reply.routing_fact_failed',
+      );
+    }
   }
 
   /** `409 instagram_conversation_window_closed` unless her 24-hour window is open. */

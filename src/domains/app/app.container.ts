@@ -1388,6 +1388,8 @@ function createInstagramConversationServices({
     inboundFilePort,
     // Replies, our sent DMs and team responses on the account's day (feat-instagram-insights AN1).
     dayCounts: addAnalyticsDayCounts,
+    // A team reply refused with 2534037 records the routing fact (fix-loose-ends R2).
+    routingPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
   });
   return {
     instagramConversationService: new InstagramConversationService(

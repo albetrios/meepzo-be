@@ -660,8 +660,9 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     if (pick.key === null) {
       await this.finishAllTest({ allTest, outcome: 'none', context });
       // SN10, D19 — whatever `FAIR_SENDING_ENABLED` (fix-idle-lane-test-loop): an idle lane's test never
-      // pushes the stop back; it hands the test on at once and the next lane with a message takes it.
-      // Pushing it back let an empty broadcast lane hold a fast or slow lane's too fast stop forever.
+      // pushes the stop back; it ends the test, and the next lane with a message takes it — woken at
+      // once by the held-lane wake (flag on), or by its 30 s busy retry or the repair's late-lane pass
+      // (flag off). Pushing it back let an empty broadcast lane hold a fast or slow lane's stop forever.
       if (turn.isTest) await this.endTest({ target, access, lane, context });
       return { nextRunAt: pick.nextRunAt, isHeld: false, waitReason: pick.waitReason };
     }

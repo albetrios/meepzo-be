@@ -948,10 +948,16 @@ describe('InstagramSendCoreService (database)', () => {
             await waitingOpeningMessage();
             const slowEnd = (await laneRow(account, 'slow')).stop_until!.getTime();
             const broadcastEnd = (await laneRow(account, 'broadcast')).stop_until!.getTime();
+            const broadcastTurn = (await laneRow(account, 'broadcast')).turn_number;
             enqueued.length = 0;
+            woken = [];
 
             // The broadcast lane has nothing to send: it takes the test and hands it on.
             await turn('broadcast');
+            // It really took a turn (a stopped lane is claimed only for the test) and ended the test:
+            // with the flags on the test's end wakes the held slow lane, which has work.
+            expect((await laneRow(account, 'broadcast')).turn_number).toBe(broadcastTurn + 1);
+            expect(woken.map((ticket) => ticket.lane)).toEqual(isOn ? ['slow'] : []);
             expect((await laneRow(account, 'slow')).stop_until!.getTime()).toBe(slowEnd);
             expect((await laneRow(account, 'broadcast')).stop_until!.getTime()).toBe(broadcastEnd);
             expect(await laneRow(account, 'slow')).toMatchObject({

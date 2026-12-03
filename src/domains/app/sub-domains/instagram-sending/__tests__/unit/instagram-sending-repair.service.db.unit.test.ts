@@ -22,6 +22,7 @@ import {
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -269,6 +270,31 @@ describe('InstagramSendingRepairService (database)', () => {
     await service.repairLostTurns(context());
     expect(laneTickets).toEqual([]);
   });
+
+  /**
+   * fix-idle-lane-test-loop AC-7: a lane turn's end never re-tickets a stopped lane whose stop is
+   * over, so with the hardening flags off (production's default) the late-lane step is its one wake —
+   * idle or not; with them on it is left to the held-lane wake, which needs work.
+   */
+  it.each([false, true])(
+    're-adds a stopped lane whose stop ended over a minute ago, idle too, only with the hardening flags off (hardening flags on: %s)',
+    (isOn) =>
+      withHardeningFlags({
+        isOn,
+        run: async () => {
+          await operatorQuery`
+            UPDATE app.instagram_send_lanes SET state = 'stopped', stop_reason = 'too_fast',
+              stop_until = now() - interval '5 minutes', stop_count = 1, wait_reason = 'stop'
+            WHERE channel_account_id = ${account.channel_account_id} AND lane = 'broadcast'`;
+          await service.repairLostTurns(context());
+          expect(laneTickets.filter((ticket) => ticket.lane === 'broadcast')).toEqual(
+            isOn ? [] : [expect.objectContaining({ lane: 'broadcast' })],
+          );
+          // The repair only re-adds the turn; the lane stays stopped until a test ends the stop.
+          expect(await laneOf('broadcast')).toMatchObject({ state: 'stopped' });
+        },
+      }),
+  );
 
   it('expires a waiting opening DM 7 days minus 30 minutes after its comment, plan_limit behind the month limit, plan_downgrade behind a move down, never twice (WC-15, AC-17.13)', async () => {
     const old = new Date(Date.now() - 7 * DAY);

@@ -96,7 +96,10 @@ export interface InstagramAccountPickValues {
   profilePictureUrl: string | null;
   /** `business` · `creator`, or `null` — Meta does not serve it for our login (P120, fix-loose-ends R4). */
   accountType: string | null;
-  /** The private flag; `false` when Meta did not tell (P120). */
+  /**
+   * The private flag — `false` for a connected professional account, which cannot be private (P120,
+   * fix-is-private-fact).
+   */
   isPrivate: boolean;
   followersCount: number;
   followsCount: number;

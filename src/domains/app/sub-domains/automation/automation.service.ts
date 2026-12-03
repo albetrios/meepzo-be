@@ -702,8 +702,9 @@ export class AutomationService {
             automationId: stored.id,
             keywords: stored.keywords,
           })),
-          // Never fires under our login today: Meta does not serve `is_private` (fix-loose-ends R4,
-          // P120) — kept for a login that does.
+          // Never fires: a connected account is professional and cannot be private (P120,
+          // fix-is-private-fact). The real risk, a switch to a personal account, waits on owner
+          // test PT-1 to become a health problem (fix-is-private-fact B).
           ...(account.is_private &&
           AUTOMATION_COMMENT_TRIGGER_TYPES.includes(stored.trigger_type as AutomationTriggerType)
             ? [

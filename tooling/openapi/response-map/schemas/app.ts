@@ -201,7 +201,7 @@ export const channelAccountSchema = {
         is_private: {
           type: 'boolean',
           description:
-            'Not served by Meta for this login: false (a professional Instagram account is public)',
+            'Always false for a connected account: only professional (Business or Creator) accounts connect, and a professional Instagram account cannot be private. Meta serves no such field for this login',
         },
         followers_count: { type: 'integer' },
         profile_picture_url: { type: 'string', nullable: true },

@@ -35,9 +35,11 @@ export interface InstagramAccountExtensionOutput {
    */
   account_type: string | null;
   /**
-   * A private account gets no comment or mention webhooks — the editor warns (AC-2.12). Meta does
-   * not serve it for our login (fix-loose-ends R4, P120): always `false`, as a professional
-   * Instagram account is public.
+   * Always `false` for a connected account: only professional (Business or Creator) accounts connect,
+   * and Instagram does not let a professional account be private — it must first become a personal
+   * account (third-party guides; unverified on Meta's own help page, 2026-12-03). Meta serves no such
+   * field for our login (P120). An account switched to personal is a lost connection, not a private
+   * flag (fix-is-private-fact).
    */
   is_private: boolean;
   followers_count: number;

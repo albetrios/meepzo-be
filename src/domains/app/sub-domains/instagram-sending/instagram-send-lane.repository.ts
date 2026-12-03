@@ -177,9 +177,12 @@ export class InstagramSendLaneRepository {
 
   /**
    * Marks these lanes due at `dueAt` (never before now) with a new turn, only while each is idle
-   * (fix-instagram-automation-test-run SN1, D18, D19): `ready` or `sleeping` with no next run and no
-   * stop — the repair's own idle rule (WC-13). A lane with a next run, a `working` or a `stopped`
-   * lane is never touched, so nothing is woken earlier than its turn. Answers the marked lanes.
+   * (fix-instagram-automation-test-run SN1, D18, D19): `ready` or `sleeping` with no stop and either
+   * no next run, or asleep on a message's time (`wait_reason` `not_before` — the 24-hour opening
+   * rule's held DM, a list message's wait) with a next run later than `dueAt`
+   * (fix-slow-lane-held-wake P-D1) — the repair's own idle rule (WC-13). A lane asleep on its box,
+   * gap, hour or day limit, a `working` or a `stopped` lane is never touched, so pacing and Meta's
+   * limits are kept; the new turn number leaves the old ticket idle. Answers the marked lanes.
    */
   async markIdleLanesDue({
     lanes,
@@ -207,7 +210,14 @@ export class InstagramSendLaneRepository {
             INSTAGRAM_SEND_LANE_STATE.READY,
             INSTAGRAM_SEND_LANE_STATE.SLEEPING,
           ]),
-          isNull(instagram_send_lanes.next_run_at),
+          or(
+            isNull(instagram_send_lanes.next_run_at),
+            and(
+              eq(instagram_send_lanes.state, INSTAGRAM_SEND_LANE_STATE.SLEEPING),
+              eq(instagram_send_lanes.wait_reason, 'not_before'),
+              sql`${instagram_send_lanes.next_run_at} > greatest(now(), ${dueAt.toISOString()}::timestamptz)`,
+            ),
+          ),
           isNull(instagram_send_lanes.stop_reason),
         ),
       )

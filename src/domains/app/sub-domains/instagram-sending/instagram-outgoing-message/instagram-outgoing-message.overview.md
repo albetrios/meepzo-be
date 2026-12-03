@@ -47,7 +47,9 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
 - `instagram-outgoing-message-compose.util.ts` — a waiting message's Meta `message` built from its automation's steps at
   the last moment (ROUTE row R43): the hello and nudge, the follow ask, the email / phone questions as plain
   text — no Instagram button since Meta disabled them on 5 Oct 2026, fix-meta-unified-login F2 (the default texts
-  when a wording is empty), each list kind, `{name}`. The
+  when a wording is empty), each list kind, `{name}`. The follow ask's profile button is
+  `https://www.instagram.com/<username>` of the sending account's stored username, as stored
+  (fix-profile-button-link R2, R5). The
   service adds `endWaitingMessage` (a lane's check again: `expired` / `skipped`, the engine told in its commit) and
   `listWindowClosedByAutomation` (route 63's "chat closed" lines); the repository the lanes' pick reads.
 - `instagram-outgoing-message.types.ts` — the engine result port, the `retry-failed` queue port (R46), the

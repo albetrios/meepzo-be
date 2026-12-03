@@ -27,7 +27,12 @@ export interface InstagramComposeInput {
   steps: AutomationSteps;
   /** Her name, else her username, else `null` (`{name}` is then left out). */
   contactName: string | null;
-  /** The account's username (the follow ask's profile button). */
+  /**
+   * The sending account's stored Instagram username (`app.instagram_accounts.username` of the
+   * message's own channel account), as stored — the follow ask's profile button
+   * `https://www.instagram.com/<username>`; never its display name (`@<username>`, a label).
+   * `null` only once a revoked account's profile is erased (fix-profile-button-link F-D11, F-D12).
+   */
   accountUsername: string | null;
   /** The "sends your next step" postback (`<aut_…>::<run_…>`; a broadcast's `<brc_…>::<igm_…>`). */
   buttonPayload: string;

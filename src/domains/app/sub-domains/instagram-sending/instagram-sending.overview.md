@@ -244,7 +244,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-send-compose.service.ts` — a run DM's Meta call composed at the last moment
   (`instagram-outgoing-message/instagram-outgoing-message-compose.util.ts`: the hello, follow ask, email / phone questions as plain text
   (Meta disabled its email / phone buttons on 5 Oct 2026 — fix-meta-unified-login F2) and default texts, each list kind, `{name}`); `callWithCommentCheck` reads a maybe-gone comment
-  once before `deleted_comment` (§33.7). The fast lane (R44) composes its DMs here too; `composeBroadcastMessage` the
+  once before `deleted_comment` (§33.7). The follow ask's profile button opens the **sending account's** stored
+  Instagram `username` as stored (its `app.instagram_accounts` row, read in the same unit), never its display name
+  `@<username>` (fix-profile-button-link R2, R5). The fast lane (R44) composes its DMs here too; `composeBroadcastMessage` the
   broadcast lane's (R45: the broadcast's message N as a list message, a normal DM to her id, no tag).
 - `instagram-send-pace.util.ts` — the boxes, the mix, the reply box second and the line pick (pure).
 - `instagram-send-gate.service.ts` — gate 1 (an advisory Redis sorted set per account and count group, 100 ms, skipped

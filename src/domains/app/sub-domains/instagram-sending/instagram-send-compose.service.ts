@@ -7,7 +7,6 @@ import {
 import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
 import { AutomationRunRepository } from '@/domains/app/sub-domains/automation/automation-run/automation-run.repository.js';
 import { buildAutomationButtonPayload } from '@/domains/app/sub-domains/automation/automation-run/automation-run-button-payload.util.js';
-import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import {
   type InstagramMessageRecipient,
@@ -19,6 +18,7 @@ import {
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { buildBroadcastButtonPayload } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient-button-payload.util.js';
 import { BroadcastRecipientRepository } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.repository.js';
+import { InstagramAccountRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import { InstagramMediaRepository } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.repository.js';
 import { composeInstagramMessage } from './instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
 import { fingerprintInstagramPayload } from './instagram-outgoing-message/instagram-outgoing-message.util.js';
@@ -111,6 +111,27 @@ export async function callWithCommentCheck<T>({
   }
 }
 
+/**
+ * The sending account's Instagram username — the follow ask's profile button: the stored
+ * `username` of the Instagram extension of the message's own channel account (never another
+ * account of the organization), as stored; never the channel account's display name, which is the
+ * label `@<username>` (fix-profile-button-link F-D1, F-D11). `null` when the account has no
+ * Instagram row or its profile was erased (F-D12). Reads inside the caller's unit.
+ */
+async function readSendingAccountUsername({
+  organizationId,
+  channelAccountId,
+}: {
+  organizationId: number;
+  channelAccountId: number;
+}): Promise<string | null> {
+  const [instagramAccount] = await new InstagramAccountRepository().findByChannelAccountIds({
+    organizationId,
+    channelAccountIds: [channelAccountId],
+  });
+  return instagramAccount?.username ?? null;
+}
+
 /** A composition that never goes, with its reason. */
 function skipOf(reason: InstagramOutgoingMessageReason): InstagramSendComposition {
   return { kind: 'skip', reason };
@@ -173,7 +194,7 @@ export class InstagramSendComposeService {
           ...key,
           contactId: message.contact_id,
         });
-        const account = await new ChannelAccountRepository().findById({
+        const accountUsername = await readSendingAccountUsername({
           ...key,
           channelAccountId: message.channel_account_id,
         });
@@ -187,7 +208,7 @@ export class InstagramSendComposeService {
                 channelAccountId: message.channel_account_id,
               })
             : null;
-        return { automation, run, contact, account, newestMediaId };
+        return { automation, run, contact, accountUsername, newestMediaId };
       },
     });
     const { automation, run, contact } = read;
@@ -207,7 +228,7 @@ export class InstagramSendComposeService {
       message,
       steps: automation.steps,
       contactName: contact.full_name ?? contact.username,
-      accountUsername: read.account?.display_name ?? null,
+      accountUsername: read.accountUsername,
       buttonPayload: buildAutomationButtonPayload({
         automationPublicId: automation.public_id,
         runPublicId: run.public_id,
@@ -275,7 +296,7 @@ export class InstagramSendComposeService {
           ...key,
           contactId: message.contact_id,
         });
-        const account = await new ChannelAccountRepository().findById({
+        const accountUsername = await readSendingAccountUsername({
           ...key,
           channelAccountId: message.channel_account_id,
         });
@@ -287,7 +308,7 @@ export class InstagramSendComposeService {
                 channelAccountId: message.channel_account_id,
               })
             : null;
-        return { broadcast, contact, account, newestMediaId };
+        return { broadcast, contact, accountUsername, newestMediaId };
       },
     });
     const { broadcast, contact } = read;
@@ -297,7 +318,7 @@ export class InstagramSendComposeService {
       message,
       steps: { messages: broadcast.messages },
       contactName: contact.full_name ?? contact.username,
-      accountUsername: read.account?.display_name ?? null,
+      accountUsername: read.accountUsername,
       buttonPayload: buildBroadcastButtonPayload({
         broadcastPublicId: broadcast.public_id,
         messagePublicId: message.public_id,

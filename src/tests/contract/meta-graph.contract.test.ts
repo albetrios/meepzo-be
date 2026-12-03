@@ -43,6 +43,8 @@ import {
   uploadInstagramMessageAttachment,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { exchangeMetaLoginCode } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-login.js';
+import { AUTOMATION_BUTTON_TITLE_MAX_LENGTH } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import { composeInstagramMessage } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message-compose.util.js';
 import {
   INSTAGRAM_OUTSIDE_MESSAGING_WINDOW_SUBCODE,
   INSTAGRAM_THROTTLE_DEFAULT_RETRY_AFTER_MS,
@@ -1459,6 +1461,104 @@ describe('Meta outbound contract (`meta-graph.client`)', () => {
       await expect(sendInstagramMessage({ ...sender, ...privateReply })).resolves.toEqual(
         expectedSentMessage,
       );
+    });
+
+    test("a follow ask posts Meta's button template — its text, one web_url to the sending account's profile, one postback — to /messages as JSON (fix-profile-button-link R3, AC-6)", async () => {
+      // Meta's documented button template (decisions M1): `template_type: 'button'`, a text of at
+      // most 640 characters, 1–3 buttons of `web_url` (title + url) or `postback` (title + payload).
+      const buttonTemplateContractSchema = z.object({
+        attachment: z.object({
+          type: z.literal('template'),
+          payload: z.object({
+            template_type: z.literal('button'),
+            text: z.string().min(1).max(640),
+            buttons: z
+              .array(
+                z.discriminatedUnion('type', [
+                  z.object({
+                    type: z.literal('web_url'),
+                    title: z.string().min(1).max(AUTOMATION_BUTTON_TITLE_MAX_LENGTH),
+                    url: z.url({ protocol: /^https$/ }),
+                  }),
+                  z.object({
+                    type: z.literal('postback'),
+                    title: z.string().min(1).max(AUTOMATION_BUTTON_TITLE_MAX_LENGTH),
+                    payload: z.string().min(1),
+                  }),
+                ]),
+              )
+              .min(1)
+              .max(3),
+          }),
+        }),
+      });
+      const composed = composeInstagramMessage({
+        message: {
+          message_type: 'follow_request',
+          message_number: null,
+          message_kind: 'text',
+          version_number: null,
+          wording_number: null,
+        },
+        steps: {
+          follow: {
+            on: true,
+            versions: [
+              {
+                text: 'Follow us first, {name}',
+                profile_button_title: 'Our profile',
+                following_button_title: "I'm following",
+              },
+            ],
+          },
+          messages: [],
+        },
+        contactName: 'Riya',
+        accountUsername: 'acme.shop',
+        buttonPayload: 'aut_aaaaaaaaaaaaaaaaaaaaa::run_bbbbbbbbbbbbbbbbbbbbb',
+        newestMediaId: null,
+        translate: (key) => key,
+      });
+      if (composed.kind !== 'send') throw new Error(`follow ask not composed: ${composed.reason}`);
+      // The parsed copy is the plain JSON Meta receives; nock matches the request body against it.
+      const followAsk = {
+        recipient: { id: messagesSuccessFixture.recipient_id },
+        message: buttonTemplateContractSchema.parse(composed.build(null)),
+      };
+      expect(followAsk.message).toEqual({
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: 'Follow us first, Riya',
+            buttons: [
+              { type: 'web_url', title: 'Our profile', url: 'https://www.instagram.com/acme.shop' },
+              {
+                type: 'postback',
+                title: "I'm following",
+                payload: 'aut_aaaaaaaaaaaaaaaaaaaaa::run_bbbbbbbbbbbbbbbbbbbbb',
+              },
+            ],
+          },
+        },
+      });
+      graphWithAccountToken()
+        .post(`${GRAPH_VERSION_PATH}/${APP_USER_ID}/messages`, followAsk)
+        .query(appSecretProofQuery())
+        .matchHeader('content-type', 'application/json')
+        .reply(200, messagesSuccessFixture);
+
+      await expect(
+        sendInstagramMessage({
+          encryptedAccessToken: encryptedAccountAccessToken,
+          instagramUserId: APP_USER_ID,
+          recipient: followAsk.recipient,
+          message: composed.build(null),
+        }),
+      ).resolves.toEqual({
+        messageId: messagesSuccessFixture.message_id,
+        recipientId: messagesSuccessFixture.recipient_id,
+      });
     });
 
     test('the team inbox posts a sender action, a reaction, an unreact and a reply_to to /messages as JSON (feat-instagram-inbox R8, ⚠️ owner test I1)', async () => {

@@ -629,8 +629,9 @@ describe('InstagramWebhookEventRepository (database)', () => {
 
     it('counts her message events of a window (echoes aside), her processed echoes, and the waiting ones capped', async () => {
       const contactInstagramUserId = '17841400000000999';
+      const savedIds: number[] = [];
       for (const [index, eventKind] of ['message', 'message', 'echo', 'postback'].entries()) {
-        await insertTestInstagramWebhookEvent({
+        const saved = await insertTestInstagramWebhookEvent({
           organizationId: organization.id,
           account,
           eventKind,
@@ -639,6 +640,7 @@ describe('InstagramWebhookEventRepository (database)', () => {
           status: 'processed',
           contactInstagramUserId,
         });
+        savedIds.push(saved.id);
       }
       await insertTestInstagramWebhookEvent({ organizationId: organization.id, account });
       await insertTestInstagramWebhookEvent({ organizationId: organization.id, account });
@@ -653,6 +655,16 @@ describe('InstagramWebhookEventRepository (database)', () => {
             since,
           }),
         ).toBe(3);
+        // Up to the first message (fix-inbound-flood-window): the events saved after it never count.
+        expect(
+          await repository.countContactMessageEventsSince({
+            ...key,
+            contactInstagramUserId,
+            since,
+            before: new Date(Date.now() + 60_000),
+            upToEventId: savedIds[0],
+          }),
+        ).toBe(1);
         expect(
           await repository.listEchoMessageIdsSince({ ...key, contactInstagramUserId, since }),
         ).toEqual(['m_2']);

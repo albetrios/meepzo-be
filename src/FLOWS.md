@@ -763,7 +763,7 @@ sequenceDiagram
   loop up to 25 events of the group, oldest first
     Worker->>Events: claim — the group's head (comments: the oldest free row, SKIP LOCKED); one more try, 5-minute lease; a row at 5 tries → failed, next_attempt_at +1 h
     Worker->>Account: read again — gone or revoked → skipped account_disconnected; switch off → skipped automation_disabled (an error account is taken in)
-    Worker->>Events: no lock held — the flood count (> 20 of her message events a minute → skipped flood), the owner's echoes of 6 h (quiet time), the stop words (her whole message cleaned: lower case, punctuation and emoji removed — "STOP!" is "stop")
+    Worker->>Events: no lock held — the flood count (> 20 of her message events in the minute up to this one — saved no later, id no greater — → skipped flood), the owner's echoes of 6 h (quiet time), the stop words (her whole message cleaned: lower case, punctuation and emoji removed — "STOP!" is "stop")
     Note over Worker,Engine: ONE transaction
     Worker->>Contact: lockInboundContact — her live contact FOR UPDATE (an erase holding her goes first)
     Worker->>Events: mark processed / skipped while it still waits (0 rows → done already, stop)

@@ -593,6 +593,7 @@ export class InstagramWebhookEventRepository {
     contactInstagramUserId,
     since,
     before,
+    upToEventId,
   }: InstagramWebhookEventAccountKey & {
     contactInstagramUserId: string;
     since: Date;
@@ -601,6 +602,11 @@ export class InstagramWebhookEventRepository {
      * count — a late event never counts the messages saved after it. Absent: no end.
      */
     before?: Date | undefined;
+    /**
+     * The last event that counts, inclusive (fix-inbound-flood-window): events saved in the same
+     * instant — one delivery's batch shares its `created_at` — count up to this id. Absent: no bound.
+     */
+    upToEventId?: number | undefined;
   }): Promise<number> {
     const [row] = await this.db()
       .select({ count: sql<number>`count(*)::int` })
@@ -613,6 +619,7 @@ export class InstagramWebhookEventRepository {
           eq(instagram_webhook_events.intake_group, 'messages'),
           gte(instagram_webhook_events.created_at, since),
           ...(before === undefined ? [] : [lt(instagram_webhook_events.created_at, before)]),
+          ...(upToEventId === undefined ? [] : [lte(instagram_webhook_events.id, upToEventId)]),
           // Echoes and the inbox's message changes (edits, unsents, read receipts — R11) are no
           // message of hers to count.
           sql`${instagram_webhook_events.event_kind} NOT IN ('echo', 'edit', 'unsent', 'seen')`,

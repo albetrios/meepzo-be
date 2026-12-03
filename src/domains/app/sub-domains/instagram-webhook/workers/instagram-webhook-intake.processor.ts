@@ -574,9 +574,12 @@ async function prepareEvent({
       channelAccount,
       contactInstagramUserId: dispatch.contactInstagramUserId,
       since: new Date(event.created_at.getTime() - ONE_MINUTE_MILLISECONDS),
-      // WH1 (F11): a closed window — only events received up to this one count, so a late event
-      // never counts the messages saved after it. `+ 1 ms`: the row's time has microseconds.
-      before: env.SCALED_SWEEPS_ENABLED ? new Date(event.created_at.getTime() + 1) : undefined,
+      // WH1 (F11), always (fix-inbound-flood-window): a closed window — only events saved up to this
+      // one count, so her first 20 of a minute are never flood however far the intake lags behind
+      // the receiver. `+ 1 ms`: the row's time has microseconds; the id bound orders the events saved
+      // in the same instant (one delivery's batch).
+      before: new Date(event.created_at.getTime() + 1),
+      upToEventId: event.id,
     });
     if (recentCount > INSTAGRAM_INBOUND_FLOOD_PER_MINUTE) {
       decision = { status: 'skipped', skipReason: 'flood' };

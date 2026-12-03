@@ -1150,6 +1150,57 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     expect(await readRunRows(organization.id)).toEqual([]);
   });
 
+  describe('her first 20 message events of a minute are never flood (fix-inbound-flood-window, TS-35)', () => {
+    /** 26 of her DMs saved before the intake runs — `sameInstant`: one delivery's batch. */
+    async function storeBurst({ sameInstant }: { sameInstant: boolean }) {
+      const firstSavedAt = Date.now() - 5_000;
+      const stored: Array<{ id: number }> = [];
+      for (let index = 0; index < 26; index += 1) {
+        const messageId = `m_${nextInstagramObjectId()}`;
+        stored.push(
+          await storeEvent({
+            eventKind: 'message',
+            eventKey: `message:${messageId}`,
+            payload: {
+              sender: { id: SENDER },
+              timestamp: Date.now(),
+              message: { mid: messageId, text: `hello ${index + 1}` },
+            },
+            receivedAt: new Date(firstSavedAt + (sameInstant ? 0 : index * 50)),
+          }),
+        );
+      }
+      return stored;
+    }
+
+    async function expectFirstTwentyTaken(stored: Array<{ id: number }>): Promise<void> {
+      for (let pass = 0; pass < 5; pass += 1) await runJob();
+      const rows = await Promise.all(stored.map(({ id }) => readTestInstagramWebhookEvent(id)));
+      expect(rows.slice(0, 20).map((row) => [row?.status, row?.skip_reason])).toEqual(
+        Array.from({ length: 20 }, () => ['processed', null]),
+      );
+      expect(rows.slice(20).map((row) => [row?.status, row?.skip_reason])).toEqual(
+        Array.from({ length: 6 }, () => ['skipped', 'flood']),
+      );
+    }
+
+    it('flag off (the local default): 26 DMs saved one after another — 1–20 processed, 21–26 flood', async () => {
+      const stored = await storeBurst({ sameInstant: false });
+      const saved = env.SCALED_SWEEPS_ENABLED;
+      env.SCALED_SWEEPS_ENABLED = false;
+      try {
+        await expectFirstTwentyTaken(stored);
+      } finally {
+        env.SCALED_SWEEPS_ENABLED = saved;
+      }
+    });
+
+    it('flag on: 26 DMs of one delivery saved in the same instant — 1–20 processed, 21–26 flood', async () => {
+      const stored = await storeBurst({ sameInstant: true });
+      await expectFirstTwentyTaken(stored);
+    });
+  });
+
   it('a stop word opts her out and starts nothing', async () => {
     await liveAutomation({
       trigger_type: 'dm',

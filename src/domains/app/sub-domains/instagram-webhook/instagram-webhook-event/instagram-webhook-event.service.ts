@@ -426,11 +426,14 @@ export class InstagramWebhookEventService {
     contactInstagramUserId,
     since,
     before,
+    upToEventId,
   }: InstagramWebhookEventAccountTarget & {
     contactInstagramUserId: string;
     since: Date;
     /** The window's exclusive end (fix-dm-engine-hardening WH1); absent — no end. */
     before?: Date | undefined;
+    /** The last event that counts, inclusive — a batch saved in one instant (fix-inbound-flood-window). */
+    upToEventId?: number | undefined;
   }): Promise<number> {
     return withAppDatabaseContext({
       scope,
@@ -440,6 +443,7 @@ export class InstagramWebhookEventService {
           contactInstagramUserId,
           since,
           before,
+          upToEventId,
         }),
     });
   }

@@ -192,8 +192,10 @@ export class InstagramSendLaneService
 
   /**
    * Marks one idle slow or reply lane due now for a message due now and adds its turn ticket
-   * (fix-instagram-automation-test-run SN1, D19): a message saved for a lane with no next run
-   * leaves at once instead of waiting for the repair's minute. A message dated later (a list
+   * (fix-instagram-automation-test-run SN1, D19): a message saved for a lane with no next run, or
+   * for a lane asleep on a later message's time (the 24-hour opening rule's held DM —
+   * fix-slow-lane-held-wake P-D1), leaves at once instead of waiting for the repair's minute or the
+   * held time. A message dated later (a list
    * message's `wait_minutes`, a nudge) marks nothing — the lane's own turn
    * (`findEarliestWaitingNotBefore`) or the repair's idle-lane wake (WC-13) takes it when it is due,
    * so it never sets a far `next_run_at` that a message due now, saved after it, would wait behind
@@ -202,13 +204,15 @@ export class InstagramSendLaneService
    * @remarks
    * - **Algorithm:** `dueAt` later than now → nothing. Else one guarded write in the scope's unit
    *   ({@link InstagramSendLaneRepository.markIdleLanesDue}: only an idle lane — `ready` or
-   *   `sleeping` with no next run and no stop — gets a new turn, due now); then, when it moved, one
+   *   `sleeping` with no stop and no next run, or asleep on `not_before` with a later next run —
+   *   gets a new turn, due now); then, when it moved, one
    *   `instagram-send-slow` ticket for that turn, delayed to its `next_run_at`.
    * - **Failure modes:** a database or Redis error is logged (`app.instagram_send.enqueue_failed`)
    *   and swallowed — the repair's idle-lane and late-lane duties (WC-13) still wake the lane.
-   * - **Side effects:** at most one lane row and one ticket. A lane with a next run, `working` or
-   *   `stopped` is left alone: it is never woken earlier than its turn (§ 1.10), and the turn keeps
-   *   the pacing (the box, the 1.5 s slow gap, the 20 s reply gap, an error stop).
+   * - **Side effects:** at most one lane row and one ticket. A lane asleep on its box, gap, hour or
+   *   day limit, `working` or `stopped` is left alone: it is never woken earlier than its turn
+   *   (§ 1.10), and the turn keeps the pacing (the box, the 1.5 s slow gap, the 20 s reply gap, an
+   *   error stop). The old ticket of a woken lane finds a newer turn and does nothing.
    * - **Notes:** call it after the save's commit (the outgoing-message service's after-commit task).
    *   The producer is a parameter so a test can record it.
    */
@@ -263,8 +267,9 @@ export class InstagramSendLaneService
    * starts without waiting for the repair.
    *
    * @remarks
-   * Algorithm: one unit marks the idle slow-queue lanes (`ready` or `sleeping`, no next run, no
-   * stop — {@link InstagramSendLaneRepository.markIdleLanesDue}) due now with a new turn
+   * Algorithm: one unit marks the idle slow-queue lanes (`ready` or `sleeping`, no stop, no next run
+   * or asleep on `not_before` — {@link InstagramSendLaneRepository.markIdleLanesDue}) due now with a
+   * new turn
    * (fix-instagram-automation-test-run D18: an idle `ready` lane is not one {@link wakeLanes}
    * moves); then the wake's unit, then one read of the lanes; per due slow-queue lane, one
    * `instagram-send-slow` ticket for its turn at its `next_run_at` (job ids dedupe a queued turn).

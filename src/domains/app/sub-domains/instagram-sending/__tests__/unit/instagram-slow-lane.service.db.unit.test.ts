@@ -293,6 +293,57 @@ describe('InstagramSlowLaneRules (database)', () => {
     expect(lane.wait_reason).toBe('not_before');
   });
 
+  it("a new person's DM saved while the lane sleeps on her held opening DM wakes it: his goes at once, hers still waits its 24 hours (fix-slow-lane-held-wake AC-1, AC-2)", async () => {
+    const openedAt = new Date(Date.now() - 2 * HOUR);
+    const heldContact = await contactWith({ last_opening_message_at: openedAt });
+    const heldMessage = await waitingOpening({ contactId: heldContact.id });
+    await harness.turn('slow');
+    const asleep = await readLaneRow({ organizationId: organization.id, account, lane: 'slow' });
+    expect(asleep.wait_reason).toBe('not_before');
+
+    // A new person comments while the lane sleeps; the save's after-commit wake runs.
+    const newContact = await contactWith({ username: 'new.one' });
+    const newMessage = await waitingOpening({
+      contactId: newContact.id,
+      commentId: '17900000000000002',
+    });
+    const laneTickets: Array<{ turnNumber: number; delayMilliseconds: number | undefined }> = [];
+    await new InstagramSendLaneService(
+      new InstagramSendLaneRepository(),
+      new InstagramSendStopRepository(),
+    ).markIdleLaneDue({
+      scope: scope(),
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      channelAccountPublicId: account.public_id,
+      lane: 'slow',
+      dueAt: new Date(),
+      enqueueLaneTurn: async ({ turnNumber, delayMilliseconds }) => {
+        laneTickets.push({ turnNumber, delayMilliseconds });
+      },
+    });
+    expect(laneTickets).toEqual([{ turnNumber: asleep.turn_number + 1, delayMilliseconds: 0 }]);
+    const woken = await readLaneRow({ organizationId: organization.id, account, lane: 'slow' });
+    expect(Math.abs(woken.next_run_at!.getTime() - Date.now())).toBeLessThan(5_000);
+    expect(woken.wait_reason).toBeNull();
+
+    // The woken turn sends his DM and books the next box; hers still waits its 24 hours (the turn
+    // after it sleeps on her time again, as the case above shows).
+    const bodies: Array<{ recipient: unknown }> = [];
+    const meta = metaSends([{ status: 200, body: { message_id: 'mid.new' } }], bodies);
+    await harness.turn('slow');
+    expect(meta.isDone()).toBe(true);
+    expect(bodies[0]?.recipient).toEqual({ comment_id: '17900000000000002' });
+    const byId = new Map(
+      (await readInstagramOutgoingMessages(organization.id)).map((row) => [row.public_id, row]),
+    );
+    expect(byId.get(newMessage.public_id)?.status).toBe('sent');
+    expect(byId.get(heldMessage.public_id)?.status).toBe('waiting');
+    expect(byId.get(heldMessage.public_id)?.not_before?.getTime()).toBe(
+      openedAt.getTime() + 24 * HOUR,
+    );
+  });
+
   it('checks each pick again: a comment past 7 days − 30 minutes expires, an opted-out person is skipped, the engine told (plan §28.1 step 7)', async () => {
     const stale = await contactWith();
     const optedOut = await contactWith({ username: 'gone', opted_out_at: new Date() });

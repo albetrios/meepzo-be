@@ -27,9 +27,11 @@ type LaneTicket = Parameters<typeof enqueueInstagramSendLaneTurn>[0];
 
 /**
  * "Mark an idle lane due" (fix-instagram-automation-test-run SN1, SNC1 — ROUTE row R4; D18, D19,
- * D28): an idle slow / reply lane (`ready` or `sleeping`, no next run, no stop) gets a new turn now
- * and its ticket for a message due now — a message dated later marks nothing; a lane with a next
- * run, a `working` and a `stopped` lane are never touched; it never throws. And `wakeLaneTurns` marks an idle lane due now (D18). Every
+ * D28): an idle slow / reply lane (`ready` or `sleeping`, no next run, no stop — or, since
+ * fix-slow-lane-held-wake P-D1, asleep on a message's time with a later next run) gets a new turn
+ * now and its ticket for a message due now — a message dated later marks nothing; a lane with a
+ * next run for its pacing (`box`, `gap`), a `working` and a `stopped` lane are never touched; it
+ * never throws. And `wakeLaneTurns` marks an idle lane due now (D18). Every
  * case with the hardening flags at their schema default (off) and on. Runs in the organization's
  * job scope (`test:rls-role` safe).
  */
@@ -184,9 +186,10 @@ describe('InstagramSendLaneService idle-lane wake (database)', () => {
         set: (channelAccountId: number) => Promise<unknown>;
       }> = [
         {
-          name: 'a sleeping lane with its next run',
+          name: 'a lane sleeping on its next box',
           set: (channelAccountId) => operatorQuery`
-            UPDATE app.instagram_send_lanes SET state = 'sleeping', next_run_at = now() + interval '20 seconds'
+            UPDATE app.instagram_send_lanes SET state = 'sleeping', wait_reason = 'box',
+              next_run_at = now() + interval '20 seconds'
             WHERE channel_account_id = ${channelAccountId} AND lane = 'slow'`,
         },
         {

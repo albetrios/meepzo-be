@@ -77,11 +77,13 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route
   154's `on` answer that ended a stop calls it with no contact (IA3, F3).
   `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
-  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after the
+  (`markIdleLanesDue`: only `ready` / `sleeping` with no stop and either no next run or asleep on a later message's
+  time — `wait_reason` `not_before`, the 24-hour opening rule's held DM, fix-slow-lane-held-wake P-D1 — the repair's
+  idle rule): after the
   commit of a slow or reply message due now the lane gets a new turn now and its ticket; a message dated later
   marks nothing (D28 — its own far `next_run_at` would hold back a message due now saved after it; the turn's
-  `findEarliestWaitingNotBefore` or the repair takes it); a lane with a next run, `working` or `stopped` is never
-  touched, so nothing is woken earlier than its turn; it logs and never throws.
+  `findEarliestWaitingNotBefore` or the repair takes it); a lane asleep on its box, gap, hour or day limit, `working`
+  or `stopped` is never touched, so nothing is woken earlier than its turn; it logs and never throws.
   `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).

@@ -145,3 +145,21 @@ Skipped by the user, each with its risk:
 - `pnpm test:global` by hand (rows #8, F1 #7): covered by the commit hooks' architecture policy tests.
 - The reconnect and outage-recovery e2e flows (F1 #8): an indirect break through the repair stays unseen until CI.
 - The selector reach (rows #9, 169 files): as the first item.
+
+## 8. Step 8 — the automated re-test on the frozen version
+
+On `14e2afc` (status `frozen`), 2026-12-03. The user's pick **1–5** of 8; the bug's tests ran only their own cases.
+
+| # | Test | Command | Result |
+| --- | --- | --- | --- |
+| 1, 2, 5 | the bug case (R1); the repair case with the F1 check (R2); the neighbours "holds a second opening private reply…", "a sleeping lane is never woken earlier than its next run…" (both hardening flags), "re-adds a late turn, wakes an idle lane with work…" | `vitest run --project unit-db <slow-lane, repair, outgoing-message service> -t "fix-slow-lane-held-wake AC-[13]\|holds a second opening private reply\|a sleeping lane is never woken earlier than its next run\|re-adds a late turn, wakes an idle lane with work"` | **6 passed, 38 skipped**, 23.1 s |
+| 3 | the signed comment webhook replay (R3, Meta mocked) | `vitest run --project e2e <comment-to-dm> -t 'wakes the sleeping slow lane'` | **1 passed, 20 skipped**, 19.6 s |
+| 4 | the same replay as the application role | `pnpm test:rls-role --project e2e <comment-to-dm> -t 'wakes the sleeping slow lane'` | **1 passed, 20 skipped**, 20.8 s |
+
+Skipped by the user, with their risk:
+
+- 6 (the idle-wake file, 20 runs): a break in another idle-wake case shows only in CI — the file ran 20 / 20 at the Close
+  and its changed fixture case after F1.
+- 7 (the other 8 repair cases): a break in another repair duty of the same file shows only in CI.
+- 8 (the reconnect and outage-recovery e2e flows): an indirect break through the repair shows only in CI.
+

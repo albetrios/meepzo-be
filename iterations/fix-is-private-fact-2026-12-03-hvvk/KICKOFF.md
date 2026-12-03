@@ -39,7 +39,7 @@ R1 → R2 (Close).
 | Row | What | Kind | Depends on | Build with | Proves | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | A: the OpenAPI `is_private` description (`tooling/openapi/response-map/schemas/app.ts`, regenerated) and the TSDoc in `instagram-account.types.ts`, `instagram-account.repository.ts`, `instagram-account-extension.service.ts`, `channel-account.types.ts` and the comment in `automation.service.ts` say "`false` for a connected account — a professional account cannot be private"; the professional-account rule marked unverified by Meta; B and its owner test in `plans/pending-and-deferred.md` | docs | — | `be-api-contract-guard`, `be-openapi-multilingual`, `be-tsdoc-export-guard` | AC-1, AC-2 | done |
-| R2 | Close: the reached tests, `pnpm validate`, `pnpm tsdoc:check`, `pnpm docs:check`, SonarQube, acceptance, AS-BUILT, the test report; done → frozen → one push | verify | R1 | the Close gates | all | open |
+| R2 | Close: the reached tests, `pnpm validate`, `pnpm tsdoc:check`, `pnpm docs:check`, SonarQube, acceptance, AS-BUILT, the test report; done → frozen → one push | verify | R1 | the Close gates | all | done |
 
 ## 6. Done when
 

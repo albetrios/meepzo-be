@@ -9,7 +9,7 @@
 | Opened | 2026-12-03 |
 | Branch | feat/instagram-automation |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | `is_private` documented as `false` by construction (a professional account cannot be private); detecting a switch to a personal account deferred to an owner test |
 | Drop placed | 2026-12-03 |
 | Drop source | /tmp/claude-0/-home-user-meepzo-be/80782d7c-7666-59ee-8bfa-a9a85ee7684d/scratchpad/is-private-brief/BRIEF.md |
@@ -21,3 +21,4 @@
 ## History
 
 - 2026-12-03 · planning → implementing · — · Claude
+- 2026-12-03 · implementing → done · — · Claude

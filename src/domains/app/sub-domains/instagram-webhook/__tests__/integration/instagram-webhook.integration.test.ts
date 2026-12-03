@@ -918,6 +918,37 @@ describe('Instagram webhook — routes 16–17', () => {
       expect(marks?.messages_webhook_seen_at).toBeInstanceOf(Date);
     });
 
+    it("a Meta Business Agent hand-off notice records the account's routing fact and stays skipped (feat-never-silent RG3)", async () => {
+      const response = await deliver({
+        rawBody: deliveryBody({
+          changes: [],
+          messaging: [
+            {
+              sender: { id: TEST_CONTACT_INSTAGRAM_USER_ID },
+              recipient: { id: account.instagramUserId },
+              timestamp: ITEM_TIME_MILLISECONDS,
+              message: {
+                mid: 'm_handoff_notice',
+                admin_text: 'Conversation handed off',
+                handoff_reason: 'human_requested',
+              },
+            },
+          ],
+        }),
+      });
+      expect(response.statusCode).toBe(200);
+      const [row] = await operatorQuery<
+        Array<{ routing_owned_elsewhere_at: Date | null; last_handoff_reason: string | null }>
+      >`
+        SELECT routing_owned_elsewhere_at, last_handoff_reason
+        FROM app.instagram_accounts WHERE id = ${account.id}`;
+      expect(row?.routing_owned_elsewhere_at?.getTime()).toBe(ITEM_TIME_MILLISECONDS);
+      expect(row?.last_handoff_reason).toBe('human_requested');
+      expect(await storedEvents(team.organization.id)).toMatchObject([
+        { event_kind: 'unknown', status: 'skipped', skip_reason: 'unsupported' },
+      ]);
+    });
+
     it('an error account’s comment is saved received — it waits in its stopped lanes (WH3)', async () => {
       await setConnectionStatus('error');
 

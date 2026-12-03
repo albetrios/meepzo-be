@@ -116,7 +116,8 @@ export async function insertAutomationCommentLog({
   ...overrides
 }: {
   organizationId: number;
-  automationId: number;
+  /** `null` for a `nothing_matched` log (feat-never-silent TR3) — its name is then `null` too. */
+  automationId: number | null;
   contactId: number;
   run?: Pick<AutomationRunFixtureRow, 'id' | 'started_at'>;
 } & Partial<
@@ -129,7 +130,8 @@ export async function insertAutomationCommentLog({
       organization_id: organizationId,
       automation_id: automationId,
       contact_id: contactId,
-      automation_name: 'Fixture automation',
+      automation_name: automationId === null ? null : 'Fixture automation',
+      ...(automationId === null ? { overall_status: 'nothing_matched' } : {}),
       instagram_media_id: nextInstagramObjectId(),
       instagram_comment_id: nextInstagramObjectId(),
       comment_text: 'link please',

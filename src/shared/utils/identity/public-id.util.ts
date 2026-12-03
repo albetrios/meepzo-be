@@ -103,6 +103,8 @@ export const PUBLIC_ID_PREFIXES = {
    * (`billing.organization_entitlement_overrides`, plan-gating close P270).
    */
   organizationEntitlementOverride: 'ovr',
+  /** One health problem episode (`app.health_problems`, feat-automation-health HP1). */
+  healthProblem: 'hlpr',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */

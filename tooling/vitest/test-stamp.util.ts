@@ -53,7 +53,10 @@ export interface StampedCheck {
    * file it needs is here — a filtered or smaller run never stands in for a bigger one.
    */
   files?: string[];
-  /** When the run started (its tree was hashed then); absent on stamps written without it. */
+  /**
+   * When this check's own lane started (the tree is hashed once, before the first lane), so
+   * `recordedAt − startedAt` is the lane's duration; absent on stamps written without it.
+   */
   startedAt?: string;
   recordedAt: string;
 }
@@ -121,8 +124,8 @@ function readStamp(path: string): TestStamp | null {
 }
 
 /**
- * Record that `check` passed on `tree` (taken when the run started). Never throws: a stamp that
- * cannot be written only means the next run reruns.
+ * Record that `check` passed on `tree` (hashed when the run started; `startedAt` is the lane's own
+ * start). Never throws: a stamp that cannot be written only means the next run reruns.
  */
 export function recordGreenCheck(options: {
   cwd: string;

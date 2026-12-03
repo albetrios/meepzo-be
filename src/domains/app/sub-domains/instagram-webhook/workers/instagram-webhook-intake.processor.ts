@@ -180,6 +180,7 @@ export interface InstagramWebhookIntakeServices {
     | 'lockInboundContact'
     | 'recordInboundContactEvent'
     | 'recordContactOptOut'
+    | 'recordContactAdConversation'
     | 'findLiveContactByUsername'
   >;
   instagramMediaService: Pick<
@@ -1190,6 +1191,71 @@ async function readTapBeforeEngine({
  * the message rows (6, through the engine's sending port), in the one lock order (WH26).
  */
 /**
+ * Her first message after an ad starts the 7-day ad window (feat-automation-health AW2): a
+ * referral that names an ad and carries her message records it on her contact; any other event
+ * records nothing.
+ */
+async function recordAdConversationStart({
+  context,
+  prepared,
+  databaseHandle,
+  contactId,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  databaseHandle: WorkerDatabaseHandle;
+  contactId: number;
+}): Promise<void> {
+  const { dispatch, account } = prepared;
+  if (
+    dispatch.inboundKind !== 'referral' ||
+    dispatch.adId === null ||
+    dispatch.carriedMessage === null
+  ) {
+    return;
+  }
+  await context.services.contactService.recordContactAdConversation({
+    databaseHandle,
+    organizationId: account.instagramAccount.organizationId,
+    contactId,
+    occurredAt: prepared.occurredAt,
+  });
+}
+
+/**
+ * Her message into the team inbox (CVC2, K1) — the event's conversation message, when it has one,
+ * saved on her conversation; returns the file copy to enqueue after the commit, or `null`.
+ */
+async function recordConversationMessage({
+  context,
+  prepared,
+  databaseHandle,
+  contactId,
+}: {
+  context: ClaimedEventContext;
+  prepared: PreparedEvent;
+  databaseHandle: WorkerDatabaseHandle;
+  contactId: number;
+}): Promise<InboundConversationMessageFileCopy | null> {
+  const conversationMessage = readInstagramWebhookConversationMessage({
+    eventKind: context.event.event_kind,
+    payload: context.event.payload,
+  });
+  if (conversationMessage === null) return null;
+  return (
+    (await context.services.instagramConversationMessageService?.recordInboundMessage({
+      databaseHandle,
+      organizationId: prepared.account.instagramAccount.organizationId,
+      noticeScope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: context.organizationPublicId }),
+      channelAccountId: prepared.account.channelAccountId,
+      contactId,
+      message: conversationMessage,
+      sentAt: prepared.occurredAt,
+    })) ?? null
+  );
+}
+
+/**
  * The comment inbox's row for a comment event (feat-instagram-engage WC-1): once per Meta comment
  * id, matched by an automation or not, in the event's own transaction after her contact. Any other
  * kind writes nothing.
@@ -1272,6 +1338,12 @@ async function runEventTransaction({
           occurredAt: prepared.occurredAt,
           username: isComment ? dispatch.username : null,
         });
+        await recordAdConversationStart({
+          context,
+          prepared,
+          databaseHandle,
+          contactId: recorded.contact.id,
+        });
         const decided = await decideAfterContact({ context, prepared, databaseHandle, recorded });
         // Her comment into the comment inbox (WC-1) — matched or not, after the engine.
         await recordCommentRow({
@@ -1282,27 +1354,14 @@ async function runEventTransaction({
         });
         // Her message into the team inbox — after the engine, so the lock order stays contact →
         // automation → runs, then her conversation (CVC2, K1).
-        const conversationMessage = isComment
+        const fileCopy = isComment
           ? null
-          : readInstagramWebhookConversationMessage({
-              eventKind: context.event.event_kind,
-              payload: context.event.payload,
-            });
-        let fileCopy: InboundConversationMessageFileCopy | null = null;
-        if (conversationMessage !== null) {
-          fileCopy =
-            (await services.instagramConversationMessageService?.recordInboundMessage({
+          : await recordConversationMessage({
+              context,
+              prepared,
               databaseHandle,
-              organizationId,
-              noticeScope: PRINCIPAL_SCOPE.JOB({
-                organizationPublicId: context.organizationPublicId,
-              }),
-              channelAccountId: account.channelAccountId,
               contactId: recorded.contact.id,
-              message: conversationMessage,
-              sentAt: prepared.occurredAt,
-            })) ?? null;
-        }
+            });
         return {
           outcome: decision.status,
           ...decided,

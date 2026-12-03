@@ -19,6 +19,7 @@ import {
 } from '@/domains/app/app.failed-messages.serializer.js';
 import { AUTOMATION_AUDIT_RESOURCE_TYPE } from './automation.constants.js';
 import type { AutomationService } from './automation.service.js';
+import type { AutomationTestService } from './automation-test.service.js';
 import type { AutomationWarning } from './automation.types.js';
 import {
   validateCreateAutomation,
@@ -88,16 +89,22 @@ async function recordAutomationAudit({
 /**
  * Builds the handler map for the automation routes (feat-instagram-dm-sending routes-final § 4.A —
  * routes 27–35): reads the organization scope and the actor, validates the query, path id or body,
- * calls {@link AutomationService} and shapes the answer.
+ * calls {@link AutomationService} (route 35: {@link AutomationTestService}) and shapes the answer.
  *
  * @remarks
  * Audit (AU7, K9), resource type `automation`, each after the write commits, best-effort:
  * `app.automation.create`, `.update` (`changed_fields` — names, never values), `.delete`
  * (`delete_reason`, `cancelled_run_count`), `.go_live`, `.pause` (`mode`), `.duplicate`
  * (`source_automation_public_id`). A go-live or pause that changed nothing (a repeat, AU3) writes
- * none. The reads and the keyword test write no audit entry.
+ * none. The reads and the automation test write no audit entry.
  */
-export function createAutomationController(service: AutomationService) {
+export function createAutomationController({
+  service,
+  testService,
+}: {
+  service: AutomationService;
+  testService: AutomationTestService;
+}) {
   return {
     listAutomations: async (request: FastifyRequest, _reply: FastifyReply) => {
       const page = await service.listAutomations({
@@ -186,15 +193,22 @@ export function createAutomationController(service: AutomationService) {
       });
       return reply.code(204).send();
     },
-    ...createAutomationActionHandlers(service),
+    ...createAutomationActionHandlers({ service, testService }),
   };
 }
 
 /**
- * The action handlers of routes 32–35 (go live, pause, duplicate, keyword test), split out of
- * {@link createAutomationController} to keep each map short; the same audit rules.
+ * The action handlers of routes 32–35 (go live, pause, duplicate, the automation test — route 35 on
+ * {@link AutomationTestService}), split out of {@link createAutomationController} to keep each map
+ * short; the same audit rules.
  */
-function createAutomationActionHandlers(service: AutomationService) {
+function createAutomationActionHandlers({
+  service,
+  testService,
+}: {
+  service: AutomationService;
+  testService: AutomationTestService;
+}) {
   return {
     goLiveAutomation: async (
       request: FastifyRequest<{ Params: { automation_id: string } }>,
@@ -296,12 +310,11 @@ function createAutomationActionHandlers(service: AutomationService) {
       request: FastifyRequest<{ Params: { automation_id: string } }>,
       _reply: FastifyReply,
     ) => {
-      const { text, source } = validateKeywordTestAutomation(request.body);
-      const result = await service.testAutomationKeyword({
+      const body = validateKeywordTestAutomation(request.body);
+      const result = await testService.testAutomationKeyword({
         scope: requireOrganizationScope(request),
         automationPublicId: readAutomationPublicId(request),
-        text,
-        source,
+        ...body,
       });
       return successResponse({ data: result, request_id: getRequestIdentifier(request) });
     },

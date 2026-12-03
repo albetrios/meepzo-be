@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_AD_CHAT_WINDOW_MS,
+  CONTACT_CHAT_WINDOW_MS,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { InstagramConversationNoticeRepository } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.repository.js';
-import { instagramConversationClosingWindowBounds } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
+import { instagramConversationClosingWindowLookback } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-notice.service.js';
 import { insertInstagramConversation } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 import {
   insertContact,
@@ -27,6 +30,11 @@ function minutesAgo(minutes: number): Date {
 /** A window start whose end is `minutesLeft` after {@link NOW}. */
 function windowWithMinutesLeft(minutesLeft: number): Date {
   return new Date(NOW.getTime() - CONTACT_CHAT_WINDOW_MS + minutesLeft * 60_000);
+}
+
+/** An ad-started window whose end is `minutesLeft` after {@link NOW}. */
+function adWindowWithMinutesLeft(minutesLeft: number): Date {
+  return new Date(NOW.getTime() - CONTACT_AD_CHAT_WINDOW_MS + minutesLeft * 60_000);
 }
 
 /**
@@ -65,10 +73,12 @@ describe('InstagramConversationNoticeRepository (database)', () => {
 
   async function heldConversation({
     windowStart,
+    adStartedAt,
     username = 'mia',
     state = 'waiting_on_us',
   }: {
     windowStart: Date;
+    adStartedAt?: Date;
     username?: string | null;
     state?: 'waiting_on_us' | 'waiting_on_contact';
   }) {
@@ -78,6 +88,10 @@ describe('InstagramConversationNoticeRepository (database)', () => {
       username,
       last_direct_message_received_at: windowStart,
     });
+    if (adStartedAt !== undefined) {
+      await operatorQuery`UPDATE app.contact_activities SET ad_conversation_started_at = ${adStartedAt}
+        WHERE contact_id = ${contact.id}`;
+    }
     return insertInstagramConversation({
       organizationId,
       channelAccountId,
@@ -123,21 +137,60 @@ describe('InstagramConversationNoticeRepository (database)', () => {
     });
     const rows = await repository().listClosingWindows({
       organizationPublicId,
-      ...instagramConversationClosingWindowBounds(NOW),
+      at: NOW,
       limit: 50,
     });
     expect(rows.map((row) => row.public_id)).toEqual([closing.public_id]);
     expect(rows[0]).toMatchObject({ holder_user_id: holderUserId, contact_username: 'mia' });
   });
 
+  it('lists an ad window ending within two hours, not a 24-hour end the ad window outlasts (L-D5)', async () => {
+    const adClosing = await heldConversation({
+      windowStart: minutesAgo(72 * 60),
+      adStartedAt: adWindowWithMinutesLeft(90),
+    });
+    await heldConversation({
+      windowStart: windowWithMinutesLeft(30),
+      adStartedAt: minutesAgo(24 * 60),
+      username: 'ad-open',
+    });
+    await heldConversation({
+      windowStart: minutesAgo(72 * 60),
+      adStartedAt: adWindowWithMinutesLeft(-5),
+      username: 'ad-ended',
+    });
+    const rows = await repository().listClosingWindows({
+      organizationPublicId,
+      at: NOW,
+      limit: 50,
+    });
+    expect(rows.map((row) => row.public_id)).toEqual([adClosing.public_id]);
+    expect(rows[0]?.ad_conversation_started_at?.toISOString()).toBe(
+      adWindowWithMinutesLeft(90).toISOString(),
+    );
+  });
+
   it('pre-filters the organizations by the conversation alone (a superset of the closing windows)', async () => {
     await heldConversation({ windowStart: windowWithMinutesLeft(90) });
-    const { startedAfter } = instagramConversationClosingWindowBounds(NOW);
+    const startedAfter = instagramConversationClosingWindowLookback(NOW);
     await expect(
       repository().listOrganizationsWithClosingWindows({ startedAfter }),
     ).resolves.toEqual([organizationPublicId]);
     await expect(
       repository().listOrganizationsWithClosingWindows({ startedAfter: minutesAgo(-60) }),
     ).resolves.toEqual([]);
+  });
+
+  it('finds an organization whose only closing window is an ad window (L-D7)', async () => {
+    // The conversation's newest message is the ad-started one, five days old.
+    await heldConversation({
+      windowStart: minutesAgo(5 * 24 * 60),
+      adStartedAt: adWindowWithMinutesLeft(90),
+    });
+    await expect(
+      repository().listOrganizationsWithClosingWindows({
+        startedAfter: instagramConversationClosingWindowLookback(NOW),
+      }),
+    ).resolves.toEqual([organizationPublicId]);
   });
 });

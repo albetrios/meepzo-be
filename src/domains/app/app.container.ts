@@ -45,6 +45,11 @@ import { InstagramCommentService } from './sub-domains/instagram-account/instagr
 import { InstagramCommentRepository } from './sub-domains/instagram-account/instagram-comment/instagram-comment.repository.js';
 import { InstagramMentionRepository } from './sub-domains/instagram-account/instagram-mention/instagram-mention.repository.js';
 import { InstagramMentionService } from './sub-domains/instagram-account/instagram-mention/instagram-mention.service.js';
+import { AutomationOutcomeService } from './sub-domains/automation-outcome/automation-outcome.service.js';
+import { AutomationTraceService } from '@/domains/app/sub-domains/automation-outcome/automation-trace.service.js';
+import { HealthProblemService } from './sub-domains/health-problem/health-problem.service.js';
+import { InstagramAccountHealthService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-health.service.js';
+import { InstagramAccountDiagnosticsService } from './sub-domains/instagram-account/instagram-account-health/instagram-account-diagnostics.service.js';
 import { InstagramAnalyticsRepository } from './sub-domains/instagram-analytics/instagram-analytics.repository.js';
 import {
   InstagramAnalyticsService,
@@ -110,6 +115,7 @@ import type {
   AutomationOpenRunCancelStep,
 } from './sub-domains/automation/automation.types.js';
 import { AutomationService } from './sub-domains/automation/automation.service.js';
+import { AutomationTestService } from './sub-domains/automation/automation-test.service.js';
 import { AutomationBackfillRepository } from './sub-domains/automation/automation-backfill/automation-backfill.repository.js';
 import { AutomationBackfillService } from './sub-domains/automation/automation-backfill/automation-backfill.service.js';
 import { AutomationRunService } from './sub-domains/automation/automation-run/automation-run.service.js';
@@ -220,6 +226,12 @@ export type AppContainer = {
   instagramMentionService: InstagramMentionService;
   /** Routes 182–184 — our own analytics, and the one-time fill (feat-instagram-insights § 1). */
   instagramAnalyticsService: InstagramAnalyticsService;
+  /** The health problems (feat-automation-health § 2, ROUTE row R2): the evaluation and routes 3–4. */
+  healthProblemService: HealthProblemService;
+  /** One Instagram account's health (feat-automation-health § 3, ROUTE row R3): route 7. */
+  instagramAccountHealthService: InstagramAccountHealthService;
+  /** One account's support diagnostics (feat-never-silent route 4). */
+  instagramAccountDiagnosticsService: InstagramAccountDiagnosticsService;
   /** Routes 185–187 and the daily snapshot's write — Meta's numbers (feat-instagram-insights § 2). */
   instagramInsightService: InstagramInsightService;
   /** Route 188 and the `story_insights` write — the ended stories' numbers (feat-instagram-insights § 2.B). */
@@ -234,6 +246,8 @@ export type AppContainer = {
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
+  /** Route 35's test — would an automation start (feat-never-silent N-D19). */
+  automationTestService: AutomationTestService;
   /** The past-comments reads (4.C, routes 38–39 — R15); the read job joins at R41. */
   automationBackfillService: AutomationBackfillService;
   /** The automations' all-time counts (AU19) — the run engine writes through it from R14. */
@@ -642,11 +656,16 @@ function createInstagramWebhookServices({
   instagramAccountService,
   organizationService,
   instagramOutgoingMessageService,
+  contactErasureSteps,
 }: {
   instagramAccountService: InstagramAccountService;
   organizationService: OrganizationService;
   /** The own-echo lookup (WHQ1, P62) — sub-domain 6's message service (R19). */
   instagramOutgoingMessageService: InstagramOutgoingMessageService;
+  /** The contact erase's steps — this sub-domain adds her erasure marker (WH6). */
+  contactErasureSteps: Array<
+    (input: Parameters<InstagramWebhookEventService['recordContactErasure']>[0]) => Promise<unknown>
+  >;
 }) {
   const instagramWebhookEventService = new InstagramWebhookEventService(
     new InstagramWebhookEventRepository(),
@@ -661,6 +680,9 @@ function createInstagramWebhookServices({
     enqueueInstagramWebhookIntake,
     instagramOutgoingMessageService.findOwnSentMessageIds,
   );
+  // fix-dm-engine-hardening WH6: her erasure marker in the erase's commit — intake then skips her
+  // events from before it (`erased`) instead of starting her afresh.
+  contactErasureSteps.push((input) => instagramWebhookEventService.recordContactErasure(input));
   return { instagramWebhookEventService, instagramWebhookService };
 }
 
@@ -778,6 +800,14 @@ function createContactServices({
         ).findContactSummary(input),
       // A new contact's day count (feat-instagram-insights AN1, WC-4).
       dayCounts: addAnalyticsDayCounts,
+      // Route 1's "why did — or didn't — she get it" (feat-automation-health AO6).
+      automationOutcomeReader: ({ organizationId, ...contact }) =>
+        new AutomationOutcomeService().lookup({
+          organizationId,
+          target: { kind: 'contact', ...contact },
+        }),
+      // Route 2 of feat-never-silent: her recent traces (TR5).
+      automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
     },
   );
   return { contactService, contactTagEventService, contactErasureSteps };
@@ -900,9 +930,19 @@ function createAutomationServices({
     automationRunService.cancelAutomationOpenRuns(input),
   );
   contactErasureSteps.push((input) => automationRunService.eraseContactRunCopies(input));
+  // Route 35's test (feat-never-silent N-D19): reads only; the stored comment through Instagram's
+  // comment table, her limits through the contact service (AUC13 — the automation folder imports neither).
+  const instagramCommentRepository = new InstagramCommentRepository();
+  const automationTestService = new AutomationTestService({
+    organizationService,
+    channelAccountService,
+    readComment: (input) => instagramCommentRepository.findAutomationTestFactsByPublicId(input),
+    readContact: (input) => contactService.readAutomationTestContact(input),
+  });
   return {
     contactErasureSteps,
     automationService,
+    automationTestService,
     automationBackfillService,
     automationCountService,
     automationReplyStateService,
@@ -987,6 +1027,8 @@ function createChannelSendingServices(late: {
     reopenRetriedRuns: (input) => late.automation().automationRunService.reopenRetriedRuns(input),
     // A sent automation or broadcast DM into her conversation, in the result's commit (CVC2, K1).
     recordConversationMessage: (input) => late.conversationMessages().recordSentMessage(input),
+    // An automation message's outcome on the account's day (feat-automation-health AO3).
+    dayCounts: addAnalyticsDayCounts,
   });
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
@@ -1029,6 +1071,8 @@ function createInstagramSendWork(
     },
     // A send's own access_off answer also stores `off` (feat-meta-connect-flow 3.10).
     messageAccessPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
+    // feat-never-silent RG3: a 2534037 refusal records the account's routing fact.
+    routingPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
     // The slow and reply lanes' own rules (R43), the fast lane's (R44) and the broadcast lane's (R45).
     laneRules: {
       broadcast: new InstagramBroadcastLaneRules({
@@ -1343,6 +1387,8 @@ function createInstagramConversationServices({
     inboundFilePort,
     // Replies, our sent DMs and team responses on the account's day (feat-instagram-insights AN1).
     dayCounts: addAnalyticsDayCounts,
+    // A team reply refused with 2534037 records the routing fact (fix-loose-ends R2).
+    routingPort: new InstagramAccountExtensionService(new InstagramAccountRepository()),
   });
   return {
     instagramConversationService: new InstagramConversationService(
@@ -1368,43 +1414,29 @@ function createInstagramConversationServices({
 }
 
 /**
- * Builds the app domain container — the one place its sub-domains' repositories and services
- * are wired, with cross-domain services passed in as parameters (the organization service: the
- * team check, user id resolution; billing's entitlement module: every plan switch and limit; billing's trial
- * port: a pick during a trial).
+ * The Instagram account services, the channel account and the connection (1B, R5; the connection's
+ * accounts via 1B, its lanes via 6 — R18, a trial pick via billing — R24), wired in their order.
  *
  * @remarks
- * The channel account (1B, R5) is also billing's accounts port (R24); its plan-stop port answers
- * `plan_ended` (R24), then the month count's `plan_limit` (R18). The connection reaches accounts
- * through the channel account (P111 → R5), records a trial pick through billing's trial port (R24),
- * and both reach lanes through sub-domain 6's lane service (R18).
+ * Notes: split out of {@link createAppContainer} to keep it short (fix-selection-and-debt R4); wiring
+ * only, no side effects. The settings service reaches the channel account through a port called at
+ * request time, after both are built.
  */
-export function createAppContainer({
+function createAccountAndConnectionServices({
   organizationService,
   entitlementService,
   trialPort,
-  messageFilePort,
-  inboundFilePort,
-  quotaPeriodReader,
-}: AppContainerDependencies): AppContainer {
-  // The team inbox's erase (feat-instagram-inbox CV11, R13): the contact erase's step and an
-  // account's erase share it; the copied files are tombstoned through the upload domain.
-  const conversationErasureService = new InstagramConversationErasureService(
-    (input) => messageFilePort?.tombstoneInstagramInboundFiles(input) ?? Promise.resolve(0),
-  );
-  const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
-    createChannelSendingServices({
-      automation: () => automation,
-      conversationMessages: () => conversations.instagramConversationMessageService,
-      lanes: () => sending.instagramSendLaneService,
-    });
-  const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
-  // The sending sub-domain's root (§ 6.A, ROUTE row R18).
-  const sending = createInstagramSendingServices({
-    entitlementService,
-    organizationService,
-    quotaPeriodReader,
-  });
+  sending,
+  channelConnectionRepository,
+  channelConnectionTokenService,
+}: {
+  organizationService: OrganizationService;
+  entitlementService: AppContainerDependencies['entitlementService'];
+  trialPort: AppContainerDependencies['trialPort'];
+  sending: ReturnType<typeof createInstagramSendingServices>;
+  channelConnectionRepository: ChannelConnectionRepository;
+  channelConnectionTokenService: ChannelConnectionTokenService;
+}) {
   const {
     channelAccountRepository,
     instagramAccountExtensionService,
@@ -1443,17 +1475,34 @@ export function createAppContainer({
     lanePort: sending.instagramSendLaneService,
     trialPort,
   });
-  // Routes 63–64 (§ 6.A); route 63's waiting counts and last retry from the messages (R19).
-  const instagramSendingService = createInstagramSendingStatusService({
-    organizationService,
+  return {
+    instagramAccountExtensionService,
+    instagramAccountSettingsService,
+    instagramAccountService,
     channelAccountService,
-    entitlementService,
-    sending,
-    instagramOutgoingMessageService,
-  });
-  // Routes 182–184 and the one-time fill (feat-instagram-insights § 1, WC-5); its day counts by post
-  // are the insight sub-domain's "DMs started" (IN5).
-  const instagramAnalyticsService = new InstagramAnalyticsService(
+    channelConnectionService,
+    // Route 154 (feat-meta-connect-flow IG2): the probe now, its answer stored, the stop moved.
+    instagramAccountMessageAccessService: new InstagramAccountMessageAccessService(
+      instagramAccountService,
+      instagramAccountExtensionService,
+      sending.instagramSendLaneService,
+      channelConnectionService,
+      organizationService,
+    ),
+  };
+}
+
+/**
+ * Routes 182–184 and the one-time fill (feat-instagram-insights § 1, WC-5); its day counts by post
+ * are the insight sub-domain's "DMs started" (IN5).
+ *
+ * @remarks
+ * Notes: split out of {@link createAppContainer} (fix-selection-and-debt R4); wiring only.
+ */
+function createInstagramAnalyticsService(
+  organizationService: OrganizationService,
+): InstagramAnalyticsService {
+  return new InstagramAnalyticsService(
     {
       analytics: new InstagramAnalyticsRepository(),
       channelAccounts: new ChannelAccountRepository(),
@@ -1462,6 +1511,170 @@ export function createAppContainer({
     },
     organizationService,
   );
+}
+
+/**
+ * The health reads (feat-automation-health R2–R3, feat-never-silent route 4): the problem evaluation
+ * (it reads the sending row's outage, § 2.10), one account's health and its support diagnostics.
+ *
+ * @remarks
+ * Notes: split out of {@link createAppContainer} (fix-selection-and-debt R4); wiring only.
+ */
+function createHealthServices({
+  organizationService,
+  sending,
+  instagramSendingService,
+  channelConnectionTokenService,
+  commentService,
+}: {
+  organizationService: OrganizationService;
+  sending: ReturnType<typeof createInstagramSendingServices>;
+  instagramSendingService: ConstructorParameters<
+    typeof InstagramAccountHealthService
+  >[0]['sendingService'];
+  channelConnectionTokenService: ChannelConnectionTokenService;
+  commentService: InstagramCommentService;
+}) {
+  const instagramAccountHealthService = new InstagramAccountHealthService({
+    organizationService,
+    sendingService: instagramSendingService,
+    sendingStateService: sending.sendingStateService,
+    tokenService: channelConnectionTokenService,
+  });
+  return {
+    healthProblemService: new HealthProblemService({
+      organizationService,
+      sendingStateService: sending.sendingStateService,
+    }),
+    instagramAccountHealthService,
+    // feat-never-silent route 4: route 5's object, the account funnel and route 1's trace, no text.
+    instagramAccountDiagnosticsService: new InstagramAccountDiagnosticsService({
+      organizationService,
+      accountHealthService: instagramAccountHealthService,
+      commentService,
+    }),
+  };
+}
+
+/**
+ * The team inbox's erase (feat-instagram-inbox CV11, R13): the contact erase's step and an account's
+ * erase share it; the copied files are tombstoned through the upload domain.
+ *
+ * @remarks
+ * Notes: split out of {@link createAppContainer} (fix-selection-and-debt R4); without the upload
+ * domain's port (a unit test) nothing is tombstoned.
+ */
+function createConversationErasureService(
+  messageFilePort: AppContainerDependencies['messageFilePort'],
+): InstagramConversationErasureService {
+  return new InstagramConversationErasureService(
+    (input) => messageFilePort?.tombstoneInstagramInboundFiles(input) ?? Promise.resolve(0),
+  );
+}
+
+/**
+ * The sender's one read before a Meta call with its files (R20), then the team inbox's services
+ * (feat-instagram-inbox § 2) built on it.
+ *
+ * @remarks
+ * Notes: split out of {@link createAppContainer} (fix-selection-and-debt R4); wiring only.
+ */
+function createInboxServices({
+  organizationService,
+  sending,
+  instagramAccountService,
+  channelConnection,
+  instagramAccountSettingsService,
+  files,
+}: {
+  organizationService: OrganizationService;
+  sending: ReturnType<typeof createInstagramSendingServices>;
+  instagramAccountService: InstagramAccountService;
+  channelConnection: {
+    channelConnectionService: Parameters<
+      typeof createInstagramConversationServices
+    >[0]['channelConnectionService'];
+    channelAccountService: ChannelAccountService;
+  };
+  instagramAccountSettingsService: Parameters<
+    typeof createInstagramConversationServices
+  >[0]['instagramAccountSettingsService'];
+  files: {
+    messageFilePort: AppContainerDependencies['messageFilePort'];
+    inboundFilePort: AppContainerDependencies['inboundFilePort'];
+  };
+}) {
+  const sendAccess = createSendAccessServices({
+    instagramAccountService,
+    sending,
+    messageFilePort: files.messageFilePort,
+  });
+  const conversations = createInstagramConversationServices({
+    organizationService,
+    sending,
+    sendAccess,
+    ...channelConnection,
+    instagramAccountSettingsService,
+    ...files,
+  });
+  return { sendAccess, conversations };
+}
+
+/**
+ * Builds the app domain container — the one place its sub-domains' repositories and services
+ * are wired, with cross-domain services passed in as parameters (the organization service: the
+ * team check, user id resolution; billing's entitlement module: every plan switch and limit; billing's trial
+ * port: a pick during a trial).
+ *
+ * @remarks
+ * The channel account (1B, R5) is also billing's accounts port (R24); its plan-stop port answers
+ * `plan_ended` (R24), then the month count's `plan_limit` (R18). The connection reaches accounts
+ * through the channel account (P111 → R5), records a trial pick through billing's trial port (R24),
+ * and both reach lanes through sub-domain 6's lane service (R18).
+ */
+export function createAppContainer({
+  organizationService,
+  entitlementService,
+  trialPort,
+  messageFilePort,
+  inboundFilePort,
+  quotaPeriodReader,
+}: AppContainerDependencies): AppContainer {
+  const conversationErasureService = createConversationErasureService(messageFilePort);
+  const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
+    createChannelSendingServices({
+      automation: () => automation,
+      conversationMessages: () => conversations.instagramConversationMessageService,
+      lanes: () => sending.instagramSendLaneService,
+    });
+  const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
+  const sending = createInstagramSendingServices({
+    entitlementService,
+    organizationService,
+    quotaPeriodReader,
+  });
+  const {
+    instagramAccountSettingsService,
+    instagramAccountService,
+    channelAccountService,
+    channelConnectionService,
+    instagramAccountMessageAccessService,
+  } = createAccountAndConnectionServices({
+    organizationService,
+    entitlementService,
+    trialPort,
+    sending,
+    channelConnectionRepository,
+    channelConnectionTokenService,
+  });
+  const instagramSendingService = createInstagramSendingStatusService({
+    organizationService,
+    channelAccountService,
+    entitlementService,
+    sending,
+    instagramOutgoingMessageService,
+  });
+  const instagramAnalyticsService = createInstagramAnalyticsService(organizationService);
   const mediaAndErasure = createInstagramMediaAndErasureServices({
     conversationErasureService,
     dmsStartedReader: instagramAnalyticsService,
@@ -1473,21 +1686,14 @@ export function createAppContainer({
     lanePort: sending.instagramSendLaneService,
     usageService: sending.channelConnectionUsageService,
   });
-  const sendAccess = createSendAccessServices({
-    instagramAccountService,
-    sending,
-    messageFilePort,
-  });
   // The team inbox (feat-instagram-inbox § 2): conversations, their messages and the direct calls.
-  const conversations = createInstagramConversationServices({
+  const { sendAccess, conversations } = createInboxServices({
     organizationService,
     sending,
-    sendAccess,
-    channelConnectionService,
-    channelAccountService,
+    instagramAccountService,
+    channelConnection: { channelConnectionService, channelAccountService },
     instagramAccountSettingsService,
-    messageFilePort,
-    inboundFilePort,
+    files: { messageFilePort, inboundFilePort },
   });
   // The automations, their runs and the contacts (§ 3, § 5).
   const { contactErasureSteps, ...automation } = createAutomationServices({
@@ -1506,10 +1712,8 @@ export function createAppContainer({
     instagramAccountService,
     organizationService,
     instagramOutgoingMessageService,
+    contactErasureSteps,
   });
-  // fix-dm-engine-hardening WH6: her erasure marker in the erase's commit — intake then skips her
-  // events from before it (`erased`) instead of starting her afresh.
-  contactErasureSteps.push((input) => instagramWebhookEventService.recordContactErasure(input));
   const container = {
     ...sending,
     ...createInstagramAccountTaskWork({
@@ -1523,14 +1727,7 @@ export function createAppContainer({
     instagramAccountService,
     instagramAccountSettingsService,
     ...mediaAndErasure,
-    // Route 154 (feat-meta-connect-flow IG2): the probe now, its answer stored, the stop moved.
-    instagramAccountMessageAccessService: new InstagramAccountMessageAccessService(
-      instagramAccountService,
-      instagramAccountExtensionService,
-      sending.instagramSendLaneService,
-      channelConnectionService,
-      organizationService,
-    ),
+    instagramAccountMessageAccessService,
     ...automation,
     instagramWebhookEventService,
     instagramWebhookService,
@@ -1547,6 +1744,13 @@ export function createAppContainer({
     ...sendAccess,
     ...conversations,
     instagramAnalyticsService,
+    ...createHealthServices({
+      organizationService,
+      sending,
+      instagramSendingService,
+      channelConnectionTokenService,
+      commentService: conversations.instagramCommentService,
+    }),
   };
   // WC-38 (ROUTE row R52): billing's plan-state change → the plan-change task, in both processes.
   registerInstagramPlanChangeEventHandlers();

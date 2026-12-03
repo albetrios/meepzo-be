@@ -58,8 +58,10 @@ stays here (`InstagramAccountErasureService`).
   `POST /api/v1/app/social/instagram/accounts/{channel_account_id}/message-access-checks`
   (`instagram-account:manage`): the set-up's probe now, its answer stored (`message_access`,
   `message_access_checked_at` — also written by the set-up job and by a send's own `access_off`
-  answer), the `access_off` stop ended on `on` — and the slow, reply and broadcast lanes' turns
-  started at once (`wakeLaneTurns`, fix-instagram-automation-test-run IA3) — and started on `off`; a re-check within
+  answer), the `access_off` stop ended on `on` — and, when that freed a lane, the account's due waiting
+  fast messages re-ticketed and the slow, reply and broadcast lanes' turns started at once
+  (`wakeContactHeldMessages` with no contact, fix-instagram-automation-test-run IA3,
+  fix-instagram-access-wake F3) — and started on `off`; a re-check within
   `MESSAGE_ACCESS_RECHECK_MIN_SECONDS` answers the stored result
 - `instagram-account.constants.ts` — the status type (the channel account's) and the broken statuses a
   Meta error classifies, the audit resource type (shared with route 3), the frontend's Instagram page,

@@ -111,11 +111,15 @@ describe('Instagram "next post" linking flow (e2e)', () => {
 
   /** A comment log's automation, status and reason — what each matching automation did. */
   async function answersOf(commentId: string) {
-    return (await comments.logsOf(commentId)).map((log) => ({
-      automationId: log.automation_id,
-      status: log.overall_status,
-      reason: log.ignored_reason,
-    }));
+    // A `nothing_matched` log (feat-never-silent TR3) records that no automation took the comment —
+    // never an answer.
+    return (await comments.logsOf(commentId))
+      .filter((log) => log.overall_status !== 'nothing_matched')
+      .map((log) => ({
+        automationId: log.automation_id,
+        status: log.overall_status,
+        reason: log.ignored_reason,
+      }));
   }
 
   /** The one answer of a comment: the automation's run completed, nothing else matched. */

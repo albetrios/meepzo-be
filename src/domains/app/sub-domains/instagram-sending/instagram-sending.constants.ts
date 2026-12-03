@@ -225,6 +225,12 @@ export const MESSAGE_MONTH_COUNT_SLOTS = 16;
 /** Days an ended stop stays in the stop history before the hourly clean-up deletes it (WC-53, P33). */
 export const INSTAGRAM_SEND_STOP_KEEP_DAYS = 90;
 
+/**
+ * Days an account's send day counts stay before the hourly clean-up deletes them (fix-loose-ends R1,
+ * L-D4): only today's row is read, and an organization's day trails UTC by at most a day.
+ */
+export const INSTAGRAM_SEND_DAY_COUNT_KEEP_DAYS = 7;
+
 /** The month meter's `nearly` share (SN15, D34): 80 % of the limit. */
 export const MESSAGE_MONTH_NEARLY_SHARE = 0.8;
 
@@ -332,6 +338,8 @@ export const INSTAGRAM_SEND_RESULT_GROUPS = [
   'live_ended',
   'attachment',
   'other_app',
+  // feat-never-silent RG1: Meta's Business Agent or another app owns her conversation (100 / 2534037).
+  'conversation_owned_elsewhere',
   'window_closed',
   'person',
   'wrong_permission',
@@ -380,7 +388,7 @@ export const INSTAGRAM_SEND_ERROR_CODE_GROUPS: readonly {
   { code: 10, subcode: 2_534_077, group: 'access_off' },
   { code: 200, subcode: 2_018_028, group: 'app_not_approved' },
   { code: 10, subcode: 2_018_300, group: 'other_app' },
-  { code: 100, subcode: 2_534_037, group: 'other_app' },
+  { code: 100, subcode: 2_534_037, group: 'conversation_owned_elsewhere' },
   { code: 10, subcode: 2_018_278, group: 'window_closed' },
   { code: 10, subcode: 2_534_022, group: 'window_closed' },
   { code: 551, subcode: 'any', group: 'person' },

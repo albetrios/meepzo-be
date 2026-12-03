@@ -47,9 +47,10 @@ const automationCommentLogColumns = {
   organization_id: bigint('organization_id', { mode: 'number' })
     .notNull()
     .references(() => organizations.id, { onDelete: 'cascade' }),
-  automation_id: bigint('automation_id', { mode: 'number' }).notNull(),
-  /** The automation's name at the time. */
-  automation_name: varchar('automation_name', { length: 255 }).notNull(),
+  /** `null` only for a `nothing_matched` log (feat-never-silent TR3). */
+  automation_id: bigint('automation_id', { mode: 'number' }),
+  /** The automation's name at the time; `null` only for a `nothing_matched` log. */
+  automation_name: varchar('automation_name', { length: 255 }),
   /** `null` when the comment was ignored — a copy, no reference (its parts drop on their own clock, AU36). */
   automation_run_id: bigint('automation_run_id', { mode: 'number' }),
   /** A copy of the run's start (AU36), set with `automation_run_id`. */
@@ -95,7 +96,7 @@ const automationCommentLogColumns = {
   /** Why the hide was skipped (fix-instagram-automation-test-run AR3) — only on a `skipped` hide. */
   hide_skip_reason: varchar('hide_skip_reason', { length: 20 }),
   hidden_at: timestamp('hidden_at', { withTimezone: true }),
-  overall_status: varchar('overall_status', { length: 10 }).notNull().default('started'),
+  overall_status: varchar('overall_status', { length: 20 }).notNull().default('started'),
   current_step: varchar('current_step', { length: 15 }),
   failed_step: varchar('failed_step', { length: 15 }),
   waiting_for: varchar('waiting_for', { length: 25 }),
@@ -267,6 +268,12 @@ function automationCommentLogStateChecks(table: AutomationCommentLogTableColumns
       sql`(${table.automation_run_id} IS NULL) = (${table.automation_run_started_at} IS NULL)`,
     ),
     check('chk_automation_comment_logs_updated', sql`${table.updated_at} >= ${table.created_at}`),
+    // No automation exactly for a comment no automation matched (feat-never-silent TR3, N-D7).
+    check(
+      'chk_automation_comment_logs_automation_set',
+      sql`(${table.overall_status} = 'nothing_matched') = (${table.automation_id} IS NULL)
+        AND (${table.automation_id} IS NULL) = (${table.automation_name} IS NULL)`,
+    ),
   ];
 }
 

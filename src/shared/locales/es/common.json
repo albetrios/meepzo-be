@@ -66,7 +66,21 @@
     "instagramConversationWindowClosingTitle": "La ventana de respuesta se cierra",
     "instagramConversationWindowClosingMessage": "Quedan menos de 2 horas para responder a @{{username}} antes de que Instagram cierre la ventana de la conversación.",
     "instagramConversationWindowClosingUnnamedTitle": "La ventana de respuesta se cierra",
-    "instagramConversationWindowClosingUnnamedMessage": "Quedan menos de 2 horas para responder a un contacto antes de que Instagram cierre la ventana de la conversación."
+    "instagramConversationWindowClosingUnnamedMessage": "Quedan menos de 2 horas para responder a un contacto antes de que Instagram cierre la ventana de la conversación.",
+    "healthDeliveryFailingTitle": "Una automatización no logra entregar",
+    "healthDeliveryFailingMessage": "{{count}} mensajes de una automatización fallaron en las últimas 24 horas. Abre la página de estado para ver por qué.",
+    "healthDeliveryStoppedTitle": "Una automatización dejó de entregar",
+    "healthDeliveryStoppedMessage": "Una automatización se inició en las últimas 24 horas pero no envió ningún mensaje. Abre la página de estado para ver por qué.",
+    "healthTokenExpiringTitle": "La conexión de Instagram vence pronto",
+    "healthTokenExpiringMessage": "Una conexión de Instagram vence en menos de una semana. Vuelve a conectarla para que tus automatizaciones sigan funcionando.",
+    "healthPermissionMissingTitle": "Falta un permiso de Instagram",
+    "healthPermissionMissingMessage": "A una conexión de Instagram le falta un permiso que tus automatizaciones necesitan. Vuelve a conectarla y concede todos los permisos.",
+    "healthInsightsRefusedTitle": "Instagram rechazó las estadísticas",
+    "healthInsightsRefusedMessage": "Instagram rechazó las estadísticas de tu cuenta. Vuelve a conectar la cuenta y permite las estadísticas para verlas de nuevo.",
+    "healthWebhooksSilentTitle": "Instagram dejó de enviar novedades",
+    "healthWebhooksSilentMessage": "Una cuenta de Instagram no envía novedades aunque tiene actividad. Las automatizaciones pueden perder mensajes y comentarios.",
+    "healthConversationRoutingTitle": "Otra app está respondiendo tus chats de Instagram",
+    "healthConversationRoutingMessage": "Instagram rechazó un mensaje porque el Business Agent de Meta u otra app gestiona la conversación. Revisa el enrutamiento de conversaciones en la configuración de Instagram para que tus automatizaciones vuelvan a responder."
   },
   "teamAlerts": {
     "metaCallbackUnmatchedSubject": "La llamada de Meta no coincide con ninguna cuenta",

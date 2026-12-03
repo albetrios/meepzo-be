@@ -308,6 +308,20 @@ export class InstagramAccountService {
   }
 
   /**
+   * Instagram said another app or Meta's Business Agent owns a conversation of the account
+   * (feat-never-silent RG3) — the webhook store's hand-off notice.
+   *
+   * @remarks
+   * Algorithm: the extension service's guarded update in the caller's unit. Failure modes: none.
+   * Side effects: at most one row written.
+   */
+  async recordRoutingOwnedElsewhere(
+    input: Parameters<InstagramAccountExtensionService['recordRoutingOwnedElsewhere']>[0],
+  ): Promise<boolean> {
+    return this.extensionService.recordRoutingOwnedElsewhere(input);
+  }
+
+  /**
    * The account Instagram webhook event processing works for (routes-final § 4.A, WH12, WH13): the
    * organization's account with this public id in any status, its automation switch and, while it
    * is `connected`, its encrypted token; `null` when the organization (live) holds no account with

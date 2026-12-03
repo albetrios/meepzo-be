@@ -363,7 +363,7 @@ export interface InstagramMissedCommentSweepDutyOptions {
 
 /**
  * The missed-comment sweep as a due-date queue (fix-dm-engine-hardening R14, IA1–IA2, IAC2–IAC3,
- * WC-14, F13): every minute, every connected account whose `next_comment_check_at` has passed —
+ * WC-14, F13): every minute, every account whose `next_comment_check_at` has passed —
  * no 5,000 cap — oldest due first within the repair duty's budget, each claimed and moved on by
  * 30 minutes, its look handed to `instagram-tasks`.
  *
@@ -375,8 +375,10 @@ export interface InstagramMissedCommentSweepDutyOptions {
  *   gap began are brought forward to now, their watched posts too (each organization in its own
  *   context). (2) {@link runDueDateQueue} over the due accounts (retention read, the database's
  *   clock, `idx_instagram_accounts_next_comment_check`); per organization one commit claims the
- *   listed accounts still due `FOR UPDATE SKIP LOCKED` and sets each next check 30 minutes on; then,
- *   after that commit, each claimed account with a due watched post gets its look —
+ *   listed accounts still due `FOR UPDATE SKIP LOCKED` and sets each next check 30 minutes on — a
+ *   not-connected account too, so it stops sitting at the front of every run and is never looked at
+ *   (fix-automation-leftovers L-D9; a reconnected one is due again within 30 minutes); then, after
+ *   that commit, each claimed connected account with a due watched post gets its look —
  *   the `full_pass` after an outage, else the `round` ({@link chooseInstagramMissedCommentLookMode})
  *   — added at once (no spread: the due times spread the accounts).
  * - **Failure modes:** an organization's failure is logged (`app.instagram_webhook.missed_comment_due_failed`
@@ -423,8 +425,11 @@ export async function runInstagramMissedCommentSweepDuty({
         ),
       );
       const now = new Date();
+      let connectedClaimedCount = 0;
       for (const row of rows) {
-        if (!claimed.has(row.id)) continue;
+        // A not-connected account is only moved on by the claim — no look (L-D9).
+        if (!(claimed.has(row.id) && row.isConnected)) continue;
+        connectedClaimedCount += 1;
         const mode = chooseInstagramMissedCommentLookMode({ account: row, now });
         if (mode === null) continue;
         try {
@@ -448,6 +453,14 @@ export async function runInstagramMissedCommentSweepDuty({
           );
         }
       }
+      const movedOnCount = claimed.size - connectedClaimedCount;
+      if (movedOnCount > 0) {
+        logger.info(
+          { organizationPublicId, accountCount: movedOnCount },
+          'app.instagram_webhook.missed_comment_disconnected_moved_on',
+        );
+      }
+      // Every claim is work done (a moved-on account is a write too); the log above gives the split.
       return claimed.size;
     },
   });
@@ -550,7 +563,8 @@ export interface InstagramMissedCommentCheckServices {
   instagramAccountSettingsService: Pick<InstagramAccountSettingsService, 'findSettings'>;
   automationService: Pick<AutomationService, 'listLiveCommentAutomations'>;
   instagramMediaService: Pick<InstagramMediaService, 'listWatchedPosts' | 'updateCommentWatch'>;
-  instagramWebhookEventService: Pick<InstagramWebhookEventService, 'recordReceivedEvents'>;
+  instagramWebhookEventService: Pick<InstagramWebhookEventService, 'recordReceivedEvents'> &
+    Partial<Pick<InstagramWebhookEventService, 'recordWebhooksSilent'>>;
 }
 
 /**
@@ -570,6 +584,8 @@ export interface InstagramMissedCommentLookResult {
   stoppedWatchCount: number;
   callCount: number;
   foundCommentCount: number;
+  /** The oldest found comment's time (feat-automation-health AH4); `null` when none was found. */
+  oldestFoundAt?: Date | null;
 }
 
 /**
@@ -1039,9 +1055,15 @@ async function lookAtPost({
   }
   result.callCount += read.callCount;
   if (read.isStopped && read.callCount === 0) return 'paused';
-  const savedCount = await saveReadComments({ post, read, look, runInDatabaseSlot, services });
+  const saved = await saveReadComments({ post, read, look, runInDatabaseSlot, services });
   result.readPostCount += 1;
-  result.foundCommentCount += savedCount;
+  result.foundCommentCount += saved.count;
+  if (
+    saved.oldestAt !== null &&
+    (result.oldestFoundAt == null || saved.oldestAt.getTime() < result.oldestFoundAt.getTime())
+  ) {
+    result.oldestFoundAt = saved.oldestAt;
+  }
   return read.isStopped ? 'paused' : 'next';
 }
 
@@ -1058,7 +1080,7 @@ async function saveReadComments({
   look: LookAtPostContext;
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
   services: InstagramMissedCommentCheckServices;
-}): Promise<number> {
+}): Promise<{ count: number; oldestAt: Date | null }> {
   const { scope, access, channelAccount, now, requestId } = look;
   const events = toInstagramCommentEvents({
     comments: read.comments,
@@ -1078,6 +1100,8 @@ async function saveReadComments({
       requestId,
       events,
       now,
+      // The look's finds are not Meta's webhooks: they never mark the account's webhooks alive (AH4).
+      isWebhookDelivery: false,
     });
     await services.instagramMediaService.updateCommentWatch({
       scope,
@@ -1091,7 +1115,15 @@ async function saveReadComments({
         ...lastSeen,
       },
     });
-    return rows.length;
+    const times = rows
+      .map((row) => row.occurred_at)
+      .filter((at): at is Date => at instanceof Date)
+      .map((at) => at.getTime());
+    if (rows.length === 0) return { count: 0, oldestAt: null };
+    return {
+      count: rows.length,
+      oldestAt: times.length === 0 ? now : new Date(Math.min(...times)),
+    };
   });
 }
 
@@ -1276,6 +1308,16 @@ async function runMissedCommentLook({
     }
   }
   if (result.foundCommentCount > 0) {
+    // feat-automation-health AH4: Meta had comments its webhooks never sent — the silence mark.
+    const silentSince = result.oldestFoundAt ?? now;
+    await runInDatabaseSlot(
+      async () =>
+        await services.instagramWebhookEventService.recordWebhooksSilent?.({
+          scope,
+          channelAccount,
+          since: silentSince,
+        }),
+    );
     await tellMissedCommentsFound({
       scope,
       channelAccountPublicId,

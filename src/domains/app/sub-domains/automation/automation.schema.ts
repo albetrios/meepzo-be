@@ -22,6 +22,10 @@ import {
   RECORD_DELETE_REASON_VALUES,
 } from '@/shared/constants/record-fields.constants.js';
 import { users } from '@/domains/user/user.schema.js';
+import {
+  AUTOMATION_HEALTH_STATUSES,
+  HEALTH_PROBLEM_KINDS,
+} from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import {
@@ -114,6 +118,20 @@ const automationColumns = {
   cancelled_before_at: timestamp('cancelled_before_at', { withTimezone: true }),
   /** The last run start — moved only when over 60 s old (AU19). */
   last_triggered_at: timestamp('last_triggered_at', { withTimezone: true }),
+  /**
+   * A live automation's health (feat-automation-health HP4, HP5): `healthy` · `degraded` ·
+   * `stopped`, written by the health evaluation only (never bumping `updated_at`); empty while not
+   * live — the state change empties it.
+   */
+  health_status: varchar('health_status', { length: 16 }),
+  /** The deciding open problem's kind (HP4); empty when healthy or not live. */
+  health_reason: varchar('health_reason', { length: 32 }),
+  /** When {@link health_status} took its value (HP5). */
+  health_since: timestamp('health_since', { withTimezone: true }),
+  /** Its newest automation message sent, as the evaluation last saw it (HP5). */
+  last_delivered_at: timestamp('last_delivered_at', { withTimezone: true }),
+  /** Its newest automation message failed, as the evaluation last saw it (HP5). */
+  last_failed_at: timestamp('last_failed_at', { withTimezone: true }),
   created_by_user_id: bigint('created_by_user_id', { mode: 'number' }).references(() => users.id, {
     onDelete: 'set null',
   }),
@@ -222,6 +240,11 @@ function automationKeysAndIndexes(table: AutomationTableColumns) {
 
 /** The every-save CHECKs (AU9 level 1): value lists, lengths, counts, ranges, `steps` an object. */
 function automationEverySaveChecks(table: AutomationTableColumns) {
+  return [...automationTargetChecks(table), ...automationHealthAndLifecycleChecks(table)];
+}
+
+/** The every-save CHECKs on the status, the trigger and its target (values, lengths, counts, ids). */
+function automationTargetChecks(table: AutomationTableColumns) {
   return [
     check(
       'chk_automations_status',
@@ -275,6 +298,28 @@ function automationEverySaveChecks(table: AutomationTableColumns) {
     check(
       'chk_automations_instagram_ids',
       sql`${table.target_instagram_media_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)} AND ${table.target_instagram_story_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)} AND ${table.ad_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
+    ),
+  ];
+}
+
+/** The every-save CHECKs on health, the reply settings, `steps`, stop, delete and `updated_at`. */
+function automationHealthAndLifecycleChecks(table: AutomationTableColumns) {
+  return [
+    check(
+      'chk_automations_health_status',
+      sql`${table.health_status} IS NULL OR ${table.health_status} IN (${sqlLiteralList(AUTOMATION_HEALTH_STATUSES)})`,
+    ),
+    check(
+      'chk_automations_health_reason',
+      sql`${table.health_reason} IS NULL OR ${table.health_reason} IN (${sqlLiteralList(HEALTH_PROBLEM_KINDS)})`,
+    ),
+    check(
+      'chk_automations_health_live',
+      sql`${table.status} = 'live' OR (${table.health_status} IS NULL AND ${table.health_reason} IS NULL AND ${table.health_since} IS NULL)`,
+    ),
+    check(
+      'chk_automations_health_reason_status',
+      sql`(${table.health_reason} IS NULL) = (${table.health_status} IS NULL OR ${table.health_status} = 'healthy')`,
     ),
     check(
       'chk_automations_trigger_tag',

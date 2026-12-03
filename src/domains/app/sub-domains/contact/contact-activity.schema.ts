@@ -51,6 +51,11 @@ export const contact_activities = appSchema
       last_direct_message_received_at: timestamp('last_direct_message_received_at', {
         withTimezone: true,
       }),
+      /**
+       * Her first message after a Click-to-Direct ad (feat-automation-health AW2): the standard
+       * window then lasts up to 7 days from it; a later ad-started first message replaces it.
+       */
+      ad_conversation_started_at: timestamp('ad_conversation_started_at', { withTimezone: true }),
       /** Our newest DM to her. */
       last_message_sent_at: timestamp('last_message_sent_at', { withTimezone: true }),
       /** Our newest opening DM `sent` or `unknown` — the private-reply rule (D8). */

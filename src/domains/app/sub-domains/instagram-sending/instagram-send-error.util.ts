@@ -354,7 +354,8 @@ function stopOf({
  *   `unknown` (D17 — a follow check goes back with a used try); `try_later` → an opening private
  *   reply goes back after 1 / 5 / 15 minutes, then `failed` · `tries_used_up`, anything else
  *   `unknown`; `attachment` → back with a used try, `failed` · `attachment_failed` after 3;
- *   `person` / `other_app` → `skipped` · `person_error`; `window_closed` → `skipped`;
+ *   `person` / `other_app` → `skipped` · `person_error`; `conversation_owned_elsewhere` → `skipped` ·
+ *   `conversation_owned_elsewhere` (feat-never-silent RG1); `window_closed` → `skipped`;
  *   `comment_gone` → `skipped` · `deleted_comment`; `live_ended` → `expired`; `wrong_permission` →
  *   `failed`; `bad_text` and `hide_failed` → `failed` · `bad_text`; `check_not_possible` → one more
  *   try after a random 2–5 s, then `sent` · `assumed_following`; `already_sent_first` → `skipped` · `duplicate`.
@@ -437,6 +438,10 @@ export function decideInstagramSendOutcome({
     case 'person':
     case 'other_app':
       return settle({ status: 'skipped', reason: 'person_error' });
+    case 'conversation_owned_elsewhere':
+      // Not her and not us: Meta's Business Agent or another app owns the chat (RG1). Final for this
+      // message; the next one tries again (RG2).
+      return settle({ status: 'skipped', reason: 'conversation_owned_elsewhere' });
     case 'window_closed':
       return settle({ status: 'skipped', reason: 'window_closed' });
     case 'comment_gone':

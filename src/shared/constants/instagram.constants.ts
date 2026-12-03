@@ -264,6 +264,21 @@ export const INSTAGRAM_MESSAGE_ACCESS_STATES = ['on', 'off', 'unknown'] as const
 export type InstagramMessageAccessState = (typeof INSTAGRAM_MESSAGE_ACCESS_STATES)[number];
 
 /**
+ * Meta's `handoff_reason` on a Business Agent hand-off notice, as the account keeps it
+ * (feat-never-silent RG3): a value outside the first three is stored as `other`. The one list the
+ * `app.instagram_accounts.last_handoff_reason` column and its CHECK read.
+ */
+export const INSTAGRAM_HANDOFF_REASONS = [
+  'purchase_intent',
+  'payment_received',
+  'human_requested',
+  'other',
+] as const;
+
+/** One value of {@link INSTAGRAM_HANDOFF_REASONS}. */
+export type InstagramHandoffReason = (typeof INSTAGRAM_HANDOFF_REASONS)[number];
+
+/**
  * Days the insights' stored numbers are kept after their month's part ends (feat-instagram-insights
  * K3, B:36): the day counts, the daily Meta snapshots and the ended stories' numbers — 13 months
  * ({@link MESSAGE_MONTH_COUNT_KEEP_MONTHS} months of 365 / 12 days, rounded up: 396), within the

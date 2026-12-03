@@ -20,6 +20,7 @@ import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram
 import { settleCachedMessageMonthCountAfterWrite } from '@/domains/app/sub-domains/instagram-sending/message-month-count.cache.js';
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type {
+  AnalyticsDayCountPort,
   ChannelActivityCursor,
   ChannelContactMessageEntry,
   ChannelFailedMessageBlock,
@@ -31,7 +32,6 @@ import type {
   SaveWaitingMessageInput,
   SaveWaitingMessageResult,
 } from '@/domains/app/app.channel-ports.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { InstagramOwnSentMessageLookup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.types.js';
 import type {
   InstagramSendLaneTarget,
@@ -138,6 +138,19 @@ function dayCountsOf({
   }
 }
 
+/** The outcome reason of a settled message (AO2): the result group of a failure, the reason of a skip or expiry. */
+function settledOutcomeReason({
+  status,
+  input,
+}: {
+  status: string;
+  input: { reason: string | null; resultGroup?: string | undefined };
+}): string {
+  if (status === 'failed') return input.resultGroup ?? '';
+  if (status === 'skipped' || status === 'expired') return input.reason ?? '';
+  return '';
+}
+
 /**
  * One duplicate delivery or prevented resend (fix-dm-engine-hardening D1, D10): the
  * `duplicate_delivery_total{net}` counter the team alert reads, and a warning with ids only.
@@ -211,6 +224,12 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       recordConversationMessage?:
         | ((input: RecordSentConversationMessageInput) => Promise<void>)
         | undefined;
+      /**
+       * The analytics day-count seam (feat-automation-health AO3): an automation message's outcome
+       * — `sent`, `unknown`, `skipped`, `failed`, `expired` with its reason — in the result's
+       * commit; absent → nothing is counted.
+       */
+      dayCounts?: AnalyticsDayCountPort | undefined;
     },
   ) {}
 
@@ -238,7 +257,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
             automationRunStartedAt: input.source.automationRunStartedAt,
           })
         : null;
-    const lastDirectMessageReceivedAt = await repository.findLastDirectMessageReceivedAt({
+    const windowFacts = await repository.findChatWindowFacts({
       organizationId: input.organizationId,
       contactId: input.contactId,
     });
@@ -246,11 +265,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       step: input.step,
       triggerType,
       answersEventId: input.answersEventId,
-      isWindowOpen: isInstagramChatWindowOpen({
-        lastDirectMessageReceivedAt,
-        now,
-        windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
-      }),
+      isWindowOpen: isInstagramChatWindowOpen({ ...windowFacts, now }),
     });
     if (place.kind === 'skip') {
       return { messagePublicId: null, status: 'skipped', reason: place.reason };
@@ -1585,6 +1600,35 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   }
 
   /**
+   * An automation message's outcome on the account's day (feat-automation-health AO2–AO4), in the
+   * result's commit: a failure's reason is its send result group, a skip's or an expiry's the
+   * message reason; nothing for a broadcast's or a team reply's message.
+   */
+  private async countAutomationOutcome({
+    input,
+    status,
+    message,
+    databaseHandle,
+  }: {
+    input: Pick<InstagramSendResultInput, 'reason'> &
+      Partial<Pick<InstagramSendResultInput, 'resultGroup'>>;
+    status: Exclude<InstagramSendResultInput['status'], 'waiting'>;
+    message: InstagramOutgoingMessageRow;
+    databaseHandle: RequestScopedPostgresDatabase;
+  }): Promise<void> {
+    if (message.automation_id === null || this.options.dayCounts === undefined) return;
+    await this.options.dayCounts({
+      databaseHandle,
+      organizationId: message.organization_id,
+      channelAccountId: message.channel_account_id,
+      contactId: message.contact_id,
+      automationId: message.automation_id,
+      counts: {},
+      outcomes: [{ outcome: status, reason: settledOutcomeReason({ status, input }) }],
+    });
+  }
+
+  /**
    * A settled message's day line (S8), opening bookkeeping and engine report, in the save's unit — a
    * `sent` message's text goes with the run's report (the public reply's comment-log copy, AR2).
    */
@@ -1594,12 +1638,14 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     message,
     databaseHandle,
   }: {
-    input: Pick<InstagramSendResultInput, 'scope' | 'reason' | 'sent'>;
+    input: Pick<InstagramSendResultInput, 'scope' | 'reason' | 'sent'> &
+      Partial<Pick<InstagramSendResultInput, 'resultGroup'>>;
     status: Exclude<InstagramSendResultInput['status'], 'waiting'>;
     message: InstagramOutgoingMessageRow;
     databaseHandle: RequestScopedPostgresDatabase;
   }): Promise<void> {
     const occurredAt = new Date();
+    await this.countAutomationOutcome({ input, status, message, databaseHandle });
     const dayCounts = dayCountsOf({ status, reason: input.reason });
     if (dayCounts !== null) {
       await new InstagramSendDayCountRepository(databaseHandle).addToToday({

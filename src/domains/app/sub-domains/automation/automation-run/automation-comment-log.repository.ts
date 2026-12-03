@@ -1,5 +1,5 @@
-import { and, asc, eq, gte, inArray } from 'drizzle-orm';
-import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
+import { type SQL, and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
+import type { PgColumn, PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -27,8 +27,10 @@ export type AutomationCommentLogChanges = PgUpdateSetSource<typeof automation_co
 /** One comment and automation log as the comment's choice writes it (AU23, AU28). */
 export interface AutomationCommentLogInsertValues {
   organizationId: number;
-  automationId: number;
-  automationName: string;
+  /** `null` only for `nothing_matched` (feat-never-silent TR3). */
+  automationId: number | null;
+  /** `null` only for `nothing_matched`. */
+  automationName: string | null;
   /** The run it started, with its start month; `null` when ignored. */
   automationRun: { id: number; startedAt: Date } | null;
   contactId: number;
@@ -38,8 +40,81 @@ export interface AutomationCommentLogInsertValues {
   commentText: string | null;
   commenterUsername: string | null;
   commenterUserId: string | null;
-  overallStatus: Extract<AutomationCommentLogOverallStatus, 'started' | 'ignored'>;
+  overallStatus: Extract<
+    AutomationCommentLogOverallStatus,
+    'started' | 'ignored' | 'nothing_matched'
+  >;
   ignoredReason: AutomationCommentLogIgnoredReason | null;
+}
+
+/**
+ * How a run cancel ends one comment step (public reply or hide) it finds still `waiting`
+ * (fix-comment-log-run-cancel F-D7): `skipped` with the cancel's reason, or `expired`.
+ */
+export type AutomationCommentLogWaitingStepEnd =
+  | { status: 'skipped'; skipReason: string }
+  | { status: 'expired'; skipReason: null };
+
+/**
+ * The end of each comment step a run cancel writes when the step still waits; `null` leaves that
+ * step as it is (a reason outside its list — fix-comment-log-run-cancel F-D3).
+ */
+export interface AutomationCommentLogWaitingStepEnds {
+  publicReply: AutomationCommentLogWaitingStepEnd | null;
+  hide: AutomationCommentLogWaitingStepEnd | null;
+}
+
+/** One step's status and reason set to `end` only where the row still has it `waiting` (F-D8). */
+function waitingStepChanges({
+  statusColumn,
+  reasonColumn,
+  end,
+}: {
+  statusColumn: PgColumn;
+  reasonColumn: PgColumn;
+  end: AutomationCommentLogWaitingStepEnd;
+}): { status: SQL; reason: SQL } {
+  return {
+    status: sql`CASE WHEN ${statusColumn} = 'waiting' THEN ${end.status}::varchar ELSE ${statusColumn} END`,
+    reason: sql`CASE WHEN ${statusColumn} = 'waiting' THEN ${end.skipReason}::varchar ELSE ${reasonColumn} END`,
+  };
+}
+
+/**
+ * A cancelled run's comment-log changes: `overall_status = cancelled`, the wait cleared, and each
+ * comment step still `waiting` ended by `ends` in the same statement (fix-comment-log-run-cancel R1).
+ *
+ * @remarks
+ * - **Algorithm:** a `CASE` per step column, so only a step the row still has `waiting` changes — a
+ *   `sent`, `skipped`, `failed`, `expired` or `off` one keeps its value, read in the same statement.
+ * - **Failure modes:** none of its own; a reason outside the step's CHECK list is a programming error
+ *   the database refuses (the caller maps only listed reasons).
+ * - **Side effects:** none — it builds the `SET` values for {@link AutomationCommentLogRepository}.
+ * - **Notes:** the step's late `sent` result still overwrites a `skipped` it wrote (AR1, F-D10).
+ */
+export function cancelledCommentLogChanges(
+  ends: AutomationCommentLogWaitingStepEnds,
+): AutomationCommentLogChanges {
+  const changes: AutomationCommentLogChanges = { overall_status: 'cancelled', waiting_for: null };
+  if (ends.publicReply !== null) {
+    const reply = waitingStepChanges({
+      statusColumn: automation_comment_logs.public_reply_status,
+      reasonColumn: automation_comment_logs.public_reply_skip_reason,
+      end: ends.publicReply,
+    });
+    changes.public_reply_status = reply.status;
+    changes.public_reply_skip_reason = reply.reason;
+  }
+  if (ends.hide !== null) {
+    const hide = waitingStepChanges({
+      statusColumn: automation_comment_logs.hide_status,
+      reasonColumn: automation_comment_logs.hide_skip_reason,
+      end: ends.hide,
+    });
+    changes.hide_status = hide.status;
+    changes.hide_skip_reason = hide.reason;
+  }
+  return changes;
 }
 
 /** The run a log belongs to — its id and start month (a copy, AU36). */
@@ -171,20 +246,24 @@ export class AutomationCommentLogRepository {
     return rows[0] ?? null;
   }
 
-  /** Marks the logs of the given runs `cancelled`, the wait cleared; returns how many. */
+  /**
+   * Marks the logs of the given runs `cancelled`, the wait cleared, and ends each comment step still
+   * `waiting` by `waitingStepEnds` ({@link cancelledCommentLogChanges}); returns how many.
+   */
   async markRunsCancelled({
     organizationId,
     runIds,
+    waitingStepEnds,
   }: {
     organizationId: number;
     runIds: readonly number[];
+    waitingStepEnds: AutomationCommentLogWaitingStepEnds;
   }): Promise<number> {
     if (runIds.length === 0) return 0;
     const rows = await this.db()
       .update(automation_comment_logs)
       .set({
-        overall_status: 'cancelled',
-        waiting_for: null,
+        ...cancelledCommentLogChanges(waitingStepEnds),
         updated_at: commentLogUpdatedAtTimestamp,
       })
       .where(

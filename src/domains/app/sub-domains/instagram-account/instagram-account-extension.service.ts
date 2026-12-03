@@ -9,7 +9,10 @@ import type {
   InstagramAccountRepository,
   InstagramAccountRow,
 } from './instagram-account.repository.js';
-import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
+import type {
+  InstagramHandoffReason,
+  InstagramMessageAccessState,
+} from '@/shared/constants/instagram.constants.js';
 
 /**
  * The one writer of the Instagram extension of a channel account (feat-instagram-dm-sending
@@ -134,7 +137,9 @@ export class InstagramAccountExtensionService {
    * @remarks
    * Algorithm: one guarded update in the caller's unit. Failure modes: none. Side effects: at most
    * one row written; returns whether it was. Notes: a username or count Meta left out keeps its
-   * stored value; Meta's profile read carries no `account_type` / `is_private` (P120), so they stay.
+   * stored value; Meta's IG User node serves no `account_type` / `is_private` for our login
+   * (P120, checked 2026-12-03 — fix-loose-ends R4), so they stay `null` / `false` — `false` being the
+   * fact for a professional account, which cannot be private (fix-is-private-fact).
    */
   async recordProfileRefresh({
     scope,
@@ -240,6 +245,38 @@ export class InstagramAccountExtensionService {
     return withAppDatabaseContext({
       scope,
       callback: () => this.accountRepository.recordMessageAccess({ ...channelAccount, status }),
+    });
+  }
+
+  /**
+   * Instagram said another app or Meta's Business Agent owns a conversation of the account
+   * (feat-never-silent RG3): a send refused with 100 / 2534037, or a hand-off notice (with its
+   * reason). Returns whether a row was written.
+   *
+   * @remarks
+   * Algorithm: one guarded update (`routing_owned_elsewhere_at` only moves forward; not revoked),
+   * joining the caller's unit when one is open. Failure modes: none. Side effects: at most one row
+   * written. Notes: the health evaluation reads it for the `conversation_routing` problem (RG4).
+   */
+  async recordRoutingOwnedElsewhere({
+    scope,
+    channelAccount,
+    at,
+    handoffReason,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    channelAccount: { organizationId: number; channelAccountId: number };
+    at: Date;
+    handoffReason?: InstagramHandoffReason | undefined;
+  }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope,
+      callback: () =>
+        this.accountRepository.recordRoutingOwnedElsewhere({
+          ...channelAccount,
+          at,
+          handoffReason,
+        }),
     });
   }
 

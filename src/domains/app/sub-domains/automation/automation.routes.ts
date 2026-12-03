@@ -4,6 +4,7 @@ import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import type { AutomationService } from './automation.service.js';
+import type { AutomationTestService } from './automation-test.service.js';
 import { createAutomationController } from './automation.controller.js';
 import {
   automationIdParamsDto,
@@ -48,10 +49,15 @@ const AUTOMATION_PRO_FEATURE_GATES = [
  */
 export function automationRoutes({
   automationService,
+  automationTestService,
 }: {
   automationService: AutomationService;
+  automationTestService: AutomationTestService;
 }): FastifyPluginAsync {
-  const controller = createAutomationController(automationService);
+  const controller = createAutomationController({
+    service: automationService,
+    testService: automationTestService,
+  });
 
   return async (app) => {
     const zodApplication = app.withTypeProvider<ZodTypeProvider>();
@@ -259,9 +265,9 @@ export function automationRoutes({
           planGate: { open: 'a dry run — writes and sends nothing' },
         },
         schema: {
-          summary: 'Try an automation keyword',
+          summary: 'Test an automation',
           description:
-            "Runs a text (1–1,000 characters) through the same matching intake uses — contains, plus one wrong letter in words of 5 or more letters, the words of a several-word keyword together and in order — for this automation and the account's live ones: whether it would start this automation, the keyword and exact or close, and which automation would answer first. source (comment, dm, story_reply) defaults from its way to start. Saves and sends nothing. Team organizations only. Requires AUTOMATION_READ permission.",
+            "Would this automation start? Runs a text (1–1,000 characters), or the stored comment instagram_comment_id (its text, post and commenter), through the same matching intake uses — contains, plus one wrong letter in words of 5 or more letters, the words of a several-word keyword together and in order — for this automation and the account's live ones: whether it would start this automation, the keyword and exact or close, and which automation would answer first. source (comment, dm, story_reply) defaults from its way to start (comment for a stored comment). steps[] walks live → matched → allowed → started, each passed, stopped (with its reason) or not_checked: the post is checked with instagram_media_id (or the stored comment's), her paused, opted-out, waiting-for-email and once-per-post limits with contact_id (or the commenter); without them those steps are not_checked, never guessed. A draft or paused automation stops at live and still shows the rest. would_start is true when no step stopped — sending still depends on Meta, her chat window and pacing. Exactly one of text or instagram_comment_id. 404 automation_not_found, instagram_comment_not_found, contact_not_found. Saves and sends nothing. Team organizations only. Requires AUTOMATION_READ permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
           body: keywordTestAutomationDto,

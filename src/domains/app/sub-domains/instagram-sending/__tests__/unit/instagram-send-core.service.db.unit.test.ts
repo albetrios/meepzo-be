@@ -624,6 +624,37 @@ describe('InstagramSendCoreService (database)', () => {
     ]);
   });
 
+  it("Meta's 2534037 refusal skips the message as conversation_owned_elsewhere, stops no lane and records the account's routing fact (feat-never-silent RG1, RG3)", async () => {
+    const stored: unknown[] = [];
+    core = buildCore({
+      routingPort: {
+        recordRoutingOwnedElsewhere: async (input) => {
+          stored.push(input);
+          return true;
+        },
+      },
+    });
+    const message = await waitingOpeningMessage();
+    metaAnswers(400, { error: { code: 100, error_subcode: 2_534_037 } });
+    await turn('slow');
+    const [row] = await operatorQuery<Array<{ status: string; reason: string | null }>>`
+      SELECT status, reason FROM app.instagram_outgoing_messages WHERE public_id = ${message.public_id}`;
+    expect(row).toEqual({ status: 'skipped', reason: 'conversation_owned_elsewhere' });
+    const [attempt] = await operatorQuery<Array<{ result_group: string }>>`
+      SELECT result_group FROM app.instagram_send_attempts
+      WHERE channel_account_id = ${account.channel_account_id} ORDER BY started_at DESC LIMIT 1`;
+    expect(attempt?.result_group).toBe('conversation_owned_elsewhere');
+    expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
+    expect(stored).toEqual([
+      expect.objectContaining({
+        channelAccount: {
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+        },
+      }),
+    ]);
+  });
+
   /** A waiting opening DM on the sister account (her own contact, automation and run). */
   async function sisterWaitingOpeningMessage() {
     const sisterContact = await insertContact({

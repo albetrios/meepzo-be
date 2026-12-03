@@ -7,23 +7,38 @@ const {
   connectionRepository,
   instagramClient,
   taskQueue,
-} = vi.hoisted(() => ({
-  accountRepository: { findByPublicIdInOrganization: vi.fn() },
-  tokenRepository: { findByConnection: vi.fn() },
-  channelAccountRepository: { findById: vi.fn() },
-  connectionRepository: { findByIds: vi.fn() },
-  instagramClient: {
-    subscribeInstagramWebhookFields: vi.fn(),
-    subscribeInstagramInsightsWebhookField: vi.fn(),
-    readInstagramWebhookSubscribedFields: vi.fn(),
-    setInstagramIceBreakers: vi.fn(),
-    deleteInstagramIceBreakers: vi.fn(),
-    probeInstagramMessageAccess: vi.fn(),
-    readInstagramLatestConversationTime: vi.fn(),
-    readMetaAppSettings: vi.fn(() => ({ appId: '222' })),
-  },
-  taskQueue: { enqueueInstagramTask: vi.fn() },
-}));
+  redisStore,
+  redisConnection,
+} = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  return {
+    redisStore: store,
+    redisConnection: {
+      mget: vi.fn(async (keys: string[]) => keys.map((key) => store.get(key) ?? null)),
+      set: vi.fn(async (key: string, value: string) => {
+        store.set(key, value);
+        return 'OK';
+      }),
+    },
+    accountRepository: { findByPublicIdInOrganization: vi.fn() },
+    tokenRepository: { findByConnection: vi.fn() },
+    channelAccountRepository: { findById: vi.fn() },
+    connectionRepository: { findByIds: vi.fn() },
+    instagramClient: {
+      subscribeInstagramWebhookFields: vi.fn(),
+      subscribeInstagramOptionalWebhookFields: vi.fn(),
+      readInstagramWebhookSubscribedFields: vi.fn(),
+      setInstagramIceBreakers: vi.fn(),
+      deleteInstagramIceBreakers: vi.fn(),
+      probeInstagramMessageAccess: vi.fn(),
+      readInstagramLatestConversationTime: vi.fn(),
+      readMetaAppSettings: vi.fn(() => ({ appId: '222' })),
+    },
+    taskQueue: { enqueueInstagramTask: vi.fn() },
+  };
+});
+
+vi.mock('@/infrastructure/cache/redis.client.js', () => ({ redisConnection }));
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', () => ({
   PRINCIPAL_SCOPE: {
@@ -224,11 +239,13 @@ const ALL_FIELDS = [
   'message_reactions',
   'messaging_seen',
   'mentions',
+  'message_edit',
   'story_insights',
 ];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  redisStore.clear();
   isNoticeWired = true;
   accountRepository.findByPublicIdInOrganization.mockResolvedValue(connectedAccount());
   tokenRepository.findByConnection.mockResolvedValue({ encryptedAccessToken: 'v1:ciphertext' });
@@ -566,9 +583,11 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
     instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
       ALL_FIELDS.filter((field) => field !== 'story_insights'),
     );
-    instagramClient.subscribeInstagramInsightsWebhookField.mockResolvedValue(false);
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue([]);
     await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
-    expect(instagramClient.subscribeInstagramInsightsWebhookField).toHaveBeenCalledTimes(1);
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keptFields: ['message_edit'], fields: ['story_insights'] }),
+    );
     expect(extensionService.recordWebhookSubscriptionLost).not.toHaveBeenCalled();
     expect(taskQueue.enqueueInstagramTask).not.toHaveBeenCalledWith(
       expect.objectContaining({ jobName: INSTAGRAM_ACCOUNT_SETUP_JOB_NAME }),
@@ -577,12 +596,64 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
 
   it('never asks for story_insights without instagram_manage_insights (N-D13)', async () => {
     channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
-    instagramClient.subscribeInstagramInsightsWebhookField.mockClear();
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockClear();
     instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
       ALL_FIELDS.filter((field) => field !== 'story_insights'),
     );
     await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
-    expect(instagramClient.subscribeInstagramInsightsWebhookField).not.toHaveBeenCalled();
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).not.toHaveBeenCalled();
+  });
+
+  it('re-adds a missing message_edit best effort — never a lost subscription or a new set-up (MF2, OT-2)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'message_edit' && field !== 'story_insights'),
+    );
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue([]);
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keptFields: [], fields: ['message_edit'] }),
+    );
+    expect(extensionService.recordWebhookSubscriptionLost).not.toHaveBeenCalled();
+  });
+
+  it('holds back a best-effort field Meta refused for 24 hours, then asks again (fix-loose-ends R3, D-2)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'message_edit' && field !== 'story_insights'),
+    );
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue([]);
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledOnce();
+    expect(redisConnection.set).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/:optional_field_refused:.+:message_edit$/),
+      '1',
+      'EX',
+      24 * 60 * 60,
+    );
+
+    // The next 10-minute check: refused within the day, so Meta is not asked.
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledOnce();
+
+    // The marker expired: asked again.
+    redisStore.clear();
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks nothing when Meta takes the field, and asks as before when Redis is down (fix-loose-ends R3)', async () => {
+    channelAccountRepository.findById.mockResolvedValue({ scopes: ['instagram_business_basic'] });
+    instagramClient.readInstagramWebhookSubscribedFields.mockResolvedValue(
+      ALL_FIELDS.filter((field) => field !== 'message_edit' && field !== 'story_insights'),
+    );
+    instagramClient.subscribeInstagramOptionalWebhookFields.mockResolvedValue(['message_edit']);
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(redisConnection.set).not.toHaveBeenCalled();
+
+    redisConnection.mget.mockRejectedValueOnce(new Error('Stream is not writeable'));
+    await expect(check()).resolves.toMatchObject({ outcome: 'subscribed' });
+    expect(instagramClient.subscribeInstagramOptionalWebhookFields).toHaveBeenCalledTimes(2);
   });
 
   it('leaves a not-yet-subscribed account to its set-up tries', async () => {

@@ -8,16 +8,12 @@ import { INSTAGRAM_MENTION_MEDIA_TYPE_MAX_LENGTH } from '@/domains/app/sub-domai
 
 /**
  * The story numbers the `story_insights` webhook carries (IN4) — every other numeric field of its
- * `value` is kept too, but not documented. ⚠️ The payload is unverified against Meta (owner test NO1).
+ * `value` is kept too, but not documented. Meta's current story metrics (Media Insights reference v27.0,
+ * checked 2026-12-02): `impressions` is retired and `taps_forward` / `taps_back` / `exits` are only
+ * `navigation` breakdown values, so they are removed with no replacement (feat-never-silent N-D16,
+ * N-D20). ⚠️ The webhook payload itself is still owner test NO1.
  */
-export const INSTAGRAM_STORY_INSIGHT_METRICS = [
-  'impressions',
-  'reach',
-  'taps_forward',
-  'taps_back',
-  'exits',
-  'replies',
-] as const;
+export const INSTAGRAM_STORY_INSIGHT_METRICS = ['reach', 'replies'] as const;
 
 /** A story's media type as stored (`image`, `video`), lower case — the media table's width. */
 export const INSTAGRAM_STORY_INSIGHT_MEDIA_TYPE_MAX_LENGTH =

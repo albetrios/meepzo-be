@@ -99,3 +99,36 @@ export function planLaneRuns({
   }
   return runs;
 }
+
+/** How one lane of a run ended: run and green, reused from a stamp (nothing ran), or failed. */
+export type LaneOutcome = 'green' | 'reused' | 'failed';
+
+/**
+ * Runs lanes in order, stops at the first failure, and records each lane that ran green with the
+ * moment that lane started — not the run's start (`fix-gate-follow-ups`).
+ *
+ * @remarks
+ * The tree a stamp names is hashed once by the caller, before the first lane; only the lane's
+ * `startedAt` is taken here, so a stamp's `recordedAt − startedAt` is that lane's own duration in
+ * the iteration test report. A reused lane is not recorded again. Returns the lane that failed, or
+ * `null` when none did. `now` is injectable for tests.
+ */
+export async function runLanesInOrder<LaneItem>({
+  lanes,
+  runLane,
+  recordGreen,
+  now = () => new Date(),
+}: {
+  lanes: Iterable<LaneItem>;
+  runLane: (lane: LaneItem) => LaneOutcome | Promise<LaneOutcome>;
+  recordGreen: (lane: LaneItem, startedAt: string) => void;
+  now?: () => Date;
+}): Promise<LaneItem | null> {
+  for (const lane of lanes) {
+    const startedAt = now().toISOString();
+    const outcome = await runLane(lane);
+    if (outcome === 'failed') return lane;
+    if (outcome === 'green') recordGreen(lane, startedAt);
+  }
+  return null;
+}

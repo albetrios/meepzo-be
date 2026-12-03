@@ -9,7 +9,11 @@ import {
 } from '@/infrastructure/queue/connection.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_AD_CHAT_WINDOW_MS,
+  CONTACT_CHAT_WINDOW_MS,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
@@ -207,6 +211,47 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
         url: `${CONVERSATIONS_PATH}?is_window_closing=true`,
       });
       expect(dataOf<unknown[]>(page)).toHaveLength(1);
+    });
+
+    it('lists the ad window closing within 2 hours, not a 24-hour end the ad window outlasts (L-D5)', async () => {
+      const hour = 60 * 60 * 1000;
+      const conversationWith = async ({
+        lastDirectMessageAt,
+        adStartedAt,
+      }: {
+        lastDirectMessageAt: Date;
+        adStartedAt: Date;
+      }) => {
+        const contact = await insertContact({
+          organizationId: team.organization.id,
+          instagramAccountId: account.id,
+          last_direct_message_received_at: lastDirectMessageAt,
+        });
+        await operatorQuery`UPDATE app.contact_activities SET ad_conversation_started_at = ${adStartedAt}
+          WHERE contact_id = ${contact.id}`;
+        return insertInstagramConversation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          contactId: contact.id,
+        });
+      };
+      // Her ad window ends in an hour; her last DM is three days old.
+      const adClosing = await conversationWith({
+        lastDirectMessageAt: new Date(Date.now() - 72 * hour),
+        adStartedAt: new Date(Date.now() - CONTACT_AD_CHAT_WINDOW_MS + hour),
+      });
+      // Her 24-hour window ends in an hour, but her ad window stays open for days.
+      await conversationWith({
+        lastDirectMessageAt: new Date(Date.now() - CONTACT_CHAT_WINDOW_MS + hour),
+        adStartedAt: new Date(Date.now() - 24 * hour),
+      });
+      const page = await request({
+        method: 'GET',
+        url: `${CONVERSATIONS_PATH}?is_window_closing=true`,
+      });
+      expect(dataOf<ConversationAnswer[]>(page).map((item) => item.id)).toEqual([
+        adClosing.public_id,
+      ]);
     });
 
     it('pages newest message first with a cursor', async () => {

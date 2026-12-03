@@ -18,6 +18,7 @@ import { appSchema, maintenanceBypassArm } from '@/infrastructure/database/pg-sc
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import {
+  INSTAGRAM_HANDOFF_REASONS,
   INSTAGRAM_ID_MAX_LENGTH,
   INSTAGRAM_ID_PATTERN,
   INSTAGRAM_MESSAGE_ACCESS_STATES,
@@ -80,12 +81,30 @@ export const instagram_accounts = appSchema
        */
       messages_webhook_missing_at: timestamp('messages_webhook_missing_at', { withTimezone: true }),
       /**
+       * The last webhook event stored for the account (feat-automation-health AH3) — stamped by
+       * intake at most once every 5 minutes; empty until the first.
+       */
+      last_event_received_at: timestamp('last_event_received_at', { withTimezone: true }),
+      /**
+       * Webhooks went silent (AH4): set by the missed-comment look to the oldest comment Meta had
+       * that never arrived (kept if already set); emptied by the next event intake stores.
+       */
+      webhooks_silent_since: timestamp('webhooks_silent_since', { withTimezone: true }),
+      /**
        * The last "Allow access to messages" probe's answer (feat-meta-connect-flow IG1): `on` ·
        * `off` · `unknown` (the default, until the account set-up probe or route 154 runs).
        */
       message_access: varchar('message_access', { length: 10 }).notNull().default('unknown'),
       /** When {@link message_access} was last read from Meta; empty until the first probe. */
       message_access_checked_at: timestamp('message_access_checked_at', { withTimezone: true }),
+      /**
+       * The last time Instagram said another app or Meta's Business Agent owns a conversation of
+       * the account (feat-never-silent RG3): a send refused with 100 / 2534037, or a hand-off
+       * notice. Only moves forward; empty until the first.
+       */
+      routing_owned_elsewhere_at: timestamp('routing_owned_elsewhere_at', { withTimezone: true }),
+      /** The last hand-off notice's `handoff_reason` (RG3) — {@link INSTAGRAM_HANDOFF_REASONS}. */
+      last_handoff_reason: varchar('last_handoff_reason', { length: 20 }),
       /** The last send of its starter questions to Meta (D42); emptied when they change. */
       starter_questions_set_at: timestamp('starter_questions_set_at', { withTimezone: true }),
       profile_synced_at: timestamp('profile_synced_at', { withTimezone: true }),
@@ -140,6 +159,10 @@ export const instagram_accounts = appSchema
       check(
         'chk_instagram_accounts_message_access',
         sql`${table.message_access} IN (${sqlLiteralList(INSTAGRAM_MESSAGE_ACCESS_STATES)})`,
+      ),
+      check(
+        'chk_instagram_accounts_last_handoff_reason',
+        sql`${table.last_handoff_reason} IS NULL OR ${table.last_handoff_reason} IN (${sqlLiteralList(INSTAGRAM_HANDOFF_REASONS)})`,
       ),
       check('chk_instagram_accounts_updated', sql`${table.updated_at} >= ${table.created_at}`),
       pgPolicy('instagram_accounts_tenant_isolation', {

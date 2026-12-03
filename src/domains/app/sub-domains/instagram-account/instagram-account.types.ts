@@ -28,9 +28,18 @@ export interface InstagramAccountExtensionOutput {
   instagram_user_id: string;
   /** `null` only after the erasure. */
   username: string | null;
-  /** `business` · `creator`; `null` until Meta tells (P120). */
+  /**
+   * `business` · `creator`. Meta's IG User node does not serve it for our login (Facebook Login for
+   * Business, Graph v27.0 — checked 2026-12-03, fix-loose-ends R4, P120), so it stays `null`.
+   */
   account_type: string | null;
-  /** A private account gets no comment or mention webhooks — the editor warns (AC-2.12). */
+  /**
+   * Always `false` for a connected account: only professional (Business or Creator) accounts connect,
+   * and Instagram does not let a professional account be private — it must first become a personal
+   * account (third-party guides; unverified on Meta's own help page, 2026-12-03). Meta serves no such
+   * field for our login (P120). An account switched to personal is a lost connection, not a private
+   * flag (fix-is-private-fact).
+   */
   is_private: boolean;
   followers_count: number;
   profile_picture_url: string | null;

@@ -31,10 +31,15 @@ erase of a contact's or an account's conversations with their copied files (CV11
 - `instagram-conversation-notice.service.ts` / `.repository.ts` / `.constants.ts` — the team inbox's two notices
   (CV10, R12): a new DM (`instagram.conversation_new_message`, from the intake's write) and a window closing within
   two hours (`instagram.conversation_window_closing`) — each to the holder while she is an active member, else to
-  the `contact:update` holders (`conversation_holder_or_contact_editors`), by each person's choices
+  the `contact:update` holders (`conversation_holder_or_contact_editors`), by each person's choices. "Closing" is
+  the window's real end — the 24-hour or the 7-day ad window, whichever ends later — through the contact's
+  `contactChatWindowClosingSql`, which route 155's `is_window_closing` shares, with the one 2-hour lead in
+  `instagram-conversation-notice.constants.ts` (fix-automation-leftovers L-D5, L-D8)
 - `workers/instagram-conversation-window-check.*` — the window-closing check: every five minutes on the intake
-  queue (`check-conversation-window-closing`), the organizations read under the retention arm, then each in its job
-  scope, once per window (the key holds the window's start), within the 40 s budget
+  queue (`check-conversation-window-closing`), the organizations read under the retention arm (a conversation with a
+  message in the last 7 days — the ad window's length, L-D7), then each in its job scope, once per window (the key
+  holds the start of the window that ends last — her last DM, or her ad-started message, L-D6), within the 40 s
+  budget
 - `instagram-conversation-erasure.service.ts` / `.repository.ts` — the erase (CV11, R13): the contact erase's step
   and an account's erase (Meta's data deletion, the organization delete — I-D6): the conversations (messages and
   notes cascade) and the copied DM files, tombstoned through the upload domain

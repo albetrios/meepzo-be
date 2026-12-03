@@ -24,6 +24,11 @@ export const APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN = {
   contactTagEvents: 250_000,
   messageMonthCounts: 500_000,
   /**
+   * Send day counts past 7 days (fix-loose-ends R1): one row per account a day, a day's worth due
+   * each day → the small-table cap.
+   */
+  instagramSendDayCounts: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
+  /**
    * Masked webhook payloads cleared 72 h after processing (fix-dm-engine-hardening WC-17): about
    * 0.5 million events a day at target → 1,000,000.
    */

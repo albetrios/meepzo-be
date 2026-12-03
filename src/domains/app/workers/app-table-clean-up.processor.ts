@@ -26,7 +26,11 @@ import { BROADCAST_RECIPIENT_KEEP_DAYS } from '@/domains/app/sub-domains/broadca
 import { createRetentionBroadcastRecipientRepository } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.repository.js';
 import { CONTACT_TAG_EVENT_KEEP_DAYS } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.constants.js';
 import { createRetentionContactTagEventRepository } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.repository.js';
-import { INSTAGRAM_SEND_STOP_KEEP_DAYS } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import {
+  INSTAGRAM_SEND_DAY_COUNT_KEEP_DAYS,
+  INSTAGRAM_SEND_STOP_KEEP_DAYS,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import { createRetentionInstagramSendDayCountRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import { createRetentionInstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { createRetentionMessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import {
@@ -164,6 +168,7 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
   const stopCutoff = daysBefore({ now, days: INSTAGRAM_SEND_STOP_KEEP_DAYS });
   const tagEventCutoff = daysBefore({ now, days: CONTACT_TAG_EVENT_KEEP_DAYS });
   const monthCutoff = monthsBefore({ now, months: MESSAGE_MONTH_COUNT_KEEP_MONTHS });
+  const dayCountCutoff = daysBefore({ now, days: INSTAGRAM_SEND_DAY_COUNT_KEEP_DAYS });
   return [
     {
       table: 'app.broadcasts',
@@ -267,6 +272,24 @@ export function buildAppTableCleanUpTables(now: Date): TimeBudgetedCleanUpTable[
       readOldestOverdueSeconds: () =>
         runGlobalRetentionWorkerJob((handle) =>
           createRetentionMessageMonthCountRepository(handle).readMonthsOverdueSeconds(monthCutoff),
+        ),
+    },
+    // fix-loose-ends R1 (P414): the send day counts — only today's row is read.
+    {
+      table: 'app.instagram_send_day_counts',
+      maxRowsPerRun: APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN.instagramSendDayCounts,
+      deleteUnit: ({ maxBatches }) =>
+        runGlobalRetentionWorkerJob((handle) =>
+          createRetentionInstagramSendDayCountRepository(handle).deleteDaysBefore({
+            cutoff: dayCountCutoff,
+            maxBatches,
+          }),
+        ),
+      readOldestOverdueSeconds: () =>
+        runGlobalRetentionWorkerJob((handle) =>
+          createRetentionInstagramSendDayCountRepository(handle).readDaysOverdueSeconds(
+            dayCountCutoff,
+          ),
         ),
     },
     // fix-dm-engine-hardening WC-17 (WH4, D7): a done event's masked payload goes 72 h after it

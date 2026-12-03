@@ -8,9 +8,6 @@ import { InstagramAccountService } from '@/domains/app/sub-domains/instagram-acc
 import { ChannelConnectionRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
 import { ChannelConnectionTokenRepository } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.repository.js';
 import { ChannelConnectionTokenService } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.service.js';
-import { InstagramAccountSettingsRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
-import { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
-import type { InstagramAccountSettingsChannelAccountPort } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.types.js';
 import { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
@@ -50,11 +47,6 @@ describe('InstagramAccountService.findWebhookProcessingAccount (database)', () =
       new ChannelConnectionTokenService(
         new ChannelConnectionTokenRepository(),
         new ChannelConnectionRepository(),
-      ),
-      new InstagramAccountSettingsService(
-        new InstagramAccountSettingsRepository(),
-        {} as InstagramAccountSettingsChannelAccountPort,
-        organizationService,
       ),
       organizationService,
     );

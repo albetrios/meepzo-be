@@ -81,8 +81,9 @@ stays here (`InstagramAccountErasureService`).
   `markConnectionBroken`, and for Meta's callbacks `disconnectForMeta` (an account match or a
   business match's connections) (revoke, token and — on a data deletion — profile erase, in the caller's
   verified scope), for the organization's delete the best-effort unsubscribe and
-  `disconnectForOrganizationOffboarding` (D54), and for the run engine `findAutomationAccountAccess` (the event's account with
-  its encrypted token and settings row, read in the job's scope — sub-domain 3.B)
+  `disconnectForOrganizationOffboarding` (D54), and for the webhook store `findWebhookAccountState` (the
+  organization's live account with the entry's Instagram user id — any of its accounts, not only the oldest-connected
+  one, fix-instagram-multi-account-webhook)
 - `instagram-account-erasure.service.ts` — the one erase of an account's data in an organization:
   Meta's callbacks (`eraseForMeta`) and the organization's delete (`eraseForOrganizationOffboarding`,
   called by tenancy through its offboarding port, D54) — the account service's disconnect, the

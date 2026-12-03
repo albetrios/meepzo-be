@@ -23,6 +23,7 @@ import {
   TEST_CONTACT_INSTAGRAM_USER_ID,
   type TestInstagramAccount,
   insertTestInstagramAccount,
+  insertTestInstagramAccountWithUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/__tests__/factories/instagram-webhook-event.factory.js';
 import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
@@ -502,6 +503,67 @@ describe('Instagram webhook — routes 16–17', () => {
       expect(events[1]?.occurred_at?.toISOString()).toBe(
         new Date(ITEM_TIME_MILLISECONDS).toISOString(),
       );
+    });
+
+    it('stores every live account’s entry when one organization holds three accounts (fix-instagram-multi-account-webhook)', async () => {
+      // The beforeEach account connected first, then two more — the store used to read only the
+      // oldest-connected account and drop the others' entries as an unknown account.
+      const secondAccount = await insertTestInstagramAccountWithUserId({
+        organizationId: team.organization.id,
+        instagramUserId: '17841400000000002',
+      });
+      const thirdAccount = await insertTestInstagramAccountWithUserId({
+        organizationId: team.organization.id,
+        instagramUserId: '17841400000000003',
+      });
+      const accounts = [account, secondAccount, thirdAccount];
+      for (const [index, connected] of accounts.entries()) {
+        await operatorQuery`
+          UPDATE app.channel_accounts
+          SET connected_at = now() - (${30 - index * 10}::int * interval '1 minute')
+          WHERE id = ${connected.channelAccountId}`;
+      }
+      const rawBody = JSON.stringify({
+        object: 'instagram',
+        entry: accounts.map((connected, index) => ({
+          id: connected.instagramUserId,
+          time: ENTRY_TIME_SECONDS,
+          changes: [
+            {
+              field: 'comments',
+              value: {
+                id: `1800000000000010${index + 1}`,
+                from: { id: TEST_CONTACT_INSTAGRAM_USER_ID, username: 'acme_customer' },
+                text: 'Price please?',
+              },
+            },
+          ],
+        })),
+      });
+
+      const response = await deliver({ rawBody });
+
+      expect(response.statusCode).toBe(200);
+      const events = await storedEvents(team.organization.id);
+      expect(
+        events
+          .map(({ instagram_user_id, event_key }) => ({ instagram_user_id, event_key }))
+          .sort((left, right) => left.event_key.localeCompare(right.event_key)),
+      ).toEqual(
+        accounts.map((connected, index) => ({
+          instagram_user_id: connected.instagramUserId,
+          event_key: `comment:1800000000000010${index + 1}`,
+        })),
+      );
+      // Each account's events reach the intake: one comments intake job per account.
+      const processingJobs = await processingQueue.getJobs(['waiting', 'delayed', 'prioritized']);
+      expect(
+        new Set(
+          processingJobs
+            .filter((job) => job.data.organizationPublicId === team.organization.public_id)
+            .map((job) => job.data.channelAccountPublicId),
+        ),
+      ).toEqual(new Set(accounts.map((connected) => connected.channelAccountPublicId)));
     });
 
     it('a repeat delivery stores nothing new and still answers OK', async () => {

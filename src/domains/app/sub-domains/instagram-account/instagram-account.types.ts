@@ -1,6 +1,5 @@
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { InstagramAccountSettingsOutput } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.types.js';
-import type { InstagramAccountSettingsRow } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
 import type { InstagramMessageAccessState } from '@/shared/constants/instagram.constants.js';
 import type { InstagramAccountConnectionStatus } from './instagram-account.constants.js';
 import type { InstagramAccountKey, InstagramAccountRow } from './instagram-account.repository.js';
@@ -259,33 +258,6 @@ export interface InstagramWebhookProcessingAccount {
   instagramUserId: string;
   /** Its username — a mention by the account itself is not stored (IM1); `null` when unknown. */
   username: string | null;
-}
-
-/**
- * What the run engine sends with (routes-final § 3.B, AU5, AU19, AU20): the event's account — the
- * organization's not-revoked account with that public id — its encrypted token, the ids a send
- * needs, and its reply-safety settings; read in one unit of work, used after it closes.
- *
- * @remarks
- * The token stays ciphertext: only the Instagram client decrypts it, right before its call (IA5).
- */
-export interface InstagramAutomationAccountAccess {
-  /** Its organization and internal id — the key the automations and runs name. */
-  instagramAccount: InstagramAccountKey;
-  /** `app.channel_accounts.id` it extends — the key contacts name (ROUTE row R10). */
-  channelAccountId: number;
-  /** `cha_…`. */
-  instagramAccountPublicId: string;
-  /** The Instagram user id send URLs take (`POST /{instagram_user_id}/messages`). */
-  instagramUserId: string;
-  /** The account's username — the follow request's profile link (schema-routes § 10). */
-  username: string | null;
-  /** `connected` or `error` — a revoked account is never returned. */
-  connectionStatus: InstagramAccountVisibleConnectionStatus;
-  /** The encrypted long-lived token; `null` when the account has none. */
-  encryptedAccessToken: string | null;
-  /** The account's settings row (reply safety, AU20); `null` when it has none (the defaults apply). */
-  settings: InstagramAccountSettingsRow | null;
 }
 
 /** The last "Allow access to messages" answer on the account (feat-meta-connect-flow IG4). */

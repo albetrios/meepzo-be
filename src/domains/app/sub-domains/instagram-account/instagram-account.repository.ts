@@ -163,12 +163,31 @@ export class InstagramAccountRepository {
   }
 
   /**
-   * The organization's oldest-connected not-revoked account (`connected` or `error`), or `null`
-   * when it has none — the singular launch routes' account until their rows name it in the path.
+   * The organization's not-revoked account (`connected` or `error`) with this Instagram user id, or
+   * `null` — the webhook store's account (WH3, WH10): one row by the `(organization_id,
+   * instagram_user_id)` unique index, whichever of the organization's accounts it is
+   * (fix-instagram-multi-account-webhook replaced the oldest-connected read here).
    */
-  async findLiveByOrganizationId(organizationId: number): Promise<InstagramAccountRow | null> {
-    const [row] = await this.listLiveByOrganizationId(organizationId);
-    return row ?? null;
+  async findLiveByInstagramUserId({
+    organizationId,
+    instagramUserId,
+  }: {
+    organizationId: number;
+    instagramUserId: string;
+  }): Promise<InstagramAccountRow | null> {
+    const rows = await this.db()
+      .select(instagramAccountColumns)
+      .from(instagram_accounts)
+      .innerJoin(channel_accounts, channelAccountJoin)
+      .where(
+        and(
+          eq(instagram_accounts.organization_id, organizationId),
+          eq(instagram_accounts.instagram_user_id, instagramUserId),
+          isChannelAccountLive,
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
   }
 
   /** The organization's not-revoked accounts, oldest connected first (the team delete, IAC5). */

@@ -14,9 +14,6 @@ import type {
 } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { ChannelConnectionTokenService } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.service.js';
-import type { InstagramAccountSettingsRow } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
-import { buildInstagramAccountSettingsRow } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/__tests__/factories/instagram-account-settings.factory.js';
-import type { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
 
 const { unitOfWork, instagramClient, enqueueReconnectNotice, runEnqueueAfterCommit, loggerWarn } =
   vi.hoisted(() => ({
@@ -73,7 +70,7 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 
 /**
  * The account service's own decisions (routes-final § 1.A — IA3, IA6, IA9, IA12–IA14, IA19, IA20,
- * WH3, WH10, AU27) with its repository, the token, settings and organization services and the
+ * WH3, WH10) with its repository, the token and organization services and the
  * Instagram client faked: the order of the connect's three steps and each refusal's reason, what
  * stays best-effort, who a disconnect touches, and what each lookup answers — `null` or a 404. No
  * Instagram call is ever made inside a unit of work. The SQL is in
@@ -140,19 +137,6 @@ function accountRow(overrides: Partial<InstagramAccountRow> = {}): InstagramAcco
   };
 }
 
-function settingsRow(
-  overrides: Partial<InstagramAccountSettingsRow> = {},
-): InstagramAccountSettingsRow {
-  return buildInstagramAccountSettingsRow({
-    organization_id: TEAM.id,
-    channel_account_id: 5,
-    updated_by_user_id: SETTINGS_EDITOR_ID,
-    created_at: NOW,
-    updated_at: NOW,
-    ...overrides,
-  });
-}
-
 /** An Instagram error of one class, as the client throws it. */
 function instagramError({
   errorClass,
@@ -180,18 +164,18 @@ function setup({
   organizationType = 'TEAM',
   isOrganizationKnown = true,
   liveAccount = accountRow() as InstagramAccountRow | null,
-  settings = settingsRow() as InstagramAccountSettingsRow | null,
   storedToken = STORED_CIPHERTEXT as string | null,
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
   isOrganizationKnown?: boolean;
   liveAccount?: InstagramAccountRow | null;
-  settings?: InstagramAccountSettingsRow | null;
   storedToken?: string | null;
 } = {}) {
   const organization = { ...TEAM, type: organizationType };
   const accountRepository = {
-    findLiveByOrganizationId: vi.fn(async () => liveAccount),
+    findLiveByInstagramUserId: vi.fn(
+      async (_input: { organizationId: number; instagramUserId: string }) => liveAccount,
+    ),
     findById: vi.fn(async (): Promise<InstagramAccountRow | null> => null),
     findByPublicIdInOrganization: vi.fn(async () => liveAccount),
     resolveOrganizationPublicIdForInstagramUser: vi.fn(
@@ -246,10 +230,6 @@ function setup({
       }),
     ),
   };
-  const settingsService = {
-    findSettings: vi.fn(async () => settings),
-    createDefaultSettings: vi.fn(async () => settings ?? settingsRow()),
-  };
   const organizationService = {
     requireOrganizationByPublicId: vi.fn(async () => organization),
     findOrganizationByPublicId: vi.fn(async () => (isOrganizationKnown ? organization : null)),
@@ -272,7 +252,6 @@ function setup({
     extensionService as unknown as InstagramAccountExtensionService,
     channelAccountRepository as unknown as ChannelAccountRepository,
     tokenService as unknown as ChannelConnectionTokenService,
-    settingsService as unknown as InstagramAccountSettingsService,
     organizationService as unknown as OrganizationService,
   );
   return {
@@ -281,7 +260,6 @@ function setup({
     channelAccountRepository,
     extensionService,
     tokenService,
-    settingsService,
     organizationService,
   };
 }
@@ -321,20 +299,6 @@ beforeEach(() => {
 });
 
 describe('InstagramAccountService lookups', () => {
-  it('findLiveAccount answers the live account, or null — no team check, no 404 (AU27)', async () => {
-    const live = setup();
-    await expect(
-      live.service.findLiveAccount({ scope, organizationId: TEAM.id }),
-    ).resolves.toMatchObject({ public_id: ACCOUNT_PUBLIC_ID });
-    expect(live.accountRepository.findLiveByOrganizationId).toHaveBeenCalledWith(TEAM.id);
-    expect(live.organizationService.requireOrganizationByPublicId).not.toHaveBeenCalled();
-
-    const none = setup({ liveAccount: null });
-    await expect(
-      none.service.findLiveAccount({ scope, organizationId: TEAM.id }),
-    ).resolves.toBeNull();
-  });
-
   describe('findAccountReadAccess (routes 13–14, IA15)', () => {
     const channelAccount = { organizationId: TEAM.id, channelAccountId: 5 };
 
@@ -442,78 +406,35 @@ describe('InstagramAccountService lookups', () => {
       expect(tokenService.findAccessToken).not.toHaveBeenCalled();
     });
 
-    it('reads the switch from the channel account, never the settings (P42, R7)', async () => {
-      const { service, settingsService } = setup({ settings: null });
-
-      await expect(
-        service.findWebhookAccountState({ scope, instagramUserId: INSTAGRAM_USER_ID }),
-      ).resolves.toMatchObject({ isAutomationEnabled: true });
-      expect(settingsService.findSettings).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      ['the organization is gone', { isOrganizationKnown: false }],
-      ['no account is live', { liveAccount: null }],
-      [
-        'another account is connected now',
-        { liveAccount: accountRow({ instagram_user_id: '17841400000000002' }) },
-      ],
-    ])('answers null when %s', async (_case, options) => {
-      const { service, settingsService } = setup(options);
-
-      await expect(
-        service.findWebhookAccountState({ scope, instagramUserId: INSTAGRAM_USER_ID }),
-      ).resolves.toBeNull();
-      expect(settingsService.findSettings).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('findAutomationAccountAccess (AU5, AU27)', () => {
-    it('answers what a run sends with: the ids, the username, the ciphertext and the settings', async () => {
-      const { service } = setup();
-
-      await expect(
-        service.findAutomationAccountAccess({ scope, instagramAccountPublicId: ACCOUNT_PUBLIC_ID }),
-      ).resolves.toEqual({
-        instagramAccount,
-        channelAccountId: 5,
-        instagramAccountPublicId: ACCOUNT_PUBLIC_ID,
-        instagramUserId: INSTAGRAM_USER_ID,
-        username: 'acme.shop',
-        connectionStatus: 'connected',
-        encryptedAccessToken: STORED_CIPHERTEXT,
-        settings: settingsRow(),
-      });
-    });
-
-    it('answers a broken account with its status, and no token or settings when it has none', async () => {
-      const { service } = setup({
-        liveAccount: accountRow({ connection_status: 'error' }),
-        storedToken: null,
-        settings: null,
+    it('reads the account by the entry’s Instagram id — a newer account of the organization too (fix-instagram-multi-account-webhook)', async () => {
+      const newerAccountPublicId = 'cha_z9y8x7w6v5u4t3s2r1q0p';
+      const { service, accountRepository } = setup({
+        liveAccount: accountRow({
+          instagram_user_id: '17841400000000002',
+          public_id: newerAccountPublicId,
+        }),
       });
 
       await expect(
-        service.findAutomationAccountAccess({ scope, instagramAccountPublicId: ACCOUNT_PUBLIC_ID }),
+        service.findWebhookAccountState({ scope, instagramUserId: '17841400000000002' }),
       ).resolves.toMatchObject({
-        connectionStatus: 'error',
-        encryptedAccessToken: null,
-        settings: null,
+        instagramAccountPublicId: newerAccountPublicId,
+        instagramUserId: '17841400000000002',
+      });
+      expect(accountRepository.findLiveByInstagramUserId).toHaveBeenCalledWith({
+        organizationId: TEAM.id,
+        instagramUserId: '17841400000000002',
       });
     });
 
     it.each([
       ['the organization is gone', { isOrganizationKnown: false }],
-      ['no account is live', { liveAccount: null }],
-      [
-        'another account is connected now',
-        { liveAccount: accountRow({ public_id: 'cha_z9y8x7w6v5u4t3s2r1q0p' }) },
-      ],
-    ])('answers null when %s, reading no token', async (_case, options) => {
+      ['no live account has this Instagram id', { liveAccount: null }],
+    ])('answers null when %s', async (_case, options) => {
       const { service, tokenService } = setup(options);
 
       await expect(
-        service.findAutomationAccountAccess({ scope, instagramAccountPublicId: ACCOUNT_PUBLIC_ID }),
+        service.findWebhookAccountState({ scope, instagramUserId: INSTAGRAM_USER_ID }),
       ).resolves.toBeNull();
       expect(tokenService.findAccessToken).not.toHaveBeenCalled();
     });

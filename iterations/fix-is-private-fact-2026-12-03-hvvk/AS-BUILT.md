@@ -20,8 +20,15 @@ none
 
 ## Summary
 
-(written at Close)
+`is_private` is now described as what it is for our login: `false` by construction, because only professional accounts connect
+and Instagram does not let one be private. No code behaviour, route or answer changed. The real risk — an owner switching the
+account to personal — is recorded as owner test PT-1 and deferred item B (a "no longer a professional account" health problem
+replacing the editor's dead `account_private` warning).
 
 ## Standing deviations
 
-(written at Close)
+- **Full suite not run (H-D3):** only the tests the docs change reaches ran (11 files, 94 tests), plus the static gates.
+- **The professional-account rule is unverified by Meta:** it rests on third-party guides; Instagram's help page was not reachable
+  on 2026-12-03 (pending list, help-page check).
+- **The `account_private` warning still exists** and never fires, until B replaces it after PT-1.
+- **meepzo-fe (backend only):** it may show `is_private` as a fact (`false`); no sibling PR needed.

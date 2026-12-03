@@ -1708,7 +1708,9 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * The account's waiting fast messages, oldest `not_before` first (then `id`), at most `limit`,
+   * The account's waiting fast messages, a null `not_before` (due now) first, then oldest `not_before`
+   * (then `id`), at most `limit` (fix-loose-ends R6, N1 — a null would otherwise sort last and miss a
+   * small `limit`),
    * with their ticket fields — one contact's when `contactId` is given (a released conversation's
    * wake, fix-instagram-automation-test-run SN7), else the whole account's (the access-on wake,
    * fix-instagram-access-wake F3); only the due ones (`not_before` null or ≤ `dueBy`) when
@@ -1741,7 +1743,7 @@ export class InstagramOutgoingMessageRepository {
         ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       WHERE m.organization_id = ${organizationId} AND m.channel_account_id = ${channelAccountId}
         AND m.lane = 'fast' AND m.status = 'waiting' ${contactFilter} ${dueFilter}
-      ORDER BY m.not_before, m.id
+      ORDER BY m.not_before NULLS FIRST, m.id
       LIMIT ${limit}`);
     return rowsOf<InstagramFastTicketRow>(result).map((row) => ({
       ...row,

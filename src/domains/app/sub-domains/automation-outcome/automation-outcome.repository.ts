@@ -86,8 +86,8 @@ function traceLogTargetSql(
  */
 function eventTargetSql(target: AutomationOutcomeLookupTarget): SQL {
   if (target.kind === 'comment') {
-    const commentKey = 'comment:' + target.instagramCommentId;
-    const liveCommentKey = 'live_comment:' + target.instagramCommentId;
+    const commentKey = `comment:${target.instagramCommentId}`;
+    const liveCommentKey = `live_comment:${target.instagramCommentId}`;
     return sql`e.channel_account_id = ${target.channelAccountId}
           AND e.event_key IN (${commentKey}, ${liveCommentKey})`;
   }

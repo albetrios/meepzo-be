@@ -240,6 +240,11 @@ function automationKeysAndIndexes(table: AutomationTableColumns) {
 
 /** The every-save CHECKs (AU9 level 1): value lists, lengths, counts, ranges, `steps` an object. */
 function automationEverySaveChecks(table: AutomationTableColumns) {
+  return [...automationTargetChecks(table), ...automationHealthAndLifecycleChecks(table)];
+}
+
+/** The every-save CHECKs on the status, the trigger and its target (values, lengths, counts, ids). */
+function automationTargetChecks(table: AutomationTableColumns) {
   return [
     check(
       'chk_automations_status',
@@ -294,6 +299,12 @@ function automationEverySaveChecks(table: AutomationTableColumns) {
       'chk_automations_instagram_ids',
       sql`${table.target_instagram_media_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)} AND ${table.target_instagram_story_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)} AND ${table.ad_id} ~ ${sqlLiteral(INSTAGRAM_ID_PATTERN)}`,
     ),
+  ];
+}
+
+/** The every-save CHECKs on health, the reply settings, `steps`, stop, delete and `updated_at`. */
+function automationHealthAndLifecycleChecks(table: AutomationTableColumns) {
+  return [
     check(
       'chk_automations_health_status',
       sql`${table.health_status} IS NULL OR ${table.health_status} IN (${sqlLiteralList(AUTOMATION_HEALTH_STATUSES)})`,

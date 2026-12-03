@@ -1286,12 +1286,15 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const commentLogIds = { organizationA: 0, organizationB: 0 };
   const messageIds = { organizationA: 0, organizationB: 0 };
   const attemptIds = { organizationA: 0, organizationB: 0 };
+  const runTriggerIds = {
+    organizationA: { commentId: '17950000000000001', mediaId: '18030000000000001' },
+    organizationB: { commentId: '17950000000000002', mediaId: '18030000000000002' },
+  };
   for (const [side, organization] of [
     ['organizationA', organizationA],
     ['organizationB', organizationB],
   ] as const) {
-    const commentId = side === 'organizationA' ? '17950000000000001' : '17950000000000002';
-    const mediaId = side === 'organizationA' ? '18030000000000001' : '18030000000000002';
+    const { commentId, mediaId } = runTriggerIds[side];
     const [run] = await database
       .insert(automation_runs)
       .values({

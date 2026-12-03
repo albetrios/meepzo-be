@@ -139,7 +139,7 @@ Every run below was the user's pick from a numbered table (test · type · why �
 | L3 Close, round 2 | the two reviewers again, on `fbea7aa..7c1fbf2` | neither could break the fix; F1 (major, already there before this fix, flag on) and F2–F5 (minor) → [L-D14](decisions.md), [L-D15](decisions.md) | — |
 | L2c (`b72dacd`) | the bug case (flags off and on, now also checking the turn and the wake); the new repair case (flags off and on) | 4/4 green, 19 s; at the commit `pnpm test:global` green, 33.4 s | the WC-15 repair case (low: code and test unchanged) |
 | L3 Close, round 3 | gate 3 `pnpm sonar:scan` | 0 issues, 0 hotspots, 189 s | gate 1 (low: the pre-commit hook re-checked typecheck, TSDoc, domain and routes; the whole-tree Biome + docs lint pass was not re-run) |
-| L4 step 8 | written after the freeze ([L-D9](decisions.md)) | | |
+| L4 step 8 (frozen `5508ba3`) | the live replay on the running worker with the flag off ([L-D8](decisions.md), [L-D13](decisions.md)), after the demo bulk seed | **pass**: `stop_until` never moved (15/15 samples per lane over 3.5 min); turns rose once a minute per lane (slow 4, broadcast 3); the test was always released | the bug case and its neighbours on the frozen commit (low: the code is identical to `b72dacd`, where they passed); a real 429 from Meta (not possible without a real account: [L-D8](decisions.md)) |
 
 **Not run, and the risk:**
 - The db-bound and e2e lanes beyond the picked cases: medium-low. The change is one sub-domain's lane-turn and repair paths, and every case on those paths was picked.

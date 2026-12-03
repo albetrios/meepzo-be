@@ -61,21 +61,29 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   rows per account made at the pick; the turn, lease, box, the slow lane's day count and test claim and stored
   estimate (S29), the fast lane's `sending_count`, and the lane's **error stop** only. Guarded updates: a stronger stop
   wins; a turn is claimed only while the lane is not `working` and the ticket's turn is the lane's (never two turns);
-  a release only by its own turn. `InstagramSendLaneService` is the lane port of the connection (create, end login
+  a release only by its own turn. A wake or an ended stop marks the slow, reply and broadcast lanes due now but leaves
+  the fast lane with no `next_run_at` — it never takes a turn, so a `now()` there would read as a late lane for ever
+  (fix-fast-lane-next-run F4). `InstagramSendLaneService` is the lane port of the connection (create, end login
   stops, stop), the channel account (stop, wake, active stop, the break's stop) and route 12 (wake).
   `wakeContactHeldMessages` (fix-instagram-automation-test-run SN7) wakes one contact's held messages after her
-  conversation is released: her waiting fast tickets promoted out of `delayed` (`promoteInstagramSendFastMessages`,
-  which answers the ones it did not promote) and only those re-added under their id, then the account's lane turns
+  conversation is released — or, with no contact (fix-instagram-access-wake F3), the account's due waiting fast
+  messages (`not_before` null or ≤ now, oldest first, at most 20) after route 154's `on` ends a stop: the waiting fast
+  tickets (`listWaitingFastMessages`) — for a contact, promoted out of `delayed` (`promoteInstagramSendFastMessages`,
+  which answers the ones it did not promote) and only those re-added under their id; with no contact, none promoted
+  (a `delayed` one waits for a hold or a limit and keeps its wait) and the lost or finished ones re-added under their
+  id (`addMissingInstagramSendFastMessages`) — then the account's lane turns
   (`wakeLaneTurns`); it logs and never throws. A caller's `runInDatabaseSlot` wraps each database unit, never a
   queue call. Its callers (R14): route 161 and route 159's unassign / close (an after-commit task, run after the
   response) and the inbox upkeep's 24-hour idle release (outside its slot, with the release unit's scope). Route
-  154's `on` answer calls `wakeLaneTurns` (IA3).
+  154's `on` answer that ended a stop calls it with no contact (IA3, F3).
   `markIdleLaneDue` (fix-instagram-automation-test-run SN1, D19) is the one "mark an idle lane due" write
-  (`markIdleLanesDue`: only `ready` / `sleeping` with no next run and no stop — the repair's idle rule): after the
+  (`markIdleLanesDue`: only `ready` / `sleeping` with no stop and either no next run or asleep on a later message's
+  time — `wait_reason` `not_before`, the 24-hour opening rule's held DM, fix-slow-lane-held-wake P-D1 — the repair's
+  idle rule): after the
   commit of a slow or reply message due now the lane gets a new turn now and its ticket; a message dated later
   marks nothing (D28 — its own far `next_run_at` would hold back a message due now saved after it; the turn's
-  `findEarliestWaitingNotBefore` or the repair takes it); a lane with a next run, `working` or `stopped` is never
-  touched, so nothing is woken earlier than its turn; it logs and never throws.
+  `findEarliestWaitingNotBefore` or the repair takes it); a lane asleep on its box, gap, hour or day limit, `working`
+  or `stopped` is never touched, so nothing is woken earlier than its turn; it logs and never throws.
   `wakeLaneTurns` marks every idle slow-queue lane due now with the same write before its wake (D18).
 - `instagram-send-stop.schema.ts` / `.repository.ts` — `app.instagram_send_stops`: every stop that starts (lane or
   `all`; a stop group or a plan stop), its end and by what. 90 days (WC-53).
@@ -246,7 +254,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   the month's 16 slots against the plan's limit, the adds, `sending`, the attempt; the DM that fills the month starts
   `plan_limit` on every account of the organization (the reply lane goes on).
 - `instagram-send-error.util.ts` — Meta's answer → its one group (the code table `INSTAGRAM_SEND_ERROR_CODE_GROUPS` in
-  the settings file) → the message's outcome and the stop it starts.
+  the settings file) → the message's outcome and the stop it starts. Meta's 100 / 2534037 (another app or its
+  Business Agent owns her chat) is its own group and skipped reason `conversation_owned_elsewhere` (feat-never-silent
+  RG1); the send core then moves the account's `routing_owned_elsewhere_at` through its `routingPort` (RG3).
 - **The plan change and the month wake** (R52, WC-37, WC-38): `events/instagram-plan-change.event-handlers.ts` turns
   billing's `subscription.plan_state_changed` into one `plan-change` task on `instagram-database-tasks` (job id
   `plan-change-<org>-<change>-<key>` — the plan-state check's findings carry their key, so a repeat is dropped);

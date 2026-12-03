@@ -16,7 +16,7 @@ import { automation_reply_states } from '@/domains/app/sub-domains/automation/au
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import type { InstagramSendLane } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import {
   INSTAGRAM_COMMENT_REPLY_EXPIRY_MILLISECONDS,
@@ -183,6 +183,36 @@ function personFinalErrorCondition(): SQL {
   return sql`(${sql.join(parts, separator)})`;
 }
 
+/**
+ * The verdict SQL of one failed row now (SN18, plan §33.10 rule 2), first match wins: already
+ * retried, a broadcast, final for her (erased, opted out, paused, or a person error), the text still
+ * refused, too old (an opening private reply after comment + 7 days − 30 min, a public reply or hide
+ * after 7 days), her chat closed (any other DM), else retryable — over the aliases `m` (the
+ * message), `c` (her contact), `ca` (her activity) and `a` (the automation). Shared by the
+ * failed-messages summary and the automation outcomes' retry hint (feat-automation-health AO7).
+ */
+export function instagramFailedMessageVerdictSql(): SQL {
+  const privateReplyExpiry = sql`make_interval(secs => ${INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS / 1000})`;
+  const commentReplyExpiry = sql`make_interval(secs => ${INSTAGRAM_COMMENT_REPLY_EXPIRY_MILLISECONDS / 1000})`;
+  return sql`CASE
+    WHEN m.owner_retry_at IS NOT NULL THEN 'already_retried'
+    WHEN m.message_type = 'broadcast' THEN 'broadcast'
+    WHEN c.id IS NULL OR c.deleted_at IS NOT NULL OR c.opted_out_at IS NOT NULL
+      OR c.automations_off_at IS NOT NULL OR ${personFinalErrorCondition()} THEN 'final_for_person'
+    WHEN a.stopped_reason = 'bad_text' THEN 'text_refused'
+    WHEN m.channel = 'private_reply'
+      AND (m.trigger_occurred_at IS NULL OR m.trigger_occurred_at + ${privateReplyExpiry} <= now()) THEN 'too_old'
+    WHEN m.channel IN ('comment_reply', 'comment_hide')
+      AND (m.trigger_occurred_at IS NULL OR m.trigger_occurred_at + ${commentReplyExpiry} <= now()) THEN 'too_old'
+    WHEN m.channel = 'direct'
+    AND NOT coalesce(${contactChatWindowOpenSql({
+      lastDirectMessageReceivedAt: sql`ca.last_direct_message_received_at`,
+      adConversationStartedAt: sql`ca.ad_conversation_started_at`,
+    })}, false) THEN 'chat_closed'
+    ELSE 'retryable'
+  END`;
+}
+
 /** One candidate of a lane turn's pick (plan §28.2, §29.5): its key, automation and comment time. */
 export interface InstagramOutgoingMessagePickCandidate {
   publicId: string;
@@ -281,15 +311,18 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /** Her last DM, story reply or tap — the 24-hour window's start (D8); `null` when none. */
-  async findLastDirectMessageReceivedAt({
+  async findChatWindowFacts({
     organizationId,
     contactId,
   }: {
     organizationId: number;
     contactId: number;
-  }): Promise<Date | null> {
+  }): Promise<{ lastDirectMessageReceivedAt: Date | null; adConversationStartedAt: Date | null }> {
     const [row] = await this.db()
-      .select({ at: contact_activities.last_direct_message_received_at })
+      .select({
+        lastDirectMessageReceivedAt: contact_activities.last_direct_message_received_at,
+        adConversationStartedAt: contact_activities.ad_conversation_started_at,
+      })
       .from(contact_activities)
       .where(
         and(
@@ -298,7 +331,10 @@ export class InstagramOutgoingMessageRepository {
         ),
       )
       .limit(1);
-    return row?.at ?? null;
+    return {
+      lastDirectMessageReceivedAt: row?.lastDirectMessageReceivedAt ?? null,
+      adConversationStartedAt: row?.adConversationStartedAt ?? null,
+    };
   }
 
   /** The row of one run place, locked `FOR UPDATE`, or `null`. */
@@ -1068,31 +1104,9 @@ export class InstagramOutgoingMessageRepository {
     }));
   }
 
-  /**
-   * The verdict SQL of one failed row now (SN18, plan §33.10 rule 2), first match wins: already
-   * retried, a broadcast, final for her (erased, opted out, paused, or a person error), the text
-   * still refused, too old (an opening private reply after comment + 7 days − 30 min, a public reply
-   * or hide after 7 days), her chat closed (any other DM), else retryable.
-   */
+  /** The verdict SQL of one failed row now ({@link instagramFailedMessageVerdictSql}). */
   private verdictExpression(): SQL {
-    const privateReplyExpiry = sql`make_interval(secs => ${INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS / 1000})`;
-    const commentReplyExpiry = sql`make_interval(secs => ${INSTAGRAM_COMMENT_REPLY_EXPIRY_MILLISECONDS / 1000})`;
-    const chatWindow = sql`make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000})`;
-    return sql`CASE
-      WHEN m.owner_retry_at IS NOT NULL THEN 'already_retried'
-      WHEN m.message_type = 'broadcast' THEN 'broadcast'
-      WHEN c.id IS NULL OR c.deleted_at IS NOT NULL OR c.opted_out_at IS NOT NULL
-        OR c.automations_off_at IS NOT NULL OR ${personFinalErrorCondition()} THEN 'final_for_person'
-      WHEN a.stopped_reason = 'bad_text' THEN 'text_refused'
-      WHEN m.channel = 'private_reply'
-        AND (m.trigger_occurred_at IS NULL OR m.trigger_occurred_at + ${privateReplyExpiry} <= now()) THEN 'too_old'
-      WHEN m.channel IN ('comment_reply', 'comment_hide')
-        AND (m.trigger_occurred_at IS NULL OR m.trigger_occurred_at + ${commentReplyExpiry} <= now()) THEN 'too_old'
-      WHEN m.channel = 'direct'
-        AND (ca.last_direct_message_received_at IS NULL
-             OR ca.last_direct_message_received_at + ${chatWindow} <= now()) THEN 'chat_closed'
-      ELSE 'retryable'
-    END`;
+    return instagramFailedMessageVerdictSql();
   }
 
   /** The `FROM … WHERE` of an owner's failed messages of the last 30 days, with the verdict's joins. */
@@ -1694,21 +1708,33 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * One contact's waiting fast messages on one account, oldest `not_before` first, at most `limit`
-   * — the ones a released conversation wakes (fix-instagram-automation-test-run SN7), with their
-   * ticket fields.
+   * The account's waiting fast messages, a null `not_before` (due now) first, then oldest `not_before`
+   * (then `id`), at most `limit` (fix-loose-ends R6, N1 — a null would otherwise sort last and miss a
+   * small `limit`),
+   * with their ticket fields — one contact's when `contactId` is given (a released conversation's
+   * wake, fix-instagram-automation-test-run SN7), else the whole account's (the access-on wake,
+   * fix-instagram-access-wake F3); only the due ones (`not_before` null or ≤ `dueBy`) when
+   * `dueBy` is given. The account-wide form reads `idx_instagram_outgoing_messages_pick`
+   * (account, lane, `not_before`, waiting rows).
    */
-  async listContactWaitingFastMessages({
+  async listWaitingFastMessages({
     organizationId,
     channelAccountId,
     contactId,
+    dueBy,
     limit,
   }: {
     organizationId: number;
     channelAccountId: number;
-    contactId: number;
+    contactId?: number | undefined;
+    dueBy?: Date | undefined;
     limit: number;
   }): Promise<InstagramFastTicketRow[]> {
+    const contactFilter = contactId === undefined ? sql`` : sql`AND m.contact_id = ${contactId}`;
+    const dueFilter =
+      dueBy === undefined
+        ? sql``
+        : sql`AND (m.not_before IS NULL OR m.not_before <= ${dueBy.toISOString()}::timestamptz)`;
     const result = await this.db().execute(sql`
       SELECT m.public_id, a.public_id AS channel_account_public_id, m.automation_run_started_at,
         m.tries, m.asks
@@ -1716,8 +1742,8 @@ export class InstagramOutgoingMessageRepository {
       JOIN app.channel_accounts a
         ON a.organization_id = m.organization_id AND a.id = m.channel_account_id
       WHERE m.organization_id = ${organizationId} AND m.channel_account_id = ${channelAccountId}
-        AND m.contact_id = ${contactId} AND m.lane = 'fast' AND m.status = 'waiting'
-      ORDER BY m.not_before, m.id
+        AND m.lane = 'fast' AND m.status = 'waiting' ${contactFilter} ${dueFilter}
+      ORDER BY m.not_before NULLS FIRST, m.id
       LIMIT ${limit}`);
     return rowsOf<InstagramFastTicketRow>(result).map((row) => ({
       ...row,

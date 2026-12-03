@@ -1,3 +1,4 @@
+import type { AutomationHealthStatus } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { randomBytes } from 'node:crypto';
 import { ValidationError, type ValidationErrorItem } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
@@ -140,6 +141,7 @@ export function validateListAutomationsQuery(data: unknown): AutomationListQuery
     order: parsed.order,
     channelAccountPublicId: parsed.channel_account_id,
     statuses: (parsed.status?.split(',') ?? []) as AutomationStatus[],
+    healthStatuses: (parsed.health_status?.split(',') ?? []) as AutomationHealthStatus[],
     triggerTypes: (parsed.trigger_type?.split(',') ?? []) as AutomationTriggerType[],
   };
 }
@@ -177,17 +179,28 @@ export function validatePauseAutomation(data: unknown): AutomationPauseMode {
 }
 
 /**
- * Parses route 35's body (AU17): the text and its optional source.
+ * Parses route 35's body (AU17; feat-never-silent N-D19): the text or a stored comment, its optional
+ * source, and the optional post and contact.
  *
  * @remarks
- * Failure modes: `ValidationError` (`400`) on an empty or long text, an unknown source.
+ * Failure modes: `ValidationError` (`400`) on an empty or long text, both or neither of `text` /
+ * `instagram_comment_id`, a malformed id, an unknown source or field.
  */
 export function validateKeywordTestAutomation(data: unknown): {
-  text: string;
+  text: string | undefined;
   source: 'comment' | 'dm' | 'story_reply' | undefined;
+  commentPublicId: string | undefined;
+  mediaId: string | undefined;
+  contactPublicId: string | undefined;
 } {
   const parsed = parseWithSchema({ schema: keywordTestAutomationDto, data });
-  return { text: parsed.text, source: parsed.source };
+  return {
+    text: parsed.text,
+    source: parsed.source,
+    commentPublicId: parsed.instagram_comment_id,
+    mediaId: parsed.instagram_media_id,
+    contactPublicId: parsed.contact_id,
+  };
 }
 
 /**

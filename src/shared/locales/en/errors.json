@@ -103,6 +103,7 @@
     "contactTagInBothLists": "A tag cannot be both added and removed",
     "contactIdsRepeated": "Each contact may be named once",
     "contactBulkSelection": "Send either contact_ids or filter, not both",
+    "automationTestTextOrComment": "Send either text or instagram_comment_id, not both",
     "contactBulkTag": "Send a tag for the tag actions, and none for the pause actions",
     "invalidPaymentMethodId": "Must be a Stripe card id: pm_ and 1 to 250 letters or digits",
     "segmentMessageNumber": "Send message_number with got_message, and only with it",

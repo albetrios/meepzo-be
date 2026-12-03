@@ -76,6 +76,8 @@ describe('instagram send error groups (SNC4)', () => {
     [{ code: 10, subcode: 2_534_022 }, 'window_closed'],
     [{ code: 551 }, 'person'],
     [{ code: 10, subcode: 2_018_300 }, 'other_app'],
+    // feat-never-silent RG1: Meta's Business Agent or another app owns the conversation.
+    [{ code: 100, subcode: 2_534_037 }, 'conversation_owned_elsewhere'],
     [{ code: 100, subcode: 33 }, 'comment_gone'],
     [{ code: 10, subcode: 1 }, 'wrong_permission'],
     [{ code: 230 }, 'wrong_permission'],
@@ -350,6 +352,11 @@ describe('instagram send error groups (SNC4)', () => {
         tries: 0,
       });
     expect(settle('person')).toMatchObject({ status: 'skipped', reason: 'person_error' });
+    expect(settle('other_app')).toMatchObject({ status: 'skipped', reason: 'person_error' });
+    expect(settle('conversation_owned_elsewhere')).toMatchObject({
+      status: 'skipped',
+      reason: 'conversation_owned_elsewhere',
+    });
     expect(settle('window_closed')).toMatchObject({ status: 'skipped', reason: 'window_closed' });
     expect(settle('wrong_permission')).toMatchObject({
       status: 'failed',

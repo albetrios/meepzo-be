@@ -1,3 +1,5 @@
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
 import { sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
@@ -220,8 +222,16 @@ export class InstagramSendingRepairRepository {
   }
 
   /**
-   * Slow, reply and broadcast lanes asleep with no next run while a message waits for them that may
-   * go now (WC-13: "a ready lane with a message that can go and no turn") — free accounts only.
+   * Slow, reply and broadcast lanes that are idle while a message waits for them that may go now
+   * (WC-13: "a ready lane with a message that can go and no turn") — free accounts only. Idle is the
+   * one idle rule the save-time wake shares (fix-instagram-automation-test-run D19): `ready` or
+   * `sleeping` with no stop and no next run, or asleep on a message's time (`wait_reason =
+   * 'not_before'`) with its next run later than now (fix-slow-lane-held-wake P-D1) — a held opening
+   * DM never holds back another person's due one. A sleep on `box`, `gap`, `hour_limit` or
+   * `day_limit` is never woken. The work counted is only a message the lane's pick sends
+   * (fix-slow-lane-held-wake P-D11): a broadcast's, or a live, not deleted automation's created
+   * after its cancel cut-off (and, on the slow lane, not stopped) — a paused automation's waiting
+   * DMs wake no lane, so the repair never wakes a lane every minute for a turn that sends nothing.
    */
   async listIdleLanesWithWork({
     now,
@@ -232,23 +242,36 @@ export class InstagramSendingRepairRepository {
     afterLaneId: number;
     limit: number;
   }): Promise<InstagramRepairLaneRow[]> {
+    const at = sql`${now.toISOString()}::timestamptz`;
     return this.rows<InstagramRepairLaneRow>(sql`
       SELECT ${LANE_COLUMNS}
       FROM app.instagram_send_lanes l ${ACCOUNT_JOIN}
       WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
-        AND l.state IN ('ready', 'sleeping') AND l.next_run_at IS NULL AND l.stop_reason IS NULL
+        AND l.state IN ('ready', 'sleeping') AND l.stop_reason IS NULL
+        AND (l.next_run_at IS NULL
+          OR (l.state = 'sleeping' AND l.wait_reason = 'not_before' AND l.next_run_at > ${at}))
         AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
         AND EXISTS (
           SELECT 1 FROM app.instagram_outgoing_messages m
           WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane
             AND m.status = 'waiting'
-            AND (m.not_before IS NULL OR m.not_before <= ${now.toISOString()}::timestamptz)
+            AND (m.not_before IS NULL OR m.not_before <= ${at})
             -- The inbox's hand-off hold (feat-instagram-inbox WC-14): a held contact's DMs wake no
             -- lane; the minute after the release they do.
             AND NOT EXISTS (
               SELECT 1 FROM app.instagram_conversations held
               WHERE held.organization_id = m.organization_id AND held.contact_id = m.contact_id
-                AND held.taken_by IS NOT NULL))
+                AND held.taken_by IS NOT NULL)
+            -- Only a DM the lane's pick sends (fix-slow-lane-held-wake P-D11): a broadcast's, or a
+            -- live automation's not cut off by a cancel — the slow pick also skips a stopped one.
+            -- A paused (keep) automation's DMs wake no lane until it goes live again.
+            AND (m.automation_id IS NULL OR EXISTS (
+              SELECT 1 FROM app.automations automation
+              WHERE automation.organization_id = m.organization_id AND automation.id = m.automation_id
+                AND automation.status = 'live' AND automation.deleted_at IS NULL
+                AND (automation.cancelled_before_at IS NULL
+                  OR m.created_at > automation.cancelled_before_at)
+                AND (m.lane <> 'slow' OR automation.stopped_reason IS NULL))))
       ORDER BY l.id
       LIMIT ${limit}`);
   }
@@ -444,8 +467,12 @@ export class InstagramSendingRepairRepository {
       LEFT JOIN app.contact_activities c
         ON c.organization_id = m.organization_id AND c.contact_id = m.contact_id
       WHERE m.status = 'waiting' AND m.lane = 'fast' AND m.channel = 'direct'
-        AND (c.last_direct_message_received_at IS NULL
-          OR c.last_direct_message_received_at < ${windowOpenSince.toISOString()}::timestamptz)
+        -- Her window closed (feat-automation-health AW3 — the one rule, 24 h or an ad's 7 days).
+        AND NOT coalesce(${contactChatWindowOpenSql({
+          lastDirectMessageReceivedAt: sql`c.last_direct_message_received_at`,
+          adConversationStartedAt: sql`c.ad_conversation_started_at`,
+          at: sql`${windowOpenSince.toISOString()}::timestamptz + make_interval(secs => ${CONTACT_CHAT_WINDOW_MS / 1000})`,
+        })}, false)
         AND m.id > ${afterId}
       ORDER BY m.id
       LIMIT ${limit}`);
@@ -563,8 +590,11 @@ export class InstagramSendingRepairRepository {
   // ── One organization's writes (its job handle) ───────────────────────────────────────────────
 
   /**
-   * Wakes one idle lane (WC-13): `ready` with a new turn now, only while it is still asleep with no
-   * next run and no stop. Answers its new turn, or `null` when it moved meanwhile.
+   * Wakes one idle lane (WC-13): `ready` with a new turn now, only while it is still idle by the one
+   * idle rule (fix-instagram-automation-test-run D19) — no stop, and no next run or asleep on a
+   * message's time (`wait_reason = 'not_before'`) with its next run later than now
+   * (fix-slow-lane-held-wake P-D1); a `box`, `gap`, `hour_limit` or `day_limit` sleep is never
+   * woken. Answers its new turn, or `null` when it moved meanwhile.
    */
   async wakeIdleLane({
     organizationId,
@@ -578,7 +608,9 @@ export class InstagramSendingRepairRepository {
       SET state = 'ready', next_run_at = now(), wait_reason = NULL,
         turn_number = turn_number + 1, updated_at = greatest(now(), created_at)
       WHERE organization_id = ${organizationId} AND id = ${laneId}
-        AND state IN ('ready', 'sleeping') AND next_run_at IS NULL AND stop_reason IS NULL
+        AND state IN ('ready', 'sleeping') AND stop_reason IS NULL
+        AND (next_run_at IS NULL
+          OR (state = 'sleeping' AND wait_reason = 'not_before' AND next_run_at > now()))
       RETURNING turn_number`);
     return row === undefined ? null : Number(row.turn_number);
   }

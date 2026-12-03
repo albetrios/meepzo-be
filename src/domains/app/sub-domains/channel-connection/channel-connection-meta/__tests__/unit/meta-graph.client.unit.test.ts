@@ -476,7 +476,7 @@ describe('Graph reads (token in the Authorization header, never the URL)', () =>
 });
 
 describe('webhook subscription', () => {
-  it('subscribes the eight core fields first, then the nine with story_insights (WC-30, N-D13), and unsubscribes', async () => {
+  it('subscribes the eight core fields first, then message_edit and story_insights one by one (WC-30, N-D13, MF2), and unsubscribes', async () => {
     const core =
       'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions';
     graphWithAccountToken()
@@ -485,7 +485,11 @@ describe('webhook subscription', () => {
       .reply(200, { success: true });
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(withProof({ subscribed_fields: `${core},story_insights` }))
+      .query(withProof({ subscribed_fields: `${core},message_edit` }))
+      .reply(200, { success: true });
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: `${core},message_edit,story_insights` }))
       .reply(200, { success: true });
     graphWithAccountToken()
       .delete(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
@@ -505,13 +509,17 @@ describe('webhook subscription', () => {
     await expect(unsubscribeInstagramWebhookFields(options)).resolves.toBeUndefined();
   });
 
-  it('keeps the eight core fields when Meta refuses story_insights — the subscription never fails on it (N-D13, NO1)', async () => {
+  it('keeps the core when Meta refuses message_edit, and still adds story_insights without it — the subscription never fails on them (MF2, OT-2, NO1)', async () => {
     const core =
       'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions';
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
       .query(withProof({ subscribed_fields: core }))
       .reply(200, { success: true });
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: `${core},message_edit` }))
+      .reply(400, graphError(100));
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
       .query(withProof({ subscribed_fields: `${core},story_insights` }))
@@ -541,15 +549,16 @@ describe('webhook subscription', () => {
     ).rejects.toMatchObject({ errorClass: 'outage' });
   });
 
-  it('subscribes the eight fields without story_insights when instagram_manage_insights is not granted (N-D13)', async () => {
+  it('subscribes the eight fields and message_edit, without story_insights, when instagram_manage_insights is not granted (N-D13, MF2)', async () => {
+    const core =
+      'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions';
     graphWithAccountToken()
       .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
-      .query(
-        withProof({
-          subscribed_fields:
-            'comments,live_comments,messages,messaging_postbacks,messaging_referral,message_reactions,messaging_seen,mentions',
-        }),
-      )
+      .query(withProof({ subscribed_fields: core }))
+      .reply(200, { success: true });
+    graphWithAccountToken()
+      .post(`${VERSION_PATH}/${APP_USER_ID}/subscribed_apps`)
+      .query(withProof({ subscribed_fields: `${core},message_edit` }))
       .reply(200, { success: true });
 
     await expect(
@@ -561,10 +570,14 @@ describe('webhook subscription', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('instagramWebhookFieldsFor adds story_insights only with instagram_manage_insights (N-D13)', () => {
-    expect(instagramWebhookFieldsFor([])).toEqual(INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS);
+  it('instagramWebhookFieldsFor adds message_edit always and story_insights only with instagram_manage_insights (N-D13, MF2)', () => {
+    expect(instagramWebhookFieldsFor([])).toEqual([
+      ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+      'message_edit',
+    ]);
     expect(instagramWebhookFieldsFor(['instagram_manage_insights'])).toEqual([
       ...INSTAGRAM_WEBHOOK_SUBSCRIBED_FIELDS,
+      'message_edit',
       'story_insights',
     ]);
   });

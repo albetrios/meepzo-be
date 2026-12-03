@@ -1,3 +1,4 @@
+import { AUTOMATION_HEALTH_STATUSES } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { z } from 'zod';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import { listSearchSortSchema } from '@/shared/utils/http/list-query.util.js';
@@ -135,7 +136,7 @@ export const updateAutomationDto = z
 
 /**
  * Query of `GET /app/automations` (route 27, AU10): `channel_account_id` required (a well-formed
- * `cha_…`; unknown → an empty page), `status` and `trigger_type` comma-separated lists, `q` over the
+ * `cha_…`; unknown → an empty page), `status`, `trigger_type` and `health_status` comma-separated lists, `q` over the
  * name, `sort` (`created_at` default, `name`, `last_triggered_at`), `order`, cursor paging.
  */
 export const listAutomationsQueryDto = listSearchSortSchema(AUTOMATION_SORT_FIELDS)
@@ -145,6 +146,8 @@ export const listAutomationsQueryDto = listSearchSortSchema(AUTOMATION_SORT_FIEL
       .regex(publicIdPatternFor('channelAccount'), 'errors:validation.invalidPublicId'),
     status: valueListSchema(AUTOMATION_STATUSES).optional(),
     trigger_type: valueListSchema(AUTOMATION_TRIGGER_TYPES).optional(),
+    // feat-automation-health route 5: live automations by health (comma-separated).
+    health_status: valueListSchema(AUTOMATION_HEALTH_STATUSES).optional(),
   })
   .strict();
 
@@ -171,15 +174,30 @@ export const emptyAutomationActionDto = z.object({}).strict().nullish();
 export const pauseAutomationDto = z.object({ mode: z.enum(AUTOMATION_PAUSE_MODES) }).strict();
 
 /**
- * Body of `POST /app/automations/{automation_id}/keyword-test` (route 35, AU17): `text` (1–1,000)
- * and an optional `source` (`comment`, `dm`, `story_reply`).
+ * Body of `POST /app/automations/{automation_id}/keyword-test` (route 35, AU17; feat-never-silent
+ * N-D19): exactly one of `text` (1–1,000) or `instagram_comment_id` (`igco_…`, a stored comment of
+ * the automation's account), an optional `source` (`comment`, `dm`, `story_reply`), and the optional
+ * context `instagram_media_id` and `contact_id` (`con_…`). Strict.
  */
 export const keywordTestAutomationDto = z
   .object({
-    text: trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH }),
+    text: trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH }).optional(),
     source: z.enum(AUTOMATION_KEYWORD_TEST_SOURCES).optional(),
+    instagram_comment_id: z
+      .string()
+      .regex(publicIdPatternFor('instagramComment'), 'errors:validation.invalidPublicId')
+      .optional(),
+    instagram_media_id: instagramIdSchema.optional(),
+    contact_id: z
+      .string()
+      .regex(publicIdPatternFor('contact'), 'errors:validation.invalidPublicId')
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => (value.text === undefined) !== (value.instagram_comment_id === undefined), {
+    path: ['text'],
+    message: 'errors:validation.automationTestTextOrComment',
+  });
 
 /** The parsed body of {@link createAutomationDto}. */
 export type CreateAutomationInput = z.infer<typeof createAutomationDto>;

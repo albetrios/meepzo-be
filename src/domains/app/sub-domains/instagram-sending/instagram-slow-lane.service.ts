@@ -9,7 +9,6 @@ import {
 } from '@/shared/constants/ttl.constants.js';
 import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { InstagramAccountSettingsRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.repository.js';
 import { resolveInstagramEffectiveLimits } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.serializer.js';
@@ -302,8 +301,8 @@ export class InstagramSlowLaneRules implements InstagramSendLaneRules {
     if (
       isInstagramChatWindowOpen({
         lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+        adConversationStartedAt: contact.ad_conversation_started_at,
         now,
-        windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
       })
     ) {
       await this.moveToFastLane({ scope, key });

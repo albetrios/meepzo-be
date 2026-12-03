@@ -79,16 +79,24 @@ describe('chooseInstagramOutgoingMessagePlace (SN22)', () => {
     const open = new Date(lastDirectMessageReceivedAt.getTime() + windowMilliseconds - 1);
     const closed = new Date(lastDirectMessageReceivedAt.getTime() + windowMilliseconds);
     expect(
-      isInstagramChatWindowOpen({ lastDirectMessageReceivedAt, now: open, windowMilliseconds }),
+      isInstagramChatWindowOpen({
+        lastDirectMessageReceivedAt,
+        adConversationStartedAt: null,
+        now: open,
+      }),
     ).toBe(true);
     expect(
-      isInstagramChatWindowOpen({ lastDirectMessageReceivedAt, now: closed, windowMilliseconds }),
+      isInstagramChatWindowOpen({
+        lastDirectMessageReceivedAt,
+        adConversationStartedAt: null,
+        now: closed,
+      }),
     ).toBe(false);
     expect(
       isInstagramChatWindowOpen({
         lastDirectMessageReceivedAt: null,
+        adConversationStartedAt: null,
         now: open,
-        windowMilliseconds,
       }),
     ).toBe(false);
   });

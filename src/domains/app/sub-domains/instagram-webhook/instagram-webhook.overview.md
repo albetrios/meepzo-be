@@ -56,7 +56,9 @@ service.
 - `instagram-webhook-event-dispatch.util.ts` — the inbound seam's map (WH27,
   `INSTAGRAM_INBOUND_EVENT_KIND_OF`: each saved kind → its `ChannelInboundEventKind`; `edit` and
   `unknown` never cross) and the one pure reader of a saved event (the person and the item's ids
-  for contacts and the run engine); an unreadable payload is `InstagramWebhookEventPermanentError`
+  for contacts and the run engine); an unreadable payload is `InstagramWebhookEventPermanentError`.
+  A message whose quick reply carries a broadcast button's `<brc_…>::<igm_…>` is read as the
+  postback a button tap is — her broadcast's `taps`, never her reply (fix-broadcast-quick-reply-taps)
 - `instagram-webhook.dto.ts` — route 60's `hub.*` query and the delivery / entry shapes the service
   parses after the signature passed; `instagram-webhook.types.ts` (with
   `InstagramWebhookEventPermanentError`), `instagram-webhook.constants.ts`,
@@ -89,7 +91,9 @@ service.
   `sweep-instagram-missed-comments`, WC-26 — off with `SCALED_SWEEPS_ENABLED`, when
   `runInstagramMissedCommentSweepDuty` runs as the repair duty `repair-missed-comment-sweep` on
   `instagram-sending-repair`: the gap pass, then the due-date queue over `app.instagram_accounts`
-  claimed and moved on 30 minutes, each look added at once — fix-dm-engine-hardening R14, IA1–IA2)
+  claimed and moved on 30 minutes, each look added at once — fix-dm-engine-hardening R14, IA1–IA2; a
+  not-connected account is claimed and moved on too but gets no look, so it no longer sits at the front of
+  every run — fix-automation-leftovers L-D9)
 - `workers/instagram-missed-comment-check.processor.ts` — also the `missed-comment-check` task on
   `instagram-tasks` (one account's look: its watched posts — the due ones for the round, every one
   for the full pass after two missed rounds — at most 25, comments of the last 7 days, newest first
@@ -145,6 +149,9 @@ service.
   comment) writes the account's `messages_webhook_seen_at` in the same unit — at most hourly, and at once when the
   subscription check had flagged missing messaging webhooks, which it clears
   (`app.instagram_account.messages_webhook_restored`).
+- **A hand-off notice marks the account** (feat-never-silent RG3): a Meta Business Agent notice (`admin_text`,
+  `handoff_reason`) is still saved skipped `unsupported`, and in the same unit moves the account's
+  `routing_owned_elsewhere_at` to its time and keeps its `last_handoff_reason` (an unknown value is `other`).
 - **A slow or absent Postgres is a failure Meta retries** (WH2, AC-16.5): a statement or lock wait
   cancelled by the unit's time is a `503` (`toInstagramWebhookStoreFailure`), a lost or refused
   connection the error handler's `503`, any other failure a `500` — never a `200`, so Meta delivers

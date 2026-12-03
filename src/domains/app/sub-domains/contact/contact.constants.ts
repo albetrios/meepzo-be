@@ -83,6 +83,18 @@ export type ContactPauseReason = 'contact_excluded' | 'opted_out';
 /** Her 24-hour chat window as the contact object reads it (`is_chat_open`): 24 h less 15 minutes. */
 export const CONTACT_CHAT_WINDOW_MS = (24 * 60 - 15) * 60 * 1000;
 
+/**
+ * The standard window of a conversation started from a Click-to-Direct ad (feat-automation-health
+ * AW3): up to 7 days from her first message after the ad, less the same 15-minute margin.
+ *
+ * @remarks
+ * Rationale: Meta's Instagram Login messaging page ("the window may last up to 7 days from that
+ * message", checked 2026-12-01); the margin keeps a send that queues near the end inside it.
+ * Consequences of change: longer → sends Meta refuses as outside the window. Last reviewed:
+ * 2026-12-01.
+ */
+export const CONTACT_AD_CHAT_WINDOW_MS = (7 * 24 * 60 - 15) * 60 * 1000;
+
 /** The longest full name the column holds (`varchar(255)`); a longer one is cut. */
 export const CONTACT_FULL_NAME_MAX_LENGTH = RECORD_SHORT_TEXT_MAX_LENGTH;
 

@@ -66,6 +66,11 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   the organization resolved first (K12); `workers/contact-tag-count-fold.processor.ts` — R5's fold
 - `contact.dto.ts`, `contact.validator.ts` — the list and tag-list queries, route 20's and 21's
   bodies; the email, phone and tag rules (CT9)
+- `contact-chat-window.util.ts` / `contact-chat-window.repository.ts` — the one messaging-window rule
+  (feat-automation-health AW3): 24 hours after her last DM or 7 days after her ad-started message, whichever
+  ends later, each less 15 minutes — the end, open and start-of-the-later-window forms in TypeScript, and the
+  end, open and closing forms in SQL (`contactChatWindowClosingSql` — the team inbox's window-closing notice and
+  route 155's `is_window_closing`, fix-automation-leftovers L-D5)
 - `contact.serializer.ts`, `contact.controller.ts`, `contact.routes.ts`, `contact.constants.ts`
 - `seed/` — bulk: contacts of every seeded live account, with notes, a paused and an opted-out one,
   their activity rows and the account's tag counts; then the nested tag events' contribution

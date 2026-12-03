@@ -32,8 +32,8 @@ export interface InstagramConversationRepositoryListQuery {
   /** `none` → nobody holds it; a number → that membership holds it; `undefined` → anyone's. */
   takenByMembershipId: number | 'none' | undefined;
   isUnread: boolean | undefined;
-  /** The window-closing filter's bounds, or `undefined` for no filter. */
-  windowClosing: { openAfter: Date; closingBefore: Date } | undefined;
+  /** The window-closing filter's moment (fix-automation-leftovers L-D5), or `undefined` for no filter. */
+  windowClosing: { at: Date } | undefined;
   channelAccountId: number | undefined;
   tag: string | undefined;
   q: string | undefined;

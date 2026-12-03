@@ -295,6 +295,19 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapPaginated(schemas.contactActivityItemSchema, [schemas.contactActivityItemExample]),
     example: null,
   },
+  'GET /api/v1/app/contacts/{contact_id}/trace': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.automationContactTraceSchema,
+      schemas.automationContactTraceExample,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/contacts/{contact_id}/automation-outcomes': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.automationOutcomesSchema, schemas.automationOutcomesExample),
+    example: null,
+  },
   'GET /api/v1/app/contacts/{contact_id}/failed-messages/summary': {
     statusCode: 200,
     schema: wrapSuccess(schemas.failedMessagesSummarySchema, schemas.failedMessagesSummaryExample),
@@ -319,6 +332,20 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
   'POST /api/v1/app/automations': {
     statusCode: 200,
     schema: wrapSuccess(schemas.automationSchema, schemas.automationExample),
+    example: null,
+  },
+  'GET /api/v1/app/automations/{automation_id}/health': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.automationHealthSchema, schemas.automationHealthExample),
+    example: null,
+  },
+  'GET /api/v1/app/health/problems': {
+    statusCode: 200,
+    schema: wrapPaginated(
+      schemas.healthProblemSchema,
+      [schemas.healthProblemExample],
+      schemas.healthProblemTotalsMetaProperty,
+    ),
     example: null,
   },
   'GET /api/v1/app/automations/{automation_id}': {
@@ -589,6 +616,38 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapUncountedPaginated(schemas.instagramCommentSchema, [
       schemas.instagramCommentExample,
     ]),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/trace':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(
+        schemas.automationCommentTraceSchema,
+        schemas.automationCommentTraceExample,
+      ),
+      example: null,
+    },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/automation-outcomes':
+    {
+      statusCode: 200,
+      schema: wrapSuccess(schemas.automationOutcomesSchema, schemas.automationOutcomesExample),
+      example: null,
+    },
+  // feat-never-silent route 4: the support diagnostics, no personal data.
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/diagnostics': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramAccountDiagnosticsSchema,
+      schemas.instagramAccountDiagnosticsExample,
+    ),
+    example: null,
+  },
+  'GET /api/v1/app/social/instagram/accounts/{channel_account_id}/health': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.instagramAccountHealthSchema,
+      schemas.instagramAccountHealthExample,
+    ),
     example: null,
   },
   'POST /api/v1/app/social/instagram/accounts/{channel_account_id}/comments/{instagram_comment_id}/replies':

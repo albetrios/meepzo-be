@@ -1,8 +1,15 @@
 import { and, eq, sql } from 'drizzle-orm';
 import {
   type RequestScopedPostgresDatabase,
+  assertWorkerDatabaseContext,
   resolveRepositoryDatabaseHandle,
 } from '@/infrastructure/database/contexts/database-context-runtime.js';
+import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
+import {
+  type BatchDeleteResult,
+  readOldestOverdueSeconds,
+} from '@/infrastructure/database/utils/batch-delete.util.js';
+import { DEFAULT_BATCH_DELETE_ROW_COUNT } from '@/shared/constants/limits.constants.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import type { ChannelAccountKey } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { instagram_send_day_counts } from './instagram-send-day-count.schema.js';
@@ -31,7 +38,9 @@ function organizationToday(organizationId: number) {
  *   in the same statement); every statement names `organization_id` and `channel_account_id`.
  * - **Failure modes:** none of its own; a day with no row reads all zeros.
  * - **Side effects:** the add upserts one row.
- * - **Notes:** rows are deleted by age with the month counts (the hourly clean-up, ROUTE row R47).
+ * - **Notes:** only today's row is read; the hourly clean-up deletes the days older than
+ *   `INSTAGRAM_SEND_DAY_COUNT_KEEP_DAYS` ({@link createRetentionInstagramSendDayCountRepository},
+ *   fix-loose-ends R1).
  */
 export class InstagramSendDayCountRepository {
   constructor(private readonly databaseHandle?: RequestScopedPostgresDatabase) {}
@@ -99,4 +108,62 @@ export class InstagramSendDayCountRepository {
         },
       });
   }
+
+  /**
+   * The day counts' clean-up (fix-loose-ends R1, P414): deletes the days before `cutoff`, at most
+   * `maxBatches` batches of {@link DEFAULT_BATCH_DELETE_ROW_COUNT} rows in this unit of work
+   * (`idx_instagram_send_day_counts_day`). The key is organization, account and day, so each batch
+   * deletes by `ctid` from a capped pick. Needs the retention context
+   * ({@link createRetentionInstagramSendDayCountRepository}).
+   */
+  async deleteDaysBefore({
+    cutoff,
+    maxBatches,
+  }: {
+    cutoff: Date;
+    maxBatches: number;
+  }): Promise<BatchDeleteResult> {
+    let deletedCount = 0;
+    for (let batch = 0; batch < maxBatches; batch += 1) {
+      const result = await this.db().execute(sql`
+        DELETE FROM app.instagram_send_day_counts
+        WHERE ctid IN (
+          SELECT ctid FROM app.instagram_send_day_counts
+          WHERE day_date < ${cutoff.toISOString()}::timestamptz::date
+          LIMIT ${DEFAULT_BATCH_DELETE_ROW_COUNT}
+        )`);
+      const deleted = result.rowCount ?? 0;
+      deletedCount += deleted;
+      if (deleted < DEFAULT_BATCH_DELETE_ROW_COUNT) {
+        return { deletedCount, blockedCount: 0, hasMore: false };
+      }
+    }
+    return { deletedCount, blockedCount: 0, hasMore: true };
+  }
+
+  /** Seconds the oldest day before `cutoff` is past it — the clean-up's gauge (P92). */
+  async readDaysOverdueSeconds(cutoff: Date): Promise<number> {
+    return readOldestOverdueSeconds({
+      databaseHandle: this.db(),
+      table: instagram_send_day_counts,
+      column: instagram_send_day_counts.day_date,
+      cutoff,
+      whereCondition: sql`${instagram_send_day_counts.day_date} < ${cutoff.toISOString()}::timestamptz::date`,
+    });
+  }
+}
+
+/**
+ * {@link InstagramSendDayCountRepository} bound to a retention handle (`runGlobalRetentionWorkerJob`) —
+ * the day counts' clean-up (fix-loose-ends R1), which only reads and deletes (the policy's sweep arm
+ * is in `USING`).
+ *
+ * @remarks
+ * Asserts the worker context kind, as the other retention repositories do.
+ */
+export function createRetentionInstagramSendDayCountRepository(
+  databaseHandle: WorkerDatabaseHandle,
+): InstagramSendDayCountRepository {
+  assertWorkerDatabaseContext(['global_retention_cleanup']);
+  return new InstagramSendDayCountRepository(databaseHandle);
 }

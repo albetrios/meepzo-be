@@ -158,6 +158,19 @@ while it already holds `auth.users`, up to three attempts. Deploy these two file
 transaction open (`SELECT pid, now() - xact_start, state, query FROM pg_stat_activity WHERE xact_start <
 now() - interval '5 seconds'`), and expect sign-in to pause for a few seconds at worst.
 
+### Partitioned tables — `NOT VALID` CHECKs work, `NOT VALID` foreign keys do not
+
+A partitioned table (the month- and day-split tables under `app.`) takes the usual safe two-step CHECK:
+`ALTER TABLE … ADD CONSTRAINT … CHECK (…) NOT VALID`, then `ALTER TABLE … VALIDATE CONSTRAINT …` (checked on
+PostgreSQL 17.10: both statements succeed on the parent and reach every partition). Do not allow
+`add_check_without_not_valid` with the reason "a partitioned table takes no NOT VALID check" — that premise is
+false; older migration notes carry it as history only.
+
+The limit is on foreign keys: `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` on a partitioned table fails with
+`42809` ("cannot add NOT VALID foreign key on partitioned table"). There, add the key without `NOT VALID` — on a
+column the same migration adds, so every existing row is `NULL` and the check reads nothing — and allow
+`add_foreign_key_without_not_valid` with that reason.
+
 ### Expand / contract (keep deploys backward-compatible)
 
 Production runs `pnpm db:migrate` **before** the new application version is rolled out, while the old version still serves traffic. Schema changes must therefore stay compatible with the **currently running** code:

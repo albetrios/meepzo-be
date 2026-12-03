@@ -45,9 +45,9 @@ const ruleFixHints: Record<MigrationSafetyRuleId, string> = {
   add_column_not_null_without_default:
     'Add the column as nullable (or with DEFAULT), backfill, then SET NOT NULL using NOT VALID + VALIDATE then SET NOT NULL.',
   add_check_without_not_valid:
-    'Use ADD CONSTRAINT ... CHECK (...) NOT VALID, then VALIDATE CONSTRAINT in a follow-up step.',
+    'Use ADD CONSTRAINT ... CHECK (...) NOT VALID, then VALIDATE CONSTRAINT in a follow-up step — a partitioned table takes this too (only a NOT VALID foreign key is refused there; docs/reference/data/migrations.md).',
   add_foreign_key_without_not_valid:
-    'Use ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID, then VALIDATE CONSTRAINT in a follow-up step.',
+    'Use ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID, then VALIDATE CONSTRAINT in a follow-up step. A partitioned table refuses a NOT VALID foreign key (42809): add it on a column this migration adds, and allow this rule with that reason.',
   add_unique_constraint_inline:
     'Prefer CREATE UNIQUE INDEX CONCURRENTLY, then ADD CONSTRAINT ... UNIQUE USING INDEX (runner may need a non-transactional migration).',
   alter_column_type:

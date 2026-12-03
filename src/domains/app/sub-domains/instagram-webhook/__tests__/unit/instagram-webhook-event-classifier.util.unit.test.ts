@@ -529,6 +529,18 @@ describe('classifyInstagramWebhookItem — messaging[] (5.A.10)', () => {
     }
   });
 
+  it("carries a hand-off notice's reason for the account's routing fact; an unknown one is `other` (feat-never-silent RG3)", () => {
+    const reasonOf = (message: Record<string, unknown>) =>
+      classifyMessaging(fromContact({ message }))?.handoffReason;
+    expect(reasonOf({ mid: 'm_a', admin_text: 'x', handoff_reason: 'human_requested' })).toBe(
+      'human_requested',
+    );
+    expect(reasonOf({ mid: 'm_b', handoff_reason: 'something_new' })).toBe('other');
+    expect(reasonOf({ mid: 'm_c', admin_text: 'x' })).toBe('other');
+    // Her own message carries none.
+    expect(reasonOf({ mid: 'm_d', text: 'hi' })).toBeUndefined();
+  });
+
   it('a shared reel (`ig_reel`, `reel`) is a `shared_post`, keyed `message:<mid>`', () => {
     for (const type of ['ig_reel', 'reel']) {
       expect(

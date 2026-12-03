@@ -40,6 +40,13 @@ function paceColumnsOf(
   };
 }
 
+/**
+ * A woken or freed lane's next run: now for the slow, reply and broadcast lanes, `NULL` for the
+ * fast lane — it never takes a turn (its messages go through the `instagram-send-fast` queue), so a
+ * `now()` there would stay behind and read as a late lane for ever (fix-fast-lane-next-run, F4).
+ */
+const WOKEN_NEXT_RUN_AT = sql`CASE WHEN ${instagram_send_lanes.lane} = 'fast' THEN NULL::timestamptz ELSE now() END`;
+
 /** One stop group as a quoted Postgres text literal (the groups are fixed constants, never input). */
 function quotedStopReason(reason: InstagramSendStopReason): string {
   return `'${reason}'`;
@@ -148,15 +155,16 @@ export class InstagramSendLaneRepository {
 
   /**
    * Each `stopped` or `sleeping` lane without an error stop gets a new turn now (route 10's resume,
-   * route 11's activated account, route 12's limit change, MC6's reconnect). A `working` lane keeps
-   * its turn; a lane with an error stop stays stopped (AC-2.3).
+   * route 11's activated account, route 12's limit change, MC6's reconnect) — the fast lane `ready`
+   * with no next run ({@link WOKEN_NEXT_RUN_AT}). A `working` lane keeps its turn; a lane with an
+   * error stop stays stopped (AC-2.3).
    */
   async wake(key: ChannelAccountKey): Promise<InstagramSendLane[]> {
     const rows = await this.db()
       .update(instagram_send_lanes)
       .set({
         state: INSTAGRAM_SEND_LANE_STATE.READY,
-        next_run_at: sql`now()`,
+        next_run_at: WOKEN_NEXT_RUN_AT,
         wait_reason: null,
         turn_number: sql`${instagram_send_lanes.turn_number} + 1`,
         updated_at: laneUpdatedAtTimestamp,
@@ -177,9 +185,12 @@ export class InstagramSendLaneRepository {
 
   /**
    * Marks these lanes due at `dueAt` (never before now) with a new turn, only while each is idle
-   * (fix-instagram-automation-test-run SN1, D18, D19): `ready` or `sleeping` with no next run and no
-   * stop — the repair's own idle rule (WC-13). A lane with a next run, a `working` or a `stopped`
-   * lane is never touched, so nothing is woken earlier than its turn. Answers the marked lanes.
+   * (fix-instagram-automation-test-run SN1, D18, D19): `ready` or `sleeping` with no stop and either
+   * no next run, or asleep on a message's time (`wait_reason` `not_before` — the 24-hour opening
+   * rule's held DM, a list message's wait) with a next run later than `dueAt`
+   * (fix-slow-lane-held-wake P-D1) — the repair's own idle rule (WC-13). A lane asleep on its box,
+   * gap, hour or day limit, a `working` or a `stopped` lane is never touched, so pacing and Meta's
+   * limits are kept; the new turn number leaves the old ticket idle. Answers the marked lanes.
    */
   async markIdleLanesDue({
     lanes,
@@ -207,7 +218,14 @@ export class InstagramSendLaneRepository {
             INSTAGRAM_SEND_LANE_STATE.READY,
             INSTAGRAM_SEND_LANE_STATE.SLEEPING,
           ]),
-          isNull(instagram_send_lanes.next_run_at),
+          or(
+            isNull(instagram_send_lanes.next_run_at),
+            and(
+              eq(instagram_send_lanes.state, INSTAGRAM_SEND_LANE_STATE.SLEEPING),
+              eq(instagram_send_lanes.wait_reason, 'not_before'),
+              sql`${instagram_send_lanes.next_run_at} > greatest(now(), ${dueAt.toISOString()}::timestamptz)`,
+            ),
+          ),
           isNull(instagram_send_lanes.stop_reason),
         ),
       )
@@ -261,7 +279,8 @@ export class InstagramSendLaneRepository {
 
   /**
    * Ends the error stops of these groups (a reconnect, a test that passed, the stop's time): the
-   * stop cleared, and a lane not mid-turn `ready` with a new turn now. Returns the lanes it changed.
+   * stop cleared, and a lane not mid-turn `ready` with a new turn now — the fast lane with no next
+   * run ({@link WOKEN_NEXT_RUN_AT}). Returns the lanes it changed.
    */
   async endStops({
     reasons,
@@ -275,7 +294,7 @@ export class InstagramSendLaneRepository {
       .update(instagram_send_lanes)
       .set({
         state: sql`CASE WHEN ${isWorking} THEN 'working' ELSE 'ready' END`,
-        next_run_at: sql`CASE WHEN ${isWorking} THEN ${instagram_send_lanes.next_run_at} ELSE now() END`,
+        next_run_at: sql`CASE WHEN ${isWorking} THEN ${instagram_send_lanes.next_run_at} ELSE ${WOKEN_NEXT_RUN_AT} END`,
         wait_reason: sql`CASE WHEN ${isWorking} THEN ${instagram_send_lanes.wait_reason} ELSE NULL END`,
         turn_number: sql`CASE WHEN ${isWorking} THEN ${instagram_send_lanes.turn_number} ELSE ${instagram_send_lanes.turn_number} + 1 END`,
         stop_reason: null,

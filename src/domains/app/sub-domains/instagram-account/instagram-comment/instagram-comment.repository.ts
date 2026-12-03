@@ -394,6 +394,60 @@ export class InstagramCommentRepository {
   }
 
   /**
+   * One live comment of this account by its `igco_…` id as an automation test reads it
+   * (feat-never-silent AT3): Meta's ids, the text, whether it is a thread reply, the post's publish
+   * time (when the post is stored) and the commenter's contact — or `null`.
+   */
+  async findAutomationTestFactsByPublicId({
+    organizationId,
+    channelAccountId,
+    commentPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    commentPublicId: string;
+  }): Promise<{
+    instagramCommentId: string;
+    mediaId: string;
+    mediaPublishedAt: Date | null;
+    text: string | null;
+    isThreadReply: boolean;
+    contactPublicId: string | null;
+  } | null> {
+    const rows = await this.db()
+      .select({
+        instagramCommentId: instagram_comments.instagram_comment_id,
+        mediaId: instagram_comments.instagram_media_id,
+        mediaPublishedAt: instagram_media.published_at,
+        text: instagram_comments.text,
+        parentInstagramCommentId: instagram_comments.parent_instagram_comment_id,
+        contactPublicId: contacts.public_id,
+      })
+      .from(instagram_comments)
+      .leftJoin(instagram_media, MEDIA_JOIN)
+      .leftJoin(contacts, CONTACT_JOIN)
+      .where(
+        and(
+          eq(instagram_comments.organization_id, organizationId),
+          eq(instagram_comments.channel_account_id, channelAccountId),
+          eq(instagram_comments.public_id, commentPublicId),
+          LIVE_COMMENT,
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    if (row === undefined) return null;
+    return {
+      instagramCommentId: row.instagramCommentId,
+      mediaId: row.mediaId,
+      mediaPublishedAt: row.mediaPublishedAt,
+      text: row.text,
+      isThreadReply: row.parentInstagramCommentId !== null,
+      contactPublicId: row.contactPublicId,
+    };
+  }
+
+  /**
    * The intake's write (IC1, WC-1): the comment once per Meta comment id per account — a repeat
    * delivery changes nothing. `true` when this call stored it.
    */

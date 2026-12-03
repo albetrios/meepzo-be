@@ -122,6 +122,27 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
   // organization's contact activity and failed messages and an automation's → 404; the retries
   // → 404 with every message unchanged.
   'GET /api/v1/app/contacts/:contact_id/activity': 'cross-organization-resource: contact activity',
+  // feat-automation-health R1: automation-outcome.integration.test.ts reads another organization's
+  // contact (404 contact_not_found), account (404 channel_account_not_found) and, under the caller's
+  // own account, its comment (404 instagram_comment_not_found).
+  // feat-automation-health R2: health-problem.integration.test.ts reads another organization's
+  // automation health (404 automation_not_found) and lists only its own problems.
+  'GET /api/v1/app/automations/:automation_id/health':
+    'cross-organization-resource: automation health',
+  'GET /api/v1/app/health/problems': 'cross-organization-resource: health problems list',
+  // feat-automation-health R3: instagram-account-health.integration.test.ts reads another
+  // organization's account → 404 channel_account_not_found.
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/health':
+    'cross-organization-resource: instagram account health',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics':
+    'cross-organization-resource: instagram account diagnostics',
+  'GET /api/v1/app/contacts/:contact_id/automation-outcomes':
+    'cross-organization-resource: contact automation outcomes',
+  'GET /api/v1/app/contacts/:contact_id/trace': 'cross-organization-resource: contact trace',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace':
+    'cross-organization-resource: comment trace',
+  'GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes':
+    'cross-organization-resource: comment automation outcomes',
   'GET /api/v1/app/contacts/:contact_id/failed-messages/summary':
     'cross-organization-resource: contact failed messages',
   'POST /api/v1/app/contacts/:contact_id/failed-messages/retry':

@@ -16,12 +16,13 @@ import {
 } from '@/shared/errors/index.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import type { InstagramAccountExtensionService } from '@/domains/app/sub-domains/instagram-account/instagram-account-extension.service.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import {
   assertTeamOrganization,
   assertTeamOrganizationForRead,
 } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import {
   type InstagramOutgoingMessage,
   type InstagramSenderAction,
@@ -191,6 +192,11 @@ export interface InstagramConversationMessageServiceDependencies {
    * team response add to the account's day in the commit that stores them; absent → nothing.
    */
   dayCounts?: AnalyticsDayCountPort | undefined;
+  /**
+   * The account's routing fact (fix-loose-ends R2, never-silent D-1): a team reply Meta refuses with
+   * 100 / 2534037 records it, as the send core's refusals do; absent → nothing.
+   */
+  routingPort?: Pick<InstagramAccountExtensionService, 'recordRoutingOwnedElsewhere'> | undefined;
 }
 
 /** `404 instagram_conversation_not_found` (2.9). */
@@ -233,11 +239,15 @@ function membershipRequiredError(): ForbiddenError {
   return new ForbiddenError('errors:forbidden').withReason('membership_required');
 }
 
-/** Her window's end at her last DM, story reply or tap (I-D12), or `null` when she never wrote. */
-function windowEndOf(lastReceivedAt: Date | null): Date | null {
-  return lastReceivedAt === null
-    ? null
-    : new Date(lastReceivedAt.getTime() + CONTACT_CHAT_WINDOW_MS);
+/**
+ * Her window's end (I-D12): her last DM, story reply or tap + 24 h, or her ad-started first message +
+ * 7 days (feat-automation-health AW3), or `null` when she never wrote.
+ */
+function windowEndOf(conversation: InstagramConversationViewRow): Date | null {
+  return contactChatWindowEndsAt({
+    lastDirectMessageReceivedAt: conversation.last_direct_message_received_at,
+    adConversationStartedAt: conversation.ad_conversation_started_at,
+  });
 }
 
 /**
@@ -802,6 +812,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
         contactId: input.contactId,
         counts: { replies_received: 1 },
       });
+      await this.countAutomationReply({ input, conversation, messages });
     }
     const change: InstagramConversationChange = isReaction
       ? {}
@@ -1546,6 +1557,39 @@ export class InstagramConversationMessageService implements InstagramConversatio
   }
 
   /**
+   * Her message right after an automation's DM is that automation's `replied` (feat-automation-health
+   * AO2), in the intake's commit — nothing when the conversation's last message was not an
+   * automation's.
+   */
+  private async countAutomationReply({
+    input,
+    conversation,
+    messages,
+  }: {
+    input: RecordInboundConversationMessageInput;
+    conversation: { id: number; last_message_sender_type: string; last_message_at: Date };
+    messages: InstagramConversationMessageRepository;
+  }): Promise<void> {
+    if (this.dependencies.dayCounts === undefined) return;
+    if (conversation.last_message_sender_type !== 'automation') return;
+    const automationId = await messages.findNewestAutomationId({
+      organizationId: input.organizationId,
+      conversationId: conversation.id,
+      lastMessageAt: conversation.last_message_at,
+    });
+    if (automationId === null) return;
+    await this.dependencies.dayCounts({
+      databaseHandle: input.databaseHandle,
+      organizationId: input.organizationId,
+      channelAccountId: input.channelAccountId,
+      contactId: input.contactId,
+      automationId,
+      counts: {},
+      outcomes: [{ outcome: 'replied', reason: '' }],
+    });
+  }
+
+  /**
    * A team reply answering her (she wrote last) is one response on the account's day, timed from
    * her newest message (feat-instagram-insights AN1, WC-4) — in the reply's commit.
    */
@@ -1680,6 +1724,10 @@ export class InstagramConversationMessageService implements InstagramConversatio
     if (reading.group === 'access_off') {
       return { group: reading.group, error: sendingStoppedError('access_off') };
     }
+    if (reading.group === 'conversation_owned_elsewhere') {
+      await this.recordRoutingOwnedElsewhere({ scope, access });
+      return { group: reading.group, error: null };
+    }
     if (UNAVAILABLE_GROUPS.has(reading.group)) {
       const retryAfterSeconds =
         reading.retryAfterMilliseconds === null
@@ -1690,10 +1738,37 @@ export class InstagramConversationMessageService implements InstagramConversatio
     return { group: reading.group, error: null };
   }
 
+  /**
+   * The account's routing fact after Meta refused a team reply with 100 / 2534037 (fix-loose-ends
+   * R2): best effort — a failure is logged and the reply's answer stays as it was.
+   */
+  private async recordRoutingOwnedElsewhere({
+    scope,
+    access,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    access: InstagramSendAccess;
+  }): Promise<void> {
+    const routingPort = this.dependencies.routingPort;
+    if (routingPort === undefined) return;
+    try {
+      await routingPort.recordRoutingOwnedElsewhere({
+        scope,
+        channelAccount: access.channelAccount,
+        at: new Date(),
+      });
+    } catch (error) {
+      logger.warn(
+        { error, requestId: INBOX_REQUEST_ID },
+        'app.instagram_conversation.team_reply.routing_fact_failed',
+      );
+    }
+  }
+
   /** `409 instagram_conversation_window_closed` unless her 24-hour window is open. */
   private assertWindowOpen(conversation: InstagramConversationViewRow): void {
     if (!isWindowOpen(conversation)) {
-      throw windowClosedError(windowEndOf(conversation.last_direct_message_received_at));
+      throw windowClosedError(windowEndOf(conversation));
     }
   }
 
@@ -1749,8 +1824,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
 function isWindowOpen(conversation: InstagramConversationViewRow): boolean {
   return isInstagramChatWindowOpen({
     lastDirectMessageReceivedAt: conversation.last_direct_message_received_at,
+    adConversationStartedAt: conversation.ad_conversation_started_at,
     now: new Date(),
-    windowMilliseconds: CONTACT_CHAT_WINDOW_MS,
   });
 }
 

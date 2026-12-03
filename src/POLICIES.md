@@ -763,3 +763,39 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 - **Consequences of change**:
   - Increasing → a longer wake after each release; decreasing → more of her held messages wait for their own delay.
 - **Last reviewed**: 2026-11-30
+
+## HEALTH_DELIVERY_FAILING_MIN_SETTLED / HEALTH_DELIVERY_FAILING_SHARE / HEALTH_DELIVERY_WINDOW_HOURS
+
+- **Value**: at least 20 automation messages settled in the last 24 hours, 25 % or more of them failed
+- **Source**: [src/domains/app/sub-domains/health-problem/health-problem.constants.ts](src/domains/app/sub-domains/health-problem/health-problem.constants.ts)
+- **Rationale**: `delivery_failing` (feat-automation-health HP4, H-D13): below 20 messages one or two failures swing the share; a healthy automation fails a few percent (people who block or never consented), a quarter means something systematic.
+- **Consequences of change**:
+  - Lower thresholds → earlier, noisier alerts for small automations; higher → a small or mildly failing automation never degrades.
+- **Last reviewed**: 2026-12-01
+
+## HEALTH_DELIVERY_STOPPED_GRACE_MINUTES
+
+- **Value**: 30 minutes
+- **Source**: [src/domains/app/sub-domains/health-problem/health-problem.constants.ts](src/domains/app/sub-domains/health-problem/health-problem.constants.ts)
+- **Rationale**: `delivery_stopped` (HP4) counts only runs older than this — a run a minute old may still be waiting in its lane for its first message.
+- **Consequences of change**:
+  - Lower → false stops on busy lanes; higher → a real stop is seen later.
+- **Last reviewed**: 2026-12-01
+
+## HEALTH_PROBLEM_RESOLVED_KEEP_DAYS
+
+- **Value**: 90 days after `resolved_at`
+- **Source**: [src/domains/app/sub-domains/health-problem/health-problem.constants.ts](src/domains/app/sub-domains/health-problem/health-problem.constants.ts)
+- **Rationale**: Three months of problem history for route 3 (HP11); open episodes stay while open. The daily clean-up deletes the rest.
+- **Consequences of change**:
+  - Longer → a bigger table; shorter → less history.
+- **Last reviewed**: 2026-12-01
+
+## CONTACT_CHAT_WINDOW_MS / CONTACT_AD_CHAT_WINDOW_MS
+
+- **Value**: 24 h − 15 min after her last DM, story reply or tap; 7 days − 15 min after her first message following a Click-to-Direct ad
+- **Source**: [src/domains/app/sub-domains/contact/contact.constants.ts](src/domains/app/sub-domains/contact/contact.constants.ts), the rule in [contact-chat-window.util.ts](src/domains/app/sub-domains/contact/contact-chat-window.util.ts)
+- **Rationale**: Meta's standard messaging window (feat-automation-health AW1–AW3; Meta's Instagram Login messaging page, checked 2026-12-01: "the window may last up to 7 days from that message"). Her window ends at the later of the two; the 15-minute margin keeps a send that queues near the end inside it. One rule — every sender, read and filter calls it (a policy test pins it).
+- **Consequences of change**:
+  - Longer → sends Meta refuses as outside the window; shorter → messages skipped as `window_closed` that Meta would have taken.
+- **Last reviewed**: 2026-12-01

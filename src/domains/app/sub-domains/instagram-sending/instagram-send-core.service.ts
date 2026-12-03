@@ -30,7 +30,7 @@ import { describeMetaGraphError } from '@/domains/app/sub-domains/channel-connec
 import type { MetaUsagePace } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import type { ChannelConnectionKey } from '@/domains/app/sub-domains/channel-connection/channel-connection.repository.js';
 import { ChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
-import { CONTACT_CHAT_WINDOW_MS } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import { contactChatWindowEndsAt } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import { INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import type { InstagramAttachmentService } from './instagram-attachment/instagram-attachment.service.js';
 import type { InstagramOutgoingMessageService } from './instagram-outgoing-message/instagram-outgoing-message.service.js';
@@ -257,6 +257,12 @@ export interface InstagramSendCoreDependencies {
    * that leaves it out.
    */
   messageAccessPort?: Pick<InstagramAccountExtensionService, 'recordMessageAccess'> | undefined;
+  /**
+   * Stores a send refused because another app or Meta's Business Agent owns her conversation as the
+   * account's `routing_owned_elsewhere_at` (feat-never-silent RG3) — the Instagram account's extension
+   * service; absent in a test that leaves it out.
+   */
+  routingPort?: Pick<InstagramAccountExtensionService, 'recordRoutingOwnedElsewhere'> | undefined;
   /** Each lane's own rules (R43 slow / reply, R44 fast, R45 broadcast); a lane without rules sends nothing. */
   laneRules: Partial<Record<InstagramSendLane, InstagramSendLaneRules>>;
   producers?: InstagramSendTicketProducers | undefined;
@@ -2267,6 +2273,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       await this.stopAutomationOnRefusedTexts({ target, automationId, context });
       return;
     }
+    if (reading.group === 'conversation_owned_elsewhere') {
+      await this.recordRoutingOwnedElsewhere({ target, context });
+      return;
+    }
     if (outcome?.stop != null) {
       await this.startStop({ target, access, stop: outcome.stop, reading, callError, context });
       return;
@@ -2297,6 +2307,35 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     if (stop !== null) {
       await this.startStop({ target, access, stop, reading, callError, context });
     }
+  }
+
+  /**
+   * The account's routing fact after a refusal with 100 / 2534037 (feat-never-silent RG3): the
+   * account's `routing_owned_elsewhere_at` moves to now. Best effort — a failure is logged, the
+   * message's own result is already saved.
+   */
+  private async recordRoutingOwnedElsewhere({
+    target,
+    context,
+  }: {
+    target: InstagramSendLaneTarget;
+    context: InstagramSendTicketContext;
+  }): Promise<void> {
+    const routingPort = this.dependencies.routingPort;
+    if (routingPort === undefined) return;
+    await this.untilSaved({
+      context,
+      what: 'conversation routing',
+      callback: () =>
+        routingPort.recordRoutingOwnedElsewhere({
+          scope: target.scope,
+          channelAccount: {
+            organizationId: target.organizationId,
+            channelAccountId: target.channelAccountId,
+          },
+          at: new Date(),
+        }),
+    });
   }
 
   /** Starts one stop (6.A.10): lanes with their ladder, the connection's or the account's break, the app limit. */
@@ -2830,22 +2869,22 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       return new Date(commentAt.getTime() + INSTAGRAM_PRIVATE_REPLY_EXPIRY_MILLISECONDS);
     }
     if (message.channel !== 'direct') return null;
-    const lastHers = await this.untilSaved({
+    const windowFacts = await this.untilSaved({
       context,
       what: 'chat window',
       callback: () =>
         withAppDatabaseContext({
           scope: target.scope,
           callback: () =>
-            new InstagramOutgoingMessageRepository().findLastDirectMessageReceivedAt({
+            new InstagramOutgoingMessageRepository().findChatWindowFacts({
               organizationId: target.organizationId,
               contactId: message.contact_id,
             }),
         }),
     });
-    return lastHers === null || lastHers === undefined
-      ? new Date()
-      : new Date(lastHers.getTime() + CONTACT_CHAT_WINDOW_MS);
+    // The one window rule (feat-automation-health AW3): 24 h after her last DM, or 7 days after an
+    // ad-started first message, whichever is later.
+    return (windowFacts == null ? null : contactChatWindowEndsAt(windowFacts)) ?? new Date();
   }
 
   /**

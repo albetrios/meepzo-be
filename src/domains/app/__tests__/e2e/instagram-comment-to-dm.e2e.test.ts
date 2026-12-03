@@ -1,8 +1,17 @@
+import { Queue } from 'bullmq';
 import type { FastifyInstance } from 'fastify';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { describeWithHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import {
+  getBullMQConnectionOptions,
+  getBullMQKeyPrefix,
+} from '@/infrastructure/queue/connection.js';
+import {
+  INSTAGRAM_SEND_SLOW_QUEUE_NAME,
+  instagramSendLaneTurnJobId,
+} from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i18n.middleware.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
@@ -659,6 +668,110 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
         message_type: 'opening_message',
         lane: 'slow',
         status: 'waiting',
+      });
+    });
+
+    it("a new person's comment while another's opening DM is held by the 24-hour rule wakes the sleeping slow lane: her DM goes at once, the held one still waits (fix-slow-lane-held-wake AC-5)", async () => {
+      const slowLane = async () => {
+        const [row] = await operatorQuery<
+          Array<{
+            state: string;
+            wait_reason: string | null;
+            next_run_at: Date | null;
+            turn_number: number;
+          }>
+        >`SELECT state, wait_reason, next_run_at, turn_number::integer AS turn_number
+          FROM app.instagram_send_lanes
+          WHERE channel_account_id = ${flow.account.channelAccountId} AND lane = 'slow'`;
+        return row!;
+      };
+      await guide();
+      const riyaFirstComment = await riyaComments('GUIDE');
+      // Her last opening DM went 2 hours ago: her next one is held until 22 hours from now (D8).
+      await flow.updateContact({
+        person: riya,
+        values: { last_opening_message_at: new Date(Date.now() - 2 * HOUR) },
+      });
+      const price = await flow.createAutomation({ name: 'PRICE', keywords: ['price'] });
+      const pricePost = nextInstagramObjectId();
+      await riyaComments('PRICE', pricePost);
+
+      const held = (await driver.messages()).find((row) => row.automation_id === price.id)!;
+      expect(held).toMatchObject({
+        message_type: 'opening_message',
+        lane: 'slow',
+        status: 'waiting',
+      });
+      const heldUntil = held.not_before!;
+      expect(heldUntil.getTime() - Date.now()).toBeGreaterThan(21 * HOUR);
+      const asleep = await slowLane();
+      expect(asleep).toMatchObject({ state: 'sleeping', wait_reason: 'not_before' });
+      expect(asleep.next_run_at).toEqual(heldUntil);
+
+      // Mia, new to the account, comments on the same post while the lane sleeps (route 17, intake,
+      // the match, the save): the save's wake marks the lane due now with a new turn and adds that
+      // turn's ticket at once — no time passes, so nothing else could move the lane.
+      const mia = flow.instagram.person('mia');
+      const miaComment = await flow.commentAndProcess({
+        person: mia,
+        postId: pricePost,
+        text: 'PRICE',
+      });
+      const woken = await slowLane();
+      expect(woken).toMatchObject({
+        state: 'ready',
+        wait_reason: null,
+        turn_number: asleep.turn_number + 1,
+      });
+      expect(woken.next_run_at!.getTime()).toBeLessThanOrEqual(Date.now() + 1_000);
+      const slowQueue = new Queue(INSTAGRAM_SEND_SLOW_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      try {
+        const ticket = await slowQueue.getJob(
+          instagramSendLaneTurnJobId({
+            lane: 'slow',
+            channelAccountPublicId: flow.account.publicId,
+            turnNumber: woken.turn_number,
+          }),
+        );
+        expect(ticket?.data).toMatchObject({ lane: 'slow', turnNumber: woken.turn_number });
+        expect(ticket?.opts.delay ?? 0).toBeLessThan(1_000);
+      } finally {
+        await slowQueue.close();
+      }
+
+      // That ticket's turn (the lane's current one), with no time passing: Mia's DM goes as a private
+      // reply to her comment; Riya's stays held.
+      await driver.drain();
+      expect(driver.directMessages.map((call) => call.body.recipient)).toEqual([
+        { comment_id: riyaFirstComment },
+        { comment_id: miaComment },
+      ]);
+      const miaContact = await flow.contactOf(mia);
+      const afterSend = await driver.messages();
+      expect(afterSend.find((row) => row.contact_id === miaContact.id)).toMatchObject({
+        message_type: 'opening_message',
+        lane: 'slow',
+        channel: 'private_reply',
+        status: 'sent',
+      });
+      expect(afterSend.find((row) => row.public_id === held.public_id)).toMatchObject({
+        status: 'waiting',
+        not_before: heldUntil,
+      });
+
+      // Her box second and the 1.5 s gap pass: the next turn finds only the held DM and sleeps until it.
+      await driver.drain({ passTime: true });
+      expect(driver.directMessages).toHaveLength(2);
+      expect(
+        (await driver.messages()).find((row) => row.public_id === held.public_id),
+      ).toMatchObject({ status: 'waiting', not_before: heldUntil });
+      expect(await slowLane()).toMatchObject({
+        state: 'sleeping',
+        wait_reason: 'not_before',
+        next_run_at: heldUntil,
       });
     });
 

@@ -27,7 +27,7 @@ reader (the contact's "what happened").
 | --- | --- |
 | `automation-run.schema.ts` | runs, split by month of `started_at` (P96, AU36); keys carry the split key |
 | `automation-run-event.schema.ts` | run events, split by their run's start month (`automation_run_started_at`) |
-| `automation-comment-log.schema.ts` | comment logs, split by month of `created_at`; the run is a copy, no reference |
+| `automation-comment-log.schema.ts` | comment logs, split by month of `created_at` (a comment no automation matched is logged `nothing_matched` with no automation — feat-never-silent TR3); the run is a copy, no reference |
 | `automation-run-open-key.schema.ts` | the open-run key table (AU37, P100), plain |
 | `automation-run.repository.ts`, `automation-run-event.repository.ts`, `automation-comment-log.repository.ts`, `automation-run-open-key.repository.ts` | Drizzle access; every statement names the organization |
 | `automation-run.service.ts` | the engine: entry points, steps, results, cancels, the open-key repair |
@@ -77,6 +77,15 @@ reader (the contact's "what happened").
   never moves the run. A `sent` reply writes `public_reply_at` and `public_reply_text` — the text exactly
   as it was sent, which the channel passes with the result (`ChannelMessageResultInput.text`; a reply
   proved sent late carries none, so the column stays empty).
+- **A run cancel ends the waiting reply and hide** (fix-comment-log-run-cancel R1, R2): every cancel —
+  the bulk ones (her pause `contact_excluded`, her stop `opted_out`, her erase `contact_deleted`, the
+  automation delete, the hourly 7-day cancel) through `markRunsCancelled`, and a single run's end
+  (`replaced`, one run's `wait_expired`, a step skip that cancels) through `cancelledCommentLogChanges` —
+  ends a reply or hide the log still has `waiting`, in the same statement: `skipped` with the cancel's
+  reason when the step's skip-reason list has it, `expired` for `wait_expired` / `expired`, unchanged
+  otherwise (`unsent`, and `window_closed` for a hide). A step already `sent`, `skipped`, `failed`,
+  `expired` or `off` never changes; a late `sent` result still overwrites a `skipped` (AR1). A completed
+  run leaves its waiting reply to go out.
 - **An automation hide marks the comment hidden** (AR6): a `sent` hide — open run or ended — also calls the
   channel's comment inbox (`ChannelCommentHidePort.recordAutomationHide`, Instagram's comment service, IA1)
   with the run's trigger comment id, in the same commit; a comment not in the inbox changes nothing, and the
@@ -87,6 +96,16 @@ reader (the contact's "what happened").
 - **A tap that overtakes the hello's result** (P263): a hello tap taken in while the hello's result is
   still pending is kept as the run's `hello_tapped` event (`tap_kept`); the hello's `sent` result takes
   it once — `taps` counted, the run on, no wait and no nudge. A second early tap keeps nothing more.
+- **A tap that overtakes the follow ask's result** (fix-loose-ends R5, P264): every follow ask saved is
+  counted in `version_numbers.follow_asks`, and a follow tap records the ask it answers in
+  `follow_tapped_ask`. A tap on a `running` run at `follow_check` whose ask is not yet tapped is kept
+  (`follow_tapped`, `tap_kept`); the ask's `sent` result then saves the follow check at once instead of
+  waiting. A tap while the check after her tap is pending, or a second early tap, is `tap_already_kept`;
+  with no ask out yet it stays `run_not_waiting`. A new ask after a "not following" check waits for a
+  new tap.
+- **An `unknown` result with a kept tap** (fix-loose-ends R5): a button tap proves its message
+  reached her, so a hello or follow result `unknown` with her tap already kept goes on as `sent` —
+  never a wait for `any` with a tap she already gave.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
 - **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended

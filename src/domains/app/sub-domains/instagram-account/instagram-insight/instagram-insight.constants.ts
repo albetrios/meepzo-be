@@ -15,16 +15,16 @@ export type InstagramInsightSnapshotSubject = (typeof INSTAGRAM_INSIGHT_SNAPSHOT
 
 /**
  * The account metrics the daily snapshot asks Meta for (IN3) — one day each, `metric_type=total_value`.
- * ⚠️ The names and periods are unverified against Meta (owner test NO1); an unknown name Meta answers
- * is kept but not documented.
+ * Checked against Meta's Instagram User Insights reference (v27.0) on 2026-12-02: the retired
+ * `profile_views` and `website_clicks` are gone, with no replacement (feat-never-silent N-D15, N-D20 —
+ * `iterations/feat-never-silent-2026-12-02-cvwd/plans/meta-metrics-audit.md`). An unknown name Meta
+ * answers is kept but not documented.
  */
 export const INSTAGRAM_ACCOUNT_INSIGHT_METRICS = [
   'reach',
   'views',
-  'profile_views',
   'accounts_engaged',
   'total_interactions',
-  'website_clicks',
 ] as const;
 
 /**
@@ -47,7 +47,11 @@ export const INSTAGRAM_ACCOUNT_DEMOGRAPHIC_BREAKDOWNS = [
 export const INSTAGRAM_ACCOUNT_DEMOGRAPHIC_TIMEFRAME =
   'last_30_days' as const satisfies InstagramFollowerDemographicsTimeframe;
 
-/** A post's or reel's lifetime metrics the daily snapshot asks Meta for (IN3). ⚠️ Unverified (NO1). */
+/**
+ * A post's or reel's lifetime metrics the daily snapshot asks Meta for (IN3) — each listed for posts and
+ * reels in Meta's Media Insights reference (v27.0), checked 2026-12-02 (feat-never-silent N-D20). Album
+ * children are never stored, so never asked for (Meta serves none).
+ */
 export const INSTAGRAM_MEDIA_INSIGHT_METRICS = [
   'reach',
   'views',

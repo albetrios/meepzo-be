@@ -1,3 +1,5 @@
+import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
+import type { AutomationContactTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
 import type {
   ChannelActivityCursor,
   ChannelInboundEventKind,
@@ -180,6 +182,34 @@ export interface ContactErasureStepInput {
  * that transaction; a throw rolls the whole erase back.
  */
 export type ContactErasureStep = (input: ContactErasureStepInput) => Promise<void>;
+
+/**
+ * Route 2's read of feat-never-silent (TR5): one contact's recent traces — the automation trace
+ * service, wired by the container like the outcome reader.
+ */
+export type ContactAutomationTraceReader = (input: {
+  organizationId: number;
+  contactId: number;
+  contactPublicId: string;
+  /** One automation's only; an `aut_…` of none answers no entry. */
+  automationId?: number | undefined;
+}) => Promise<AutomationContactTraceOutput>;
+
+/**
+ * The "why did — or didn't — she get it" read (feat-automation-health route 1, AO6): her runs, her
+ * automation messages, her webhook events' ignores and her comment logs, merged. The app container
+ * fills it with the automation outcomes' lookup (CT8's hook pattern); it runs inside the route's unit
+ * of work, after the contact was checked live.
+ */
+export type ContactAutomationOutcomeReader = (input: {
+  organizationId: number;
+  contactId: number;
+  channelAccountId: number;
+  /** Her Instagram user id — the webhook events name her by it. */
+  instagramUserId: string | null;
+  /** One automation's only; an `aut_…` of none answers no entry. */
+  automationId?: number | undefined;
+}) => Promise<AutomationOutcomesOutput>;
 
 /**
  * The contacts list's automation lookup (routes-final § 3.B.8, CT5): the internal id of the

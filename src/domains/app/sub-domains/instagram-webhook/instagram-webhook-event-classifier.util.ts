@@ -6,7 +6,11 @@ import {
   type InstagramWebhookEventSkipReason,
 } from './instagram-webhook-event/instagram-webhook-event.constants.js';
 import { INSTAGRAM_WEBHOOK_EVENT_KEY_MAX_LENGTH } from './instagram-webhook.constants.js';
-import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
+import {
+  INSTAGRAM_HANDOFF_REASONS,
+  INSTAGRAM_ID_REGEX,
+  type InstagramHandoffReason,
+} from '@/shared/constants/instagram.constants.js';
 
 /** A JSON object as Meta sent it. */
 type MetaObject = Record<string, unknown>;
@@ -60,6 +64,11 @@ export interface ClassifiedInstagramWebhookEvent {
    * it as one of our sent messages (WH9 step 3, WHQ1).
    */
   echoMessageId?: string;
+  /**
+   * A Meta Business Agent hand-off notice's reason (feat-never-silent RG3) — only on a hand-off
+   * notice: the receiver records the account's routing fact, the event itself stays skipped.
+   */
+  handoffReason?: InstagramHandoffReason;
 }
 
 /** `value` as a JSON object, or `null` (an array, a scalar, nothing). */
@@ -184,6 +193,14 @@ interface MessagingRule {
   contactIsRecipient?: boolean;
   /** An echo's `mid` (see {@link ClassifiedInstagramWebhookEvent.echoMessageId}). */
   echoMessageId?: string;
+  /** A hand-off notice's reason (see {@link ClassifiedInstagramWebhookEvent.handoffReason}). */
+  handoffReason?: InstagramHandoffReason;
+}
+
+/** Meta's `handoff_reason` as the account keeps it: a known value, else `other` (RG3). */
+function readHandoffReason(value: unknown): InstagramHandoffReason {
+  const known = INSTAGRAM_HANDOFF_REASONS.find((reason) => reason === value);
+  return known ?? 'other';
 }
 
 /** The `type` of each of a message's attachments (`story_mention`, `share`, `ig_post`, `image`, …). */
@@ -259,6 +276,7 @@ function messageRule({
       prefix: 'handoff',
       parts: [messageId],
       kindSkipReason: 'unsupported',
+      handoffReason: readHandoffReason(message.handoff_reason),
     };
   }
   // The account's own DM — an echo (`is_echo`, `is_self`, or sent by the account): saved
@@ -442,6 +460,7 @@ function classifyMessagingItem({
     occurredAt: readInstagramWebhookTime(item.timestamp) ?? readInstagramWebhookTime(entryTime),
     payload,
     ...(rule.echoMessageId === undefined ? {} : { echoMessageId: rule.echoMessageId }),
+    ...(rule.handoffReason === undefined ? {} : { handoffReason: rule.handoffReason }),
   };
 }
 

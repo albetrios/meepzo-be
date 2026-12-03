@@ -1,3 +1,4 @@
+import { isContactChatWindowOpen } from '@/domains/app/sub-domains/contact/contact-chat-window.util.js';
 import { randomInt } from 'node:crypto';
 import {
   type OrganizationPrincipalDatabaseScope,
@@ -52,7 +53,6 @@ import {
   AUTOMATION_PUBLIC_REPLY_SKIP_REASONS,
   AUTOMATION_RUN_ASK_MAX_COUNT,
   AUTOMATION_RUN_CANCEL_REASONS,
-  AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS,
   AUTOMATION_RUN_ERROR_MESSAGE_MAX_LENGTH,
   AUTOMATION_RUN_NUDGE_AFTER_MILLISECONDS,
   AUTOMATION_RUN_PART_DROP_AFTER_DAYS,
@@ -86,6 +86,9 @@ import {
   type AutomationCommentLogChanges,
   AutomationCommentLogRepository,
   type AutomationCommentLogInsertValues,
+  type AutomationCommentLogWaitingStepEnd,
+  type AutomationCommentLogWaitingStepEnds,
+  cancelledCommentLogChanges,
   createWorkerAutomationCommentLogRepository,
 } from './automation-comment-log.repository.js';
 import {
@@ -352,10 +355,16 @@ function isCommentTrigger(triggerType: string): boolean {
   return AUTOMATION_COMMENT_TRIGGER_TYPES.includes(triggerType as AutomationTriggerType);
 }
 
-/** Whether her chat window is open now (plan §9): her last message or tap + 24 h − 15 min. */
+/**
+ * Whether her chat window is open now (plan §9): her last message or tap + 24 h − 15 min, or her
+ * ad-started first message + 7 days − 15 min (feat-automation-health AW3 — the contact's one rule).
+ */
 function isChatOpen({ contact, now }: { contact: ContactRow; now: Date }): boolean {
-  const last = contact.last_direct_message_received_at;
-  return last !== null && now.getTime() - last.getTime() < AUTOMATION_RUN_CHAT_WINDOW_MILLISECONDS;
+  return isContactChatWindowOpen({
+    lastDirectMessageReceivedAt: contact.last_direct_message_received_at,
+    adConversationStartedAt: contact.ad_conversation_started_at,
+    now,
+  });
 }
 
 /** The start of the comment-log months a comment's logs are read in (AU28: the last two). */
@@ -373,12 +382,54 @@ function runKeyOf({ organizationId, run }: { organizationId: number; run: Automa
   return { organizationId, runId: run.id, runStartedAt: run.started_at };
 }
 
+/** Whether her follow tap answered the follow ask now out (fix-loose-ends R5, P264). */
+function isFollowAskTapped(versions: AutomationRunRow['version_numbers']): boolean {
+  const asks = versions.follow_asks ?? 0;
+  return asks > 0 && versions.follow_tapped_ask === asks;
+}
+
 /**
  * Whether a skip reason is the 7-day expiry's (WC-15): plain `expired`, or `plan_downgrade` — the
  * message's own reason behind a move down's stop (P265); its run ends as for `expired` (P266).
  */
 function isExpiryReason(reason: string | null): boolean {
   return reason === 'expired' || reason === 'plan_downgrade';
+}
+
+/** The skip reasons a comment step's log may keep (its CHECK list). */
+function commentStepSkipReasonsOf(step: 'public_reply' | 'hide_comment'): readonly string[] {
+  return step === 'public_reply'
+    ? AUTOMATION_PUBLIC_REPLY_SKIP_REASONS
+    : AUTOMATION_HIDE_SKIP_REASONS;
+}
+
+/** One comment step's end for a run cancel's reason (F-D7), or `null` to leave the step (F-D3). */
+function waitingStepEndOfCancel({
+  step,
+  reason,
+}: {
+  step: 'public_reply' | 'hide_comment';
+  reason: AutomationRunCancelReason;
+}): AutomationCommentLogWaitingStepEnd | null {
+  if (reason === 'wait_expired' || reason === 'expired')
+    return { status: 'expired', skipReason: null };
+  return commentStepSkipReasonsOf(step).includes(reason)
+    ? { status: 'skipped', skipReason: reason }
+    : null;
+}
+
+/**
+ * How a run cancel ends the public reply and hide its comment log still has `waiting`
+ * (fix-comment-log-run-cancel F-D7): a reason in the step's skip-reason list → `skipped` with it; the
+ * 7-day wait's (`wait_expired`, `expired`) → `expired`; any other (`unsent`) → left as it is (F-D3).
+ */
+function waitingStepEndsOfCancel(
+  reason: AutomationRunCancelReason,
+): AutomationCommentLogWaitingStepEnds {
+  return {
+    publicReply: waitingStepEndOfCancel({ step: 'public_reply', reason }),
+    hide: waitingStepEndOfCancel({ step: 'hide_comment', reason }),
+  };
 }
 
 /** The run's cancel reason for a channel's skip reason, or `null` when the run fails instead. */
@@ -506,10 +557,11 @@ export class AutomationRunService {
    * starts nothing falls through to that message).
    *
    * @remarks
-   * Algorithm: one unit. A hello tap that overtakes the hello's send result is kept on the run
-   * (`tap_kept`, applied once when the result lands — P263); any other postback on a run that is not
-   * waiting, of another contact, of a deleted automation or of another account is `ignored`. Failure
-   * modes and side effects: as the class.
+   * Algorithm: one unit. A hello or follow tap that overtakes its message's send result is kept on
+   * the run (`tap_kept`, applied once when the result lands — P263, fix-loose-ends R5 / P264; an
+   * `unknown` result with a kept tap goes on as `sent`, the tap proving the message arrived); any
+   * other postback on a run that is not waiting, of another contact, of a deleted automation or of
+   * another account is `ignored`. Failure modes and side effects: as the class.
    */
   async handleButtonClick(input: AutomationButtonClickInput): Promise<AutomationRunHandlingResult> {
     return this.withEventUnit({
@@ -1351,7 +1403,31 @@ export class AutomationRunService {
       mediaPublishedAt: input.mediaPublishedAt ?? null,
       text: input.text,
     });
-    if (chosen === null) return handlingResult({ outcome: 'nothing_matched' });
+    if (chosen === null) {
+      // The comment trace's record of a miss (feat-never-silent TR3, N-D7): only on an account that
+      // has a live comment automation — no automation, no outcome count.
+      if (candidates.some((candidate) => isCommentTrigger(candidate.trigger_type))) {
+        await unit.commentLogs.insertMany([
+          {
+            organizationId: unit.organizationId,
+            automationId: null,
+            automationName: null,
+            automationRun: null,
+            contactId: unit.contact.id,
+            mediaId: input.mediaId,
+            commentId: input.commentId,
+            commentOccurredAt: input.event.occurredAt,
+            // No personal text on a miss (pre-merge review): the trace reads the comment inbox's row.
+            commentText: null,
+            commenterUsername: null,
+            commenterUserId: unit.contact.instagram_user_id,
+            overallStatus: 'nothing_matched',
+            ignoredReason: null,
+          },
+        ]);
+      }
+      return handlingResult({ outcome: 'nothing_matched' });
+    }
     const logOf = ({
       automation,
       run,
@@ -1390,9 +1466,13 @@ export class AutomationRunService {
       ]);
     };
     const gate = await this.commentGate({ unit, input, match: chosen });
-    if (gate === 'opted_out') return ignoredResult('opted_out');
+    const chosenId = chosen.automation.id;
+    if (gate === 'opted_out') {
+      return this.ignoredStart({ unit, automationId: chosenId, reason: 'opted_out' });
+    }
     if (gate !== null) {
       await writeLogs({ run: null, ignoredReason: gate });
+      await this.countOutcome({ unit, automationId: chosenId, outcome: 'ignored', reason: gate });
       return handlingResult({ outcome: 'comment_logged', ignoredReason: gate });
     }
     const started = await this.startRun({
@@ -1405,9 +1485,17 @@ export class AutomationRunService {
     });
     if (started.kind === 'held') {
       await writeLogs({ run: null, ignoredReason: commentLogReasonOf(started.reason) });
+      await this.countOutcome({
+        unit,
+        automationId: chosenId,
+        outcome: 'ignored',
+        reason: started.reason,
+      });
       return handlingResult({ outcome: 'comment_logged', ignoredReason: started.reason });
     }
-    if (started.kind === 'gone') return ignoredResult('automation_not_live');
+    if (started.kind === 'gone') {
+      return this.ignoredStart({ unit, automationId: chosenId, reason: 'automation_not_live' });
+    }
     logger.info(
       {
         organizationPublicId: unit.scope.organizationPublicId,
@@ -1643,7 +1731,9 @@ export class AutomationRunService {
     });
     if (run === null) return ignoredResult('run_not_found');
     const isHelloResultPending = run.status === 'running' && run.current_step === 'comment_reply';
-    if (run.status !== 'waiting' && !isHelloResultPending) {
+    // The follow ask's result, or the follow check after her tap — told apart by the ask count.
+    const isFollowResultPending = run.status === 'running' && run.current_step === 'follow_check';
+    if (run.status !== 'waiting' && !isHelloResultPending && !isFollowResultPending) {
       return ignoredResult('run_not_waiting');
     }
     const automation = await unit.automations.findByIdIncludingDeleted({
@@ -1659,22 +1749,15 @@ export class AutomationRunService {
       return ignoredResult('button_not_matching');
     }
     if (isHelloResultPending) return this.keepEarlyHelloTap({ unit, run });
+    if (isFollowResultPending) return this.keepEarlyFollowTap({ unit, run });
     const marked = await this.markMovedByEvent({ unit, run });
     switch (run.waiting_for as AutomationRunWaitingFor) {
       case 'opening_message_button':
         await this.takeHelloAnswer({ unit, run: marked, automation, isTap: true });
         return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
       case 'follow': {
-        await unit.runEvents.insertMany([
-          { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'follow_tapped' },
-        ]);
-        await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
-        await this.updateCommentLog({
-          unit,
-          run,
-          changes: { follow_confirmed_at: unit.now },
-        });
-        await this.saveFollowCheck({ unit, run: marked, automation });
+        const tapped = await this.recordFollowTap({ unit, run: marked });
+        await this.saveFollowCheck({ unit, run: tapped, automation });
         return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
       }
       case 'any':
@@ -1725,6 +1808,71 @@ export class AutomationRunService {
   }
 
   /**
+   * Her follow tap taken in before the follow ask's send result is saved (fix-loose-ends R5, P264):
+   * kept on the run — its `follow_tapped` event, and the ask it answers in `version_numbers`
+   * `follow_tapped_ask` — and applied once by the result ({@link moveOnAfterSent}). No ask out yet
+   * (the first check is pending) → `run_not_waiting`; the ask now out already tapped (a second early
+   * tap, or a tap while the check after her tap is pending) → `tap_already_kept`.
+   */
+  private async keepEarlyFollowTap({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+  }): Promise<AutomationRunHandlingResult> {
+    if ((run.version_numbers.follow_asks ?? 0) === 0) return ignoredResult('run_not_waiting');
+    if (isFollowAskTapped(run.version_numbers)) return ignoredResult('tap_already_kept');
+    const marked = await this.markMovedByEvent({ unit, run });
+    await this.recordFollowTap({ unit, run: marked });
+    return handlingResult({ outcome: 'tap_kept', runPublicIds: [run.public_id] });
+  }
+
+  /**
+   * Her follow tap (AU27): the ask it answers in `version_numbers` `follow_tapped_ask`, the
+   * `follow_tapped` event, the day's tap and the log's `follow_confirmed_at` — answers the run.
+   */
+  private async recordFollowTap({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+  }): Promise<AutomationRunRow> {
+    const versions = run.version_numbers;
+    const tapped =
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: { version_numbers: { ...versions, follow_tapped_ask: versions.follow_asks ?? 0 } },
+      })) ?? run;
+    await unit.runEvents.insertMany([
+      { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'follow_tapped' },
+    ]);
+    await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
+    await this.updateCommentLog({ unit, run, changes: { follow_confirmed_at: unit.now } });
+    return tapped;
+  }
+
+  /**
+   * Whether her tap was already kept for the blocking message a result names (P263, P264): the
+   * hello's `hello_tapped` event, or the follow ask now out tapped. A button tap proves its message
+   * reached her, so an `unknown` result with a kept tap goes on as `sent` (fix-loose-ends R5).
+   */
+  private async isTapKeptFor({
+    unit,
+    run,
+    step,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    step: ChannelMessageStep;
+  }): Promise<boolean> {
+    if (step === 'hello') return (await this.findHelloTap({ unit, run })) !== null;
+    if (step === 'follow') return isFollowAskTapped(run.version_numbers);
+    return false;
+  }
+
+  /**
    * A run event's `+1` on the account's day (feat-instagram-insights AN1, WC-4): in the unit that
    * saved the event, with the run's automation and the post it started from.
    */
@@ -1746,6 +1894,46 @@ export class AutomationRunService {
       instagramMediaId: run.trigger_instagram_media_id,
       counts,
     });
+  }
+
+  /**
+   * An automation's outcome for her on the account's day (feat-automation-health AO2, AO3): a run
+   * started (`triggered`) or a start ignored with its reason — in the unit that decided it.
+   */
+  private async countOutcome({
+    unit,
+    automationId,
+    outcome,
+    reason = '',
+  }: {
+    unit: AutomationRunUnit;
+    automationId: number;
+    outcome: 'triggered' | 'ignored';
+    reason?: AutomationRunIgnoredReason | '';
+  }): Promise<void> {
+    await this.dependencies.dayCounts?.({
+      databaseHandle: unit.databaseHandle,
+      organizationId: unit.organizationId,
+      channelAccountId: unit.channelAccountId,
+      contactId: unit.contact.id,
+      automationId,
+      counts: {},
+      outcomes: [{ outcome, reason }],
+    });
+  }
+
+  /** A start of the automation ignored with its reason: counted, then the handling result. */
+  private async ignoredStart({
+    unit,
+    automationId,
+    reason,
+  }: {
+    unit: AutomationRunUnit;
+    automationId: number;
+    reason: AutomationRunIgnoredReason;
+  }): Promise<AutomationRunHandlingResult> {
+    await this.countOutcome({ unit, automationId, outcome: 'ignored', reason });
+    return ignoredResult(reason);
   }
 
   /**
@@ -1997,9 +2185,12 @@ export class AutomationRunService {
     isRestart?: boolean;
     versionExtras?: AutomationRunVersionNumbers;
   }): Promise<AutomationRunHandlingResult> {
-    if (unit.contact.automations_off_at !== null) return ignoredResult('contact_excluded');
+    const automationId = match.automation.id;
+    if (unit.contact.automations_off_at !== null) {
+      return this.ignoredStart({ unit, automationId, reason: 'contact_excluded' });
+    }
     if (unit.contact.opted_out_at !== null) {
-      if (!isRestart) return ignoredResult('opted_out');
+      if (!isRestart) return this.ignoredStart({ unit, automationId, reason: 'opted_out' });
       await this.dependencies.contactService.clearContactOptOut({
         databaseHandle: unit.databaseHandle,
         organizationId: unit.organizationId,
@@ -2014,8 +2205,12 @@ export class AutomationRunService {
       isReplaceAllowed: false,
       versionExtras,
     });
-    if (started.kind === 'held') return ignoredResult(started.reason);
-    if (started.kind === 'gone') return ignoredResult('automation_not_live');
+    if (started.kind === 'held') {
+      return this.ignoredStart({ unit, automationId, reason: started.reason });
+    }
+    if (started.kind === 'gone') {
+      return this.ignoredStart({ unit, automationId, reason: 'automation_not_live' });
+    }
     return handlingResult({ outcome: 'run_started', runPublicIds: [started.run.public_id] });
   }
 
@@ -2137,6 +2332,7 @@ export class AutomationRunService {
       cameInRef: targets.cameInRef ?? null,
     });
     await unit.automations.markRunStarted({ organizationId, automationId: automation.id });
+    await this.countOutcome({ unit, automationId: automation.id, outcome: 'triggered' });
     await beforeFirstStep?.(run);
     await this.proceed({ unit, run, automation, from: 'hello' });
     return { kind: 'started', run, isReplacement };
@@ -2356,6 +2552,41 @@ export class AutomationRunService {
     });
   }
 
+  /**
+   * The follow ask (plan §14.1) saved as the run's blocking message, counted in `version_numbers`
+   * `follow_asks` — the number her follow tap is matched against, so a tap that overtakes the ask's
+   * send result is told from a tap on an earlier ask (fix-loose-ends R5, P264).
+   */
+  private async saveFollowAsk({
+    unit,
+    run,
+    automation,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    automation: AutomationRow;
+  }): Promise<void> {
+    const versions = run.version_numbers;
+    const counted =
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: {
+          version_numbers: { ...versions, follow_asks: (versions.follow_asks ?? 0) + 1 },
+        },
+      })) ?? run;
+    await this.saveBlockingMessage({
+      unit,
+      run: counted,
+      automation,
+      runStep: 'follow_check',
+      message: {
+        step: 'follow',
+        versionNumber: versions.follow ?? 1,
+        stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
+      },
+    });
+  }
+
   /** Asks for her email or phone with a wording other than the last (plan §5.8), counting the asks. */
   private async askQuestion({
     unit,
@@ -2525,21 +2756,9 @@ export class AutomationRunService {
       case 'comment_reply':
         await this.proceed({ unit, run, automation, from: 'hello' });
         return;
-      case 'follow_check': {
-        const versions = run.version_numbers;
-        await this.saveBlockingMessage({
-          unit,
-          run,
-          automation,
-          runStep: 'follow_check',
-          message: {
-            step: 'follow',
-            versionNumber: versions.follow ?? 1,
-            stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
-          },
-        });
+      case 'follow_check':
+        await this.saveFollowAsk({ unit, run, automation });
         return;
-      }
       case 'email_collect':
         await this.askQuestion({ unit, run, automation, part: 'email' });
         return;
@@ -2704,8 +2923,7 @@ export class AutomationRunService {
     /** The reply as it was sent — `sent` only; `null` keeps the column. */
     text?: string | null;
   }): AutomationCommentLogChanges {
-    const reasons: readonly string[] =
-      step === 'public_reply' ? AUTOMATION_PUBLIC_REPLY_SKIP_REASONS : AUTOMATION_HIDE_SKIP_REASONS;
+    const reasons = commentStepSkipReasonsOf(step);
     let status: AutomationCommentLogStepStatus = result;
     let skipReason: string | null = null;
     if (result === 'skipped') {
@@ -2764,7 +2982,7 @@ export class AutomationRunService {
           last_step_at: unit.now,
         },
       })) ?? run;
-    if (result === 'unknown') {
+    if (result === 'unknown' && !(await this.isTapKeptFor({ unit, run, step }))) {
       // Never sent again by itself: her next message or tap may send it once more (D17, AU25).
       const logStep = COMMENT_LOG_STEP_OF_RUN_STEP[run.current_step as AutomationRunStep];
       await this.waitFor({
@@ -2810,18 +3028,7 @@ export class AutomationRunService {
       });
     }
     if (result === 'sent' && reason === 'not_following') {
-      const versions = run.version_numbers;
-      await this.saveBlockingMessage({
-        unit,
-        run,
-        automation,
-        runStep: 'follow_check',
-        message: {
-          step: 'follow',
-          versionNumber: versions.follow ?? 1,
-          stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
-        },
-      });
+      await this.saveFollowAsk({ unit, run, automation });
       return;
     }
     await this.updateCommentLog({ unit, run, changes: { follow_status: 'done' } });
@@ -2891,6 +3098,16 @@ export class AutomationRunService {
         await this.afterHelloSent({ unit, run, automation });
         return;
       case 'follow':
+        if (isFollowAskTapped(run.version_numbers)) {
+          // Her tap came before this result (P264): the check goes now, once — no wait.
+          await this.updateCommentLog({
+            unit,
+            run,
+            changes: { follow_status: 'waiting', follow_at: unit.now },
+          });
+          await this.saveFollowCheck({ unit, run, automation });
+          return;
+        }
         await this.waitFor({
           unit,
           run,
@@ -3169,6 +3386,8 @@ export class AutomationRunService {
         },
       ];
     }
+    if (end.status !== 'cancelled')
+      throw new Error('automation run: a bulk end is always a cancel');
     const organizationId = unit.organizationId;
     let ended: AutomationEndedRun[];
     switch (selection.kind) {
@@ -3192,12 +3411,8 @@ export class AutomationRunService {
           waitingSinceBefore: selection.waitingSinceBefore,
         });
     }
-    await this.recordEndedRuns({ unit, ended });
-    if (
-      env.SCALED_SWEEPS_ENABLED &&
-      end.status === 'cancelled' &&
-      RUN_END_HOOK_CANCEL_REASONS.has(end.reason)
-    ) {
+    await this.recordEndedRuns({ unit, ended, end });
+    if (env.SCALED_SWEEPS_ENABLED && RUN_END_HOOK_CANCEL_REASONS.has(end.reason)) {
       await this.runEndHookOfEndedRuns({ unit, ended });
     }
     return ended;
@@ -3253,11 +3468,15 @@ export class AutomationRunService {
     await this.updateCommentLog({
       unit,
       run,
-      changes: {
-        overall_status: end.status,
-        waiting_for: null,
-        ...(end.status === 'failed' ? { error_at: unit.now } : {}),
-      },
+      // fix-comment-log-run-cancel R2: a cancel ends a waiting reply and hide as the bulk end does.
+      changes:
+        end.status === 'cancelled'
+          ? cancelledCommentLogChanges(waitingStepEndsOfCancel(end.reason))
+          : {
+              overall_status: end.status,
+              waiting_for: null,
+              ...(end.status === 'failed' ? { error_at: unit.now } : {}),
+            },
     });
     logger.info(
       {
@@ -3352,13 +3571,18 @@ export class AutomationRunService {
     });
   }
 
-  /** The keys, `status_changed` events and logs of runs a bulk statement just ended. */
+  /**
+   * The keys, `status_changed` events and logs of runs a bulk statement just ended (every bulk end
+   * is a cancel); a comment step still waiting ends by the cancel's reason (fix-comment-log-run-cancel R1).
+   */
   private async recordEndedRuns({
     unit,
     ended,
+    end,
   }: {
     unit: Pick<AutomationRunEndUnit, 'runEvents' | 'commentLogs' | 'openKeys' | 'organizationId'>;
     ended: readonly AutomationEndedRun[];
+    end: Extract<AutomationRunEnd, { status: 'cancelled' }>;
   }): Promise<void> {
     if (ended.length === 0) return;
     const organizationId = unit.organizationId;
@@ -3374,6 +3598,7 @@ export class AutomationRunService {
     await unit.commentLogs.markRunsCancelled({
       organizationId,
       runIds: ended.map((run) => run.id),
+      waitingStepEnds: waitingStepEndsOfCancel(end.reason),
     });
   }
 }

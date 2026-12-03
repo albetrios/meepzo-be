@@ -148,6 +148,8 @@ export const INSTAGRAM_MESSAGE_REASONS = [
   'following',
   'not_following',
   'unsent',
+  // feat-never-silent RG1: Meta refused because another app or its Business Agent owns her chat.
+  'conversation_owned_elsewhere',
 ] as const;
 
 /** One value of {@link INSTAGRAM_MESSAGE_REASONS}. */
@@ -176,7 +178,7 @@ export const INSTAGRAM_SEND_ATTEMPT_COUNT_GROUPS = [
 export type InstagramSendAttemptCountGroup = (typeof INSTAGRAM_SEND_ATTEMPT_COUNT_GROUPS)[number];
 
 /** The longest result group an attempt stores (`sent` or a group of 6.A.10). */
-export const INSTAGRAM_SEND_ATTEMPT_RESULT_GROUP_MAX_LENGTH = 20;
+export const INSTAGRAM_SEND_ATTEMPT_RESULT_GROUP_MAX_LENGTH = 30;
 
 /** A list message's number (D29): 1–10; a broadcast's 1–3 (D68). */
 export const INSTAGRAM_MESSAGE_NUMBER_MAX = 10;
@@ -213,7 +215,8 @@ export const INSTAGRAM_COMMENT_REPLY_EXPIRY_MILLISECONDS = 7 * 24 * 60 * 60 * 10
 
 /**
  * Meta errors final for the person (plan §33, `CODES_PERSON` and `CODES_OTHER_APP`): she blocked
- * us, the user is not found, no consent, or another app controls her chat. A failed message whose
+ * us, the user is not found, no consent, or another app (or Meta's Business Agent — feat-never-silent
+ * `conversation_owned_elsewhere`) controls her chat. A failed message whose
  * last error is one of these is never retried (SN18 `final_for_person`). `subcode: null` matches any
  * subcode. Read from the send core's one code → group table (SNC4, ROUTE row R42): its `person` and
  * `other_app` entries.
@@ -222,7 +225,10 @@ export const INSTAGRAM_PERSON_FINAL_ERRORS: readonly {
   code: number;
   subcode: number | null;
 }[] = INSTAGRAM_SEND_ERROR_CODE_GROUPS.filter(
-  (entry) => entry.group === 'person' || entry.group === 'other_app',
+  (entry) =>
+    entry.group === 'person' ||
+    entry.group === 'other_app' ||
+    entry.group === 'conversation_owned_elsewhere',
 ).map((entry) => ({
   code: entry.code,
   subcode: typeof entry.subcode === 'number' ? entry.subcode : null,

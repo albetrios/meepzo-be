@@ -5,7 +5,8 @@ import type { AutomationRunIgnoredReason } from './automation-run.constants.js';
 /**
  * A run's `version_numbers` (AU21, AU27 — the plan's `version_nos`): the hello and follow-ask
  * versions picked at the start, the email and phone wording last sent, how many times each was asked
- * (`ASK_AGAIN_MAX`), and — for a run a tag started — its tag chain number (D45).
+ * (`ASK_AGAIN_MAX`), the follow ask's count and the ask her tap answered (an early follow tap,
+ * P264), and — for a run a tag started — its tag chain number (D45).
  */
 export interface AutomationRunVersionNumbers {
   hello?: number;
@@ -14,6 +15,10 @@ export interface AutomationRunVersionNumbers {
   phone?: number;
   email_asks?: number;
   phone_asks?: number;
+  /** How many times the follow ask was saved (fix-loose-ends R5, P264). */
+  follow_asks?: number;
+  /** The `follow_asks` value her last follow tap answered — equal when the ask now out is tapped. */
+  follow_tapped_ask?: number;
   /** The chain number of the tag event that started the run (3.B), so its own tags go one further. */
   tag_chain?: number;
 }

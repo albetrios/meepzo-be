@@ -63,17 +63,6 @@ export const INSTAGRAM_CONVERSATION_SEARCH_MIN_CHARACTERS = 2;
 /** Route 155's `q`: a username of at most this many characters (2.A.8, Instagram's 30 with room). */
 export const INSTAGRAM_CONVERSATION_SEARCH_MAX_CHARACTERS = 64;
 
-/**
- * A conversation's window is "closing" when it is open and ends within this many hours (CV10) —
- * route 155's `is_window_closing` filter and the window-closing notification share it.
- *
- * @remarks
- * Rationale: two hours leaves a member time to answer before Meta's 24-hour window shuts.
- * Consequences of change: decreasing → fewer, later warnings; increasing → more conversations shown
- * as closing. Last reviewed: 2026-11-27.
- */
-export const INSTAGRAM_CONVERSATION_WINDOW_CLOSING_HOURS = 2;
-
 /** Route 159's `snoozed_until`: at most this many days ahead (2.A.8). */
 export const INSTAGRAM_CONVERSATION_SNOOZE_MAX_DAYS = 30;
 

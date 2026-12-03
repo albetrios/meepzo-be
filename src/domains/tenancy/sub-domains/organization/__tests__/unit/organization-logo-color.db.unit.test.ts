@@ -25,7 +25,8 @@ async function colorOfName(name: string): Promise<string> {
 /**
  * feat-instagram-dm-sending R27 (routes-final § 9.A, TN8, TNQ1 / P81; AC-12.9, AC-12.11): the tile
  * colour and the `lavender` tone arrive as tenancy migrations — the name's colour is one SQL rule
- * every writer shares, and a `lav` the previous release still writes is stored as `lavender`.
+ * every writer shares; the `lav` → `lavender` expand-phase rewrite was dropped by its contract step
+ * (fix-loose-ends R6, P202), so a `lav` is now refused like any other old value.
  */
 describe('organization tile colour and the lavender tone (database)', () => {
   beforeEach(async () => {
@@ -89,29 +90,35 @@ describe('organization tile colour and the lavender tone (database)', () => {
     ).rejects.toThrow();
   });
 
-  it('stores a `lav` tone the previous release writes as `lavender`, and refuses any other old value', async () => {
+  it('refuses a `lav` tone now the expand-phase rewrite is gone, and keeps `lavender` (P202 contract)', async () => {
     const user = await createTestUser();
     const organization = await createTestOrganization({ ownerUserId: user.id });
     const publicId = generatePublicId('memberRole');
     await database.execute(sql`
       INSERT INTO tenancy.roles (public_id, organization_id, name, tone, created_by_user_id)
-      VALUES (${publicId}, ${organization.id}, 'Legacy Admin', 'lav', ${user.id})
+      VALUES (${publicId}, ${organization.id}, 'Admin', 'lavender', ${user.id})
     `);
+    await expect(
+      database.execute(sql`UPDATE tenancy.roles SET tone = 'lav' WHERE public_id = ${publicId}`),
+    ).rejects.toThrow();
+    await expect(
+      database.execute(sql`UPDATE tenancy.roles SET tone = 'lilac' WHERE public_id = ${publicId}`),
+    ).rejects.toThrow();
     const [row] = rowsOf<{ tone: string }>(
       await database.execute(sql`SELECT tone FROM tenancy.roles WHERE public_id = ${publicId}`),
     );
     expect(row!.tone).toBe('lavender');
 
-    await database.execute(
-      sql`UPDATE tenancy.roles SET tone = 'lav' WHERE public_id = ${publicId}`,
+    const leftovers = rowsOf<{ name: string }>(
+      await database.execute(sql`
+        SELECT tgname AS name FROM pg_trigger
+        WHERE tgname IN ('trg_roles_tone_lavender', 'trg_memberships_tone_lavender')
+        UNION ALL
+        SELECT proname FROM pg_proc
+        WHERE proname = 'fn_chip_tone_lavender'
+          AND pronamespace = 'tenancy'::regnamespace
+      `),
     );
-    const [updated] = rowsOf<{ tone: string }>(
-      await database.execute(sql`SELECT tone FROM tenancy.roles WHERE public_id = ${publicId}`),
-    );
-    expect(updated!.tone).toBe('lavender');
-
-    await expect(
-      database.execute(sql`UPDATE tenancy.roles SET tone = 'lilac' WHERE public_id = ${publicId}`),
-    ).rejects.toThrow();
+    expect(leftovers).toEqual([]);
   });
 });

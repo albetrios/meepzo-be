@@ -246,6 +246,14 @@ export const contactActivityQueryDto = cursorPaginationSchema
   })
   .strict();
 
+/**
+ * Query of `GET /app/contacts/{contact_id}/automation-outcomes` (feat-automation-health route 1,
+ * routes-final § 1.8): the optional `automation_id` — one automation's outcomes only.
+ */
+export const contactAutomationOutcomesQueryDto = z
+  .object({ automation_id: automationIdSchema.optional() })
+  .strict();
+
 /** Route 26's body (CT15): strictly empty — absent or `{}`. */
 export const emptyContactActionBodyDto = z.object({}).strict().nullish();
 

@@ -106,6 +106,23 @@ export function createInstagramCommentController(service: InstagramCommentServic
         pagination: { per_page: page.limit, next: page.next_cursor, has_more: page.has_more },
       });
     },
+    listInstagramCommentAutomationOutcomes: async (
+      request: CommentRequest,
+      _reply: FastifyReply,
+    ) => {
+      const data = await service.listCommentAutomationOutcomes({
+        scope: requireOrganizationScope(request),
+        target: targetOf(request),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
+    getInstagramCommentTrace: async (request: CommentRequest, _reply: FastifyReply) => {
+      const data = await service.traceComment({
+        scope: requireOrganizationScope(request),
+        target: targetOf(request),
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
     replyToInstagramComment: async (request: CommentRequest, _reply: FastifyReply) => {
       const target = targetOf(request);
       const result = await service.replyToComment({

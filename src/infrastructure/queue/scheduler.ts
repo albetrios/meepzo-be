@@ -19,6 +19,10 @@ import { NOTIFICATION_QUEUE_NAME } from '@/domains/notify/sub-domains/notificati
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
 import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
+import {
+  HEALTH_EVALUATION_SWEEP_CRON,
+  HEALTH_EVALUATION_SWEEP_JOB_NAME,
+} from '@/domains/app/sub-domains/health-problem/queues/health-evaluation.job.schema.js';
 import { NOTIFICATION_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-retention.constants.js';
 import { SESSION_CLEANUP_QUEUE_NAME } from '@/domains/auth/sub-domains/auth-session/workers/session-cleanup.constants.js';
 import { WEBHOOK_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/workers/webhook-tombstone-retention.constants.js';
@@ -679,6 +683,17 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
         schedulerId: 'message-month-notice-check',
         jobName: MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME,
         cronPattern: DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON,
+      },
+    }),
+    // The health evaluation's sweep rides the intake queue too (feat-automation-health HPC3): every
+    // five minutes; its per-organization tasks run on `instagram-database-tasks`.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'health-evaluation-sweep',
+        jobName: HEALTH_EVALUATION_SWEEP_JOB_NAME,
+        cronPattern: HEALTH_EVALUATION_SWEEP_CRON,
       },
     }),
     // The team inbox's window-closing check rides the intake queue too (feat-instagram-inbox WC-9).

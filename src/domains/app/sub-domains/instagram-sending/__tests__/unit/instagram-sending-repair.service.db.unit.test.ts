@@ -51,9 +51,16 @@ describe('InstagramSendingRepairService (database)', () => {
 
   async function laneOf(lane: string) {
     const [row] = await operatorQuery<
-      { state: string; turn_number: number; next_run_at: Date | null; sending_count: number }[]
+      {
+        state: string;
+        turn_number: number;
+        next_run_at: Date | null;
+        wait_reason: string | null;
+        sending_count: number;
+      }[]
     >`
-      SELECT state, turn_number::int, next_run_at, sending_count FROM app.instagram_send_lanes
+      SELECT state, turn_number::int, next_run_at, wait_reason, sending_count
+      FROM app.instagram_send_lanes
       WHERE channel_account_id = ${account.channel_account_id} AND lane = ${lane}`;
     return row!;
   }
@@ -230,6 +237,127 @@ describe('InstagramSendingRepairService (database)', () => {
     await service.repairLostTurns(context());
     expect(laneTickets).toEqual([expect.objectContaining({ lane: 'slow', turnNumber: 0 })]);
     expect(await laneOf('reply')).toMatchObject({ turn_number: 1 });
+  });
+
+  /** fix-slow-lane-held-wake P-D1, P-D7 (WC-2): the one idle rule, wider, in the repair. */
+  it('wakes a lane asleep on a held message time when another message is due, never a lane asleep on its gap (fix-slow-lane-held-wake AC-3, AC-4)', async () => {
+    // Person A's opening DM is held 22 hours (one opening DM per person per 24 hours); the slow
+    // lane sleeps on its time.
+    const heldUntil = new Date(Date.now() + 22 * 60 * MINUTE);
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET state = 'sleeping', wait_reason = 'not_before',
+        next_run_at = ${heldUntil.toISOString()}::timestamptz
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+    // The reply lane sleeps on its pacing gap with a reply due: it keeps its sleep (P-D7).
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET state = 'sleeping', wait_reason = 'gap',
+        next_run_at = now() + interval '10 minutes'
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'reply'`;
+    const held = await insertInstagramOutgoingMessage({
+      run,
+      channelAccountId: account.channel_account_id,
+      message_type: 'opening_message',
+      message_number: null,
+      lane: 'slow',
+      channel: 'private_reply',
+      status: 'waiting',
+      reason: null,
+      not_before: heldUntil,
+    });
+    // P-D11: a due DM its pick never sends — of a paused (keep) automation, or of a stopped one on
+    // the slow lane — is no work: the repair leaves the lane asleep and adds no ticket.
+    for (const columns of [
+      { status: 'paused' },
+      { status: 'live', stopped_reason: 'bad_text', stopped_at: new Date() },
+    ]) {
+      const notSentAutomation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        ...columns,
+      });
+      await insertInstagramOutgoingMessage({
+        run: await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: notSentAutomation.id,
+          contactId: (
+            await insertContact({ organizationId: organization.id, instagramAccountId: account.id })
+          ).id,
+        }),
+        channelAccountId: account.channel_account_id,
+        message_type: 'opening_message',
+        message_number: null,
+        lane: 'slow',
+        channel: 'private_reply',
+        status: 'waiting',
+        reason: null,
+        not_before: new Date(Date.now() - MINUTE),
+      });
+    }
+    expect((await service.repairLostTurns(context())).done).toBe(0);
+    expect(await laneOf('slow')).toMatchObject({
+      state: 'sleeping',
+      turn_number: 0,
+      wait_reason: 'not_before',
+    });
+    expect(laneTickets).toEqual([]);
+
+    const otherPersonRun = await insertAutomationRun({
+      organizationId: organization.id,
+      automationId: automation.id,
+      contactId: (
+        await insertContact({ organizationId: organization.id, instagramAccountId: account.id })
+      ).id,
+    });
+    await insertInstagramOutgoingMessage({
+      run: otherPersonRun,
+      channelAccountId: account.channel_account_id,
+      message_type: 'opening_message',
+      message_number: null,
+      lane: 'slow',
+      channel: 'private_reply',
+      status: 'waiting',
+      reason: null,
+      not_before: new Date(Date.now() - MINUTE),
+    });
+    await insertInstagramOutgoingMessage({
+      run,
+      channelAccountId: account.channel_account_id,
+      message_type: 'public_reply',
+      message_number: null,
+      lane: 'reply',
+      channel: 'comment_reply',
+      is_counted_as_direct_message: false,
+      status: 'waiting',
+      reason: null,
+      not_before: new Date(Date.now() - MINUTE),
+    });
+
+    const startedAt = Date.now();
+    expect((await service.repairLostTurns(context())).done).toBe(1);
+    const slow = await laneOf('slow');
+    expect(slow).toMatchObject({ state: 'ready', turn_number: 1, wait_reason: null });
+    expect(slow.next_run_at?.getTime()).toBeGreaterThan(startedAt - 5_000);
+    expect(slow.next_run_at?.getTime()).toBeLessThan(Date.now() + 5_000);
+    expect(laneTickets).toEqual([
+      expect.objectContaining({
+        lane: 'slow',
+        turnNumber: 1,
+        channelAccountPublicId: account.public_id,
+      }),
+    ]);
+    expect(await laneOf('reply')).toMatchObject({
+      state: 'sleeping',
+      turn_number: 0,
+      wait_reason: 'gap',
+    });
+    expect(await messageOf(held.public_id)).toMatchObject({
+      status: 'waiting',
+      not_before: heldUntil,
+    });
+
+    // The woken lane is due, no longer idle: a second run wakes nothing.
+    expect((await service.repairLostTurns(context())).done).toBe(0);
+    expect(laneTickets).toHaveLength(1);
   });
 
   /** fix-dm-engine-hardening SN10, SN13, WC-15 (`FAIR_SENDING_ENABLED` on in the harness). */

@@ -27,6 +27,8 @@ Org-scoped routes are flat — they carry **no** `/organizations/{organization_i
 
 **Scoped stress checks:** Run `pnpm load:stress` (health) and `pnpm load:stress:api` (API with TEST_TOKEN + TEST_ORG_ID). See [docs/reference/testing/load-testing.md](../../../../docs/reference/testing/load-testing.md#scoped-load-coverage).
 
+**Instagram reads:** `k6 run src/tests/load/k6/scenarios/instagram-reads.js` loads the comment trace, the contact trace, the account diagnostics and the account health (feat-never-silent's reads) with the same `TEST_TOKEN` / `TEST_ORG_ID`; setup finds an Instagram account, a comment and a contact through the list routes and skips a read it has no id for. Defaults 5 clients, 20 journeys; p95 < 800 ms per read.
+
 **Read breadth:** `pnpm load:read-surface` exercises 24 nondestructive GET routes with a TEAM-scoped `TEST_TOKEN` / `TEST_ORG_ID`. See the [coverage and intent rules](../../../../docs/reference/testing/load-testing.md#route-coverage-and-test-intent); scenario presence is not proof of execution.
 
 **Nightly CI:** [.github/workflows/scheduled-k6-load-slo.yml](../../../../.github/workflows/scheduled-k6-load-slo.yml) (`Scheduled k6 API load & SLO`) — gate on `load:stress`-equivalent and `load:stress:api`-equivalent k6 runs; see [docs/reference/testing/load-testing.md](../../../../docs/reference/testing/load-testing.md#nightly-ci-gate-github-actions).

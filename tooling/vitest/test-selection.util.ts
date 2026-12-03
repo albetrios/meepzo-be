@@ -26,7 +26,8 @@
  * every test that imports nothing from the repository (a scanner) and every test no single
  * source change would select ({@link findUnreachableTests}). The escalation list
  * runs everything: dependencies, Vitest config, the test harness, the auth and audit domains,
- * shared, core and infrastructure — a change there reaches nearly every test by design. A
+ * shared (but `src/shared/constants/`, judged by its importers), core and infrastructure — a change
+ * there reaches nearly every test by design. A
  * migration is judged by the tables it changes ({@link mapMigrations}): the schema files that
  * declare them count as changed, plus the tests that read the migrations or name those tables; a
  * shared object, a dollar-quoted body, a core-domain or undeclared table runs everything. Tenancy and user are judged by the import graph like any other domain: measured on
@@ -54,7 +55,11 @@ export interface TestSelection {
   why: Record<string, string[]>;
 }
 
-/** Paths that run everything — a change there reaches nearly every test. */
+/**
+ * Paths that run everything — a change there reaches nearly every test. `src/shared/` is listed by
+ * folder: every folder but `constants/`, which is imported like domain code, so the import graph
+ * reaches each reader (fix-selection-and-debt S-D6 — a one-list constants change ran all 1,533 files).
+ */
 export const ESCALATION_GLOBS = [
   'package.json',
   'pnpm-lock.yaml',
@@ -71,7 +76,13 @@ export const ESCALATION_GLOBS = [
   'src/tests/fixtures/**',
   'src/domains/auth/**',
   'src/domains/audit/**',
-  'src/shared/**',
+  'src/shared/*',
+  'src/shared/config/**',
+  'src/shared/errors/**',
+  'src/shared/locales/**',
+  'src/shared/middlewares/**',
+  'src/shared/types/**',
+  'src/shared/utils/**',
   'src/core/**',
   'src/infrastructure/**',
   'src/*.ts',

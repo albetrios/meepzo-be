@@ -92,7 +92,7 @@ export interface InstagramMessageAccessCheckOutput {
  */
 export type InstagramMessageAccessLanePort = Pick<
   InstagramSendLaneService,
-  'startLaneStop' | 'endLaneStops' | 'wakeLaneTurns' | 'listLanes'
+  'startLaneStop' | 'endLaneStops' | 'wakeContactHeldMessages' | 'listLanes'
 >;
 
 /**
@@ -132,11 +132,12 @@ export class InstagramAccountMessageAccessService {
    * or not Instagram) — `connected` with a `connected` connection and a token, else
    * `409 instagram_not_connected`; (2) a check within {@link MESSAGE_ACCESS_RECHECK_MIN_SECONDS} of
    * the last answers the stored result, no Meta call; (3) the probe, outside any unit; (4) the
-   * answer stored; `on` ends the `access_off` stop and, when that freed a lane, starts the lanes'
-   * turns — the slow, reply and broadcast lanes woken (an idle one marked due) with their turn
-   * tickets added after the commit (`wakeLaneTurns`, fix-instagram-automation-test-run IA3; the
-   * fast lane keeps its own spread), `off` starts it on every lane unless a lane already holds it, `unknown` leaves the
-   * stop.
+   * answer stored; `on` ends the `access_off` stop and, when that freed a lane, wakes the account
+   * after the commit — the account's due waiting fast messages re-ticketed (oldest first, at most
+   * 20; fix-instagram-access-wake F3) and the slow, reply and broadcast lanes woken (an idle one
+   * marked due) with their turn tickets added (`wakeContactHeldMessages` with no contact,
+   * fix-instagram-automation-test-run IA3); `off` starts it on every lane unless a lane already
+   * holds it, `unknown` leaves the stop.
    * Failure modes: `503 instagram_not_configured`; Meta down, throttling or its circuit open →
    * `503 instagram_unavailable`, nothing stored; a refused token → the connection's break, then
    * `409 instagram_not_connected`.
@@ -276,7 +277,8 @@ export class InstagramAccountMessageAccessService {
 
   /**
    * The `access_off` stop as the answer says (IG2): ended on `on` and, when that freed a lane, the
-   * lanes' turns started (IA3); started on `off`, else left.
+   * account's due waiting fast messages re-ticketed and the lanes' turns started (IA3, F3); started
+   * on `off`, else left.
    */
   private async applyStop({
     scope,
@@ -296,11 +298,13 @@ export class InstagramAccountMessageAccessService {
         reasons: ['access_off'],
         endedBy: INSTAGRAM_SEND_STOP_ENDED_BY.OWNER,
       });
-      // IA3: lanes this answer freed are woken and ticketed now, not by the repair 60–120 s later.
-      // An `on` that ended no stop (a repeat check, the stored answer) wakes nothing: an idle lane
-      // has nothing waiting, so a polled check must not hand every lane an empty turn.
+      // IA3 + fix-instagram-access-wake F3: lanes this answer freed are woken and ticketed now, and
+      // the account's due waiting fast messages (whose tickets met the stop and were dropped) are
+      // re-ticketed too — not by the repair 60–120 s later. An `on` that ended no stop (a repeat
+      // check, the stored answer) wakes nothing: an idle lane has nothing waiting, so a polled
+      // check must not hand every lane an empty turn. The wake never throws.
       if (freed.length > 0)
-        await this.lanePort.wakeLaneTurns({ ...target, channelAccountPublicId });
+        await this.lanePort.wakeContactHeldMessages({ ...target, channelAccountPublicId });
       return;
     }
     if (status !== 'off') return;

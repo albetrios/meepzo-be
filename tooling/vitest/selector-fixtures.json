@@ -1,4 +1,20 @@
 {
   "$comment": "pnpm test:select fixtures: for each entry, the selection for `changed` must include every file in `mustSelect`. A failed test the selection would have skipped (pnpm test:selector-misses, after a PR's full suite) becomes an entry here.",
-  "fixtures": []
+  "fixtures": [
+    {
+      "name": "the run engine's comment handling reaches the next-post flow (feat-never-silent push miss, 2026-12-02)",
+      "changed": [
+        "src/domains/app/sub-domains/automation/automation-run/automation-run.service.ts"
+      ],
+      "mustSelect": ["src/domains/app/__tests__/e2e/instagram-next-post-flow.e2e.test.ts"]
+    },
+    {
+      "name": "a shared constants change selects its readers, not everything (fix-selection-and-debt S-D6)",
+      "changed": ["src/shared/constants/instagram.constants.ts"],
+      "mustSelect": [
+        "src/domains/app/sub-domains/instagram-webhook/__tests__/unit/instagram-webhook-event-classifier.util.unit.test.ts",
+        "src/domains/app/sub-domains/instagram-webhook/__tests__/integration/instagram-webhook.integration.test.ts"
+      ]
+    }
+  ]
 }

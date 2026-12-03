@@ -24,7 +24,10 @@ import {
   readStagedAuditRows,
   type InstagramTeamFixture,
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
-import { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  insertContact,
+  insertInstagramAccount,
+} from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import {
   AUTOMATIONS_PATH,
   automationActionPath,
@@ -48,7 +51,7 @@ interface ErrorBody {
  * its counts; go-live's every check answered together as `409 automation_not_ready` with `errors[]`
  * (account, plan, month, content, feature check, starter total, ref code, catch-all, files) and its
  * warnings; the content checks and the PRO turn-on on a live save; pause keep and cancel; duplicate;
- * delete without a reason; the keyword test; the gates, the idempotency keys, the audit entries and
+ * delete without a reason; the keyword test and its steps (feat-never-silent N-D19); the gates, the idempotency keys, the audit entries and
  * team-only. The database, auth, permissions, idempotency and audit are real.
  */
 describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
@@ -763,7 +766,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         body: { text: 'Can I get the FREE guida please' },
       });
       expect(close.statusCode).toBe(200);
-      expect(dataOf(close)).toEqual({
+      expect(dataOf(close)).toMatchObject({
         is_match: false,
         matched_keyword: 'free guide',
         match_kind: 'close',
@@ -782,6 +785,157 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         body: { text: 'the free guide' },
       });
       expect(dataOf(exact)).toMatchObject({ is_match: true, match_kind: 'exact', reason: null });
+    });
+  });
+
+  describe('route 35 — the automation test (feat-never-silent AT1–AT5, N-D19)', () => {
+    /** Inserts a stored comment of this account by her and returns its `igco_…` id. */
+    async function insertStoredComment({
+      organizationId,
+      channelAccountId,
+      contactId,
+      text,
+    }: {
+      organizationId: number;
+      channelAccountId: number;
+      contactId: number;
+      text: string;
+    }): Promise<string> {
+      const commentPublicId = generatePublicId('instagramComment');
+      await operatorQuery`
+        INSERT INTO app.instagram_comments
+          (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id,
+           contact_id, commenter_username, text, commented_at)
+        VALUES (${commentPublicId}, ${organizationId}, ${channelAccountId}, '17900000000000001',
+                ${`1780${Date.now()}`}, ${contactId}, 'pune.bakes', ${text}, now())`;
+      return commentPublicId;
+    }
+
+    /** Rows an automation test must never write (AT4). */
+    async function writtenRowCounts(): Promise<Record<string, number>> {
+      const [row] = await operatorQuery<
+        Array<{
+          runs: number;
+          logs: number;
+          outcomes: number;
+          messages: number;
+          attempts: number;
+          openKeys: number;
+        }>
+      >`
+        SELECT (SELECT count(*)::int FROM app.automation_runs) AS runs,
+               (SELECT count(*)::int FROM app.automation_comment_logs) AS logs,
+               (SELECT count(*)::int FROM app.automation_outcome_day_counts) AS outcomes,
+               (SELECT count(*)::int FROM app.instagram_outgoing_messages) AS messages,
+               (SELECT count(*)::int FROM app.instagram_send_attempts) AS attempts,
+               (SELECT count(*)::int FROM app.automation_run_open_keys) AS "openKeys"`;
+      return { ...row };
+    }
+
+    it("walks a stored comment's steps — her pause stops it at allowed — and writes nothing", async () => {
+      const automationId = await createDraft({ keywords: ['guide'] });
+      await goLive(automationId);
+      const contact = await insertContact({
+        organizationId: team.organization.id,
+        instagramAccountId: account.id,
+        automations_off_at: new Date(),
+      });
+      const commentPublicId = await insertStoredComment({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        contactId: contact.id,
+        text: 'guide please',
+      });
+      const before = await writtenRowCounts();
+      const response = await action({
+        automationPublicId: automationId,
+        name: 'keyword-test',
+        body: { instagram_comment_id: commentPublicId },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(dataOf(response)).toMatchObject({
+        is_match: true,
+        matched_keyword: 'guide',
+        would_start: false,
+        steps: [
+          { step: 'live', state: 'passed', reason: null },
+          { step: 'matched', state: 'passed', reason: null },
+          { step: 'allowed', state: 'stopped', reason: 'contact_excluded' },
+          { step: 'started', state: 'passed', reason: null },
+        ],
+        checked_with: {
+          text: 'guide please',
+          instagram_comment_id: commentPublicId,
+          instagram_media_id: '17900000000000001',
+          contact_id: contact.public_id,
+        },
+      });
+      expect(await writtenRowCounts()).toEqual(before);
+    });
+
+    it('tests a draft, every later step not_checked without a contact (AT5)', async () => {
+      const automationId = await createDraft({ keywords: ['guide'] });
+      const response = await action({
+        automationPublicId: automationId,
+        name: 'keyword-test',
+        body: { text: 'the guide' },
+      });
+      expect(dataOf(response)).toMatchObject({
+        would_start: false,
+        steps: [
+          { step: 'live', state: 'stopped', reason: 'automation_not_live' },
+          { step: 'matched', state: 'passed' },
+          { step: 'allowed', state: 'not_checked', reason: 'contact_not_given' },
+          { step: 'started', state: 'not_checked', reason: 'contact_not_given' },
+        ],
+      });
+    });
+
+    it('needs exactly one of text or instagram_comment_id, and refuses an unknown field', async () => {
+      const automationId = await createDraft();
+      for (const body of [
+        {},
+        { text: 'guide', instagram_comment_id: generatePublicId('instagramComment') },
+        { text: 'guide', extra: true },
+        { text: 'guide', contact_id: 'not-a-contact' },
+      ]) {
+        const response = await action({
+          automationPublicId: automationId,
+          name: 'keyword-test',
+          body,
+        });
+        expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      }
+    });
+
+    it("answers 404 for another organization's comment or contact (BOLA)", async () => {
+      const automationId = await createDraft();
+      const other = await createInstagramTeam();
+      const otherAccount = await insertInstagramAccount({ organizationId: other.organization.id });
+      const otherContact = await insertContact({
+        organizationId: other.organization.id,
+        instagramAccountId: otherAccount.id,
+      });
+      const otherComment = await insertStoredComment({
+        organizationId: other.organization.id,
+        channelAccountId: otherAccount.channel_account_id,
+        contactId: otherContact.id,
+        text: 'guide',
+      });
+      const comment = await action({
+        automationPublicId: automationId,
+        name: 'keyword-test',
+        body: { instagram_comment_id: otherComment },
+      });
+      expect(comment.statusCode).toBe(404);
+      expect(errorOf(comment).reason).toBe('instagram_comment_not_found');
+      const contact = await action({
+        automationPublicId: automationId,
+        name: 'keyword-test',
+        body: { text: 'guide', contact_id: otherContact.public_id },
+      });
+      expect(contact.statusCode).toBe(404);
+      expect(errorOf(contact).reason).toBe('contact_not_found');
     });
   });
 

@@ -5,7 +5,9 @@ import { META_GRAPH_BASE_URL } from '@/domains/app/sub-domains/channel-connectio
 import {
   insertContact,
   insertInstagramAccount,
+  readContactRow,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { createWorkerContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import {
@@ -73,16 +75,19 @@ describe('InstagramSlowLaneRules (database)', () => {
     minutesAgo = 1,
     commentId = '17900000000000001',
     messageType = 'opening_message',
+    runAutomationId = automationId,
   }: {
     contactId: number;
     minutesAgo?: number;
     commentId?: string;
-    messageType?: 'opening_message' | 'email_question';
+    messageType?: 'opening_message' | 'email_question' | 'message';
+    /** The run's automation — one open run per person and automation. */
+    runAutomationId?: number;
   }) {
     const commentAt = new Date(Date.now() - minutesAgo * MINUTE);
     const run = await insertAutomationRun({
       organizationId: organization.id,
-      automationId,
+      automationId: runAutomationId,
       contactId,
       trigger_type: 'comment',
       trigger_instagram_comment_id: commentId,
@@ -97,7 +102,7 @@ describe('InstagramSlowLaneRules (database)', () => {
       run,
       channelAccountId: account.channel_account_id,
       message_type: messageType,
-      message_number: null,
+      message_number: messageType === 'message' ? 1 : null,
       lane: 'slow',
       channel: 'private_reply',
       is_counted_as_direct_message: true,
@@ -291,6 +296,83 @@ describe('InstagramSlowLaneRules (database)', () => {
     const lane = await readLaneRow({ organizationId: organization.id, account, lane: 'slow' });
     expect(lane.next_run_at!.getTime()).toBe(openedAt.getTime() + 24 * HOUR);
     expect(lane.wait_reason).toBe('not_before');
+  });
+
+  it('an automation with no hello: her first private reply (a "message" step) sent sets her opening time, so her other comment\'s private reply waits 24 hours (fix-private-reply-person-gap AC-1, TS-24)', async () => {
+    const noHelloSteps = {
+      messages: [{ kind: 'text' as const, text: 'Here it is, {name}', wait_minutes: 0 }],
+    };
+    await operatorQuery`
+      UPDATE app.automations SET steps = ${JSON.stringify(noHelloSteps)}::jsonb
+       WHERE id = ${automationId}`;
+    // Her next comment's run: a second no-hello automation on the post (one open run per person
+    // and automation; in TS-24 her third comment's run replaced the second's, P35).
+    const otherAutomation = await insertAutomation({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      status: 'live',
+      steps: noHelloSteps,
+    });
+    // The real opening bookkeeping, as the app container wires it (SN4).
+    harness = buildLaneHarness({
+      organization,
+      account,
+      laneRules: (messageService) => ({
+        slow: new InstagramSlowLaneRules({
+          messageService,
+          composeService: new InstagramSendComposeService({ translate: (key) => `t:${key}` }),
+          enqueueFastMessage: async (ticket) => {
+            fastTickets.push(ticket);
+          },
+          random: () => random,
+        }),
+      }),
+      messageServiceOptions: {
+        recordContactOpeningMessage: ({ databaseHandle, organizationId, contactId, sentAt }) =>
+          createWorkerContactRepository(databaseHandle).recordActivity({
+            organizationId,
+            contactId,
+            change: { kind: 'opening_message', at: sentAt },
+          }),
+      },
+    });
+    const contact = await contactWith();
+    const first = await waitingOpening({
+      contactId: contact.id,
+      messageType: 'message',
+      minutesAgo: 2,
+    });
+    const second = await waitingOpening({
+      contactId: contact.id,
+      messageType: 'message',
+      commentId: '17900000000000002',
+      runAutomationId: otherAutomation.id,
+    });
+    const bodies: Array<{ recipient: unknown }> = [];
+    metaSends([{ status: 200, body: { message_id: 'mid.first' } }], bodies);
+    await harness.turn('slow');
+    // The newer comment goes first (the 4 : 1 mix, plan §28.2).
+    expect(bodies[0]?.recipient).toEqual({ comment_id: '17900000000000002' });
+    const openedAt = (await readContactRow(contact.id))?.last_opening_message_at;
+    expect(openedAt).toBeInstanceOf(Date);
+
+    // The next box is due: her second private reply is held, never sent 31 s later.
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes
+         SET box_start = now() - interval '1 minute', last_sent_at = now() - interval '1 minute',
+             next_run_at = now() - interval '1 second'
+       WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+    const again = metaSends([{ status: 200, body: { message_id: 'mid.second' } }]);
+    await harness.turn('slow');
+    expect(again.isDone()).toBe(false);
+    const byId = new Map(
+      (await readInstagramOutgoingMessages(organization.id)).map((row) => [row.public_id, row]),
+    );
+    expect(byId.get(second.public_id)?.status).toBe('sent');
+    expect(byId.get(first.public_id)).toMatchObject({ status: 'waiting' });
+    expect(byId.get(first.public_id)?.not_before?.getTime()).toBe(
+      (openedAt as Date).getTime() + 24 * HOUR,
+    );
   });
 
   it("a new person's DM saved while the lane sleeps on her held opening DM wakes it: his goes at once, hers still waits its 24 hours (fix-slow-lane-held-wake AC-1, AC-2)", async () => {

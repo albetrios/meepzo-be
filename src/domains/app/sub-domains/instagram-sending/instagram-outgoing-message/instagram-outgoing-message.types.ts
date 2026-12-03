@@ -157,7 +157,8 @@ export type InstagramOutgoingMessageBroadcastSentPort = (input: {
 
 /**
  * The contact's opening-DM bookkeeping (3.A.10 `ContactService.recordContactOpeningMessage`) the
- * result save calls in its commit for an opening DM `sent` or `unknown` (SN4).
+ * result save calls in its commit for an opening DM `sent` or `unknown` (SN4) — a hello or any
+ * private reply (`isInstagramOpeningDirectMessage`, fix-private-reply-person-gap).
  */
 export type InstagramOutgoingMessageOpeningPort = (input: {
   databaseHandle: WorkerDatabaseHandle;

@@ -213,7 +213,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   80 %) at a random millisecond, at least 1.5 s apart (`box_start`, `last_sent_at`, `pick_count` written in the
   release); the pick mixes new (under 60 min, newest first) and old (oldest first) comments 4 : 1 (3 : 2 under 12 h
   left), checks each again (expired, erased, opted out, excluded → ended with the engine told; window open → moved to
-  the fast lane with its ticket; an opening to her in the last 24 h → `not_before` + 24 h, D8).
+  the fast lane with its ticket; an opening to her in the last 24 h → `not_before` + 24 h, D8). Her opening is a
+  hello or any private reply — a no-hello run's first step too (`isInstagramOpeningDirectMessage`,
+  fix-private-reply-person-gap).
 - `instagram-reply-lane.service.ts` — `InstagramReplyLaneRules` (R43, WC-6): hides and "Reply like a person" OFF
   replies at once (a hide only after its reply ended), ON replies at their automation's hashed box second (10–100 an
   hour) and 20 s after the account's last ON reply; the line never the last one (only the first without PRO, D57),

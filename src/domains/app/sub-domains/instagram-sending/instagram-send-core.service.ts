@@ -2400,7 +2400,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       const tooFast = decideInstagramSendOutcome({
         reading: { ...reading, group: 'too_fast' },
         lane: stop.lane,
-        messageType: '',
         channel: null,
         tries: 0,
       }).stop;
@@ -2841,7 +2840,6 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     return decideInstagramSendOutcome({
       reading,
       lane: message.lane as InstagramSendLane,
-      messageType: message.message_type,
       channel: message.channel as InstagramOutgoingMessageChannel | null,
       tries: message.tries,
       connectionFailures: message.connection_failures,

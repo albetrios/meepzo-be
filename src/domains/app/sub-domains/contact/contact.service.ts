@@ -1922,8 +1922,8 @@ export class ContactService {
   }
 
   /**
-   * An opening DM to her `sent` or `unknown` (3.A.10, sub-domain 6): `last_opening_message_at` moves
-   * forward. Returns the contact, or `null` once erased.
+   * An opening DM to her `sent` or `unknown` (3.A.10, sub-domain 6) — a hello or any private reply to
+   * her comment: `last_opening_message_at` moves forward. Returns the contact, or `null` once erased.
    *
    * @remarks
    * Algorithm: one guarded update of the activity row. Failure modes: none. Side effects: one update.

@@ -351,9 +351,9 @@ function stopOf({
  * @remarks
  * - **Algorithm:** a stop group → back to `waiting`, no try used, counts given back (rule 1) + its
  *   stop; `sent` → `sent`; `never_connected` → back after 5 / 15 / 60 s, no try used; `no_answer` →
- *   `unknown` (D17 — a follow check goes back with a used try); `try_later` → an opening private
- *   reply goes back after 1 / 5 / 15 minutes, then `failed` · `tries_used_up`, anything else
- *   `unknown`; `attachment` → back with a used try, `failed` · `attachment_failed` after 3;
+ *   `unknown` (D17 — a follow check goes back with a used try); `try_later` → a private reply (her
+ *   opening DM, a hello or a no-hello run's first step) goes back after 1 / 5 / 15 minutes, then
+ *   `failed` · `tries_used_up`, anything else `unknown`; `attachment` → back with a used try, `failed` · `attachment_failed` after 3;
  *   `person` / `other_app` → `skipped` · `person_error`; `conversation_owned_elsewhere` → `skipped` ·
  *   `conversation_owned_elsewhere` (feat-never-silent RG1); `window_closed` → `skipped`;
  *   `comment_gone` → `skipped` · `deleted_comment`; `live_ended` → `expired`; `wrong_permission` →
@@ -376,7 +376,6 @@ function stopOf({
 export function decideInstagramSendOutcome({
   reading,
   lane,
-  messageType,
   channel,
   tries,
   connectionFailures = 0,
@@ -385,7 +384,7 @@ export function decideInstagramSendOutcome({
 }: {
   reading: InstagramSendErrorReading;
   lane: InstagramSendLane;
-  messageType: string;
+  /** The message's delivery channel — a private reply is her opening DM, whatever its type. */
   channel: InstagramOutgoingMessageChannel | null;
   /** The message's tries before this call. */
   tries: number;
@@ -429,7 +428,7 @@ export function decideInstagramSendOutcome({
         ? putBack({ isTryUsed: true })
         : settle({ status: 'unknown', reason: null });
     case 'try_later':
-      return decideTryLater({ messageType, channel, tries, httpStatus: reading.httpStatus });
+      return decideTryLater({ channel, tries, httpStatus: reading.httpStatus });
     case 'attachment':
       // Never counted: the file did not reach her (plan §33.1 "Attachment error").
       return tries + 1 >= INSTAGRAM_ATTACHMENT_UPLOAD_MAX_TRIES
@@ -467,19 +466,20 @@ export function decideInstagramSendOutcome({
   }
 }
 
-/** "Try later" (plan §33.1): an opening private reply waits 1 / 5 / 15 minutes, others `unknown`. */
+/**
+ * "Try later" (plan §33.1): an opening private reply waits 1 / 5 / 15 minutes, others `unknown` — any
+ * private reply is her opening DM, a hello or a no-hello run's first step (fix-private-reply-person-gap).
+ */
 function decideTryLater({
-  messageType,
   channel,
   tries,
   httpStatus,
 }: {
-  messageType: string;
   channel: InstagramOutgoingMessageChannel | null;
   tries: number;
   httpStatus: number | null;
 }): InstagramSendOutcome {
-  if (messageType !== 'opening_message' || channel !== 'private_reply') {
+  if (channel !== 'private_reply') {
     return settle({ status: 'unknown', reason: null });
   }
   if (env.SEND_FENCE_ENABLED && httpStatus !== null && httpStatus >= 500) {

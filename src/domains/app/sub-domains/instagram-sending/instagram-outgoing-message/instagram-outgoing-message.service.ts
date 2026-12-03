@@ -86,6 +86,7 @@ import {
   fingerprintInstagramPayload,
   instagramOutgoingMessageStepOf,
   isInstagramChatWindowOpen,
+  isInstagramOpeningDirectMessage,
 } from './instagram-outgoing-message.util.js';
 
 /** The conversation message kind of each ledger `message_kind` (feat-instagram-inbox CVC2). */
@@ -1629,8 +1630,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   }
 
   /**
-   * A settled message's day line (S8), opening bookkeeping and engine report, in the save's unit — a
-   * `sent` message's text goes with the run's report (the public reply's comment-log copy, AR2).
+   * A settled message's day line (S8), opening bookkeeping (a hello or any private reply,
+   * `isInstagramOpeningDirectMessage`) and engine report, in the save's unit — a `sent` message's
+   * text goes with the run's report (the public reply's comment-log copy, AR2).
    */
   private async recordSettledMessage({
     input,
@@ -1655,10 +1657,14 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
       });
     }
     if (
-      message.message_type === 'opening_message' &&
+      isInstagramOpeningDirectMessage({
+        messageType: message.message_type,
+        channel: message.channel,
+      }) &&
       (status === 'sent' || status === 'unknown') &&
       this.options.recordContactOpeningMessage !== undefined
     ) {
+      // A hello, or a no-hello run's first DM sent as a private reply: her 24 hours start (D8).
       await this.options.recordContactOpeningMessage({
         databaseHandle: databaseHandle as WorkerDatabaseHandle,
         organizationId: message.organization_id,

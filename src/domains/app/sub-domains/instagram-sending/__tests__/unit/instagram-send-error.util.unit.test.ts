@@ -139,7 +139,6 @@ describe('instagram send error groups (SNC4)', () => {
     const outcome = decideInstagramSendOutcome({
       reading: reading('blocked'),
       lane: 'slow',
-      messageType: 'opening_message',
       channel: 'private_reply',
       tries: 0,
     });
@@ -148,7 +147,6 @@ describe('instagram send error groups (SNC4)', () => {
     const reply = decideInstagramSendOutcome({
       reading: reading('blocked'),
       lane: 'reply',
-      messageType: 'public_reply',
       channel: 'comment_reply',
       tries: 0,
     });
@@ -166,7 +164,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: { ...reading('too_fast'), retryAfterMilliseconds },
         lane,
-        messageType: lane === 'broadcast' ? 'broadcast' : 'message',
         channel: 'direct',
         tries: 0,
       }).stop;
@@ -196,7 +193,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: reading('no_answer'),
         lane: 'fast',
-        messageType: 'message',
         channel: 'direct',
         tries: 0,
       }),
@@ -208,7 +204,6 @@ describe('instagram send error groups (SNC4)', () => {
         decideInstagramSendOutcome({
           reading: reading('never_connected'),
           lane: 'fast',
-          messageType: 'message',
           channel: 'direct',
           tries: 0,
         }),
@@ -230,7 +225,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: reading('never_connected'),
         lane: 'fast',
-        messageType: 'message',
         channel: 'direct',
         tries: 0,
         connectionFailures,
@@ -268,7 +262,6 @@ describe('instagram send error groups (SNC4)', () => {
     const first = decideInstagramSendOutcome({
       reading: reading('check_not_possible'),
       lane: 'fast',
-      messageType: 'follow_check',
       channel: null,
       tries: 0,
     });
@@ -279,20 +272,18 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: reading('check_not_possible'),
         lane: 'fast',
-        messageType: 'follow_check',
         channel: null,
         tries: 1,
       }),
     ).toMatchObject({ status: 'sent', reason: 'assumed_following' });
   });
 
-  it('tries an opening private reply later 3 times, then fails it; other DMs are unknown', () => {
-    const tryLater = (tries: number, messageType = 'opening_message') =>
+  it('tries a private reply (her opening DM) later 3 times, then fails it; a direct DM is unknown', () => {
+    const tryLater = (tries: number, channel: 'private_reply' | 'direct' = 'private_reply') =>
       decideInstagramSendOutcome({
         reading: reading('try_later'),
-        lane: 'slow',
-        messageType,
-        channel: 'private_reply',
+        lane: channel === 'private_reply' ? 'slow' : 'fast',
+        channel,
         tries,
       });
     expect(tryLater(0)).toMatchObject({
@@ -300,9 +291,13 @@ describe('instagram send error groups (SNC4)', () => {
       isTryUsed: true,
       notBeforeDelayMilliseconds: 60_000,
     });
+    expect(tryLater(1)).toMatchObject({ status: 'waiting', notBeforeDelayMilliseconds: 300_000 });
     expect(tryLater(2)).toMatchObject({ status: 'waiting', notBeforeDelayMilliseconds: 900_000 });
     expect(tryLater(3)).toMatchObject({ status: 'failed', reason: 'tries_used_up' });
-    expect(tryLater(0, 'message')).toMatchObject({ status: 'unknown' });
+    // A hello moved to the fast lane as a DM (her window opened) is no private reply: unknown, as
+    // before; a no-hello run's first DM sent as a private reply now gets the tries
+    // (fix-private-reply-person-gap AC-2 — `messageType` is no longer an input).
+    expect(tryLater(0, 'direct')).toMatchObject({ status: 'unknown' });
   });
 
   it('saves an opening private reply that met a 5xx as unknown with the fence on, tries it later with it off (fix-dm-engine-hardening SNM7)', () => {
@@ -310,7 +305,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: { ...reading('try_later'), httpStatus: 502 },
         lane: 'slow',
-        messageType: 'opening_message',
         channel: 'private_reply',
         tries: 0,
       });
@@ -330,7 +324,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: reading('attachment'),
         lane: 'fast',
-        messageType: 'message',
         channel: 'direct',
         tries,
       });
@@ -347,7 +340,6 @@ describe('instagram send error groups (SNC4)', () => {
       decideInstagramSendOutcome({
         reading: reading(group),
         lane: 'fast',
-        messageType: 'message',
         channel: 'direct',
         tries: 0,
       });

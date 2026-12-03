@@ -271,6 +271,39 @@ describe('InstagramOutgoingMessageService', () => {
     expect(attempts.finish).not.toHaveBeenCalled();
   });
 
+  it('a no-hello first DM sent or unknown as a private reply moves her opening bookkeeping; a plain direct DM never does (fix-private-reply-person-gap AC-1, AC-3)', async () => {
+    for (const status of ['sent', 'unknown'] as const) {
+      recordContactOpeningMessage.mockClear();
+      messages.finishSending.mockResolvedValueOnce(
+        messageRow({ message_type: 'message', message_number: 1, channel: 'private_reply' }),
+      );
+      await service.saveSendResult(resultInput({ attempt: null, status }));
+      expect(recordContactOpeningMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: 7, contactId: 3, sentAt: expect.any(Date) }),
+      );
+    }
+
+    recordContactOpeningMessage.mockClear();
+    messages.finishSending.mockResolvedValueOnce(
+      messageRow({ message_type: 'message', channel: 'direct' }),
+    );
+    await service.saveSendResult(resultInput({ attempt: null }));
+    // A private reply that failed never moves it.
+    messages.finishSending.mockResolvedValueOnce(
+      messageRow({ message_type: 'message', channel: 'private_reply' }),
+    );
+    await service.saveSendResult(
+      resultInput({ attempt: null, status: 'failed', reason: 'tries_used_up' }),
+    );
+    expect(recordContactOpeningMessage).not.toHaveBeenCalled();
+    // A hello stays her opening DM in any channel (D8), as before.
+    messages.finishSending.mockResolvedValueOnce(
+      messageRow({ message_type: 'opening_message', channel: 'direct' }),
+    );
+    await service.saveSendResult(resultInput({ attempt: null }));
+    expect(recordContactOpeningMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels and skips with a known reason, and refuses an unknown one', async () => {
     messages.endWaiting.mockResolvedValue(2);
     const selection = { organizationId: 7, by: 'run' as const, id: 9 };

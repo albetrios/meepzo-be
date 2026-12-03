@@ -107,6 +107,26 @@ export function chooseInstagramOutgoingMessagePlace({
     : { kind: 'skip', reason: 'window_closed' };
 }
 
+/**
+ * Whether a message is her opening DM for the 24-hour person rule (D8, SN4): a hello in any channel,
+ * or any DM that goes as a private reply to her comment — a run's first DM answers the comment
+ * whatever its step, so an automation with no hello opens with its follow ask, question or message
+ * (fix-private-reply-person-gap).
+ *
+ * @remarks
+ * Pure — the result save moves `last_opening_message_at` for such a message `sent` or `unknown`.
+ */
+export function isInstagramOpeningDirectMessage({
+  messageType,
+  channel,
+}: {
+  messageType: string;
+  /** The row's delivery channel (`InstagramOutgoingMessageChannel`, read as text). */
+  channel: string | null;
+}): boolean {
+  return messageType === 'opening_message' || channel === 'private_reply';
+}
+
 /** The step a message type was saved for — the result goes back to the engine by step (AU35). */
 export function instagramOutgoingMessageStepOf(
   messageType: InstagramOutgoingMessageType,

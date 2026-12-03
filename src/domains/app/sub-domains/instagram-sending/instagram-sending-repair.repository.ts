@@ -226,7 +226,10 @@ export class InstagramSendingRepairRepository {
    * `sleeping` with no stop and no next run, or asleep on a message's time (`wait_reason =
    * 'not_before'`) with its next run later than now (fix-slow-lane-held-wake P-D1) — a held opening
    * DM never holds back another person's due one. A sleep on `box`, `gap`, `hour_limit` or
-   * `day_limit` is never woken.
+   * `day_limit` is never woken. The work counted is only a message the lane's pick sends
+   * (fix-slow-lane-held-wake P-D11): a broadcast's, or a live, not deleted automation's created
+   * after its cancel cut-off (and, on the slow lane, not stopped) — a paused automation's waiting
+   * DMs wake no lane, so the repair never wakes a lane every minute for a turn that sends nothing.
    */
   async listIdleLanesWithWork({
     now,
@@ -256,7 +259,17 @@ export class InstagramSendingRepairRepository {
             AND NOT EXISTS (
               SELECT 1 FROM app.instagram_conversations held
               WHERE held.organization_id = m.organization_id AND held.contact_id = m.contact_id
-                AND held.taken_by IS NOT NULL))
+                AND held.taken_by IS NOT NULL)
+            -- Only a DM the lane's pick sends (fix-slow-lane-held-wake P-D11): a broadcast's, or a
+            -- live automation's not cut off by a cancel — the slow pick also skips a stopped one.
+            -- A paused (keep) automation's DMs wake no lane until it goes live again.
+            AND (m.automation_id IS NULL OR EXISTS (
+              SELECT 1 FROM app.automations automation
+              WHERE automation.organization_id = m.organization_id AND automation.id = m.automation_id
+                AND automation.status = 'live' AND automation.deleted_at IS NULL
+                AND (automation.cancelled_before_at IS NULL
+                  OR m.created_at > automation.cancelled_before_at)
+                AND (m.lane <> 'slow' OR automation.stopped_reason IS NULL))))
       ORDER BY l.id
       LIMIT ${limit}`);
   }

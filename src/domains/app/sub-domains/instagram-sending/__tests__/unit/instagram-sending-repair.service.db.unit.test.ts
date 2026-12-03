@@ -263,6 +263,43 @@ describe('InstagramSendingRepairService (database)', () => {
       reason: null,
       not_before: heldUntil,
     });
+    // P-D11: a due DM its pick never sends — of a paused (keep) automation, or of a stopped one on
+    // the slow lane — is no work: the repair leaves the lane asleep and adds no ticket.
+    for (const columns of [
+      { status: 'paused' },
+      { status: 'live', stopped_reason: 'bad_text', stopped_at: new Date() },
+    ]) {
+      const notSentAutomation = await insertAutomation({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+        ...columns,
+      });
+      await insertInstagramOutgoingMessage({
+        run: await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: notSentAutomation.id,
+          contactId: (
+            await insertContact({ organizationId: organization.id, instagramAccountId: account.id })
+          ).id,
+        }),
+        channelAccountId: account.channel_account_id,
+        message_type: 'opening_message',
+        message_number: null,
+        lane: 'slow',
+        channel: 'private_reply',
+        status: 'waiting',
+        reason: null,
+        not_before: new Date(Date.now() - MINUTE),
+      });
+    }
+    expect((await service.repairLostTurns(context())).done).toBe(0);
+    expect(await laneOf('slow')).toMatchObject({
+      state: 'sleeping',
+      turn_number: 0,
+      wait_reason: 'not_before',
+    });
+    expect(laneTickets).toEqual([]);
+
     const otherPersonRun = await insertAutomationRun({
       organizationId: organization.id,
       automationId: automation.id,

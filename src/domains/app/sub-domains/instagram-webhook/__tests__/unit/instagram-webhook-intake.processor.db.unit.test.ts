@@ -1233,6 +1233,67 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
     expect(taps).toHaveLength(1);
   });
 
+  it('out of order — her “I’m following” tap stored before the follow ask’s send result: kept, the late result sends the check once, never waiting (fix-loose-ends R5, P264)', async () => {
+    const automation = await liveAutomation({
+      keywords: ['link'],
+      is_follow_required: true,
+      follow_request_message: {
+        text: 'Follow us first',
+        following_button_title: "I'm following",
+        profile_button_title: 'Profile',
+      },
+    });
+    await storeComment({ text: 'link', postId: nextInstagramObjectId() });
+    await runJob('comments');
+    const [running] = await readRunRows(organization.id);
+    const tap = () => {
+      const clickId = `m_${nextInstagramObjectId()}`;
+      return storeEvent({
+        eventKind: 'postback',
+        eventKey: `postback:${clickId}`,
+        payload: {
+          sender: { id: SENDER },
+          timestamp: Date.now(),
+          postback: { mid: clickId, payload: `${automation.public_id}::${running?.public_id}` },
+        },
+      });
+    };
+    await reportSent('hello');
+    await tap();
+    await runJob('messages');
+    expect(port.steps().at(-1)).toBe('follow_check');
+    await reportMessageResult({
+      service: engine,
+      scope: { organizationPublicId: organization.public_id, source: 'job' } as never,
+      organizationId: organization.id,
+      message: port.last('follow_check'),
+      result: 'sent',
+      reason: 'not_following',
+    });
+    expect(port.steps().at(-1)).toBe('follow');
+
+    // Her tap is taken in before the ask's result: processed and kept, the run does not move yet.
+    const early = await tap();
+    await expect(runJob('messages')).resolves.toMatchObject({
+      processedEventCount: 1,
+      failedEventCount: 0,
+    });
+    expect((await readTestInstagramWebhookEvent(early.id))?.status).toBe('processed');
+    expect(await readRunRows(organization.id)).toMatchObject([
+      { status: 'running', current_step: 'follow_check', waiting_for: null },
+    ]);
+    expect(port.steps().at(-1)).toBe('follow');
+
+    // The late result: the check goes at once — the run never waits for a tap she already gave.
+    await reportSent('follow');
+    expect(port.steps().filter((step) => step === 'follow_check')).toHaveLength(2);
+    expect((await readRunRows(organization.id))[0]?.waiting_for).toBeNull();
+    const taps = await operatorQuery<Array<{ event_type: string }>>`
+      SELECT event_type FROM app.automation_run_events
+      WHERE organization_id = ${organization.id} AND event_type = 'follow_tapped'`;
+    expect(taps).toHaveLength(1);
+  });
+
   it('out of order — her DM’s edit taken in before the DM itself: the edit only reaches the team inbox (nothing held yet) and never runs; the DM runs once (R11)', async () => {
     await liveAutomation({
       trigger_type: 'dm',

@@ -393,6 +393,125 @@ describe('AutomationRunService (database, recording sending port)', () => {
     ]);
   });
 
+  describe('a tap that overtakes its message’s send result (fix-loose-ends R5, P264)', () => {
+    /** A comment run with the follow step whose hello went and was tapped: the first check waits. */
+    async function runAtFollowCheck() {
+      const automation = await liveAutomation({
+        keywords: ['early'],
+        steps: stepsWith({
+          follow: {
+            on: true,
+            versions: [
+              {
+                text: 'Follow first',
+                profile_button_title: 'Profile',
+                following_button_title: "I'm following",
+              },
+            ],
+          },
+        }),
+      });
+      await comment({ text: 'early please' });
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'sent');
+      await tap(run!.public_id, automation.public_id);
+      expect(port.steps().at(-1)).toBe('follow_check');
+      return { automation, run: run! };
+    }
+
+    it('keeps an early follow tap and applies it once when the ask’s result lands — no wait', async () => {
+      const { automation, run } = await runAtFollowCheck();
+      // A tap while the first check is pending: no ask is out, so there is nothing to keep.
+      expect(await tap(run.public_id, automation.public_id)).toMatchObject({
+        outcome: 'ignored',
+        ignoredReason: 'run_not_waiting',
+      });
+      await report('follow_check', 'sent', 'not_following');
+      expect(port.steps().at(-1)).toBe('follow');
+
+      // Her "I'm following" tap overtakes the ask's send result: kept, the run does not move yet.
+      expect(await tap(run.public_id, automation.public_id)).toMatchObject({
+        outcome: 'tap_kept',
+        runPublicIds: [run.public_id],
+      });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'follow_check',
+        version_numbers: expect.objectContaining({ follow_asks: 1, follow_tapped_ask: 1 }),
+      });
+      expect(port.steps().at(-1)).toBe('follow');
+      // A second early tap keeps nothing more.
+      expect(await tap(run.public_id, automation.public_id)).toMatchObject({
+        outcome: 'ignored',
+        ignoredReason: 'tap_already_kept',
+      });
+
+      // The late result: the check goes at once, never waiting for a tap she already gave.
+      await report('follow', 'sent');
+      expect(port.steps().slice(-2)).toEqual(['follow', 'follow_check']);
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'running', waiting_for: null });
+      const [log] = await readCommentLogRows(organization.id);
+      expect(log?.follow_confirmed_at).toEqual(expect.any(Date));
+
+      // A tap while that check is pending is a repeat — kept already.
+      expect(await tap(run.public_id, automation.public_id)).toMatchObject({
+        outcome: 'ignored',
+        ignoredReason: 'tap_already_kept',
+      });
+      await report('follow_check', 'sent', 'following');
+      expect(port.steps().filter((step) => step === 'follow_check')).toHaveLength(2);
+      expect(
+        (await readRunEventTrail(run.id)).filter((entry) => entry === 'follow_tapped:-'),
+      ).toHaveLength(1);
+    });
+
+    it('a follow ask asked again after her tap waits for a new tap — the old tap is not reused', async () => {
+      const { automation, run } = await runAtFollowCheck();
+      await report('follow_check', 'sent', 'not_following');
+      await report('follow', 'sent');
+      expect((await readRunRow(run.id))?.waiting_for).toBe('follow');
+      await tap(run.public_id, automation.public_id);
+      await report('follow_check', 'sent', 'not_following');
+      expect(port.steps().at(-1)).toBe('follow');
+      expect((await readRunRow(run.id))?.version_numbers).toMatchObject({
+        follow_asks: 2,
+        follow_tapped_ask: 1,
+      });
+      await report('follow', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'follow' });
+    });
+
+    it('an `unknown` result with a kept tap goes on as `sent` — the tap proves the message arrived', async () => {
+      const { automation, run } = await runAtFollowCheck();
+      await report('follow_check', 'sent', 'not_following');
+      await tap(run.public_id, automation.public_id);
+      await report('follow', 'unknown');
+      expect(port.steps().at(-1)).toBe('follow_check');
+      expect((await readRunRow(run.id))?.waiting_for).toBeNull();
+    });
+
+    it('an early hello tap and an `unknown` hello result: the run goes on from the tap, not waiting for `any`', async () => {
+      const automation = await liveAutomation({ keywords: ['hello'] });
+      await comment({ text: 'hello there' });
+      const [run] = await readRunRows(organization.id);
+      expect(await tap(run!.public_id, automation.public_id)).toMatchObject({
+        outcome: 'tap_kept',
+      });
+      await report('hello', 'unknown');
+      const moved = await readRunRow(run!.id);
+      expect(moved?.waiting_for).not.toBe('any');
+      expect(moved?.waiting_for).toBeNull();
+      expect(port.steps().some((step) => step.startsWith('messages'))).toBe(true);
+    });
+
+    it('without a kept tap an `unknown` result still waits for `any` (D17)', async () => {
+      const { run } = await runAtFollowCheck();
+      await report('follow_check', 'sent', 'not_following');
+      await report('follow', 'unknown');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+    });
+  });
+
   describeWithHardeningFlags({
     title:
       'the follow check’s answer saved on her contact, Meta asked every run (fix-instagram-automation-test-run AR5)',

@@ -96,6 +96,16 @@ reader (the contact's "what happened").
 - **A tap that overtakes the hello's result** (P263): a hello tap taken in while the hello's result is
   still pending is kept as the run's `hello_tapped` event (`tap_kept`); the hello's `sent` result takes
   it once — `taps` counted, the run on, no wait and no nudge. A second early tap keeps nothing more.
+- **A tap that overtakes the follow ask's result** (fix-loose-ends R5, P264): every follow ask saved is
+  counted in `version_numbers.follow_asks`, and a follow tap records the ask it answers in
+  `follow_tapped_ask`. A tap on a `running` run at `follow_check` whose ask is not yet tapped is kept
+  (`follow_tapped`, `tap_kept`); the ask's `sent` result then saves the follow check at once instead of
+  waiting. A tap while the check after her tap is pending, or a second early tap, is `tap_already_kept`;
+  with no ask out yet it stays `run_not_waiting`. A new ask after a "not following" check waits for a
+  new tap.
+- **An `unknown` result with a kept tap** (fix-loose-ends R5): a button tap proves its message
+  reached her, so a hello or follow result `unknown` with her tap already kept goes on as `sent` —
+  never a wait for `any` with a tap she already gave.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
 - **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended

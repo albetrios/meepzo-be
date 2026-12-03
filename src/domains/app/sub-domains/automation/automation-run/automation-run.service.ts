@@ -382,6 +382,12 @@ function runKeyOf({ organizationId, run }: { organizationId: number; run: Automa
   return { organizationId, runId: run.id, runStartedAt: run.started_at };
 }
 
+/** Whether her follow tap answered the follow ask now out (fix-loose-ends R5, P264). */
+function isFollowAskTapped(versions: AutomationRunRow['version_numbers']): boolean {
+  const asks = versions.follow_asks ?? 0;
+  return asks > 0 && versions.follow_tapped_ask === asks;
+}
+
 /**
  * Whether a skip reason is the 7-day expiry's (WC-15): plain `expired`, or `plan_downgrade` — the
  * message's own reason behind a move down's stop (P265); its run ends as for `expired` (P266).
@@ -551,10 +557,11 @@ export class AutomationRunService {
    * starts nothing falls through to that message).
    *
    * @remarks
-   * Algorithm: one unit. A hello tap that overtakes the hello's send result is kept on the run
-   * (`tap_kept`, applied once when the result lands — P263); any other postback on a run that is not
-   * waiting, of another contact, of a deleted automation or of another account is `ignored`. Failure
-   * modes and side effects: as the class.
+   * Algorithm: one unit. A hello or follow tap that overtakes its message's send result is kept on
+   * the run (`tap_kept`, applied once when the result lands — P263, fix-loose-ends R5 / P264; an
+   * `unknown` result with a kept tap goes on as `sent`, the tap proving the message arrived); any
+   * other postback on a run that is not waiting, of another contact, of a deleted automation or of
+   * another account is `ignored`. Failure modes and side effects: as the class.
    */
   async handleButtonClick(input: AutomationButtonClickInput): Promise<AutomationRunHandlingResult> {
     return this.withEventUnit({
@@ -1724,7 +1731,9 @@ export class AutomationRunService {
     });
     if (run === null) return ignoredResult('run_not_found');
     const isHelloResultPending = run.status === 'running' && run.current_step === 'comment_reply';
-    if (run.status !== 'waiting' && !isHelloResultPending) {
+    // The follow ask's result, or the follow check after her tap — told apart by the ask count.
+    const isFollowResultPending = run.status === 'running' && run.current_step === 'follow_check';
+    if (run.status !== 'waiting' && !isHelloResultPending && !isFollowResultPending) {
       return ignoredResult('run_not_waiting');
     }
     const automation = await unit.automations.findByIdIncludingDeleted({
@@ -1740,22 +1749,15 @@ export class AutomationRunService {
       return ignoredResult('button_not_matching');
     }
     if (isHelloResultPending) return this.keepEarlyHelloTap({ unit, run });
+    if (isFollowResultPending) return this.keepEarlyFollowTap({ unit, run });
     const marked = await this.markMovedByEvent({ unit, run });
     switch (run.waiting_for as AutomationRunWaitingFor) {
       case 'opening_message_button':
         await this.takeHelloAnswer({ unit, run: marked, automation, isTap: true });
         return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
       case 'follow': {
-        await unit.runEvents.insertMany([
-          { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'follow_tapped' },
-        ]);
-        await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
-        await this.updateCommentLog({
-          unit,
-          run,
-          changes: { follow_confirmed_at: unit.now },
-        });
-        await this.saveFollowCheck({ unit, run: marked, automation });
+        const tapped = await this.recordFollowTap({ unit, run: marked });
+        await this.saveFollowCheck({ unit, run: tapped, automation });
         return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
       }
       case 'any':
@@ -1803,6 +1805,71 @@ export class AutomationRunService {
       runKeyOf({ organizationId: unit.organizationId, run }),
     );
     return events.find((event) => event.event_type === 'hello_tapped') ?? null;
+  }
+
+  /**
+   * Her follow tap taken in before the follow ask's send result is saved (fix-loose-ends R5, P264):
+   * kept on the run — its `follow_tapped` event, and the ask it answers in `version_numbers`
+   * `follow_tapped_ask` — and applied once by the result ({@link moveOnAfterSent}). No ask out yet
+   * (the first check is pending) → `run_not_waiting`; the ask now out already tapped (a second early
+   * tap, or a tap while the check after her tap is pending) → `tap_already_kept`.
+   */
+  private async keepEarlyFollowTap({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+  }): Promise<AutomationRunHandlingResult> {
+    if ((run.version_numbers.follow_asks ?? 0) === 0) return ignoredResult('run_not_waiting');
+    if (isFollowAskTapped(run.version_numbers)) return ignoredResult('tap_already_kept');
+    const marked = await this.markMovedByEvent({ unit, run });
+    await this.recordFollowTap({ unit, run: marked });
+    return handlingResult({ outcome: 'tap_kept', runPublicIds: [run.public_id] });
+  }
+
+  /**
+   * Her follow tap (AU27): the ask it answers in `version_numbers` `follow_tapped_ask`, the
+   * `follow_tapped` event, the day's tap and the log's `follow_confirmed_at` — answers the run.
+   */
+  private async recordFollowTap({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+  }): Promise<AutomationRunRow> {
+    const versions = run.version_numbers;
+    const tapped =
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: { version_numbers: { ...versions, follow_tapped_ask: versions.follow_asks ?? 0 } },
+      })) ?? run;
+    await unit.runEvents.insertMany([
+      { ...runKeyOf({ organizationId: unit.organizationId, run }), eventType: 'follow_tapped' },
+    ]);
+    await this.countRunDay({ unit, run, counts: { links_tapped: 1 } });
+    await this.updateCommentLog({ unit, run, changes: { follow_confirmed_at: unit.now } });
+    return tapped;
+  }
+
+  /**
+   * Whether her tap was already kept for the blocking message a result names (P263, P264): the
+   * hello's `hello_tapped` event, or the follow ask now out tapped. A button tap proves its message
+   * reached her, so an `unknown` result with a kept tap goes on as `sent` (fix-loose-ends R5).
+   */
+  private async isTapKeptFor({
+    unit,
+    run,
+    step,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    step: ChannelMessageStep;
+  }): Promise<boolean> {
+    if (step === 'hello') return (await this.findHelloTap({ unit, run })) !== null;
+    if (step === 'follow') return isFollowAskTapped(run.version_numbers);
+    return false;
   }
 
   /**
@@ -2485,6 +2552,41 @@ export class AutomationRunService {
     });
   }
 
+  /**
+   * The follow ask (plan §14.1) saved as the run's blocking message, counted in `version_numbers`
+   * `follow_asks` — the number her follow tap is matched against, so a tap that overtakes the ask's
+   * send result is told from a tap on an earlier ask (fix-loose-ends R5, P264).
+   */
+  private async saveFollowAsk({
+    unit,
+    run,
+    automation,
+  }: {
+    unit: AutomationRunUnit;
+    run: AutomationRunRow;
+    automation: AutomationRow;
+  }): Promise<void> {
+    const versions = run.version_numbers;
+    const counted =
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: {
+          version_numbers: { ...versions, follow_asks: (versions.follow_asks ?? 0) + 1 },
+        },
+      })) ?? run;
+    await this.saveBlockingMessage({
+      unit,
+      run: counted,
+      automation,
+      runStep: 'follow_check',
+      message: {
+        step: 'follow',
+        versionNumber: versions.follow ?? 1,
+        stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
+      },
+    });
+  }
+
   /** Asks for her email or phone with a wording other than the last (plan §5.8), counting the asks. */
   private async askQuestion({
     unit,
@@ -2654,21 +2756,9 @@ export class AutomationRunService {
       case 'comment_reply':
         await this.proceed({ unit, run, automation, from: 'hello' });
         return;
-      case 'follow_check': {
-        const versions = run.version_numbers;
-        await this.saveBlockingMessage({
-          unit,
-          run,
-          automation,
-          runStep: 'follow_check',
-          message: {
-            step: 'follow',
-            versionNumber: versions.follow ?? 1,
-            stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
-          },
-        });
+      case 'follow_check':
+        await this.saveFollowAsk({ unit, run, automation });
         return;
-      }
       case 'email_collect':
         await this.askQuestion({ unit, run, automation, part: 'email' });
         return;
@@ -2892,7 +2982,7 @@ export class AutomationRunService {
           last_step_at: unit.now,
         },
       })) ?? run;
-    if (result === 'unknown') {
+    if (result === 'unknown' && !(await this.isTapKeptFor({ unit, run, step }))) {
       // Never sent again by itself: her next message or tap may send it once more (D17, AU25).
       const logStep = COMMENT_LOG_STEP_OF_RUN_STEP[run.current_step as AutomationRunStep];
       await this.waitFor({
@@ -2938,18 +3028,7 @@ export class AutomationRunService {
       });
     }
     if (result === 'sent' && reason === 'not_following') {
-      const versions = run.version_numbers;
-      await this.saveBlockingMessage({
-        unit,
-        run,
-        automation,
-        runStep: 'follow_check',
-        message: {
-          step: 'follow',
-          versionNumber: versions.follow ?? 1,
-          stepPath: `steps.follow.versions.${(versions.follow ?? 1) - 1}`,
-        },
-      });
+      await this.saveFollowAsk({ unit, run, automation });
       return;
     }
     await this.updateCommentLog({ unit, run, changes: { follow_status: 'done' } });
@@ -3019,6 +3098,16 @@ export class AutomationRunService {
         await this.afterHelloSent({ unit, run, automation });
         return;
       case 'follow':
+        if (isFollowAskTapped(run.version_numbers)) {
+          // Her tap came before this result (P264): the check goes now, once — no wait.
+          await this.updateCommentLog({
+            unit,
+            run,
+            changes: { follow_status: 'waiting', follow_at: unit.now },
+          });
+          await this.saveFollowCheck({ unit, run, automation });
+          return;
+        }
         await this.waitFor({
           unit,
           run,

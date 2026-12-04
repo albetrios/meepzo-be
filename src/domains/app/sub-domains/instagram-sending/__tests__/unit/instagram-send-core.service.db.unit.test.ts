@@ -782,6 +782,37 @@ describe('InstagramSendCoreService (database)', () => {
     expect((await laneRow(account, 'fast')).half_speed_until).toBeNull();
   });
 
+  it("a lane group's too fast takes the ladder step of its furthest lane: broadcast already at count 1 → 30 minutes for slow and broadcast (fix-too-fast-group-ladder AC-1, AC-2)", async () => {
+    // A fresh group (no lane holds too fast yet): step 1, 15 minutes on both lanes.
+    await waitingOpeningMessage();
+    metaAnswers(400, { error: { code: 613 } });
+    await turn('slow');
+    for (const lane of ['slow', 'broadcast'] as const) {
+      const row = await laneRow(account, lane);
+      expect(row.stop_count).toBe(1);
+      const minutes = (row.stop_until!.getTime() - Date.now()) / 60_000;
+      expect(minutes).toBeGreaterThan(14);
+      expect(minutes).toBeLessThanOrEqual(15);
+    }
+
+    // The broadcast lane still holds its too fast (count 1, as a fast-lane 429 leaves it); the slow
+    // lane is free again. A slow-lane 429 now stops both at broadcast's next step: 30 minutes.
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET stop_reason = NULL, stop_until = NULL, stop_count = 0,
+        stop_error_code = NULL, stop_error_subcode = NULL, state = 'ready'
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'slow'`;
+    metaAnswers(400, { error: { code: 613 } });
+    await turn('slow');
+    const slow = await laneRow(account, 'slow');
+    const broadcast = await laneRow(account, 'broadcast');
+    expect(slow.stop_count).toBe(1);
+    expect(broadcast.stop_count).toBe(2);
+    expect(broadcast.stop_until!.getTime()).toBe(slow.stop_until!.getTime());
+    const minutes = (slow.stop_until!.getTime() - Date.now()) / 60_000;
+    expect(minutes).toBeGreaterThan(29);
+    expect(minutes).toBeLessThanOrEqual(30);
+  });
+
   it('tests a down stop with a read-only call first: unclear keeps the stop and uses no person, answered lets the test DM go (plan §33.5 rule 2, R48)', async () => {
     await waitingOpeningMessage();
     await laneService.startLaneStop({

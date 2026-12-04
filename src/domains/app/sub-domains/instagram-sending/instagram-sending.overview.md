@@ -168,7 +168,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   the send (a deadlock or lock timeout 3 times for the save; a lost database — a dropped connection or the database
   context's cause-less `ServiceUnavailableError` — after 1, 2, 4, 8 s for both, R21; then the message stays `sending`
   for the repair, D17),
-  the stops (lanes by ladder, the connection's break on 190, the account's break, the app limit, "in a row" from the
+  the stops (lanes by ladder — a group of lanes stopped by one answer shares one time, at the step of the group's
+  highest `stop_count` of that reason, fix-too-fast-group-ladder —, the connection's break on 190, the account's break, the app limit, "in a row" from the
   attempts — and an automation's 5 refused texts in a row, `bad_text`, stop it through `automationStopPort` and tell
   its owners, R54), the test's end and half speed, the next tickets. Each lane's own rules plug in through
   `InstagramSendLaneRules` (R43–R45; the fast lane's `checkFastMessage` before its claim, R44); a lane without rules

@@ -2412,10 +2412,19 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       what: 'lane stop',
       callback: async () => {
         const lanes = await this.dependencies.laneService.listLanes(target);
-        const first = lanes.find(
-          (row) => stop.lanes === 'all' || stop.lanes.includes(row.lane as InstagramSendLane),
+        // The group shares one stop time; it takes the ladder step of its furthest lane — the highest
+        // `stop_count` among the group's lanes that already hold this reason — since each lane counts
+        // up on its own (fix-too-fast-group-ladder P-D1).
+        const stopCount = Math.max(
+          0,
+          ...lanes
+            .filter(
+              (row) =>
+                row.stop_reason === stop.reason &&
+                (stop.lanes === 'all' || stop.lanes.includes(row.lane as InstagramSendLane)),
+            )
+            .map((row) => row.stop_count),
         );
-        const stopCount = first?.stop_reason === stop.reason ? first.stop_count : 0;
         const stopUntil =
           stop.durationMilliseconds === null
             ? null

@@ -38,7 +38,9 @@ export const CONTACT_TAG_EVENT_PICKUP_JOB_NAME = 'repair-tag-event-pickup';
  * - **Failure modes:** an organization's failure is logged; its events stay due (a failed add
  *   after the stamp waits an hour, the "handed over, not done" rule). A read error propagates.
  * - **Side effects:** `queued_at` on the events; intake jobs.
- * - **Notes:** safe to run twice — the stamp takes the events out of the read for an hour. Failed
+ * - **Notes:** the jobs it adds wait at intake's priority 5 or 10 and are raised to the tail of
+ *   priority 1 once aged, like the tag step's own (fix-tag-intake-ageing P-D8) — never starved by a
+ *   DM stream. Safe to run twice — the stamp takes the events out of the read for an hour. Failed
  *   events stay undone (no try count on the row, R38), so the hourly re-hand is their retry until
  *   they are a day old. Every database unit (the read, each organization's stamp) runs through
  *   `runInDatabaseSlot` — a slot of the process's `instagram-database` limiter (SN24).

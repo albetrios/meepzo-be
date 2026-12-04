@@ -183,8 +183,9 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  *   with every context closed, one intake add per pair (`intake-<kind>`); each job works inside its
  *   own organization's scope (`organizationPublicId`). (3) `raiseAgedInstagramCommentIntakeJobs`:
  *   the queue's waiting `intake-comments` jobs at priority 5 added over 2 minutes ago → the head
- *   of priority 1, and at priority 10 over 10 minutes ago → its tail, so a stream of DM and Live
- *   intake jobs cannot starve comments; no database read.
+ *   of priority 1, and at priority 10 over 10 minutes ago → its tail — and the waiting
+ *   `intake-tag-events` jobs by the same ages, always to the tail (fix-tag-intake-ageing) — so a
+ *   stream of DM and Live intake jobs cannot starve comments or tag events; no database read.
  * - **Failure modes:** a failed read or write throws to BullMQ (the next minute reads again; a
  *   retried event already `received` is then a stuck one); a failed add is logged
  *   (`app.instagram_webhook.reclaim_enqueue_failed`) and the account is found again next minute; a

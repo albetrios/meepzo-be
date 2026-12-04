@@ -11,9 +11,12 @@ import {
   INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES,
   INSTAGRAM_INTAKE_LOW_PRIORITY,
   INSTAGRAM_INTAKE_PRIORITY,
+  INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 import {
   closeInstagramWebhookQueue,
+  enqueueInstagramTagEventIntake,
+  INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME,
   INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
   raiseAgedInstagramCommentIntakeJobs,
@@ -28,6 +31,8 @@ import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains
  * `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES` (10) goes to priority 1 at its tail, behind the
  * waiting DMs (fix-webhook-intake-load, narrowing P-D12); a younger one, a DM or Live job and a
  * comment job already at 1 keep theirs; a job that cannot be loaded is logged by id and skipped.
+ * Tag-intake jobs age too (fix-tag-intake-ageing, TB-18): a bulk change's piece at 10 after 10 minutes
+ * and a one-contact job at 5 after 2, both to the tail of priority 1.
  * Each band is read in add order, up to the first job younger than its cut-off; a job that vanished or a worker took between the read and its raise is a skip,
  * never a failed or a counted raise (P-D13).
  */
@@ -38,27 +43,62 @@ const ORGANIZATION_PUBLIC_ID = 'org_acmeshop0000000000001';
 
 let queue: Queue;
 
-/** Adds one intake job as `enqueueInstagramWebhookIntake` would, added `ageMinutes` before NOW. */
+/**
+ * Adds one intake job as `enqueueInstagramWebhookIntake` would, added `ageMinutes` before NOW (or
+ * before `addedFrom`).
+ */
 async function addIntakeJob({
   intakeKind,
   ageMinutes,
   priority = INSTAGRAM_INTAKE_PRIORITY[intakeKind],
+  addedFrom = NOW,
 }: {
   intakeKind: InstagramWebhookEventIntakeGroup;
   ageMinutes: number;
   priority?: number;
+  addedFrom?: number;
 }): Promise<string> {
   const channelAccountPublicId = `cha_${randomUUID().replaceAll('-', '').slice(0, 21)}`;
   const jobId = `intake-${intakeKind}-${channelAccountPublicId}-${randomUUID()}`;
   await queue.add(
     INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES[intakeKind],
     { organizationPublicId: ORGANIZATION_PUBLIC_ID, channelAccountPublicId, intakeKind },
-    { jobId, priority, timestamp: NOW - ageMinutes * MINUTE },
+    { jobId, priority, timestamp: addedFrom - ageMinutes * MINUTE },
   );
   return jobId;
 }
 
-/** A tag-intake job at the same priority 5 (a non-comment member of the band). */
+function newContactPublicId(): string {
+  return `con_${randomUUID().replaceAll('-', '').slice(0, 21)}`;
+}
+
+/**
+ * Adds a tag-intake job through the real `enqueueInstagramTagEventIntake` (the tag step's hand-over
+ * and the tag pick-up's re-add both use it) and answers its id and add time.
+ */
+async function enqueueTagIntake(
+  contactPublicIds: readonly string[],
+): Promise<{ jobId: string; addedAt: number }> {
+  await enqueueInstagramTagEventIntake({
+    organizationPublicId: ORGANIZATION_PUBLIC_ID,
+    contactPublicIds,
+  });
+  const client = await queue.getBackend().client;
+  const jobId = (await client.zrange(queue.toKey('prioritized'), 0, -1)).find((id) =>
+    id.startsWith(`intake-tag-events-${contactPublicIds[0]}-`),
+  );
+  if (jobId === undefined) throw new Error('tag-intake job not added');
+  const job = await queue.getJob(jobId);
+  if (job === undefined) throw new Error('tag-intake job not loaded');
+  return { jobId, addedAt: job.timestamp };
+}
+
+async function takeOrder(): Promise<string[]> {
+  const client = await queue.getBackend().client;
+  return client.zrange(queue.toKey('prioritized'), 0, -1);
+}
+
+/** A one-contact tag-intake job at the same priority 5, added 30 minutes before NOW. */
 async function addTagIntakeJob(): Promise<string> {
   const jobId = `intake-tag-events-con_${randomUUID().replaceAll('-', '').slice(0, 21)}-${randomUUID()}`;
   await queue.add(
@@ -288,7 +328,7 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
     debug.mockRestore();
   });
 
-  it('reads each band in add order and stops at the first job younger than its cut-off (P-D13; the priority-10 band since fix-webhook-intake-load)', async () => {
+  it('reads each band in add order and stops at the first job younger than its cut-off (P-D13; the priority-10 band since fix-webhook-intake-load; tag jobs since fix-tag-intake-ageing)', async () => {
     const tag = await addTagIntakeJob();
     const aged = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 3 });
     const young = await addIntakeJob({ intakeKind: 'comments', ageMinutes: 1 });
@@ -304,15 +344,58 @@ describe('raiseAgedInstagramCommentIntakeJobs (fix-instagram-pipeline-tuning T3)
 
     const result = await raiseAgedInstagramCommentIntakeJobs({ now: NOW });
 
-    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
-    // Loaded: the aged job and the young one it stopped at, then the priority-10 band's first job
-    // (9 minutes, under its 10) — never the tag job or the job behind the young one.
-    expect(getJob.mock.calls.map(([jobId]) => jobId)).toEqual([aged, young, flooded]);
+    expect(result).toEqual({ raisedCount: 2, failedRaiseCount: 0 });
+    // Loaded: the 30-minute tag job (raised, fix-tag-intake-ageing), the aged job and the young one
+    // it stopped at, then the priority-10 band's first job (9 minutes, under its 10) — never the job
+    // behind the young one.
+    expect(getJob.mock.calls.map(([jobId]) => jobId)).toEqual([tag, aged, young, flooded]);
     expect(await priorityOf(aged)).toBe(1);
     expect(await priorityOf(young)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
     expect(await priorityOf(behindYoung)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
-    expect(await priorityOf(tag)).toBe(INSTAGRAM_INTAKE_PRIORITY.comments);
+    expect(await priorityOf(tag)).toBe(1);
     expect(await priorityOf(flooded)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
     getJob.mockRestore();
+  });
+
+  it('raises a bulk tag-intake job (priority 10) waiting over 10 minutes to the tail of priority 1, behind the waiting DM job; at 9 minutes it stays (fix-tag-intake-ageing, TB-18)', async () => {
+    const message = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 1 });
+    const bulk = await enqueueTagIntake([newContactPublicId(), newContactPublicId()]);
+    expect(await priorityOf(bulk.jobId)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
+
+    expect(await raiseAgedInstagramCommentIntakeJobs({ now: bulk.addedAt + 9 * MINUTE })).toEqual({
+      raisedCount: 0,
+      failedRaiseCount: 0,
+    });
+    expect(await priorityOf(bulk.jobId)).toBe(INSTAGRAM_INTAKE_LOW_PRIORITY);
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({ now: bulk.addedAt + 11 * MINUTE });
+
+    expect(result).toEqual({ raisedCount: 1, failedRaiseCount: 0 });
+    const raised = await queue.getJob(bulk.jobId);
+    expect(raised?.priority).toBe(1);
+    expect(raised?.name).toBe(INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME);
+    // Behind the DM already waiting, ahead of one added after the raise — a bounded wait.
+    const laterMessage = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 0 });
+    expect(await takeOrder()).toEqual([message, bulk.jobId, laterMessage]);
+  });
+
+  it('raises a one-contact tag-intake job (priority 5) waiting over 2 minutes to the tail of priority 1, while a comment job goes to its head (fix-tag-intake-ageing, P-D5, P-D6)', async () => {
+    const message = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 1 });
+    const oneContact = await enqueueTagIntake([newContactPublicId()]);
+    expect(await priorityOf(oneContact.jobId)).toBe(INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY);
+    const comment = await addIntakeJob({
+      intakeKind: 'comments',
+      ageMinutes: 4,
+      addedFrom: oneContact.addedAt,
+    });
+
+    const result = await raiseAgedInstagramCommentIntakeJobs({
+      now: oneContact.addedAt + 3 * MINUTE,
+    });
+
+    expect(result).toEqual({ raisedCount: 2, failedRaiseCount: 0 });
+    expect(await priorityOf(oneContact.jobId)).toBe(1);
+    expect(await priorityOf(comment)).toBe(1);
+    expect(await takeOrder()).toEqual([comment, message, oneContact.jobId]);
   });
 });

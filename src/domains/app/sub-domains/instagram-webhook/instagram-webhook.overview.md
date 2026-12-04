@@ -86,7 +86,10 @@ service.
   (`ZRANGEBYSCORE` 5·2^32 to 6·2^32, add order), up to the first job younger than the cut-off; a
   flooded account's comment jobs (priority 10) wait `INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES`
   (10), then go to the tail of priority 1, behind the DM jobs already waiting (fix-webhook-intake-load
-  P-D7–P-D9, narrowing P-D12, under which they waited without end); a raise is logged by job id, a
+  P-D7–P-D9, narrowing P-D12, under which they waited without end); `intake-tag-events` jobs are
+  raised by the same bands and ages (a one-contact job at 5 after 2 minutes, a bulk change's piece at
+  10 after 10), always to the tail of priority 1 (fix-tag-intake-ageing P-D2, P-D6 — TB-18: never
+  raised before, a bulk change's tag events waited without end); a raise is logged by job id, a
   failed one logged and skipped, and a job that vanished or a worker took before its raise is a skip
   (debug), never a failure or a raise (P-D13) — fix-instagram-pipeline-tuning T3, P-D7, WC-2) and
   `workers/instagram-missed-comment-check.processor.ts` (+ `.constants.ts`; the 30-minute sweep
@@ -298,6 +301,7 @@ stateDiagram-v2
   `next_attempt_at`, a refusal at once without (a code, never payload text); an Instagram outage
   never pauses it; a lost job is re-added by the every-minute pick-up, which also raises a comment
   intake job at priority 5 waiting over 2 minutes to priority 1 (a flooded account's priority-10 job
-  after 10 minutes, to the tail — fix-webhook-intake-load) (a raise Redis refuses keeps the job's priority
+  after 10 minutes, to the tail — fix-webhook-intake-load; a tag-intake job at 5 or 10 after the same
+  times, always to the tail — fix-tag-intake-ageing) (a raise Redis refuses keeps the job's priority
   until the next minute). Nobody is told about a failed event — it shows
   in route 62 (D13).

@@ -35,19 +35,23 @@ export const INSTAGRAM_INTAKE_PRIORITY = {
  * T3, P-D7, WC-2: a steady stream of DM and Live intake jobs (priority 1) can no longer leave a
  * comment job at the comments' normal priority (5) waiting for minutes. A flooded account's comment
  * jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) wait {@link INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES}.
+ * A one-contact tag-intake job ({@link INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY}, 5) waits the same, then
+ * goes to the tail of priority 1 (fix-tag-intake-ageing).
  */
 export const INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES = 2;
 
 /**
  * Minutes a comment intake job at {@link INSTAGRAM_INTAKE_LOW_PRIORITY} (10 — a flooded account's,
- * or a past-comments read's) may wait before the every-minute pick-up raises it to priority 1, at the
- * tail of that priority — behind the DM jobs already waiting (fix-webhook-intake-load P-D7–P-D9).
+ * or a past-comments read's) or a bulk change's tag-intake job (10) may wait before the every-minute
+ * pick-up raises it to priority 1, at the tail of that priority — behind the DM jobs already waiting
+ * (fix-webhook-intake-load P-D7–P-D9; fix-tag-intake-ageing P-D2).
  *
  * @remarks
  * Narrows fix-instagram-pipeline-tuning P-D12 ("never raised"): BullMQ always takes the lowest
  * priority number first, so under a steady DM stream a priority-10 job was never taken and its
- * comments could miss Meta's 7-day private-reply window. For its first 10 minutes a flood still
- * yields to DMs and normal comments. Rationale: `src/POLICIES.md`.
+ * comments could miss Meta's 7-day private-reply window — and a bulk tag change's `tag_added`
+ * automations never ran (TB-18). For its first 10 minutes a flood still yields to DMs and normal
+ * comments. Rationale: `src/POLICIES.md`.
  */
 export const INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES = 10;
 
@@ -58,7 +62,10 @@ export const INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES = 10;
  */
 export const INSTAGRAM_INTAKE_LOW_PRIORITY = 10;
 
-/** The priority of a tag-intake job naming one contact (WH15); several contacts take the lowest. */
+/**
+ * The priority of a tag-intake job naming one contact (WH15); several contacts take the lowest. Both
+ * are raised to the tail of priority 1 once aged (fix-tag-intake-ageing).
+ */
 export const INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY = 5;
 
 /**

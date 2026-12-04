@@ -6,10 +6,14 @@ import {
   getBullMQKeyPrefix,
 } from '@/infrastructure/queue/connection.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { INSTAGRAM_INTAKE_PRIORITY } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
+import {
+  INSTAGRAM_INTAKE_LOW_PRIORITY,
+  INSTAGRAM_INTAKE_PRIORITY,
+} from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
 import type { InstagramWebhookEventIntakeGroup } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
   closeInstagramWebhookQueue,
+  INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME,
   INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES,
   INSTAGRAM_WEBHOOK_QUEUE_NAME,
 } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
@@ -21,7 +25,8 @@ import { runInstagramWebhookReclaimJob } from '@/domains/app/sub-domains/instagr
  * finds it waiting past `INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES` and raises it; the next job a worker
  * takes is then that comment job, ahead of the DM backlog, and the DMs follow. The real intake
  * queue in this worker's Redis namespace, the real pick-up (its database reads find no stuck event)
- * and a worker taking jobs by hand.
+ * and a worker taking jobs by hand. A bulk tag change's intake job (priority 10) is raised the same way
+ * after 10 minutes, to the tail of priority 1 (fix-tag-intake-ageing, TB-18).
  */
 
 const MINUTE = 60_000;
@@ -47,6 +52,25 @@ async function addIntakeJob({
     {
       jobId,
       priority: INSTAGRAM_INTAKE_PRIORITY[intakeKind],
+      timestamp: Date.now() - ageMinutes * MINUTE,
+    },
+  );
+  return jobId;
+}
+
+/**
+ * Adds one bulk tag-intake job as `enqueueInstagramTagEventIntake` would for a piece of contacts
+ * (priority 10, no deduplication), added `ageMinutes` ago.
+ */
+async function addBulkTagIntakeJob({ ageMinutes }: { ageMinutes: number }): Promise<string> {
+  const contactPublicIds = [0, 1].map(() => `con_${randomUUID().replaceAll('-', '').slice(0, 21)}`);
+  const jobId = `intake-tag-events-${contactPublicIds[0]}-${randomUUID()}`;
+  await queue.add(
+    INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME,
+    { organizationPublicId: ORGANIZATION_PUBLIC_ID, contactPublicIds },
+    {
+      jobId,
+      priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
       timestamp: Date.now() - ageMinutes * MINUTE,
     },
   );
@@ -123,5 +147,29 @@ describe('comment intake ageing under a DM stream (fix-instagram-pipeline-tuning
     expect(result).toMatchObject({ raisedCommentJobCount: 0 });
     expect((await takeNextJob()).id).toBe(message);
     expect((await takeNextJob()).id).toBe(comment);
+  });
+
+  it('takes an aged bulk tag-intake job once the pick-up has raised it, after the DMs already waiting (fix-tag-intake-ageing, TB-18)', async () => {
+    const tag = await addBulkTagIntakeJob({ ageMinutes: 11 });
+    const backlog = [
+      await addIntakeJob({ intakeKind: 'messages', ageMinutes: 1 }),
+      await addIntakeJob({ intakeKind: 'messages', ageMinutes: 0.5 }),
+    ];
+
+    // Before the pick-up: the DM stream keeps going first — the tag job waits.
+    expect((await takeNextJob()).id).toBe(backlog[0]);
+    backlog.push(await addIntakeJob({ intakeKind: 'messages', ageMinutes: 0 }));
+
+    const result = await runInstagramWebhookReclaimJob({ requestId: 'reclaim-ageing-test' });
+    expect(result).toMatchObject({ listedCount: 0, raisedCommentJobCount: 1, failedRaiseCount: 0 });
+    const later = await addIntakeJob({ intakeKind: 'messages', ageMinutes: 0 });
+
+    // The DMs already waiting first (the tail of priority 1), then the tag job, then a later DM.
+    expect([(await takeNextJob()).id, (await takeNextJob()).id]).toEqual(backlog.slice(1));
+    const next = await takeNextJob();
+    expect(next.id).toBe(tag);
+    expect(next.name).toBe(INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME);
+    expect(next.priority).toBe(INSTAGRAM_INTAKE_PRIORITY.messages);
+    expect((await takeNextJob()).id).toBe(later);
   });
 });

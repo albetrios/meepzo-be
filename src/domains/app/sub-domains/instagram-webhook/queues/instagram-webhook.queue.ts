@@ -59,7 +59,7 @@ function intakeJobIdPrefix(intakeKind: InstagramWebhookEventIntakeGroup): string
   return `intake-${intakeKind}-`;
 }
 
-/** Waiting jobs read from one priority's band of the prioritized set in one page (the comment raise). */
+/** Waiting jobs read from one priority's band of the prioritized set in one page (the intake raise). */
 const PRIORITIZED_ID_PAGE_SIZE = 1000;
 
 /**
@@ -84,6 +84,9 @@ const clientsWithPriorityBandPageCommand = new WeakMap<object, true>();
 
 /** The job name of one tag-intake job (WH15, WC-4): one contact, or up to 500 of a bulk change. */
 export const INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME = 'intake-tag-events';
+
+/** The start of every tag-intake job id and deduplication id: `intake-tag-events-` (then `<con_…>`). */
+const TAG_EVENT_INTAKE_JOB_ID_PREFIX = `${INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME}-`;
 
 /** Validated payload of a kind group's intake job on {@link INSTAGRAM_WEBHOOK_QUEUE_NAME}. */
 export type InstagramWebhookIntakeJobData = InstagramWebhookIntakeJobDataValidated;
@@ -198,7 +201,9 @@ export async function enqueueInstagramWebhookIntake({
  * - **Algorithm:** validates the payload; one contact → priority
  *   {@link INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY} and the deduplication `intake-tag-events-<con_…>`;
  *   several (a bulk change's piece of up to 500) → {@link INSTAGRAM_INTAKE_LOW_PRIORITY} and no
- *   deduplication (the rows' `done_at` guard makes a repeat harmless).
+ *   deduplication (the rows' `done_at` guard makes a repeat harmless). Neither waits without end
+ *   behind priority 1: the every-minute raise ({@link raiseAgedInstagramCommentIntakeJobs}) moves a
+ *   job at 5 after 2 minutes, at 10 after 10, to the tail of priority 1 (fix-tag-intake-ageing).
  * - **Failure modes:** propagates BullMQ / Redis errors — the tag-event service logs them and the
  *   pick-up (WC-27, ROUTE row R47) hands the events over again.
  * - **Side effects:** at most one job on the queue.
@@ -219,16 +224,22 @@ export async function enqueueInstagramTagEventIntake({
   const [onlyContact] = contactPublicIds;
   const isOneContact = contactPublicIds.length === 1 && onlyContact !== undefined;
   await getInstagramWebhookQueue().add(INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME, jobData, {
-    jobId: `intake-tag-events-${onlyContact ?? 'none'}-${randomUUID()}`,
+    jobId: `${TAG_EVENT_INTAKE_JOB_ID_PREFIX}${onlyContact ?? 'none'}-${randomUUID()}`,
     priority: isOneContact ? INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY : INSTAGRAM_INTAKE_LOW_PRIORITY,
     ...(isOneContact
-      ? { deduplication: { id: `intake-tag-events-${onlyContact}`, keepLastIfActive: true } }
+      ? {
+          deduplication: {
+            id: `${TAG_EVENT_INTAKE_JOB_ID_PREFIX}${onlyContact}`,
+            keepLastIfActive: true,
+          },
+        }
       : {}),
   });
 }
 
 /**
- * What one raise of aged comment intake jobs did (fix-instagram-pipeline-tuning T3, WC-2).
+ * What one raise of aged comment and tag intake jobs did (fix-instagram-pipeline-tuning T3, WC-2;
+ * fix-tag-intake-ageing).
  *
  * @remarks
  * Notes: `raisedCount` jobs moved to the messages' priority; `failedRaiseCount` raises Redis or
@@ -276,7 +287,7 @@ async function readPriorityBandPage({
 }
 
 /** What one candidate's raise came to: raised, too young (stop), skipped (taken or gone), failed. */
-type CommentIntakeRaiseOutcome = 'raised' | 'young' | 'skipped' | 'failed';
+type IntakeRaiseOutcome = 'raised' | 'young' | 'skipped' | 'failed';
 
 /** One raise skipped because the job left the band before it (P-D13) — debug, never a failure. */
 function logCommentIntakeRaiseSkipped({
@@ -291,62 +302,97 @@ function logCommentIntakeRaiseSkipped({
 }
 
 /**
- * One priority band the comment raise reads (see {@link raiseAgedInstagramCommentIntakeJobs}): its
- * priority, how long a comment job waits there before it is raised, and where in priority 1 it goes
- * — the head (`lifo`) or the tail.
+ * One kind of intake job the raise moves (see {@link raiseAgedInstagramCommentIntakeJobs}): the start
+ * of its job ids, its job name, and where in priority 1 it goes — the head (`lifo`) or the tail.
  */
-interface CommentIntakeRaiseBand {
-  priority: number;
-  ageMinutes: number;
+interface RaisedIntakeJobKind {
+  jobIdPrefix: string;
+  jobName: string;
   lifo: boolean;
 }
 
 /**
- * The bands the raise reads, in this order: the comments' normal priority (5, 2 minutes, the head
- * of 1 — fix-instagram-pipeline-tuning T3, P-D11), then the lowest (10 — a flooded account's or a
- * past-comments read's — 10 minutes, the tail of 1, behind the DM jobs already waiting;
- * fix-webhook-intake-load P-D8, P-D9).
+ * One priority band the raise reads: its priority, how long a job waits there before it is raised
+ * (one age per band, so the add-order stop holds for every kind in it), and the kinds it raises.
  */
-const COMMENT_INTAKE_RAISE_BANDS: readonly CommentIntakeRaiseBand[] = [
+interface IntakeRaiseBand {
+  priority: number;
+  ageMinutes: number;
+  kinds: readonly RaisedIntakeJobKind[];
+}
+
+/**
+ * Tag-intake jobs, raised to the tail of priority 1 from either band — a tag change is the team's
+ * background work, never ahead of a waiting DM (fix-tag-intake-ageing P-D5, P-D6).
+ */
+const TAG_EVENT_INTAKE_JOBS_TO_TAIL: RaisedIntakeJobKind = {
+  jobIdPrefix: TAG_EVENT_INTAKE_JOB_ID_PREFIX,
+  jobName: INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME,
+  lifo: false,
+};
+
+/**
+ * The bands the raise reads, in this order: priority 5 (2 minutes) — comment jobs to the head of 1
+ * (fix-instagram-pipeline-tuning T3, P-D11), one-contact tag jobs
+ * ({@link INSTAGRAM_TAG_EVENT_INTAKE_PRIORITY}, the same 5) to its tail; then the lowest, 10
+ * (10 minutes) — a flooded account's or a past-comments read's comment jobs and a bulk change's tag
+ * jobs, all to the tail of 1, behind the DM jobs already waiting (fix-webhook-intake-load P-D8,
+ * P-D9; fix-tag-intake-ageing P-D2).
+ */
+const INTAKE_RAISE_BANDS: readonly IntakeRaiseBand[] = [
   {
     priority: INSTAGRAM_INTAKE_PRIORITY.comments,
     ageMinutes: INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES,
-    lifo: true,
+    kinds: [
+      {
+        jobIdPrefix: intakeJobIdPrefix('comments'),
+        jobName: INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES.comments,
+        lifo: true,
+      },
+      TAG_EVENT_INTAKE_JOBS_TO_TAIL,
+    ],
   },
   {
     priority: INSTAGRAM_INTAKE_LOW_PRIORITY,
     ageMinutes: INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES,
-    lifo: false,
+    kinds: [
+      {
+        jobIdPrefix: intakeJobIdPrefix('comments'),
+        jobName: INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES.comments,
+        lifo: false,
+      },
+      TAG_EVENT_INTAKE_JOBS_TO_TAIL,
+    ],
   },
 ];
 
-/** Raises one comment intake job of a band past its cut-off (see {@link raiseAgedInstagramCommentIntakeJobs}). */
-async function raiseOneCommentIntakeJob({
+/** Raises one intake job of a band past its cut-off (see {@link raiseAgedInstagramCommentIntakeJobs}). */
+async function raiseOneIntakeJob({
   queue,
   client,
   prioritizedKey,
   jobId,
+  kind,
   addedBefore,
   bandStart,
   bandEnd,
-  lifo,
   now,
 }: {
   queue: Queue<InstagramWebhookQueueJobData>;
   client: RedisClient;
   prioritizedKey: string;
   jobId: string;
+  /** The job's kind, matched by its id: its name and where in priority 1 it goes. */
+  kind: RaisedIntakeJobKind;
   addedBefore: number;
   bandStart: number;
   bandEnd: number;
-  /** The head of priority 1 (`true`) or its tail. */
-  lifo: boolean;
   now: number;
-}): Promise<CommentIntakeRaiseOutcome> {
+}): Promise<IntakeRaiseOutcome> {
   try {
     const job: Job<InstagramWebhookQueueJobData> | undefined = await queue.getJob(jobId);
     if (job === undefined) return logCommentIntakeRaiseSkipped({ jobId, reason: 'gone' });
-    if (job.name !== INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES.comments) return 'skipped';
+    if (job.name !== kind.jobName) return 'skipped';
     // The band is in add order: from the first job younger than the cut-off, all are.
     if (job.timestamp > addedBefore) return 'young';
     // Still waiting in its band? A worker may have taken it since the page read — `changePriority`
@@ -355,9 +401,9 @@ async function raiseOneCommentIntakeJob({
     if (score === null || Number(score) < bandStart || Number(score) >= bandEnd) {
       return logCommentIntakeRaiseSkipped({ jobId, reason: 'taken' });
     }
-    // `lifo` (priority 5): the head of priority 1, ahead of the DM jobs already waiting — it has
-    // waited longest. Priority 10 (a flood): the tail, so no waiting DM is delayed by it.
-    await job.changePriority({ priority: INSTAGRAM_INTAKE_PRIORITY.messages, lifo });
+    // `lifo` (a comment job at 5): the head of priority 1, ahead of the DM jobs already waiting — it
+    // has waited longest. A flood's comments and every tag job: the tail, so no waiting DM is delayed.
+    await job.changePriority({ priority: INSTAGRAM_INTAKE_PRIORITY.messages, lifo: kind.lifo });
     logger.info(
       { jobId, waitedSeconds: Math.round((now - job.timestamp) / 1000) },
       'app.instagram_webhook.comment_intake_raised',
@@ -378,25 +424,27 @@ async function raiseOneCommentIntakeJob({
 
 /**
  * Raises every waiting comment intake job ({@link INSTAGRAM_WEBHOOK_INTAKE_JOB_NAMES} `comments`)
- * at the comments' normal priority ({@link INSTAGRAM_INTAKE_PRIORITY} `comments`, 5) that has waited
- * longer than {@link INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES} minutes, and at the lowest priority
+ * and tag-intake job ({@link INSTAGRAM_TAG_EVENT_INTAKE_JOB_NAME}) at priority 5 (the comments'
+ * normal one, a one-contact tag job's) that has waited longer than
+ * {@link INSTAGRAM_COMMENT_INTAKE_AGE_MINUTES} minutes, and at the lowest priority
  * ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) longer than
  * {@link INSTAGRAM_FLOODED_COMMENT_INTAKE_AGE_MINUTES}, to the messages' priority
- * (fix-instagram-pipeline-tuning T3, P-D7, P-D13, WC-2; fix-webhook-intake-load P-D7–P-D9) — run by
- * the every-minute stuck-event pick-up, so a steady stream of DM and Live intake jobs (priority 1)
- * cannot leave comments waiting without end.
+ * (fix-instagram-pipeline-tuning T3, P-D7, P-D13, WC-2; fix-webhook-intake-load P-D7–P-D9;
+ * fix-tag-intake-ageing P-D2) — run by the every-minute stuck-event pick-up, so a steady stream of
+ * DM and Live intake jobs (priority 1) cannot leave comments or tag events waiting without end.
  *
  * @remarks
  * - **Algorithm:** for each band in turn — priority 5, then 10 — reads only that band of the queue's
  *   prioritized set (`ZRANGEBYSCORE <prioritized> p·2^32 ((p+1)·2^32`, a read-only Lua on the queue's own client), in
  *   add order, in pages of 1,000 behind a score cursor (so a raise leaving the band never shifts a
- *   page); keeps the ids starting `intake-comments-`, loads each and stops at the first one added
- *   after the cut-off (`job.timestamp`) — the rest of the band is younger. Each older one still in
- *   the band (`ZSCORE` just before) gets `job.changePriority({ priority: 1, lifo })` (BullMQ 6)
- *   — from priority 5 with `lifo`, at the head of priority 1, so it is the next job taken even
- *   behind a backlog of DM jobs (AC-3); from priority 10 without, at the tail of priority 1, so it
- *   goes after the DM jobs already waiting and before any added later (a bounded wait — at most
- *   one waiting job per account and kind, the deduplication).
+ *   page); keeps the ids starting `intake-comments-` or `intake-tag-events-`, loads each (its name
+ *   must match its kind) and stops at the first one added after the band's cut-off
+ *   (`job.timestamp`) — the rest of the band is younger. Each older one still in the band (`ZSCORE`
+ *   just before) gets `job.changePriority({ priority: 1, lifo })` (BullMQ 6) — a comment job from
+ *   priority 5 with `lifo`, at the head of priority 1, so it is the next job taken even behind a
+ *   backlog of DM jobs (AC-3); a comment job from 10 and a tag job from either band without, at the
+ *   tail of priority 1, so it goes after the DM jobs already waiting and before any added later (a
+ *   bounded wait — at most one waiting job per account and kind, the deduplication).
  * - **Failure modes:** a failed page read throws (the pick-up logs it and tries again next
  *   minute); a failed load or raise is logged (`app.instagram_webhook.comment_intake_raise_failed`,
  *   the job id only), counted and skipped — that job keeps its priority until the next minute.
@@ -414,7 +462,11 @@ async function raiseOneCommentIntakeJob({
  *   past-comments jobs ({@link INSTAGRAM_INTAKE_LOW_PRIORITY}, 10) keep the flood protection for
  *   their first 10 minutes — behind DMs and normal comments — and are then raised, never ahead of a
  *   waiting DM (fix-webhook-intake-load P-D7 narrows P-D12, which never raised them: under a steady
- *   DM stream they waited without end).
+ *   DM stream they waited without end). Tag-intake jobs — a bulk change's piece at 10, one contact
+ *   at 5, from the tag step's hand-over or the tag pick-up's re-add — age the same way, always to
+ *   the tail (fix-tag-intake-ageing P-D2, P-D6; TB-18: never raised before, a bulk change's
+ *   `tag_added` automations did not run under a DM stream). The names keep "comment" (P-D7): the
+ *   log's job id names the kind.
  */
 export async function raiseAgedInstagramCommentIntakeJobs({
   now = Date.now(),
@@ -426,14 +478,14 @@ export async function raiseAgedInstagramCommentIntakeJobs({
   const client = await queue.getBackend().client;
   const prioritizedKey = queue.toKey('prioritized');
   const result: InstagramCommentIntakeRaiseResult = { raisedCount: 0, failedRaiseCount: 0 };
-  for (const band of COMMENT_INTAKE_RAISE_BANDS) {
-    await raiseAgedCommentJobsOfBand({ queue, client, prioritizedKey, band, now, result });
+  for (const band of INTAKE_RAISE_BANDS) {
+    await raiseAgedJobsOfBand({ queue, client, prioritizedKey, band, now, result });
   }
   return result;
 }
 
 /** The raise of one band (see {@link raiseAgedInstagramCommentIntakeJobs}), counting into `result`. */
-async function raiseAgedCommentJobsOfBand({
+async function raiseAgedJobsOfBand({
   queue,
   client,
   prioritizedKey,
@@ -444,14 +496,13 @@ async function raiseAgedCommentJobsOfBand({
   queue: Queue<InstagramWebhookQueueJobData>;
   client: RedisClient;
   prioritizedKey: string;
-  band: CommentIntakeRaiseBand;
+  band: IntakeRaiseBand;
   now: number;
   result: InstagramCommentIntakeRaiseResult;
 }): Promise<void> {
   const bandStart = band.priority * BULLMQ_PRIORITY_SCORE_STEP;
   const bandEnd = (band.priority + 1) * BULLMQ_PRIORITY_SCORE_STEP;
   const addedBefore = now - band.ageMinutes * MILLISECONDS_PER_MINUTE;
-  const commentIdPrefix = intakeJobIdPrefix('comments');
   let minimumScore = String(bandStart);
   for (;;) {
     const page = await readPriorityBandPage({
@@ -460,20 +511,20 @@ async function raiseAgedCommentJobsOfBand({
       minimumScore,
       maximumScore: `(${bandEnd}`,
     });
-    const pass = await raiseCommentJobsInPage({
+    const pass = await raiseJobsInPage({
       page,
-      commentIdPrefix,
+      kinds: band.kinds,
       result,
-      raise: (jobId) =>
-        raiseOneCommentIntakeJob({
+      raise: ({ jobId, kind }) =>
+        raiseOneIntakeJob({
           queue,
           client,
           prioritizedKey,
           jobId,
+          kind,
           addedBefore,
           bandStart,
           bandEnd,
-          lifo: band.lifo,
           now,
         }),
     });
@@ -483,25 +534,26 @@ async function raiseAgedCommentJobsOfBand({
 }
 
 /**
- * Raises the comment jobs of one band page in add order, counting into `result`; stops at the first
- * job younger than the cut-off (see {@link raiseAgedInstagramCommentIntakeJobs}).
+ * Raises the band's kinds of jobs in one band page in add order, counting into `result`; stops at
+ * the first one younger than the cut-off (see {@link raiseAgedInstagramCommentIntakeJobs}).
  */
-async function raiseCommentJobsInPage({
+async function raiseJobsInPage({
   page,
-  commentIdPrefix,
+  kinds,
   result,
   raise,
 }: {
   page: readonly { jobId: string; score: string }[];
-  commentIdPrefix: string;
+  kinds: readonly RaisedIntakeJobKind[];
   result: InstagramCommentIntakeRaiseResult;
-  raise: (jobId: string) => Promise<CommentIntakeRaiseOutcome>;
+  raise: (candidate: { jobId: string; kind: RaisedIntakeJobKind }) => Promise<IntakeRaiseOutcome>;
 }): Promise<{ reachedYoung: boolean; nextMinimumScore: string | null }> {
   let nextMinimumScore: string | null = null;
   for (const { jobId, score } of page) {
     nextMinimumScore = `(${score}`;
-    if (!jobId.startsWith(commentIdPrefix)) continue;
-    const outcome = await raise(jobId);
+    const kind = kinds.find((candidate) => jobId.startsWith(candidate.jobIdPrefix));
+    if (kind === undefined) continue;
+    const outcome = await raise({ jobId, kind });
     if (outcome === 'raised') result.raisedCount += 1;
     if (outcome === 'failed') result.failedRaiseCount += 1;
     if (outcome === 'young') return { reachedYoung: true, nextMinimumScore };

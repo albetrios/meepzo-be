@@ -353,6 +353,16 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → past ~4 s Meta's own timeout fires first and its retry races the still-running unit (the key table keeps it a no-op, but the answer is lost).
 - **Last reviewed**: 2026-11-24
 
+## INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS
+
+- **Value**: 100 ms (the wait is 100–199 ms, at random)
+- **Source**: [src/shared/constants/instagram.constants.ts](src/shared/constants/instagram.constants.ts)
+- **Rationale**: A store batch of the Instagram webhook (route 61) that Postgres kills as a deadlock victim (`40P01`) or for a serialization failure (`40001`) is tried once more in the same request after this wait plus up to as much again at random (fix-webhook-deadlock-answer P-D2, P-D6). Fake test TB-27: the hourly partition upkeep (`app.fn_manage_time_partitions`, dropping and creating day parts) and the webhook store took `app.instagram_webhook_events` and `tenancy.organizations` / `app.channel_accounts` in opposite orders; three deliveries in one second answered `409` with nothing stored. The victim's unit rolled back in full and the store is idempotent by event key, so the retry saves each event once; the random part spreads the requests that died in the same second. A retry that fails again answers `503` with `Retry-After: 1`, like a store timeout, so Meta delivers again.
+- **Consequences of change**:
+  - Decreasing → the retry more often meets the upkeep still holding its locks (it then waits for them, inside the unit's `INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS`).
+  - Increasing → a longer answer for every delivery that met a deadlock; past a second it eats into Meta's answer budget.
+- **Last reviewed**: 2026-12-04
+
 ## INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY
 
 - **Value**: 8 accounts

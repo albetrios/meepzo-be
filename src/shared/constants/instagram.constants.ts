@@ -148,6 +148,19 @@ export const INSTAGRAM_WEBHOOK_EVENT_KEY_NEARBY_DAYS = 2;
 export const INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS = 3_000;
 
 /**
+ * The wait, in milliseconds, before the webhook receiver tries a store batch once more after
+ * Postgres killed it as a deadlock victim (`40P01`) or for a serialization failure (`40001`) —
+ * plus up to as much again at random, so 100–199 ms (fix-webhook-deadlock-answer P-D2, P-D6).
+ *
+ * @remarks
+ * Fake test TB-27: the hourly partition upkeep and the webhook store locked
+ * `app.instagram_webhook_events` and `tenancy.organizations` in opposite orders; the deliveries
+ * Postgres killed answered `409` with nothing stored. One retry absorbs it; a retry that fails again
+ * is a `503` with `Retry-After`. Rationale: `src/POLICIES.md`.
+ */
+export const INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS = 100;
+
+/**
  * How many accounts' entries of one Meta delivery the receiver stores at once (WH9, WH2): Meta
  * batches up to 1,000 updates across accounts, and one after another each slow unit (up to
  * {@link INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS}) would add up past Meta's answer budget, so the whole

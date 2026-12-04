@@ -1,6 +1,9 @@
 import { WorkerDatabaseSlotUnavailableError } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
 import { ServiceUnavailableError, ValidationError } from '@/shared/errors/index.js';
-import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import {
+  getPostgresErrorCode,
+  isPostgresLockConflict,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 
 /**
  * The SQLSTATEs of a store unit that ran past its time: `57014` (a statement cancelled by the
@@ -8,7 +11,7 @@ import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-err
  */
 const STORE_TIMEOUT_SQLSTATES: ReadonlySet<string> = new Set(['57014', '55P03']);
 
-/** `Retry-After` (seconds) on the store-timeout 503 — Meta retries on its own schedule anyway. */
+/** `Retry-After` (seconds) on the store's 503s — Meta retries on its own schedule anyway. */
 const STORE_TIMEOUT_RETRY_AFTER_SECONDS = 1;
 
 /**
@@ -17,17 +20,25 @@ const STORE_TIMEOUT_RETRY_AFTER_SECONDS = 1;
  * `lock_timeout` (55P03) — on the error or its `cause` chain (Drizzle wraps the driver's) — becomes a `503` with `Retry-After`, so Meta delivers again — the other
  * routes keep the error handler's `504` / `409` for those. So does an entry that found no store
  * slot within the limiter's wait (fix-dm-engine-hardening WH3: the store full, or its
- * organization at its 2). Any other error is returned as it is (the handler already answers a lost
- * or refused connection `503`).
+ * organization at its 2), and an entry Postgres killed as a deadlock victim (`40P01`) or for a
+ * serialization failure (`40001`) again on the receiver's one retry (fix-webhook-deadlock-answer
+ * P-D2, TB-27) — the error handler's `409` for those tells Meta "conflict", not "try later". Any
+ * other error is returned as it is (the handler already answers a lost or refused connection `503`).
  *
  * @remarks
  * The 503 carries no `reason` (the internal signal is its `logReason`,
- * `instagram_webhook_store_timeout` or `instagram_webhook_store_full`): Meta reads only the status.
+ * `instagram_webhook_store_timeout`, `instagram_webhook_store_full` or
+ * `instagram_webhook_store_lock_conflict`): Meta reads only the status.
  */
 export function toInstagramWebhookStoreFailure(error: unknown): unknown {
   if (error instanceof WorkerDatabaseSlotUnavailableError) {
     return new ServiceUnavailableError()
       .withLogReason('instagram_webhook_store_full')
+      .withRetryAfter(STORE_TIMEOUT_RETRY_AFTER_SECONDS);
+  }
+  if (isPostgresLockConflict(error)) {
+    return new ServiceUnavailableError()
+      .withLogReason('instagram_webhook_store_lock_conflict')
       .withRetryAfter(STORE_TIMEOUT_RETRY_AFTER_SECONDS);
   }
   const sqlState = getPostgresErrorCode(error);

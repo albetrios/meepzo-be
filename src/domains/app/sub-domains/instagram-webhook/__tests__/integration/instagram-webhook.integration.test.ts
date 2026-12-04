@@ -966,6 +966,50 @@ describe('Instagram webhook — routes 16–17', () => {
       expect(await storedEvents(team.organization.id)).toHaveLength(1);
     }, 20_000);
 
+    describe('a store killed as a deadlock victim (fix-webhook-deadlock-answer, TB-27)', () => {
+      /** What the store throws when Postgres picks it as the deadlock victim (Drizzle-wrapped). */
+      const deadlock = () =>
+        Object.assign(new Error('Database query failed (SQLSTATE 40P01)'), {
+          cause: Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+        });
+
+      it('once: tried again in the request — 200 and the event stored once', async () => {
+        const store = vi
+          .spyOn(app.appDomain.instagramWebhookEventService, 'recordReceivedEvents')
+          .mockRejectedValueOnce(deadlock());
+        try {
+          const response = await deliver({ rawBody: deliveryBody() });
+
+          expect(response.statusCode).toBe(200);
+          expect(store).toHaveBeenCalledTimes(2);
+          expect(await storedEvents(team.organization.id)).toHaveLength(1);
+        } finally {
+          store.mockRestore();
+        }
+      });
+
+      it('twice: 503 with Retry-After — never 409 — nothing kept, and the next delivery saves once', async () => {
+        const rawBody = deliveryBody();
+        const store = vi
+          .spyOn(app.appDomain.instagramWebhookEventService, 'recordReceivedEvents')
+          .mockRejectedValueOnce(deadlock())
+          .mockRejectedValueOnce(deadlock());
+        let refused: InjectHttpResult;
+        try {
+          refused = await deliver({ rawBody });
+        } finally {
+          store.mockRestore();
+        }
+
+        expect(refused.statusCode).toBe(503);
+        expect(refused.headers['retry-after']).toBe('1');
+        expect(await countAllEvents()).toBe(0);
+        const repeat = await deliver({ rawBody });
+        expect(repeat.statusCode).toBe(200);
+        expect(await storedEvents(team.organization.id)).toHaveLength(1);
+      });
+    });
+
     it('with the automation switch off, a comment is still saved received for the comment inbox (IC1)', async () => {
       await setAutomationEnabled(false);
 

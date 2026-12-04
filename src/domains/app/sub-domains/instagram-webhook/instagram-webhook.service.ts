@@ -10,19 +10,25 @@ import {
   getWorkerDatabaseSlotLimiter,
   toDatabaseSlotRunner,
 } from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
+import { retryWithBackoff } from '@/infrastructure/resilience/retry-with-backoff.util.js';
 import { getEnv } from '@/shared/config/env.config.js';
 import { ServiceUnavailableError } from '@/shared/errors/index.js';
 import {
   INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY,
   INSTAGRAM_WEBHOOK_ORGANIZATION_LOOKUP_SLOT_LIMITER_NAME,
   INSTAGRAM_WEBHOOK_STORE_BATCH_EVENTS,
+  INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS,
   INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS,
   INSTAGRAM_WEBHOOK_STORE_POOL_SHARE_DIVISOR,
   INSTAGRAM_WEBHOOK_STORE_SLOT_LIMITER_NAME,
   INSTAGRAM_WEBHOOK_STORE_TIMEOUT_MS,
 } from '@/shared/constants/instagram.constants.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { isDatabaseUnavailableError } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import {
+  getPostgresErrorCode,
+  isDatabaseUnavailableError,
+  isPostgresLockConflict,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { cleanStorableJson } from '@/shared/utils/text/storable-text.util.js';
 import type { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import type { InstagramWebhookAccountState } from '@/domains/app/sub-domains/instagram-account/instagram-account.types.js';
@@ -290,10 +296,68 @@ async function storeEntriesByAccount({
   await Promise.all(Array.from({ length: runnerCount }, runner));
 }
 
+/** A delivery's counts before anything is read: all zero, nothing ignored. */
+function emptyDeliveryResult(): InstagramWebhookDeliveryResult {
+  return {
+    ignoredBecause: null,
+    entryCount: 0,
+    droppedEntryCount: 0,
+    unknownAccountEntryCount: 0,
+    failedEntryCount: 0,
+    storedEventCount: 0,
+    duplicateEventCount: 0,
+    droppedEventCount: 0,
+  };
+}
+
+/**
+ * Runs one store batch (its organization lookup and its unit), and once more when Postgres killed
+ * it as a deadlock victim (`40P01`) or for a serialization failure (`40001`) —
+ * fix-webhook-deadlock-answer P-D2, TB-27.
+ *
+ * @remarks
+ * - **Algorithm:** {@link retryWithBackoff} with 2 attempts; the wait before the second is
+ *   {@link INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS} plus up to as much again at random (P-D6),
+ *   outside any store slot (`store` takes its slots itself). Only a lock conflict is retried: a
+ *   timeout, a full store, Postgres down or a data error fails at once, as before.
+ * - **Failure modes:** the second attempt's error is thrown as it is — a lock conflict again becomes
+ *   the `503` of {@link toInstagramWebhookStoreFailure}.
+ * - **Side effects:** a warn line `instagram.webhook.entry_store_lock_retry` (request id, the batch's
+ *   first entry, the SQLSTATE) before the retry. Safe to repeat: the killed unit rolled back in full
+ *   and the store is idempotent by event key; the intake adds run only after a commit.
+ */
+function storeWithOneLockRetry<T>({
+  store,
+  requestId,
+  entryIndex,
+}: {
+  store: () => Promise<T>;
+  requestId: string;
+  entryIndex: number | undefined;
+}): Promise<T> {
+  return retryWithBackoff({
+    operation: store,
+    options: {
+      maxAttempts: 2,
+      baseDelayMs: INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS,
+      jitter: { ratio: 1 },
+      shouldRetry: (error) => {
+        if (!isPostgresLockConflict(error)) return false;
+        logger.warn(
+          { requestId, entryIndex, code: getPostgresErrorCode(error) },
+          'instagram.webhook.entry_store_lock_retry',
+        );
+        return true;
+      },
+    },
+  });
+}
+
 /**
  * Whether a failed batch is stored again entry by entry (fix-webhook-intake-load P-D4): a batch of
- * more than one entry whose failure is a data error — never a timeout, a full store (both `503` from
- * {@link toInstagramWebhookStoreFailure}) or Postgres unreachable, which every entry would meet alike.
+ * more than one entry whose failure is a data error — never a timeout, a full store, a lock conflict
+ * that failed its retry (all `503` from {@link toInstagramWebhookStoreFailure}) or Postgres
+ * unreachable, which every entry would meet alike.
  */
 function isBatchRetriedPerEntry({
   entryCount,
@@ -381,7 +445,11 @@ function addEntryOutcomes({
  *   delivers again and the part already saved is a repeat (D53). A unit over its time — a statement
  *   or lock wait cancelled — is a `503` (WH2, {@link toInstagramWebhookStoreFailure}), as is an
  *   entry that found no store slot within 2 s (the store full, or its organization at its 2 —
- *   WH3) or, with the fair store, no organization-lookup slot within 2 s; Postgres down is the error handler's `503`. Nothing is kept anywhere else meanwhile — no Redis buffer
+ *   WH3) or, with the fair store, no organization-lookup slot within 2 s; Postgres down is the error handler's `503`.
+ *   A batch Postgres kills as a deadlock victim (`40P01`) or for a serialization failure (`40001`)
+ *   — e.g. against the hourly partition upkeep — is run once more after 100–199 ms; failing again
+ *   it is a `503` with `Retry-After` too, never the error handler's `409`
+ *   (fix-webhook-deadlock-answer, TB-27). Nothing is kept anywhere else meanwhile — no Redis buffer
  *   (P32). A failed intake add is only logged.
  *
  * Side effects:
@@ -436,7 +504,8 @@ export class InstagramWebhookService {
    * whatever happened to the others — up to {@link INSTAGRAM_WEBHOOK_ENTRY_STORE_CONCURRENCY}
    * accounts at once, one account's batches one after another in delivery order
    * (fix-webhook-intake-load); a batch whose unit fails with a data error is stored again entry by
-   * entry (P-D4); with
+   * entry (P-D4); a batch killed as a deadlock victim or for a serialization failure is run once
+   * more after a short random wait (fix-webhook-deadlock-answer, `storeWithOneLockRetry`); with
    * `FAIR_SENDING_ENABLED` (read per delivery, WH3) each store unit waits for a slot of its own
    * organization (at most {@link INSTAGRAM_WEBHOOK_STORE_ORGANIZATION_SLOTS}), its organization
    * lookup first in a slot of the lookup limiter (as many as the store). Failure modes:
@@ -449,16 +518,7 @@ export class InstagramWebhookService {
     body,
     requestId,
   }: InstagramWebhookDeliveryInput): Promise<InstagramWebhookDeliveryResult> {
-    const result: InstagramWebhookDeliveryResult = {
-      ignoredBecause: null,
-      entryCount: 0,
-      droppedEntryCount: 0,
-      unknownAccountEntryCount: 0,
-      failedEntryCount: 0,
-      storedEventCount: 0,
-      duplicateEventCount: 0,
-      droppedEventCount: 0,
-    };
+    const result = emptyDeliveryResult();
     const delivery = InstagramWebhookDeliveryDto.safeParse(body);
     if (!delivery.success) {
       logger.warn({ requestId }, 'instagram.webhook.unreadable_body');
@@ -528,9 +588,14 @@ export class InstagramWebhookService {
       );
     };
     const storeReadEntries = (entries: readonly ReadEntry[]) =>
-      runEntryUnit(() =>
-        this.storeAccountEntries({ entries, requestId, runInLookupSlot, runInStoreSlot }),
-      );
+      storeWithOneLockRetry({
+        requestId,
+        entryIndex: entries[0]?.entryIndex,
+        store: () =>
+          runEntryUnit(() =>
+            this.storeAccountEntries({ entries, requestId, runInLookupSlot, runInStoreSlot }),
+          ),
+      });
     const readBatch = (batch: readonly DeliveryEntry[]): ReadEntry[] => {
       const readEntries: ReadEntry[] = [];
       for (const entry of batch) {

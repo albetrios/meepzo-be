@@ -165,6 +165,13 @@ service.
   cancelled by the unit's time is a `503` (`toInstagramWebhookStoreFailure`), a lost or refused
   connection the error handler's `503`, any other failure a `500` — never a `200`, so Meta delivers
   again and the next delivery saves normally.
+- **A deadlock is tried once more, then a `503`** (fix-webhook-deadlock-answer, TB-27): a store batch
+  (its organization lookup and its unit) that Postgres kills as a deadlock victim (`40P01`) or for a
+  serialization failure (`40001`) — e.g. against the hourly partition upkeep — is run once more after
+  100–199 ms (`INSTAGRAM_WEBHOOK_STORE_LOCK_RETRY_DELAY_MS`, the warn line
+  `instagram.webhook.entry_store_lock_retry`); stored, the delivery answers `200`. Failing again, it is
+  a `503` with `Retry-After: 1` (`instagram_webhook_store_lock_conflict`) — never the error handler's
+  `409`, which tells Meta "conflict", not "try later".
 - **One bad entry never costs the others theirs** (WH9, D53): every string of an entry — object keys
   and the event key included — is cleaned once, after the signature, of what Postgres refuses (NUL,
   lone surrogates: `cleanStorableJson`); an entry that still cannot be saved is logged

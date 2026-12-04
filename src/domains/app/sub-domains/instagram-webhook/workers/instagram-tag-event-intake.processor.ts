@@ -11,6 +11,7 @@ import { INSTAGRAM_WEBHOOK_EVENTS_PER_JOB } from '@/shared/constants/instagram.c
 import {
   getPostgresErrorCode,
   isDatabaseUnavailableError,
+  isPostgresLockConflict,
   isPostgresLockTimeout,
 } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -21,9 +22,6 @@ import type { ContactTagEventIntakeRow } from '@/domains/app/sub-domains/contact
 import type { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
 import type { AutomationRunHandlingOutcome } from '@/domains/app/sub-domains/automation/automation-run/automation-run.types.js';
 import { INSTAGRAM_INTAKE_LOCK_RETRIES } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook.constants.js';
-
-/** Postgres's `deadlock_detected` and `serialization_failure` — retried like a lock timeout (WH26). */
-const RETRIED_LOCK_ERROR_CODES: ReadonlySet<string> = new Set(['40P01', '40001']);
 
 /**
  * The services tag intake drives (WH15, WH27): the organization read, contact's tag events and her
@@ -64,8 +62,7 @@ export interface InstagramTagEventIntakeJobResult {
 
 /** A deadlock, a serialization failure or a lock timeout — the transaction is retried. */
 function isRetriedLockError(error: unknown): boolean {
-  const code = getPostgresErrorCode(error);
-  return (code !== undefined && RETRIED_LOCK_ERROR_CODES.has(code)) || isPostgresLockTimeout(error);
+  return isPostgresLockConflict(error) || isPostgresLockTimeout(error);
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 import {
   getPostgresErrorCode,
   isDatabaseUnavailableError,
+  isPostgresLockConflict,
   isPostgresLockTimeout,
 } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
@@ -133,9 +134,6 @@ const BROADCAST_COUNTED_SKIP_REASONS: ReadonlySet<InstagramWebhookEventSkipReaso
   'flood',
   'account_disconnected',
 ]);
-
-/** Postgres's `deadlock_detected` and `serialization_failure` — retried like a lock timeout (WH12). */
-const RETRIED_LOCK_ERROR_CODES: ReadonlySet<string> = new Set(['40P01', '40001']);
 
 /**
  * The services intake drives (feat-instagram-dm-sending § 5 WH7, WH27) — each through its owner's
@@ -419,8 +417,7 @@ export function describeInstagramWebhookIntakeError(error: unknown): string {
 
 /** A deadlock, a serialization failure or a lock timeout — the transaction is retried (WH12). */
 function isRetriedLockError(error: unknown): boolean {
-  const code = getPostgresErrorCode(error);
-  return (code !== undefined && RETRIED_LOCK_ERROR_CODES.has(code)) || isPostgresLockTimeout(error);
+  return isPostgresLockConflict(error) || isPostgresLockTimeout(error);
 }
 
 /**

@@ -426,6 +426,102 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     expect((failure as ServiceUnavailableError).statusCode).toBe(503);
   });
 
+  describe('a deadlock or serialization failure (fix-webhook-deadlock-answer, TB-27)', () => {
+    /** A Drizzle-wrapped driver error carrying `code` on its `cause`, as the store throws it. */
+    const lockConflict = (code: string) =>
+      Object.assign(new Error(`Database query failed (SQLSTATE ${code})`), {
+        cause: Object.assign(new Error('deadlock detected'), { code }),
+      });
+    const oneComment = () => delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1')] }]);
+
+    it.each([
+      ['a deadlock', '40P01'],
+      ['a serialization failure', '40001'],
+    ])(
+      'the store meeting %s once is tried once more and the event stored (200)',
+      async (_label, code) => {
+        const { service, eventService } = setup();
+        eventService.recordReceivedEvents.mockRejectedValueOnce(lockConflict(code));
+
+        const result = await service.receiveDelivery({ body: oneComment(), requestId: REQUEST_ID });
+
+        expect(result).toMatchObject({ storedEventCount: 1, failedEntryCount: 0 });
+        expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(2);
+        expect(logger.warn).toHaveBeenCalledWith(
+          { requestId: REQUEST_ID, entryIndex: 0, code },
+          'instagram.webhook.entry_store_lock_retry',
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a deadlock again on the retry answers 503 with Retry-After 1 — never 409', async () => {
+      const { service, eventService } = setup();
+      eventService.recordReceivedEvents
+        .mockRejectedValueOnce(lockConflict('40P01'))
+        .mockRejectedValueOnce(lockConflict('40P01'));
+
+      const failure = await service
+        .receiveDelivery({ body: oneComment(), requestId: REQUEST_ID })
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ServiceUnavailableError);
+      expect((failure as ServiceUnavailableError).statusCode).toBe(503);
+      expect((failure as ServiceUnavailableError).retryAfterSeconds).toBe(1);
+      expect((failure as ServiceUnavailableError).logReason).toBe(
+        'instagram_webhook_store_lock_conflict',
+      );
+      expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(2);
+    });
+
+    it('a deadlock in the organization lookup is retried the same way', async () => {
+      const { service, accountService, eventService } = setup();
+      accountService.resolveOrganizationPublicIdForInstagramUser.mockRejectedValueOnce(
+        lockConflict('40P01'),
+      );
+
+      const result = await service.receiveDelivery({ body: oneComment(), requestId: REQUEST_ID });
+
+      expect(result).toMatchObject({ storedEventCount: 1, failedEntryCount: 0 });
+      expect(accountService.resolveOrganizationPublicIdForInstagramUser).toHaveBeenCalledTimes(2);
+      expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(1);
+    });
+
+    it('a timeout is not retried in the request — one try, then 503', async () => {
+      const { service, eventService } = setup();
+      eventService.recordReceivedEvents.mockRejectedValueOnce(
+        Object.assign(new Error('canceling statement due to statement timeout'), {
+          code: '57014',
+        }),
+      );
+
+      await expect(
+        service.receiveDelivery({ body: oneComment(), requestId: REQUEST_ID }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableError);
+      expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(1);
+    });
+
+    it('a batch deadlocked twice is a 503 for the delivery, not retried entry by entry', async () => {
+      const { service, eventService } = setup();
+      eventService.recordReceivedEvents
+        .mockRejectedValueOnce(lockConflict('40P01'))
+        .mockRejectedValueOnce(lockConflict('40P01'));
+
+      await expect(
+        service.receiveDelivery({
+          body: delivery([
+            { id: INSTAGRAM_USER_ID, changes: [comment('1')] },
+            { id: INSTAGRAM_USER_ID, changes: [comment('2')] },
+          ]),
+          requestId: REQUEST_ID,
+        }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableError);
+      expect(
+        eventService.recordReceivedEvents.mock.calls.map(([input]) => input.events.length),
+      ).toEqual([2, 2]);
+    });
+  });
+
   it.each([
     // I-D22, IC1: the switch stops automations, not the inboxes — a comment and an edit are kept.
     ['the automation switch off', { isAutomationEnabled: false }],

@@ -242,6 +242,48 @@ function featureProblem({
 }
 
 /**
+ * The `409 automation_not_ready` refusal with one `errors[]` item per problem (AUQ1, P68) — go-live's
+ * answer, and a live save's when it breaks an account check (fix B-01).
+ */
+function automationNotReadyError(problems: readonly AutomationProblem[]): ConflictError {
+  return new ConflictError('errors:automationNotReady', { count: problems.length })
+    .withReason('automation_not_ready')
+    .withFields(monthLimitRefusalFields(problems))
+    .withErrorItems(
+      problems.map((item) => ({
+        field: item.field,
+        reason: item.reason,
+        messageKey: item.messageKey,
+        ...(item.messageParams === undefined ? {} : { messageParams: item.messageParams }),
+      })),
+    );
+}
+
+/**
+ * The parts a save adds against the stored automation (fix B-01, P-D8): the steps, message kinds
+ * and features not on before, and whether the way to start changed.
+ */
+function listAddedFeatureParts({
+  stored,
+  merged,
+}: {
+  stored: AutomationWritableFields;
+  merged: AutomationWritableFields;
+}): { parts: ReturnType<typeof listAutomationFeatureParts>; isTriggerTypeChanged: boolean } {
+  const before = listAutomationFeatureParts(stored);
+  const after = listAutomationFeatureParts(merged);
+  return {
+    parts: {
+      triggerType: after.triggerType,
+      steps: after.steps.filter((step) => !before.steps.includes(step)),
+      messageKinds: after.messageKinds.filter((kind) => !before.messageKinds.includes(kind)),
+      features: after.features.filter((feature) => !before.features.includes(feature)),
+    },
+    isTriggerTypeChanged: before.triggerType !== after.triggerType,
+  };
+}
+
+/**
  * The go-live refusal's top-level fields (change-instagram-ux-polish ML3): `resets_on` when the
  * list names `month_limit_reached` — the same date its message names — else none.
  */
@@ -285,9 +327,9 @@ function isReplyStepChanged({
  *   (`403 plan_lacks_feature`); go-live adds the account, month, feature (1B's one check — AU34),
  *   file, starter-total, ref-code and catch-all checks. Warnings (a shared keyword, a private account
  *   on a comment kind) never refuse.
- * - **Lock order (4.A.10):** go-live locks the account row first (the starter-question count), then
- *   the automation; edits, actions and the delete lock the automation `FOR UPDATE`; the run engine
- *   holds it `FOR KEY SHARE` (D47).
+ * - **Lock order (4.A.10):** go-live and an edit lock the account row first (the account checks —
+ *   the starter-question count, one catch-all; fix B-01), then the automation; actions and the
+ *   delete lock the automation `FOR UPDATE`; the run engine holds it `FOR KEY SHARE` (D47).
  * - **The delete (AU16):** soft delete, every registered open-run cancel step and each channel's
  *   waiting-message cancel (when wired) in one transaction.
  * - **After commit:** a starter-question automation's go-live, pause, delete or question change
@@ -477,10 +519,13 @@ export class AutomationService {
    *
    * @remarks
    * Algorithm — one unit: the team check; the organization's `AUTOMATION_NEXT_POST` advisory lock
-   * (linking's, so a save and a link take turns — launch D26); the row locked `FOR UPDATE`; `expected_updated_at`
+   * (linking's, so a save and a link take turns — launch D26); the channel account, then the row,
+   * locked `FOR UPDATE` (go-live's order, fix B-01); `expected_updated_at`
    * (`409 record_changed`); a way to start only inside its group (`400 trigger_type`); a linked "next
    * post"'s target is fixed (`409 next_post_already_linked`); the merge; for a `live` or `paused` one
-   * the content checks (`400`) and no PRO part turned on that the plan lacks (`403`); the ref code
+   * the content checks (`400`) and no PRO part turned on that the plan lacks (`403`); for a `live`
+   * one go-live's account checks for what the save changes — one catch-all, the starter questions'
+   * total and repeats, the feature check on added parts (`409 automation_not_ready`, fix B-01); the ref code
    * free; the write (a fixed text clears a `bad_text` stop); a reply-step change empties the box;
    * the waiting messages of the channel's removed steps end through its sending port (when wired).
    * Failure modes: as above. Side effects: the row, the reply state; the sync after commit.
@@ -505,11 +550,11 @@ export class AutomationService {
           namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST,
           key: organization.id,
         });
-        const stored = await this.automationRepository.lockLiveByPublicId({
+        const { stored, account } = await this.lockAccountThenAutomation({
+          scope,
           organizationId: organization.id,
           automationPublicId,
         });
-        if (stored === null) throw automationNotFoundError();
         await assertRecordNotChangedSince({
           row: stored,
           expected: expectedUpdatedAt,
@@ -532,8 +577,14 @@ export class AutomationService {
         // One plan read for the save (change-plan-gates P24): the PRO-part check and the answer.
         const entitlement = await this.readEntitlement({ scope });
         if (isActive) {
-          assertNoContentProblems(listAutomationContentProblems(merged));
-          this.assertNoProFeatureTurnedOn({ entitlement, stored: storedFields, merged });
+          await this.assertActiveSaveAllowed({
+            scope,
+            organizationId: organization.id,
+            stored,
+            merged,
+            account,
+            entitlement,
+          });
         }
         merged.ref_code = await this.resolveRefCode({
           organizationId: organization.id,
@@ -609,6 +660,83 @@ export class AutomationService {
   }
 
   /**
+   * A save's locks after the next-post advisory lock: the channel account, then the automation —
+   * go-live's order (4.A.10), so a save and a go-live on one account take turns (fix B-01).
+   *
+   * @remarks
+   * Algorithm: the automation read unlocked for its account; the account locked `FOR UPDATE`; the
+   * automation locked `FOR UPDATE`. Failure modes: `404 automation_not_found`. Side effects: two
+   * row locks held to the end of the unit. Notes: the account is `null` only when absent, which an
+   * automation's foreign key rules out; the save then skips the account checks.
+   */
+  private async lockAccountThenAutomation({
+    scope,
+    organizationId,
+    automationPublicId,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    automationPublicId: string;
+  }): Promise<{ stored: AutomationWithAccountRow; account: AutomationChannelAccount | null }> {
+    const unlocked = await this.automationRepository.findLiveByPublicId({
+      organizationId,
+      automationPublicId,
+    });
+    if (unlocked === null) throw automationNotFoundError();
+    const account = await this.channelAccountPort.readAutomationAccount({
+      scope,
+      organizationId,
+      account: { channelAccountId: unlocked.channel_account_id },
+      isLocked: true,
+    });
+    const stored = await this.automationRepository.lockLiveByPublicId({
+      organizationId,
+      automationPublicId,
+    });
+    if (stored === null) throw automationNotFoundError();
+    return { stored, account };
+  }
+
+  /**
+   * A live or paused save's checks (AU12): the content checks (`400`), no PRO part turned on that
+   * the plan lacks (`403`), and for a live one go-live's account checks for what it changes
+   * (`409 automation_not_ready`, fix B-01).
+   *
+   * @remarks
+   * Algorithm: in that order; the first failing kind throws. Failure modes: as above. Side effects:
+   * none.
+   */
+  private async assertActiveSaveAllowed({
+    scope,
+    organizationId,
+    stored,
+    merged,
+    account,
+    entitlement,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    stored: AutomationWithAccountRow;
+    merged: AutomationWritableFields;
+    account: AutomationChannelAccount | null;
+    /** The save's one plan snapshot (P24). */
+    entitlement: EntitlementSnapshot;
+  }): Promise<void> {
+    assertNoContentProblems(listAutomationContentProblems(merged));
+    this.assertNoProFeatureTurnedOn({ entitlement, stored: toWritableFields(stored), merged });
+    if (stored.status !== 'live' || account === null) return;
+    const problems = await this.listLiveSaveAccountProblems({
+      scope,
+      organizationId,
+      stored,
+      merged,
+      account,
+      entitlement,
+    });
+    if (problems.length > 0) throw automationNotReadyError(problems);
+  }
+
+  /**
    * Goes live (route 32, AU13, D28, P2, P36) from `draft` or `paused`; a `live` one answers as it is
    * (a repeat, AU3).
    *
@@ -681,19 +809,7 @@ export class AutomationService {
           account,
           entitlement,
         });
-        if (problems.length > 0) {
-          throw new ConflictError('errors:automationNotReady', { count: problems.length })
-            .withReason('automation_not_ready')
-            .withFields(monthLimitRefusalFields(problems))
-            .withErrorItems(
-              problems.map((item) => ({
-                field: item.field,
-                reason: item.reason,
-                messageKey: item.messageKey,
-                ...(item.messageParams === undefined ? {} : { messageParams: item.messageParams }),
-              })),
-            );
-        }
+        if (problems.length > 0) throw automationNotReadyError(problems);
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
         const row = await this.automationRepository.changeState({
@@ -1344,22 +1460,103 @@ export class AutomationService {
         });
       }
     }
-    if (AUTOMATION_CATCH_ALL_TRIGGER_TYPES.includes(fields.trigger_type)) {
-      const other = await this.automationRepository.findOtherLiveOfTriggerType({
-        ...key,
-        triggerType: fields.trigger_type,
-      });
-      if (other !== null) {
-        problems.push({
-          field: 'trigger_type',
-          reason: 'catch_all_taken',
-          messageKey: 'errors:automationProblems.catch_all_taken',
-          messageParams: { name: other.name },
-        });
-      }
-    }
+    problems.push(...(await this.listCatchAllProblems({ key, fields })));
     problems.push(...(await this.listMessageFileProblems({ scope, fields })));
     return problems;
+  }
+
+  /**
+   * A live save's account checks (fix B-01): go-live's account-wide checks for what the save
+   * changes, so a save cannot reach a state go-live refuses.
+   *
+   * @remarks
+   * Algorithm: the catch-all check when the way to start moves into a catch-all one; the
+   * starter-question checks when the questions change; the one feature check on the parts the save
+   * adds (a way-to-start item only when it changed) — all listed together. Called with the account
+   * locked before the automation, so a concurrent save or go-live waits.
+   * Failure modes: none of its own; the caller throws `409 automation_not_ready`.
+   * Side effects: none.
+   * Notes: the account-connected, month-limit, ref-code and file checks are go-live's alone — a
+   * paused one's resume is go-live (P-D6).
+   */
+  private async listLiveSaveAccountProblems({
+    scope,
+    organizationId,
+    stored,
+    merged,
+    account,
+    entitlement,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    stored: AutomationWithAccountRow;
+    merged: AutomationWritableFields;
+    account: AutomationChannelAccount;
+    /** The save's one plan snapshot (P24). */
+    entitlement: EntitlementSnapshot;
+  }): Promise<AutomationProblem[]> {
+    const storedFields = toWritableFields(stored);
+    const key = {
+      organizationId,
+      channelAccountId: stored.channel_account_id,
+      excludedAutomationId: stored.id,
+    };
+    const problems: AutomationProblem[] = [];
+    const { parts, isTriggerTypeChanged } = listAddedFeatureParts({
+      stored: storedFields,
+      merged,
+    });
+    if (
+      isTriggerTypeChanged ||
+      parts.steps.length > 0 ||
+      parts.messageKinds.length > 0 ||
+      parts.features.length > 0
+    ) {
+      const featureProblems = await this.channelAccountPort.listChannelAccountAutomationProblems({
+        scope,
+        organizationId,
+        channelAccountId: account.id,
+        channel: account.channel,
+        parts,
+        entitlement,
+      });
+      problems.push(
+        ...featureProblems
+          .filter((item) => isTriggerTypeChanged || item.kind !== 'trigger_type')
+          .map((item) => featureProblem(item)),
+      );
+    }
+    if (this.isStarterQuestionChange({ stored: storedFields, merged })) {
+      problems.push(...(await this.listStarterQuestionProblems({ key, fields: merged })));
+    }
+    if (isTriggerTypeChanged) {
+      problems.push(...(await this.listCatchAllProblems({ key, fields: merged })));
+    }
+    return problems;
+  }
+
+  /** Go-live's catch-all check (AU13): one live `first_message` and one `default_reply` per account. */
+  private async listCatchAllProblems({
+    key,
+    fields,
+  }: {
+    key: AutomationAccountKey;
+    fields: AutomationWritableFields;
+  }): Promise<AutomationProblem[]> {
+    if (!AUTOMATION_CATCH_ALL_TRIGGER_TYPES.includes(fields.trigger_type)) return [];
+    const other = await this.automationRepository.findOtherLiveOfTriggerType({
+      ...key,
+      triggerType: fields.trigger_type,
+    });
+    if (other === null) return [];
+    return [
+      {
+        field: 'trigger_type',
+        reason: 'catch_all_taken',
+        messageKey: 'errors:automationProblems.catch_all_taken',
+        messageParams: { name: other.name },
+      },
+    ];
   }
 
   /**

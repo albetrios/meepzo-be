@@ -742,6 +742,101 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe("route 30 — a live save keeps go-live's account checks (fix B-01)", () => {
+    const steps = { messages: [{ kind: 'text', wait_minutes: 0, text: 'Hi' }] };
+
+    it('refuses turning a live automation into a second catch-all on the account and saves nothing', async () => {
+      const catchAll = await createDraft({
+        trigger_type: 'default_reply',
+        default_reply_mode: 'every_time',
+        name: 'Fallback',
+        steps,
+      });
+      expect((await goLive(catchAll)).statusCode).toBe(200);
+      const keyword = await createDraft({ trigger_type: 'dm_keyword', keywords: ['price'], steps });
+      expect((await goLive(keyword)).statusCode).toBe(200);
+      const refused = await edit({
+        automationPublicId: keyword,
+        body: { trigger_type: 'default_reply', default_reply_mode: 'every_time' },
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(errorOf(refused).reason).toBe('automation_not_ready');
+      expect(problemsOf(refused)).toEqual(['trigger_type: catch_all_taken']);
+      expect((await readAutomationRow(keyword))?.trigger_type).toBe('dm_keyword');
+    });
+
+    it('refuses raising the live starter questions over 4 on the account, or repeating one', async () => {
+      await usePlan(CREATOR_PLAN_FEATURES);
+      const first = await createDraft({
+        trigger_type: 'starter_question',
+        starter_questions: ['One?', 'Two?'],
+        steps,
+      });
+      expect((await goLive(first)).statusCode).toBe(200);
+      const second = await createDraft({
+        trigger_type: 'starter_question',
+        starter_questions: ['Three?', 'Four?'],
+        steps,
+      });
+      expect((await goLive(second)).statusCode).toBe(200);
+      const overLimit = await edit({
+        automationPublicId: second,
+        body: { starter_questions: ['Three?', 'Four?', 'Five?', 'Six?'] },
+      });
+      expect(overLimit.statusCode).toBe(409);
+      expect(problemsOf(overLimit)).toEqual(['starter_questions: starter_questions_over_limit']);
+      const repeated = await edit({
+        automationPublicId: second,
+        body: { starter_questions: ['Three?', ' one? '] },
+      });
+      expect(repeated.statusCode).toBe(409);
+      expect(problemsOf(repeated)).toEqual(['starter_questions: starter_question_repeated']);
+      expect((await readAutomationRow(second))?.starter_questions).toEqual(['Three?', 'Four?']);
+    });
+
+    it("refuses a live save that adds a part the account's feature check refuses", async () => {
+      const automationId = await createDraft();
+      await edit({ automationPublicId: automationId, body: { steps: completeAutomationSteps() } });
+      expect((await goLive(automationId)).statusCode).toBe(200);
+      const refused = await edit({
+        automationPublicId: automationId,
+        body: {
+          steps: completeAutomationSteps({
+            messages: [{ kind: 'cards', wait_minutes: 0, cards: [{ title: 'A', subtitle: 'B' }] }],
+          }),
+        },
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(errorOf(refused).reason).toBe('automation_not_ready');
+      expect(problemsOf(refused)).toEqual(['steps.messages: feature_not_offered']);
+      expect((await readAutomationRow(automationId))?.steps).toEqual(completeAutomationSteps());
+    });
+
+    it('still saves a live one that changes none of the account checks, and a paused one waits for go-live', async () => {
+      await usePlan(CREATOR_PLAN_FEATURES);
+      const catchAll = await createDraft({
+        trigger_type: 'default_reply',
+        default_reply_mode: 'every_time',
+        steps,
+      });
+      expect((await goLive(catchAll)).statusCode).toBe(200);
+      const renamed = await edit({ automationPublicId: catchAll, body: { name: 'Renamed' } });
+      expect(renamed.statusCode).toBe(200);
+      const keyword = await createDraft({ trigger_type: 'dm_keyword', keywords: ['price'], steps });
+      expect((await goLive(keyword)).statusCode).toBe(200);
+      expect(
+        (await action({ automationPublicId: keyword, name: 'pause', body: { mode: 'keep' } }))
+          .statusCode,
+      ).toBe(200);
+      const paused = await edit({
+        automationPublicId: keyword,
+        body: { trigger_type: 'default_reply', default_reply_mode: 'every_time' },
+      });
+      expect(paused.statusCode).toBe(200);
+      expect(problemsOf(await goLive(keyword))).toEqual(['trigger_type: catch_all_taken']);
+    });
+  });
+
   describe('routes 33 and 34 — pause and duplicate (AU14, AU15)', () => {
     it('pause keep, then cancel sets the cut-off; a draft cannot pause; go live again from paused (AC-6.15, AC-6.16)', async () => {
       const draft = await createDraft();

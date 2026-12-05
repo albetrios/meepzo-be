@@ -74,16 +74,21 @@ the read job at R41); the automation object shows the open one as `open_backfill
   sending through `app.channel-ports.ts`.
 - **Two levels (AU9):** a draft saves anything of the right shape; a live or paused row must pass the
   go-live CHECKs; a save of one also passes the content checks (`400`, one item per problem with its
-  `body.steps…` path) and may not turn a PRO part on (`403 plan_lacks_feature`).
+  `body.steps…` path) and may not turn a PRO part on (`403 plan_lacks_feature`). A save of a `live`
+  one also passes go-live's account checks for what it changes (fix B-01) — one live catch-all when
+  the way to start moves into one, the starter total and repeats when the questions change, the one
+  feature check on the parts it adds — as `409 automation_not_ready` with `errors[]`; a paused one's
+  resume is go-live, which runs them all.
 - **Go-live answers every problem at once (AUQ1):** `409 automation_not_ready` with `errors[]`
   (`field`, `reason`, `message`) — the account, the month limit, the content, the one feature check
   (`channel_lacks_feature`, `permission_not_granted`, `plan_lacks_feature`, `feature_not_offered`),
   the starter-question total (≤ 4 per account, counted under the account row's `FOR UPDATE`), the free
   ref code, one live catch-all, usable files. Warnings never refuse. The plan-ended `403` is route
   32's preHandler only (P10).
-- **Lock order (4.A.10):** go-live locks the account, then the automation; saves, actions and the
-  delete lock the automation `FOR UPDATE` after the organization's `AUTOMATION_NEXT_POST` advisory
-  lock (a save and a link take turns); the run engine holds it `FOR KEY SHARE` (D47).
+- **Lock order (4.A.10):** go-live and a save lock the account, then the automation (fix B-01 — a
+  save and a go-live on one account take turns); a save does so after the organization's
+  `AUTOMATION_NEXT_POST` advisory lock (a save and a link take turns); actions and the delete lock the
+  automation `FOR UPDATE` after that advisory lock; the run engine holds it `FOR KEY SHARE` (D47).
 - **Counts survive the runs (AU19):** 16 slot rows per automation, `+1` with an upsert; no run key.
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
@@ -114,7 +119,8 @@ once ROUTE row R40 wires it.
 
 - The `400`s of a draft's shape and a live save's content; `400 trigger_type` for a change across
   groups; `403 plan_lacks_feature`, `403 organization_read_only` (route 32); `404
-  automation_not_found`, `404 team_organization_required`; `409 automation_not_ready`,
+  automation_not_found`, `404 team_organization_required`; `409 automation_not_ready` (go-live, and a
+  live save that breaks an account check),
   `automation_ref_code_exists`, `instagram_not_connected`, `next_post_already_linked`,
   `record_changed`, `transition_not_allowed`; `422` on a personal organization's writes and a missing
   `X-Idempotency-Key` (routes 28, 34).

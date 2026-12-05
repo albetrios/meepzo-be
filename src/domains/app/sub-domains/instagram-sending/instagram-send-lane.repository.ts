@@ -240,7 +240,9 @@ export class InstagramSendLaneRepository {
    * Starts an error stop on these lanes (SN5, SN12): only where the lane has no stop or a stop no
    * stronger than this one (a stronger stop wins). A lane mid-turn keeps its lease — the stop holds
    * from its next turn; any other lane is `stopped` with no next run. The same group again counts
-   * up `stop_count`; another group starts it at 1. Returns the lanes it changed.
+   * up `stop_count`; another group starts it at 1. Returns the lanes it changed, in the order
+   * `lanes` names them — `UPDATE … RETURNING` has no row order, and the caller writes one history
+   * row per returned lane, so the history ids follow this order.
    */
   async startStop({
     lanes,
@@ -274,7 +276,9 @@ export class InstagramSendLaneRepository {
         ),
       )
       .returning({ lane: instagram_send_lanes.lane });
-    return rows.map((row) => row.lane as InstagramSendLane);
+    return rows
+      .map((row) => row.lane as InstagramSendLane)
+      .sort((left, right) => lanes.indexOf(left) - lanes.indexOf(right));
   }
 
   /**

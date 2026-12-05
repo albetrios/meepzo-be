@@ -18,6 +18,7 @@ import {
   AUTOMATION_RUN_OPEN_STATUSES,
   AUTOMATION_RUN_STATUSES,
   type AutomationRunCancelReason,
+  type AutomationRunStep,
   type AutomationRunWaitingFor,
 } from './automation-run.constants.js';
 import { automation_runs } from './automation-run.schema.js';
@@ -309,6 +310,35 @@ export class AutomationRunRepository {
         asc(automation_runs.waiting_since_at),
         asc(automation_runs.id),
       )
+      .for('update');
+  }
+
+  /**
+   * The contact's `running` runs held at one of `steps`, locked `FOR UPDATE`, oldest first — a run
+   * whose question is out or being sent, its send result not yet saved (an early answer keeps on it,
+   * fix-early-question-answer).
+   */
+  async lockRunningRunsOfContactAt({
+    organizationId,
+    contactId,
+    steps,
+  }: {
+    organizationId: number;
+    contactId: number;
+    steps: readonly AutomationRunStep[];
+  }): Promise<AutomationRunRow[]> {
+    return this.db()
+      .select()
+      .from(automation_runs)
+      .where(
+        and(
+          eq(automation_runs.organization_id, organizationId),
+          eq(automation_runs.contact_id, contactId),
+          eq(automation_runs.status, 'running'),
+          inArray(automation_runs.current_step, [...steps]),
+        ),
+      )
+      .orderBy(asc(automation_runs.last_step_at), asc(automation_runs.id))
       .for('update');
   }
 

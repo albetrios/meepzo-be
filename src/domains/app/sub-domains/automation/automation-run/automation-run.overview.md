@@ -103,9 +103,18 @@ reader (the contact's "what happened").
   waiting. A tap while the check after her tap is pending, or a second early tap, is `tap_already_kept`;
   with no ask out yet it stays `run_not_waiting`. A new ask after a "not following" check waits for a
   new tap.
-- **An `unknown` result with a kept tap** (fix-loose-ends R5): a button tap proves its message
-  reached her, so a hello or follow result `unknown` with her tap already kept goes on as `sent` —
-  never a wait for `any` with a tap she already gave.
+- **An email or phone answer that overtakes its question's result** (fix-early-question-answer): when
+  no waiting run takes her message and her run is still `running` at `email_collect` / `phone_collect`
+  (the ask out or being sent, its result not yet saved), a valid answer is taken at once as the
+  waiting path takes it (her contact, `email_received` / `phone_received`, the day count, the log) and
+  the ask it answers is kept in `version_numbers.email_answered_ask` / `phone_answered_ask`
+  (`answer_kept`); the ask's `sent` result then goes on to the next stage instead of waiting. Invalid
+  text is not kept (no ask again for text that may predate the question); a second early message for
+  the same ask is not kept; a new ask after a wrong answer starts afresh.
+- **An `unknown` result with a kept tap or answer** (fix-loose-ends R5, fix-early-question-answer): a
+  button tap or her answer proves its message reached her, so a hello, follow, email or phone result
+  `unknown` with her input already kept goes on as `sent` — never a wait for `any` with an input she
+  already gave.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
 - **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended

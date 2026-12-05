@@ -389,6 +389,22 @@ function isFollowAskTapped(versions: AutomationRunRow['version_numbers']): boole
 }
 
 /**
+ * Whether her early answer was kept for the email or phone ask now out (fix-early-question-answer
+ * P-D1, P-D3): `email_answered_ask` / `phone_answered_ask` equals the ask count.
+ */
+function isQuestionAnswerKept({
+  versions,
+  part,
+}: {
+  versions: AutomationRunRow['version_numbers'];
+  part: 'email' | 'phone';
+}): boolean {
+  const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
+  const answered = part === 'email' ? versions.email_answered_ask : versions.phone_answered_ask;
+  return asks > 0 && answered === asks;
+}
+
+/**
  * Whether a skip reason is the 7-day expiry's (WC-15): plain `expired`, or `plan_downgrade` — the
  * message's own reason behind a move down's stop (P265); its run ends as for `expired` (P266).
  */
@@ -1855,11 +1871,12 @@ export class AutomationRunService {
   }
 
   /**
-   * Whether her tap was already kept for the blocking message a result names (P263, P264): the
-   * hello's `hello_tapped` event, or the follow ask now out tapped. A button tap proves its message
-   * reached her, so an `unknown` result with a kept tap goes on as `sent` (fix-loose-ends R5).
+   * Whether her tap or answer was already kept for the blocking message a result names (P263,
+   * P264, fix-early-question-answer P-D1): the hello's `hello_tapped` event, the follow ask now out
+   * tapped, or the email / phone ask now out answered. Her tap or answer proves the message reached
+   * her, so an `unknown` result with one kept goes on as `sent` (fix-loose-ends R5).
    */
-  private async isTapKeptFor({
+  private async isInputKeptFor({
     unit,
     run,
     step,
@@ -1870,6 +1887,9 @@ export class AutomationRunService {
   }): Promise<boolean> {
     if (step === 'hello') return (await this.findHelloTap({ unit, run })) !== null;
     if (step === 'follow') return isFollowAskTapped(run.version_numbers);
+    if (step === 'email' || step === 'phone') {
+      return isQuestionAnswerKept({ versions: run.version_numbers, part: step });
+    }
     return false;
   }
 
@@ -1939,7 +1959,8 @@ export class AutomationRunService {
 
   /**
    * Her text answers her waiting run (plan §4.3 level 1): an email, a phone, the hello's tap as
-   * typed text, or `any`. `null` when no run of hers waits for a message.
+   * typed text, or `any`; with none waiting, an email or phone answer that overtakes its question's
+   * send result is kept ({@link keepEarlyQuestionAnswer}). `null` when no run of hers takes it.
    */
   private async answerWaitingRun({
     unit,
@@ -1974,6 +1995,64 @@ export class AutomationRunService {
         default:
           continue;
       }
+    }
+    return this.keepEarlyQuestionAnswer({ unit, input });
+  }
+
+  /**
+   * Her email or phone answer taken in while her run is still `running` at that question — the ask
+   * is out or being sent, its send result not yet saved (fix-early-question-answer P-D1, TB-38): a
+   * valid answer is taken now as the waiting path takes it (her contact, the `email_received` /
+   * `phone_received` event, the day count, the log) and the ask it answers is kept on the run
+   * (`email_answered_ask` / `phone_answered_ask`); the question's result then goes on from it, once
+   * ({@link moveOnAfterSent}). `null` — the message goes on as before — when no run of hers is held
+   * at a question, that ask is already answered (P-D3) or the text is not a valid answer (P-D2: no
+   * ask again for text that may predate the question).
+   */
+  private async keepEarlyQuestionAnswer({
+    unit,
+    input,
+  }: {
+    unit: AutomationRunEventUnit;
+    input: AutomationDirectMessageInput;
+  }): Promise<AutomationRunHandlingResult | null> {
+    const held = await unit.runs.lockRunningRunsOfContactAt({
+      organizationId: unit.organizationId,
+      contactId: unit.contact.id,
+      steps: ['email_collect', 'phone_collect'],
+    });
+    for (const run of held) {
+      const automation = await unit.automations.findByIdIncludingDeleted({
+        organizationId: unit.organizationId,
+        automationId: run.automation_id,
+      });
+      if (automation === null || automation.deleted_at !== null) continue;
+      if (automation.channel_account_id !== unit.channelAccountId) continue;
+      const part = run.current_step === 'email_collect' ? 'email' : 'phone';
+      if (isQuestionAnswerKept({ versions: run.version_numbers, part })) continue;
+      if (
+        questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement }) === null
+      ) {
+        continue;
+      }
+      const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
+      if (saved === null) return ignoredResult('contact_deleted');
+      if (saved.outcome === 'invalid') continue;
+      const marked = await this.markMovedByEvent({ unit, run });
+      const versions = marked.version_numbers;
+      const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
+      const kept =
+        (await unit.runs.update({
+          ...runKeyOf({ organizationId: unit.organizationId, run }),
+          changes: {
+            version_numbers: {
+              ...versions,
+              [part === 'email' ? 'email_answered_ask' : 'phone_answered_ask']: asks,
+            },
+          },
+        })) ?? marked;
+      await this.recordAcceptedAnswer({ unit, run: kept, part, answer: answer ?? '' });
+      return handlingResult({ outcome: 'answer_kept', runPublicIds: [run.public_id] });
     }
     return null;
   }
@@ -2990,7 +3069,7 @@ export class AutomationRunService {
           last_step_at: unit.now,
         },
       })) ?? run;
-    if (result === 'unknown' && !(await this.isTapKeptFor({ unit, run, step }))) {
+    if (result === 'unknown' && !(await this.isInputKeptFor({ unit, run, step }))) {
       // Never sent again by itself: her next message or tap may send it once more (D17, AU25).
       const logStep = COMMENT_LOG_STEP_OF_RUN_STEP[run.current_step as AutomationRunStep];
       await this.waitFor({
@@ -3089,7 +3168,7 @@ export class AutomationRunService {
     });
   }
 
-  /** A blocking step `sent`: the hello waits for her tap (a nudge when she messaged first), a question for her answer, a list message moves on. */
+  /** A blocking step `sent`: the hello waits for her tap (a nudge when she messaged first), a question for her answer (or goes on from her kept answer), a list message moves on. */
   private async moveOnAfterSent({
     unit,
     run,
@@ -3125,6 +3204,16 @@ export class AutomationRunService {
         return;
       case 'email':
       case 'phone':
+        if (isQuestionAnswerKept({ versions: run.version_numbers, part: step })) {
+          // Her answer came before this result (fix-early-question-answer): on now, once — no wait.
+          await this.proceed({
+            unit,
+            run,
+            automation,
+            from: step === 'email' ? 'phone' : 'messages',
+          });
+          return;
+        }
         await this.waitFor({
           unit,
           run,

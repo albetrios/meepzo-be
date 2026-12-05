@@ -139,6 +139,43 @@ describe('automation-run repositories (database)', () => {
     ]);
   });
 
+  it('locks her `running` runs held at the given steps only (fix-early-question-answer)', async () => {
+    const atEmail = await insertAutomationRun({
+      organizationId: organization.id,
+      automationId,
+      contactId,
+      status: 'running',
+      current_step: 'email_collect',
+      waiting_for: null,
+      waiting_since_at: null,
+    });
+    // Not taken: waiting at the email, running at another step.
+    await insertAutomationRun({
+      organizationId: organization.id,
+      automationId,
+      contactId,
+      isOpenKeyLeftOut: true,
+    });
+    await insertAutomationRun({
+      organizationId: organization.id,
+      automationId,
+      contactId,
+      isOpenKeyLeftOut: true,
+      status: 'running',
+      current_step: 'messages',
+      waiting_for: null,
+      waiting_since_at: null,
+    });
+    const locked = await inJob((databaseHandle) =>
+      createWorkerAutomationRunRepository(databaseHandle).lockRunningRunsOfContactAt({
+        organizationId: organization.id,
+        contactId,
+        steps: ['email_collect', 'phone_collect'],
+      }),
+    );
+    expect(locked.map((run) => run.id)).toEqual([atEmail.id]);
+  });
+
   it('a cancel answers its runs with their start months, and their keys go with deleteForRuns', async () => {
     const run = await insertAutomationRun({
       organizationId: organization.id,

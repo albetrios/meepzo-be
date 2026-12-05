@@ -1229,6 +1229,142 @@ describe('AutomationRunService (database, recording sending port)', () => {
     expect((await readRunRow(run!.id))?.status).toBe('running');
   });
 
+  describe('an email or phone answer that overtakes its question’s send result (fix-early-question-answer)', () => {
+    /** A DM run whose first step is the email ask (and, when asked, the phone ask): its result pending. */
+    async function runAtEmailQuestion(extra: Partial<AutomationSteps> = {}) {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          email: { on: true, wordings: ['Your email?', 'Drop your email'] },
+          ...extra,
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      expect(run).toMatchObject({ status: 'running', current_step: 'email_collect' });
+      expect(port.steps()).toEqual(['email']);
+      return run!;
+    }
+
+    const emailReceivedCount = async (runId: number) =>
+      (await readRunEventTrail(runId)).filter((entry) => entry === 'email_received:-').length;
+
+    it('AC-1: her email between the ask’s send and its saved result is kept, then applied once by the `sent` result', async () => {
+      const run = await runAtEmailQuestion();
+
+      // TB-38: her answer is taken in before the ask's `sent` result is saved.
+      expect(await directMessage('jordan@example.com')).toMatchObject({
+        outcome: 'answer_kept',
+        runPublicIds: [run.public_id],
+      });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'email_collect',
+        version_numbers: expect.objectContaining({ email_asks: 1, email_answered_ask: 1 }),
+      });
+      expect((await freshContact()).email).toBe('jordan@example.com');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+
+      // A second early message for the same ask keeps nothing more.
+      expect((await directMessage('other@example.com')).outcome).not.toBe('answer_kept');
+      expect((await freshContact()).email).toBe('jordan@example.com');
+
+      // The late result: the run goes on from her answer — no wait for `email`, no second ask.
+      await report('email', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+        waiting_for: null,
+      });
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+      // A repeat of the result does nothing more.
+      await report('email', 'sent');
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+
+      await report('messages', 'sent');
+      expect((await readRunRow(run.id))?.status).toBe('completed');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-1: a retried early answer is `already_handled` — never kept twice', async () => {
+      const run = await runAtEmailQuestion();
+      const answer = {
+        scope: scope(),
+        channelAccountPublicId: account.public_id,
+        event: event(`message:m_${nextInstagramObjectId()}`),
+        kind: 'message' as const,
+        text: 'jordan@example.com',
+        quickReplyPayload: null,
+        attachmentEmail: null,
+      };
+      expect(
+        (await service.handleDirectMessage({ ...answer, contact: await freshContact() })).outcome,
+      ).toBe('answer_kept');
+      expect(
+        (await service.handleDirectMessage({ ...answer, contact: await freshContact() })).outcome,
+      ).toBe('already_handled');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-2: an early phone answer is kept, and an `unknown` ask result goes on as `sent` — her answer proves it arrived', async () => {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          phone: { on: true, wordings: ['Phone?'] },
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      expect(run).toMatchObject({ status: 'running', current_step: 'phone_collect' });
+
+      expect((await directMessage('+14155550123')).outcome).toBe('answer_kept');
+      expect((await freshContact()).phone).toBe('+14155550123');
+
+      await report('phone', 'unknown');
+      const moved = await readRunRow(run!.id);
+      expect(moved?.waiting_for).toBeNull();
+      expect(moved?.current_step).toBe('messages');
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect(
+        (await readRunEventTrail(run!.id)).filter((entry) => entry === 'phone_received:-'),
+      ).toHaveLength(1);
+    });
+
+    it('AC-3: invalid early text is not kept — the ask’s result then waits for her email as before', async () => {
+      const run = await runAtEmailQuestion();
+      expect((await directMessage('ok thanks')).outcome).toBe('nothing_matched');
+      expect((await readRunRow(run.id))?.version_numbers).not.toHaveProperty('email_answered_ask');
+
+      await report('email', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'email' });
+      expect(port.steps()).toEqual(['email']);
+      // The waiting path is unchanged.
+      expect((await directMessage('jordan@example.com')).outcome).toBe('run_continued');
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-3: after a wrong answer the ask goes again — her email before that ask’s result is kept for the new ask', async () => {
+      const run = await runAtEmailQuestion();
+      await report('email', 'sent');
+      expect((await directMessage('not an email')).outcome).toBe('answer_invalid');
+      expect(port.steps()).toEqual(['email', 'email']);
+
+      expect((await directMessage('jordan@example.com')).outcome).toBe('answer_kept');
+      expect((await readRunRow(run.id))?.version_numbers).toMatchObject({
+        email_asks: 2,
+        email_answered_ask: 2,
+      });
+      await report('email', 'sent');
+      expect(port.steps()).toEqual(['email', 'email', 'messages#1']);
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+  });
+
   describe('a late proof after an `unknown` (fix-late-send-proof)', () => {
     it('B1 (AC-1): the last list message proved `sent` late moves the run waiting for `any` on — it completes', async () => {
       await liveAutomation({

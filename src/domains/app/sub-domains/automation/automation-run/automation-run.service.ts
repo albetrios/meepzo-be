@@ -377,6 +377,12 @@ function describeFailure({ step, reason }: { step: string; reason: string | null
   return `${step}:${reason ?? 'failed'}`.slice(0, AUTOMATION_RUN_ERROR_MESSAGE_MAX_LENGTH);
 }
 
+/** The question a run step asks (`email_collect` → `email`, `phone_collect` → `phone`); others none. */
+const QUESTION_PART_OF_STEP: Partial<Record<AutomationRunStep, 'email' | 'phone'>> = {
+  email_collect: 'email',
+  phone_collect: 'phone',
+};
+
 /** The run's key as its statements name it. */
 function runKeyOf({ organizationId, run }: { organizationId: number; run: AutomationRunRow }) {
   return { organizationId, runId: run.id, runStartedAt: run.started_at };
@@ -1959,8 +1965,10 @@ export class AutomationRunService {
 
   /**
    * Her text answers her waiting run (plan §4.3 level 1): an email, a phone, the hello's tap as
-   * typed text, or `any`; with none waiting, an email or phone answer that overtakes its question's
-   * send result is kept ({@link keepEarlyQuestionAnswer}). `null` when no run of hers takes it.
+   * typed text, or `any` — at a question first read as its answer ({@link takeAnswerAfterUnknownAsk}),
+   * else the step once more (D17); with none waiting, an email or phone answer that overtakes its
+   * question's send result is kept ({@link keepEarlyQuestionAnswer}). `null` when no run of hers
+   * takes it.
    */
   private async answerWaitingRun({
     unit,
@@ -1989,14 +1997,50 @@ export class AutomationRunService {
         case 'opening_message_button':
           await this.takeHelloAnswer({ unit, run, automation, isTap: false });
           return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
-        case 'any':
+        case 'any': {
+          // At a question, her valid answer proves it reached her (fix-unknown-question-reask B6).
+          const answered = await this.takeAnswerAfterUnknownAsk({ unit, run, automation, input });
+          if (answered !== null) return answered;
           await this.sendPendingStepAgain({ unit, run, automation });
           return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
+        }
         default:
           continue;
       }
     }
     return this.keepEarlyQuestionAnswer({ unit, input });
+  }
+
+  /**
+   * Her message while her run waits for `any` after its email or phone question ended `unknown`
+   * (D17; fix-unknown-question-reask B6, TB-39): a valid answer proves the question reached her, so
+   * it is taken as the waiting path takes it (her contact, `email_received` / `phone_received`, the
+   * day count, the log) and the run goes on — the question is not asked again and her answer is not
+   * lost. `null` — the D17 re-ask, unchanged — when the run is held at another step, the question is
+   * off, or the text is not a valid answer.
+   */
+  private async takeAnswerAfterUnknownAsk({
+    unit,
+    run,
+    automation,
+    input,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+    automation: AutomationRow;
+    input: AutomationDirectMessageInput;
+  }): Promise<AutomationRunHandlingResult | null> {
+    const part = QUESTION_PART_OF_STEP[run.current_step as AutomationRunStep];
+    if (part === undefined) return null;
+    if (questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement }) === null) {
+      return null;
+    }
+    const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
+    if (saved === null) return ignoredResult('contact_deleted');
+    if (saved.outcome === 'invalid') return null;
+    await this.recordAcceptedAnswer({ unit, run, part, answer: answer ?? '' });
+    await this.proceed({ unit, run, automation, from: part === 'email' ? 'phone' : 'messages' });
+    return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
   }
 
   /**

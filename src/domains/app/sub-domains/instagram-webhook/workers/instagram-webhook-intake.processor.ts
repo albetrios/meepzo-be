@@ -1379,8 +1379,9 @@ async function runEventTransaction({
 
 /**
  * The account's own message (an echo) inside the event's unit (WH10, CV4): our send whose Meta id
- * was not saved yet becomes `sent`; else the owner typed it in the Instagram app and the team inbox
- * keeps it as the account's own message.
+ * was not saved yet becomes `sent` — also one her next action re-opened to `waiting` before this echo
+ * came (fix-unknown-question-reask B5); else the owner typed it in the Instagram app and the team
+ * inbox keeps it as the account's own message.
  *
  * @remarks
  * Algorithm: match the echo with the account's recent sends (with the fence on, fix-dm-engine-hardening

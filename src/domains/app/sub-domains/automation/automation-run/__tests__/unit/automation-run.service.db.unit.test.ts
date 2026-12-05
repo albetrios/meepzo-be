@@ -1428,6 +1428,80 @@ describe('AutomationRunService (database, recording sending port)', () => {
     });
   });
 
+  describe('her answer while the run waits for `any` after an `unknown` question (fix-unknown-question-reask B6)', () => {
+    /** A DM run whose first step is the `part` ask, its send ended `unknown`: the run waits for `any`. */
+    async function runWaitingAfterUnknownAsk(part: 'email' | 'phone') {
+      const question = { on: true, wordings: ['Your answer?', 'Drop your answer'] };
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          ...(part === 'email' ? { email: question } : { phone: question }),
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report(part, 'unknown');
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(port.steps()).toEqual([part]);
+      return run!;
+    }
+
+    const receivedCount = async (runId: number, part: 'email' | 'phone') =>
+      (await readRunEventTrail(runId)).filter((entry) => entry === `${part}_received:-`).length;
+
+    it('AC-1 (TB-39): her valid phone is taken as the answer — the question is not asked again; its late `sent` changes nothing', async () => {
+      const run = await runWaitingAfterUnknownAsk('phone');
+
+      // The question reached her after all: her answer comes before its echo.
+      expect(await directMessage('+14155550123')).toMatchObject({
+        outcome: 'run_continued',
+        runPublicIds: [run.public_id],
+      });
+      expect((await freshContact()).phone).toBe('+14155550123');
+      expect(await receivedCount(run.id, 'phone')).toBe(1);
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+        waiting_for: null,
+        version_numbers: expect.objectContaining({ phone_asks: 1 }),
+      });
+
+      // Its echo then proves the question `sent`: the run, already past it, does not move.
+      await report('phone', 'sent');
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect((await readRunRow(run.id))?.current_step).toBe('messages');
+
+      await report('messages', 'sent');
+      expect((await readRunRow(run.id))?.status).toBe('completed');
+      expect(await receivedCount(run.id, 'phone')).toBe(1);
+    });
+
+    it('AC-1: her valid email is taken the same way', async () => {
+      const run = await runWaitingAfterUnknownAsk('email');
+
+      expect((await directMessage('jordan@example.com')).outcome).toBe('run_continued');
+      expect((await freshContact()).email).toBe('jordan@example.com');
+      expect(await receivedCount(run.id, 'email')).toBe(1);
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+    });
+
+    it('AC-2: invalid text while waiting for `any` asks the question again, as before (D17)', async () => {
+      const run = await runWaitingAfterUnknownAsk('phone');
+
+      expect((await directMessage('what was that?')).outcome).toBe('run_continued');
+      expect(port.steps()).toEqual(['phone', 'phone']);
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'phone_collect',
+        version_numbers: expect.objectContaining({ phone_asks: 2 }),
+      });
+      expect(await receivedCount(run.id, 'phone')).toBe(0);
+    });
+  });
+
   it('a move down skips the email and phone asks, and a waiting email run moves on (AU26, D57)', async () => {
     planSwitches = {};
     await liveAutomation({

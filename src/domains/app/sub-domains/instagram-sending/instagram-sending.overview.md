@@ -238,7 +238,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   message `sent` (the intake calls it, R38) — and, like every late proof, reports it to its run, the broadcast
   recipient, her thread and `dms_sent` once (fix-instagram-automation-test-run SN4). A run waiting for `any` at that
   step moves on, so her tap is never taken as a reason to send it again (fix-late-send-proof B1, B2). An echo is
-  matched within its window counted back from the echo's own time, not when the intake takes it (B3). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
+  matched within its window counted back from the echo's own time, not when the intake takes it (B3). A late echo of a step her next action re-opened to `waiting` settles that row `sent` — the re-ask is not sent and the echo is never an owner message (fix-unknown-question-reask B5). "Seen" after a reply is not sent (P36 keeps `mark_seen` off, P412).
 - `instagram-broadcast-lane.service.ts` — `InstagramBroadcastLaneRules` (R45, WC-8): broadcast messages (PRO) one per
   box of the broadcast hour limit (600, ≤ 2,000; 3600 ÷ limit, a random second, ≥ 1.5 s apart, ×2 at half speed or
   Meta's 80 %), her window closing soonest first across the account's broadcasts, at most 5 picks a turn. Checks

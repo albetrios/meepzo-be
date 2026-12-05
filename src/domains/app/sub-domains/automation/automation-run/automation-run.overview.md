@@ -115,6 +115,12 @@ reader (the contact's "what happened").
   button tap or her answer proves its message reached her, so a hello, follow, email or phone result
   `unknown` with her input already kept goes on as `sent` — never a wait for `any` with an input she
   already gave.
+- **Her answer at the wait for `any` after an `unknown` question** (fix-unknown-question-reask B6): when the
+  run waits for `any` held at `email_collect` / `phone_collect` (that question on), her message is first read
+  as the question's answer with the usual check; a valid answer proves the question reached her and is taken as
+  the waiting path takes it (her contact, `email_received` / `phone_received`, the day count, the log), and the
+  run goes on — the question is not asked again (TB-39). Invalid text keeps the D17 re-ask; the question's late
+  `sent` then finds the run past that step and changes nothing.
 - **PRO at run time** (AU26, D57): without the plan's switch the email and phone asks are skipped,
   "Reply like a person" works as off, only version 1 is picked.
 - **One end path** (fix-dm-engine-hardening AU1, F31): `endRun` is the only writer of a run's ended

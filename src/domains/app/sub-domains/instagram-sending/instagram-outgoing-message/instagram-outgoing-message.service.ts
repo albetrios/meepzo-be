@@ -848,8 +848,11 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    * id and is reported proved sent — its run, or its broadcast recipient, and her conversation
    * (fix-instagram-automation-test-run SN4) — (`confirmed`); exactly one `sent` without an id (her
    * tap proved it first and reported it) → the echo's id written, nothing reported again
-   * (`confirmed`); one still `sending` → `in_flight` (the send is being saved — the echo is ours);
-   * otherwise `none` — the owner typed it by hand.
+   * (`confirmed`); exactly one `waiting` again after a send without an id (her next action
+   * re-opened it, D17) → `sent` with the echo's id, reported proved sent, the re-ask never sent
+   * (`confirmed` — fix-unknown-question-reask B5; a claim that won first → `in_flight`); one still
+   * `sending`, or a re-opened row among several → `in_flight` (the echo is ours); otherwise `none` —
+   * the owner typed it by hand.
    *
    * @remarks
    * Algorithm: joins intake's open unit (the event's one transaction): one read of at most 2 rows,
@@ -915,12 +918,27 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         });
         if (candidates.some((candidate) => candidate.status === 'sending')) return 'in_flight';
         const [only] = candidates;
-        if (only === undefined || candidates.length !== 1) return 'none';
+        if (only === undefined) return 'none';
+        if (candidates.length !== 1) {
+          // A re-opened row among them: the echo is ours, which one is unclear — never the owner's.
+          return candidates.some((candidate) => candidate.status === 'waiting')
+            ? 'in_flight'
+            : 'none';
+        }
         const key = {
           organizationId,
           publicId: only.public_id,
           automationRunStartedAt: only.automation_run_started_at,
         };
+        if (only.status === 'waiting') {
+          // Re-opened by her next action before this echo came (D17): the echo proves the earlier
+          // call, so the row is `sent` and the re-ask never goes (fix-unknown-question-reask B5).
+          const settled = await repository.markWaitingSent({ key, instagramMessageId });
+          // A claim that won first is sending it again: still ours, never the owner's.
+          if (settled === null) return 'in_flight';
+          await this.reportProvedSent({ scope, databaseHandle, message: settled });
+          return 'confirmed';
+        }
         if (only.status === 'sent') {
           // Her tap proved it first and reported it: the echo only adds Meta's id, so it is not
           // taken for a hand-typed message (a second thread copy and her quiet time).

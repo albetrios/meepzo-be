@@ -713,7 +713,8 @@ export class AutomationRunService {
    * `skipped` or `unknown` — reported by the channel's sending sub-domain **in the commit of the
    * message's final status**. The engine moves the run on: the next step, the public reply and hide
    * after the first DM of a comment, the wait for her tap or answer, completion; an `unknown` waits
-   * for `any` (D17); a failed step fails the run; a skipped one cancels it with its reason. A repeat
+   * for `any` (D17), and that step's late proof (`sent` by Meta's id, the echo or her tap) moves it on
+   * (fix-late-send-proof B1); a failed step fails the run; a skipped one cancels it with its reason. A repeat
    * call for a settled message, or for a run that moved on, does nothing — except a public reply's or
    * hide's result, which is written to the comment log for any run that still exists, open or ended
    * (fix-instagram-automation-test-run AR1): the reply's text and time on `sent` (AR2), `skipped`
@@ -2844,7 +2845,12 @@ export class AutomationRunService {
     });
   }
 
-  /** A result for a run that is still open: the nudge or a blocking step. */
+  /**
+   * A result for a run that is still open: the nudge or a blocking step. A `running` run takes the
+   * result of the step it is held at; a run waiting for `any` after that step came back `unknown`
+   * (D17) takes only its late proof — `sent` by Meta's id, the echo or her tap — and moves on as
+   * from any `sent` (fix-late-send-proof B1); any other late result still does nothing.
+   */
   private async applyResult({
     unit,
     run,
@@ -2857,8 +2863,10 @@ export class AutomationRunService {
     input: ChannelMessageResultInput;
   }): Promise<void> {
     if (input.step === 'nudge' || input.step === 'broadcast') return;
+    const isProvedAfterUnknown =
+      run.status === 'waiting' && run.waiting_for === 'any' && input.result === 'sent';
     if (
-      run.status !== 'running' ||
+      (run.status !== 'running' && !isProvedAfterUnknown) ||
       !this.isPendingStep({ run, step: input.step, messageNumber: input.messageNumber })
     ) {
       return;

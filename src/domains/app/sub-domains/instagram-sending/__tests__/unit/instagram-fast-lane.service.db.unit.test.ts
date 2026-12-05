@@ -280,10 +280,12 @@ describe('InstagramFastLaneRules (database)', () => {
     const { withAppDatabaseContext, PRINCIPAL_SCOPE } = await import(
       '@/infrastructure/database/contexts/database-context.js'
     );
+    const scope = PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id });
     const moved = await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
+      scope,
       callback: (databaseHandle) =>
         harness.messageService.markTappedMessageSent({
+          scope,
           databaseHandle,
           organizationId: organization.id,
           messagePublicId: message.public_id,

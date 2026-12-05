@@ -1229,6 +1229,69 @@ describe('AutomationRunService (database, recording sending port)', () => {
     expect((await readRunRow(run!.id))?.status).toBe('running');
   });
 
+  describe('a late proof after an `unknown` (fix-late-send-proof)', () => {
+    it('B1 (AC-1): the last list message proved `sent` late moves the run waiting for `any` on — it completes', async () => {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({ hello: { on: false, versions: [] } }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('messages', 'unknown');
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+
+      // Its echo (or Meta's id, or her tap) proves it went out: the run hears `sent`.
+      await report('messages', 'sent');
+
+      expect(await readRunRow(run!.id)).toMatchObject({
+        status: 'completed',
+        waiting_for: null,
+        last_message_number: 1,
+      });
+      expect(port.steps()).toEqual(['messages#1']);
+    });
+
+    it('B1 (AC-1): a late `failed`, or a `sent` for a step the run does not wait at, leaves it waiting for `any`', async () => {
+      await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['price'] });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'unknown');
+
+      await report('hello', 'failed', 'person_error');
+      await reportMessageResult({
+        service,
+        scope: scope(),
+        organizationId: organization.id,
+        message: { ...port.last('hello'), step: 'messages', messageNumber: 1 },
+        result: 'sent',
+      });
+
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(port.steps()).toEqual(['hello']);
+    });
+
+    it('B2 (AC-2): a hello left `unknown`, proved `sent` by her tap and then tapped, is never saved again — the run goes on to message 1', async () => {
+      const automation = await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['price'] });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'unknown');
+
+      // Her tap's unit: the tapped hello proved `sent` (told to the run), then the tap itself.
+      await report('hello', 'sent');
+      expect(await tap(run!.public_id, automation.public_id)).toMatchObject({
+        outcome: 'run_continued',
+      });
+
+      expect(port.steps().filter((step) => step === 'hello')).toHaveLength(1);
+      expect(port.steps().at(-1)).toBe('messages#1');
+      expect(await readRunRow(run!.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+      });
+    });
+  });
+
   it('a move down skips the email and phone asks, and a waiting email run moves on (AU26, D57)', async () => {
     planSwitches = {};
     await liveAutomation({

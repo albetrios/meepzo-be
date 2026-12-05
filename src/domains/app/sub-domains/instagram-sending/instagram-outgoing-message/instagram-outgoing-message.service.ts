@@ -110,6 +110,17 @@ function messageReasonOf(reason: string): InstagramOutgoingMessageReason {
   return reason as InstagramOutgoingMessageReason;
 }
 
+/**
+ * Where an echo's match window ends (fix-late-send-proof B3): the echo's own time — so a webhook
+ * backlog never pushes our own echo out of it — and never later than now (a clock ahead of ours);
+ * now when the echo carries no time.
+ */
+function echoWindowEndOf(echoOccurredAt: Date | null | undefined): Date {
+  const now = Date.now();
+  if (echoOccurredAt == null) return new Date(now);
+  return new Date(Math.min(echoOccurredAt.getTime(), now));
+}
+
 /** An empty count of every block (SN18). */
 function emptyBlocks(): Record<ChannelFailedMessageBlock, number> {
   return Object.fromEntries(
@@ -443,18 +454,24 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
    *
    * @remarks
    * Algorithm: one guarded update `unknown` → `sent` on the caller's handle, then, only when it
-   * moved, the proved-sent report (fix-instagram-automation-test-run SN4): a broadcast message's
-   * recipient settles `sent`, a DM is written to her conversation with its `dms_sent`. Failure modes:
-   * database errors roll the caller's unit back. Side effects: the row, the recipient and the
-   * broadcast's numbers (and its next message), the conversation message and the day count; the
-   * engine is not told — her tap is the engine's own input in the same unit. A second tap finds the
-   * row `sent` and changes nothing.
+   * moved, the proved-sent report (fix-instagram-automation-test-run SN4): its run hears `sent`, a
+   * broadcast message's recipient settles `sent`, a DM is written to her conversation with its
+   * `dms_sent`. Failure modes: database errors roll the caller's unit back. Side effects: the row,
+   * the run's next step (a run waiting for `any` at this step moves on — fix-late-send-proof B2 — so
+   * the engine then takes the same tap as the answer to a sent message, never as "her next action"
+   * that sends the step once more, D17), the recipient and the broadcast's numbers (and its next
+   * message), the conversation message and the day count. A second tap finds the row `sent` and
+   * changes nothing. Notes: the run is told in the tap's unit, before the engine, in the one lock
+   * order (her contact, then automation → run), as the echo's proof is.
    */
   async markTappedMessageSent({
+    scope,
     databaseHandle,
     organizationId,
     messagePublicId,
   }: {
+    /** The intake's organization scope — the run's report joins the tap's unit with it. */
+    scope: OrganizationPrincipalDatabaseScope;
     databaseHandle: SaveWaitingMessageInput['databaseHandle'];
     organizationId: number;
     messagePublicId: string;
@@ -465,7 +482,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     });
     if (moved === null) return false;
     await this.reportProvedSent({
-      scope: null,
+      scope,
       databaseHandle: databaseHandle as RequestScopedPostgresDatabase,
       message: moved,
     });
@@ -826,7 +843,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
   /**
    * An echo of the owner's chat to her that may be one of our own messages whose send was not saved
    * with Meta's id yet (WH10, WHQ1 / P62): her direct messages `sending` or `unknown` without an id,
-   * changed in the last `withinMinutes`. Exactly one `unknown` → it becomes `sent` with the echo's
+   * changed in the `withinMinutes` before the echo's own time (`echoOccurredAt` — a webhook backlog
+   * never pushes our own echo out of its window, fix-late-send-proof B3). Exactly one `unknown` → it becomes `sent` with the echo's
    * id and is reported proved sent — its run, or its broadcast recipient, and her conversation
    * (fix-instagram-automation-test-run SN4) — (`confirmed`); exactly one `sent` without an id (her
    * tap proved it first and reported it) → the echo's id written, nothing reported again
@@ -852,6 +870,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     withinMinutes,
     echoText,
     echoAttachmentType,
+    echoOccurredAt,
   }: InstagramSendLaneTarget & {
     /** Her Instagram id (the echo's recipient). */
     contactInstagramUserId: string;
@@ -862,13 +881,20 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     echoText?: string | null | undefined;
     /** The echo's first attachment's type; `null` when none. */
     echoAttachmentType?: string | null | undefined;
+    /**
+     * The echo's own time (Meta's timestamp, the event's `occurred_at`) — the window is counted back
+     * from it, never from when the intake takes it (fix-late-send-proof B3); absent — now.
+     */
+    echoOccurredAt?: Date | null | undefined;
   }): Promise<'confirmed' | 'in_flight' | 'none' | 'held' | 'duplicate'> {
+    const windowEnd = echoWindowEndOf(echoOccurredAt);
     if (env.SEND_FENCE_ENABLED) {
       return this.matchEchoByFingerprint({
         scope,
         organizationId,
         channelAccountId,
         contactInstagramUserId,
+        echoOccurredAt: windowEnd,
         providerMessageId: instagramMessageId,
         payloadFingerprint: fingerprintInstagramPayload({
           recipientInstagramUserId: contactInstagramUserId,
@@ -885,7 +911,7 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
           organizationId,
           channelAccountId,
           contactInstagramUserId,
-          since: new Date(Date.now() - withinMinutes * 60_000),
+          since: new Date(windowEnd.getTime() - withinMinutes * MILLISECONDS_PER_MINUTE),
         });
         if (candidates.some((candidate) => candidate.status === 'sending')) return 'in_flight';
         const [only] = candidates;
@@ -917,8 +943,9 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
 
   /**
    * The fenced echo match (fix-dm-engine-hardening WH8, SNM4 — duplicate net 2): an echo of one of
-   * our sends is matched by its payload fingerprint against her attempts of the last
-   * `INSTAGRAM_ECHO_HOLD_MINUTES`, never by time alone.
+   * our sends is matched by its payload fingerprint against her attempts of the
+   * `INSTAGRAM_ECHO_HOLD_MINUTES` before the echo's own time (fix-late-send-proof B3), never by time
+   * alone.
    *
    * @remarks
    * - **Algorithm:** her contact by her Instagram id; {@link reconcileEcho}: no attempt with the
@@ -940,7 +967,10 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     contactInstagramUserId,
     providerMessageId,
     payloadFingerprint,
+    echoOccurredAt,
   }: InstagramSendLaneTarget & {
+    /** The echo's own time — the window ends there (never later than now); absent — now. */
+    echoOccurredAt?: Date | null | undefined;
     contactInstagramUserId: string;
     providerMessageId: string;
     payloadFingerprint: string;
@@ -956,7 +986,10 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
         });
         if (contactId === null) return 'none';
         const target = { organizationId, channelAccountId, contactId };
-        const since = new Date(Date.now() - INSTAGRAM_ECHO_HOLD_MINUTES * MILLISECONDS_PER_MINUTE);
+        const since = new Date(
+          echoWindowEndOf(echoOccurredAt).getTime() -
+            INSTAGRAM_ECHO_HOLD_MINUTES * MILLISECONDS_PER_MINUTE,
+        );
         const reconciled = await this.reconcileEcho({
           scope,
           databaseHandle,
@@ -1248,8 +1281,8 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
 
   /**
    * An `unknown` message proved `sent` late — Meta's id, an echo or her tap (fix-instagram-automation-test-run
-   * SN4) — reported in the proof's unit: its run hears `sent` (not for her tap, `scope` `null`: the
-   * tap is the engine's own input), a broadcast message's recipient settles `sent` (message 1 adds
+   * SN4) — reported in the proof's unit: its run hears `sent` (her tap's too, fix-late-send-proof B2), a
+   * broadcast message's recipient settles `sent` (message 1 adds
    * to the broadcast's `sent`; a `sent` message saves the next one), and a DM is written to her
    * conversation with its `dms_sent`. Only the unit whose guarded write moved the row calls it, and
    * the conversation is written once per Meta id and the recipient once per status, so a second
@@ -1260,30 +1293,28 @@ export class InstagramOutgoingMessageService implements ChannelSendingPort {
     databaseHandle,
     message,
   }: {
-    scope: OrganizationPrincipalDatabaseScope | null;
+    scope: OrganizationPrincipalDatabaseScope;
     databaseHandle: RequestScopedPostgresDatabase;
     message: InstagramOutgoingMessageRow;
   }): Promise<void> {
     const occurredAt = new Date();
     if (message.automation_run_id !== null) {
-      if (scope !== null) {
-        await this.options.recordRunMessageResult({
-          scope,
-          databaseHandle,
-          organizationId: message.organization_id,
-          channelAccountId: message.channel_account_id,
-          automationRunId: message.automation_run_id,
-          automationRunStartedAt: message.automation_run_started_at,
-          messagePublicId: message.public_id,
-          step: instagramOutgoingMessageStepOf(
-            message.message_type as Parameters<typeof instagramOutgoingMessageStepOf>[0],
-          ),
-          messageNumber: message.message_number,
-          result: 'sent',
-          reason: null,
-          occurredAt,
-        });
-      }
+      await this.options.recordRunMessageResult({
+        scope,
+        databaseHandle,
+        organizationId: message.organization_id,
+        channelAccountId: message.channel_account_id,
+        automationRunId: message.automation_run_id,
+        automationRunStartedAt: message.automation_run_started_at,
+        messagePublicId: message.public_id,
+        step: instagramOutgoingMessageStepOf(
+          message.message_type as Parameters<typeof instagramOutgoingMessageStepOf>[0],
+        ),
+        messageNumber: message.message_number,
+        result: 'sent',
+        reason: null,
+        occurredAt,
+      });
     } else if (message.broadcast_id !== null && message.message_number !== null) {
       await this.options.recordBroadcastMessageResult({
         databaseHandle,

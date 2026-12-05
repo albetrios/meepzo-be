@@ -1154,7 +1154,8 @@ async function recordBroadcastActivity({
 
 /**
  * A tap's work before the run engine, in the tap's unit: the message whose button she tapped goes
- * `unknown` → `sent` (her tap proves it arrived — the payload's `igm_…`, R44), and a broadcast
+ * `unknown` → `sent` (her tap proves it arrived — the payload's `igm_…`, R44) and its run hears it,
+ * and a broadcast
  * message's button names its broadcast and the automation it starts (§ 7.A.10, R45). `null` when
  * the event is no tap on a broadcast's button.
  */
@@ -1171,7 +1172,10 @@ async function readTapBeforeEngine({
   if (dispatch.inboundKind !== 'postback') return null;
   const organizationId = prepared.account.instagramAccount.organizationId;
   if (dispatch.messagePublicId !== null) {
+    // Her tap proves the message it rides on — its run hears `sent` first, so the engine below
+    // takes the tap as an answer, never as a reason to send that step again (fix-late-send-proof B2).
     await context.services.instagramOutgoingMessageService.markTappedMessageSent({
+      scope: context.scope,
       databaseHandle,
       organizationId,
       messagePublicId: dispatch.messagePublicId,
@@ -1409,6 +1413,9 @@ async function takeInOwnerEcho({
     withinMinutes: INSTAGRAM_ECHO_MATCH_MINUTES,
     echoText: dispatch.echoText,
     echoAttachmentType: dispatch.echoAttachmentType,
+    // The window counts back from Meta's own time of the echo, not from now: a webhook backlog
+    // must not turn our own late echo into a message the owner typed (fix-late-send-proof B3).
+    echoOccurredAt: prepared.occurredAt,
   });
   if (echoMatch !== 'none') return;
   // Typed in the Instagram app (CV4): the inbox keeps it as the account's own message.

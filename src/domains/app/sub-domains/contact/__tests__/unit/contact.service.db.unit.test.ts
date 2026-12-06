@@ -11,7 +11,10 @@ import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.rep
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
 import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
 import { CONTACT_INTERACTION_KIND } from '@/domains/app/sub-domains/contact/contact.constants.js';
-import type { ContactErasureStep } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type {
+  ContactErasureStep,
+  ContactTagEventRecorder,
+} from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
   insertContact,
   insertInstagramAccount,
@@ -20,7 +23,7 @@ import {
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, waitForLockWait } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /**
@@ -325,6 +328,79 @@ describe('ContactService (database)', () => {
 
       expect(updated?.tags).toHaveLength(50);
       expect(updated?.tags.slice(-2)).toEqual(['Spring  sale', 'giveaway']);
+    });
+
+    it("addContactTags waits for the owner's tag change and keeps it — never writes a stale array (B-03)", async () => {
+      const contact = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        tags: ['A'],
+      });
+      const recordContactTagEvents = vi.fn<ContactTagEventRecorder['recordContactTagEvents']>(
+        async () => undefined,
+      );
+      const taggingService = new ContactService(
+        new ContactRepository(),
+        {} as OrganizationService,
+        [],
+        async () => null,
+        { tagEventRecorder: { recordContactTagEvents } },
+      );
+      let allowOwnerCommit: () => void = () => undefined;
+      const ownerMayCommit = new Promise<void>((resolve) => {
+        allowOwnerCommit = resolve;
+      });
+      let ownerHoldsLock: () => void = () => undefined;
+      const ownerLocked = new Promise<void>((resolve) => {
+        ownerHoldsLock = resolve;
+      });
+
+      // Route 20's unit: the contact `FOR NO KEY UPDATE`, then `B` added, its commit held.
+      const ownerUnit = withAppDatabaseContext({
+        scope: scope(),
+        callback: async () => {
+          const repository = new ContactRepository();
+          const locked = await repository.lockLiveByPublicId({
+            organizationId: organization.id,
+            contactPublicId: contact.public_id,
+            strength: 'no key update',
+          });
+          await repository.updateOwnerFields({
+            organizationId: organization.id,
+            contactId: contact.id,
+            values: { tags: [...(locked?.tags ?? []), 'B'] },
+          });
+          ownerHoldsLock();
+          await ownerMayCommit;
+        },
+      });
+      await Promise.race([ownerLocked, ownerUnit]);
+
+      // The run's tag step meanwhile: it must wait on her row, then see `B`.
+      const tagStep = inJob((databaseHandle) =>
+        taggingService.addContactTags({
+          databaseHandle,
+          organizationId: organization.id,
+          contactId: contact.id,
+          tags: ['C'],
+        }),
+      );
+      try {
+        await waitForLockWait({
+          tableName: 'contacts',
+          failureMessage: "the tag step never waited on the owner's lock",
+        });
+      } finally {
+        // Released on every path, so a failed wait never leaves her row locked for the clean-up.
+        allowOwnerCommit();
+      }
+      await ownerUnit;
+      const updated = await tagStep;
+
+      expect(updated?.tags).toEqual(['A', 'B', 'C']);
+      expect((await readContactRow(contact.id))?.tags).toEqual(['A', 'B', 'C']);
+      const events = recordContactTagEvents.mock.calls.flatMap(([input]) => input.events);
+      expect(events.map(({ tag, kind }) => ({ tag, kind }))).toEqual([{ tag: 'C', kind: 'added' }]);
     });
 
     it('recordContactMessageSent moves last_message_sent_at forward only', async () => {

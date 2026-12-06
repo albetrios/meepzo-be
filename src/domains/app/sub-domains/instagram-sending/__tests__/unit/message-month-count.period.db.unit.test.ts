@@ -7,7 +7,7 @@ import {
 } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, waitForLockWait } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /** Runs `callback` on one operator transaction (rolled back with the test's cleanup). */
@@ -127,22 +127,6 @@ describe('the month count by quota period (fix-dm-engine-hardening R4, D8, D41, 
   });
 });
 
-/** Waits until another connection's statement waits on a row lock of the month counts (the race below). */
-async function waitForBlockedCarry(): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const result = await getOperatorDatabase().execute(sql`
-      SELECT count(*)::int AS waiting FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'
-        AND query LIKE '%message_month_counts%'`);
-    const [row] = (
-      Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
-    ) as { waiting: number }[];
-    if (Number(row?.waiting ?? 0) > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error('the second carry never waited on the first');
-}
-
 describe('the trial → paid carry (fix-dm-engine-hardening BP3, BPC1, D65)', () => {
   let organizationId: number;
   /** The trial's quota period (Stripe's trial anchor). */
@@ -227,7 +211,10 @@ describe('the trial → paid carry (fix-dm-engine-hardening BP3, BPC1, D65)', ()
     });
     await firstCarriedSignal;
     const second = inTransaction((repository) => repository.readMonth(organizationId, paidPeriod));
-    await waitForBlockedCarry();
+    await waitForLockWait({
+      tableName: 'message_month_counts',
+      failureMessage: 'the second carry never waited on the first',
+    });
     releaseFirst();
     await first;
     expect((await second)?.used).toBe(16);

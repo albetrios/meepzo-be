@@ -28,6 +28,7 @@ const { workerRepository, loggerWarn } = vi.hoisted(() => ({
   workerRepository: {
     upsertInteraction: vi.fn(),
     findLiveById: vi.fn(),
+    lockLiveById: vi.fn(),
     updateProfile: vi.fn(),
     recordEmail: vi.fn(),
     recordPhone: vi.fn(),
@@ -714,7 +715,7 @@ describe('ContactService', () => {
 
     it('addContactTags logs the dropped count only — never the tags — and writes nothing new', async () => {
       const heldTags = Array.from({ length: 50 }, (_, index) => `held${index}`);
-      workerRepository.findLiveById.mockResolvedValue(contactRow({ tags: heldTags }));
+      workerRepository.lockLiveById.mockResolvedValue(contactRow({ tags: heldTags }));
 
       const result = await service.addContactTags({ ...key, tags: ['secret-campaign'] });
 
@@ -729,7 +730,7 @@ describe('ContactService', () => {
   });
 
   it('addContactTags moves the counts and records automation events for the added tags', async () => {
-    workerRepository.findLiveById.mockResolvedValue(contactRow({ tags: ['vip'] }));
+    workerRepository.lockLiveById.mockResolvedValue(contactRow({ tags: ['vip'] }));
     workerRepository.replaceTags.mockResolvedValue(contactRow({ tags: ['vip', 'lead'] }));
 
     await service.addContactTags({
@@ -740,6 +741,13 @@ describe('ContactService', () => {
       sourceAutomationId: 17,
     });
 
+    // The tags are read from her row locked `FOR NO KEY UPDATE` (B-03), never an unlocked read.
+    expect(workerRepository.lockLiveById).toHaveBeenCalledWith({
+      organizationId: 7,
+      contactId: 41,
+      strength: 'no key update',
+    });
+    expect(workerRepository.findLiveById).not.toHaveBeenCalled();
     expect(workerRepository.applyTagCountDeltas).toHaveBeenCalledWith({
       organizationId: 7,
       channelAccountId: 3,

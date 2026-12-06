@@ -794,12 +794,18 @@ export class ContactRepository {
   }
 
   /**
-   * The organization's live contact with this internal id, its contact row locked `FOR KEY SHARE`
-   * until the unit ends (`lockLiveContact`): the erase's `FOR UPDATE` waits for it and then clears
-   * what the unit wrote; a unit that meets an erase waits and gets `null`. Two units of one contact
-   * never block each other, nor does the owner's `NO KEY UPDATE`.
+   * The organization's live contact with this internal id, its contact row locked until the unit
+   * ends. `FOR KEY SHARE` by default (`lockLiveContact`): the erase's `FOR UPDATE` waits for it and
+   * then clears what the unit wrote; a unit that meets an erase waits and gets `null`. Two units of
+   * one contact never block each other, nor does the owner's `NO KEY UPDATE`. `FOR NO KEY UPDATE`
+   * for a read-modify-write of her row (the run's tag step, B-03): it queues behind the owner's
+   * change (route 20) and a bulk piece, so the row it reads is the row it writes over.
    */
-  async lockLiveById({ organizationId, contactId }: ContactKey): Promise<ContactRow | null> {
+  async lockLiveById({
+    organizationId,
+    contactId,
+    strength = 'key share',
+  }: ContactKey & { strength?: 'key share' | 'no key update' }): Promise<ContactRow | null> {
     const locked = await this.db()
       .select({ id: contacts.id })
       .from(contacts)
@@ -807,7 +813,7 @@ export class ContactRepository {
         and(eq(contacts.organization_id, organizationId), eq(contacts.id, contactId), LIVE_CONTACT),
       )
       .limit(1)
-      .for('key share');
+      .for(strength);
     return locked.length === 0 ? null : this.findLiveById({ organizationId, contactId });
   }
 

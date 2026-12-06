@@ -17,7 +17,7 @@ import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permis
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
-import { operatorQuery } from '@/tests/helpers/operator-database.js';
+import { operatorQuery, waitForLockWait } from '@/tests/helpers/operator-database.js';
 import {
   ageRunWait,
   nextInstagramObjectId,
@@ -29,6 +29,11 @@ import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { automationActionPath } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { organizationChannelAccountPath } from '@/domains/app/sub-domains/channel-account/__tests__/factories/channel-account.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
 import { InstagramCommentFlow, type TestInstagramPerson } from './instagram-comment-flow.helper.js';
 import { InstagramSendDriver } from './instagram-send-flow.helper.js';
 
@@ -298,6 +303,75 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       expect((await flow.contactOf(riya)).email).toBe('riya@gmail.com');
       expect(InstagramSendDriver.textOf(driver.directMessages.at(-1)!)).toBe('Here is the guide');
       expect((await flow.runsOf(automation))[0]).toMatchObject({ status: 'completed' });
+    });
+  });
+
+  describe("the tag step and the owner's tag change at the same moment (fix-tag-step-lost-update, B-03)", () => {
+    it("a signed comment's run ends with its tag step while the owner adds a tag to her: both tags are kept", async () => {
+      // The comment's DM is the run's only message, so its result save ends the run with the tag step.
+      const automation = await flow.createFinalMessageAutomation({
+        name: 'GUIDE',
+        keywords: ['guide'],
+        final_message: { text: 'Here is the guide' },
+        steps: {
+          messages: [{ kind: 'text', wait_minutes: 0, text: 'Here is the guide' }],
+          tags: { on: true, list: ['guide-lead'] },
+        },
+      });
+      await flow.commentAndProcess({ person: riya, postId, text: 'GUIDE' });
+      const contact = await flow.contactOf(riya);
+      expect(contact.tags).toEqual([]);
+
+      let allowOwnerCommit: () => void = () => undefined;
+      const ownerMayCommit = new Promise<void>((resolve) => {
+        allowOwnerCommit = resolve;
+      });
+      let ownerHoldsLock: () => void = () => undefined;
+      const ownerLocked = new Promise<void>((resolve) => {
+        ownerHoldsLock = resolve;
+      });
+      // Route 20's unit: her row `FOR NO KEY UPDATE`, then `vip` added, its commit held.
+      const ownerUnit = withAppDatabaseContext({
+        scope: PRINCIPAL_SCOPE.VERIFIED({
+          organizationPublicId: flow.team.organization.public_id,
+        }),
+        callback: async () => {
+          const repository = new ContactRepository();
+          const locked = await repository.lockLiveByPublicId({
+            organizationId: flow.team.organization.id,
+            contactPublicId: contact.public_id,
+            strength: 'no key update',
+          });
+          await repository.updateOwnerFields({
+            organizationId: flow.team.organization.id,
+            contactId: contact.id,
+            values: { tags: [...(locked?.tags ?? []), 'vip'] },
+          });
+          ownerHoldsLock();
+          await ownerMayCommit;
+        },
+      });
+      await Promise.race([ownerLocked, ownerUnit]);
+
+      // The DM goes out and its result save runs the tag step, which must wait on her row.
+      const drained = driver.drain({ passTime: true });
+      try {
+        // Its `FOR NO KEY UPDATE` read with the fix, its whole-array `tags` write without it.
+        await waitForLockWait({
+          tableName: '"contacts"',
+          statementPatterns: ['%for no key update%', '%set "tags"%'],
+          failureMessage: "the tag step never waited on the owner's lock",
+          timeoutMilliseconds: 10_000,
+        });
+      } finally {
+        allowOwnerCommit();
+      }
+      await ownerUnit;
+      await drained;
+
+      expect(InstagramSendDriver.textOf(driver.directMessages.at(-1)!)).toBe('Here is the guide');
+      expect(await flow.onlyRunOf(automation)).toMatchObject({ status: 'completed' });
+      expect((await flow.contactOf(riya)).tags).toEqual(['vip', 'guide-lead']);
     });
   });
 

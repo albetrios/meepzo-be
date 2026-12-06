@@ -1699,12 +1699,15 @@ export class ContactService {
    * `automation`) in the same unit. Returns the contact, or `null` once erased.
    *
    * @remarks
-   * Algorithm: the live contact's tags, merged in memory (`mergeContactTags`), then one guarded
-   * update when a tag was added, the counts (S7) and the events (3.B, R11). Event processing handles
-   * one account's events in order (D15), so no other write races this one; route 23's erase wins
-   * through the live guard. Failure modes: none of its own — never fails the run. Side effects: one
-   * update, the counts, the events; one warning log line (counts and public ids only) when tags were
-   * dropped.
+   * Algorithm: the live contact locked `FOR NO KEY UPDATE` first, then its tags read from that
+   * locked row and merged in memory (`mergeContactTags`), then one guarded update when a tag was
+   * added, the counts (S7) and the events (3.B, R11). The lock is the one the owner's change (routes
+   * 20, 21) and a bulk piece take, so a tag change made meanwhile commits first and is merged, never
+   * overwritten (B-03); another run of the same account cannot race it (D15). The run's update took
+   * this row lock at this point already, so the lock order is unchanged. Route 23's erase
+   * (`FOR UPDATE`) wins: the step then gets `null` and writes nothing. Failure modes: none of its
+   * own — never fails the run. Side effects: the row lock, one update, the counts, the events; one
+   * warning log line (counts and public ids only) when tags were dropped.
    */
   async addContactTags({
     databaseHandle,
@@ -1721,7 +1724,11 @@ export class ContactService {
     chainNumber?: number;
   }): Promise<ContactRow | null> {
     const repository = createWorkerContactRepository(databaseHandle);
-    const contact = await repository.findLiveById({ organizationId, contactId });
+    const contact = await repository.lockLiveById({
+      organizationId,
+      contactId,
+      strength: 'no key update',
+    });
     if (contact === null) return null;
     const merged = mergeContactTags({ heldTags: contact.tags, newTags: tags });
     if (merged.droppedTags.length > 0) {

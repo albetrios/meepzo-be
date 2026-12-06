@@ -91,7 +91,10 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
 - **Only this service writes contacts (CT1)** — the owner's routes and event processing call it;
   every write changes a live contact only and answers `null` for an erased one (CT9). Every unit of
   the run engine locks the contact first (`FOR KEY SHARE`); the owner's change takes `FOR NO KEY
-  UPDATE` (waits for an erase, never for the engine); the erase `FOR UPDATE`.
+  UPDATE` (waits for an erase and for the run's tag step, never for the engine's `KEY SHARE`); the
+  erase `FOR UPDATE`. The run's tag step
+  (`addContactTags`) takes `FOR NO KEY UPDATE` before it reads her tags, so an owner or bulk tag change
+  made meanwhile commits first and is merged, never overwritten (fix-tag-step-lost-update, B-03).
 - **The owner's change (route 20, CT5):** note 1–2,000 (`null` clears; nothing is sent); tags
   removed then added, each 1–50, at most 50 held — `422 contact_tag_limit`; each tag change moves the
   account's tag count (S7) and goes to the tag-event port in the same commit; a pause sets

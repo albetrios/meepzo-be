@@ -8,7 +8,11 @@ import {
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
+import {
+  getOperatorDatabase,
+  operatorQuery,
+  waitForLockWait,
+} from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
@@ -38,19 +42,6 @@ import type { InstagramOutgoingMessageRunResultPort } from '@/domains/app/sub-do
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const TEXT = 'Hi Riya, drop 1';
-
-/** Waits until another connection's statement waits on a row lock of the outgoing messages. */
-async function waitForBlockedMessageWrite(): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const [row] = await operatorQuery<Array<{ waiting: number }>>`
-      SELECT count(*)::int AS waiting FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'
-        AND query LIKE '%instagram_outgoing_messages%'`;
-    if (Number(row?.waiting ?? 0) > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error('the id write never waited on the tap');
-}
 
 /**
  * A DM proved sent late (fix-instagram-automation-test-run SN4, SNC4 — ROUTE row R6, AC-8): an
@@ -375,7 +366,10 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
           channelAccountId: account.channel_account_id,
           providerMessageId: 'mid.after-tap',
         });
-        await waitForBlockedMessageWrite();
+        await waitForLockWait({
+          tableName: 'instagram_outgoing_messages',
+          failureMessage: 'the id write never waited on the tap',
+        });
         // … and goes on once the tap commits.
         releaseTap();
 

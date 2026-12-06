@@ -93,6 +93,7 @@ import {
   assertNoContentProblems,
   assertTriggerTypeGroupUnchanged,
   generateAutomationRefCode,
+  isAutomationStepsChanged,
   isStarterQuestionSyncNeeded,
   listAutomationContentProblems,
   listAutomationFeatureParts,
@@ -612,7 +613,7 @@ export class AutomationService {
             updatedByUserId,
             isStopCleared:
               stored.stopped_reason === 'bad_text' &&
-              JSON.stringify(stored.steps) !== JSON.stringify(merged.steps),
+              isAutomationStepsChanged({ stored: stored.steps, merged: merged.steps }),
             nextPost: {
               status: isNext ? (stored.next_post_status ?? 'waiting') : null,
               linkedAt: isNext ? stored.next_post_linked_at : null,

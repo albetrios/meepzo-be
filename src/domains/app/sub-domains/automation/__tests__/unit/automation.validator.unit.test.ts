@@ -11,6 +11,7 @@ import {
   assertNoContentProblems,
   assertTriggerTypeGroupUnchanged,
   generateAutomationRefCode,
+  isAutomationStepsChanged,
   isStarterQuestionSyncNeeded,
   listAutomationContentProblems,
   listAutomationFeatureParts,
@@ -52,6 +53,47 @@ function problemsOf(fields: AutomationWritableFields): string[] {
 }
 
 describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
+  describe('isAutomationStepsChanged — the bad_text stop is cleared only by changed steps (B-05)', () => {
+    const steps: AutomationSteps = {
+      hello: {
+        on: true,
+        versions: [{ text: 'Hi {name}!', buttons: [{ title: 'Send it', action: 'next' }] }],
+      },
+      messages: [{ kind: 'text', wait_minutes: 0, text: 'Here is your guide' }],
+    };
+
+    it('answers false for the same steps with their keys in another order (a jsonb read)', () => {
+      const reordered = JSON.parse(
+        '{"messages":[{"text":"Here is your guide","wait_minutes":0,"kind":"text"}],' +
+          '"hello":{"versions":[{"buttons":[{"action":"next","title":"Send it"}],"text":"Hi {name}!"}],"on":true}}',
+      ) as AutomationSteps;
+      expect(JSON.stringify(reordered)).not.toBe(JSON.stringify(steps));
+      expect(isAutomationStepsChanged({ stored: reordered, merged: steps })).toBe(false);
+      expect(isAutomationStepsChanged({ stored: steps, merged: structuredClone(steps) })).toBe(
+        false,
+      );
+    });
+
+    it('answers true when a text, a value, an array order or a part changes', () => {
+      const changedText = structuredClone(steps);
+      changedText.messages = [{ kind: 'text', wait_minutes: 0, text: 'Here is the fixed guide' }];
+      const changedWait = structuredClone(steps);
+      changedWait.messages = [{ kind: 'text', wait_minutes: 5, text: 'Here is your guide' }];
+      const withoutHello: AutomationSteps = { messages: steps.messages };
+      const twoMessages: AutomationSteps = {
+        messages: [
+          { kind: 'text', wait_minutes: 0, text: 'One' },
+          { kind: 'text', wait_minutes: 0, text: 'Two' },
+        ],
+      };
+      const swapped: AutomationSteps = { messages: [...(twoMessages.messages ?? [])].reverse() };
+      expect(isAutomationStepsChanged({ stored: steps, merged: changedText })).toBe(true);
+      expect(isAutomationStepsChanged({ stored: steps, merged: changedWait })).toBe(true);
+      expect(isAutomationStepsChanged({ stored: steps, merged: withoutHello })).toBe(true);
+      expect(isAutomationStepsChanged({ stored: twoMessages, merged: swapped })).toBe(true);
+    });
+  });
+
   describe('the mention trigger (feat-instagram-engage IM3)', () => {
     it('saves a mention draft with both sources by default, or the ones it names', () => {
       const changes = validateCreateAutomation({

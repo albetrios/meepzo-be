@@ -1,5 +1,6 @@
 import type { AutomationHealthStatus } from '@/domains/app/sub-domains/health-problem/health-problem.constants.js';
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { ValidationError, type ValidationErrorItem } from '@/shared/errors/index.js';
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
@@ -279,6 +280,26 @@ export function isStarterQuestionSyncNeeded({
     stored.trigger_type !== merged.trigger_type ||
     stored.starter_questions.join('\u0000') !== merged.starter_questions.join('\u0000')
   );
+}
+
+/**
+ * Whether an edit changed the automation's `steps` (AU12) — by content, not by text: `jsonb`
+ * stores object keys in its own order while the parsed body keeps the client's, so the same steps
+ * re-sent with a rename are unchanged here.
+ *
+ * @remarks
+ * Algorithm: `isDeepStrictEqual` — key order is ignored, values and array order count. Both sides
+ * are plain JSON (the `jsonb` read and the parsed body, which holds no `undefined`). Failure modes:
+ * none. Side effects: none.
+ */
+export function isAutomationStepsChanged({
+  stored,
+  merged,
+}: {
+  stored: AutomationSteps;
+  merged: AutomationSteps;
+}): boolean {
+  return !isDeepStrictEqual(stored, merged);
 }
 
 /**

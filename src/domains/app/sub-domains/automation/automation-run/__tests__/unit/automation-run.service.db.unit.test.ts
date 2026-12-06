@@ -1428,6 +1428,104 @@ describe('AutomationRunService (database, recording sending port)', () => {
     });
   });
 
+  describe('a comment’s first DM proved `sent` late (fix-late-proof-public-reply B8)', () => {
+    /** A comment run with its public reply and hide on; its hello is saved and waits for a result. */
+    async function replyingCommentRun() {
+      const automation = await liveAutomation({
+        keywords: ['guide'],
+        is_public_reply_enabled: true,
+        public_reply_texts: ['Sent you a DM!'],
+        is_hide_comment_after_direct_message_enabled: true,
+      });
+      await comment();
+      const [run] = await readRunRows(organization.id);
+      return { automation, run: run! };
+    }
+
+    /** How many public replies and hides the run saved through the port. */
+    function replyAndHideCount() {
+      const steps = port.steps();
+      return {
+        publicReplies: steps.filter((step) => step === 'public_reply').length,
+        hides: steps.filter((step) => step === 'hide_comment').length,
+      };
+    }
+
+    async function onlyLog() {
+      const [log] = await readCommentLogRows(organization.id);
+      if (log === undefined) throw new Error('no comment log');
+      return log;
+    }
+
+    it('AC-1: a hello `unknown`, then proved `sent` (Meta’s id, the echo or her tap), makes the public reply and the hide once', async () => {
+      const { run } = await replyingCommentRun();
+      await report('hello', 'unknown');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(replyAndHideCount()).toEqual({ publicReplies: 0, hides: 0 });
+      expect(await onlyLog()).toMatchObject({ public_reply_status: 'off', hide_status: 'off' });
+
+      await report('hello', 'sent');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+      expect(port.steps()).toEqual(['hello', 'public_reply', 'hide_comment']);
+      expect(await onlyLog()).toMatchObject({
+        opening_dm_status: 'sent',
+        public_reply_status: 'waiting',
+        hide_status: 'waiting',
+      });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'waiting',
+        waiting_for: 'opening_message_button',
+      });
+    });
+
+    it('AC-2: a hello `sent` at once makes the public reply and the hide as before', async () => {
+      await replyingCommentRun();
+      await report('hello', 'sent');
+
+      expect(port.steps()).toEqual(['hello', 'public_reply', 'hide_comment']);
+      expect(await onlyLog()).toMatchObject({
+        public_reply_status: 'waiting',
+        hide_status: 'waiting',
+      });
+    });
+
+    it('AC-3: a hello `unknown`, then a late `failed`, makes neither — the run still waits for `any`', async () => {
+      const { run } = await replyingCommentRun();
+      await report('hello', 'unknown');
+
+      await report('hello', 'failed', 'person_error');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 0, hides: 0 });
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(await onlyLog()).toMatchObject({ public_reply_status: 'off', hide_status: 'off' });
+    });
+
+    it('AC-4: a second proof of the same hello makes no second reply or hide', async () => {
+      await replyingCommentRun();
+      await report('hello', 'unknown');
+      await report('hello', 'sent');
+
+      await report('hello', 'sent');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+    });
+
+    it('AC-5: a later DM `unknown`, then proved `sent`, makes no reply or hide — they followed the hello already', async () => {
+      const { automation, run } = await replyingCommentRun();
+      await report('hello', 'sent');
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+      await tap(run.public_id, automation.public_id);
+      await report('messages', 'unknown');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+
+      await report('messages', 'sent');
+
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'completed' });
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+    });
+  });
+
   describe('her answer while the run waits for `any` after an `unknown` question (fix-unknown-question-reask B6)', () => {
     /** A DM run whose first step is the `part` ask, its send ended `unknown`: the run waits for `any`. */
     async function runWaitingAfterUnknownAsk(part: 'email' | 'phone') {

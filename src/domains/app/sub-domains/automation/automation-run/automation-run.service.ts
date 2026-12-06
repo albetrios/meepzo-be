@@ -505,7 +505,8 @@ function exactSourceValueOf({
  *   an allowed new comment (another post, or "every time") replaces her open run (`replaced`, its
  *   waiting messages skipped through the port) in the same commit; any other start while it is open
  *   is `ignored` · `run_in_progress`.
- * - **Steps** (AU24): hello → (comments: public reply → hide, after the first DM is `sent`) → her tap
+ * - **Steps** (AU24): hello → (comments: public reply → hide, after the first DM is `sent`, or proved
+ *   `sent` late after an `unknown` — fix-late-proof-public-reply B8) → her tap
  *   or any text (a nudge after 60 min when she messaged first) → follow check → follow ask → email →
  *   phone → messages 1–N (`not_before` = now + its wait) → tags → `completed`. Each step is one waiting
  *   message; its result moves the run on. An `unknown` result is never sent again by itself: the run
@@ -3077,7 +3078,11 @@ export class AutomationRunService {
     };
   }
 
-  /** A blocking step's result: on, wait, `any`, failed or cancelled (AU24, AU25). */
+  /**
+   * A blocking step's result: on, wait, `any`, failed or cancelled (AU24, AU25). A comment's first DM
+   * `sent` — at once, or proved late after its `unknown` (fix-late-proof-public-reply B8) — makes the
+   * public reply and hide; a later DM never does, and the run has left `any` before a second proof.
+   */
   private async applyBlockingResult({
     unit,
     run,
@@ -3102,6 +3107,15 @@ export class AutomationRunService {
       return;
     }
     const isFirstDirectMessage = run.direct_message_sent_at === null;
+    // Its first DM came back `unknown` and is now proved `sent` (fix-late-proof-public-reply B8):
+    // that `unknown` set `direct_message_sent_at` in the very unit that made the run wait for `any`,
+    // so the two times are one — a later DM's `unknown` finds the first DM's earlier time.
+    const isFirstDirectMessageProvedLate =
+      result === 'sent' &&
+      run.status === 'waiting' &&
+      run.waiting_for === 'any' &&
+      run.direct_message_sent_at !== null &&
+      run.direct_message_sent_at.getTime() === run.waiting_since_at?.getTime();
     const moved =
       (await unit.runs.update({
         ...runKeyOf({ organizationId: unit.organizationId, run }),
@@ -3124,7 +3138,10 @@ export class AutomationRunService {
       });
       return;
     }
-    if (isFirstDirectMessage && isCommentTrigger(run.trigger_type)) {
+    if (
+      (isFirstDirectMessage || isFirstDirectMessageProvedLate) &&
+      isCommentTrigger(run.trigger_type)
+    ) {
       await this.makePublicReplyAndHide({ unit, run: moved, automation });
     }
     await this.moveOnAfterSent({ unit, run: moved, automation, step });
@@ -3333,7 +3350,8 @@ export class AutomationRunService {
   }
 
   /**
-   * After the first DM of a comment is `sent` (plan §7.2): the public reply (when on — a duplicate is
+   * After the first DM of a comment is `sent` (plan §7.2) — at once, or proved late after an `unknown`
+   * (fix-late-proof-public-reply B8): the public reply (when on — a duplicate is
    * `skipped`; "Reply like a person" with its PRO switch draws 80 %) and then the hide (when on).
    * A Live comment gets neither.
    */

@@ -85,10 +85,18 @@ the read job at R41); the automation object shows the open one as `open_backfill
   the starter-question total (≤ 4 per account, counted under the account row's `FOR UPDATE`), the free
   ref code, one live catch-all, usable files. Warnings never refuse. The plan-ended `403` is route
   32's preHandler only (P10).
-- **Lock order (4.A.10):** go-live and a save lock the account, then the automation (fix B-01 — a
-  save and a go-live on one account take turns); a save does so after the organization's
-  `AUTOMATION_NEXT_POST` advisory lock (a save and a link take turns); actions and the delete lock the
-  automation `FOR UPDATE` after that advisory lock; the run engine holds it `FOR KEY SHARE` (D47).
+- **A live save re-syncs the starter questions (B-04):** a `live` save whose stored or new way to
+  start is `starter_question` and whose way to start or questions changed
+  (`isStarterQuestionSyncNeeded`) enqueues the sync after commit — a move away drops the questions
+  from Instagram, a move back shows them again. One that lands on `starter_question` first passes
+  go-live's starter-question total and no-repeat checks with its other account checks
+  (`409 automation_not_ready`, fix B-01 — one code for every live-save account check, decision D-1),
+  under the organization's `AUTOMATION_NEXT_POST` lock, which go-live takes too, so the two take
+  turns and the account never passes four.
+- **Lock order (4.A.10):** go-live and a save take the organization's `AUTOMATION_NEXT_POST` advisory
+  lock, then lock the account, then the automation (fix B-01, B-04 — a save, a go-live and a link
+  take turns); actions and the delete lock the automation `FOR UPDATE` after that advisory lock; the
+  run engine holds it `FOR KEY SHARE` (D47).
 - **Counts survive the runs (AU19):** 16 slot rows per automation, `+1` with an upsert; no run key.
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
@@ -112,7 +120,8 @@ stateDiagram-v2
 
 None on the event bus. The audit entries are the controller's, after commit: `app.automation.create`,
 `.update`, `.delete`, `.go_live`, `.pause` (`mode`), `.duplicate`. A starter-question automation's
-go-live, pause, delete or question change enqueues the account's starter-question sync after commit
+go-live, pause, delete, question change or live move to or from `starter_question` enqueues the
+account's starter-question sync after commit
 once ROUTE row R40 wires it.
 
 ## Failure modes

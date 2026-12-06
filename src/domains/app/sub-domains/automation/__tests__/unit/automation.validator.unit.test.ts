@@ -4,9 +4,14 @@ import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import type { AutomationSteps } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import type { AutomationWritableFields } from '@/domains/app/sub-domains/automation/automation.types.js';
 import {
+  AUTOMATION_TRIGGER_TYPE_GROUPS,
+  type AutomationTriggerType,
+} from '@/domains/app/sub-domains/automation/automation.constants.js';
+import {
   assertNoContentProblems,
   assertTriggerTypeGroupUnchanged,
   generateAutomationRefCode,
+  isStarterQuestionSyncNeeded,
   listAutomationContentProblems,
   listAutomationFeatureParts,
   listAutomationProFeatures,
@@ -479,5 +484,90 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
     const code = generateAutomationRefCode('x'.repeat(64));
     expect(code).toMatch(/^x{59}-[A-Za-z0-9]{4}$/);
     expect(generateAutomationRefCode(null)).toMatch(/^link-[A-Za-z0-9]{4}$/);
+  });
+});
+
+describe('isStarterQuestionSyncNeeded (fix-starter-question-resync B-04)', () => {
+  const messageTypes = (
+    Object.keys(AUTOMATION_TRIGGER_TYPE_GROUPS) as AutomationTriggerType[]
+  ).filter((type) => AUTOMATION_TRIGGER_TYPE_GROUPS[type] === 'message');
+  const otherMessageTypes = messageTypes.filter((type) => type !== 'starter_question');
+  const questions = ['Price?', 'Shipping?'];
+
+  /** A stored/merged pair: the questions travel with the merge unless `mergedQuestions` says otherwise. */
+  function pair({
+    from,
+    to,
+    storedQuestions = questions,
+    mergedQuestions = storedQuestions,
+  }: {
+    from: AutomationTriggerType;
+    to: AutomationTriggerType;
+    storedQuestions?: string[];
+    mergedQuestions?: string[];
+  }) {
+    return {
+      stored: completeFields({ trigger_type: from, starter_questions: storedQuestions }),
+      merged: completeFields({ trigger_type: to, starter_questions: mergedQuestions }),
+    };
+  }
+
+  it('covers the six ways to start of the message group', () => {
+    expect(messageTypes).toHaveLength(6);
+    expect(otherMessageTypes).toEqual(
+      expect.arrayContaining([
+        'dm_keyword',
+        'first_message',
+        'shared_post',
+        'ref_link',
+        'default_reply',
+      ]),
+    );
+  });
+
+  it.each(otherMessageTypes)(
+    'syncs when a starter-question automation moves to %s (AC-1)',
+    (to) => {
+      expect(isStarterQuestionSyncNeeded(pair({ from: 'starter_question', to }))).toBe(true);
+    },
+  );
+
+  it.each(otherMessageTypes)(
+    'syncs when %s moves back to starter_question with its stored questions (AC-1)',
+    (from) => {
+      expect(isStarterQuestionSyncNeeded(pair({ from, to: 'starter_question' }))).toBe(true);
+    },
+  );
+
+  it.each(otherMessageTypes)(
+    'syncs when %s moves to starter_question with new questions (AC-1)',
+    (from) => {
+      expect(
+        isStarterQuestionSyncNeeded(
+          pair({ from, to: 'starter_question', storedQuestions: [], mergedQuestions: questions }),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it('syncs a starter-question save only when its questions changed (AC-2)', () => {
+    const from = 'starter_question';
+    const to = 'starter_question';
+    expect(isStarterQuestionSyncNeeded(pair({ from, to, mergedQuestions: ['Price?'] }))).toBe(true);
+    expect(
+      isStarterQuestionSyncNeeded(pair({ from, to, mergedQuestions: ['Shipping?', 'Price?'] })),
+    ).toBe(true);
+    expect(isStarterQuestionSyncNeeded(pair({ from, to }))).toBe(false);
+  });
+
+  it('never syncs between two ways to start that are not starter_question (AC-2)', () => {
+    for (const from of otherMessageTypes) {
+      for (const to of otherMessageTypes) {
+        expect(isStarterQuestionSyncNeeded(pair({ from, to }))).toBe(false);
+        expect(isStarterQuestionSyncNeeded(pair({ from, to, mergedQuestions: ['New?'] }))).toBe(
+          false,
+        );
+      }
+    }
   });
 });

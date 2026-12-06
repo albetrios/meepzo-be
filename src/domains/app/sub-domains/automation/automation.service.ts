@@ -93,6 +93,7 @@ import {
   assertNoContentProblems,
   assertTriggerTypeGroupUnchanged,
   generateAutomationRefCode,
+  isStarterQuestionSyncNeeded,
   listAutomationContentProblems,
   listAutomationFeatureParts,
   listAutomationProFeatures,
@@ -525,10 +526,13 @@ export class AutomationService {
    * post"'s target is fixed (`409 next_post_already_linked`); the merge; for a `live` or `paused` one
    * the content checks (`400`) and no PRO part turned on that the plan lacks (`403`); for a `live`
    * one go-live's account checks for what the save changes — one catch-all, the starter questions'
-   * total and repeats, the feature check on added parts (`409 automation_not_ready`, fix B-01); the ref code
+   * total and repeats when the save changes Instagram's starter questions and lands on
+   * `starter_question` ({@link isStarterQuestionSyncNeeded} — a move to it, or its questions edited,
+   * B-04), the feature check on added parts (`409 automation_not_ready`, fix B-01); the ref code
    * free; the write (a fixed text clears a `bad_text` stop); a reply-step change empties the box;
    * the waiting messages of the channel's removed steps end through its sending port (when wired).
-   * Failure modes: as above. Side effects: the row, the reply state; the sync after commit.
+   * Failure modes: as above. Side effects: the row, the reply state; the starter-question sync after
+   * commit for such a live save.
    */
   async updateAutomation({
     scope,
@@ -586,6 +590,11 @@ export class AutomationService {
             entitlement,
           });
         }
+        // B-04: a live save that changes Instagram's starter questions re-syncs them after commit
+        // (a move away drops them, a move back shows them); landing on `starter_question` it has
+        // already passed go-live's question checks above (`409`, fix B-01 — user decision D-1).
+        const isStarterQuestionSyncLive =
+          stored.status === 'live' && isStarterQuestionSyncNeeded({ stored: storedFields, merged });
         merged.ref_code = await this.resolveRefCode({
           organizationId: organization.id,
           channelAccountId: stored.channel_account_id,
@@ -630,10 +639,7 @@ export class AutomationService {
               .filter((uploadPublicId) => !storedUploads.has(uploadPublicId)),
           });
         }
-        if (
-          stored.status === 'live' &&
-          this.isStarterQuestionChange({ stored: storedFields, merged })
-        ) {
+        if (isStarterQuestionSyncLive) {
           await this.enqueueStarterQuestionSync({
             scope,
             channelAccountPublicId: stored.channel_account_public_id,
@@ -742,8 +748,10 @@ export class AutomationService {
    *
    * @remarks
    * Algorithm — one unit:
-   * 1. The team check; the automation read; its account locked `FOR UPDATE` (4.A.10), then the
-   *    automation locked `FOR UPDATE`. Already `live` → no change.
+   * 1. The team check; the organization's `AUTOMATION_NEXT_POST` advisory lock (the saves' lock —
+   *    a live save's starter-question count and go-live's take turns, B-04); the automation read;
+   *    its account locked `FOR UPDATE` (4.A.10), then the automation locked `FOR UPDATE`. Already
+   *    `live` → no change.
    * 2. Every check, all run, answered together as `409 automation_not_ready` with `errors[]`: the
    *    account `connected` and its connection not `error` / `revoked`; the month limit (sub-domain 6 —
    *    its item names the day the count starts again, and the body carries it as `resets_on`);
@@ -773,6 +781,13 @@ export class AutomationService {
           scope.organizationPublicId,
         );
         assertTeamOrganization({ organization, capability: 'INSTAGRAM' });
+        // The saves' lock first (B-04): a live save landing on `starter_question` counts the
+        // account's questions under it, so go-live and that save take turns and the account never
+        // passes four. Order: advisory → account → automation, as every holder of this lock.
+        await acquireResourceQuotaLock({
+          namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST,
+          key: organization.id,
+        });
         const unlocked = await this.automationRepository.findLiveByPublicId({
           organizationId: organization.id,
           automationPublicId,
@@ -1526,7 +1541,10 @@ export class AutomationService {
           .map((item) => featureProblem(item)),
       );
     }
-    if (this.isStarterQuestionChange({ stored: storedFields, merged })) {
+    if (
+      merged.trigger_type === 'starter_question' &&
+      isStarterQuestionSyncNeeded({ stored: storedFields, merged })
+    ) {
       problems.push(...(await this.listStarterQuestionProblems({ key, fields: merged })));
     }
     if (isTriggerTypeChanged) {
@@ -1560,7 +1578,8 @@ export class AutomationService {
   }
 
   /**
-   * Go-live's starter-question checks (AU13): at most
+   * Go-live's starter-question checks (AU13), also run by a live save that lands on
+   * `starter_question` with its way to start or questions changed (B-04): at most
    * {@link AUTOMATION_STARTER_QUESTIONS_MAX_COUNT} across the account's live automations, and no
    * question repeated (case- and space-insensitive) there or within this automation.
    */
@@ -1761,20 +1780,6 @@ export class AutomationService {
           ? stored.target_instagram_media_id
           : null,
     };
-  }
-
-  /** Whether a save changed a live starter-question automation's questions. */
-  private isStarterQuestionChange({
-    stored,
-    merged,
-  }: {
-    stored: AutomationWritableFields;
-    merged: AutomationWritableFields;
-  }): boolean {
-    return (
-      merged.trigger_type === 'starter_question' &&
-      stored.starter_questions.join('\u0000') !== merged.starter_questions.join('\u0000')
-    );
   }
 
   /**

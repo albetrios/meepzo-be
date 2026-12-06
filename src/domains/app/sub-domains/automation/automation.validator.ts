@@ -254,6 +254,34 @@ export function mergeAutomationForUpdate({
 }
 
 /**
+ * Whether a save changes what Instagram shows as the account's starter questions (ice-breakers,
+ * IA6) — so a live save queues the starter-question sync (WC-31) and runs the account-wide question
+ * checks (fix-starter-question-resync B-04).
+ *
+ * @remarks
+ * True when the stored or the new way to start is `starter_question` and the way to start or the
+ * questions (in order) changed: a move away drops the questions from Instagram, a move back — even
+ * with the stored questions the merge keeps — shows them again, and a starter-question edit of its
+ * questions rewrites them. Never true between two other ways to start: their questions are not on
+ * Instagram. Side effects: none.
+ */
+export function isStarterQuestionSyncNeeded({
+  stored,
+  merged,
+}: {
+  stored: AutomationWritableFields;
+  merged: AutomationWritableFields;
+}): boolean {
+  const wasStarter = stored.trigger_type === 'starter_question';
+  const isStarter = merged.trigger_type === 'starter_question';
+  if (!(wasStarter || isStarter)) return false;
+  return (
+    stored.trigger_type !== merged.trigger_type ||
+    stored.starter_questions.join('\u0000') !== merged.starter_questions.join('\u0000')
+  );
+}
+
+/**
  * Refuses a change of the way to start into another Flowdm group (AU12, plan §4.1):
  * `400` naming `trigger_type`.
  *

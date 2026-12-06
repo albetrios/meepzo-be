@@ -837,6 +837,85 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe('route 30 — a live move to or from starter_question (fix-starter-question-resync B-04)', () => {
+    async function insertLive(overrides: Record<string, unknown>) {
+      return insertAutomation({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        status: 'live',
+        keywords: [],
+        ...overrides,
+      });
+    }
+
+    it('moves a live starter-question automation to ref_link and back, keeping its questions', async () => {
+      await usePlan(CREATOR_PLAN_FEATURES);
+      const live = await insertLive({
+        trigger_type: 'starter_question',
+        starter_questions: ['Price?', 'Shipping?'],
+      });
+
+      const away = await edit({
+        automationPublicId: live.public_id,
+        body: { trigger_type: 'ref_link', ref_code: 'resync-promo' },
+      });
+      expect(away.statusCode).toBe(200);
+      expect(await readAutomationRow(live.public_id)).toMatchObject({
+        trigger_type: 'ref_link',
+        starter_questions: ['Price?', 'Shipping?'],
+      });
+
+      const back = await edit({
+        automationPublicId: live.public_id,
+        body: { trigger_type: 'starter_question' },
+      });
+      expect(back.statusCode).toBe(200);
+      expect(await readAutomationRow(live.public_id)).toMatchObject({
+        trigger_type: 'starter_question',
+        starter_questions: ['Price?', 'Shipping?'],
+      });
+    });
+
+    it("refuses a live move to starter_question past the account's four questions, or repeating one, and saves nothing", async () => {
+      await usePlan(CREATOR_PLAN_FEATURES);
+      await insertLive({
+        trigger_type: 'starter_question',
+        starter_questions: ['One?', 'Two?', 'Three?'],
+      });
+      const moving = await insertLive({
+        trigger_type: 'ref_link',
+        ref_code: 'resync-limit',
+        starter_questions: ['Four?', 'Five?'],
+      });
+
+      const overLimit = await edit({
+        automationPublicId: moving.public_id,
+        body: { trigger_type: 'starter_question' },
+      });
+      // D-1: one code for every live-save account check — go-live's `409 automation_not_ready`.
+      expect(overLimit.statusCode).toBe(409);
+      expect(errorOf(overLimit).reason).toBe('automation_not_ready');
+      expect(problemsOf(overLimit)).toEqual(['starter_questions: starter_questions_over_limit']);
+
+      const repeated = await edit({
+        automationPublicId: moving.public_id,
+        body: { trigger_type: 'starter_question', starter_questions: ['two?'] },
+      });
+      expect(repeated.statusCode).toBe(409);
+      expect(problemsOf(repeated)).toEqual(['starter_questions: starter_question_repeated']);
+      expect(await readAutomationRow(moving.public_id)).toMatchObject({
+        trigger_type: 'ref_link',
+        starter_questions: ['Four?', 'Five?'],
+      });
+
+      const fits = await edit({
+        automationPublicId: moving.public_id,
+        body: { trigger_type: 'starter_question', starter_questions: ['Four?'] },
+      });
+      expect(fits.statusCode).toBe(200);
+    });
+  });
+
   describe('routes 33 and 34 — pause and duplicate (AU14, AU15)', () => {
     it('pause keep, then cancel sets the cut-off; a draft cannot pause; go live again from paused (AC-6.15, AC-6.16)', async () => {
       const draft = await createDraft();

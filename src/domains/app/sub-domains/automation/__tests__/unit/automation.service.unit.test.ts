@@ -6,6 +6,7 @@ import {
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
 } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import type { AutomationCountService } from '@/domains/app/sub-domains/automation/automation-count.service.js';
 import type { AutomationReplyStateService } from '@/domains/app/sub-domains/automation/automation-reply-state.service.js';
 import type {
@@ -23,6 +24,12 @@ import {
   PRINCIPAL_SCOPE,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
+import {
+  acquireResourceQuotaLock,
+  RESOURCE_QUOTA_LOCK_NAMESPACE,
+} from '@/infrastructure/database/resource-quota-lock.util.js';
+import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
+import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
 
 const { runEnqueueAfterCommit } = vi.hoisted(() => ({
   runEnqueueAfterCommit: vi.fn(async (enqueue: () => Promise<void>) => enqueue()),
@@ -38,6 +45,12 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
         callback({}),
     ),
   };
+});
+
+// The save's advisory lock needs Postgres; the unit lane only checks what the save decides.
+vi.mock('@/infrastructure/database/resource-quota-lock.util.js', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, acquireResourceQuotaLock: vi.fn(async () => undefined) };
 });
 
 vi.mock('@/core/events/event-bus.js', async (importOriginal) => {
@@ -149,8 +162,12 @@ function setup({
   cancelSteps = [] as Array<() => Promise<number>>,
   withSendingPort = false,
   withStarterSync = false,
+  planFeatures = null,
+  otherLiveStarterQuestions = [],
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
+  planFeatures?: PlanFeatures | null;
+  otherLiveStarterQuestions?: string[];
   stored?: AutomationWithAccountRow | null;
   cancelSteps?: Array<() => Promise<number>>;
   withSendingPort?: boolean;
@@ -173,7 +190,12 @@ function setup({
       ...fields,
     })),
     findByPublicIdIncludingDeleted: vi.fn(async () => stored),
+    update: vi.fn(async ({ fields }: { fields: Record<string, unknown> }) =>
+      stored === null ? null : { ...stored, ...fields },
+    ),
     findOtherWithRefCode: vi.fn(async () => null),
+    listOtherLiveSharingKeywords: vi.fn(async () => []),
+    listOtherLiveStarterQuestions: vi.fn(async () => otherLiveStarterQuestions),
   };
   const countService = {
     readCounts: vi.fn(async () => new Map()),
@@ -188,8 +210,11 @@ function setup({
     resolveUserInternalIdByPublicId: vi.fn(async () => 41),
     resolveUserPublicIdsByInternalIds: vi.fn(async () => new Map<number, string>()),
   };
-  const entitlementService = entitlementServiceOf({ features: null });
-  const channelAccountPort = { readAutomationAccount: vi.fn(async () => null) };
+  const entitlementService = entitlementServiceOf({ features: planFeatures });
+  const channelAccountPort = {
+    readAutomationAccount: vi.fn(async (): Promise<AutomationChannelAccount | null> => null),
+    listChannelAccountAutomationProblems: vi.fn(async () => []),
+  };
   const cancelWaitingMessages = vi.fn(async () => 0);
   const enqueueStarterQuestionSync = vi.fn(async () => undefined);
   const service = new AutomationService(
@@ -215,6 +240,7 @@ function setup({
     service,
     automationRepository,
     countService,
+    channelAccountPort,
     cancelWaitingMessages,
     enqueueStarterQuestionSync,
   };
@@ -556,5 +582,172 @@ describe('AutomationService.findAutomationIdForFilter', () => {
         automationPublicId: AUTOMATION_PUBLIC_ID,
       }),
     ).resolves.toBeNull();
+  });
+});
+
+describe('AutomationService.updateAutomation — the starter-question sync (fix-starter-question-resync B-04)', () => {
+  const QUESTIONS = ['Price?', 'Shipping?'];
+
+  function save(changes: Record<string, unknown>) {
+    return {
+      scope,
+      automationPublicId: AUTOMATION_PUBLIC_ID,
+      changes,
+      expectedUpdatedAt: undefined,
+      updatedByUserPublicId: USER_PUBLIC_ID,
+    } as Parameters<AutomationService['updateAutomation']>[0];
+  }
+
+  /** The connected account a live save's account checks read (fix B-01). */
+  const CONNECTED_ACCOUNT: AutomationChannelAccount = {
+    id: 5,
+    public_id: ACCOUNT_PUBLIC_ID,
+    channel: 'instagram',
+    connection_status: 'connected',
+    channel_connection_status: 'connected',
+    username: 'shop',
+    is_private: false,
+  };
+
+  function starterRow(overrides: Partial<AutomationWithAccountRow> = {}) {
+    return automationRow({
+      trigger_type: 'starter_question',
+      keywords: [],
+      starter_questions: QUESTIONS,
+      ...overrides,
+    });
+  }
+
+  it('re-syncs Instagram when a live starter-question automation moves to ref_link (AC-3)', async () => {
+    const { service, enqueueStarterQuestionSync } = setup({
+      stored: starterRow(),
+      withStarterSync: true,
+      planFeatures: CREATOR_PLAN_FEATURES,
+    });
+
+    await service.updateAutomation(save({ trigger_type: 'ref_link', ref_code: 'promo' }));
+
+    expect(enqueueStarterQuestionSync).toHaveBeenCalledTimes(1);
+    expect(enqueueStarterQuestionSync).toHaveBeenCalledWith({
+      organizationPublicId: ORGANIZATION_PUBLIC_ID,
+      channelAccountPublicId: ACCOUNT_PUBLIC_ID,
+    });
+  });
+
+  it('re-syncs when it moves back to starter_question with its stored questions (AC-3)', async () => {
+    const { service, enqueueStarterQuestionSync } = setup({
+      stored: starterRow({ trigger_type: 'ref_link', ref_code: 'promo' }),
+      withStarterSync: true,
+      planFeatures: CREATOR_PLAN_FEATURES,
+    });
+
+    await service.updateAutomation(save({ trigger_type: 'starter_question' }));
+
+    expect(enqueueStarterQuestionSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues no sync for a draft moved off starter_question (AC-3)', async () => {
+    const { service, enqueueStarterQuestionSync } = setup({
+      stored: starterRow({ status: 'draft' }),
+      withStarterSync: true,
+    });
+
+    await service.updateAutomation(save({ trigger_type: 'ref_link', ref_code: 'promo' }));
+
+    expect(enqueueStarterQuestionSync).not.toHaveBeenCalled();
+  });
+
+  it('refuses a live move to starter_question that takes the account past four questions (AC-6)', async () => {
+    const { service, automationRepository, channelAccountPort, enqueueStarterQuestionSync } = setup(
+      {
+        stored: starterRow({ trigger_type: 'ref_link', ref_code: 'promo' }),
+        withStarterSync: true,
+        planFeatures: CREATOR_PLAN_FEATURES,
+        otherLiveStarterQuestions: ['One?', 'Two?', 'Three?'],
+      },
+    );
+    channelAccountPort.readAutomationAccount.mockResolvedValue(CONNECTED_ACCOUNT);
+
+    const refused = service.updateAutomation(save({ trigger_type: 'starter_question' }));
+
+    // D-1: go-live's account checks answer a live save — `409 automation_not_ready` (fix B-01).
+    await expect(refused).rejects.toBeInstanceOf(ConflictError);
+    await expect(refused).rejects.toMatchObject({
+      reason: 'automation_not_ready',
+      errorItems: [expect.objectContaining({ reason: 'starter_questions_over_limit' })],
+    });
+    expect(automationRepository.update).not.toHaveBeenCalled();
+    expect(enqueueStarterQuestionSync).not.toHaveBeenCalled();
+  });
+
+  it('refuses a live starter-question edit that repeats another live question (AC-6)', async () => {
+    const { service, automationRepository, channelAccountPort, enqueueStarterQuestionSync } = setup(
+      {
+        stored: starterRow(),
+        withStarterSync: true,
+        planFeatures: CREATOR_PLAN_FEATURES,
+        otherLiveStarterQuestions: ['  price? '],
+      },
+    );
+    channelAccountPort.readAutomationAccount.mockResolvedValue(CONNECTED_ACCOUNT);
+
+    await expect(
+      service.updateAutomation(save({ starter_questions: ['Price?', 'Returns?'] })),
+    ).rejects.toMatchObject({
+      reason: 'automation_not_ready',
+      errorItems: [expect.objectContaining({ reason: 'starter_question_repeated' })],
+    });
+    expect(automationRepository.update).not.toHaveBeenCalled();
+    expect(enqueueStarterQuestionSync).not.toHaveBeenCalled();
+  });
+
+  it('never blocks an unrelated live edit on the account-wide question checks (AC-6)', async () => {
+    const { service, automationRepository, enqueueStarterQuestionSync } = setup({
+      stored: starterRow(),
+      withStarterSync: true,
+      planFeatures: CREATOR_PLAN_FEATURES,
+      otherLiveStarterQuestions: ['One?', 'Two?', 'Three?', 'Price?'],
+    });
+
+    await service.updateAutomation(save({ name: 'Renamed' }));
+
+    expect(automationRepository.listOtherLiveStarterQuestions).not.toHaveBeenCalled();
+    expect(automationRepository.update).toHaveBeenCalledTimes(1);
+    expect(enqueueStarterQuestionSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('AutomationService.goLiveAutomation — lock order (fix-starter-question-resync P-D6a)', () => {
+  it("takes the organization's save lock before it locks the account, so a live save's question count and go-live take turns", async () => {
+    const { service } = setup({ stored: automationRow({ status: 'draft' }) });
+    const order: string[] = [];
+    vi.mocked(acquireResourceQuotaLock).mockImplementationOnce(async () => {
+      order.push('save lock');
+    });
+    const channelAccountPort = (
+      service as unknown as {
+        channelAccountPort: { readAutomationAccount: ReturnType<typeof vi.fn> };
+      }
+    ).channelAccountPort;
+    channelAccountPort.readAutomationAccount.mockImplementationOnce(async () => {
+      order.push('account lock');
+      return null;
+    });
+
+    await expect(
+      service.goLiveAutomation({
+        scope,
+        automationPublicId: AUTOMATION_PUBLIC_ID,
+        actingUserPublicId: USER_PUBLIC_ID,
+      } as Parameters<AutomationService['goLiveAutomation']>[0]),
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    expect(acquireResourceQuotaLock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST,
+        key: ORGANIZATION_ID,
+      }),
+    );
+    expect(order).toEqual(['save lock', 'account lock']);
   });
 });

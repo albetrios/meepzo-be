@@ -467,9 +467,11 @@ Note app.channel_accounts {
 }
 
 Table app.channel_connection_checks {
+  attempt_count int [not null]
   channel_connection_id bigint [not null]
   checked_at timestamptz
   id bigint [pk, increment]
+  next_attempt_at timestamptz [not null]
   organization_id bigint [not null]
   reason varchar(20) [not null]
   requested_at timestamptz [not null]

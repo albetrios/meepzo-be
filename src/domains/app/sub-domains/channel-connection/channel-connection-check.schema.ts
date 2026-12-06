@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   check,
+  integer,
   foreignKey,
   index,
   pgPolicy,
@@ -56,15 +57,19 @@ export const channel_connection_checks = appSchema
       requested_at: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
       /** Set exactly when the check has its result. */
       checked_at: timestamp('checked_at', { withTimezone: true }),
+      /** The tries that ended in a deferral (B-02): Meta busy or down; at the cap the check fails. */
+      attempt_count: integer('attempt_count').notNull().default(0),
+      /** When the paced duty may try it next (B-02): now for a new check, moved forward on each deferral. */
+      next_attempt_at: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
       // One pending check per connection: a repeated callback joins it (CC1).
       uniqueIndex('idx_channel_connection_checks_channel_connection_pending')
         .on(table.organization_id, table.channel_connection_id)
         .where(sql`${table.result} = 'pending'`),
-      // The paced duty: pending checks, oldest request first (CC4).
-      index('idx_channel_connection_checks_pending')
-        .on(table.requested_at, table.id)
+      // The paced duty: pending checks, earliest due next try first (CC4, B-02).
+      index('idx_channel_connection_checks_next_attempt_pending')
+        .on(table.next_attempt_at, table.id)
         .where(sql`${table.result} = 'pending'`),
       // The 90-day clean-up (D23, WC-23).
       index('idx_channel_connection_checks_requested_at').on(table.requested_at),
@@ -90,6 +95,7 @@ export const channel_connection_checks = appSchema
         'chk_channel_connection_checks_checked',
         sql`(${table.result} = 'pending') = (${table.checked_at} IS NULL)`,
       ),
+      check('chk_channel_connection_checks_attempt_count', sql`${table.attempt_count} >= 0`),
       check(
         'chk_channel_connection_checks_checked_after',
         sql`${table.checked_at} IS NULL OR ${table.checked_at} >= ${table.requested_at}`,

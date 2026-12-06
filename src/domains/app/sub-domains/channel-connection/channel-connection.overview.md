@@ -96,7 +96,13 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   queue, `runChannelConnectionCallbackChecks`, at most 60 a minute — 10 from 80 % of Meta's app-wide usage, none from
   95 %) asks Meta's `debug_token` (`debugMetaToken`): valid → `token_verified_at`, and for a callback's own check the
   owner's "connection still active" notice; invalid → `revokeConfirmedInvalidConnection` (accounts, lanes, token — and
-  for `data_deletion` the profiles and posts), the owner's "removed" notice; Meta down → stays pending. A decided
+  for `data_deletion` the profiles and posts), the owner's "removed" notice. It reads only due checks, earliest
+  `next_attempt_at` first; Meta busy or down (`classifyChannelConnectionCallbackCheckFailure`: throttled, a 5xx, a
+  timeout, an open circuit) → one more try (`attempt_count`), the next one 1, 2, 4 … 60 min later
+  (`channelConnectionCallbackCheckRetryDelayMs`), `failed` at `CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS` (8);
+  any other failure (a token that cannot be decrypted, a malformed answer, a refusal) → `failed` at once; a failed
+  database step counts as a try; a throttled answer or an open circuit ends the minute's round, leaving the rest due
+  (fix-callback-check-head-of-line B-02). A decided
   check is deleted 90 days after it was asked for by the hourly app clean-up (`deleteDecidedRequestedBefore`,
   `CHANNEL_CONNECTION_CHECK_KEEP_DAYS`, whatever the flags — WC-23, R16); a `pending` one stays.
 - `queues/channel-connection-token-check.{queue,job.schema}.ts`, `workers/channel-connection-token-check.{worker,processor,constants}.ts`

@@ -65,8 +65,16 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { readMetaGraphErrorResponse } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { classifyOutboundError } from '@/infrastructure/outbound/outbound-error.js';
+import { channelConnectionCallbackCheckRetryDelayMs } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import {
+  MetaGraphApiError,
+  buildMetaGraphMalformedAnswerError,
+  readMetaGraphErrorResponse,
+  toMetaGraphApiError,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import {
+  classifyChannelConnectionCallbackCheckFailure,
   classifyChannelConnectionTokenCheckFailure,
   processChannelConnectionTokenCheckJob,
   runChannelConnectionTokenCheckSweep,
@@ -201,6 +209,81 @@ describe('classifyChannelConnectionTokenCheckFailure', () => {
       ),
     ).toBe('defer');
     expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('defer');
+  });
+});
+
+describe('classifyChannelConnectionCallbackCheckFailure (B-02)', () => {
+  /** A failure of the outbound layer that never reached Meta's answer — `outage` keeping its category. */
+  const transportOutage = (category: 'timeout' | 'network' | 'circuit_open' | 'aborted') =>
+    new MetaGraphApiError({ errorClass: 'outage', category, fallbackMessage: `Meta ${category}` });
+
+  it('retries a throttled answer and every transport outage — 5xx, timeout, network, open circuit', () => {
+    expect(
+      classifyChannelConnectionCallbackCheckFailure(
+        metaError({ httpStatus: 429, body: { error: { message: 'Too many calls', code: 4 } } }),
+      ),
+    ).toBe('defer');
+    expect(classifyChannelConnectionCallbackCheckFailure(outage())).toBe('defer');
+    for (const category of ['timeout', 'network', 'circuit_open', 'aborted'] as const) {
+      expect(classifyChannelConnectionCallbackCheckFailure(transportOutage(category))).toBe(
+        'defer',
+      );
+    }
+  });
+
+  it('retries an outbound failure the outbound layer did not recognise (category unknown, no status) — only the marked malformed answer fails', () => {
+    const unrecognised = toMetaGraphApiError(
+      classifyOutboundError({
+        error: { opaque: 'a thrown value the outbound layer cannot read' },
+        integration: 'meta-graph',
+      }),
+    );
+
+    expect(unrecognised).toMatchObject({
+      errorClass: 'outage',
+      category: 'unknown',
+      isMalformedAnswer: false,
+    });
+    expect(classifyChannelConnectionCallbackCheckFailure(unrecognised)).toBe('defer');
+    expect(
+      buildMetaGraphMalformedAnswerError({ operation: '/debug_token', missing: 'data.is_valid' }),
+    ).toMatchObject({ isMalformedAnswer: true });
+  });
+
+  it('fails at once what can never succeed: a non-Meta error (an undecryptable token), a malformed answer', () => {
+    expect(
+      classifyChannelConnectionCallbackCheckFailure(
+        new Error('Unsupported state or unable to authenticate data'),
+      ),
+    ).toBe('fail');
+    expect(
+      classifyChannelConnectionCallbackCheckFailure(
+        buildMetaGraphMalformedAnswerError({ operation: '/debug_token', missing: 'data.is_valid' }),
+      ),
+    ).toBe('fail');
+  });
+
+  it('fails a refused request and any auth answer, as before', () => {
+    expect(classifyChannelConnectionCallbackCheckFailure(refused())).toBe('fail');
+    expect(classifyChannelConnectionCallbackCheckFailure(tokenRefused())).toBe('fail');
+    expect(classifyChannelConnectionCallbackCheckFailure(permissionMissing())).toBe('fail');
+  });
+
+  it('waits 1, 2, 4, 8, 16, 32 and then 60 minutes between tries (P-D5)', () => {
+    const minutes = [0, 1, 2, 3, 4, 5, 6, 7].map(
+      (attemptCount) => channelConnectionCallbackCheckRetryDelayMs(attemptCount) / 60_000,
+    );
+
+    expect(minutes).toEqual([1, 1, 2, 4, 8, 16, 32, 60]);
+  });
+
+  it('leaves the shared classifier of the daily check and the account jobs as it was (P-D7)', () => {
+    expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('defer');
+    expect(
+      classifyChannelConnectionTokenCheckFailure(
+        buildMetaGraphMalformedAnswerError({ operation: '/debug_token', missing: 'data.is_valid' }),
+      ),
+    ).toBe('defer');
   });
 });
 

@@ -3,7 +3,16 @@ import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
 import { getEnv } from '@/shared/config/env.config.js';
-import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import {
+  MetaGraphApiError,
+  buildMetaGraphMalformedAnswerError,
+} from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
+import { debugMetaToken } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import {
+  insertChannelConnection,
+  readChannelConnectionTokenCiphertexts,
+} from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -45,6 +54,43 @@ async function readChecks(
   return operatorQuery`
     SELECT reason, result, checked_at FROM app.channel_connection_checks
     WHERE organization_id = ${organizationId} ORDER BY id`;
+}
+
+/** One organization's callback checks with their tries (B-02), read as the operator, oldest first. */
+async function readCheckTries(
+  organizationId: number,
+): Promise<Array<{ id: number; result: string; attempt_count: number; next_attempt_at: Date }>> {
+  return operatorQuery`
+    SELECT id::int AS id, result, attempt_count, next_attempt_at FROM app.channel_connection_checks
+    WHERE organization_id = ${organizationId} ORDER BY id`;
+}
+
+/** Meta answered 429: its usage is over the limit (a `throttled` failure). */
+function throttledError(): MetaGraphApiError {
+  return new MetaGraphApiError({
+    errorClass: 'throttled',
+    category: 'http_4xx',
+    httpStatus: 429,
+    fallbackMessage: 'Meta throttled',
+  });
+}
+
+/** Meta is down: a 503 answer (an `outage` the outbound layer saw). */
+function outageError(): MetaGraphApiError {
+  return new MetaGraphApiError({
+    errorClass: 'outage',
+    category: 'http_5xx',
+    httpStatus: 503,
+    fallbackMessage: 'Meta is down',
+  });
+}
+
+/** A stored ciphertext with its auth tag flipped — what a retired key or a tampered row decrypts as. */
+function tamperCiphertext(stored: string): string {
+  const separator = stored.indexOf(':');
+  const payload = Buffer.from(stored.slice(separator + 1), 'base64');
+  for (const index of [12, 13, 14, 15]) payload[index] = (payload[index] ?? 0) ^ 0xff;
+  return `${stored.slice(0, separator)}:${payload.toString('base64')}`;
 }
 
 /** One organization's connections, read as the operator. */
@@ -91,6 +137,7 @@ describe('Meta callbacks — verify before revoke (R20)', () => {
 
   afterEach(async () => {
     nock.cleanAll();
+    vi.restoreAllMocks();
     await metaGraphCircuit.reset();
   });
 
@@ -237,12 +284,7 @@ describe('Meta callbacks — verify before revoke (R20)', () => {
     });
     await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
     const outage = async () => {
-      throw new MetaGraphApiError({
-        errorClass: 'outage',
-        category: 'unknown',
-        httpStatus: 503,
-        fallbackMessage: 'Meta is down',
-      });
+      throw outageError();
     };
 
     const result = await runChannelConnectionCallbackChecks({
@@ -252,9 +294,249 @@ describe('Meta callbacks — verify before revoke (R20)', () => {
 
     expect(result).toMatchObject({ deferredCount: 1 });
     expect((await readChecks(team.organization.id))[0]).toMatchObject({ result: 'pending' });
+    expect((await readCheckTries(team.organization.id))[0]).toMatchObject({ attempt_count: 1 });
     expect(channelConnectionCallbackChecksPerMinute(null)).toBe(60);
     expect(channelConnectionCallbackChecksPerMinute(85)).toBe(10);
     expect(channelConnectionCallbackChecksPerMinute(96)).toBe(0);
+  });
+
+  describe('a check that can never succeed never blocks the queue (B-02)', () => {
+    it('a token that cannot be decrypted fails its check in the first round — not left pending (AC-1)', async () => {
+      await connectInstagramAccount({
+        app,
+        token: team.ownerToken,
+        profile: buildInstagramProfile(),
+      });
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      const [stored] = await readChannelConnectionTokenCiphertexts({
+        organizationId: team.organization.id,
+      });
+      await operatorQuery`
+        UPDATE app.channel_connection_tokens SET encrypted_access_token = ${tamperCiphertext(stored as string)}
+        WHERE organization_id = ${team.organization.id}`;
+
+      const result = await runChannelConnectionCallbackChecks({
+        services: dutyServices({ debugToken: debugMetaToken, notices: [] }),
+        requestId: 'test-callback-checks',
+      });
+
+      expect(result).toMatchObject({ listedCount: 1, failedCount: 1, deferredCount: 0 });
+      expect((await readChecks(team.organization.id))[0]).toMatchObject({ result: 'failed' });
+      expect((await readConnections(team.organization.id))[0]?.status).toBe('connected');
+    });
+
+    it('a debug_token answer without data.is_valid fails the check (AC-2)', async () => {
+      await connectInstagramAccount({
+        app,
+        token: team.ownerToken,
+        profile: buildInstagramProfile(),
+      });
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      const malformed = async () => {
+        throw buildMetaGraphMalformedAnswerError({
+          operation: '/debug_token',
+          missing: 'data.is_valid',
+        });
+      };
+
+      const result = await runChannelConnectionCallbackChecks({
+        services: dutyServices({ debugToken: malformed, notices: [] }),
+        requestId: 'test-callback-checks',
+      });
+
+      expect(result).toMatchObject({ failedCount: 1, deferredCount: 0 });
+      expect((await readChecks(team.organization.id))[0]).toMatchObject({ result: 'failed' });
+    });
+
+    it('Meta busy or down: one more try, the next one a minute later, not read again before then; a repeated callback keeps the wait (AC-3, P-D9)', async () => {
+      await connectInstagramAccount({
+        app,
+        token: team.ownerToken,
+        profile: buildInstagramProfile(),
+      });
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      const before = Date.now();
+
+      const first = await runChannelConnectionCallbackChecks({
+        services: dutyServices({
+          debugToken: async () => {
+            throw throttledError();
+          },
+          notices: [],
+        }),
+        requestId: 'test-callback-checks',
+      });
+
+      expect(first).toMatchObject({ listedCount: 1, deferredCount: 1 });
+      const [deferred] = await readCheckTries(team.organization.id);
+      expect(deferred).toMatchObject({ result: 'pending', attempt_count: 1 });
+      const waitMs = (deferred?.next_attempt_at.getTime() ?? 0) - before;
+      expect(waitMs).toBeGreaterThanOrEqual(55_000);
+      expect(waitMs).toBeLessThanOrEqual(65_000);
+
+      const debugToken = vi.fn(async () => ({ isValid: true }));
+      const second = await runChannelConnectionCallbackChecks({
+        services: dutyServices({ debugToken, notices: [] }),
+        requestId: 'test-callback-checks',
+      });
+      expect(second).toMatchObject({ listedCount: 0 });
+      expect(debugToken).not.toHaveBeenCalled();
+
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      expect((await readCheckTries(team.organization.id))[0]).toMatchObject({
+        attempt_count: 1,
+        next_attempt_at: deferred?.next_attempt_at,
+      });
+    });
+
+    it('a check whose database step throws is counted as a try and moved back too (P-D10)', async () => {
+      await connectInstagramAccount({
+        app,
+        token: team.ownerToken,
+        profile: buildInstagramProfile(),
+      });
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      const services = dutyServices({ debugToken: async () => ({ isValid: false }), notices: [] });
+
+      const result = await runChannelConnectionCallbackChecks({
+        services: {
+          ...services,
+          metaCallbackService: {
+            revokeConfirmedInvalidConnection: async () => {
+              throw new Error('database step failed');
+            },
+          },
+        },
+        requestId: 'test-callback-checks',
+      });
+
+      expect(result).toMatchObject({ deferredCount: 1 });
+      const [movedBack] = await readCheckTries(team.organization.id);
+      expect(movedBack).toMatchObject({ result: 'pending', attempt_count: 1 });
+      expect(new Date(movedBack?.next_attempt_at ?? 0).getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('the 8th retryable failure gives the check up as failed (AC-5)', async () => {
+      await connectInstagramAccount({
+        app,
+        token: team.ownerToken,
+        profile: buildInstagramProfile(),
+      });
+      await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+      await operatorQuery`
+        UPDATE app.channel_connection_checks
+        SET attempt_count = 7, next_attempt_at = now() - interval '1 second'
+        WHERE organization_id = ${team.organization.id}`;
+      const warn = vi.spyOn(logger, 'warn');
+
+      const result = await runChannelConnectionCallbackChecks({
+        services: dutyServices({
+          debugToken: async () => {
+            throw outageError();
+          },
+          notices: [],
+        }),
+        requestId: 'test-callback-checks',
+      });
+
+      expect(result).toMatchObject({ listedCount: 1, failedCount: 1, deferredCount: 0 });
+      expect((await readCheckTries(team.organization.id))[0]).toMatchObject({
+        result: 'failed',
+        attempt_count: 8,
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ attemptCount: 8, reason: 'deauthorize' }),
+        'app.channel_connection.callback_check.gave_up',
+      );
+    });
+
+    it('head of line: ten older checks Meta keeps deferring no longer stop a newer deauthorize check at the slow rate (AC-4)', async () => {
+      const olderConnections = [];
+      for (let index = 0; index < 10; index += 1) {
+        olderConnections.push(
+          await insertChannelConnection({ organizationId: team.organization.id }),
+        );
+      }
+      for (const connection of olderConnections) {
+        await operatorQuery`
+          INSERT INTO app.channel_connection_checks (organization_id, channel_connection_id, reason, requested_at)
+          VALUES (${team.organization.id}, ${connection.id}, 'deauthorize', now() - interval '1 hour')`;
+      }
+      const newer = await insertChannelConnection({ organizationId: team.organization.id });
+      await operatorQuery`
+        INSERT INTO app.channel_connection_checks (organization_id, channel_connection_id, reason)
+        VALUES (${team.organization.id}, ${newer.id}, 'deauthorize')`;
+      const slowUsage = {
+        buildUsageRecorder: () => undefined,
+        readAppUsagePercent: () => 85,
+      } as unknown as ChannelConnectionTokenCheckServices['usageService'];
+      let round = 0;
+      const debugToken = async () => {
+        if (round === 1) throw outageError();
+        return { isValid: true };
+      };
+
+      round = 1;
+      const first = await runChannelConnectionCallbackChecks({
+        services: { ...dutyServices({ debugToken, notices: [] }), usageService: slowUsage },
+        requestId: 'test-callback-checks',
+      });
+      round = 2;
+      const second = await runChannelConnectionCallbackChecks({
+        services: { ...dutyServices({ debugToken, notices: [] }), usageService: slowUsage },
+        requestId: 'test-callback-checks',
+      });
+
+      expect(first).toMatchObject({ limit: 10, listedCount: 10, deferredCount: 10 });
+      expect(second).toMatchObject({ listedCount: 1, validCount: 1 });
+      const checks = await readCheckTries(team.organization.id);
+      expect(checks.at(-1)).toMatchObject({ result: 'valid' });
+      expect(checks.slice(0, 10).every((check) => check.result === 'pending')).toBe(true);
+    });
+
+    it.each([
+      ['a throttled answer', throttledError],
+      [
+        'an open circuit',
+        () =>
+          new MetaGraphApiError({
+            errorClass: 'outage',
+            category: 'circuit_open',
+            fallbackMessage: 'circuit open',
+          }),
+      ],
+    ])(
+      '%s stops the round: the checks after it are not called and stay due (AC-10, P-D18)',
+      async (_label, buildError) => {
+        for (let index = 0; index < 3; index += 1) {
+          const connection = await insertChannelConnection({
+            organizationId: team.organization.id,
+          });
+          await operatorQuery`
+          INSERT INTO app.channel_connection_checks (organization_id, channel_connection_id, reason)
+          VALUES (${team.organization.id}, ${connection.id}, 'deauthorize')`;
+        }
+        let callCount = 0;
+        const debugToken = async () => {
+          callCount += 1;
+          throw buildError();
+        };
+
+        const result = await runChannelConnectionCallbackChecks({
+          services: dutyServices({ debugToken, notices: [] }),
+          requestId: 'test-callback-checks',
+        });
+
+        expect(callCount).toBe(1);
+        expect(result).toMatchObject({ listedCount: 3, deferredCount: 1, failedCount: 0 });
+        const [first, ...rest] = await readCheckTries(team.organization.id);
+        expect(first).toMatchObject({ result: 'pending', attempt_count: 1 });
+        for (const check of rest) {
+          expect(check).toMatchObject({ result: 'pending', attempt_count: 0 });
+          expect(new Date(check.next_attempt_at).getTime()).toBeLessThanOrEqual(Date.now());
+        }
+      },
+    );
   });
 
   it('data deletion erases that person’s id only and queues a check; contacts and the account stay (RC-4, CC2)', async () => {

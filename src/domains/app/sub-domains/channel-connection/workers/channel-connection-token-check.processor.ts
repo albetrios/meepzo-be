@@ -22,10 +22,12 @@ import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notificatio
 import { INSTAGRAM_ACCOUNT_FRONTEND_PATH } from '@/domains/app/sub-domains/instagram-account/instagram-account.constants.js';
 import type { ChannelConnectionMetaCallbackService } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta-callback.service.js';
 import {
+  CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS,
   CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE,
   CHANNEL_CONNECTION_CALLBACK_CHECKS_PER_MINUTE_SLOW,
   CHANNEL_CONNECTION_CALLBACK_CHECK_SLOW_FROM_PERCENT,
   CHANNEL_CONNECTION_CALLBACK_CHECK_STOP_FROM_PERCENT,
+  channelConnectionCallbackCheckRetryDelayMs,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
 import {
   type ChannelConnectionPendingCheck,
@@ -103,6 +105,46 @@ export function classifyChannelConnectionTokenCheckFailure(
   if (error.errorClass === 'auth') return 'permission';
   if (error.errorClass === 'refused') return 'refused';
   return 'defer';
+}
+
+/**
+ * What a failed `debug_token` call means for a callback check (B-02): `defer` — try it later, after
+ * the doubling wait; `fail` — decide it `failed` now.
+ *
+ * @remarks
+ * - **Algorithm:** the answer of {@link classifyChannelConnectionCallbackCheckFailure}.
+ * - **Failure modes:** none — type only.
+ * - **Side effects:** none.
+ * - **Notes:** narrower than {@link ChannelConnectionTokenCheckFailureAction}: a callback check
+ *   never breaks a connection on its own — it revokes only on Meta's `isValid: false`.
+ */
+export type ChannelConnectionCallbackCheckFailureAction = 'defer' | 'fail';
+
+/**
+ * Classes one failed `debug_token` call of the paced callback check (fix-callback-check-head-of-line
+ * B-02, P-D6): only a failure a later try can get past is deferred.
+ *
+ * @remarks
+ * - **Algorithm:** a `MetaGraphApiError` of class `throttled` → `defer`; of class `outage` → `defer`
+ *   when the outbound layer saw it (a 5xx, a timeout, a network error, an open circuit, an abort, an
+ *   error it did not recognise), `fail` when Meta answered without the field the call reads
+ *   (`buildMetaGraphMalformedAnswerError`, marked `isMalformedAnswer`); any other class (`auth`,
+ *   `refused`) → `fail`; an error that
+ *   is not Meta's (a token that cannot be decrypted — a retired key, a bad auth tag) → `fail`.
+ * - **Failure modes:** none — pure.
+ * - **Side effects:** none.
+ * - **Notes:** the callback check's own rule; {@link classifyChannelConnectionTokenCheckFailure}
+ *   stays the daily check's and the Instagram account jobs' (P-D7), whose deferrals the hourly sweep
+ *   re-adds. A deferred check waits out a doubling backoff and fails at
+ *   `CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS` tries, so it never holds the queue's front.
+ */
+export function classifyChannelConnectionCallbackCheckFailure(
+  error: unknown,
+): ChannelConnectionCallbackCheckFailureAction {
+  if (!(error instanceof MetaGraphApiError)) return 'fail';
+  if (error.errorClass === 'throttled') return 'defer';
+  if (error.errorClass !== 'outage') return 'fail';
+  return error.isMalformedAnswer ? 'fail' : 'defer';
 }
 
 /**
@@ -824,6 +866,61 @@ export interface ChannelConnectionCallbackCheckResult {
   deferredCount: number;
 }
 
+/**
+ * A try of a check that Meta answered busy or down, or whose database step failed (B-02, P-D10):
+ * moved back by the doubling wait — or, at the try cap, given up as `failed` with a warn log.
+ * `null` when the guarded write changed nothing (another run decided the check first).
+ */
+async function deferCallbackCheck(
+  check: ChannelConnectionPendingCheck,
+): Promise<'deferred' | 'failed' | null> {
+  const attemptCount = check.attemptCount + 1;
+  if (attemptCount >= CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS) {
+    const isDecided = await recordCallbackCheckResult({ check, result: 'failed', isAttempt: true });
+    // Another run decided it first: nothing given up here, nothing counted.
+    if (!isDecided) return null;
+    logger.warn(
+      {
+        organizationPublicId: check.organizationPublicId,
+        channelConnectionPublicId: check.channelConnectionPublicId,
+        reason: check.reason,
+        attemptCount,
+      },
+      'app.channel_connection.callback_check.gave_up',
+    );
+    return 'failed';
+  }
+  const isDeferred = await runOrganizationScopedWorkerJob({
+    job: { organizationPublicId: check.organizationPublicId },
+    processor: (databaseHandle) =>
+      createWorkerChannelConnectionCheckRepository(databaseHandle).recordCheckDeferral({
+        organizationId: check.organizationId,
+        checkId: check.checkId,
+        retryDelayMs: channelConnectionCallbackCheckRetryDelayMs(attemptCount),
+      }),
+  });
+  return isDeferred ? 'deferred' : null;
+}
+
+/** {@link deferCallbackCheck} for a check whose step threw — best effort: a failing write leaves it as it is. */
+async function deferAfterStepFailure(
+  check: ChannelConnectionPendingCheck,
+): Promise<'deferred' | 'failed' | null> {
+  try {
+    return await deferCallbackCheck(check);
+  } catch (error) {
+    logger.warn(
+      {
+        organizationPublicId: check.organizationPublicId,
+        channelConnectionPublicId: check.channelConnectionPublicId,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      'app.channel_connection.callback_check.defer_failed',
+    );
+    return null;
+  }
+}
+
 /** The ciphertext of a pending check's connection, or why it cannot be checked (`null`). */
 async function readCheckedToken(
   check: ChannelConnectionPendingCheck,
@@ -853,9 +950,11 @@ async function readCheckedToken(
 async function recordCallbackCheckResult({
   check,
   result,
+  isAttempt = false,
 }: {
   check: ChannelConnectionPendingCheck;
   result: 'valid' | 'invalid' | 'failed';
+  isAttempt?: boolean;
 }): Promise<boolean> {
   return runOrganizationScopedWorkerJob({
     job: { organizationPublicId: check.organizationPublicId },
@@ -866,6 +965,7 @@ async function recordCallbackCheckResult({
         organizationId: check.organizationId,
         checkIds: [check.checkId],
         result,
+        isAttempt,
       });
       if (isDecided && result === 'valid') {
         await createWorkerChannelConnectionRepository(databaseHandle).recordTokenVerified({
@@ -926,6 +1026,26 @@ async function noticeOwners({
   }
 }
 
+/**
+ * True for a `debug_token` failure that says the next call of this round would fail the same way:
+ * Meta throttled the app, or the `instagram` circuit is open (B-02, P-D18).
+ */
+function stopsCallbackCheckRound(error: unknown): boolean {
+  return (
+    error instanceof MetaGraphApiError &&
+    (error.errorClass === 'throttled' || error.category === 'circuit_open')
+  );
+}
+
+/**
+ * What one check came to — `null` when nothing changed (not counted) — and whether the round stops
+ * after it (P-D18).
+ */
+interface CallbackCheckStep {
+  outcome: CallbackCheckOutcome | null;
+  stopsRound: boolean;
+}
+
 /** One pending check: Meta's `debug_token`, then the result, the revoke on invalid, the notice. */
 async function workCallbackCheck({
   check,
@@ -937,7 +1057,7 @@ async function workCallbackCheck({
     metaCallbackService: NonNullable<ChannelConnectionTokenCheckServices['metaCallbackService']>;
   };
   requestId: string;
-}): Promise<CallbackCheckOutcome> {
+}): Promise<CallbackCheckStep> {
   const logFields = {
     organizationPublicId: check.organizationPublicId,
     channelConnectionPublicId: check.channelConnectionPublicId,
@@ -946,7 +1066,7 @@ async function workCallbackCheck({
   const token = await readCheckedToken(check);
   if (token === null) {
     await recordCallbackCheckResult({ check, result: 'failed' });
-    return 'failed';
+    return { outcome: 'failed', stopsRound: false };
   }
   let isValid: boolean;
   try {
@@ -959,15 +1079,20 @@ async function workCallbackCheck({
       }),
     }));
   } catch (error) {
-    const failure = classifyChannelConnectionTokenCheckFailure(error);
+    const failure = classifyChannelConnectionCallbackCheckFailure(error);
     logger.warn(
-      { ...logFields, failure: describeMetaGraphError(error) },
+      { ...logFields, failure: describeMetaGraphError(error), action: failure },
       'app.channel_connection.callback_check.meta_failed',
     );
-    // Meta down, busy or its circuit open: the check stays pending for a later minute.
-    if (failure === 'defer') return 'deferred';
+    // Meta down or busy: tried again after the doubling wait, given up at the cap (B-02).
+    if (failure === 'defer') {
+      return {
+        outcome: await deferCallbackCheck(check),
+        stopsRound: stopsCallbackCheckRound(error),
+      };
+    }
     await recordCallbackCheckResult({ check, result: 'failed' });
-    return 'failed';
+    return { outcome: 'failed', stopsRound: false };
   }
   if (isValid) {
     const isDecided = await recordCallbackCheckResult({ check, result: 'valid' });
@@ -975,7 +1100,7 @@ async function workCallbackCheck({
     if (isDecided && check.reason !== 'scheduled') {
       await noticeOwners({ check, outcome: 'valid', services });
     }
-    return 'valid';
+    return { outcome: 'valid', stopsRound: false };
   }
   // Verified: Meta says the token is invalid — the one case a callback revokes (CC1).
   const change = await services.metaCallbackService.revokeConfirmedInvalidConnection({
@@ -998,28 +1123,33 @@ async function workCallbackCheck({
     'app.channel_connection.callback_check.revoked',
   );
   if (isDecided && change !== null) await noticeOwners({ check, outcome: 'invalid', services });
-  return 'invalid';
+  return { outcome: 'invalid', stopsRound: false };
 }
 
 /**
  * The paced callback-check duty (fix-dm-engine-hardening R20, routes-final § 2 CC1, CC4, CCC3;
- * WC-21; AC-14): every minute, the oldest pending checks Meta's callbacks queued — at most
+ * WC-21; AC-14): every minute, the due pending checks Meta's callbacks queued — at most
  * {@link channelConnectionCallbackChecksPerMinute} a minute — asked of Meta's `debug_token`; a
  * connection is revoked only when Meta says its token is invalid.
  *
  * @remarks
- * - **Algorithm:** the minute's rate from this process's app-wide Meta usage; the oldest pending
- *   checks of live organizations read under `runGlobalRetentionWorkerJob` (the sweep arm, `USING`
+ * - **Algorithm:** the minute's rate from this process's app-wide Meta usage; the pending checks of
+ *   live organizations whose next try is due, earliest first (B-02), read under `runGlobalRetentionWorkerJob` (the sweep arm, `USING`
  *   only); per check: the connection and its token ciphertext in the organization's job scope
  *   (gone, revoked or tokenless → `failed`), then `debug_token` outside any database context:
  *   valid → `valid` with the connection's `token_verified_at`, and — for a callback's own check —
  *   the owner's "still active" notice; invalid → the connection revoked through
  *   `ChannelConnectionMetaCallbackService.revokeConfirmedInvalidConnection` (its accounts and token,
  *   and for a data-deletion check the business's profiles and posts — D3), `invalid`, and the
- *   owner's "removed" notice; Meta down or busy → left pending; Meta refusing the question →
- *   `failed`. A round that worked any check logs the checks still pending (its backlog).
- * - **Failure modes:** a check whose database step fails is logged and stays pending; the duty goes
- *   on. Nothing happens while `META_CALLBACK_VERIFY_ENABLED` is off or the callback service is not
+ *   owner's "removed" notice; Meta busy or down (`classifyChannelConnectionCallbackCheckFailure`)
+ *   → one more try, the next one after a doubling wait (1 min to 1 h), `failed` at
+ *   `CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS`; any other failure → `failed` at once (B-02). A
+ *   throttled answer or an open circuit ends the round: the checks after it are not called and stay
+ *   due for the next minute (P-D18). A round that worked any check logs the checks still pending (its
+ *   backlog).
+ * - **Failure modes:** a check whose database step fails is logged and counted as a deferred try
+ *   (best effort, P-D10); the duty goes on. A deferral or give-up is counted only when its guarded
+ *   write changed the row. Nothing happens while `META_CALLBACK_VERIFY_ENABLED` is off or the callback service is not
  *   wired (the callbacks queue no check then).
  * - **Side effects:** Meta calls (their usage recorded per connection); the checks' results, the
  *   connections' `token_verified_at`, revokes, notices.
@@ -1052,16 +1182,23 @@ export async function runChannelConnectionCallbackChecks({
     createRetentionChannelConnectionCheckRepository(databaseHandle).listPendingChecks({ limit }),
   );
   result.listedCount = checks.length;
-  for (const check of checks) {
+  for (const [index, check] of checks.entries()) {
     try {
-      const outcome = await workCallbackCheck({
+      const { outcome, stopsRound } = await workCallbackCheck({
         check,
         services: { ...services, metaCallbackService },
         requestId,
       });
-      result[`${outcome}Count`] += 1;
+      if (outcome !== null) result[`${outcome}Count`] += 1;
+      if (stopsRound) {
+        // Meta throttled the app or the circuit is open: the rest stay untouched and due (P-D18).
+        logger.info(
+          { remainingCount: checks.length - index - 1 },
+          'app.channel_connection.callback_check.round_stopped',
+        );
+        break;
+      }
     } catch (error) {
-      result.deferredCount += 1;
       logger.warn(
         {
           organizationPublicId: check.organizationPublicId,
@@ -1070,6 +1207,9 @@ export async function runChannelConnectionCallbackChecks({
         },
         'app.channel_connection.callback_check.failed',
       );
+      // A database step failed: counted as a try, so the check cannot hold the front (P-D10).
+      const outcome = await deferAfterStepFailure(check);
+      if (outcome !== null) result[`${outcome}Count`] += 1;
     }
   }
   if (result.listedCount > 0) {

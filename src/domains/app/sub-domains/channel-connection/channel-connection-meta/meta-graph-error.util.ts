@@ -255,6 +255,8 @@ export interface MetaGraphApiErrorOptions {
   retryAfterMs?: number;
   details?: InstagramErrorDetails;
   cause?: unknown;
+  /** Set only by {@link buildMetaGraphMalformedAnswerError}: Instagram answered, without what the call needs. */
+  isMalformedAnswer?: boolean;
   fallbackMessage: string;
 }
 
@@ -288,6 +290,11 @@ export class MetaGraphApiError extends ExternalServiceError {
   readonly fbtraceId: string | null;
   /** Read by the circuit breaker: false unless this is an `outage`. */
   readonly countsAsCircuitFailure: boolean;
+  /**
+   * True for a success answer that lacks what the call needs ({@link buildMetaGraphMalformedAnswerError}),
+   * so a caller can tell it from a transport failure the outbound layer did not recognise (B-02).
+   */
+  readonly isMalformedAnswer: boolean;
 
   constructor(options: MetaGraphApiErrorOptions) {
     const details = options.details ?? EMPTY_INSTAGRAM_ERROR_DETAILS;
@@ -308,6 +315,7 @@ export class MetaGraphApiError extends ExternalServiceError {
     this.instagramErrorType = details.type;
     this.fbtraceId = details.fbtraceId;
     this.countsAsCircuitFailure = options.errorClass === 'outage';
+    this.isMalformedAnswer = options.isMalformedAnswer ?? false;
   }
 }
 
@@ -407,6 +415,7 @@ export function buildMetaGraphMalformedAnswerError({
   return new MetaGraphApiError({
     errorClass: 'outage',
     category: 'unknown',
+    isMalformedAnswer: true,
     fallbackMessage: `Instagram answered ${operation} without ${missing}`,
   });
 }

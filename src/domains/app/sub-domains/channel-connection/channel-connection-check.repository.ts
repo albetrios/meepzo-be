@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -28,12 +28,14 @@ export interface ChannelConnectionPendingCheck {
   channelConnectionId: number;
   channelConnectionPublicId: string;
   reason: ChannelConnectionCheckReason;
+  /** The tries so far that Meta answered busy or down (B-02). */
+  attemptCount: number;
 }
 
 /**
  * Drizzle access to `app.channel_connection_checks` (fix-dm-engine-hardening R20, routes-final § 2
  * CC1, CC4, CCC1): a callback's pending checks, the paced duty's cross-organization read of the
- * oldest pending ones, and each check's guarded result.
+ * due pending ones (earliest next try first, B-02), the deferral of a try, and each check's guarded result.
  *
  * @remarks
  * - **Algorithm:** every row statement names `organization_id`, so tenant isolation does not rest on
@@ -96,10 +98,11 @@ export class ChannelConnectionCheckRepository {
   }
 
   /**
-   * The paced duty's read across organizations (CC4, WC-21): the oldest pending checks of live
-   * organizations, at most `limit`, with the public ids the job scope and the log need. Runs only
-   * on a retention handle (the sweep arm in `USING`): it reads and changes nothing. Served by
-   * `idx_channel_connection_checks_pending`.
+   * The paced duty's read across organizations (CC4, WC-21; B-02): the pending checks of live
+   * organizations whose next try is due, earliest first, at most `limit`, with the public ids the
+   * job scope and the log need — a check Meta keeps deferring waits out its backoff instead of
+   * holding the front. Runs only on a retention handle (the sweep arm in `USING`): it reads and
+   * changes nothing. Served by `idx_channel_connection_checks_next_attempt_pending`.
    */
   async listPendingChecks({ limit }: { limit: number }): Promise<ChannelConnectionPendingCheck[]> {
     if (limit <= 0) return [];
@@ -111,6 +114,7 @@ export class ChannelConnectionCheckRepository {
         channelConnectionId: channel_connection_checks.channel_connection_id,
         channelConnectionPublicId: channel_connections.public_id,
         reason: channel_connection_checks.reason,
+        attemptCount: channel_connection_checks.attempt_count,
       })
       .from(channel_connection_checks)
       .innerJoin(organizations, eq(organizations.id, channel_connection_checks.organization_id))
@@ -121,8 +125,14 @@ export class ChannelConnectionCheckRepository {
           eq(channel_connections.id, channel_connection_checks.channel_connection_id),
         ),
       )
-      .where(and(eq(channel_connection_checks.result, 'pending'), isNull(organizations.deleted_at)))
-      .orderBy(asc(channel_connection_checks.requested_at), asc(channel_connection_checks.id))
+      .where(
+        and(
+          eq(channel_connection_checks.result, 'pending'),
+          lte(channel_connection_checks.next_attempt_at, databaseNowTimestamp),
+          isNull(organizations.deleted_at),
+        ),
+      )
+      .orderBy(asc(channel_connection_checks.next_attempt_at), asc(channel_connection_checks.id))
       .limit(limit);
   }
 
@@ -139,28 +149,65 @@ export class ChannelConnectionCheckRepository {
 
   /**
    * A check's result (CC1): `valid` · `invalid` · `failed` with `checked_at` now — only while it is
-   * still `pending`. Answers whether this call decided it.
+   * still `pending`; `isAttempt` also counts this try (B-02: the try that gives a check up). Answers
+   * whether this call decided it.
    */
   async recordCheckResult({
     organizationId,
     checkIds,
     result,
+    isAttempt = false,
   }: {
     organizationId: number;
     checkIds: readonly number[];
     result: Exclude<ChannelConnectionCheckResult, 'pending'>;
+    isAttempt?: boolean;
   }): Promise<boolean> {
     if (checkIds.length === 0) return false;
     const rows = await this.db()
       .update(channel_connection_checks)
       .set({
         result,
+        ...(isAttempt
+          ? { attempt_count: sql`${channel_connection_checks.attempt_count} + 1` }
+          : {}),
         checked_at: sql`greatest(${channel_connection_checks.requested_at}, ${databaseNowTimestamp})`,
       })
       .where(
         and(
           eq(channel_connection_checks.organization_id, organizationId),
           inArray(channel_connection_checks.id, [...checkIds]),
+          eq(channel_connection_checks.result, 'pending'),
+        ),
+      )
+      .returning({ id: channel_connection_checks.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * A deferred try of a pending check (B-02): one more try counted and the next one moved
+   * `retryDelayMs` past now, so the duty reads newer checks first meanwhile. Only while it is still
+   * `pending`; answers whether it moved.
+   */
+  async recordCheckDeferral({
+    organizationId,
+    checkId,
+    retryDelayMs,
+  }: {
+    organizationId: number;
+    checkId: number;
+    retryDelayMs: number;
+  }): Promise<boolean> {
+    const rows = await this.db()
+      .update(channel_connection_checks)
+      .set({
+        attempt_count: sql`${channel_connection_checks.attempt_count} + 1`,
+        next_attempt_at: sql`${databaseNowTimestamp} + make_interval(secs => ${retryDelayMs / 1000})`,
+      })
+      .where(
+        and(
+          eq(channel_connection_checks.organization_id, organizationId),
+          eq(channel_connection_checks.id, checkId),
           eq(channel_connection_checks.result, 'pending'),
         ),
       )
@@ -223,7 +270,7 @@ export function createWorkerChannelConnectionCheckRepository(
 
 /**
  * {@link ChannelConnectionCheckRepository} bound to a retention maintenance handle — the paced
- * duty's read of the oldest pending checks across organizations and the hourly clean-up's delete
+ * duty's read of the due pending checks across organizations and the hourly clean-up's delete
  * (WC-23), through the sweep arm the policy carries in `USING` only.
  */
 export function createRetentionChannelConnectionCheckRepository(

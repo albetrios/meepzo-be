@@ -714,6 +714,36 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → an owner who just turned the setting on waits longer to see it.
 - **Last reviewed**: 2026-11-26
 
+## CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS
+
+- **Value**: 8 tries
+- **Source**: [src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts](src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts)
+- **Rationale**: The paced callback check (fix-dm-engine-hardening CC4) tries a check again only while Meta answers busy or down (fix-callback-check-head-of-line B-02); the 8th such try gives it up as `failed` (warn `app.channel_connection.callback_check.gave_up`). With the doubling wait the eight tries span about two hours (1 + 2 + 4 + 8 + 16 + 32 + 60 min), riding out an outage while a check that can never succeed stops being worked. A failure no later try gets past (a token that cannot be decrypted, a malformed answer) fails at once.
+- **Consequences of change**:
+  - Decreasing → a long Meta outage fails more deauthorize and data-deletion checks (the connection is then neither revoked nor confirmed).
+  - Increasing → a hopeless check spends more Meta calls before it is closed.
+- **Last reviewed**: 2026-12-06
+
+## CHANNEL_CONNECTION_CALLBACK_CHECK_RETRY_BASE_DELAY_MS
+
+- **Value**: 60 000 ms (1 minute), doubling on each later deferred try (`channelConnectionCallbackCheckRetryDelayMs`)
+- **Source**: [src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts](src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts)
+- **Rationale**: A deferred check moves its `next_attempt_at` this far forward after its first try (B-02); the duty reads only due checks, earliest next try first, so newer checks reach the front meanwhile — the duty runs every minute, so one minute is its natural step.
+- **Consequences of change**:
+  - Decreasing → below the duty's one-minute period, no effect on its order; more retries inside a short throttle.
+  - Increasing → a check after a one-minute blip waits longer for its answer.
+- **Last reviewed**: 2026-12-06
+
+## CHANNEL_CONNECTION_CALLBACK_CHECK_RETRY_MAX_DELAY_MS
+
+- **Value**: 3 600 000 ms (1 hour)
+- **Source**: [src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts](src/domains/app/sub-domains/channel-connection/channel-connection-check.constants.ts)
+- **Rationale**: The doubling wait between two tries of a callback check stops here (B-02) — Meta's usage windows are an hour long, so a wait past it adds delay without a better chance.
+- **Consequences of change**:
+  - Decreasing → the late tries come sooner, and the eight tries span less time.
+  - Increasing → the eight tries span more of a long outage, and a check's answer can wait longer.
+- **Last reviewed**: 2026-12-06
+
 ## CHANNEL_CONNECTION_UNPICKED_KEEP_DAYS
 
 - **Value**: 7 days

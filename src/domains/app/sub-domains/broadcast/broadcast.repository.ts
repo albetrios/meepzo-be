@@ -100,6 +100,32 @@ function dutyRowsOf<Row>(result: unknown): Row[] {
  */
 const BROADCAST_AUDIENCE_BUILT_CONDITION = sql`b.audience_built_at IS NOT NULL`;
 
+/**
+ * Nobody waits on a broadcast (fix-broadcast-done-follow-ups B-D1, B-09): no recipient `waiting`
+ * and no message of it `waiting` or `sending` — messages 2–3 wait as outgoing messages after her
+ * recipient left `waiting` with message 1, so the recipients alone would end it too early. An
+ * `unknown` message does not hold it (B-D2). One condition for the end list and the guarded end, so
+ * they never disagree; `idx_instagram_outgoing_messages_broadcast` serves the message read.
+ */
+function nobodyWaitsCondition({
+  organizationId,
+  broadcastId,
+}: {
+  /** The broadcast row's `organization_id` column in the caller's statement. */
+  organizationId: SQL;
+  /** The broadcast row's `id` column in the caller's statement. */
+  broadcastId: SQL;
+}): SQL {
+  return sql`NOT EXISTS (
+      SELECT 1 FROM app.broadcast_recipients r
+      WHERE r.organization_id = ${organizationId} AND r.broadcast_id = ${broadcastId}
+        AND r.status = 'waiting')
+    AND NOT EXISTS (
+      SELECT 1 FROM app.instagram_outgoing_messages m
+      WHERE m.organization_id = ${organizationId} AND m.broadcast_id = ${broadcastId}
+        AND m.status IN ('waiting', 'sending'))`;
+}
+
 /** The duties' reads across organizations (`app.global_retention_cleanup` arm). */
 const BROADCAST_DUTY_COLUMNS = sql`
   b.id AS broadcast_id, b.organization_id, o.public_id AS organization_public_id,
@@ -540,7 +566,8 @@ export class BroadcastRepository {
   /**
    * Broadcasts the end duty has work on (WC-29): a cancelled one still holding a waiting recipient
    * or message; a "when her chat opens" one past its end with nobody waiting; a sending one whose
-   * audience is built with nobody waiting; with `includeInactiveOrganizations` (R12, BC5) a
+   * audience is built with nobody waiting — no recipient waiting and no message waiting or sending
+   * (`nobodyWaitsCondition`, B-09); with `includeInactiveOrganizations` (R12, BC5) a
    * scheduled, sending or waiting one of an organization no longer active — keyset by id, on a
    * retention handle.
    */
@@ -560,9 +587,10 @@ export class BroadcastRepository {
       ? sql`OR (b.status IN ('scheduled', 'sending', 'waiting_for_chats') AND b.deleted_at IS NULL
           AND o.deleted_at IS NULL AND NOT ${ORGANIZATION_ACTIVE_CONDITION})`
       : sql``;
-    const nobodyWaits = sql`NOT EXISTS (
-      SELECT 1 FROM app.broadcast_recipients r
-      WHERE r.organization_id = b.organization_id AND r.broadcast_id = b.id AND r.status = 'waiting')`;
+    const nobodyWaits = nobodyWaitsCondition({
+      organizationId: sql`b.organization_id`,
+      broadcastId: sql`b.id`,
+    });
     return dutyRowsOf<BroadcastDutyRow>(
       await this.db().execute(sql`
         SELECT ${BROADCAST_DUTY_COLUMNS}
@@ -674,6 +702,7 @@ export class BroadcastRepository {
 
   /**
    * The end duty's `done` (WC-29): a `sending` or `waiting_for_chats` broadcast with nobody waiting
+   * — no recipient waiting and no message of it waiting or sending (`nobodyWaitsCondition`, B-09) —
    * gets `finished_at`. Answers the row's name, numbers and creator, or `null` when it moved.
    *
    * @remarks
@@ -705,10 +734,10 @@ export class BroadcastRepository {
           eq(broadcasts.organization_id, organizationId),
           eq(broadcasts.id, broadcastId),
           inArray(broadcasts.status, ['sending', 'waiting_for_chats']),
-          sql`NOT EXISTS (
-            SELECT 1 FROM app.broadcast_recipients r
-            WHERE r.organization_id = ${broadcasts.organization_id}
-              AND r.broadcast_id = ${broadcasts.id} AND r.status = 'waiting')`,
+          nobodyWaitsCondition({
+            organizationId: sql`${broadcasts.organization_id}`,
+            broadcastId: sql`${broadcasts.id}`,
+          }),
         ),
       )
       .returning({

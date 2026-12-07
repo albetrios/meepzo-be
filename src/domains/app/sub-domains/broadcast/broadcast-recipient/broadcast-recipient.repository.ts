@@ -114,16 +114,21 @@ export class BroadcastRecipientRepository {
     return row ?? null;
   }
 
-  /** A broadcast by its internal id (deleted ones too — a result may still arrive). */
+  /**
+   * A broadcast by its internal id (deleted ones too — a result may still arrive), with its
+   * `deleted_at` so a result saves no next message for a deleted one (B-09).
+   */
   async findBroadcast({
     organizationId,
     broadcastId,
   }: {
     organizationId: number;
     broadcastId: number;
-  }): Promise<BroadcastRecipientParentRow | null> {
+  }): Promise<
+    (BroadcastRecipientParentRow & Pick<typeof broadcasts.$inferSelect, 'deleted_at'>) | null
+  > {
     const [row] = await this.db()
-      .select(PARENT_COLUMNS)
+      .select({ ...PARENT_COLUMNS, deleted_at: broadcasts.deleted_at })
       .from(broadcasts)
       .where(and(eq(broadcasts.organization_id, organizationId), eq(broadcasts.id, broadcastId)))
       .limit(1);

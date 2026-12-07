@@ -40,6 +40,7 @@ const BROADCAST = {
   channel: 'instagram',
   status: 'sending',
   conditions: null,
+  deleted_at: null,
   messages: [
     { kind: 'text', wait_minutes: 0, text: 'One' },
     { kind: 'text', wait_minutes: 5, text: 'Two' },
@@ -154,6 +155,13 @@ describe('BroadcastRecipientService', () => {
     await expect(
       service.recordMessageResult(resultInput({ result: 'skipped', reason: null })),
     ).rejects.toThrow('needs a reason');
+  });
+
+  it('saves no next message for a deleted broadcast, even one still marked active (B-09)', async () => {
+    repository.findBroadcast.mockResolvedValueOnce({ ...BROADCAST, deleted_at: new Date() });
+    await service.recordMessageResult(resultInput());
+    expect(repository.settleWaiting).toHaveBeenCalledTimes(1);
+    expect(saved).toEqual([]);
   });
 
   it('a gone broadcast is ignored', async () => {

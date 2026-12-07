@@ -164,8 +164,9 @@ export async function postAsMember<T>({
 }
 
 /**
- * Makes a broadcast over routes 71 and 75 as `token`'s member: one text message to `audience` (a
- * segment's id, or one-off conditions), sent in `send`'s mode. Answers its `brc_…`.
+ * Makes a broadcast over routes 71 and 75 as `token`'s member: one text message — or `messages`
+ * when given — to `audience` (a segment's id, or one-off conditions), sent in `send`'s mode.
+ * Answers its `brc_…`.
  */
 export async function sendBroadcastOverRoutes({
   app,
@@ -174,6 +175,7 @@ export async function sendBroadcastOverRoutes({
   name,
   audience,
   send,
+  messages,
 }: {
   app: FastifyInstance;
   token: string;
@@ -181,6 +183,8 @@ export async function sendBroadcastOverRoutes({
   name: string;
   audience: { segment_id: string } | { conditions: unknown };
   send: Record<string, unknown>;
+  /** The broadcast's messages (1–3) as route 71 takes them; one text message when omitted. */
+  messages?: ReadonlyArray<Record<string, unknown>> | undefined;
 }): Promise<string> {
   const draft = await postAsMember<{ id: string }>({
     app,
@@ -189,7 +193,9 @@ export async function sendBroadcastOverRoutes({
     payload: {
       channel_account_id: account.channelAccountPublicId,
       name,
-      messages: [{ kind: 'text', wait_minutes: 0, text: `Hi {name}, ${name} is live.` }],
+      messages: messages ?? [
+        { kind: 'text', wait_minutes: 0, text: `Hi {name}, ${name} is live.` },
+      ],
       ...audience,
     },
   });

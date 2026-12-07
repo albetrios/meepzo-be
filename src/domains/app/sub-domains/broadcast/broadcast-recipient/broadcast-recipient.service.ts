@@ -64,8 +64,8 @@ function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> 
  *   — a recipient never waits without a message); a message the port refuses at once settles the
  *   recipient `skipped` with the port's reason. A result (`recordMessageResult`) moves the recipient
  *   only for message 1 (its status is her first message's, plan §19.19) and saves message N + 1
- *   after a `sent` N while the broadcast is not cancelled (plan §30.14 step 11), `not_before` from
- *   that message's `wait_minutes`.
+ *   after a `sent` N while the broadcast is active and not deleted (plan §30.14 step 11, B-09),
+ *   `not_before` from that message's `wait_minutes`.
  * - **Failure modes:** a broadcast whose channel has no sending port throws (the caller's commit
  *   rolls back, the job retries); a `skipped` or `failed` result without a reason throws (a
  *   channel's bug); database errors roll the caller's commit back.
@@ -422,8 +422,9 @@ export class BroadcastRecipientService {
    * channel's result save in its commit): message 1 settles her `waiting` recipient (`sent` with
    * `sent_at`, `skipped`, `failed`, `unknown`) — or her `unknown` one with `sent`, its message proved
    * sent late (fix-instagram-automation-test-run SN4) — and adds 1 to the broadcast's `sent`,
-   * `skipped` or `failed`; a `sent` message N saves message N + 1 while the broadcast is not
-   * cancelled. A repeat changes nothing (keyed by her status).
+   * `skipped` or `failed`; a `sent` message N saves message N + 1 while the broadcast is active
+   * (`scheduled`, `sending`, `waiting_for_chats`) and not deleted (B-09). A repeat changes nothing
+   * (keyed by her status).
    *
    * @remarks
    * Algorithm: the broadcast read, the guarded settle, the numbers, the next message. Failure modes:
@@ -462,7 +463,16 @@ export class BroadcastRecipientService {
         });
       }
     }
-    if (input.result !== 'sent' || broadcast.status === 'cancelled') return;
+    // The next message only while the broadcast still runs and is not deleted (B-09, B-D3): a
+    // late result of an ended, cancelled or deleted one saves nothing more. A delete needs an
+    // inactive status today; the deleted check holds even if that rule changes.
+    if (
+      input.result !== 'sent' ||
+      broadcast.deleted_at !== null ||
+      !(BROADCAST_ACTIVE_STATUSES as readonly string[]).includes(broadcast.status)
+    ) {
+      return;
+    }
     const recipient = await repository.find(key);
     if (recipient === null) return;
     await this.saveMessage({

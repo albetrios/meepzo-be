@@ -163,8 +163,9 @@ function endWorkOf({
 /**
  * Ends broadcasts (feat-instagram-dm-sending § 7.A BC7, BC11, BCC7; WC-29; P94; AC-9.6, AC-9.7): a
  * sending broadcast whose audience is built with nobody waiting, and a "when her chat opens" one
- * past its end with nobody waiting, become `done` with the in-app "broadcast done" notice; a
- * cancelled one has its waiting recipients `skipped` and their waiting messages `cancelled`
+ * past its end with nobody waiting — no recipient waiting and no message of it waiting or sending,
+ * so its follow-up messages 2–3 go first (B-09) — become `done` with the in-app "broadcast done"
+ * notice; a cancelled one has its waiting recipients `skipped` and their waiting messages `cancelled`
  * (`broadcast_cancelled`, or `plan_feature_off` for the plan's cancel) in pieces of 500 until the
  * budget is spent — sent ones stay sent.
  *

@@ -315,6 +315,52 @@ describe('BroadcastRecipientService (database)', () => {
       expect(saved.filter((input) => input.messageNumber === 3)).toHaveLength(0);
     });
 
+    it('settles message 1 and counts it, but saves no next message, for a broadcast already done or deleted (B-09, fix-broadcast-done-follow-ups AC-5)', async () => {
+      const contact = await lead();
+      const done = await insertBroadcast({ messageCount: 2 });
+      const deleted = await insertBroadcast({ messageCount: 2 });
+      const { port, saved } = recordingPort();
+      const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+      for (const broadcast of [done, deleted]) {
+        await inUnit((databaseHandle) =>
+          service.buildAudiencePiece({
+            databaseHandle,
+            broadcastPublicId: broadcast.public_id,
+            afterContactPublicId: null,
+          }),
+        );
+      }
+      expect(saved.filter((input) => input.messageNumber === 1)).toHaveLength(2);
+      await getOperatorDatabase()
+        .update(broadcasts)
+        .set({ status: 'done', finished_at: new Date() })
+        .where(eq(broadcasts.id, done.id));
+      await getOperatorDatabase()
+        .update(broadcasts)
+        .set({ status: 'done', finished_at: new Date(), deleted_at: new Date() })
+        .where(eq(broadcasts.id, deleted.id));
+
+      for (const broadcast of [done, deleted]) {
+        await inUnit((databaseHandle) =>
+          service.recordMessageResult({
+            databaseHandle,
+            organizationId: organization.id,
+            broadcastId: broadcast.id,
+            contactId: contact.id,
+            messagePublicId: 'igm_000000000000000000001',
+            messageNumber: 1,
+            result: 'sent',
+            reason: null,
+            occurredAt: new Date(),
+          }),
+        );
+        expect((await readRecipients(broadcast.id)).map((row) => row.status)).toEqual(['sent']);
+        expect(await readBroadcast(broadcast.id)).toMatchObject({ sent: 1 });
+      }
+      // A late result of an ended or deleted broadcast saves no follow-up.
+      expect(saved.filter((input) => input.messageNumber === 2)).toHaveLength(0);
+    });
+
     it("saves a broadcast's waiting message through Instagram's real port and takes its result back from the result save", async () => {
       const contact = await lead();
       const broadcast = await insertBroadcast({ messageCount: 2 });

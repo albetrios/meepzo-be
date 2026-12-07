@@ -203,6 +203,80 @@ describe('Flow — a broadcast from draft to done (R56)', () => {
     ).toBe(0);
   });
 
+  it('a follow-up after a 60-minute wait: the broadcast stays sending until message 2 is sent, then done with the note (B-09, fix-broadcast-done-follow-ups AC-7)', async () => {
+    const [contactId] = await insertAudience({
+      team,
+      account,
+      count: 1,
+      tags: ['vip'],
+      openHoursAgo: 2,
+    });
+    const publicId = await sendBroadcastOverRoutes({
+      app,
+      token: team.editorToken,
+      account,
+      name: 'Two-step drop',
+      audience: { conditions: VIP },
+      send: { mode: 'now' },
+      messages: [
+        { kind: 'text', wait_minutes: 0, text: 'Hi {name}, the drop is live.' },
+        { kind: 'text', wait_minutes: 60, text: 'Last hour of the drop.' },
+      ],
+    });
+    expect(await workDatabaseTasks({ app, queue: queues[0]! })).toContain('broadcast-audience');
+    const broadcast = await readBroadcast(publicId);
+    const messagesOf = async () =>
+      (await readInstagramOutgoingMessages(team.organization.id))
+        .filter((row) => row.broadcast_id === broadcast.id)
+        .sort((left, right) => (left.message_number ?? 0) - (right.message_number ?? 0));
+    const doneNotes = async () =>
+      (
+        await operatorQuery<Array<{ count: number }>>`
+          SELECT count(*)::int AS count FROM notify.notifications
+          WHERE organization_id = ${team.organization.id} AND type = 'broadcast.done'`
+      )[0]?.count;
+
+    // Message 1 goes out through the real broadcast lane; its result saves message 2, an hour on.
+    const { bodies } = mockInstagramSends();
+    await freeTheBox({ account, lane: 'broadcast' });
+    await workLaneTurn({ app, team, account, lane: 'broadcast' });
+    expect(bodies).toHaveLength(1);
+    expect(await readRecipients(broadcast.id)).toMatchObject([
+      { contact_id: contactId, status: 'sent' },
+    ]);
+    const [first, second] = await messagesOf();
+    expect(first).toMatchObject({ message_number: 1, status: 'sent' });
+    expect(second).toMatchObject({ message_number: 2, status: 'waiting' });
+    expect(second!.not_before!.getTime()).toBeGreaterThan(Date.now() + 59 * 60_000);
+
+    // B-09: nobody waits as a recipient, but message 2 does — the end duty leaves it `sending`,
+    // nobody is told, and the owner can still cancel it.
+    expect(
+      (await runBroadcastEndDuty({ context: repairContext(), services: endServices() })).done,
+    ).toBe(0);
+    expect((await readBroadcast(publicId)).status).toBe('sending');
+    expect(await doneNotes()).toBe(0);
+
+    // The wait is over: the lane sends message 2 (not cancelled), then the broadcast ends.
+    await operatorQuery`
+      UPDATE app.instagram_outgoing_messages SET not_before = now() - interval '1 minute'
+      WHERE id = ${second!.id}`;
+    await freeTheBox({ account, lane: 'broadcast' });
+    await workLaneTurn({ app, team, account, lane: 'broadcast' });
+    expect(bodies).toHaveLength(2);
+    expect(JSON.stringify(bodies[1])).toContain('Last hour of the drop.');
+    expect((await messagesOf()).map((row) => row.status)).toEqual(['sent', 'sent']);
+
+    expect(
+      (await runBroadcastEndDuty({ context: repairContext(), services: endServices() })).done,
+    ).toBe(1);
+    expect(await readBroadcast(publicId)).toMatchObject({ status: 'done', sent: 1, skipped: 0 });
+    expect(await doneNotes()).toBe(3);
+    expect(
+      (await runBroadcastEndDuty({ context: repairContext(), services: endServices() })).done,
+    ).toBe(0);
+  });
+
   it('builds the audience 500 at a time, chained, each person once, the mark on the last piece', async () => {
     await insertAudience({ team, account, count: 620, tags: ['vip'], openHoursAgo: 1 });
     const publicId = await sendBroadcastOverRoutes({

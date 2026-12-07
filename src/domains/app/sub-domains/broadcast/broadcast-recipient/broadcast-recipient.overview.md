@@ -49,8 +49,8 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
 - The status is her first message's result: `waiting` → `sent` (`sent_at`) · `skipped` · `failed`
   (with a reason) · `unknown`, and `unknown` → `sent` when its message is proved sent late
   (fix-instagram-automation-test-run SN4 — a second proof finds her `sent` and changes nothing); a
-  `sent` message N saves message N + 1 while the broadcast is not
-  cancelled. Each move adds to the broadcast's numbers in its own commit.
+  `sent` message N saves message N + 1 while the broadcast is active (`scheduled`, `sending`,
+  `waiting_for_chats`) and not deleted (B-09). Each move adds to the broadcast's numbers in its own commit.
 - Only contacts whose chat is open now are made recipients by the audience piece; the sender checks
   again just before each message (AC-9.5, the broadcast lane — ROUTE row R45).
 - No channel folder is imported under `broadcast/` (`broadcast-channel-seam.policy.unit.test.ts`).

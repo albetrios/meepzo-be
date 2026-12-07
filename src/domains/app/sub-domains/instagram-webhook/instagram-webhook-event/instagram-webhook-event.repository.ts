@@ -834,8 +834,8 @@ export class InstagramWebhookEventRepository {
 
   /**
    * Gives a claim back, so the next run claims the event at once (WH14): the lease ends, and —
-   * unless `isAttemptSpent` — the attempt count goes back down. An Instagram outage (open circuit)
-   * spends no attempt; a temporary failure keeps its attempt and only ends the lease, so the job's
+   * unless `isAttemptSpent` — the attempt count goes back down. An outage (Postgres unreachable,
+   * no worker database slot, an Instagram outage's open circuit) spends no attempt; a temporary failure keeps its attempt and only ends the lease, so the job's
    * backoff retry (5 s, then growing) claims the event again instead of waiting out the 5-minute
    * lease. `false` when the claim no longer holds.
    */

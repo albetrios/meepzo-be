@@ -681,8 +681,9 @@ export class InstagramWebhookEventService {
   }
 
   /**
-   * Gives a claim back so the next run claims the event at once (WH14): an Instagram outage gives
-   * its attempt back too; a temporary failure (`isAttemptSpent`) keeps it and only ends the lease.
+   * Gives a claim back so the next run claims the event at once (WH14): an outage — Postgres
+   * unreachable, no worker database slot (fix-intake-slot-try), an Instagram outage — gives its
+   * attempt back too; a temporary failure (`isAttemptSpent`) keeps it and only ends the lease.
    * `false` when the claim no longer holds.
    *
    * @remarks
@@ -693,7 +694,7 @@ export class InstagramWebhookEventService {
     claim,
     isAttemptSpent = false,
   }: InstagramWebhookEventClaimTarget & {
-    /** `true` keeps the claim's attempt (a temporary failure); default `false` (an outage). */
+    /** `true` keeps the claim's attempt (a temporary failure); default `false` (an outage or a slot shortage). */
     isAttemptSpent?: boolean;
   }): Promise<boolean> {
     return withAppDatabaseContext({

@@ -60,6 +60,11 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import { entitlementServiceOf } from '@/domains/app/__tests__/factories/entitlement.factory.js';
 import { createIdleInstagramMediaUsagePort } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
+import {
+  WORKER_DATABASE_SLOT_WAIT_MILLISECONDS,
+  WorkerDatabaseSlotUnavailableError,
+} from '@/infrastructure/queue/worker-runtime/worker-database-slot-limiter.js';
+import { INSTAGRAM_DATABASE_SLOT_LIMITER_NAME } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -1007,6 +1012,59 @@ describe('processInstagramWebhookIntakeJob (database, the real run engine)', () 
       status: 'received',
       attempt_count: 2,
       last_attempted_at: null,
+    });
+  });
+
+  /**
+   * fix-intake-slot-try (AC-1, AC-2): no worker database slot within the limiter's wait is
+   * contention, never the event's fault — the claim goes back with its try, like a database outage,
+   * on every try (the 5th included), so a slot shortage never spends a try or fails the event.
+   */
+  describe('no database slot within the wait (fix-intake-slot-try)', () => {
+    const slotShortage = () =>
+      new WorkerDatabaseSlotUnavailableError(
+        INSTAGRAM_DATABASE_SLOT_LIMITER_NAME,
+        WORKER_DATABASE_SLOT_WAIT_MILLISECONDS,
+      );
+
+    it('gives the claim back without using a try (AC-1)', async () => {
+      const stored = await storeEvent({
+        eventKind: 'message',
+        eventKey: 'message:m_no_slot',
+        payload: { sender: { id: SENDER }, message: { mid: 'm_no_slot', text: 'catalog' } },
+        attemptCount: 2,
+      });
+      runAccountRead.mockRejectedValueOnce(slotShortage());
+
+      await expect(runJob()).rejects.toBeInstanceOf(WorkerDatabaseSlotUnavailableError);
+
+      expect(await readTestInstagramWebhookEvent(stored.id)).toMatchObject({
+        status: 'received',
+        attempt_count: 2,
+        last_attempted_at: null,
+        error_message: null,
+      });
+    });
+
+    it('on the 5th try the event is not failed — its try goes back (AC-2)', async () => {
+      const stored = await storeEvent({
+        eventKind: 'message',
+        eventKey: 'message:m_no_slot_last',
+        payload: { sender: { id: SENDER }, message: { mid: 'm_no_slot_last', text: 'catalog' } },
+        attemptCount: 4,
+      });
+      runAccountRead.mockRejectedValueOnce(slotShortage());
+
+      await expect(runJob()).rejects.toBeInstanceOf(WorkerDatabaseSlotUnavailableError);
+
+      const event = await readTestInstagramWebhookEvent(stored.id);
+      expect(event).toMatchObject({
+        status: 'received',
+        attempt_count: 4,
+        last_attempted_at: null,
+        error_message: null,
+      });
+      expect(event?.next_attempt_at ?? null).toBeNull();
     });
   });
 

@@ -286,7 +286,9 @@ service.
   opening are recorded in the event's unit as for a processed event; no run starts and the event
   stays `skipped` with its reason. Skipped `erased`, `unsent` or `own_comment`, nothing is recorded.
 - **Failures** (WH12): a deadlock or lock timeout retries the transaction 3 times; Postgres
-  unreachable gives the claim back without a try; a refusal fails the event at once (no
+  unreachable, or no worker database slot within the limiter's 2 s (contention, never the event's
+  fault — fix-intake-slot-try), gives the claim back without a try, the 5th try included
+  (`event_released_for_database` / `event_released_for_slot`); a refusal fails the event at once (no
   `next_attempt_at`); the 5th failed try fails it with `next_attempt_at` an hour later (the pick-up
   tries it again, R39); an earlier failure keeps the try and the group's job retries with backoff.
   Never paused by an Instagram outage (WH25).
@@ -300,7 +302,7 @@ stateDiagram-v2
     verified --> failed_answer: the store unit over 3 s or Postgres down — 503 / 500, nothing saved, Meta delivers again
     verified --> stored: each entry cleaned, its new keys, then each event once per account and key — received, or skipped with its reason
     stored --> handled: its kind group's intake job — claimed, checked, one transaction, marked processed / skipped
-    stored --> stored: a failure before the 5th try — the lease ends, the job retries; or waiting over 1 minute and not leased — the pick-up adds the job again
+    stored --> stored: a failure before the 5th try — the lease ends, the job retries; Postgres down or no database slot — the claim goes back with its try, the job retries; or waiting over 1 minute and not leased — the pick-up adds the job again
     stored --> failed: the 5th failed try (next_attempt_at +1 h) or a refusal (none)
     failed --> stored: next_attempt_at due, while under 7 days — the pick-up's hourly retry (R39)
     [*] --> stored: a missed comment the look found — the same store function and key (R39)
@@ -324,8 +326,9 @@ stateDiagram-v2
   → `503`; Postgres down → `503`; any other
   store failure → `500` — each after the other entries are saved (Meta delivers again).
 - Route 62's are in the nested overview.
-- Intake: a deadlock or lock timeout retries the transaction (3 times); Postgres unreachable gives
-  the claim back without a try; any other failure is retried by the group's job (5 attempts, from
+- Intake: a deadlock or lock timeout retries the transaction (3 times); Postgres unreachable, or no
+  worker database slot within the limiter's 2 s (fix-intake-slot-try), gives the claim back without
+  a try, the 5th try included; any other failure is retried by the group's job (5 attempts, from
   5 s) while only that group of that account waits; the 5th failure marks the event `failed` with
   `next_attempt_at`, a refusal at once without (a code, never payload text); an Instagram outage
   never pauses it; a lost job is re-added by the every-minute pick-up, which also raises a comment

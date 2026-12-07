@@ -792,7 +792,7 @@ sequenceDiagram
 ### Failure modes
 
 - **A deadlock or lock timeout** → the transaction runs again, 3 times at most; **every path takes its locks in one order** — her contact, then the automation, then the runs (WH26, raced in `instagram-webhook-intake.processor.db.unit.test.ts`).
-- **Postgres unreachable** → the claim is given back without using a try and the job retries with backoff.
+- **Postgres unreachable**, or **no worker database slot** within the limiter's 2 s wait (contention, never the event's fault — fix-intake-slot-try) → the claim is given back without using a try, on every try (the 5th included), and the job retries with backoff.
 - **Any other failure** → the try is kept, the lease ends and the group's job retries with backoff (only that group of that account waits); the 5th failed try marks the event `failed` with `next_attempt_at`; **a refusal** (an unreadable payload) fails it at once.
 - **An Instagram outage** → intake goes on (WH25): its only Meta calls are fail-open reads (a commented post not stored yet, a late comment's time — `createInstagramLateCommentTimeReader`, 3 s, R39).
 - **A lost job** (a Redis refusal at the receiver, a crash mid-event) → the stuck-event pick-up re-adds the account's job of that kind group every minute once the event waited 1 minute and no lease holds it (R39).

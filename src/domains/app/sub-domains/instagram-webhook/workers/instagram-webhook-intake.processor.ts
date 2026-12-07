@@ -1549,8 +1549,23 @@ async function skipClaimedEvent({
 }
 
 /**
- * A failure of one claimed event (WH12): Postgres unreachable or a lost connection gives the claim
- * back **without using a try** and rethrows (the job retries with backoff); a permanent refusal
+ * Gives a claim back **with its try** (the attempt count goes back down, the lease ends) — best
+ * effort, outside the limiter: a give-back that waited for a slot could find none under the same
+ * contention and leave the try spent (fix-intake-slot-try P-D6). If it fails, the 5-minute lease
+ * ends on its own.
+ */
+async function releaseClaimWithItsTry(context: ClaimedEventContext): Promise<void> {
+  const { services, scope, claim } = context;
+  await services.instagramWebhookEventService
+    .releaseEventClaim({ scope, claim })
+    .catch(() => undefined);
+}
+
+/**
+ * A failure of one claimed event (WH12): Postgres unreachable or a lost connection — and no
+ * worker database slot within the limiter's wait, contention rather than the event's fault
+ * (fix-intake-slot-try) — gives the claim back **without using a try**, on every try (the 5th
+ * included), and rethrows (the job retries with backoff); a permanent refusal
  * fails the event at once with no `next_attempt_at`; the 5th failed try fails it with
  * `next_attempt_at` an hour later (the pick-up tries it again, WH17); any earlier failure ends the
  * lease (the try kept) and rethrows, so the group's job retries with backoff.
@@ -1564,10 +1579,16 @@ async function settleFailedEvent({
 }): Promise<EventOutcome> {
   const { services, scope, claim } = context;
   if (isDatabaseUnavailableError(error)) {
-    await services.instagramWebhookEventService
-      .releaseEventClaim({ scope, claim })
-      .catch(() => undefined);
+    await releaseClaimWithItsTry(context);
     logger.warn(eventLogFields(context), 'app.instagram_webhook.event_released_for_database');
+    throw error;
+  }
+  if (error instanceof WorkerDatabaseSlotUnavailableError) {
+    await releaseClaimWithItsTry(context);
+    logger.warn(
+      { ...eventLogFields(context), limiterName: error.limiterName },
+      'app.instagram_webhook.event_released_for_slot',
+    );
     throw error;
   }
   const errorMessage = describeInstagramWebhookIntakeError(error);
@@ -2338,7 +2359,8 @@ function countEventOutcome({
  *   throws that first failure at the end (no follow-up), so the job's backoff retry takes her
  *   head again — her events stay in order, the account's other conversations do not wait.
  * - **Failure modes:** a deadlock or lock timeout retries the transaction 3 times; Postgres
- *   unreachable gives the claim back without a try and rethrows (the job's backoff); a permanent
+ *   unreachable, or no database slot within the limiter's wait (fix-intake-slot-try), gives the
+ *   claim back without a try — the 5th try included — and rethrows (the job's backoff); a permanent
  *   refusal (an unreadable payload) fails the event at once; the 5th failed try fails it with
  *   `next_attempt_at` an hour later; an earlier failure keeps the try and rethrows — only that
  *   group of that account waits. Never paused by a provider outage (WH25): intake makes no Meta

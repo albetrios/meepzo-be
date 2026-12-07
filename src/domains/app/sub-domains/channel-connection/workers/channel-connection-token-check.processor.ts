@@ -71,37 +71,53 @@ import {
  * refused a permission (code 10 or 200–299: the account is not Business or Creator any more, or a
  * permission was not granted — P354), only what that call read is touched; `defer` — Meta is down
  * or busy, its circuit is open, or the call failed on the way, nothing changes and a later sweep
- * tries again; `refused` — Meta refused only this request.
+ * tries again; `refused` — Meta refused only this request; `own_failure` — not Meta's answer but
+ * ours (a token that does not decrypt, a missing Meta app setting, a code error), which no later
+ * sweep cures by itself.
  *
  * @remarks
  * - **Algorithm:** filled by {@link classifyChannelConnectionTokenCheckFailure}.
  * - **Failure modes:** none — a value.
  * - **Side effects:** none.
  * - **Notes:** a code-10 "outside the messaging window" answer is `refused` in the client (D32),
- *   so it never breaks anything here.
+ *   so it never breaks anything here. The daily check rethrows `own_failure` (the queue's attempts,
+ *   then its dead-letter queue and one Sentry issue — fix-token-check-own-failure P-D2); the
+ *   callback check has its own rule, {@link classifyChannelConnectionCallbackCheckFailure}, which
+ *   fails it at once (fix-callback-check-head-of-line P-D6); the Instagram account jobs break nothing
+ *   on it (P-D4).
  */
-export type ChannelConnectionTokenCheckFailureAction = 'break' | 'permission' | 'defer' | 'refused';
+export type ChannelConnectionTokenCheckFailureAction =
+  | 'break'
+  | 'permission'
+  | 'defer'
+  | 'refused'
+  | 'own_failure';
 
 /**
  * Classes one failed Meta call of the token check (MC10): Meta's code 190 breaks the connection,
  * any other `auth` answer is a permission refusal, a `refused` answer is kept as this check's
- * error, anything else defers the check.
+ * error, Meta down or busy defers the check, and anything that is not Meta's answer is our own
+ * failure.
  *
  * @remarks
- * - **Algorithm:** code 190 (`isMetaTokenRefused`, the routes' own test) → `break`; any other
+ * - **Algorithm:** a failure that is not a `MetaGraphApiError` → `own_failure` (every network
+ *   failure, timeout, 5xx and open circuit is already a `MetaGraphApiError` — `callMetaGraph` wraps
+ *   it — so only our own failures reach here, such as the client's token decryption throwing
+ *   before the call left); code 190 (`isMetaTokenRefused`, the routes' own test) → `break`; any other
  *   `MetaGraphApiError` of class `auth` (codes 10, 200–299) → `permission` (P354); `refused` →
- *   `refused`; `throttled`, `outage` (an open `metaGraphCircuit`, a timeout, a 5xx) or a failure
- *   that is not Meta's answer → `defer`.
+ *   `refused`; `throttled` or `outage` (an open `metaGraphCircuit`, a timeout, a 5xx) → `defer`.
  * - **Failure modes:** none — pure.
  * - **Side effects:** none.
  * - **Notes:** exported for the unit test and for the Instagram account jobs (set-up, subscription
  *   check, starter-question sync — ROUTE row R40), which break the account alone on `break` and
  *   `permission`; the launch daily check's own classifier went with it at the R40 × R51 merge.
+ *   Until fix-token-check-own-failure an own failure was `defer`, so a token that did not decrypt
+ *   was deferred every hour, silently.
  */
 export function classifyChannelConnectionTokenCheckFailure(
   error: unknown,
 ): ChannelConnectionTokenCheckFailureAction {
-  if (!(error instanceof MetaGraphApiError)) return 'defer';
+  if (!(error instanceof MetaGraphApiError)) return 'own_failure';
   if (isMetaTokenRefused(error)) return 'break';
   if (error.errorClass === 'auth') return 'permission';
   if (error.errorClass === 'refused') return 'refused';
@@ -588,8 +604,9 @@ interface AssignedList {
 
 /**
  * The profile read's refusal for one account ({@link checkOneAccount}): a token refusal breaks the
- * connection, a transient one defers, a permission refusal breaks the account alone (P354), any
- * other refusal is logged and leaves the account as it is.
+ * connection, a transient one defers, a permission refusal breaks the account alone (P354), our own
+ * failure (a token that does not decrypt) is rethrown for the queue's attempts, any other refusal is
+ * logged and leaves the account as it is.
  */
 async function handleProfileFailure({
   target,
@@ -608,6 +625,9 @@ async function handleProfileFailure({
   if (profile.failure === 'defer') {
     return { outcome: 'deferred', step: 'profile', reencrypted: target.reencrypted };
   }
+  // Not Meta's answer but ours: no later sweep cures it, so the queue's attempts and its dead
+  // letter make it seen (fix-token-check-own-failure P-D2) — never a silent defer.
+  if (profile.failure === 'own_failure') throw profile.error;
   if (profile.failure === 'permission') {
     // P354: Meta refused this account alone (code 10 — not Business or Creator any more, or a
     // permission not granted): it breaks alone, its reconnect notice and its lanes stopped.
@@ -713,9 +733,10 @@ async function checkAccounts({
 }
 
 /**
- * The account-list read's refusal (MC10, MC11, P354): a token refusal breaks the connection, a
- * permission refusal re-reads the permissions, a transient one defers, any other is stamped as
- * `refused` — each write only while the token is still the one the check read.
+ * The account-list read's refusal (MC10, MC11, P354): our own failure (a token that does not
+ * decrypt) is rethrown for the queue's attempts (fix-token-check-own-failure P-D2), a token refusal
+ * breaks the connection, a permission refusal re-reads the permissions, a transient one defers, any
+ * other is stamped as `refused` — each write only while the token is still the one the check read.
  */
 async function handleAssignedListFailure({
   target,
@@ -725,6 +746,9 @@ async function handleAssignedListFailure({
   error: unknown;
 }): Promise<ChannelConnectionTokenCheckResult> {
   const failure = classifyChannelConnectionTokenCheckFailure(error);
+  // Not Meta's answer but ours (a token that does not decrypt): rethrown for the queue's
+  // attempts and dead letter, never deferred (fix-token-check-own-failure P-D2).
+  if (failure === 'own_failure') throw error;
   if (failure === 'break') return breakConnection({ target, error, step: 'assigned_accounts' });
   if (failure === 'permission') return recordPermissionMissing({ target, error });
   if (failure === 'defer') {
@@ -775,7 +799,12 @@ async function handleAssignedListFailure({
  *   the stamp — runs only while the connection still holds the token the check read (the
  *   connection row locked, the token re-read): a reconnect meanwhile → `superseded`, nothing
  *   written, the next check reads the new token (fix-check-reconnect-race). Our own failures (the
- *   database, a token that does not decrypt) are rethrown and take the queue's attempts.
+ *   database, a token that does not decrypt — `own_failure` at the list or a profile read) are
+ *   rethrown unchanged and take the queue's attempts, then its dead-letter queue and one Sentry
+ *   issue. The failing step writes nothing and the check is not stamped; at a profile read, the
+ *   earlier accounts' writes (a profile refresh, a guarded break) stand and are safe to repeat on
+ *   the retry — a token that does not decrypt fails at the list read first
+ *   (fix-token-check-own-failure P-D2).
  * - **Side effects:** Meta calls (their usage recorded per connection, MC19); writes the
  *   connection's check columns, the token's ciphertext (S26), profiles and display names; a break
  *   enqueues reconnect notices after its commit.

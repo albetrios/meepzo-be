@@ -684,6 +684,14 @@ describe('the webhook subscription check (WC-25, AC-16.22)', () => {
     await expect(check()).resolves.toEqual({ outcome: 'broken' });
     expect(markAccountBroken).toHaveBeenCalledTimes(1);
   });
+
+  it('never breaks the account on our own failure (a token that does not decrypt): the window is skipped as before', async () => {
+    instagramClient.readInstagramWebhookSubscribedFields.mockRejectedValueOnce(
+      new Error('Unsupported state or unable to authenticate data'),
+    );
+    await expect(check()).resolves.toEqual({ outcome: 'unavailable' });
+    expect(markAccountBroken).not.toHaveBeenCalled();
+  });
 });
 
 describe('the messaging-webhook watch of the subscription check (P358)', () => {

@@ -48,7 +48,9 @@ import {
  *   Concurrency `RETENTION_WORKER_CONCURRENCY`, the retention lock.
  * - **Failure modes:** never paused (F3, P47): a check that meets Meta down or its open circuit
  *   returns `deferred` without spending an attempt, and the next hourly sweep adds it again. Our
- *   own failures take the queue's attempts; a malformed payload is dead-lettered at once.
+ *   own failures (the database, a token that does not decrypt) are rethrown and take the queue's
+ *   attempts, then its dead-letter queue and one Sentry issue (fix-token-check-own-failure); a
+ *   malformed payload is dead-lettered at once.
  * - **Side effects:** see {@link processChannelConnectionTokenCheckJob} and
  *   {@link runChannelConnectionTokenCheckSweep}; holds a Redis connection until the handle closes.
  * - **Notes:** registered in `worker-registration.registry.ts` (family `retention`, gated on the

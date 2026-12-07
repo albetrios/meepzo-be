@@ -24,7 +24,9 @@ same unit, narrows every account's own non-null list of the connection to them (
 refreshes
 each connected account's profile and `display_name` (P17), re-encrypts a token still on an old key (S26) and stamps
 `last_checked_at` — `last_check_error` `token_expires_soon (expires_at …)` for a dated token within 7 days of its end
-(P355); Meta down defers the check to a later sweep (never a paused queue, F3).
+(P355); Meta down defers the check to a later sweep (never a paused queue, F3); our own failure — a token that does not
+decrypt, a missing Meta app setting — fails the job instead: the queue's attempts, then its dead-letter queue and one
+Sentry issue (fix-token-check-own-failure).
 
 ## Routes (under `/api/v1/app`)
 

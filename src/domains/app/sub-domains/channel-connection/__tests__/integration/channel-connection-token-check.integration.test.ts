@@ -8,7 +8,7 @@ import {
   getBullMQKeyPrefix,
 } from '@/infrastructure/queue/connection.js';
 import { metaGraphCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
-import { resetEnvCacheForTests } from '@/shared/config/env.config.js';
+import { getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { decryptFieldSecret } from '@/shared/utils/security/field-secret-encryption.util.js';
 import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
@@ -17,6 +17,7 @@ import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import {
   META_GRAPH_BASE_URL,
   META_GRAPH_VERSION,
@@ -465,6 +466,40 @@ describe('Channel connection token check (MC10)', () => {
     expect(after[0]?.last_checked_at).toEqual(before[0]?.last_checked_at);
     const rows = await readInstagramAccountRows(team.organization.id);
     expect(rows.map((row) => row.connection_status)).toEqual(['connected', 'connected']);
+    expect(await noticeJobs()).toHaveLength(0);
+    expect(await readStops()).toHaveLength(0);
+  });
+
+  it('a stored token that does not decrypt fails the check (the queue retries it, then dead-letters it) — never a silent defer, nothing changed, no Meta call', async () => {
+    const { channelConnectionPublicId } = await connectTwoAccounts();
+    await makeDue();
+    // On the current key version, so the S26 move leaves it alone; the auth tag cannot pass.
+    const undecryptableToken = `${getEnv().SECRETS_ENCRYPTION_CURRENT_VERSION}:${Buffer.alloc(48, 7).toString('base64')}`;
+    await operatorQuery`
+      UPDATE app.channel_connection_tokens SET encrypted_access_token = ${undecryptableToken}
+      WHERE organization_id = ${team.organization.id}`;
+    const before = await readChannelConnectionRows(team.organization.id);
+    const graph = mockAssigned([]);
+
+    const failure = await runCheck(channelConnectionPublicId).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // Our own failure — the AES-GCM auth tag refusing the bytes — not Meta's answer, not the database.
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(MetaGraphApiError);
+    expect((failure as Error).message).toMatch(/unable to authenticate data/);
+
+    expect(graph.isDone()).toBe(false);
+    const after = await readChannelConnectionRows(team.organization.id);
+    expect(after[0]?.status).toBe('connected');
+    expect(after[0]?.last_checked_at).toEqual(before[0]?.last_checked_at);
+    expect(after[0]?.last_check_error).toEqual(before[0]?.last_check_error);
+    const rows = await readInstagramAccountRows(team.organization.id);
+    expect(rows.map((row) => row.connection_status)).toEqual(['connected', 'connected']);
+    expect(
+      await readChannelConnectionTokenCiphertexts({ organizationId: team.organization.id }),
+    ).toEqual([undecryptableToken]);
     expect(await noticeJobs()).toHaveLength(0);
     expect(await readStops()).toHaveLength(0);
   });

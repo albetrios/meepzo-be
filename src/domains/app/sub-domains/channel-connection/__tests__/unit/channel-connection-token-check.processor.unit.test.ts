@@ -198,7 +198,7 @@ beforeEach(() => {
 });
 
 describe('classifyChannelConnectionTokenCheckFailure', () => {
-  it('breaks on code 190 only, keeps a permission refusal apart, keeps a refused request, defers everything else', () => {
+  it("breaks on code 190 only, keeps a permission refusal apart, keeps a refused request, defers Meta's outages and names our own failures", () => {
     expect(classifyChannelConnectionTokenCheckFailure(tokenRefused())).toBe('break');
     expect(classifyChannelConnectionTokenCheckFailure(accountTypeRefused())).toBe('permission');
     expect(
@@ -213,7 +213,9 @@ describe('classifyChannelConnectionTokenCheckFailure', () => {
         metaError({ httpStatus: 429, body: { error: { message: 'Too many calls', code: 4 } } }),
       ),
     ).toBe('defer');
-    expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('defer');
+    // Not Meta's answer: our own failure (a token that does not decrypt, a missing app secret).
+    expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('own_failure');
+    expect(classifyChannelConnectionTokenCheckFailure('not an error')).toBe('own_failure');
   });
 });
 
@@ -282,8 +284,9 @@ describe('classifyChannelConnectionCallbackCheckFailure (B-02)', () => {
     expect(minutes).toEqual([1, 1, 2, 4, 8, 16, 32, 60]);
   });
 
-  it('leaves the shared classifier of the daily check and the account jobs as it was (P-D7)', () => {
-    expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('defer');
+  it('leaves the shared classifier of the daily check and the account jobs its own rules (P-D7)', () => {
+    // Not Meta's answer is our own failure there (fix-token-check-own-failure), never a callback rule.
+    expect(classifyChannelConnectionTokenCheckFailure(new Error('not Meta'))).toBe('own_failure');
     expect(
       classifyChannelConnectionTokenCheckFailure(
         buildMetaGraphMalformedAnswerError({ operation: '/debug_token', missing: 'data.is_valid' }),
@@ -419,6 +422,28 @@ describe('processChannelConnectionTokenCheckJob', () => {
       reencrypted: false,
     });
     expect(connectionService.markConnectionBroken).not.toHaveBeenCalled();
+    expect(connectionRepository.recordTokenCheck).not.toHaveBeenCalled();
+  });
+
+  it('rethrows our own failure at the list read (a token that does not decrypt) — never a silent defer', async () => {
+    const ownFailure = new Error('Unsupported state or unable to authenticate data');
+    metaClient.listMetaAssignedInstagramAccounts.mockRejectedValue(ownFailure);
+
+    await expect(runCheck()).rejects.toBe(ownFailure);
+    expect(connectionService.markConnectionBroken).not.toHaveBeenCalled();
+    expect(accountPort.markAccountBroken).not.toHaveBeenCalled();
+    expect(accountPort.refreshAccountProfile).not.toHaveBeenCalled();
+    expect(connectionRepository.recordTokenCheck).not.toHaveBeenCalled();
+  });
+
+  it('rethrows our own failure at a profile read too, writing nothing after it', async () => {
+    const ownFailure = new Error('Unsupported state or unable to authenticate data');
+    metaClient.readInstagramAccountProfile.mockRejectedValue(ownFailure);
+
+    await expect(runCheck()).rejects.toBe(ownFailure);
+    expect(connectionService.markConnectionBroken).not.toHaveBeenCalled();
+    expect(accountPort.markAccountBroken).not.toHaveBeenCalled();
+    expect(accountPort.refreshAccountProfile).not.toHaveBeenCalled();
     expect(connectionRepository.recordTokenCheck).not.toHaveBeenCalled();
   });
 

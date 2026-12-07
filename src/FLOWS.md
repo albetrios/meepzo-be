@@ -550,6 +550,7 @@ No Instagram call runs inside a database context: every step reads, closes its u
 ### Failure modes
 
 - **Meta down or busy** → the token check returns `deferred` without spending an attempt (never paused, F3) and the next hourly sweep adds it again; a subscription check that cannot read is `unavailable` and the next window checks again.
+- **Our own failure** (a stored token that does not decrypt, a missing Meta app setting — not Meta's answer) → the token check rethrows it: the job takes the queue's attempts, then lands in its dead-letter queue with one Sentry issue; the failing step writes nothing, the check is not stamped and no account is broken for it — at a profile read, the earlier accounts' safe-to-repeat writes stand, while a token that does not decrypt already fails at the list read (fix-token-check-own-failure). The callback check fails such a check at once (fix-callback-check-head-of-line), and the account jobs break nothing on it.
 - **Meta refuses the token** → `error` (`expired` for subcode 463) at once, and the notice. A code-10 "outside the messaging window" answer is a refusal of that one request, never a break (D32).
 - **Two callers break the account at once** → the guarded update lets one win; only the winner enqueues a notice. A break inside a unit of work that rolls back enqueues nothing.
 - **The notice job runs twice** (a stalled job) → the notifications carry the break's key, so nothing is sent twice; a break that is over by the time the job runs (reconnected, disconnected) is skipped.

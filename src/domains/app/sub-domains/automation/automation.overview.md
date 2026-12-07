@@ -118,6 +118,10 @@ once ROUTE row R40 wires it.
   `automation_ref_code_exists`, `instagram_not_connected`, `next_post_already_linked`,
   `record_changed`, `transition_not_allowed`; `422` on a personal organization's writes and a missing
   `X-Idempotency-Key` (routes 28, 34).
+- Two saves of one `ref_code` at the same moment both pass the lookup; the loser's write meets the
+  account's link-name unique index and answers `409 automation_ref_code_exists` with
+  `errors:automationRefCodeTaken` (no holder name — its transaction is aborted), never a 500 —
+  create, edit and duplicate (fix-automation-ref-code-race).
 - A cancel step that throws rolls the delete back.
 
 ## Policy constants

@@ -173,6 +173,7 @@ function setup({
       ...fields,
     })),
     findByPublicIdIncludingDeleted: vi.fn(async () => stored),
+    findOtherWithRefCode: vi.fn(async () => null),
   };
   const countService = {
     readCounts: vi.fn(async () => new Map()),
@@ -488,6 +489,51 @@ describe('AutomationService.duplicateAutomation (route 34)', () => {
         target_instagram_media_id: null,
       },
     });
+  });
+});
+
+describe('AutomationService — a lost ref-code race (fix-automation-ref-code-race R-D1, B-06)', () => {
+  const duplicate = {
+    scope,
+    automationPublicId: AUTOMATION_PUBLIC_ID,
+    actingUserPublicId: USER_PUBLIC_ID,
+  };
+
+  /** A node-postgres unique violation, wrapped in `cause` as Drizzle throws it. */
+  function uniqueViolation(constraint: string): Error {
+    return new Error('Failed query', {
+      cause: Object.assign(new Error('duplicate key value violates unique constraint'), {
+        code: '23505',
+        constraint,
+      }),
+    });
+  }
+
+  it("answers 409 automation_ref_code_exists when the copy's free link name was taken meanwhile (AC-3)", async () => {
+    const { service, automationRepository } = setup({
+      stored: automationRow({ trigger_type: 'ref_link', ref_code: 'spring' }),
+    });
+    automationRepository.insert.mockRejectedValueOnce(
+      uniqueViolation('idx_automations_account_ref_code'),
+    );
+
+    const refusal = await service.duplicateAutomation(duplicate).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(ConflictError);
+    expect(refusal).toMatchObject({
+      reason: 'automation_ref_code_exists',
+      message: 'errors:automationRefCodeTaken',
+    });
+  });
+
+  it("leaves another index's unique violation alone (AC-4)", async () => {
+    const { service, automationRepository } = setup({
+      stored: automationRow({ trigger_type: 'ref_link', ref_code: 'spring' }),
+    });
+    const other = uniqueViolation('idx_automations_public_id');
+    automationRepository.insert.mockRejectedValueOnce(other);
+
+    await expect(service.duplicateAutomation(duplicate)).rejects.toBe(other);
   });
 });
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
@@ -37,11 +37,13 @@ import {
   insertAutomation,
   readAutomationRow,
 } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
 
 /** The error body of a refusal. */
 interface ErrorBody {
   code?: string;
   reason?: string;
+  detail?: string;
   errors?: Array<{ field: string; reason?: string; message: string }>;
 }
 
@@ -253,6 +255,60 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       await usePlan(CREATOR_PLAN_FEATURES);
       const paid = await read(await createDraft());
       expect(dataOf(paid)).toMatchObject({ is_reply_like_person_enabled: true });
+    });
+  });
+
+  describe('a lost ref-code race answers 409, not 500 (fix-automation-ref-code-race R-D1, B-06)', () => {
+    /**
+     * Two saves of one `ref_code` both pass the "is it taken?" lookup; the second write meets the
+     * account's unique link-name index. The lookup is made to miss here, so the write meets it every
+     * time — the same database refusal the losing save of a real race gets.
+     */
+    function missTheLookup(): void {
+      vi.spyOn(AutomationRepository.prototype, 'findOtherWithRefCode').mockResolvedValue(null);
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('route 28: a create whose link name another automation took meanwhile answers 409 (AC-1)', async () => {
+      await createDraft({ trigger_type: 'ref_link', ref_code: 'promo', name: 'First' });
+      missTheLookup();
+
+      const loser = await create({
+        body: commentAutomationBody({
+          channelAccountPublicId: account.public_id,
+          overrides: { trigger_type: 'ref_link', ref_code: 'promo', name: 'Second' },
+        }),
+      });
+
+      expect(loser.statusCode).toBe(409);
+      expect(errorOf(loser)).toMatchObject({
+        code: 'conflict',
+        reason: 'automation_ref_code_exists',
+        detail: 'This link name is already used. Choose another one.',
+      });
+      const [holders] = await operatorQuery<Array<{ total: number }>>`
+        SELECT count(*)::int AS total FROM app.automations
+        WHERE ref_code = 'promo' AND deleted_at IS NULL`;
+      expect(holders?.total).toBe(1);
+    });
+
+    it('route 30: a save that moves to a link name another automation took meanwhile answers 409 (AC-2)', async () => {
+      await createDraft({ trigger_type: 'ref_link', ref_code: 'promo', name: 'First' });
+      const other = await createDraft({
+        trigger_type: 'ref_link',
+        ref_code: 'other',
+        name: 'Second',
+      });
+      missTheLookup();
+
+      const loser = await edit({ automationPublicId: other, body: { ref_code: 'promo' } });
+
+      expect(loser.statusCode).toBe(409);
+      expect(errorOf(loser).reason).toBe('automation_ref_code_exists');
+      expect((await readAutomationRow(other))?.ref_code).toBe('other');
     });
   });
 

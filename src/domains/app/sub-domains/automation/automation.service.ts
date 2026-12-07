@@ -21,6 +21,7 @@ import {
 } from '@/shared/errors/index.js';
 import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fields.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { getPostgresConstraintName } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import {
   type ChannelFailedMessagesRetry,
   type ChannelSendingPort,
@@ -151,6 +152,28 @@ function refCodeExistsError(name: string): ConflictError {
   return new ConflictError('errors:automationRefCodeExists', { name }).withReason(
     'automation_ref_code_exists',
   );
+}
+
+/** The unique index that keeps a `ref_code` once per channel account, drafts included (D43). */
+const REF_CODE_UNIQUE_INDEX = 'idx_automations_account_ref_code';
+
+/**
+ * Runs a write that carries a `ref_code`, turning a lost race on the account's link-name index into
+ * `409 automation_ref_code_exists` (fix-automation-ref-code-race R-D1, B-06). The lookup before the
+ * write saw the code free, but another save took it in the same moment; the transaction is aborted,
+ * so the holder cannot be read and the answer does not name it (R-D2). Any other error is rethrown.
+ */
+async function withRefCodeRace<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (getPostgresConstraintName(error) === REF_CODE_UNIQUE_INDEX) {
+      throw new ConflictError('errors:automationRefCodeTaken').withReason(
+        'automation_ref_code_exists',
+      );
+    }
+    throw error;
+  }
 }
 
 /** The order a list without `order` uses: newest first, `name` A→Z. */
@@ -429,13 +452,15 @@ export class AutomationService {
         });
         const createdByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(createdByUserPublicId);
-        const row = await this.automationRepository.insert({
-          organizationId: organization.id,
-          channelAccountId: account.id,
-          channel: account.channel,
-          fields,
-          createdByUserId,
-        });
+        const row = await withRefCodeRace(() =>
+          this.automationRepository.insert({
+            organizationId: organization.id,
+            channelAccountId: account.id,
+            channel: account.channel,
+            fields,
+            createdByUserId,
+          }),
+        );
         return this.serialize({
           scope,
           organizationId: organization.id,
@@ -519,19 +544,21 @@ export class AutomationService {
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(updatedByUserPublicId);
         const isNext = merged.target_scope === 'next' && isActive;
-        const row = await this.automationRepository.update({
-          organizationId: organization.id,
-          automationId: stored.id,
-          fields: merged,
-          updatedByUserId,
-          isStopCleared:
-            stored.stopped_reason === 'bad_text' &&
-            JSON.stringify(stored.steps) !== JSON.stringify(merged.steps),
-          nextPost: {
-            status: isNext ? (stored.next_post_status ?? 'waiting') : null,
-            linkedAt: isNext ? stored.next_post_linked_at : null,
-          },
-        });
+        const row = await withRefCodeRace(() =>
+          this.automationRepository.update({
+            organizationId: organization.id,
+            automationId: stored.id,
+            fields: merged,
+            updatedByUserId,
+            isStopCleared:
+              stored.stopped_reason === 'bad_text' &&
+              JSON.stringify(stored.steps) !== JSON.stringify(merged.steps),
+            nextPost: {
+              status: isNext ? (stored.next_post_status ?? 'waiting') : null,
+              linkedAt: isNext ? stored.next_post_linked_at : null,
+            },
+          }),
+        );
         if (row === null) throw automationNotFoundError();
         if (isReplyStepChanged({ stored: storedFields, merged })) {
           await this.replyStateService.emptyReplyBox({
@@ -965,13 +992,15 @@ export class AutomationService {
               });
         const createdByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
-        const row = await this.automationRepository.insert({
-          organizationId: organization.id,
-          channelAccountId: source.channel_account_id,
-          channel: source.channel,
-          fields,
-          createdByUserId,
-        });
+        const row = await withRefCodeRace(() =>
+          this.automationRepository.insert({
+            organizationId: organization.id,
+            channelAccountId: source.channel_account_id,
+            channel: source.channel,
+            fields,
+            createdByUserId,
+          }),
+        );
         return this.serialize({
           scope,
           organizationId: organization.id,

@@ -360,6 +360,7 @@
   "automationNotReady": "Esta automatización no está lista para activarse: corrige los {{count}} problema(s) indicados.",
   "automationContentInvalid": "No se puede guardar esta automatización: corrige los problemas indicados.",
   "automationRefCodeExists": "Este nombre de enlace ya lo usa \"{{name}}\". Elige otro.",
+  "automationRefCodeTaken": "Este nombre de enlace ya está en uso. Elige otro.",
   "automationTransitionNotAllowed": "Un borrador no se puede pausar. Actívalo primero.",
   "automationNotLive": "Solo una automatización activa puede responder comentarios anteriores. Actívala primero.",
   "automationBackfillNotSupported": "Solo una automatización de comentarios o de comentarios de anuncios puede responder comentarios anteriores.",

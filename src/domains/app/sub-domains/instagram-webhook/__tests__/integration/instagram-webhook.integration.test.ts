@@ -1010,6 +1010,60 @@ describe('Instagram webhook — routes 16–17', () => {
       });
     });
 
+    describe('an entry the database refuses for its data (fix-webhook-poison-entry)', () => {
+      /** What the store throws when Postgres refuses a value (Drizzle-wrapped, SQLSTATE 22P05). */
+      const refusal = () =>
+        Object.assign(new Error('Database query failed (SQLSTATE 22P05)'), {
+          cause: Object.assign(new Error('unsupported Unicode escape sequence'), { code: '22P05' }),
+        });
+      const commentChange = (id: string) => ({
+        field: 'comments',
+        value: { id, from: { id: TEST_CONTACT_INSTAGRAM_USER_ID }, text: 'Price please?' },
+      });
+      const twoEntries = () =>
+        JSON.stringify({
+          object: 'instagram',
+          entry: [
+            {
+              id: account.instagramUserId,
+              time: ENTRY_TIME_SECONDS,
+              changes: [commentChange('18000000000000011')],
+            },
+            {
+              id: account.instagramUserId,
+              time: ENTRY_TIME_SECONDS,
+              changes: [commentChange('18000000000000012')],
+            },
+          ],
+        });
+
+      it('is given up: 200, the other entry stored once, and a redelivery answers 200 again (AC-1, AC-3)', async () => {
+        const eventService = app.appDomain.instagramWebhookEventService;
+        const recordReceivedEvents = eventService.recordReceivedEvents.bind(eventService);
+        const store = vi
+          .spyOn(eventService, 'recordReceivedEvents')
+          .mockImplementation(async (input) => {
+            if (input.events.some((event) => event.eventKey === 'comment:18000000000000012')) {
+              throw refusal();
+            }
+            return recordReceivedEvents(input);
+          });
+        try {
+          const rawBody = twoEntries();
+          const first = await deliver({ rawBody });
+          const again = await deliver({ rawBody });
+
+          expect(first.statusCode).toBe(200);
+          expect(again.statusCode).toBe(200);
+          expect(
+            (await storedEvents(team.organization.id)).map((event) => event.event_key),
+          ).toEqual(['comment:18000000000000011']);
+        } finally {
+          store.mockRestore();
+        }
+      });
+    });
+
     it('with the automation switch off, a comment is still saved received for the comment inbox (IC1)', async () => {
       await setAutomationEnabled(false);
 

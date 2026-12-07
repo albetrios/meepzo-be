@@ -4,7 +4,10 @@ import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { recordInstagramWebhookUnknownAccountEntry } from '@/infrastructure/observability/metrics/prometheus-metrics.js';
+import {
+  recordInstagramWebhookEntryStoreRefused,
+  recordInstagramWebhookUnknownAccountEntry,
+} from '@/infrastructure/observability/metrics/prometheus-metrics.js';
 import {
   type WorkerDatabaseSlotLimiter,
   getWorkerDatabaseSlotLimiter,
@@ -27,6 +30,7 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   getPostgresErrorCode,
   isDatabaseUnavailableError,
+  isPostgresDataRefusal,
   isPostgresLockConflict,
 } from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { cleanStorableJson } from '@/shared/utils/text/storable-text.util.js';
@@ -304,6 +308,7 @@ function emptyDeliveryResult(): InstagramWebhookDeliveryResult {
     droppedEntryCount: 0,
     unknownAccountEntryCount: 0,
     failedEntryCount: 0,
+    refusedEntryCount: 0,
     storedEventCount: 0,
     duplicateEventCount: 0,
     droppedEventCount: 0,
@@ -375,6 +380,57 @@ function isBatchRetriedPerEntry({
   );
 }
 
+/**
+ * The entry a failure gives up, if any (fix-webhook-poison-entry P-D6): a lone entry already read
+ * (so stored in a unit of its own — a one-entry batch or the per-entry retry) whose failure is a
+ * database refusal of its data ({@link isPostgresDataRefusal}); else `null` — a multi-entry batch,
+ * an entry that failed while being read, or any other error stays a failure of the delivery.
+ */
+function refusedReadEntry({
+  entries,
+  error,
+}: {
+  entries: readonly (DeliveryEntry | ReadEntry)[];
+  error: unknown;
+}): ReadEntry | null {
+  const [onlyEntry] = entries;
+  if (entries.length !== 1 || onlyEntry === undefined || !('items' in onlyEntry)) return null;
+  return isPostgresDataRefusal(error) ? onlyEntry : null;
+}
+
+/**
+ * Gives up one entry the database refused for its data (SQLSTATE class 22 / 23) in a unit of its
+ * own (fix-webhook-poison-entry P-D1, P-D8): every redelivery would fail the same way, so it is
+ * counted in `refusedEntryCount`, logged once and counted on the metric — and never fails the
+ * delivery, so Meta gets its `200` and the account stays subscribed.
+ */
+function giveUpRefusedEntry({
+  result,
+  requestId,
+  entry,
+  error,
+}: {
+  result: InstagramWebhookDeliveryResult;
+  requestId: string;
+  entry: ReadEntry;
+  error: unknown;
+}): void {
+  result.refusedEntryCount += 1;
+  recordInstagramWebhookEntryStoreRefused();
+  // The entry's place, account and size, and the SQLSTATE — never the payload text (WH6, D53).
+  logger.error(
+    {
+      requestId,
+      entryIndex: entry.entryIndex,
+      instagramUserId: entry.instagramUserId,
+      itemCount: entry.items.length,
+      code: getPostgresErrorCode(error),
+      errorName: error instanceof Error ? error.name : typeof error,
+    },
+    'instagram.webhook.entry_store_refused',
+  );
+}
+
 /** Two batch outcomes added up (an unknown account and a stored one count as stored). */
 function addEntryOutcomes({
   left,
@@ -442,7 +498,12 @@ function addEntryOutcomes({
  *   handled — a batch that failed with a data error again entry by entry, so one entry the
  *   database refuses never costs its account's other entries (fix-webhook-intake-load P-D4) —
  *   then the first failure is thrown — the answer is `500` / `503`, never `200`, so Meta
- *   delivers again and the part already saved is a repeat (D53). A unit over its time — a statement
+ *   delivers again and the part already saved is a repeat (D53). The one exception: an entry
+ *   the database refused for its data (SQLSTATE class 22 / 23, {@link isPostgresDataRefusal}) in a
+ *   unit of its own is given up — one `instagram.webhook.entry_store_refused` error line, the
+ *   `instagram_webhook_entry_store_refused_total` metric, `refusedEntryCount` — and never fails the
+ *   delivery, since every redelivery would fail the same way until Meta unsubscribes the account
+ *   (fix-webhook-poison-entry P-D1, P-D6–P-D8). A unit over its time — a statement
  *   or lock wait cancelled — is a `503` (WH2, {@link toInstagramWebhookStoreFailure}), as is an
  *   entry that found no store slot within 2 s (the store full, or its organization at its 2 —
  *   WH3) or, with the fair store, no organization-lookup slot within 2 s; Postgres down is the error handler's `503`.
@@ -455,7 +516,8 @@ function addEntryOutcomes({
  * Side effects:
  * - Writes `app.instagram_webhook_event_keys` and `app.instagram_webhook_events` only, through
  *   `InstagramWebhookEventService` (WH1). Log lines and the
- *   `instagram_webhook_unknown_account_entries_total` metric. No audit entry, no `*_by_user_id` —
+ *   `instagram_webhook_unknown_account_entries_total` and
+ *   `instagram_webhook_entry_store_refused_total` metrics. No audit entry, no `*_by_user_id` —
  *   nobody signed in acts here (WH6).
  *
  * Notes:
@@ -511,8 +573,12 @@ export class InstagramWebhookService {
    * lookup first in a slot of the lookup limiter (as many as the store). Failure modes:
    * after every entry, the failure of the first failed entry (in delivery order) is thrown (the
    * answer is not `200`); each failed unit is one error log line — the request id, its first
-   * entry's place (and its entry count when more than one) and the error's name. Side effects: inserts events; log lines; the
-   * unknown-account metric; the intake enqueue per kind group.
+   * entry's place (and its entry count when more than one) and the error's name. An entry the
+   * database refused for its data in a unit of its own is given up instead — counted in
+   * `refusedEntryCount`, one `instagram.webhook.entry_store_refused` line (its place, Instagram user
+   * id, item count, SQLSTATE and error name, never the payload) and the refused-entry metric — and
+   * is never thrown (fix-webhook-poison-entry). Side effects: inserts events; log lines; the
+   * unknown-account and refused-entry metrics; the intake enqueue per kind group.
    */
   async receiveDelivery({
     body,
@@ -567,9 +633,14 @@ export class InstagramWebhookService {
       entries,
       error,
     }: {
-      entries: readonly { entryIndex: number }[];
+      entries: readonly (DeliveryEntry | ReadEntry)[];
       error: unknown;
     }) => {
+      const refusedEntry = refusedReadEntry({ entries, error });
+      if (refusedEntry !== null) {
+        giveUpRefusedEntry({ result, requestId, entry: refusedEntry, error });
+        return;
+      }
       const firstEntryIndex = entries[0]?.entryIndex ?? 0;
       // D53: one account's failure must not cost the other accounts their events.
       failures.push({

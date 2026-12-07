@@ -177,6 +177,15 @@ service.
   lone surrogates: `cleanStorableJson`); an entry that still cannot be saved is logged
   (`instagram.webhook.entry_store_failed`), the delivery's other entries are saved, and then the
   first failure is thrown.
+- **An entry the database refuses is given up, not retried forever** (fix-webhook-poison-entry): an
+  entry whose own unit (a one-entry batch, or the per-entry retry) fails with SQLSTATE class `22`
+  (data exception) or `23` (integrity constraint violation) would fail the same way on every
+  redelivery, and about an hour of failed deliveries ends with Meta unsubscribing the account. It is
+  given up — one `instagram.webhook.entry_store_refused` error line (place, Instagram user id, item
+  count, SQLSTATE; never the payload), the `instagram_webhook_entry_store_refused_total` metric,
+  `refusedEntryCount` — and never fails the delivery. Any other failure (a timeout, a full store, a
+  lock conflict after its retry, Postgres down, a code bug) still fails it; with both, the other
+  failure decides the answer.
 - **The folder root owns no table** (WH1): every event and key row is written through
   `InstagramWebhookEventService`; the root never holds their SQL.
 - **Finding the organization opens no other organization's data** (WH9, K5): the receiver resolves

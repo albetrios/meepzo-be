@@ -31,8 +31,17 @@ export interface InstagramWebhookDeliveryResult {
   droppedEntryCount: number;
   /** Entries for an account no organization holds, or a revoked one — not stored (WH4). */
   unknownAccountEntryCount: number;
-  /** Entries that could not be stored — the delivery then fails, so Meta delivers it again (D53). */
+  /**
+   * Entries that could not be stored for a reason a redelivery can get past (a timeout, a full
+   * store, a lock conflict, Postgres unreachable) or an unknown one — the delivery then fails, so
+   * Meta delivers it again (D53). Refused entries are not counted here.
+   */
   failedEntryCount: number;
+  /**
+   * Entries the database refused for their data (SQLSTATE class 22 / 23) in a unit of their own —
+   * given up, never stored, and they never fail the delivery (fix-webhook-poison-entry).
+   */
+  refusedEntryCount: number;
   /** Events this delivery inserted (a repeat delivery inserts none). */
   storedEventCount: number;
   /** Events already stored by an earlier delivery of the same key, or over 8 days old (WH9). */

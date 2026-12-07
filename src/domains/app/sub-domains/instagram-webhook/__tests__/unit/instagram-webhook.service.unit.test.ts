@@ -14,12 +14,14 @@ const mockEnvironment = vi.hoisted(() => ({
 }));
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 const recordUnknownAccountEntry = vi.hoisted(() => vi.fn());
+const recordEntryStoreRefused = vi.hoisted(() => vi.fn());
 const openedScopes = vi.hoisted(() => [] as unknown[]);
 
 vi.mock('@/shared/config/env.config.js', () => ({ getEnv: () => mockEnvironment }));
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({ logger }));
 vi.mock('@/infrastructure/observability/metrics/prometheus-metrics.js', () => ({
   recordInstagramWebhookUnknownAccountEntry: recordUnknownAccountEntry,
+  recordInstagramWebhookEntryStoreRefused: recordEntryStoreRefused,
   // The store limiter observes each wait (fix-instagram-pipeline-tuning T1).
   recordWorkerDatabaseSlotWait: () => undefined,
 }));
@@ -146,6 +148,7 @@ beforeEach(() => {
   mockEnvironment.FAIR_SENDING_ENABLED = false;
   for (const log of Object.values(logger)) log.mockReset();
   recordUnknownAccountEntry.mockReset();
+  recordEntryStoreRefused.mockReset();
   openedScopes.length = 0;
 });
 
@@ -748,6 +751,205 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
     expect(JSON.stringify([logger.error.mock.calls, logger.info.mock.calls])).not.toContain(
       'a private text',
     );
+  });
+
+  describe('an entry the database refuses for its data is given up (fix-webhook-poison-entry)', () => {
+    /** A Drizzle-wrapped driver error carrying a data-class SQLSTATE on its `cause`. */
+    const refusal = (code: string) =>
+      Object.assign(new Error(`Database query failed (SQLSTATE ${code})`), {
+        cause: Object.assign(new Error('value refused'), { code }),
+      });
+    /** The store refuses every unit that holds `refusedKey`, and stores the rest. */
+    const refuseKey = ({
+      eventService,
+      refusedKey,
+      code = '22P05',
+    }: {
+      eventService: ReturnType<typeof setup>['eventService'];
+      refusedKey: string;
+      code?: string;
+    }) => {
+      const recordReceivedEvents = eventService.recordReceivedEvents.getMockImplementation();
+      eventService.recordReceivedEvents.mockImplementation(
+        async (input: { events: readonly NewInstagramWebhookEvent[] }) => {
+          if (input.events.some((event) => event.eventKey === refusedKey)) throw refusal(code);
+          return recordReceivedEvents?.(input) ?? [];
+        },
+      );
+    };
+    const threeComments = () =>
+      delivery([
+        { id: INSTAGRAM_USER_ID, changes: [comment('1', 'a private text')] },
+        { id: INSTAGRAM_USER_ID, changes: [comment('2', 'a private text')] },
+        { id: INSTAGRAM_USER_ID, changes: [comment('3', 'a private text')] },
+      ]);
+
+    it('one refused entry among good ones: the good ones stored, the delivery resolves (200), one refused line and one metric tick (AC-1, AC-2)', async () => {
+      const { service, eventService } = setup();
+      refuseKey({ eventService, refusedKey: 'comment:2' });
+
+      const result = await service.receiveDelivery({
+        body: threeComments(),
+        requestId: REQUEST_ID,
+      });
+
+      expect(result).toMatchObject({
+        entryCount: 3,
+        storedEventCount: 2,
+        failedEntryCount: 0,
+        refusedEntryCount: 1,
+      });
+      // The batch failed first, then each entry on its own (P-D4) — only entry 1 is refused.
+      expect(
+        eventService.recordReceivedEvents.mock.calls.map(([input]) =>
+          input.events.map((event) => event.eventKey),
+        ),
+      ).toEqual([
+        ['comment:1', 'comment:2', 'comment:3'],
+        ['comment:1'],
+        ['comment:2'],
+        ['comment:3'],
+      ]);
+      expect(logger.error.mock.calls).toEqual([
+        [
+          {
+            requestId: REQUEST_ID,
+            entryIndex: 1,
+            instagramUserId: INSTAGRAM_USER_ID,
+            itemCount: 1,
+            code: '22P05',
+            errorName: 'Error',
+          },
+          'instagram.webhook.entry_store_refused',
+        ],
+      ]);
+      expect(recordEntryStoreRefused).toHaveBeenCalledTimes(1);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ refusedEntryCount: 1, failedEntryCount: 0 }),
+        'instagram.webhook.delivery_received',
+      );
+      expect(
+        JSON.stringify([logger.error.mock.calls, logger.warn.mock.calls, logger.info.mock.calls]),
+      ).not.toContain('a private text');
+    });
+
+    it('the same body delivered again resolves again — Meta gets its 200, no loop (AC-3)', async () => {
+      const { service, eventService } = setup();
+      refuseKey({ eventService, refusedKey: 'comment:2' });
+
+      for (const _attempt of [1, 2]) {
+        await expect(
+          service.receiveDelivery({ body: threeComments(), requestId: REQUEST_ID }),
+        ).resolves.toMatchObject({ refusedEntryCount: 1, failedEntryCount: 0 });
+      }
+      expect(recordEntryStoreRefused).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['a data exception', '22P05'],
+      ['a value too long', '22001'],
+      ['a check violation', '23514'],
+      ['a not-null violation', '23502'],
+    ])('a one-entry delivery refused with %s (%s) is given up at once', async (_label, code) => {
+      const { service, eventService } = setup();
+      refuseKey({ eventService, refusedKey: 'comment:1', code });
+
+      const result = await service.receiveDelivery({
+        body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1')] }]),
+        requestId: REQUEST_ID,
+      });
+
+      expect(result).toMatchObject({
+        storedEventCount: 0,
+        failedEntryCount: 0,
+        refusedEntryCount: 1,
+      });
+      expect(eventService.recordReceivedEvents).toHaveBeenCalledTimes(1);
+      expect(recordEntryStoreRefused).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refusal in the organization lookup is given up too — nothing stored for it', async () => {
+      const { service, accountService, eventService } = setup();
+      accountService.resolveOrganizationPublicIdForInstagramUser.mockRejectedValueOnce(
+        refusal('22P02'),
+      );
+
+      const result = await service.receiveDelivery({
+        body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1')] }]),
+        requestId: REQUEST_ID,
+      });
+
+      expect(result).toMatchObject({ failedEntryCount: 0, refusedEntryCount: 1 });
+      expect(eventService.recordReceivedEvents).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the refused entry first', ['1', '2']],
+      ['the timed-out entry first', ['2', '1']],
+    ] as const)(
+      'a refused entry and a timed-out account: the timeout decides — 503, %s (AC-5)',
+      async (_order, commentOrder) => {
+        const { service, eventService } = setup();
+        const otherInstagramUserId = '17841400000000002';
+        const recordReceivedEvents = eventService.recordReceivedEvents.getMockImplementation();
+        eventService.recordReceivedEvents.mockImplementation(
+          async (input: { events: readonly NewInstagramWebhookEvent[] }) => {
+            const keys = input.events.map((event) => event.eventKey);
+            if (keys.includes('comment:1')) throw refusal('22P05');
+            if (keys.includes('comment:2')) {
+              throw Object.assign(new Error('canceling statement due to statement timeout'), {
+                code: '57014',
+              });
+            }
+            return recordReceivedEvents?.(input) ?? [];
+          },
+        );
+
+        await expect(
+          service.receiveDelivery({
+            body: delivery(
+              commentOrder.map((commentId) => ({
+                id: commentId === '1' ? INSTAGRAM_USER_ID : otherInstagramUserId,
+                changes: [comment(commentId)],
+              })),
+            ),
+            requestId: REQUEST_ID,
+          }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableError);
+        expect(recordEntryStoreRefused).toHaveBeenCalledTimes(1);
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.objectContaining({ refusedEntryCount: 1, failedEntryCount: 1 }),
+          'instagram.webhook.delivery_received',
+        );
+      },
+    );
+
+    it.each([
+      [
+        'an error with no SQLSTATE (a code bug)',
+        () => new Error('Cannot read properties of undefined'),
+      ],
+      ['a SQL error outside class 22 / 23 (42703)', () => refusal('42703')],
+      [
+        'a timeout (57014)',
+        () => Object.assign(new Error('canceling statement'), { code: '57014' }),
+      ],
+      [
+        'Postgres unreachable (ECONNREFUSED)',
+        () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+      ],
+    ])('%s still fails the delivery — never given up (AC-4)', async (_label, makeError) => {
+      const { service, eventService } = setup();
+      eventService.recordReceivedEvents.mockRejectedValueOnce(makeError());
+
+      await expect(
+        service.receiveDelivery({
+          body: delivery([{ id: INSTAGRAM_USER_ID, changes: [comment('1')] }]),
+          requestId: REQUEST_ID,
+        }),
+      ).rejects.toBeDefined();
+      expect(recordEntryStoreRefused).not.toHaveBeenCalled();
+    });
   });
 
   it('stores up to 8 accounts at once, one account’s entries in delivery order (one batch); one failure still stores the others and fails the delivery with the first failed entry (WH2, D53)', async () => {

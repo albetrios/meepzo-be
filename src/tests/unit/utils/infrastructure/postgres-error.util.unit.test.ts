@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   isDatabaseUnavailableError,
+  isPostgresDataRefusal,
   isPostgresForeignKeyViolation,
   isPostgresLockConflict,
   isPostgresUniqueViolation,
@@ -112,6 +113,24 @@ describe('postgres-error.util', () => {
       expect(isPostgresLockConflict({ code: '23505' })).toBe(false);
       expect(isPostgresLockConflict(new Error('plain'))).toBe(false);
       expect(isPostgresLockConflict(null)).toBe(false);
+    });
+  });
+
+  describe('isPostgresDataRefusal (fix-webhook-poison-entry P-D9)', () => {
+    it('detects class 22 (data exception) and class 23 (integrity constraint violation), wrapped or not', () => {
+      expect(isPostgresDataRefusal({ code: '22P05' })).toBe(true); // untranslatable_character
+      expect(isPostgresDataRefusal({ code: '22001' })).toBe(true); // string_data_right_truncation
+      expect(isPostgresDataRefusal({ code: '23514' })).toBe(true); // check_violation
+      expect(isPostgresDataRefusal({ query: 'insert ...', cause: { code: '23502' } })).toBe(true);
+    });
+
+    it('leaves every other error alone — a retry or a deploy can fix those', () => {
+      expect(isPostgresDataRefusal({ code: '57014' })).toBe(false); // query_canceled
+      expect(isPostgresDataRefusal({ code: '40P01' })).toBe(false); // deadlock_detected
+      expect(isPostgresDataRefusal({ code: '42703' })).toBe(false); // undefined_column
+      expect(isPostgresDataRefusal({ code: 'ECONNREFUSED' })).toBe(false);
+      expect(isPostgresDataRefusal(new Error('plain'))).toBe(false);
+      expect(isPostgresDataRefusal(null)).toBe(false);
     });
   });
 

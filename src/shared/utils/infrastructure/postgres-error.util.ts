@@ -144,6 +144,28 @@ export function isPostgresLockConflict(error: unknown): boolean {
   );
 }
 
+/**
+ * The SQLSTATE classes in which Postgres refuses the data itself: `22` (data exception — a value
+ * it cannot convert, store or fit) and `23` (integrity constraint violation — a check, not-null,
+ * unique, foreign key or exclusion constraint).
+ */
+const POSTGRES_DATA_REFUSAL_CLASSES: ReadonlySet<string> = new Set(['22', '23']);
+
+/**
+ * Returns true when `error` — or the first SQLSTATE on its `cause` chain — says Postgres refused
+ * the data itself: SQLSTATE class `22` (data exception) or `23` (integrity constraint violation).
+ *
+ * @remarks
+ * The same statement with the same values fails the same way every time, so running it again
+ * cannot help: the Instagram webhook receiver gives up an entry refused this way and answers `200`
+ * (fix-webhook-poison-entry P-D1, P-D9). A timeout, a lock conflict, a dropped connection, a SQL
+ * error of another class (a code bug) or an error with no SQLSTATE is not one.
+ */
+export function isPostgresDataRefusal(error: unknown): boolean {
+  const code = getPostgresErrorCode(error);
+  return code !== undefined && POSTGRES_DATA_REFUSAL_CLASSES.has(code.slice(0, 2));
+}
+
 /** Returns true when `error` is a Postgres `foreign_key_violation` (SQLSTATE 23503). */
 export function isPostgresForeignKeyViolation(error: unknown): boolean {
   return hasPostgresErrorCode({ error, code: POSTGRES_FOREIGN_KEY_VIOLATION });

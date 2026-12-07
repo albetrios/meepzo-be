@@ -44,6 +44,7 @@ let readCacheRequestsTotal: Counter<'cache' | 'result'> | null = null;
 let databaseUnscopedQueriesTotal: Counter | null = null;
 let bullmqProviderOutageParkedJobsTotal: Counter<'queue' | 'provider' | 'reason'> | null = null;
 let instagramWebhookUnknownAccountEntriesTotal: Counter | null = null;
+let instagramWebhookEntryStoreRefusedTotal: Counter | null = null;
 let repairDutyRoundSeconds: Histogram<'duty'> | null = null;
 let repairDutyBacklog: Gauge<'duty'> | null = null;
 let duplicateDeliveryTotal: Counter<'net'> | null = null;
@@ -428,6 +429,12 @@ function registerOn(registry: Registry): void {
     registers: [registry],
   });
 
+  instagramWebhookEntryStoreRefusedTotal = new Counter({
+    name: 'instagram_webhook_entry_store_refused_total',
+    help: 'Instagram webhook delivery entries the database refused for their data (SQLSTATE class 22 or 23) and the receiver gave up — answered 200 and stored nowhere, so Meta stops redelivering them (fix-webhook-poison-entry). Expected 0: any rise means an input the store cannot keep — read the instagram.webhook.entry_store_refused log lines',
+    registers: [registry],
+  });
+
   registerPartitionUpkeepMetrics(registry);
   registerRetentionCleanupMetrics(registry);
   registerPipelineWaitMetrics(registry);
@@ -501,6 +508,9 @@ function bindMetricHandlesFromRegistry(registry: Registry): void {
   >;
   instagramWebhookUnknownAccountEntriesTotal = registry.getSingleMetric(
     'instagram_webhook_unknown_account_entries_total',
+  ) as Counter;
+  instagramWebhookEntryStoreRefusedTotal = registry.getSingleMetric(
+    'instagram_webhook_entry_store_refused_total',
   ) as Counter;
   appPartitionReadyDays = registry.getSingleMetric('app_partition_ready_days') as Gauge<'table'>;
   retentionCleanupOldestOverdueSeconds = registry.getSingleMetric(
@@ -777,6 +787,19 @@ export function recordInstagramWebhookUnknownAccountEntry(): void {
   ensurePrometheusMetricsRegistered(getMetricsRegistry());
   if (!instagramWebhookUnknownAccountEntriesTotal) return;
   instagramWebhookUnknownAccountEntriesTotal.inc();
+}
+
+/**
+ * Increments `instagram_webhook_entry_store_refused_total` for one Instagram webhook delivery
+ * entry the database refused for its data (SQLSTATE class 22 / 23) and the receiver gave up
+ * (fix-webhook-poison-entry P-D8). No-op when metrics are disabled; the receiver still logs
+ * `instagram.webhook.entry_store_refused` for it.
+ */
+export function recordInstagramWebhookEntryStoreRefused(): void {
+  if (!isMetricsEnabled()) return;
+  ensurePrometheusMetricsRegistered(getMetricsRegistry());
+  if (!instagramWebhookEntryStoreRefusedTotal) return;
+  instagramWebhookEntryStoreRefusedTotal.inc();
 }
 
 /**

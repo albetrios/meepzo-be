@@ -1,5 +1,7 @@
 # Flowdm API — final routes, sub-domain by sub-domain (change-automation-lifecycle)
 
+**Route review final — 2026-12-08.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 Started from `change/automation-lifecycle` at `main` `5a3cd47` (2026-12-08). One sub-domain changes: the automation.
 Every decision says what the code does today, so it reads before → after.
 
@@ -12,7 +14,7 @@ Paths are under `/api/v1/app`; `{automation_id}` is a public id (`aut_…`); **G
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes changed | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Automations | `automation/` (+ `automation/automation-run/` matcher, `instagram-sending/` reply lane — code only) | `automations` (+ `restore`, `go-live`, `pause`, `duplicate`, `keyword-test`) | 8 (1 new, 7 changed) | channel accounts | **rev 1 — nested sub-domain 1.A, awaiting your OK** |
+| 1 | Automations | `automation/` (+ `automation/automation-run/` matcher, `instagram-sending/` reply lane — code only) | `automations` (+ `restore`, `go-live`, `pause`, `duplicate`, `keyword-test`) | 8 (1 new, 7 changed) | channel accounts | **final (rev 1, confirmed 2026-12-08)** |
 
 Domain total: **1 new route** (restore) and **7 changed** (create, change, delete, go-live, pause, duplicate,
 keyword test); nothing removed. The two read routes only gain response fields.
@@ -45,7 +47,7 @@ No new folder, table or file layout. `app.automations` stays in `automation/` (f
 
 ---
 
-## 1. Automations — rev 1 (2026-12-08) — nested sub-domain 1.A; awaiting your OK
+## 1. Automations — final (rev 1, confirmed 2026-12-08) — nested sub-domain 1.A
 
 Code: the **`automation` sub-domain folder** — `app/sub-domains/automation/` (the automation at the folder root), plus
 code-only changes in `automation/automation-run/` (the matcher) and `instagram-sending/` (the reply lane).
@@ -143,11 +145,11 @@ Every route can answer the errors in 1.5; each route's own errors are in 1.A.9.
 
 | Nested sub-domain | Folder (`src/domains/app/sub-domains/automation/…`) | Tables | Routes | Status |
 | --- | --- | --- | --- | --- |
-| 1.A Automations | folder root (+ `automation-run/` matcher; `instagram-sending/` reply lane) | `app.automations` | 1–8 | awaiting your OK |
+| 1.A Automations | folder root (+ `automation-run/` matcher; `instagram-sending/` reply lane) | `app.automations` | 1–8 | final (rev 1) |
 
 ---
 
-### 1.A Automations — `automation/` (folder root) — awaiting your OK
+### 1.A Automations — `automation/` (folder root) — final (rev 1, confirmed 2026-12-08)
 
 #### 1.A.1 Decisions
 

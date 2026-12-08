@@ -29,3 +29,5 @@ opening question on 2026-12-08, before the iteration was opened.
 | L-D19 | `steps.tags.when` on rows saved before this iteration | backfill the JSON · default on read | **default on read**: a save writes `when: 'sent'` when the tag step is present; the serializer answers `sent` when absent; no JSON backfill | 2026-12-08 | Claude (recommendation) | AMBER |
 | L-D20 | Tags already stored uncleaned | clean on next save · backfill | **clean on the next save**; go-live's 1–20 / ≤ 50 checks still apply; no data migration | 2026-12-08 | Claude (recommendation) | AMBER |
 | L-D21 | The keyword test's match order | newest first · oldest first | **newest first**, the same order as the real matcher, so the test answers what a live event would do | 2026-12-08 | Claude (code fact) | AMBER |
+| L-D22 | Route review, sub-domain 1 (Automations, rev 1) | confirm · change | **final (rev 1)** — and continue straight to the build under `/goal` (approval given with it) | 2026-12-08 | user | RED |
+| L-D23 | Approve the plan | approve · send back | **approved** — given with the route review's OK (L-D22: "confirm, continue to build") | 2026-12-08 | user | RED |

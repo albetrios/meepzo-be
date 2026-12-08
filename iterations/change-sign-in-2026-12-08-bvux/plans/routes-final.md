@@ -1,5 +1,7 @@
 # Meepzo API — final routes for sign-in and account security, sub-domain by sub-domain
 
+**Route review final — 2026-12-08.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 Started from branch `change/sign-in` at `main` commit `5a3cd47` (2026-12-08). Iteration
 `change-sign-in-2026-12-08-bvux`, brief from scratch (`intake-files/BRIEF.md`). Every decision reads
 **today → after**, from the code as it stands at that commit.
@@ -19,12 +21,12 @@ its full detail in sections .1–.11, and its section .12 says so.
 
 | # | Sub-domain | Folder (`src/domains/…`) | Paths | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Password code removal | `auth/sub-domains/auth-method/` + the `auth/` root + `user/` | `/auth/login`, `/auth/password/{change,forgot,reset}` | 4 (all REMOVED) | — | **rev 1 — awaiting your OK** |
-| 2 | Passkeys | `auth/sub-domains/auth-webauthn/` | `/auth/me/webauthn/credentials`, `…/register/verify`, `…/step-up/{options,verify}` | 5 (2 CHANGED, 3 NEW) | 1 (the re-sign-in factors) | **rev 1 — awaiting your OK** |
-| 3 | Trusted devices | `auth/sub-domains/auth-trusted-device/` | `/auth/me/trusted-devices` | 2 (NEW) | 2 (strong factor `passkey`) | **rev 1 — awaiting your OK** |
-| 4 | Two-factor recovery codes | `auth/sub-domains/auth-mfa/` | `/auth/me/mfa/recovery-codes` | 1 (NEW) | 2 (the "not settled" rule K2) | **rev 1 — awaiting your OK** |
-| 5 | Email change | service in `auth/sub-domains/auth-method/`; routes in `auth/auth.routes.ts` (EM1) | `/auth/me/email-change` (+ `confirm`) | 3 (NEW) | 1 (the mail the removal frees), 2, 3 (signs out the other sessions) | **rev 1 — awaiting your OK** |
-| 6 | Organization API keys | `tenancy/sub-domains/organization/organization-api-key/` | `/tenancy/organization/api-keys` (+ `{api_key_id}/rotate`) | 2 (CHANGED) | 2 (strong factor `passkey`) | **rev 1 — awaiting your OK** |
+| 1 | Password code removal | `auth/sub-domains/auth-method/` + the `auth/` root + `user/` | `/auth/login`, `/auth/password/{change,forgot,reset}` | 4 (all REMOVED) | — | **final (rev 1, confirmed 2026-12-08)** |
+| 2 | Passkeys | `auth/sub-domains/auth-webauthn/` | `/auth/me/webauthn/credentials`, `…/register/verify`, `…/step-up/{options,verify}` | 5 (2 CHANGED, 3 NEW) | 1 (the re-sign-in factors) | **final (rev 1, confirmed 2026-12-08)** |
+| 3 | Trusted devices | `auth/sub-domains/auth-trusted-device/` | `/auth/me/trusted-devices` | 2 (NEW) | 2 (strong factor `passkey`) | **final (rev 1, confirmed 2026-12-08)** |
+| 4 | Two-factor recovery codes | `auth/sub-domains/auth-mfa/` | `/auth/me/mfa/recovery-codes` | 1 (NEW) | 2 (the "not settled" rule K2) | **final (rev 1, confirmed 2026-12-08)** |
+| 5 | Email change | service in `auth/sub-domains/auth-method/`; routes in `auth/auth.routes.ts` (EM1) | `/auth/me/email-change` (+ `confirm`) | 3 (NEW) | 1 (the mail the removal frees), 2, 3 (signs out the other sessions) | **final (rev 1, confirmed 2026-12-08)** |
+| 6 | Organization API keys | `tenancy/sub-domains/organization/organization-api-key/` | `/tenancy/organization/api-keys` (+ `{api_key_id}/rotate`) | 2 (CHANGED) | 2 (strong factor `passkey`) | **final (rev 1, confirmed 2026-12-08)** |
 
 **Total: 17 routes in scope** (8 NEW, 5 CHANGED, 4 REMOVED). `docs/routes.txt` goes from **253 to 257**. The four password routes are in the catalog today, because the tests turn `PASSWORD_ROUTES_ENABLED` on (`src/tests/setup.ts:169-171`). They answer 404 only in the hosted environments.
 Per sub-domain against today:
@@ -63,7 +65,7 @@ routes here is written by its existing service:
   | `provisional_mfa` | weak | |
   | `provisional_passkey` | weak | **NEW** |
 
-- **K2 — "not settled" (D-F1, AMBER).** A second factor is provisional for 72 hours, and always on the session that added it, when it was added during a re-sign-in whose factor was `email_code`, `provisional_mfa` or `provisional_passkey`. This applies to authenticator apps (CHANGED: today only `email_code` triggers it) and passkeys (NEW).
+- **K2 — "not settled" (D-F1, confirmed).** A second factor is provisional for 72 hours, and always on the session that added it, when it was added during a re-sign-in whose factor was `email_code`, `provisional_mfa` or `provisional_passkey`. This applies to authenticator apps (CHANGED: today only `email_code` triggers it) and passkeys (NEW).
 - **K3 — strong re-sign-in** is required on routes 11, 12, 13, 16 and 17. A weak or missing window gets the existing answer: 403 `errors:strongStepUpRequired`, with no `reason` field (`recent-step-up.middleware.ts:130-143`).
 - **K4 — audit and languages.** Every new action is audited (string actions, catalog `docs/reference/security/audit-logs.md`). Every new message goes in `src/shared/locales/en/*.json` and `es/*.json`, and the parity test holds.
 - **K5 — rate limits and plan gate,** like the neighbours:
@@ -120,7 +122,7 @@ What each sub-domain holds that another one depends on:
 
 ---
 
-## 1. Password code removal — rev 1 (2026-12-08); awaiting your OK
+## 1. Password code removal — final (rev 1, confirmed 2026-12-08)
 
 Code: the auth domain root (`auth.routes.ts`, `auth.controller.ts`, `auth.container.ts`, `auth.dto.ts`,
 `auth.validator.ts`, `handlers/`), `sub-domains/auth-method/` (service, constants, events), `src/domains/user/`
@@ -239,7 +241,7 @@ None — the sub-domain is one folder.
 
 ---
 
-## 2. Passkeys — rev 1 (2026-12-08); awaiting your OK
+## 2. Passkeys — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/auth/sub-domains/auth-webauthn/` (schema, repository, service, challenge store, DTO, validator,
 serializer), `src/domains/auth/handlers/auth-webauthn.handlers.ts`, `auth.routes.ts`, the shared re-sign-in
@@ -410,7 +412,7 @@ None — the sub-domain is one folder.
 
 ---
 
-## 3. Trusted devices — rev 1 (2026-12-08); awaiting your OK
+## 3. Trusted devices — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/auth/sub-domains/auth-trusted-device/` (repository, service, new DTO, validator and serializer), a new
 `src/domains/auth/handlers/auth-trusted-device.handlers.ts`, `auth.routes.ts`, `auth.container.ts`, `auth.controller.ts`.
@@ -540,7 +542,7 @@ None — the sub-domain is one folder.
 
 ---
 
-## 4. Two-factor recovery codes — rev 1 (2026-12-08); awaiting your OK
+## 4. Two-factor recovery codes — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`auth-mfa` sub-domain folder** — `src/domains/auth/sub-domains/auth-mfa/` (service, recovery-code
 repository), its handler in `src/domains/auth/handlers/auth-mfa.handlers.ts`, the route in `src/domains/auth/auth.routes.ts`.
@@ -653,7 +655,7 @@ None — the sub-domain is one folder.
 
 ---
 
-## 5. Email change — rev 1 (2026-12-08); awaiting your OK
+## 5. Email change — final (rev 1, confirmed 2026-12-08)
 
 Code: the service `src/domains/auth/sub-domains/auth-method/email-change.service.ts` (beside
 `email-confirmation.service.ts`), handlers `src/domains/auth/handlers/auth-email-change.handlers.ts`, routes in
@@ -794,7 +796,7 @@ None — the sub-domain is one folder.
 
 ---
 
-## 6. Organization API keys — rev 1 (2026-12-08); awaiting your OK
+## 6. Organization API keys — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`organization-api-key` folder** — `src/domains/tenancy/sub-domains/organization/organization-api-key/`
 (routes in `organization.routes.ts`), and the grant helper

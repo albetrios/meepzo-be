@@ -48,7 +48,7 @@ background piece (`plans/worker-changes.md`).
 
 ## 3. Locked decisions
 
-Every row is RED, answered by the owner on 2026-12-08 ([plans/decisions.md](plans/decisions.md)).
+Every row is RED, answered by the owner on 2026-12-08 ([plans/decisions.md](plans/decisions.md)). D-F1–D-F3 were findings, confirmed at approval.
 
 | Id | Decision |
 | --- | --- |
@@ -82,6 +82,10 @@ Every row is RED, answered by the owner on 2026-12-08 ([plans/decisions.md](plan
 | D-C12 | Only a missing `scopes` gets the default. An empty list is still refused. At most 50. |
 | D-C13 | Every new action is audited. Every new message is in English and Spanish. |
 | D-C14 | Inputs: plan v5 Developer B and the code read |
+| D-F1 | A second factor (authenticator app or passkey) added during an `email_code`, `provisional_mfa` or `provisional_passkey` window, or with no readable window, is not settled for 72 h, and never on the session that added it |
+| D-F2 | The email-change routes sit beside the sign-in routes, so this browser's trusted device survives the confirm |
+| D-F3 | A move to a global-admin address is refused silently, like a taken address; a move from one is refused out loud |
+| D-R1–D-R6 | Every route-review sub-domain is confirmed, and `plans/routes-final.md` is final |
 
 ## 4. Features and order
 
@@ -162,11 +166,8 @@ Which ROUTE row reaches each identifier:
 
 ## 7. Open AMBER items
 
-| Id | Safe default | Confirmed by |
-| --- | --- | --- |
-| [D-F1](plans/decisions.md) | The 72-hour "not settled" rule covers any second factor added under an `email_code`, `provisional_mfa` or `provisional_passkey` window, or when no window can be read (fail closed). That includes authenticator apps: today only `email_code` triggers it (code read; `plans/routes-final.md` § 2, PK5). | the plan's approval |
-| [D-F2](plans/decisions.md) | The three email-change routes sit beside the sign-in routes, not the person's account routes, so this browser's trusted device survives the confirm (D-B6). | the plan's approval |
-| [D-F3](plans/decisions.md) | A move **to** a global-admin address is refused silently, like a taken address; a move **from** one is refused out loud. | the plan's approval |
+None open. The three findings (D-F1, D-F2, D-F3) were confirmed by the owner at approval on 2026-12-08
+and are locked decisions in section 3.
 
 ## 8. Standing deviations
 

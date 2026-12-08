@@ -47,9 +47,9 @@ any row is `open`.
 | `intake-files/BRIEF.md:159` | Rule 21 — English and Spanish; every action audited | `quality.i18n-en-es`, `quality.audit-new-actions` | every feature | AC-19 | covered |
 | `intake-files/BRIEF.md:160` | Rule 22 — the API contract, rate limits and plan gates of the neighbours | every `operations.*` | every feature | AC-19 | covered — `plans/routes-final.md` § n.5 per sub-domain |
 | `intake-files/BRIEF.md:185` | Out of scope — column drop, passkey as 2FA, codes-left count, IP or place, revoke-all, frontend, the rest of plan v5 | — | — | — | out-of-scope — D-B8, D-C5, D-C10, D-C1, D-C3, D-A2 |
-| `plans/decisions.md` D-F1 | Finding — an authenticator app added during a weak re-sign-in is settled at once | `access.second-factor-settle-rule` | passkey-re-sign-in | AC-20 | covered (AMBER, confirmed with the approval) |
-| `plans/decisions.md` D-F2 | Finding — the email-change routes move beside the sign-in routes so this browser's trusted device survives the confirm | `operations.email-change-confirm` | change-email | AC-13 | covered (AMBER, confirmed with the approval) |
-| `plans/decisions.md` D-F3 | Finding — a move to a global-admin address is refused silently, like a taken one | `access.global-admin-email-locked`, `quality.no-account-probing` | change-email | AC-15 | covered (AMBER, confirmed with the approval) |
+| `plans/decisions.md` D-F1 | Finding — an authenticator app added during a weak re-sign-in is settled at once | `access.second-factor-settle-rule` | passkey-re-sign-in | AC-20 | covered (confirmed by the owner at approval, 2026-12-08) |
+| `plans/decisions.md` D-F2 | Finding — the email-change routes move beside the sign-in routes so this browser's trusted device survives the confirm | `operations.email-change-confirm` | change-email | AC-13 | covered (confirmed by the owner at approval, 2026-12-08) |
+| `plans/decisions.md` D-F3 | Finding — a move to a global-admin address is refused silently, like a taken one | `access.global-admin-email-locked`, `quality.no-account-probing` | change-email | AC-15 | covered (confirmed by the owner at approval, 2026-12-08) |
 
 ## Reconciliation
 
@@ -60,7 +60,7 @@ schema-routes rows. The brief was reconciled against the code instead (the code 
 | # | Item | Brief says (file:line) | Code says (file:line) | Verdict | Action |
 | --- | --- | --- | --- | --- | --- |
 | R-1 | Trusted-device detail | list shows browser, device, dates (`BRIEF.md:101`) | only the browser text is stored; no IP or place (code read; `routes-final.md` § 3) | the brief already limits the list to what is stored | D-C1 |
-| R-2 | "Not settled" rule | a passkey added during an email-code re-sign-in is not settled (`BRIEF.md:87`) | an authenticator app is marked only under an `email_code` window (code read; `routes-final.md` § 4) | the brief's rule, applied literally, leaves the weak-window gap | D-F1 (AMBER) |
+| R-2 | "Not settled" rule | a passkey added during an email-code re-sign-in is not settled (`BRIEF.md:87`) | an authenticator app is marked only under an `email_code` window (code read; `routes-final.md` § 4) | the brief's rule, applied literally, leaves the weak-window gap | D-F1 (confirmed) |
 | R-3 | Password columns | stay until a follow-up (`BRIEF.md:150`) | already NULL for every row (code read: the 2026-11-24 passwords-off change emptied them; `routes-final.md` § 1) | no data at stake; the follow-up is a plain drop | D-B8 |
 | R-4 | API-key callers | still refused (`BRIEF.md:110`) | the route catalog says "both" for create, but the code refuses an API key (code read; `routes-final.md` § 6) | the code is right; the catalog's audience column is wider than the behaviour | note for row R7 (catalog wording only if the generator allows) |
 | R-5 | Recovery codes after "invalidate" | old unused codes stop working (`BRIEF.md:137`) | an invalidated code is marked used, so it cannot be told from a used one (code read; `routes-final.md` § 4) | acceptable — the brief asks only that they stop working | none |

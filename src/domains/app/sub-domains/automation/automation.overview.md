@@ -102,6 +102,10 @@ the read job at R41); the automation object shows the open one as `open_backfill
   `published_at = now()`; when two live automations match one event, the run engine, the keyword
   test and the clash warning pick the latest `published_at`, then the newest id. The Automation
   object shows `published_at` read-only (`null` = never live).
+- **The clash warning (AL6):** a live save or go-live warns `keyword_shared` about other live
+  automations of the same way to start only — a shared keyword, or, for a comment kind, story reply or
+  shared post, an empty keyword list on either side ("any"); each warning names the one that answers
+  (the newest go-live), at most 10.
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
 - **The delete (AU16, P11):** an optional reason; the open runs are cancelled in the same commit; the

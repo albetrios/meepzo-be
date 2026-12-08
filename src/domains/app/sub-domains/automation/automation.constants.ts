@@ -52,6 +52,20 @@ export const AUTOMATION_COMMENT_TRIGGER_TYPES: readonly AutomationTriggerType[] 
   'ad_comment',
 ];
 
+/**
+ * The ways to start whose matcher takes an empty keyword list as "any" (`isMatchWithoutKeywords`):
+ * the comment kinds, a story reply and a shared post — never `dm_keyword`, which needs keywords.
+ * One of these with no keywords clashes with every live automation of its type (change-automation-lifecycle AL6).
+ */
+export const AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
+  ...AUTOMATION_COMMENT_TRIGGER_TYPES,
+  'story_reply',
+  'shared_post',
+];
+
+/** The most `keyword_shared` warnings one save or go-live returns (AL6) — an account holds few live automations. */
+export const AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT = 10;
+
 /** The ways to start where she messaged first — the only ones a hello `nudge` fits (plan §18.5, D30). */
 export const AUTOMATION_SHE_MESSAGED_FIRST_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
   'story_reply',

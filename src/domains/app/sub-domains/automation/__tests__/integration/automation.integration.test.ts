@@ -612,6 +612,41 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       ]);
       expect(warnings[0]?.detail).toContain('GUIDE 2');
     });
+
+    it('warns only about the same way to start, flags a no-keyword one, and names the newest go-live (AL6, AC-7)', async () => {
+      const live = (fields: Record<string, unknown>) =>
+        insertAutomation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+          ...fields,
+        });
+      await live({ name: 'DM guide', trigger_type: 'dm_keyword', keywords: ['guide'] });
+      await live({ name: 'Every comment', keywords: [] });
+      await live({ name: 'Comment guide', keywords: ['guide', 'price'] });
+      await live({ name: 'Comment size', keywords: ['size'] });
+      const automationId = await createDraft({ name: 'New guide', keywords: ['guide'] });
+      const warningsOf = (response: Awaited<ReturnType<typeof goLive>>) =>
+        (response.json() as { meta: { warnings: Array<{ reason: string; detail: string }> } }).meta
+          .warnings;
+
+      const warnings = warningsOf(await goLive(automationId));
+      expect(warnings.map((warning) => warning.reason)).toEqual([
+        'keyword_shared',
+        'keyword_shared',
+      ]);
+      expect(warnings[0]?.detail).toBe(
+        '"guide" is also used by "Comment guide". "New guide" answers it: the automation that went live last wins.',
+      );
+      expect(warnings[1]?.detail).toBe(
+        '"Every comment" can answer the same messages, as one of the two has no keywords. "New guide" answers: the automation that went live last wins.',
+      );
+
+      // A live save keeps its go-live time: a later go-live of another one wins.
+      await live({ name: 'Newest guide', keywords: ['guide'] });
+      const saved = await edit({ automationPublicId: automationId, body: { name: 'New guide' } });
+      expect(warningsOf(saved)[0]?.detail).toContain('"Newest guide" answers it');
+    });
   });
 
   describe('a read-only plan (AU4 (1), P10, AC-6.8, AC-6.24)', () => {

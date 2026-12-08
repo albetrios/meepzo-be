@@ -392,7 +392,8 @@
     "file_not_usable": "Add a file that is uploaded and checked, or remove it."
   },
   "automationWarnings": {
-    "keywordShared": "\"{{keyword}}\" is also used by \"{{name}}\".",
+    "keywordShared": "\"{{keyword}}\" is also used by \"{{name}}\". \"{{winner}}\" answers it: the automation that went live last wins.",
+    "keywordSharedWithoutKeyword": "\"{{name}}\" can answer the same messages, as one of the two has no keywords. \"{{winner}}\" answers: the automation that went live last wins.",
     "accountPrivate": "@{{username}} is private. Comment automations can't work until it is public."
   },
   "broadcastTransitionNotAllowed": "This broadcast cannot do that now.",

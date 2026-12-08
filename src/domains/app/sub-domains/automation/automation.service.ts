@@ -48,7 +48,9 @@ import type { PlanFeatureKey } from '@/domains/billing/sub-domains/plan/plan.con
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import {
   AUTOMATION_CATCH_ALL_TRIGGER_TYPES,
+  AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES,
   AUTOMATION_COMMENT_TRIGGER_TYPES,
+  AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT,
   AUTOMATION_DEFAULT_SORT,
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
@@ -63,6 +65,7 @@ import type {
   AutomationWithAccountRow,
 } from './automation.repository.js';
 import type { AutomationCountService } from './automation-count.service.js';
+import { byNewest } from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
 import type { AutomationOpenBackfillReader } from './automation-backfill/automation-backfill.types.js';
 import type { AutomationReplyStateService } from './automation-reply-state.service.js';
 import { serializeAutomation, serializeAutomationListRow } from './automation.serializer.js';
@@ -647,14 +650,7 @@ export class AutomationService {
           });
         }
         const warnings =
-          stored.status === 'live'
-            ? await this.listKeywordWarnings({
-                organizationId: organization.id,
-                channelAccountId: stored.channel_account_id,
-                automationId: stored.id,
-                keywords: merged.keywords,
-              })
-            : [];
+          stored.status === 'live' ? await this.listKeywordWarnings({ automation: row }) : [];
         const automation = await this.serialize({
           scope,
           organizationId: organization.id,
@@ -855,12 +851,7 @@ export class AutomationService {
           ),
         });
         const warnings = [
-          ...(await this.listKeywordWarnings({
-            organizationId: organization.id,
-            channelAccountId: stored.channel_account_id,
-            automationId: stored.id,
-            keywords: stored.keywords,
-          })),
+          ...(await this.listKeywordWarnings({ automation: row })),
           // Never fires: a connected account is professional and cannot be private (P120,
           // fix-is-private-fact). The real risk, a switch to a personal account, waits on owner
           // test PT-1 to become a health problem (fix-is-private-fact B).
@@ -1814,34 +1805,52 @@ export class AutomationService {
     }
   }
 
-  /** The shared-keyword warnings of a live save or go-live (D39) — never a refusal. */
+  /**
+   * The shared-keyword warnings of a live save or go-live (D39) — never a refusal. Only other live
+   * automations of the same way to start count; an empty list ("any", where the matcher takes it)
+   * clashes with every one of them; each warning names the one that answers — the newest go-live
+   * (change-automation-lifecycle AL6, AL5).
+   */
   private async listKeywordWarnings({
-    organizationId,
-    channelAccountId,
-    automationId,
-    keywords,
+    automation,
   }: {
-    organizationId: number;
-    channelAccountId: number;
-    automationId: number;
-    keywords: readonly string[];
+    automation: Pick<
+      AutomationRow,
+      | 'id'
+      | 'name'
+      | 'organization_id'
+      | 'channel_account_id'
+      | 'trigger_type'
+      | 'keywords'
+      | 'published_at'
+    >;
   }): Promise<AutomationWarning[]> {
     const others = await this.automationRepository.listOtherLiveSharingKeywords({
-      organizationId,
-      channelAccountId,
-      excludedAutomationId: automationId,
-      keywords,
+      organizationId: automation.organization_id,
+      channelAccountId: automation.channel_account_id,
+      excludedAutomationId: automation.id,
+      triggerType: automation.trigger_type,
+      keywords: automation.keywords,
+      isMatchWithoutKeywords: AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES.includes(
+        automation.trigger_type as AutomationTriggerType,
+      ),
+      limit: AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT,
     });
-    const own = new Set(keywords);
-    return others.map((other) => ({
-      reason: 'keyword_shared',
-      field: 'keywords',
-      messageKey: 'errors:automationWarnings.keywordShared',
-      messageParams: {
-        keyword: other.keywords.find((keyword) => own.has(keyword)) ?? '',
-        name: other.name,
-      },
-    }));
+    const own = new Set(automation.keywords);
+    return others.map((other) => {
+      const order: Pick<AutomationRow, 'id' | 'published_at'> = automation;
+      const winner = byNewest({ left: order, right: other }) <= 0 ? automation : other;
+      const keyword = other.keywords.find((candidate) => own.has(candidate));
+      return {
+        reason: 'keyword_shared',
+        field: 'keywords',
+        messageKey:
+          keyword === undefined
+            ? 'errors:automationWarnings.keywordSharedWithoutKeyword'
+            : 'errors:automationWarnings.keywordShared',
+        messageParams: { keyword: keyword ?? '', name: other.name, winner: winner.name },
+      };
+    });
   }
 
   /**

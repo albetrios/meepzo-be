@@ -145,8 +145,9 @@ export function matchesAutomationKeywords({
 /**
  * Newest wins (AL5): the latest `published_at` first, then the newest `id`; a never-live candidate
  * (`published_at` null) last — the same order as the candidates read (`published_at DESC NULLS LAST, id DESC`).
+ * The matcher, the keyword test and the `keyword_shared` warning (AL6) all rank by it.
  */
-function byNewest<T extends AutomationMatchCandidate>({
+export function byNewest<T extends Pick<AutomationMatchCandidate, 'id' | 'published_at'>>({
   left,
   right,
 }: {

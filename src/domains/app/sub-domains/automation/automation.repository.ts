@@ -11,6 +11,7 @@ import {
   lt,
   lte,
   ne,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -145,6 +146,32 @@ export interface AutomationStateChange {
 export interface AutomationNamedRow {
   public_id: string;
   name: string;
+}
+
+/** A live automation a save or go-live clashes with (AL6): its keywords and its place in the newest-wins order. */
+export interface AutomationClashRow extends AutomationNamedRow {
+  id: number;
+  keywords: string[];
+  published_at: Date | null;
+}
+
+/**
+ * Which other automation of the same type a keyword list clashes with (AL6): an empty list ("any")
+ * with every one (no condition); else a shared keyword, or — where the matcher takes no keywords as
+ * "any" — the other one's empty list.
+ */
+function keywordClashCondition({
+  keywords,
+  isMatchWithoutKeywords,
+}: {
+  keywords: readonly string[];
+  isMatchWithoutKeywords: boolean;
+}): SQL | undefined {
+  if (keywords.length === 0) return undefined;
+  const shared = arrayOverlaps(automations.keywords, [...keywords]);
+  return isMatchWithoutKeywords
+    ? or(shared, sql`cardinality(${automations.keywords}) = 0`)
+    : shared;
 }
 
 /** The live guard every route read and write carries: a deleted one is never seen (AU16). */
@@ -712,16 +739,24 @@ export class AutomationRepository {
     organizationId,
     channelAccountId,
     excludedAutomationId,
+    triggerType,
     keywords,
-  }: AutomationAccountKey & { keywords: readonly string[] }): Promise<
-    (AutomationNamedRow & { keywords: string[] })[]
-  > {
-    if (keywords.length === 0) return [];
+    isMatchWithoutKeywords,
+    limit,
+  }: AutomationAccountKey & {
+    triggerType: string;
+    keywords: readonly string[];
+    isMatchWithoutKeywords: boolean;
+    limit: number;
+  }): Promise<AutomationClashRow[]> {
+    if (keywords.length === 0 && !isMatchWithoutKeywords) return [];
     return this.db()
       .select({
+        id: automations.id,
         public_id: automations.public_id,
         name: automations.name,
         keywords: automations.keywords,
+        published_at: automations.published_at,
       })
       .from(automations)
       .where(
@@ -729,12 +764,14 @@ export class AutomationRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.channel_account_id, channelAccountId),
           eq(automations.status, 'live'),
+          eq(automations.trigger_type, triggerType),
           LIVE_AUTOMATION,
           ne(automations.id, excludedAutomationId),
-          arrayOverlaps(automations.keywords, [...keywords]),
+          keywordClashCondition({ keywords, isMatchWithoutKeywords }),
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST)
+      .limit(limit);
   }
 
   /** The account's live automations, newest go-live first — the keyword test's match order (route 35, AU17, AL5). */

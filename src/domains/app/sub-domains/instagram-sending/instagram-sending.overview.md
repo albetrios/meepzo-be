@@ -233,7 +233,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   fix-private-reply-person-gap).
 - `instagram-reply-lane.service.ts` — `InstagramReplyLaneRules` (R43, WC-6): hides and "Reply like a person" OFF
   replies at once (a hide only after its reply ended), ON replies at their automation's hashed box second (10–100 an
-  hour) and 20 s after the account's last ON reply; the line never the last one (only the first without PRO, D57),
+  hour) and 20 s after the account's last ON reply; the line never the last one (only the first without
+  `multiple_public_reply_lines` — its own port `canUseMultiplePublicReplyLines`, so Free rotates its lines while its
+  replies go as OFF, change-flowdm-no-limits IS10; `reply_like_person` decides the pacing only, D57),
   `@username` first; the reply state's box, line and waiting count; a sent reply's text goes with its result to the
   run's comment log (`sentText`, fix-instagram-automation-test-run AR2). The 500 trim is the repair's (R47).
 - `instagram-fast-lane.service.ts` — `InstagramFastLaneRules` (R44, WC-7): every message after the opening, one

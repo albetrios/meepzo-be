@@ -1073,6 +1073,14 @@ function createInstagramSendWork(
               feature: 'reply_like_person',
             })
           ).isAllowed,
+        // change-flowdm-no-limits IS10: the line pick's own switch (Free rotates its lines too).
+        canUseMultiplePublicReplyLines: async (target) =>
+          (
+            await container.channelAccountService.canChannelAccountUseFeature({
+              ...target,
+              feature: 'multiple_public_reply_lines',
+            })
+          ).isAllowed,
       }),
     },
     // R54 (plan §33.1): 5 refused texts in a row on one automation stop it and tell its owners.

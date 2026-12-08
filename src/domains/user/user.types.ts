@@ -3,7 +3,9 @@ import type { users } from './user.schema.js';
 
 /**
  * Drizzle-inferred select row from `auth.users` — the canonical record used by auth, billing,
- * and offboarding flows (includes the emptied `password_hash` (P84), lockout fields, and `deleted_at`).
+ * and offboarding flows (includes `deleted_at` and the four retired password columns —
+ * `password_hash`, `failed_login_count`, `account_locked_until`, `last_password_change_at` — kept
+ * in the table until a follow-up drops them, no longer read or written).
  */
 export type UserAuthRecord = typeof users.$inferSelect;
 

@@ -26,16 +26,17 @@ through a resolver that sees deleted organizations.
 
 ### Auth
 
+Rows written before the password routes were removed may also carry `auth.password.change` and
+`auth.password.reset` (history, read only — nothing writes them now).
+
 | Action | Resource type | When |
 | ------ | ------------- | ---- |
-| `auth.login` | `session` | Successful login on any surface — email code, WebAuthn, OAuth, MFA second factor (`metadata.source`) |
+| `auth.login` | `session` | Successful login on any surface — email code, WebAuthn, OAuth, MFA second factor (`metadata.source`; a `password` source is history, from the removed password login) |
 | `auth.login_failure` | `session` | Failed login on any surface — anonymous actor (see [Actors](#actors)) |
 | `auth.logout` | `session` | Bearer logout |
 | `auth.organization.switch` | `session` | Active organization switched (`metadata.target`) |
 | `auth.session.revoke` | `session` | One session revoked |
 | `auth.session.revoke_all` | `session` | All sessions revoked |
-| `auth.password.change` | `user` | Password changed by the signed-in person (`POST /auth/password/change`; the routes are off unless `PASSWORD_ROUTES_ENABLED`) |
-| `auth.password.reset` | `user` | Password reset completed with a reset token (`WARNING`, attributed to the user; off unless `PASSWORD_ROUTES_ENABLED`) |
 | `auth.step_up` | `user` | Step-up re-authentication passed (`metadata.factor`) |
 | `auth.auth_method.create` | `auth_method` | Sign-in method linked |
 | `auth.auth_method.delete` | `auth_method` | Sign-in method removed |

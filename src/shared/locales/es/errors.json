@@ -136,7 +136,6 @@
     "broadcastScheduledAtForMode": "scheduled_at va con el modo scheduled, y solo con él",
     "broadcastOpenWaitDaysForMode": "open_wait_days va con el modo when_chat_opens, y solo con él",
     "broadcastScheduledAtRange": "La hora debe ser futura y como máximo 30 días adelante",
-    "passwordComplexity": "La contraseña debe incluir al menos 3 de: minúsculas, mayúsculas, números, símbolos",
     "entitlementOverrideValueInvalid": "Usa true o false para una función, o un número entero dentro del rango del límite del plan para un límite",
     "entitlementOverrideExpiresAtPast": "El final debe estar en el futuro",
     "insightRangeOrder": "Elige una fecha de inicio igual o anterior a la fecha final",
@@ -406,10 +405,6 @@
     "file_not_usable": "Este archivo no está subido o no se puede enviar.",
     "automation_deleted": "Se eliminó una automatización de estas condiciones. Quítala o elige otra."
   },
-  "invalidEmailOrPassword": "Correo o contraseña no válidos",
-  "passwordAuthNotEnabled": "Autenticación por contraseña no habilitada",
-  "currentPasswordIncorrect": "Contraseña actual incorrecta",
-  "invalidOrExpiredResetToken": "Token de restablecimiento no válido o caducado",
   "entitlementOverrideConflict": "Otra persona acaba de establecer esta excepción. Inténtalo de nuevo.",
   "instagramConversationTaken": "Otra persona del equipo tiene esta conversación. Pídeselo o reasígnala.",
   "instagramConversationNotTaken": "Nadie tiene esta conversación.",

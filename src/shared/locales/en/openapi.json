@@ -49,8 +49,7 @@
     "Saved replies": "Reusable reply texts of the organization, shared across channels — list, add, read, change and delete them; a team reply can use one",
     "Segments": "Saved audiences of one channel account that broadcasts reuse — list, save, read, change and delete them, and count an audience",
     "Automation backfill": "An automation's past-comments reads — answer the comments of the last 1 to 7 days, and follow a read",
-    "Broadcasts": "Messages sent to the people of one channel account who match an audience — list, draft, read, edit, send, cancel and delete them",
-    "Password": "Password sign-in and management (login, forgot, reset, change) — registered only when PASSWORD_ROUTES_ENABLED=true"
+    "Broadcasts": "Messages sent to the people of one channel account who match an audience — list, draft, read, edit, send, cancel and delete them"
   },
   "components": {
     "bearerAuthDescription": "JWT access token obtained from the login or token refresh endpoint."
@@ -67,7 +66,7 @@
     "payloadTooLarge": "Request body exceeds the size limit",
     "success": "Successful operation",
     "tooManyRequests": "Too many requests — rate limit exceeded",
-    "unauthorized": "Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.",
+    "unauthorized": "Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/email/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.",
     "unprocessableEntity": "Unprocessable entity — business rule violation or idempotency key reused with a different payload",
     "unsupportedMediaType": "Unsupported media type",
     "validationError": "Validation error"

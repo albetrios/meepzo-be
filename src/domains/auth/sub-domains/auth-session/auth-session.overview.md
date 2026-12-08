@@ -25,7 +25,7 @@ Session lifecycle: create on successful authentication, validate on every authen
 stateDiagram-v2
   [*] --> active: signAccessToken + INSERT auth_sessions
   active --> active: refresh (Origin-checked)
-  active --> revoked: explicit logout / admin revoke / lockout
+  active --> revoked: explicit logout / admin revoke
   active --> revoked: refresh after idle timeout / absolute cap
   active --> expired: expires_at < NOW
   revoked --> purged: retention worker

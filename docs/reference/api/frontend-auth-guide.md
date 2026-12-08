@@ -56,7 +56,7 @@ is small and server-revocable.
 
 ```mermaid
 flowchart LR
-  Login["POST /auth/login"] -->|"body: access_token (mem)"| Mem["Access token in JS memory"]
+  Login["Sign-in: email code, OAuth, passkey, 2FA"] -->|"body: access_token (mem)"| Mem["Access token in JS memory"]
   Login -->|"Set-Cookie: session_id (httpOnly)"| Cookie["Refresh cookie"]
   Mem -->|"Authorization: Bearer"| API["Any authed route"]
   API -->|"401 (expired)"| Refresh["POST /auth/refresh"]

@@ -195,7 +195,7 @@ describe('auth event handlers', () => {
 
     await emitAndFlushOnCommit({
       type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
-      payload: { email: 'owner@example.com', notice: 'password_changed', locale: 'en' },
+      payload: { email: 'owner@example.com', notice: 'sessions_revoked', locale: 'en' },
       timestamp: new Date(),
     });
 

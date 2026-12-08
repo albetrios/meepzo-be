@@ -49,8 +49,7 @@
     "Saved replies": "Textos de respuesta reutilizables de la organización, compartidos entre canales: listarlos, añadirlos, consultarlos, cambiarlos y borrarlos; una respuesta del equipo puede usar uno",
     "Segments": "Audiencias guardadas de una cuenta de canal que reutilizan las difusiones: listarlas, guardarlas, consultarlas, cambiarlas y borrarlas, y contar una audiencia",
     "Automation backfill": "Las lecturas de comentarios anteriores de una automatización: responder los comentarios de los últimos 1 a 7 días y seguir una lectura",
-    "Broadcasts": "Mensajes enviados a las personas de una cuenta de canal que coinciden con una audiencia: listarlos, crear borradores, consultarlos, editarlos, enviarlos, cancelarlos y borrarlos",
-    "Password": "Inicio de sesión y gestión de contraseñas (entrar, olvidar, restablecer, cambiar) — registradas solo con PASSWORD_ROUTES_ENABLED=true"
+    "Broadcasts": "Mensajes enviados a las personas de una cuenta de canal que coinciden con una audiencia: listarlos, crear borradores, consultarlos, editarlos, enviarlos, cancelarlos y borrarlos"
   },
   "components": {
     "bearerAuthDescription": "Token de acceso JWT obtenido del endpoint de login o renovación de token."
@@ -67,7 +66,7 @@
     "payloadTooLarge": "El cuerpo de la solicitud excede el límite de tamaño",
     "success": "Operación correcta",
     "tooManyRequests": "Demasiadas solicitudes — límite de velocidad excedido",
-    "unauthorized": "No autorizado: falta la cabecera Authorization, es inválida o el token de acceso expiró o fue revocado. Obtén un token con POST /api/v1/auth/login (o /auth/refresh) y envíalo como `Authorization: Bearer <ACCESS_TOKEN>`.",
+    "unauthorized": "No autorizado: falta la cabecera Authorization, es inválida o el token de acceso expiró o fue revocado. Obtén un token con POST /api/v1/auth/email/login (o /auth/refresh) y envíalo como `Authorization: Bearer <ACCESS_TOKEN>`.",
     "unprocessableEntity": "Entidad no procesable — violación de regla de negocio o clave de idempotencia reutilizada con un payload diferente",
     "unsupportedMediaType": "Tipo de contenido no compatible",
     "validationError": "Error de validación"

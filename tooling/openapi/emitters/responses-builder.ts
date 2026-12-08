@@ -388,7 +388,7 @@ export function buildResponses(
   responses['401'] = {
     description: translate(
       'unauthorized',
-      'Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.',
+      'Unauthorized — the Authorization header is missing, malformed, or carries an expired/revoked access token. Obtain a token via POST /api/v1/auth/email/login (or /auth/refresh) and send it as `Authorization: Bearer <ACCESS_TOKEN>`.',
     ),
     content: {
       'application/json': withCapturedExample(routeKey, 401, {
@@ -396,7 +396,7 @@ export function buildResponses(
         example: errorExample(
           'request_error',
           'unauthorized',
-          'Access token missing, expired, or revoked — authenticate via POST /api/v1/auth/login and retry with Authorization: Bearer <ACCESS_TOKEN>',
+          'Access token missing, expired, or revoked — authenticate via POST /api/v1/auth/email/login and retry with Authorization: Bearer <ACCESS_TOKEN>',
         ),
       }),
     },

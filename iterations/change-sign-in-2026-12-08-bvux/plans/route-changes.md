@@ -15,52 +15,52 @@ context only: `POST /auth/me/webauthn/register/options`, `DELETE /auth/me/webaut
 
 ## Password sign-in (sub-domain 1)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | REMOVED | POST | `/api/v1/auth/login` | public (off in every hosted environment) | password sign-in | `intake-files/BRIEF.md:76` |
-| RC-2 | REMOVED | POST | `/api/v1/auth/password/change` | signed in + recent re-sign-in (off in every hosted environment) | change password | `intake-files/BRIEF.md:76` |
-| RC-3 | REMOVED | POST | `/api/v1/auth/password/forgot` | public (off in every hosted environment) | request a reset link | `intake-files/BRIEF.md:77` |
-| RC-4 | REMOVED | POST | `/api/v1/auth/password/reset` | public (off in every hosted environment) | reset with a link | `intake-files/BRIEF.md:77` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | REMOVED | POST | `/api/v1/auth/login` | public (off in every hosted environment) | password sign-in | `intake-files/BRIEF.md:76` | R2 — removed; 404 |
+| RC-2 | REMOVED | POST | `/api/v1/auth/password/change` | signed in + recent re-sign-in (off in every hosted environment) | change password | `intake-files/BRIEF.md:76` | R2 — removed; 404 |
+| RC-3 | REMOVED | POST | `/api/v1/auth/password/forgot` | public (off in every hosted environment) | request a reset link | `intake-files/BRIEF.md:77` | R2 — removed; 404 |
+| RC-4 | REMOVED | POST | `/api/v1/auth/password/reset` | public (off in every hosted environment) | reset with a link | `intake-files/BRIEF.md:77` | R2 — removed; 404 |
 
 Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, as today.
 
 ## Passkeys (sub-domain 2)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-5 | CHANGED | GET | `/api/v1/auth/me/webauthn/credentials` | signed in | list my passkeys: + `name`, newest first | `intake-files/BRIEF.md:69` |
-| RC-6 | CHANGED | POST | `/api/v1/auth/me/webauthn/register/verify` | signed in + recent re-sign-in (unchanged) | add a passkey: + optional `name`; sets the "not settled" marks | `intake-files/BRIEF.md:68` |
-| RC-7 | NEW | PATCH | `/api/v1/auth/me/webauthn/credentials/{credential_id}` | signed in | rename a passkey | `intake-files/BRIEF.md:67` |
-| RC-8 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/options` | signed in | start a passkey re-sign-in | `intake-files/BRIEF.md:65` |
-| RC-9 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/verify` | signed in | finish a passkey re-sign-in | `intake-files/BRIEF.md:66` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-5 | CHANGED | GET | `/api/v1/auth/me/webauthn/credentials` | signed in | list my passkeys: + `name`, newest first | `intake-files/BRIEF.md:69` | — |
+| RC-6 | CHANGED | POST | `/api/v1/auth/me/webauthn/register/verify` | signed in + recent re-sign-in (unchanged) | add a passkey: + optional `name`; sets the "not settled" marks | `intake-files/BRIEF.md:68` | — |
+| RC-7 | NEW | PATCH | `/api/v1/auth/me/webauthn/credentials/{credential_id}` | signed in | rename a passkey | `intake-files/BRIEF.md:67` | — |
+| RC-8 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/options` | signed in | start a passkey re-sign-in | `intake-files/BRIEF.md:65` | — |
+| RC-9 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/verify` | signed in | finish a passkey re-sign-in | `intake-files/BRIEF.md:66` | — |
 
 ## Trusted devices (sub-domain 3)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-10 | NEW | GET | `/api/v1/auth/me/trusted-devices` | signed in | list my trusted devices | `intake-files/BRIEF.md:63` |
-| RC-11 | NEW | DELETE | `/api/v1/auth/me/trusted-devices/{trusted_device_id}` | signed in + strong re-sign-in | revoke one trusted device | `intake-files/BRIEF.md:64` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-10 | NEW | GET | `/api/v1/auth/me/trusted-devices` | signed in | list my trusted devices | `intake-files/BRIEF.md:63` | — |
+| RC-11 | NEW | DELETE | `/api/v1/auth/me/trusted-devices/{trusted_device_id}` | signed in + strong re-sign-in | revoke one trusted device | `intake-files/BRIEF.md:64` | — |
 
 ## Two-factor (sub-domain 4)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-12 | NEW | POST | `/api/v1/auth/me/mfa/recovery-codes` | signed in + strong re-sign-in | replace my recovery codes | `intake-files/BRIEF.md:70` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-12 | NEW | POST | `/api/v1/auth/me/mfa/recovery-codes` | signed in + strong re-sign-in | replace my recovery codes | `intake-files/BRIEF.md:70` | — |
 
 ## Email (sub-domain 5)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-13 | NEW | POST | `/api/v1/auth/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` (path moved from the brief's `/users/me/…`, D-F2) |
-| RC-14 | NEW | POST | `/api/v1/auth/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` (D-F2) |
-| RC-15 | NEW | DELETE | `/api/v1/auth/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` (D-F2) |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-13 | NEW | POST | `/api/v1/auth/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` (path moved from the brief's `/users/me/…`, D-F2) | — |
+| RC-14 | NEW | POST | `/api/v1/auth/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` (D-F2) | — |
+| RC-15 | NEW | DELETE | `/api/v1/auth/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` (D-F2) | — |
 
 ## API keys (sub-domain 6)
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-16 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys` | api-key · manage + strong re-sign-in | create a key: `scopes` optional, answer returns `scopes` | `intake-files/BRIEF.md:74` |
-| RC-17 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys/{api_key_id}/rotate` | api-key · manage + strong re-sign-in | rotate a key | `intake-files/BRIEF.md:75` |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-16 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys` | api-key · manage + strong re-sign-in | create a key: `scopes` optional, answer returns `scopes` | `intake-files/BRIEF.md:74` | — |
+| RC-17 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys/{api_key_id}/rotate` | api-key · manage + strong re-sign-in | rotate a key | `intake-files/BRIEF.md:75` | — |
 
 ## Before → after
 

@@ -136,7 +136,6 @@
     "broadcastScheduledAtForMode": "scheduled_at goes with mode scheduled, and only with it",
     "broadcastOpenWaitDaysForMode": "open_wait_days goes with mode when_chat_opens, and only with it",
     "broadcastScheduledAtRange": "The time must be in the future and at most 30 days ahead",
-    "passwordComplexity": "Password must include at least 3 of: lowercase, uppercase, number, symbol",
     "entitlementOverrideValueInvalid": "Use true or false for a feature, or a whole number within the plan limit's range for a limit",
     "entitlementOverrideExpiresAtPast": "The end must be in the future",
     "insightRangeOrder": "Choose a from date on or before the to date",
@@ -406,10 +405,6 @@
     "file_not_usable": "This file is not uploaded or cannot be sent.",
     "automation_deleted": "An automation in these conditions was deleted. Remove it or pick another."
   },
-  "invalidEmailOrPassword": "Invalid email or password",
-  "passwordAuthNotEnabled": "Password auth not enabled",
-  "currentPasswordIncorrect": "Current password is incorrect",
-  "invalidOrExpiredResetToken": "Invalid or expired reset token",
   "entitlementOverrideConflict": "This override was just set by someone else. Try again.",
   "instagramConversationTaken": "Another team member holds this conversation. Ask them, or reassign it.",
   "instagramConversationNotTaken": "Nobody holds this conversation.",

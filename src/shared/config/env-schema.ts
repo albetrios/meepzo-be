@@ -317,27 +317,6 @@ const BILLING_POLICY_VARS = {
 } satisfies Record<string, EnvVarSpec>;
 
 /**
- * PASSWORD-ROUTES-DISABLED — the switch of the four password routes (owner instruction 2026-11-25,
- * feat-instagram-dm-sending P251, superseding P84's "remove"): `POST /auth/login`,
- * `/auth/password/forgot`, `/auth/password/reset` and `/auth/password/change` are registered only
- * when `PASSWORD_ROUTES_ENABLED` is true; off, they are not registered and answer `404`.
- * Category-A: the static default `false` is the production-safe value and the development value
- * (`false` too — the owner keeps them disabled). Turning it on loosens no other guard: the password
- * routes carry their own (argon2id, the lockout, the per-IP failed-login throttle, captcha and the
- * per-email limit), so no refine pins it. Runtime code reads `env.PASSWORD_ROUTES_ENABLED` alone.
- */
-const PASSWORD_ROUTE_VARS = {
-  PASSWORD_ROUTES_ENABLED: envVar({
-    schema: booleanString('false'),
-    meta: {
-      allowed: 'true | false (or 1 | 0)',
-      description:
-        'Registers the four password routes (POST /auth/login, /auth/password/forgot, /auth/password/reset, /auth/password/change). Off (the default), they are not registered and answer 404; sign-in is the email code, Google, Apple or a passkey.',
-    },
-  }),
-} satisfies Record<string, EnvVarSpec>;
-
-/**
  * The DM engine hardening steps (fix-dm-engine-hardening D9, D22): one switch per build step, each
  * turning on exactly one step's behaviour. Category-A: the static default `false` keeps today's
  * behaviour, the production-safe value; the development value ships active in `.env.example` and the
@@ -1039,8 +1018,6 @@ const envSchemaBase = z.object({
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid organizations — the BILLING_POLICY_VARS registry.
   ...toSchemaShape(BILLING_POLICY_VARS),
-  // The password routes' switch (PASSWORD-ROUTES-DISABLED) — the PASSWORD_ROUTE_VARS registry.
-  ...toSchemaShape(PASSWORD_ROUTE_VARS),
 
   // Sentry
   SENTRY_DSN: z.url().optional(),
@@ -2481,7 +2458,6 @@ export const envSchema = envSchemaBase
 export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...SERVER_VARS,
   ...BILLING_POLICY_VARS,
-  ...PASSWORD_ROUTE_VARS,
   ...META_VARS,
   ...SENDING_VARS,
   ...DIRECT_MESSAGE_ENGINE_STEP_VARS,

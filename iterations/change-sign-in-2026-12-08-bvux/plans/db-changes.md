@@ -38,12 +38,12 @@ erDiagram
 - **Holds:** one passkey of one person — and now its name and whether it is settled yet.
 - **Table:** `auth.webauthn_credentials` (person-scoped, as today).
 - **Sources:** `intake-files/BRIEF.md:32` (names), `:87` and `:143` (rules 2 and 19), `:57`.
-- **Added:** `name` (D-C9) — what the person calls it; filled for every passkey (existing ones get a
-  default) · `provisional_until` and `enrolled_on_session_public_id` (D-B2, D-F1) — set together when the passkey
+- **Added:** `name` (D-C9) — what the person calls it; filled for every passkey (existing ones get the plain
+  default "Passkey"; new ones a default from the browser when none is given) · `provisional_until` and `enrolled_on_session_public_id` (D-B2, D-F1) — set together when the passkey
   is added during a re-sign-in that is not settled 2FA; empty for a settled passkey. The same pair the
   authenticator app already has on `auth_method`.
 - **Replaced:** nothing.
-- **Open:** none — the exact column types and the backfill are in `routes-final.md` § 2.3.
+- **Open:** none — the exact columns and how existing rows are filled are in `routes-final.md` § 2.3.
 
 ```mermaid
 erDiagram

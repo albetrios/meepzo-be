@@ -17,10 +17,10 @@ context only: `POST /auth/me/webauthn/register/options`, `DELETE /auth/me/webaut
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | REMOVED | POST | `/api/v1/auth/login` | public (already gone: flag off) | password sign-in | `intake-files/BRIEF.md:76` |
-| RC-2 | REMOVED | POST | `/api/v1/auth/password/change` | signed in + recent re-sign-in (already gone) | change password | `intake-files/BRIEF.md:76` |
-| RC-3 | REMOVED | POST | `/api/v1/auth/password/forgot` | public (already gone) | request a reset link | `intake-files/BRIEF.md:77` |
-| RC-4 | REMOVED | POST | `/api/v1/auth/password/reset` | public (already gone) | reset with a link | `intake-files/BRIEF.md:77` |
+| RC-1 | REMOVED | POST | `/api/v1/auth/login` | public (off in every hosted environment) | password sign-in | `intake-files/BRIEF.md:76` |
+| RC-2 | REMOVED | POST | `/api/v1/auth/password/change` | signed in + recent re-sign-in (off in every hosted environment) | change password | `intake-files/BRIEF.md:76` |
+| RC-3 | REMOVED | POST | `/api/v1/auth/password/forgot` | public (off in every hosted environment) | request a reset link | `intake-files/BRIEF.md:77` |
+| RC-4 | REMOVED | POST | `/api/v1/auth/password/reset` | public (off in every hosted environment) | reset with a link | `intake-files/BRIEF.md:77` |
 
 Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, as today.
 
@@ -66,7 +66,7 @@ Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, a
 
 | # | Route | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| RC-1–4 | the four password routes | removed | registered only when `PASSWORD_ROUTES_ENABLED` is on (off everywhere), so they are not found | no code, no flag; they are still not found; nothing replaces them | D-B8, D-B9, BRIEF rule 20 |
+| RC-1–4 | the four password routes | removed | registered only when `PASSWORD_ROUTES_ENABLED` is on: off in every hosted environment (not found there), on in the tests, so they are listed in the route catalog and the API documentation | no code, no flag; not found everywhere; gone from the route catalog and the API documentation; nothing replaces them | D-B8, D-B9, BRIEF rule 20 |
 | RC-5 | `GET /auth/me/webauthn/credentials` | output, order | no name; no stated order | each passkey has `name`; newest first | D-C9 |
 | RC-6 | `POST /auth/me/webauthn/register/verify` | input, behaviour | no name; a new passkey is never "not settled" | optional `name` (else a default from the browser); a passkey added during a re-sign-in that is not settled 2FA is "not settled" for 72 hours and on that session | D-C9, D-B2, D-F1 |
 | RC-16 | `POST /tenancy/organization/api-keys` | access, input, output | `api-key:manage` only; `scopes` required (1–50); answer has no scopes | + a strong re-sign-in; `scopes` optional (missing → everything the creator may grant; `[]` still refused); answer returns `scopes` | D-B3, D-B10, D-C12 |

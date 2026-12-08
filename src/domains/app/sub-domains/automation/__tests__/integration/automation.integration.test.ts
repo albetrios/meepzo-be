@@ -392,7 +392,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const automationId = await createDraft();
       const response = await goLive(automationId);
       expect(response.statusCode).toBe(200);
-      expect(dataOf(response)).toMatchObject({ status: 'live' });
+      expect(dataOf(response)).toMatchObject({ status: 'live', published_at: expect.any(String) });
       const again = await goLive(automationId);
       expect(again.statusCode).toBe(200);
       const audits = await readStagedAuditRows({
@@ -942,8 +942,14 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         status: 'paused',
         cancelled_before_at: expect.any(String),
       });
+      const pausedRow = await readAutomationRow(draft);
       expect((await goLive(draft)).statusCode).toBe(200);
-      expect((await readAutomationRow(draft))?.status).toBe('live');
+      const resumed = await readAutomationRow(draft);
+      expect(resumed?.status).toBe('live');
+      // Every go-live, a resume included, moves published_at; a pause leaves it (AL5).
+      expect(resumed?.published_at?.getTime()).toBeGreaterThan(
+        pausedRow?.published_at?.getTime() ?? Number.POSITIVE_INFINITY,
+      );
     });
 
     it('duplicates as a draft "(copy)" with counters at 0 and a new link name (AC-6.17)', async () => {
@@ -980,7 +986,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
   });
 
   describe('route 35 — the keyword test (AU17, AC-6.20, AC-6.21)', () => {
-    it('answers the match, exact or close, and which automation answers first; it saves nothing', async () => {
+    it('answers the match, exact or close, and which automation answers first (newest go-live, AL5); it saves nothing', async () => {
       const older = await insertAutomation({
         organizationId: team.organization.id,
         channelAccountId: account.channel_account_id,
@@ -988,10 +994,10 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         name: 'Older guide',
         keywords: ['free guide'],
       });
-      const automationId = await createDraft({ keywords: ['free guide'] });
+      const automationId = await createDraft({ name: 'Newer guide', keywords: ['free guide'] });
       await goLive(automationId);
       const close = await action({
-        automationPublicId: automationId,
+        automationPublicId: older.public_id,
         name: 'keyword-test',
         body: { text: 'Can I get the FREE guida please' },
       });
@@ -1000,21 +1006,30 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         is_match: false,
         matched_keyword: 'free guide',
         match_kind: 'close',
-        first_answering_automation: { id: older.public_id, name: 'Older guide' },
+        first_answering_automation: { id: automationId, name: 'Newer guide' },
         reason: 'other_answers_first',
       });
       const shortWord = await action({
-        automationPublicId: older.public_id,
+        automationPublicId: automationId,
         name: 'keyword-test',
         body: { text: 'fret guide' },
       });
       expect(dataOf(shortWord)).toMatchObject({ is_match: false, reason: 'no_keyword' });
       const exact = await action({
-        automationPublicId: older.public_id,
+        automationPublicId: automationId,
         name: 'keyword-test',
         body: { text: 'the free guide' },
       });
       expect(dataOf(exact)).toMatchObject({ is_match: true, match_kind: 'exact', reason: null });
+      // A resume moves the older one to the front: pause, then go live again.
+      await action({ automationPublicId: older.public_id, name: 'pause', body: { mode: 'keep' } });
+      expect((await goLive(older.public_id)).statusCode).toBe(200);
+      const afterResume = await action({
+        automationPublicId: older.public_id,
+        name: 'keyword-test',
+        body: { text: 'the free guide' },
+      });
+      expect(dataOf(afterResume)).toMatchObject({ is_match: true, reason: null });
     });
   });
 

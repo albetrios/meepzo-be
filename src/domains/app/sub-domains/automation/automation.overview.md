@@ -98,6 +98,10 @@ the read job at R41); the automation object shows the open one as `open_backfill
   take turns); actions and the delete lock the automation `FOR UPDATE` after that advisory lock; the
   run engine holds it `FOR KEY SHARE` (D47).
 - **Counts survive the runs (AU19):** 16 slot rows per automation, `+1` with an upsert; no run key.
+- **Newest wins (change-automation-lifecycle AL5):** every go-live, a resume included, sets
+  `published_at = now()`; when two live automations match one event, the run engine, the keyword
+  test and the clash warning pick the latest `published_at`, then the newest id. The Automation
+  object shows `published_at` read-only (`null` = never live).
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
 - **The delete (AU16, P11):** an optional reason; the open runs are cancelled in the same commit; the

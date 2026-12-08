@@ -6,6 +6,8 @@ import type { AutomationTriggerType } from '@/domains/app/sub-domains/automation
 export interface AutomationMatchCandidate {
   id: number;
   created_at: Date;
+  /** The latest go-live (change-automation-lifecycle AL5); `null` when never live — newest wins. */
+  published_at: Date | null;
   trigger_type: string;
   also_start_from: readonly string[];
   target_scope: string;
@@ -140,10 +142,23 @@ export function matchesAutomationKeywords({
   return matchAutomationKeyword({ keywords, text }) !== null;
 }
 
-/** Oldest first: `created_at`, then `id`. */
-function byAge<T extends AutomationMatchCandidate>({ left, right }: { left: T; right: T }): number {
-  const timeDifference = left.created_at.getTime() - right.created_at.getTime();
-  return timeDifference === 0 ? left.id - right.id : timeDifference;
+/**
+ * Newest wins (AL5): the latest `published_at` first, then the newest `id`; a never-live candidate
+ * (`published_at` null) last — the same order as the candidates read (`published_at DESC NULLS LAST, id DESC`).
+ */
+function byNewest<T extends AutomationMatchCandidate>({
+  left,
+  right,
+}: {
+  left: T;
+  right: T;
+}): number {
+  if (left.published_at === null || right.published_at === null) {
+    if (left.published_at !== right.published_at) return left.published_at === null ? 1 : -1;
+    return right.id - left.id;
+  }
+  const timeDifference = right.published_at.getTime() - left.published_at.getTime();
+  return timeDifference === 0 ? right.id - left.id : timeDifference;
 }
 
 /** Whether a comment's post is the one an automation targets (one post, a linked next post, between). */
@@ -207,7 +222,7 @@ export function commentCandidateGroup<T extends AutomationMatchCandidate>({
  * One automation answers a comment (plan §4.4, D37): among the account's live comment automations
  * whose keywords the comment matches (none = every comment), the post-linked ones — one post, a
  * linked "next post", "posts between" holding the post, an ad-comment automation of the comment's
- * ad — come first and the oldest wins; else the oldest "any post" one. A Live comment matches only
+ * ad — come first and the newest wins; else the newest "any post" one. A Live comment matches only
  * `live_comment` automations. Every other match is returned in `otherMatches` (logged
  * `comment_already_answered`).
  *
@@ -239,12 +254,12 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
     if (group === 'linked') linked.push(candidate);
     else if (group === 'any_post') anyPost.push(candidate);
   }
-  linked.sort((left, right) => byAge({ left, right }));
-  anyPost.sort((left, right) => byAge({ left, right }));
+  linked.sort((left, right) => byNewest({ left, right }));
+  anyPost.sort((left, right) => byNewest({ left, right }));
   const chosen = linked[0] ?? anyPost[0] ?? null;
   const otherMatches = [...linked, ...anyPost]
     .filter((candidate) => candidate !== chosen)
-    .sort((left, right) => byAge({ left, right }));
+    .sort((left, right) => byNewest({ left, right }));
   return {
     chosen:
       chosen === null
@@ -296,7 +311,7 @@ export interface AutomationMessageMatchInput {
   isOwnerChatting: boolean;
 }
 
-/** One level-3 candidate, ranked: an exact target first, then its own way to start, then the oldest. */
+/** One level-3 candidate, ranked: an exact target first, then its own way to start, then the newest (AL5). */
 interface RankedMatch<T extends AutomationMatchCandidate> {
   automation: T;
   triggerType: AutomationTriggerType;
@@ -402,7 +417,7 @@ function levelThreeMatchOf<T extends AutomationMatchCandidate>({
   }
 }
 
-/** Level 3 of plan §4.3: keyword or kind — an exact target first, then its own way, then the oldest. */
+/** Level 3 of plan §4.3: keyword or kind — an exact target first, then its own way, then the newest (AL5). */
 function levelThreeMatches<T extends AutomationMatchCandidate>({
   candidates,
   input,
@@ -418,13 +433,13 @@ function levelThreeMatches<T extends AutomationMatchCandidate>({
     .sort((left, right) => {
       if (left.isExactTarget !== right.isExactTarget) return left.isExactTarget ? -1 : 1;
       if (left.isOwnWay !== right.isOwnWay) return left.isOwnWay ? -1 : 1;
-      return byAge({ left: left.automation, right: right.automation });
+      return byNewest({ left: left.automation, right: right.automation });
     });
 }
 
 /**
  * The one automation a message event starts (plan §4.3 levels 3–5, D37): keyword or kind (an exact
- * target first, then its own way to start before "also start from", then the oldest); else her first
+ * target first, then its own way to start before "also start from", then the newest); else her first
  * ever DM's "first message" automation; else "no other automation answered" — not while the owner
  * chats with her by hand. A message without words (a photo, a sticker) reaches only levels 4 and 5.
  * `null` when nothing matches.
@@ -446,22 +461,22 @@ export function chooseMessageAutomation<T extends AutomationMatchCandidate>({
       return { automation: first.automation, triggerType: first.triggerType };
   }
   if (input.kind !== 'message') return null;
-  const oldestOf = (triggerType: AutomationTriggerType) =>
+  const newestOf = (triggerType: AutomationTriggerType) =>
     candidates
       .filter((candidate) => candidate.trigger_type === triggerType)
-      .sort((left, right) => byAge({ left, right }))[0];
+      .sort((left, right) => byNewest({ left, right }))[0];
   if (input.isFirstMessage) {
-    const first = oldestOf('first_message');
+    const first = newestOf('first_message');
     if (first !== undefined) return { automation: first, triggerType: 'first_message' };
   }
   if (input.isOwnerChatting) return null;
-  const fallback = oldestOf('default_reply');
+  const fallback = newestOf('default_reply');
   return fallback === undefined ? null : { automation: fallback, triggerType: 'default_reply' };
 }
 
 /**
  * The automation an exact source names (plan §4.3 level 2): a starter question's text, an ig.me
- * link's `ref` or an ad's id, the oldest first. `null` when none.
+ * link's `ref` or an ad's id, the newest first. `null` when none.
  *
  * @remarks
  * Pure. A paused automation is not a candidate, so its starter question falls through (rule 5).
@@ -483,13 +498,13 @@ export function chooseExactSourceAutomation<T extends AutomationMatchCandidate>(
       if (kind === 'ref_link') return candidate.ref_code === trimmed;
       return candidate.ad_id === trimmed;
     })
-    .sort((left, right) => byAge({ left, right }));
+    .sort((left, right) => byNewest({ left, right }));
   const [chosen] = matching;
   return chosen === undefined ? null : { automation: chosen, triggerType: kind };
 }
 
 /**
- * The one automation a tag event starts (plan §5.12, D45): the oldest live one of that change and
+ * The one automation a tag event starts (plan §5.12, D45): the newest live one of that change and
  * tag, never the automation whose tag step made the event. `null` when none.
  *
  * @remarks
@@ -514,12 +529,12 @@ export function chooseTagAutomation<T extends AutomationMatchCandidate>({
         candidate.trigger_tag === tag &&
         candidate.id !== sourceAutomationId,
     )
-    .sort((left, right) => byAge({ left, right }));
+    .sort((left, right) => byNewest({ left, right }));
   return chosen === undefined ? null : { automation: chosen, triggerType };
 }
 
 /**
- * The one automation a stored @mention starts (feat-instagram-engage IM3, E-D4): the oldest live
+ * The one automation a stored @mention starts (feat-instagram-engage IM3, E-D4): the newest live
  * `mention` automation of the account whose sources hold the mention's — a caption or a comment.
  * `null` when none.
  *
@@ -540,7 +555,7 @@ export function chooseMentionAutomation<T extends AutomationMatchCandidate>({
         candidate.trigger_type === 'mention' &&
         (candidate.mention_sources === undefined || candidate.mention_sources.includes(source)),
     )
-    .sort((left, right) => byAge({ left, right }));
+    .sort((left, right) => byNewest({ left, right }));
   return chosen === undefined ? null : { automation: chosen, triggerType: 'mention' };
 }
 

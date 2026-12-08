@@ -50,6 +50,7 @@ interface AutomationSerializableRow {
   stopped_at: Date | null;
   cancelled_before_at: Date | null;
   last_triggered_at: Date | null;
+  published_at: Date | null;
   health_status: string | null;
   health_reason: string | null;
   health_since: Date | null;
@@ -171,6 +172,7 @@ export function serializeAutomation({
     pro_parts_off,
     open_backfill,
     last_triggered_at: toIso(automation.last_triggered_at),
+    published_at: toIso(automation.published_at),
     created_by_user_id: created_by_user_public_id,
     updated_by_user_id: updated_by_user_public_id,
     created_at: automation.created_at.toISOString(),

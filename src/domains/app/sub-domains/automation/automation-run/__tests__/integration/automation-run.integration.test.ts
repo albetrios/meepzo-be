@@ -404,7 +404,8 @@ describe('Automation runs through the routes', () => {
       const logs = (await readCommentLogRows(team.organization.id)).filter(
         (log) => log.instagram_comment_id === commentId,
       );
-      expect(logs.find((log) => log.automation_id === automation.id)).toMatchObject({
+      // The newest go-live answers (change-automation-lifecycle AL5): "Catalog" went live last.
+      expect(logs.find((log) => log.automation_id === otherAutomation.id)).toMatchObject({
         overall_status: 'ignored',
         ignored_reason: 'thread_reply_off',
       });

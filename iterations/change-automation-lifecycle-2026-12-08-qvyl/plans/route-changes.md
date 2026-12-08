@@ -9,16 +9,16 @@ and `docs/routes.txt` is the built truth.
 
 ## Automations
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED | POST | `/api/v1/app/automations` | automation · create | create an automation | BRIEF.md:18, :22, :24 |
-| RC-2 | CHANGED | PATCH | `/api/v1/app/automations/{automation_id}` | automation · update | change an automation | BRIEF.md:14, :18, :22, :24 |
-| RC-3 | CHANGED | DELETE | `/api/v1/app/automations/{automation_id}` | automation · delete | delete an automation | BRIEF.md:8, :27 |
-| RC-4 | NEW | POST | `/api/v1/app/automations/{automation_id}/restore` | automation · delete | restore a deleted automation | BRIEF.md:8, :48 |
-| RC-5 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/go-live` | automation · update | go live / resume | BRIEF.md:12, :14 |
-| RC-6 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/pause` | automation · update | pause | BRIEF.md:12 |
-| RC-7 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/duplicate` | automation · create | duplicate | BRIEF.md:25 |
-| RC-8 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/keyword-test` | automation · read | test a keyword | BRIEF.md:14 (L-D21) |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED | POST | `/api/v1/app/automations` | automation · create | create an automation | BRIEF.md:18, :22, :24 | — |
+| RC-2 | CHANGED | PATCH | `/api/v1/app/automations/{automation_id}` | automation · update | change an automation | BRIEF.md:14, :18, :22, :24 | — |
+| RC-3 | CHANGED | DELETE | `/api/v1/app/automations/{automation_id}` | automation · delete | delete an automation | BRIEF.md:8, :27 | — |
+| RC-4 | NEW | POST | `/api/v1/app/automations/{automation_id}/restore` | automation · delete | restore a deleted automation | BRIEF.md:8, :48 | — |
+| RC-5 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/go-live` | automation · update | go live / resume | BRIEF.md:12, :14 | R2: sets `published_at` (the lock lands in R4) |
+| RC-6 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/pause` | automation · update | pause | BRIEF.md:12 | — |
+| RC-7 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/duplicate` | automation · create | duplicate | BRIEF.md:25 | — |
+| RC-8 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/keyword-test` | automation · read | test a keyword | BRIEF.md:14 (L-D21) | R2: newest `published_at` first |
 
 The read routes (`GET /app/automations`, `GET /app/automations/{automation_id}`) gain the read-only `published_at`
 field (L-D18) and answer `steps.tags.when`; their inputs do not change.

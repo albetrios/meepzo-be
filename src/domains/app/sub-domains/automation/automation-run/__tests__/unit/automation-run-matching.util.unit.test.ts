@@ -14,7 +14,7 @@ import {
 
 /**
  * The run engine's matching rules (feat-instagram-dm-sending routes-final § 4.B, plan §4.3–§4.4, D37)
- * as pure functions: which automation answers a comment (post-linked first, the oldest, every other
+ * as pure functions: which automation answers a comment (post-linked first, the newest, every other
  * match returned), which one a message, a tap or a tag starts, and where a DM's answer comes from.
  */
 
@@ -24,15 +24,17 @@ const STORY = '17910000000000001';
 
 let nextId = 1;
 
-/** A candidate created `ageInMinutes` ago (older = created first). */
+/** A candidate created and gone live `ageInMinutes` ago (older = published first; newest wins, AL5). */
 function candidate(
   overrides: Partial<AutomationMatchCandidate> & { ageInMinutes?: number } = {},
 ): AutomationMatchCandidate {
   const { ageInMinutes = 0, ...rest } = overrides;
   nextId += 1;
+  const publishedAt = new Date(Date.UTC(2026, 10, 21, 12, 0) - ageInMinutes * 60_000);
   return {
     id: nextId,
-    created_at: new Date(Date.UTC(2026, 10, 21, 12, 0) - ageInMinutes * 60_000),
+    created_at: publishedAt,
+    published_at: publishedAt,
     trigger_type: 'comment',
     also_start_from: [],
     target_scope: 'any',
@@ -150,8 +152,41 @@ describe('chooseCommentAutomation (plan §4.4)', () => {
   });
 });
 
+describe('newest wins (change-automation-lifecycle AL5)', () => {
+  /** Two "any post" comment automations that both match; the chosen one and the other. */
+  function chooseBetween(candidates: AutomationMatchCandidate[]) {
+    return chooseCommentAutomation({
+      candidates,
+      kind: 'comment',
+      mediaId: POST,
+      adId: null,
+      mediaPublishedAt: null,
+      text: 'hi',
+    });
+  }
+
+  it('the latest go-live wins, even when it was created first (a resume moves it to the front)', () => {
+    const resumed = candidate({ ageInMinutes: 600 });
+    const resumedNow = { ...resumed, published_at: new Date(Date.UTC(2026, 10, 21, 12, 5)) };
+    const newerCreated = candidate({ ageInMinutes: 5 });
+    const { chosen, otherMatches } = chooseBetween([newerCreated, resumedNow]);
+    expect(chosen?.automation).toBe(resumedNow);
+    expect(otherMatches).toEqual([newerCreated]);
+  });
+
+  it('the same go-live time: the newest id wins; a never-live candidate comes last', () => {
+    const lowerId = candidate();
+    const higherId = { ...candidate(), published_at: lowerId.published_at };
+    expect(chooseBetween([lowerId, higherId]).chosen?.automation).toBe(higherId);
+    const neverLive = { ...candidate(), published_at: null };
+    const { chosen, otherMatches } = chooseBetween([neverLive, lowerId]);
+    expect(chosen?.automation).toBe(lowerId);
+    expect(otherMatches).toEqual([neverLive]);
+  });
+});
+
 describe('chooseMessageAutomation (plan §4.3 levels 3–5)', () => {
-  it('a keyword DM: its own way before "also start from", oldest first', () => {
+  it('a keyword DM: its own way before "also start from", then newest first', () => {
     const also = candidate({ also_start_from: ['dm'], keywords: ['price'], ageInMinutes: 60 });
     const own = candidate({ trigger_type: 'dm_keyword', keywords: ['price'] });
     const match = chooseMessageAutomation({ candidates: [also, own], input: message() });
@@ -240,25 +275,25 @@ describe('chooseExactSourceAutomation and chooseTagAutomation', () => {
     ).toBeNull();
   });
 
-  it('a tag starts the oldest automation of that change and tag, never its own source', () => {
+  it('a tag starts the newest automation of that change and tag, never its own source', () => {
     const older = candidate({ trigger_type: 'tag_added', trigger_tag: 'vip', ageInMinutes: 9 });
     const newer = candidate({ trigger_type: 'tag_added', trigger_tag: 'vip' });
-    expect(
-      chooseTagAutomation({
-        candidates: [newer, older],
-        change: 'added',
-        tag: 'vip',
-        sourceAutomationId: null,
-      })?.automation,
-    ).toBe(older);
     expect(
       chooseTagAutomation({
         candidates: [older, newer],
         change: 'added',
         tag: 'vip',
-        sourceAutomationId: older.id,
+        sourceAutomationId: null,
       })?.automation,
     ).toBe(newer);
+    expect(
+      chooseTagAutomation({
+        candidates: [newer, older],
+        change: 'added',
+        tag: 'vip',
+        sourceAutomationId: newer.id,
+      })?.automation,
+    ).toBe(older);
     expect(
       chooseTagAutomation({
         candidates: [older],
@@ -290,18 +325,18 @@ describe('the answer a DM carries (D18)', () => {
 });
 
 describe('chooseMentionAutomation (feat-instagram-engage IM3)', () => {
-  it('the oldest live mention automation whose sources hold the mention’s, never another way to start', () => {
+  it('the newest live mention automation whose sources hold the mention’s, never another way to start', () => {
     const captionOnly = candidate({
       trigger_type: 'mention',
       mention_sources: ['caption'],
-      ageInMinutes: 30,
+      ageInMinutes: 10,
     });
     const both = candidate({
       trigger_type: 'mention',
       mention_sources: ['caption', 'comment'],
-      ageInMinutes: 10,
+      ageInMinutes: 30,
     });
-    const storyMention = candidate({ trigger_type: 'story_mention', ageInMinutes: 60 });
+    const storyMention = candidate({ trigger_type: 'story_mention', ageInMinutes: 0 });
     const candidates = [both, storyMention, captionOnly];
 
     expect(chooseMentionAutomation({ candidates, source: 'caption' })).toEqual({

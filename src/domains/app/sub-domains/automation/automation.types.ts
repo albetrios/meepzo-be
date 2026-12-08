@@ -135,6 +135,8 @@ export interface AutomationOutput {
   /** The automation's `queued` or `reading` past-comments read (4.C.6), or `null`. */
   open_backfill: AutomationBackfillOutput | null;
   last_triggered_at: string | null;
+  /** Its latest go-live — newest wins a keyword clash (change-automation-lifecycle AL5); `null` when never live. */
+  published_at: string | null;
   created_by_user_id: string | null;
   updated_by_user_id: string | null;
   created_at: string;

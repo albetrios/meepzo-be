@@ -2,6 +2,7 @@ import {
   and,
   arrayOverlaps,
   asc,
+  desc,
   eq,
   getTableColumns,
   inArray,
@@ -68,6 +69,15 @@ export interface AutomationPostLinkingAccount {
 
 /** `updated_at` for every change of an automation — never before the row's `created_at`. */
 const automationUpdatedAtTimestamp = databaseUpdatedAtTimestamp(automations.created_at);
+
+/**
+ * Newest wins (change-automation-lifecycle AL5): the latest go-live first, then the newest id; a row
+ * never live (`published_at` null) last. The run engine, the matcher and the keyword test share it.
+ */
+const NEWEST_PUBLISHED_FIRST = [
+  sql`${automations.published_at} DESC NULLS LAST`,
+  desc(automations.id),
+] as const;
 
 /** One `app.automations` row as Drizzle reads it. */
 export type AutomationRow = typeof automations.$inferSelect;
@@ -531,9 +541,10 @@ export class AutomationRepository {
       .update(automations)
       .set({
         status: change.status,
-        // A live automation's health only (feat-automation-health HP5, `chk_automations_health_live`).
+        // Every go-live, resume included, moves `published_at` (newest wins, AL5); a live automation's
+        // health only (feat-automation-health HP5, `chk_automations_health_live`).
         ...(change.status === 'live'
-          ? {}
+          ? { published_at: databaseNowTimestamp }
           : { health_status: null, health_reason: null, health_since: null }),
         ...(change.nextPost === undefined
           ? {}
@@ -726,7 +737,7 @@ export class AutomationRepository {
       .orderBy(asc(automations.created_at), asc(automations.id));
   }
 
-  /** The account's live automations, oldest first — the keyword test's match order (route 35, AU17). */
+  /** The account's live automations, newest go-live first — the keyword test's match order (route 35, AU17, AL5). */
   async listLiveOfAccount({
     organizationId,
     channelAccountId,
@@ -745,7 +756,7 @@ export class AutomationRepository {
           LIVE_AUTOMATION,
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST);
   }
 
   /**
@@ -821,8 +832,8 @@ export class AutomationRepository {
 
   /**
    * The run engine's candidates (4.B): the account's live automations that are not stopped
-   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed), oldest first; the engine
-   * matches in memory (an account holds few).
+   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed), newest go-live first (AL5); the
+   * engine matches in memory (an account holds few).
    */
   async listRunCandidates({
     organizationId,
@@ -843,7 +854,7 @@ export class AutomationRepository {
           isNull(automations.stopped_reason),
         ),
       )
-      .orderBy(asc(automations.created_at), asc(automations.id));
+      .orderBy(...NEWEST_PUBLISHED_FIRST);
   }
 
   /** The organization's automation with this internal id, deleted ones included; `null` when absent. */

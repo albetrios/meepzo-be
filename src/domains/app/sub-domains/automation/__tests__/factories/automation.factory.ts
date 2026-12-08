@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
@@ -208,7 +208,8 @@ export type AutomationFixtureOverrides = LegacyAutomationFixtureFields &
  * `channelAccountId`, or by the Instagram extension's `instagramAccountId` (the run-engine
  * fixtures). The default is a `draft` comment automation on any post with a hello and one text
  * message; the launch's step fields ({@link LegacyAutomationFixtureFields}) map onto `steps`, a
- * launch `inactive` status onto `paused`, a launch `dm` onto `dm_keyword`.
+ * launch `inactive` status onto `paused`, a launch `dm` onto `dm_keyword`. A live or paused row gets
+ * `published_at = now()` (newest wins, change-automation-lifecycle AL5) unless given.
  */
 export async function insertAutomation({
   organizationId,
@@ -258,6 +259,7 @@ export async function insertAutomation({
     is_dm_keyword_trigger_enabled,
   } as LegacyAutomationFixtureFields);
   const triggerType = trigger_type === 'dm' ? 'dm_keyword' : (trigger_type ?? 'comment');
+  const resolvedStatus = status === 'inactive' ? 'paused' : (status ?? 'draft');
   const [automation] = await getOperatorDatabase()
     .insert(automations)
     .values({
@@ -266,7 +268,9 @@ export async function insertAutomation({
       channel_account_id: resolvedChannelAccountId,
       name: 'Fixture automation',
       trigger_type: triggerType,
-      status: status === 'inactive' ? 'paused' : (status ?? 'draft'),
+      status: resolvedStatus,
+      // A live or paused row has gone live, as the migration backfill leaves it (newest wins, AL5).
+      ...(resolvedStatus === 'draft' ? {} : { published_at: sql`now()` }),
       steps: legacy.steps,
       also_start_from: legacy.alsoStartFromDm && triggerType === 'comment' ? ['dm'] : [],
       ...(next_post_starts_at === undefined ? {} : { target_starts_at: next_post_starts_at }),

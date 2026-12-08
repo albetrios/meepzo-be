@@ -44,6 +44,7 @@ function row(overrides: Record<string, unknown> = {}) {
     stopped_at: null,
     cancelled_before_at: null,
     last_triggered_at: null,
+    published_at: new Date('2026-11-20T10:00:00.000Z'),
     health_status: null,
     health_reason: null,
     health_since: null,
@@ -109,6 +110,7 @@ describe('automation serializer and counts (feat-instagram-dm-sending § 4.A.6, 
       counts: { runs_started: 0, tapped_percent: null, by_version: {} },
       pro_parts_off: ['email_ask'],
       open_backfill: null,
+      published_at: '2026-11-20T10:00:00.000Z',
       created_at: CREATED_AT.toISOString(),
     });
     expect(Object.keys(output)).not.toContain('organization_id');

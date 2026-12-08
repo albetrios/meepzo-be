@@ -95,7 +95,9 @@ export const INSTAGRAM_OWNER_CHAT_QUIET_HOURS = 6;
 
 /**
  * How far back an echo may match one of our own messages whose send was not saved with Meta's id
- * yet (WH10, WHQ1 / P62): exactly one such message of hers in this window → it is `sent`.
+ * yet (WH10, WHQ1 / P62): exactly one such message of hers in this window → it is `sent`. Counted
+ * back from the echo's own time (its `occurred_at`), not from when the intake takes it
+ * (fix-late-send-proof B3).
  */
 export const INSTAGRAM_ECHO_MATCH_MINUTES = 10;
 

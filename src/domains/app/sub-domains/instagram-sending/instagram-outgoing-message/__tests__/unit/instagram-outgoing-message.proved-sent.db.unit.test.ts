@@ -13,6 +13,7 @@ import {
   operatorQuery,
   waitForLockWait,
 } from '@/tests/helpers/operator-database.js';
+import { env } from '@/shared/config/env.config.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
@@ -157,7 +158,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
     return row!;
   }
 
-  function echo(providerMessageId: string) {
+  function echo(providerMessageId: string, echoOccurredAt?: Date) {
     return messageService.matchEchoedMessage({
       scope: scope(),
       organizationId: organization.id,
@@ -167,6 +168,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
       withinMinutes: 10,
       echoText: TEXT,
       echoAttachmentType: null,
+      ...(echoOccurredAt === undefined ? {} : { echoOccurredAt }),
     });
   }
 
@@ -175,6 +177,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
       scope: scope(),
       callback: (databaseHandle) =>
         messageService.markTappedMessageSent({
+          scope: scope(),
           databaseHandle,
           organizationId: organization.id,
           messagePublicId,
@@ -347,6 +350,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
           scope: scope(),
           callback: async (databaseHandle) => {
             const moved = await messageService.markTappedMessageSent({
+              scope: scope(),
               databaseHandle,
               organizationId: organization.id,
               messagePublicId: message.public_id,
@@ -379,20 +383,26 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
           status: 'sent',
           instagram_message_id: 'mid.after-tap',
         });
-        // One report — the tap's: one thread copy, one `dms_sent`, the run not told by the id.
+        // One report — the tap's: one thread copy, one `dms_sent`, the run told once (by the tap,
+        // fix-late-send-proof B2), not again by the id.
         expect(await threadMessages()).toHaveLength(1);
         expect(await dmsSent()).toBe(1);
-        expect(recordRunMessageResult).not.toHaveBeenCalled();
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
       });
 
-      it('an automation DM proved sent by her tap reaches the thread and dms_sent, the run is not told; a second tap changes nothing', async () => {
+      it('an automation DM proved sent by her tap reaches its run, the thread and dms_sent; a second tap changes nothing (fix-late-send-proof B2, AC-2)', async () => {
         const message = await unknownAutomationMessage();
 
         expect(await tap(message.public_id)).toBe(true);
 
         expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('sent');
-        // Her tap is the engine's own input in the same unit.
-        expect(recordRunMessageResult).not.toHaveBeenCalled();
+        // The run hears `sent` before the engine takes the same tap — so the tap answers a sent
+        // message instead of sending the `unknown` step once more (D17).
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+        expect(recordRunMessageResult.mock.calls[0]?.[0]).toMatchObject({
+          messagePublicId: message.public_id,
+          result: 'sent',
+        });
         expect(await threadMessages()).toEqual([
           {
             sender_type: 'automation',
@@ -403,6 +413,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
         expect(await dmsSent()).toBe(1);
 
         expect(await tap(message.public_id)).toBe(false);
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
         expect(await threadMessages()).toHaveLength(1);
         expect(await dmsSent()).toBe(1);
       });
@@ -419,9 +430,128 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
           status: 'sent',
           instagram_message_id: 'mid.after-tap',
         });
-        expect(recordRunMessageResult).not.toHaveBeenCalled();
+        // Told once, by the tap; the echo only adds Meta's id.
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
         expect(await threadMessages()).toHaveLength(1);
         expect(await dmsSent()).toBe(1);
+      });
+
+      it('an echo processed 23 minutes late is matched by its own time, not the processing time (fix-late-send-proof B3, AC-3)', async () => {
+        const message = await unknownAutomationMessage();
+        const sentAt = new Date(Date.now() - 23 * 60_000);
+        // Its send began 23 minutes ago and timed out `unknown` 10 seconds later.
+        await operatorQuery`
+          UPDATE app.instagram_outgoing_messages
+          SET created_at = ${new Date(sentAt.getTime() - 1_000)},
+            updated_at = ${new Date(sentAt.getTime() + 10_000)}
+          WHERE organization_id = ${organization.id} AND id = ${message.id}`;
+        const call = await insertCall(message);
+        await operatorQuery`
+          UPDATE app.instagram_send_attempts SET started_at = ${sentAt}, call_started_at = ${sentAt}
+          WHERE organization_id = ${organization.id} AND id = ${call.id}`;
+
+        // An echo whose own time is now (23 minutes after the send) is outside the window.
+        expect(await echo('mid.not-ours')).toBe('none');
+        // Meta's echo came 4 seconds after the send; a webhook backlog brings it only now.
+        expect(await echo('mid.late-echo', new Date(sentAt.getTime() + 4_000))).toBe('confirmed');
+
+        expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.late-echo',
+        });
+        expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+        expect(await threadMessages()).toHaveLength(1);
+      });
+
+      it('the late echo of a question her next message re-opened to `waiting` is ours, never `none`: it settles `sent`, the re-ask is not sent (fix-unknown-question-reask B5, AC-3)', async () => {
+        const automation = await insertAutomation({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+        });
+        const run = await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+        // TB-39: the phone question timed out `unknown`; her answer came before its echo, and the
+        // run's D17 re-ask put the row back to `waiting` (asks 1, no Meta id).
+        const message = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          message_type: 'phone_question',
+          message_number: null,
+          status: 'waiting',
+          reason: null,
+          asks: 1,
+        });
+        await insertCall(message);
+
+        const matched = await echo('mid.question-echo');
+
+        if (env.SEND_FENCE_ENABLED) {
+          // Fence on: the fingerprint finds the earlier call — held, then net 3 settles the re-ask.
+          expect(matched).toBe('held');
+          expect(await messageService.settleProvenResend({ scope: scope(), message })).toBe(true);
+        } else {
+          expect(matched).toBe('confirmed');
+          // Told once, as any late proof: the run hears `sent` for the question.
+          expect(recordRunMessageResult).toHaveBeenCalledTimes(1);
+          expect(recordRunMessageResult.mock.calls[0]?.[0]).toMatchObject({
+            messagePublicId: message.public_id,
+            step: 'phone',
+            result: 'sent',
+          });
+          expect(await threadMessages()).toEqual([
+            {
+              sender_type: 'automation',
+              instagram_outgoing_message_id: String(message.id),
+              text: null,
+            },
+          ]);
+        }
+        expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.question-echo',
+          not_before: null,
+        });
+      });
+
+      it('an echo with only a never-sent `waiting` row of hers (asks 0) is still the owner’s (`none`)', async () => {
+        const automation = await insertAutomation({
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          status: 'live',
+        });
+        const run = await insertAutomationRun({
+          organizationId: organization.id,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+        await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          status: 'waiting',
+          reason: null,
+        });
+
+        expect(await echo('mid.owner-typed')).toBe('none');
+        expect((await readInstagramOutgoingMessages(organization.id))[0]?.status).toBe('waiting');
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
+      });
+
+      it('a re-opened `waiting` row among two candidates is never `none` — nothing settled, nothing taken over (fence off)', async () => {
+        if (env.SEND_FENCE_ENABLED) return;
+        const first = await unknownAutomationMessage();
+        await operatorQuery`
+          UPDATE app.instagram_outgoing_messages SET status = 'waiting', reason = NULL, asks = 1
+          WHERE organization_id = ${organization.id} AND id = ${first.id}`;
+        await unknownAutomationMessage();
+
+        expect(await echo('mid.unclear')).toBe('in_flight');
+        const messages = await readInstagramOutgoingMessages(organization.id);
+        expect(messages.map((row) => row.status)).toEqual(['waiting', 'unknown']);
+        expect(recordRunMessageResult).not.toHaveBeenCalled();
       });
 
       it('a stuck send the repair settles sent by Meta’s id, with no text, still reaches the thread and dms_sent', async () => {

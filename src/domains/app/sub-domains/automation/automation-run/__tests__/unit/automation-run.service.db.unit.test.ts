@@ -1229,6 +1229,377 @@ describe('AutomationRunService (database, recording sending port)', () => {
     expect((await readRunRow(run!.id))?.status).toBe('running');
   });
 
+  describe('an email or phone answer that overtakes its question’s send result (fix-early-question-answer)', () => {
+    /** A DM run whose first step is the email ask (and, when asked, the phone ask): its result pending. */
+    async function runAtEmailQuestion(extra: Partial<AutomationSteps> = {}) {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          email: { on: true, wordings: ['Your email?', 'Drop your email'] },
+          ...extra,
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      expect(run).toMatchObject({ status: 'running', current_step: 'email_collect' });
+      expect(port.steps()).toEqual(['email']);
+      return run!;
+    }
+
+    const emailReceivedCount = async (runId: number) =>
+      (await readRunEventTrail(runId)).filter((entry) => entry === 'email_received:-').length;
+
+    it('AC-1: her email between the ask’s send and its saved result is kept, then applied once by the `sent` result', async () => {
+      const run = await runAtEmailQuestion();
+
+      // TB-38: her answer is taken in before the ask's `sent` result is saved.
+      expect(await directMessage('jordan@example.com')).toMatchObject({
+        outcome: 'answer_kept',
+        runPublicIds: [run.public_id],
+      });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'email_collect',
+        version_numbers: expect.objectContaining({ email_asks: 1, email_answered_ask: 1 }),
+      });
+      expect((await freshContact()).email).toBe('jordan@example.com');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+
+      // A second early message for the same ask keeps nothing more.
+      expect((await directMessage('other@example.com')).outcome).not.toBe('answer_kept');
+      expect((await freshContact()).email).toBe('jordan@example.com');
+
+      // The late result: the run goes on from her answer — no wait for `email`, no second ask.
+      await report('email', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+        waiting_for: null,
+      });
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+      // A repeat of the result does nothing more.
+      await report('email', 'sent');
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+
+      await report('messages', 'sent');
+      expect((await readRunRow(run.id))?.status).toBe('completed');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-1: a retried early answer is `already_handled` — never kept twice', async () => {
+      const run = await runAtEmailQuestion();
+      const answer = {
+        scope: scope(),
+        channelAccountPublicId: account.public_id,
+        event: event(`message:m_${nextInstagramObjectId()}`),
+        kind: 'message' as const,
+        text: 'jordan@example.com',
+        quickReplyPayload: null,
+        attachmentEmail: null,
+      };
+      expect(
+        (await service.handleDirectMessage({ ...answer, contact: await freshContact() })).outcome,
+      ).toBe('answer_kept');
+      expect(
+        (await service.handleDirectMessage({ ...answer, contact: await freshContact() })).outcome,
+      ).toBe('already_handled');
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-2: an early phone answer is kept, and an `unknown` ask result goes on as `sent` — her answer proves it arrived', async () => {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          phone: { on: true, wordings: ['Phone?'] },
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      expect(run).toMatchObject({ status: 'running', current_step: 'phone_collect' });
+
+      expect((await directMessage('+14155550123')).outcome).toBe('answer_kept');
+      expect((await freshContact()).phone).toBe('+14155550123');
+
+      await report('phone', 'unknown');
+      const moved = await readRunRow(run!.id);
+      expect(moved?.waiting_for).toBeNull();
+      expect(moved?.current_step).toBe('messages');
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect(
+        (await readRunEventTrail(run!.id)).filter((entry) => entry === 'phone_received:-'),
+      ).toHaveLength(1);
+    });
+
+    it('AC-3: invalid early text is not kept — the ask’s result then waits for her email as before', async () => {
+      const run = await runAtEmailQuestion();
+      expect((await directMessage('ok thanks')).outcome).toBe('nothing_matched');
+      expect((await readRunRow(run.id))?.version_numbers).not.toHaveProperty('email_answered_ask');
+
+      await report('email', 'sent');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'email' });
+      expect(port.steps()).toEqual(['email']);
+      // The waiting path is unchanged.
+      expect((await directMessage('jordan@example.com')).outcome).toBe('run_continued');
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+
+    it('AC-3: after a wrong answer the ask goes again — her email before that ask’s result is kept for the new ask', async () => {
+      const run = await runAtEmailQuestion();
+      await report('email', 'sent');
+      expect((await directMessage('not an email')).outcome).toBe('answer_invalid');
+      expect(port.steps()).toEqual(['email', 'email']);
+
+      expect((await directMessage('jordan@example.com')).outcome).toBe('answer_kept');
+      expect((await readRunRow(run.id))?.version_numbers).toMatchObject({
+        email_asks: 2,
+        email_answered_ask: 2,
+      });
+      await report('email', 'sent');
+      expect(port.steps()).toEqual(['email', 'email', 'messages#1']);
+      expect(await emailReceivedCount(run.id)).toBe(1);
+    });
+  });
+
+  describe('a late proof after an `unknown` (fix-late-send-proof)', () => {
+    it('B1 (AC-1): the last list message proved `sent` late moves the run waiting for `any` on — it completes', async () => {
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({ hello: { on: false, versions: [] } }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('messages', 'unknown');
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+
+      // Its echo (or Meta's id, or her tap) proves it went out: the run hears `sent`.
+      await report('messages', 'sent');
+
+      expect(await readRunRow(run!.id)).toMatchObject({
+        status: 'completed',
+        waiting_for: null,
+        last_message_number: 1,
+      });
+      expect(port.steps()).toEqual(['messages#1']);
+    });
+
+    it('B1 (AC-1): a late `failed`, or a `sent` for a step the run does not wait at, leaves it waiting for `any`', async () => {
+      await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['price'] });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'unknown');
+
+      await report('hello', 'failed', 'person_error');
+      await reportMessageResult({
+        service,
+        scope: scope(),
+        organizationId: organization.id,
+        message: { ...port.last('hello'), step: 'messages', messageNumber: 1 },
+        result: 'sent',
+      });
+
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(port.steps()).toEqual(['hello']);
+    });
+
+    it('B2 (AC-2): a hello left `unknown`, proved `sent` by her tap and then tapped, is never saved again — the run goes on to message 1', async () => {
+      const automation = await liveAutomation({ trigger_type: 'dm_keyword', keywords: ['price'] });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report('hello', 'unknown');
+
+      // Her tap's unit: the tapped hello proved `sent` (told to the run), then the tap itself.
+      await report('hello', 'sent');
+      expect(await tap(run!.public_id, automation.public_id)).toMatchObject({
+        outcome: 'run_continued',
+      });
+
+      expect(port.steps().filter((step) => step === 'hello')).toHaveLength(1);
+      expect(port.steps().at(-1)).toBe('messages#1');
+      expect(await readRunRow(run!.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+      });
+    });
+  });
+
+  describe('a comment’s first DM proved `sent` late (fix-late-proof-public-reply B8)', () => {
+    /** A comment run with its public reply and hide on; its hello is saved and waits for a result. */
+    async function replyingCommentRun() {
+      const automation = await liveAutomation({
+        keywords: ['guide'],
+        is_public_reply_enabled: true,
+        public_reply_texts: ['Sent you a DM!'],
+        is_hide_comment_after_direct_message_enabled: true,
+      });
+      await comment();
+      const [run] = await readRunRows(organization.id);
+      return { automation, run: run! };
+    }
+
+    /** How many public replies and hides the run saved through the port. */
+    function replyAndHideCount() {
+      const steps = port.steps();
+      return {
+        publicReplies: steps.filter((step) => step === 'public_reply').length,
+        hides: steps.filter((step) => step === 'hide_comment').length,
+      };
+    }
+
+    async function onlyLog() {
+      const [log] = await readCommentLogRows(organization.id);
+      if (log === undefined) throw new Error('no comment log');
+      return log;
+    }
+
+    it('AC-1: a hello `unknown`, then proved `sent` (Meta’s id, the echo or her tap), makes the public reply and the hide once', async () => {
+      const { run } = await replyingCommentRun();
+      await report('hello', 'unknown');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(replyAndHideCount()).toEqual({ publicReplies: 0, hides: 0 });
+      expect(await onlyLog()).toMatchObject({ public_reply_status: 'off', hide_status: 'off' });
+
+      await report('hello', 'sent');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+      expect(port.steps()).toEqual(['hello', 'public_reply', 'hide_comment']);
+      expect(await onlyLog()).toMatchObject({
+        opening_dm_status: 'sent',
+        public_reply_status: 'waiting',
+        hide_status: 'waiting',
+      });
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'waiting',
+        waiting_for: 'opening_message_button',
+      });
+    });
+
+    it('AC-2: a hello `sent` at once makes the public reply and the hide as before', async () => {
+      await replyingCommentRun();
+      await report('hello', 'sent');
+
+      expect(port.steps()).toEqual(['hello', 'public_reply', 'hide_comment']);
+      expect(await onlyLog()).toMatchObject({
+        public_reply_status: 'waiting',
+        hide_status: 'waiting',
+      });
+    });
+
+    it('AC-3: a hello `unknown`, then a late `failed`, makes neither — the run still waits for `any`', async () => {
+      const { run } = await replyingCommentRun();
+      await report('hello', 'unknown');
+
+      await report('hello', 'failed', 'person_error');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 0, hides: 0 });
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(await onlyLog()).toMatchObject({ public_reply_status: 'off', hide_status: 'off' });
+    });
+
+    it('AC-4: a second proof of the same hello makes no second reply or hide', async () => {
+      await replyingCommentRun();
+      await report('hello', 'unknown');
+      await report('hello', 'sent');
+
+      await report('hello', 'sent');
+
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+    });
+
+    it('AC-5: a later DM `unknown`, then proved `sent`, makes no reply or hide — they followed the hello already', async () => {
+      const { automation, run } = await replyingCommentRun();
+      await report('hello', 'sent');
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+      await tap(run.public_id, automation.public_id);
+      await report('messages', 'unknown');
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+
+      await report('messages', 'sent');
+
+      expect(await readRunRow(run.id)).toMatchObject({ status: 'completed' });
+      expect(replyAndHideCount()).toEqual({ publicReplies: 1, hides: 1 });
+    });
+  });
+
+  describe('her answer while the run waits for `any` after an `unknown` question (fix-unknown-question-reask B6)', () => {
+    /** A DM run whose first step is the `part` ask, its send ended `unknown`: the run waits for `any`. */
+    async function runWaitingAfterUnknownAsk(part: 'email' | 'phone') {
+      const question = { on: true, wordings: ['Your answer?', 'Drop your answer'] };
+      await liveAutomation({
+        trigger_type: 'dm_keyword',
+        keywords: ['price'],
+        steps: stepsWith({
+          hello: { on: false, versions: [] },
+          ...(part === 'email' ? { email: question } : { phone: question }),
+        }),
+      });
+      await directMessage('price');
+      const [run] = await readRunRows(organization.id);
+      await report(part, 'unknown');
+      expect(await readRunRow(run!.id)).toMatchObject({ status: 'waiting', waiting_for: 'any' });
+      expect(port.steps()).toEqual([part]);
+      return run!;
+    }
+
+    const receivedCount = async (runId: number, part: 'email' | 'phone') =>
+      (await readRunEventTrail(runId)).filter((entry) => entry === `${part}_received:-`).length;
+
+    it('AC-1 (TB-39): her valid phone is taken as the answer — the question is not asked again; its late `sent` changes nothing', async () => {
+      const run = await runWaitingAfterUnknownAsk('phone');
+
+      // The question reached her after all: her answer comes before its echo.
+      expect(await directMessage('+14155550123')).toMatchObject({
+        outcome: 'run_continued',
+        runPublicIds: [run.public_id],
+      });
+      expect((await freshContact()).phone).toBe('+14155550123');
+      expect(await receivedCount(run.id, 'phone')).toBe(1);
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'messages',
+        waiting_for: null,
+        version_numbers: expect.objectContaining({ phone_asks: 1 }),
+      });
+
+      // Its echo then proves the question `sent`: the run, already past it, does not move.
+      await report('phone', 'sent');
+      expect(port.steps()).toEqual(['phone', 'messages#1']);
+      expect((await readRunRow(run.id))?.current_step).toBe('messages');
+
+      await report('messages', 'sent');
+      expect((await readRunRow(run.id))?.status).toBe('completed');
+      expect(await receivedCount(run.id, 'phone')).toBe(1);
+    });
+
+    it('AC-1: her valid email is taken the same way', async () => {
+      const run = await runWaitingAfterUnknownAsk('email');
+
+      expect((await directMessage('jordan@example.com')).outcome).toBe('run_continued');
+      expect((await freshContact()).email).toBe('jordan@example.com');
+      expect(await receivedCount(run.id, 'email')).toBe(1);
+      expect(port.steps()).toEqual(['email', 'messages#1']);
+    });
+
+    it('AC-2: invalid text while waiting for `any` asks the question again, as before (D17)', async () => {
+      const run = await runWaitingAfterUnknownAsk('phone');
+
+      expect((await directMessage('what was that?')).outcome).toBe('run_continued');
+      expect(port.steps()).toEqual(['phone', 'phone']);
+      expect(await readRunRow(run.id)).toMatchObject({
+        status: 'running',
+        current_step: 'phone_collect',
+        version_numbers: expect.objectContaining({ phone_asks: 2 }),
+      });
+      expect(await receivedCount(run.id, 'phone')).toBe(0);
+    });
+  });
+
   it('a move down skips the email and phone asks, and a waiting email run moves on (AU26, D57)', async () => {
     planSwitches = {};
     await liveAutomation({

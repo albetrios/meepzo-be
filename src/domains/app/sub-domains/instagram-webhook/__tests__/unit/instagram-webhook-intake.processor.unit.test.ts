@@ -385,7 +385,14 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
   });
 
   it('the owner’s echo matches our unconfirmed message or starts the quiet time — no contact, no engine (WH10)', async () => {
-    queue.push({ event_kind: 'echo', payload: { message: { mid: 'm_echo', is_echo: true } } });
+    // A webhook backlog: Meta's echo 23 minutes before the intake takes it (fix-late-send-proof B3).
+    const echoedAt = new Date(Date.now() - 23 * 60_000);
+    queue.push({
+      event_kind: 'echo',
+      occurred_at: echoedAt,
+      created_at: echoedAt,
+      payload: { message: { mid: 'm_echo', is_echo: true } },
+    });
 
     await expect(run()).resolves.toMatchObject({ processedEventCount: 1 });
 
@@ -394,6 +401,8 @@ describe('processInstagramWebhookIntakeJob — the entry point of each kind (WH2
         contactInstagramUserId: SENDER,
         instagramMessageId: 'm_echo',
         withinMinutes: 10,
+        // The window is measured from the echo's own time, not the processing time.
+        echoOccurredAt: echoedAt,
       }),
     );
     expect(services.contactService.recordInboundContactEvent).not.toHaveBeenCalled();
@@ -545,7 +554,8 @@ describeWithHardeningFlags({
       );
       expect(markTappedMessageSent).toHaveBeenCalledTimes(1);
       expect(markTappedMessageSent).toHaveBeenCalledWith(
-        expect.objectContaining({ organizationId: 7, messagePublicId }),
+        // The intake's scope: the proof tells the message's run (fix-late-send-proof B2).
+        expect.objectContaining({ organizationId: 7, messagePublicId, scope: expect.anything() }),
       );
       expect(broadcasts.findBroadcastTap).toHaveBeenCalledWith(
         expect.objectContaining({ broadcastPublicId }),

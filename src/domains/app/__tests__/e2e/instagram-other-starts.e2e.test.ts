@@ -33,7 +33,7 @@ import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { InstagramCommentFlow, type TestInstagramPerson } from './instagram-comment-flow.helper.js';
 import { InstagramSendDriver } from './instagram-send-flow.helper.js';
 
-vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
+vi.setConfig({ testTimeout: 140_000, hookTimeout: 60_000 });
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;

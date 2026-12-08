@@ -19,6 +19,13 @@ export interface AutomationRunVersionNumbers {
   follow_asks?: number;
   /** The `follow_asks` value her last follow tap answered — equal when the ask now out is tapped. */
   follow_tapped_ask?: number;
+  /**
+   * The `email_asks` value her early email answered — equal when the ask now out was answered before
+   * its send result (fix-early-question-answer).
+   */
+  email_answered_ask?: number;
+  /** The `phone_asks` value her early phone answered (as `email_answered_ask`). */
+  phone_answered_ask?: number;
   /** The chain number of the tag event that started the run (3.B), so its own tags go one further. */
   tag_chain?: number;
 }
@@ -170,6 +177,8 @@ export interface AutomationMentionRunInput extends AutomationRunTriggerInput {
  * - `run_continued` — a waiting run took the event (an answer, a tap) and moved on;
  * - `tap_kept` — her hello tap came before the hello's send result: kept on the run, applied once
  *   when the result lands (P263);
+ * - `answer_kept` — her email or phone answer came before that question's send result: taken and
+ *   kept on the run, the result goes on from it once (fix-early-question-answer);
  * - `run_replaced` — an allowed comment replaced her open run (P35);
  * - `answer_invalid` — an email or phone answer was not valid (asked again, or kept waiting);
  * - `comment_logged` — the chosen automation was held back and logged, no run;
@@ -183,6 +192,7 @@ export type AutomationRunHandlingOutcome =
   | 'run_started'
   | 'run_continued'
   | 'tap_kept'
+  | 'answer_kept'
   | 'run_replaced'
   | 'answer_invalid'
   | 'comment_logged'

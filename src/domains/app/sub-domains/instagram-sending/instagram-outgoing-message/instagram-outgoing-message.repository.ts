@@ -1,4 +1,4 @@
-import { type SQL, and, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { type SQL, and, eq, gt, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -715,8 +715,9 @@ export class InstagramOutgoingMessageRepository {
   }
 
   /**
-   * A waiting message proved delivered by a held echo of its earlier send (SNM5, net 3): `sent` with
-   * the echo's id, never sent again. Answers the row, or `null` when it no longer waits.
+   * A waiting message proved delivered by an echo of its earlier send — a held echo (SNM5, net 3), or
+   * with the fence off the echo of a re-opened row (fix-unknown-question-reask B5): `sent` with the
+   * echo's id, never sent again. Answers the row, or `null` when it no longer waits.
    */
   async markWaitingSent({
     key,
@@ -864,9 +865,10 @@ export class InstagramOutgoingMessageRepository {
 
   /**
    * Her direct messages of the account that are `sending`, `unknown` or `sent` without Meta's id
-   * (her tap proved it first — fix-instagram-automation-test-run Close verify), changed since
-   * `since` — what an echo of the owner's chat may be one of (WH10, P62); at most 2 rows (the
-   * caller only needs "exactly one").
+   * (her tap proved it first — fix-instagram-automation-test-run Close verify), or `waiting` again
+   * after a send without Meta's id (`asks` above 0: her next action re-opened it, D17 —
+   * fix-unknown-question-reask B5), changed since `since` — what an echo of the owner's chat may be
+   * one of (WH10, P62); at most 2 rows (the caller only needs "exactly one").
    */
   async listUnconfirmedDirectMessagesSince({
     organizationId,
@@ -894,8 +896,15 @@ export class InstagramOutgoingMessageRepository {
                 AND ${contacts.channel_account_id} = ${channelAccountId}
                 AND ${contacts.instagram_user_id} = ${contactInstagramUserId})`,
           ),
-          // `sent` with no Meta id: her tap proved it before its echo came (the echo writes the id).
-          inArray(instagram_outgoing_messages.status, ['sending', 'unknown', 'sent']),
+          or(
+            // `sent` with no Meta id: her tap proved it before its echo came (the echo writes the id).
+            inArray(instagram_outgoing_messages.status, ['sending', 'unknown', 'sent']),
+            // Re-opened before its echo came: the echo proves the earlier call (B5).
+            and(
+              eq(instagram_outgoing_messages.status, 'waiting'),
+              gt(instagram_outgoing_messages.asks, 0),
+            ),
+          ),
           inArray(instagram_outgoing_messages.channel, ['direct', 'private_reply']),
           isNull(instagram_outgoing_messages.instagram_message_id),
           gte(instagram_outgoing_messages.updated_at, since),

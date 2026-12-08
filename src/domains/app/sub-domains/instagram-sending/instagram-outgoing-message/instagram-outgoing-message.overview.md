@@ -83,6 +83,14 @@ No routes of its own: contacts (routes 24–26) and automations (routes 36–37)
   recipient once per status, so a second proof changes nothing. Meta's id written late locks the row
   before its write (`writeProviderMessageId` answers `isProvedSent`), so her tap proving it meanwhile
   is seen and reported once (Close review).
+- **The late echo of a re-opened row** (fix-unknown-question-reask B5): with the fence off, the echo match
+  also lists her row that her next action re-opened to `waiting` (the D17 re-ask: `asks` above 0, no Meta id,
+  changed in the window). Its echo proves the earlier call: the row settles `sent` with the echo's id
+  (`markWaitingSent`, guarded by `waiting` — a claim that won first answers `in_flight`) and is reported as
+  any late proof, so the re-ask is never sent and the echo is never stored as a message the owner typed
+  (TB-39). Such a row among several candidates answers `in_flight`: ours, unclear which — nothing settled,
+  nothing taken over. A never-sent `waiting` row (`asks` 0) is no candidate. With the fence on, the open
+  earlier call holds the echo and net 3 (`settleProvenResend`) settles the re-ask at its claim.
 - **The lane rule:** a comment's first DM is a slow private reply while her chat is closed, a fast DM
   once it is open, a fast private reply for a Live comment; public replies and hides wait in the reply
   lane; a follow check is a channel-less read in the fast lane; any other DM whose chat is closed is

@@ -377,6 +377,12 @@ function describeFailure({ step, reason }: { step: string; reason: string | null
   return `${step}:${reason ?? 'failed'}`.slice(0, AUTOMATION_RUN_ERROR_MESSAGE_MAX_LENGTH);
 }
 
+/** The question a run step asks (`email_collect` → `email`, `phone_collect` → `phone`); others none. */
+const QUESTION_PART_OF_STEP: Partial<Record<AutomationRunStep, 'email' | 'phone'>> = {
+  email_collect: 'email',
+  phone_collect: 'phone',
+};
+
 /** The run's key as its statements name it. */
 function runKeyOf({ organizationId, run }: { organizationId: number; run: AutomationRunRow }) {
   return { organizationId, runId: run.id, runStartedAt: run.started_at };
@@ -386,6 +392,22 @@ function runKeyOf({ organizationId, run }: { organizationId: number; run: Automa
 function isFollowAskTapped(versions: AutomationRunRow['version_numbers']): boolean {
   const asks = versions.follow_asks ?? 0;
   return asks > 0 && versions.follow_tapped_ask === asks;
+}
+
+/**
+ * Whether her early answer was kept for the email or phone ask now out (fix-early-question-answer
+ * P-D1, P-D3): `email_answered_ask` / `phone_answered_ask` equals the ask count.
+ */
+function isQuestionAnswerKept({
+  versions,
+  part,
+}: {
+  versions: AutomationRunRow['version_numbers'];
+  part: 'email' | 'phone';
+}): boolean {
+  const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
+  const answered = part === 'email' ? versions.email_answered_ask : versions.phone_answered_ask;
+  return asks > 0 && answered === asks;
 }
 
 /**
@@ -483,7 +505,8 @@ function exactSourceValueOf({
  *   an allowed new comment (another post, or "every time") replaces her open run (`replaced`, its
  *   waiting messages skipped through the port) in the same commit; any other start while it is open
  *   is `ignored` · `run_in_progress`.
- * - **Steps** (AU24): hello → (comments: public reply → hide, after the first DM is `sent`) → her tap
+ * - **Steps** (AU24): hello → (comments: public reply → hide, after the first DM is `sent`, or proved
+ *   `sent` late after an `unknown` — fix-late-proof-public-reply B8) → her tap
  *   or any text (a nudge after 60 min when she messaged first) → follow check → follow ask → email →
  *   phone → messages 1–N (`not_before` = now + its wait) → tags → `completed`. Each step is one waiting
  *   message; its result moves the run on. An `unknown` result is never sent again by itself: the run
@@ -713,7 +736,8 @@ export class AutomationRunService {
    * `skipped` or `unknown` — reported by the channel's sending sub-domain **in the commit of the
    * message's final status**. The engine moves the run on: the next step, the public reply and hide
    * after the first DM of a comment, the wait for her tap or answer, completion; an `unknown` waits
-   * for `any` (D17); a failed step fails the run; a skipped one cancels it with its reason. A repeat
+   * for `any` (D17), and that step's late proof (`sent` by Meta's id, the echo or her tap) moves it on
+   * (fix-late-send-proof B1); a failed step fails the run; a skipped one cancels it with its reason. A repeat
    * call for a settled message, or for a run that moved on, does nothing — except a public reply's or
    * hide's result, which is written to the comment log for any run that still exists, open or ended
    * (fix-instagram-automation-test-run AR1): the reply's text and time on `sent` (AR2), `skipped`
@@ -1854,11 +1878,12 @@ export class AutomationRunService {
   }
 
   /**
-   * Whether her tap was already kept for the blocking message a result names (P263, P264): the
-   * hello's `hello_tapped` event, or the follow ask now out tapped. A button tap proves its message
-   * reached her, so an `unknown` result with a kept tap goes on as `sent` (fix-loose-ends R5).
+   * Whether her tap or answer was already kept for the blocking message a result names (P263,
+   * P264, fix-early-question-answer P-D1): the hello's `hello_tapped` event, the follow ask now out
+   * tapped, or the email / phone ask now out answered. Her tap or answer proves the message reached
+   * her, so an `unknown` result with one kept goes on as `sent` (fix-loose-ends R5).
    */
-  private async isTapKeptFor({
+  private async isInputKeptFor({
     unit,
     run,
     step,
@@ -1869,6 +1894,9 @@ export class AutomationRunService {
   }): Promise<boolean> {
     if (step === 'hello') return (await this.findHelloTap({ unit, run })) !== null;
     if (step === 'follow') return isFollowAskTapped(run.version_numbers);
+    if (step === 'email' || step === 'phone') {
+      return isQuestionAnswerKept({ versions: run.version_numbers, part: step });
+    }
     return false;
   }
 
@@ -1938,7 +1966,10 @@ export class AutomationRunService {
 
   /**
    * Her text answers her waiting run (plan §4.3 level 1): an email, a phone, the hello's tap as
-   * typed text, or `any`. `null` when no run of hers waits for a message.
+   * typed text, or `any` — at a question first read as its answer ({@link takeAnswerAfterUnknownAsk}),
+   * else the step once more (D17); with none waiting, an email or phone answer that overtakes its
+   * question's send result is kept ({@link keepEarlyQuestionAnswer}). `null` when no run of hers
+   * takes it.
    */
   private async answerWaitingRun({
     unit,
@@ -1967,14 +1998,134 @@ export class AutomationRunService {
         case 'opening_message_button':
           await this.takeHelloAnswer({ unit, run, automation, isTap: false });
           return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
-        case 'any':
+        case 'any': {
+          // At a question, her valid answer proves it reached her (fix-unknown-question-reask B6).
+          const answered = await this.takeAnswerAfterUnknownAsk({ unit, run, automation, input });
+          if (answered !== null) return answered;
           await this.sendPendingStepAgain({ unit, run, automation });
           return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
+        }
         default:
           continue;
       }
     }
+    return this.keepEarlyQuestionAnswer({ unit, input });
+  }
+
+  /**
+   * Her message while her run waits for `any` after its email or phone question ended `unknown`
+   * (D17; fix-unknown-question-reask B6, TB-39): a valid answer proves the question reached her, so
+   * it is taken as the waiting path takes it (her contact, `email_received` / `phone_received`, the
+   * day count, the log) and the run goes on — the question is not asked again and her answer is not
+   * lost. `null` — the D17 re-ask, unchanged — when the run is held at another step, the question is
+   * off, or the text is not a valid answer.
+   */
+  private async takeAnswerAfterUnknownAsk({
+    unit,
+    run,
+    automation,
+    input,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+    automation: AutomationRow;
+    input: AutomationDirectMessageInput;
+  }): Promise<AutomationRunHandlingResult | null> {
+    const part = QUESTION_PART_OF_STEP[run.current_step as AutomationRunStep];
+    if (part === undefined) return null;
+    if (questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement }) === null) {
+      return null;
+    }
+    const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
+    if (saved === null) return ignoredResult('contact_deleted');
+    if (saved.outcome === 'invalid') return null;
+    await this.recordAcceptedAnswer({ unit, run, part, answer: answer ?? '' });
+    await this.proceed({ unit, run, automation, from: part === 'email' ? 'phone' : 'messages' });
+    return handlingResult({ outcome: 'run_continued', runPublicIds: [run.public_id] });
+  }
+
+  /**
+   * Her email or phone answer taken in while her run is still `running` at that question — the ask
+   * is out or being sent, its send result not yet saved (fix-early-question-answer P-D1, TB-38): a
+   * valid answer is taken now as the waiting path takes it (her contact, the `email_received` /
+   * `phone_received` event, the day count, the log) and the ask it answers is kept on the run
+   * (`email_answered_ask` / `phone_answered_ask`); the question's result then goes on from it, once
+   * ({@link moveOnAfterSent}). `null` — the message goes on as before — when no run of hers is held
+   * at a question, that ask is already answered (P-D3) or the text is not a valid answer (P-D2: no
+   * ask again for text that may predate the question).
+   */
+  private async keepEarlyQuestionAnswer({
+    unit,
+    input,
+  }: {
+    unit: AutomationRunEventUnit;
+    input: AutomationDirectMessageInput;
+  }): Promise<AutomationRunHandlingResult | null> {
+    const held = await unit.runs.lockRunningRunsOfContactAt({
+      organizationId: unit.organizationId,
+      contactId: unit.contact.id,
+      steps: ['email_collect', 'phone_collect'],
+    });
+    for (const run of held) {
+      const part = await this.earlyAnswerPartOf({ unit, run });
+      if (part === null) continue;
+      const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
+      if (saved === null) return ignoredResult('contact_deleted');
+      if (saved.outcome === 'invalid') continue;
+      const kept = await this.keepAnsweredAsk({ unit, run, part });
+      await this.recordAcceptedAnswer({ unit, run: kept, part, answer: answer ?? '' });
+      return handlingResult({ outcome: 'answer_kept', runPublicIds: [run.public_id] });
+    }
     return null;
+  }
+
+  /**
+   * The question a run held at `email_collect` / `phone_collect` may take an early answer for
+   * ({@link keepEarlyQuestionAnswer}): `email` or `phone`; `null` when its automation is gone or on
+   * another account, that ask is already answered (P-D3) or the question step no longer runs.
+   */
+  private async earlyAnswerPartOf({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+  }): Promise<'email' | 'phone' | null> {
+    const automation = await unit.automations.findByIdIncludingDeleted({
+      organizationId: unit.organizationId,
+      automationId: run.automation_id,
+    });
+    if (automation === null || automation.deleted_at !== null) return null;
+    if (automation.channel_account_id !== unit.channelAccountId) return null;
+    const part = run.current_step === 'email_collect' ? 'email' : 'phone';
+    if (isQuestionAnswerKept({ versions: run.version_numbers, part })) return null;
+    const step = questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement });
+    return step === null ? null : part;
+  }
+
+  /**
+   * Stamps the event on the run and keeps the ask its early answer answers
+   * (`email_answered_ask` / `phone_answered_ask`), so the question's result goes on from it once.
+   */
+  private async keepAnsweredAsk({
+    unit,
+    run,
+    part,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+    part: 'email' | 'phone';
+  }): Promise<AutomationRunRow> {
+    const marked = await this.markMovedByEvent({ unit, run });
+    const versions = marked.version_numbers;
+    const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
+    const answeredAsk = part === 'email' ? 'email_answered_ask' : 'phone_answered_ask';
+    return (
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: { version_numbers: { ...versions, [answeredAsk]: asks } },
+      })) ?? marked
+    );
   }
 
   /** Stamps the event on a run it moves — a retried event finds its work done. */
@@ -2844,7 +2995,12 @@ export class AutomationRunService {
     });
   }
 
-  /** A result for a run that is still open: the nudge or a blocking step. */
+  /**
+   * A result for a run that is still open: the nudge or a blocking step. A `running` run takes the
+   * result of the step it is held at; a run waiting for `any` after that step came back `unknown`
+   * (D17) takes only its late proof — `sent` by Meta's id, the echo or her tap — and moves on as
+   * from any `sent` (fix-late-send-proof B1); any other late result still does nothing.
+   */
   private async applyResult({
     unit,
     run,
@@ -2857,8 +3013,10 @@ export class AutomationRunService {
     input: ChannelMessageResultInput;
   }): Promise<void> {
     if (input.step === 'nudge' || input.step === 'broadcast') return;
+    const isProvedAfterUnknown =
+      run.status === 'waiting' && run.waiting_for === 'any' && input.result === 'sent';
     if (
-      run.status !== 'running' ||
+      (run.status !== 'running' && !isProvedAfterUnknown) ||
       !this.isPendingStep({ run, step: input.step, messageNumber: input.messageNumber })
     ) {
       return;
@@ -2946,7 +3104,11 @@ export class AutomationRunService {
     };
   }
 
-  /** A blocking step's result: on, wait, `any`, failed or cancelled (AU24, AU25). */
+  /**
+   * A blocking step's result: on, wait, `any`, failed or cancelled (AU24, AU25). A comment's first DM
+   * `sent` — at once, or proved late after its `unknown` (fix-late-proof-public-reply B8) — makes the
+   * public reply and hide; a later DM never does, and the run has left `any` before a second proof.
+   */
   private async applyBlockingResult({
     unit,
     run,
@@ -2971,6 +3133,15 @@ export class AutomationRunService {
       return;
     }
     const isFirstDirectMessage = run.direct_message_sent_at === null;
+    // Its first DM came back `unknown` and is now proved `sent` (fix-late-proof-public-reply B8):
+    // that `unknown` set `direct_message_sent_at` in the very unit that made the run wait for `any`,
+    // so the two times are one — a later DM's `unknown` finds the first DM's earlier time.
+    const isFirstDirectMessageProvedLate =
+      result === 'sent' &&
+      run.status === 'waiting' &&
+      run.waiting_for === 'any' &&
+      run.direct_message_sent_at !== null &&
+      run.direct_message_sent_at.getTime() === run.waiting_since_at?.getTime();
     const moved =
       (await unit.runs.update({
         ...runKeyOf({ organizationId: unit.organizationId, run }),
@@ -2982,7 +3153,7 @@ export class AutomationRunService {
           last_step_at: unit.now,
         },
       })) ?? run;
-    if (result === 'unknown' && !(await this.isTapKeptFor({ unit, run, step }))) {
+    if (result === 'unknown' && !(await this.isInputKeptFor({ unit, run, step }))) {
       // Never sent again by itself: her next message or tap may send it once more (D17, AU25).
       const logStep = COMMENT_LOG_STEP_OF_RUN_STEP[run.current_step as AutomationRunStep];
       await this.waitFor({
@@ -2993,7 +3164,10 @@ export class AutomationRunService {
       });
       return;
     }
-    if (isFirstDirectMessage && isCommentTrigger(run.trigger_type)) {
+    if (
+      (isFirstDirectMessage || isFirstDirectMessageProvedLate) &&
+      isCommentTrigger(run.trigger_type)
+    ) {
       await this.makePublicReplyAndHide({ unit, run: moved, automation });
     }
     await this.moveOnAfterSent({ unit, run: moved, automation, step });
@@ -3081,7 +3255,7 @@ export class AutomationRunService {
     });
   }
 
-  /** A blocking step `sent`: the hello waits for her tap (a nudge when she messaged first), a question for her answer, a list message moves on. */
+  /** A blocking step `sent`: the hello waits for her tap (a nudge when she messaged first), a question for her answer (or goes on from her kept answer), a list message moves on. */
   private async moveOnAfterSent({
     unit,
     run,
@@ -3117,6 +3291,16 @@ export class AutomationRunService {
         return;
       case 'email':
       case 'phone':
+        if (isQuestionAnswerKept({ versions: run.version_numbers, part: step })) {
+          // Her answer came before this result (fix-early-question-answer): on now, once — no wait.
+          await this.proceed({
+            unit,
+            run,
+            automation,
+            from: step === 'email' ? 'phone' : 'messages',
+          });
+          return;
+        }
         await this.waitFor({
           unit,
           run,
@@ -3192,7 +3376,8 @@ export class AutomationRunService {
   }
 
   /**
-   * After the first DM of a comment is `sent` (plan §7.2): the public reply (when on — a duplicate is
+   * After the first DM of a comment is `sent` (plan §7.2) — at once, or proved late after an `unknown`
+   * (fix-late-proof-public-reply B8): the public reply (when on — a duplicate is
    * `skipped`; "Reply like a person" with its PRO switch draws 80 %) and then the hide (when on).
    * A Live comment gets neither.
    */

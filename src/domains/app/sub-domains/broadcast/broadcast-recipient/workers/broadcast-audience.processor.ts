@@ -63,6 +63,7 @@ export async function runBroadcastAudiencePiece({
       callback: (databaseHandle) =>
         recipientService.buildAudiencePiece({
           databaseHandle,
+          scope,
           broadcastPublicId: taskInput.broadcastPublicId,
           afterContactPublicId: taskInput.afterContactPublicId,
         }),

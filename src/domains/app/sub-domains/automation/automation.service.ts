@@ -1184,6 +1184,7 @@ export class AutomationService {
         let cancelledRunCount = 0;
         for (const cancelOpenRuns of this.openRunCancelSteps) {
           cancelledRunCount += await cancelOpenRuns({
+            scope,
             organizationId: organization.id,
             automationId: stored.id,
             databaseHandle,

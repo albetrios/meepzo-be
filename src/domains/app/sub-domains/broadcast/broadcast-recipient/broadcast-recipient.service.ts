@@ -1,3 +1,4 @@
+import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { env } from '@/shared/config/env.config.js';
 import type {
   ChannelBroadcastMessageResultInput,
@@ -7,10 +8,7 @@ import type {
 } from '@/domains/app/app.channel-ports.js';
 import type { ChannelAccountChannel } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
-import {
-  BroadcastSegmentRepository,
-  segmentAutomationPublicIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+import { resolveBroadcastAutomationsOrCancel } from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
 import { BROADCAST_ACTIVE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
 import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import {
@@ -201,6 +199,7 @@ export class BroadcastRecipientService {
    */
   async buildAudiencePiece({
     databaseHandle,
+    scope,
     broadcastPublicId,
     afterContactPublicId,
   }: BroadcastAudiencePieceInput): Promise<BroadcastAudiencePieceResult> {
@@ -240,13 +239,24 @@ export class BroadcastRecipientService {
             organizationId: broadcast.organization_id,
             contactPublicId: startAfterContactPublicId,
           })) ?? 0);
-    const automationIds = await new BroadcastSegmentRepository(
+    const automationIds = await resolveBroadcastAutomationsOrCancel({
       databaseHandle,
-    ).findAccountAutomationIds({
+      scope,
       organizationId: broadcast.organization_id,
       channelAccountId: broadcast.channel_account_id,
-      automationPublicIds: segmentAutomationPublicIds(broadcast.conditions),
+      broadcastId: broadcast.id,
+      conditions: broadcast.conditions,
     });
+    if (automationIds === null) {
+      // An automation it names is gone: cancelled and told (B-08) — build nothing more.
+      return {
+        createdCount: 0,
+        skippedCount: 0,
+        lastContactPublicId: startAfterContactPublicId,
+        isLastPiece: true,
+        channelAccount: null,
+      };
+    }
     const contacts = await repository.listAudiencePiece({
       organizationId: broadcast.organization_id,
       channelAccountId: broadcast.channel_account_id,
@@ -367,12 +377,15 @@ export class BroadcastRecipientService {
    */
   async handleChatOpened({
     databaseHandle,
+    scope,
     organizationId,
     channelAccountId,
     contactId,
     isOwnerChatting,
   }: {
     databaseHandle: ChannelPortDatabaseHandle;
+    /** The caller's own scope (intake's job, or the run's unit) — for a broadcast's stop notice. */
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     channelAccountId: number;
     contactId: number;
@@ -389,13 +402,16 @@ export class BroadcastRecipientService {
     });
     for (const broadcast of waiting) {
       if (broadcast.conditions === null) continue;
-      const automationIds = await new BroadcastSegmentRepository(
+      const automationIds = await resolveBroadcastAutomationsOrCancel({
         databaseHandle,
-      ).findAccountAutomationIds({
+        scope,
         organizationId,
         channelAccountId,
-        automationPublicIds: segmentAutomationPublicIds(broadcast.conditions),
+        broadcastId: broadcast.id,
+        conditions: broadcast.conditions,
       });
+      // An automation it names is gone: cancelled and told (B-08) — she is not added.
+      if (automationIds === null) continue;
       const [match] = await repository.listAudiencePiece({
         organizationId,
         channelAccountId,

@@ -1,3 +1,4 @@
+import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { ChannelPortDatabaseHandle } from '@/domains/app/app.channel-ports.js';
 
 /** A recipient's key: her broadcast and her contact (the once-per-person key, BC16). */
@@ -13,6 +14,8 @@ export interface BroadcastRecipientKey {
 export interface BroadcastAudiencePieceInput {
   /** The audience job's handle (its organization scope). */
   databaseHandle: ChannelPortDatabaseHandle;
+  /** The audience job's own scope — for the stop notice when an automation it names is gone (B-08). */
+  scope: OrganizationPrincipalDatabaseScope;
   /** The broadcast the job names (`brc_…`). */
   broadcastPublicId: string;
   /**

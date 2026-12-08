@@ -104,6 +104,7 @@ describe('InstagramBroadcastLaneRules (database)', () => {
       scope: scope(),
       callback: (databaseHandle) =>
         recipients.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId,
           afterContactPublicId: null,

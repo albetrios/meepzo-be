@@ -96,7 +96,8 @@ export interface SegmentKey {
 
 /**
  * The automations a tree names, as internal ids by public id (`aut_…`) — the builder reads runs by
- * internal id. An id missing from the map matches no run.
+ * internal id. The caller resolves every id the tree names first ({@link segmentAutomationPublicIds});
+ * building SQL from a map that misses one throws (fix-broadcast-missing-automation B-08).
  */
 export type SegmentAutomationIds = ReadonlyMap<string, number>;
 
@@ -125,9 +126,18 @@ function hoursAgo(hours: number): SQL {
   return sql`now() - make_interval(hours => ${hours}::int)`;
 }
 
-/** The internal id of an `aut_…` the tree names; `0` (no row) when it is not the account's. */
+/**
+ * The internal id of an `aut_…` the tree names. Every caller resolves the tree's ids first and
+ * refuses (or stops the broadcast) when one is missing, so a miss here is a caller's bug — it
+ * throws rather than read a missing automation as id `0` ("never ran it" would match everyone,
+ * fix-broadcast-missing-automation B-08).
+ */
 function automationIdOf(automationIds: SegmentAutomationIds, publicId: string): number {
-  return automationIds.get(publicId) ?? 0;
+  const automationId = automationIds.get(publicId);
+  if (automationId === undefined) {
+    throw new Error(`segment condition names automation ${publicId}, which did not resolve`);
+  }
+  return automationId;
 }
 
 /** One of her runs of this automation started in the last 90 days, with `extra` (BC12). */
@@ -458,16 +468,20 @@ export class BroadcastSegmentRepository {
 
   /**
    * The account's automations among `automationPublicIds` (deleted ones too — their runs stay), as
-   * internal ids by public id (BC12). An id of another account or organization is absent.
+   * internal ids by public id (BC12). An id of another account or organization is absent; with
+   * `liveOnly`, a soft-deleted one is absent too (route 75's send — fix-broadcast-missing-automation
+   * B-08).
    */
   async findAccountAutomationIds({
     organizationId,
     channelAccountId,
     automationPublicIds,
+    liveOnly = false,
   }: {
     organizationId: number;
     channelAccountId: number;
     automationPublicIds: readonly string[];
+    liveOnly?: boolean;
   }): Promise<Map<string, number>> {
     if (automationPublicIds.length === 0) return new Map();
     const rows = await this.db()
@@ -478,6 +492,7 @@ export class BroadcastSegmentRepository {
           eq(automations.organization_id, organizationId),
           eq(automations.channel_account_id, channelAccountId),
           inArray(automations.public_id, [...automationPublicIds]),
+          liveOnly ? isNull(automations.deleted_at) : undefined,
         ),
       );
     return new Map(rows.map((row) => [row.public_id, row.id]));

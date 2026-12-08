@@ -1,3 +1,4 @@
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '@/shared/config/env.config.js';
 import { eq } from 'drizzle-orm';
@@ -243,6 +244,7 @@ describe('runAutomationRunWaitExpiryJob (database)', () => {
       job: { organizationPublicId: first.organization.public_id },
       processor: (databaseHandle) =>
         runService.cancelExpiredWaitingRuns({
+          scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: first.organization.public_id }),
           databaseHandle,
           organizationId: first.organization.id,
           runIds: [otherExpired.id],

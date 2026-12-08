@@ -833,6 +833,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
         const { automation } = await replyingRun();
         await cancelBulk((databaseHandle) =>
           service.cancelAutomationOpenRuns({
+            scope: scope(),
             organizationId: organization.id,
             automationId: automation.id,
             databaseHandle,
@@ -851,6 +852,7 @@ describe('AutomationRunService (database, recording sending port)', () => {
         const { run } = await replyingRun();
         await cancelBulk((databaseHandle) =>
           service.cancelExpiredWaitingRuns({
+            scope: scope(),
             databaseHandle,
             organizationId: organization.id,
             runIds: [run.id],

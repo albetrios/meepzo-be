@@ -403,7 +403,8 @@
   "broadcastProblems": {
     "messages_missing": "Añade al menos un mensaje.",
     "audience_missing": "Elige quién la recibe: un segmento o condiciones.",
-    "file_not_usable": "Este archivo no está subido o no se puede enviar."
+    "file_not_usable": "Este archivo no está subido o no se puede enviar.",
+    "automation_deleted": "Se eliminó una automatización de estas condiciones. Quítala o elige otra."
   },
   "invalidEmailOrPassword": "Correo o contraseña no válidos",
   "passwordAuthNotEnabled": "Autenticación por contraseña no habilitada",

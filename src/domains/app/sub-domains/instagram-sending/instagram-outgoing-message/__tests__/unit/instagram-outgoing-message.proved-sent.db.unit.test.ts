@@ -99,6 +99,7 @@ describe('InstagramOutgoingMessageService proved sent late (database)', () => {
       scope: scope(),
       callback: (databaseHandle) =>
         recipients.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,

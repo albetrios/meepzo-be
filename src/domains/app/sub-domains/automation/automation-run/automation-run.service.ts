@@ -195,10 +195,14 @@ export interface AutomationRunServiceDependencies {
  *
  * @remarks
  * Notes: the app container passes the broadcasts' `handleChatOpened` (ROUTE row R56); it runs in
- * the run's commit, after the open key is deleted, so its own open-run hold sees the run gone.
+ * the run's commit, after the open key is deleted, so its own open-run hold sees the run gone. It
+ * gets the unit's own scope (the route's request scope or the job's), so a notice it sends — a
+ * broadcast stopped for a missing automation (B-08) — carries who really asked.
  */
 export type AutomationRunEndedHook = (input: {
   databaseHandle: WorkerDatabaseHandle;
+  /** The run's unit's own scope — a route's request scope or a job's scope, never one minted here. */
+  scope: OrganizationPrincipalDatabaseScope;
   organizationId: number;
   channelAccountId: number;
   contactId: number;
@@ -278,20 +282,28 @@ type AutomationRunEndSelection =
  * What {@link AutomationRunService.endRun} works on: the repositories of the caller's unit, the
  * organization, its clock and — for the end hook — the database handle and the run's account.
  */
-interface AutomationRunEndUnit
+interface AutomationRunEndUnitBase
   extends Pick<
     AutomationRunRepositories,
     'runs' | 'runEvents' | 'commentLogs' | 'openKeys' | 'automations'
   > {
-  /** Absent inside a route's own unit that passed none — the end hook is then skipped. */
-  databaseHandle?: WorkerDatabaseHandle | undefined;
   organizationId: number;
   /** The run's account for the end hook of one run; a bulk end reads each run's automation. */
   channelAccountId?: number | undefined;
-  /** For the log line only. */
-  scope?: OrganizationPrincipalDatabaseScope | undefined;
   now: Date;
 }
+
+/**
+ * What {@link AutomationRunService.endRun} works on: with the end hook's handle it must carry the
+ * unit's own scope, which the hook passes on (B-08 — never a scope minted for it); without a handle
+ * (a route's own unit that passed none, a contact's cancel — its reasons never fire the hook) the
+ * hook is skipped and the scope serves the log line only.
+ */
+type AutomationRunEndUnit = AutomationRunEndUnitBase &
+  (
+    | { databaseHandle: WorkerDatabaseHandle; scope: OrganizationPrincipalDatabaseScope }
+    | { databaseHandle?: undefined; scope?: OrganizationPrincipalDatabaseScope | undefined }
+  );
 
 /** A message the engine asks its channel to save (AU35): its step and content by reference. */
 interface AutomationWaitingMessage {
@@ -856,13 +868,14 @@ export class AutomationRunService {
    * broadcast recipients.
    */
   async cancelAutomationOpenRuns({
+    scope,
     organizationId,
     automationId,
     databaseHandle,
   }: AutomationOpenRunCancelInput): Promise<number> {
     const repositories = this.bindRouteRepositories();
     const cancelled = await this.endRun({
-      unit: { ...repositories, databaseHandle, organizationId, now: new Date() },
+      unit: { ...repositories, databaseHandle, scope, organizationId, now: new Date() },
       selection: { kind: 'automation', automationId },
       end: { status: 'cancelled', reason: 'automation_deleted' },
     });
@@ -918,7 +931,6 @@ export class AutomationRunService {
       organizationId,
       contactId,
       reason,
-      databaseHandle,
     });
   }
 
@@ -937,18 +949,21 @@ export class AutomationRunService {
    */
   async cancelExpiredWaitingRuns({
     databaseHandle,
+    scope,
     organizationId,
     runIds,
     waitingSinceBefore,
   }: {
     databaseHandle: WorkerDatabaseHandle;
+    /** The job's organization scope — the end hook passes it on. */
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     runIds: readonly number[];
     waitingSinceBefore: Date;
   }): Promise<number> {
     const repositories = this.bindRepositories(databaseHandle);
     const cancelled = await this.endRun({
-      unit: { ...repositories, organizationId, now: new Date() },
+      unit: { ...repositories, scope, organizationId, now: new Date() },
       selection: { kind: 'expired', runIds, waitingSinceBefore },
       end: { status: 'cancelled', reason: 'wait_expired' },
     });
@@ -976,10 +991,13 @@ export class AutomationRunService {
    */
   async expireWaitingRuns({
     databaseHandle,
+    scope,
     organizationId,
     runs,
   }: {
     databaseHandle: WorkerDatabaseHandle;
+    /** The job's organization scope — the end hook passes it on. */
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     runs: readonly { id: number; startedAt: Date }[];
   }): Promise<number> {
@@ -1005,6 +1023,7 @@ export class AutomationRunService {
       if (run === null) continue;
       const isExpired = await this.expireRun({
         repositories,
+        scope,
         organizationId,
         run,
         waitLimitMilliseconds: AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
@@ -1057,6 +1076,7 @@ export class AutomationRunService {
         });
         return this.expireRunsOfContact({
           repositories,
+          scope,
           organizationId,
           contactId,
           waitLimitMilliseconds,
@@ -1154,12 +1174,14 @@ export class AutomationRunService {
    */
   private async expireRunsOfContact({
     repositories,
+    scope,
     organizationId,
     contactId,
     waitLimitMilliseconds,
     eventOccurredAt,
   }: {
     repositories: AutomationRunRepositories;
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     contactId: number;
     waitLimitMilliseconds: number;
@@ -1175,6 +1197,7 @@ export class AutomationRunService {
     for (const run of runs) {
       const isExpired = await this.expireRun({
         repositories,
+        scope,
         organizationId,
         run,
         waitLimitMilliseconds,
@@ -1192,12 +1215,15 @@ export class AutomationRunService {
    */
   private async expireRun({
     repositories,
+    scope,
     organizationId,
     run,
     waitLimitMilliseconds,
     eventOccurredAt,
   }: {
     repositories: AutomationRunRepositories;
+    /** The unit's own scope (the job's or the route's) — the end hook passes it on. */
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     run: AutomationRunRow;
     waitLimitMilliseconds: number;
@@ -1224,6 +1250,7 @@ export class AutomationRunService {
     await this.endRun({
       unit: {
         ...repositories,
+        scope,
         organizationId,
         channelAccountId: automation?.channel_account_id,
         now: new Date(),
@@ -1364,6 +1391,7 @@ export class AutomationRunService {
           // it happened by the deadline (a late answer is honoured, AU3).
           await this.expireRunsOfContact({
             repositories,
+            scope: input.scope,
             organizationId: account.organizationId,
             contactId: contact.id,
             waitLimitMilliseconds: AUTOMATION_RUN_WAIT_MAX_MILLISECONDS,
@@ -3644,6 +3672,7 @@ export class AutomationRunService {
       if (channelAccountId !== undefined) {
         await this.dependencies.runEndedHook?.({
           databaseHandle: unit.databaseHandle,
+          scope: unit.scope,
           organizationId: unit.organizationId,
           channelAccountId,
           contactId: run.contact_id,
@@ -3685,9 +3714,9 @@ export class AutomationRunService {
     unit: AutomationRunEndUnit;
     ended: readonly AutomationEndedRun[];
   }): Promise<void> {
-    const databaseHandle = unit.databaseHandle;
     const hook = this.dependencies.runEndedHook;
-    if (databaseHandle === undefined || hook === undefined || ended.length === 0) return;
+    if (unit.databaseHandle === undefined || hook === undefined || ended.length === 0) return;
+    const { databaseHandle, scope } = unit;
     const accountOfAutomation = new Map<number, number | null>();
     const told = new Set<string>();
     for (const run of ended) {
@@ -3704,6 +3733,7 @@ export class AutomationRunService {
       told.add(contactKey);
       await hook({
         databaseHandle,
+        scope,
         organizationId: unit.organizationId,
         channelAccountId,
         contactId: run.contact_id,
@@ -3728,19 +3758,21 @@ export class AutomationRunService {
     });
   }
 
-  /** Cancels her open runs with a reason (erase or pause): the lock order, then the cancel. */
+  /**
+   * Cancels her open runs with a reason (erase or pause): the lock order, then the cancel. Its
+   * reasons never fire the end hook, so its unit carries no hook handle (the repositories are
+   * already bound to the caller's handle).
+   */
   private async cancelOpenRunsOfContact({
     repositories,
     organizationId,
     contactId,
     reason,
-    databaseHandle,
   }: {
     repositories: Omit<AutomationRunRepositories, 'databaseHandle'>;
     organizationId: number;
     contactId: number;
     reason: 'contact_deleted' | 'contact_excluded' | 'opted_out';
-    databaseHandle?: WorkerDatabaseHandle | undefined;
   }): Promise<void> {
     await repositories.automations.lockForRunChanges({
       organizationId,
@@ -3750,7 +3782,7 @@ export class AutomationRunService {
       }),
     });
     await this.endRun({
-      unit: { ...repositories, databaseHandle, organizationId, now: new Date() },
+      unit: { ...repositories, organizationId, now: new Date() },
       selection: { kind: 'contact', contactId, reason },
       end: { status: 'cancelled', reason },
     });

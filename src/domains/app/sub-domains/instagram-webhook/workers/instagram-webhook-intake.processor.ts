@@ -1145,6 +1145,7 @@ async function recordBroadcastActivity({
   // after the engine, so a run it just started holds her (an open-run key) and she waits.
   await services.broadcastRecipientService.handleChatOpened({
     databaseHandle,
+    scope: context.scope,
     organizationId,
     channelAccountId: prepared.account.channelAccountId,
     contactId,

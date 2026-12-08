@@ -23,7 +23,9 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
   parent broadcast's numbers moved in the same commit
 - `broadcast-recipient.service.ts` — `BroadcastRecipientService`: the audience piece, the "when her
   chat opens" row, `recordMessageResult`, the skips (her erasure or pause, a cancel's piece) and her
-  first reply
+  first reply; the piece and the "chat opens" row first resolve the conditions' automations through
+  `resolveBroadcastAutomationsOrCancel` — a purged one cancels the broadcast (`automation_gone`)
+  and nothing is added (fix-broadcast-missing-automation)
 - `broadcast-recipient-button-payload.util.ts` — `<brc_…>::<igm_…>`, the payload of a broadcast
   message's buttons and quick replies (§ 7.A.10): built by the channel's broadcast lane at send (R45),
   read by intake's tap (`taps` + 1, the "start automation X" run — R38). A quick-reply tap arrives as a

@@ -160,6 +160,7 @@ describe('BroadcastRecipientService (database)', () => {
 
       const first = await inUnit((databaseHandle) =>
         service.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,
@@ -203,6 +204,7 @@ describe('BroadcastRecipientService (database)', () => {
       // A second build of the same broadcast makes no second row and no second message.
       const again = await inUnit((databaseHandle) =>
         service.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,
@@ -222,6 +224,7 @@ describe('BroadcastRecipientService (database)', () => {
 
       const piece = await inUnit((databaseHandle) =>
         service.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,
@@ -238,6 +241,7 @@ describe('BroadcastRecipientService (database)', () => {
       expect(
         await inUnit((databaseHandle) =>
           service.buildAudiencePiece({
+            scope: scope(),
             databaseHandle,
             broadcastPublicId: cancelled.public_id,
             afterContactPublicId: null,
@@ -256,6 +260,7 @@ describe('BroadcastRecipientService (database)', () => {
       const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
       await inUnit((databaseHandle) =>
         service.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,
@@ -324,6 +329,7 @@ describe('BroadcastRecipientService (database)', () => {
       for (const broadcast of [done, deleted]) {
         await inUnit((databaseHandle) =>
           service.buildAudiencePiece({
+            scope: scope(),
             databaseHandle,
             broadcastPublicId: broadcast.public_id,
             afterContactPublicId: null,
@@ -372,6 +378,7 @@ describe('BroadcastRecipientService (database)', () => {
       recipients = new BroadcastRecipientService({ sendingPorts: { instagram } });
       await inUnit((databaseHandle) =>
         recipients!.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,
@@ -476,6 +483,7 @@ describe('BroadcastRecipientService (database)', () => {
       const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
       await inUnit((databaseHandle) =>
         service.buildAudiencePiece({
+          scope: scope(),
           databaseHandle,
           broadcastPublicId: broadcast.public_id,
           afterContactPublicId: null,

@@ -638,6 +638,44 @@ export class BroadcastRepository {
   }
 
   /**
+   * Cancels a live active broadcast whose conditions name an automation that no longer resolves
+   * (fix-broadcast-missing-automation B-08): `scheduled`, `sending` or `waiting_for_chats` becomes
+   * `cancelled` · `automation_gone`; the end duty then settles what already waits. Answers what its
+   * notice names (the organization's public id, its own, its name and who made it), or `null` when
+   * it moved meanwhile — so only the call that cancelled it tells anyone.
+   */
+  async cancelForAutomationGone({ organizationId, broadcastId }: BroadcastKey): Promise<{
+    organizationPublicId: string;
+    broadcastPublicId: string;
+    name: string;
+    createdByUserId: number | null;
+  } | null> {
+    const rows = await this.db()
+      .update(broadcasts)
+      .set({
+        status: 'cancelled',
+        cancelled_at: sql`now()`,
+        cancel_reason: 'automation_gone',
+        updated_at: broadcastUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          liveBroadcastWhere({ organizationId, broadcastId }),
+          inArray(broadcasts.status, [...BROADCAST_ACTIVE_STATUSES]),
+        ),
+      )
+      .returning({
+        organizationPublicId: sql<string>`(
+          SELECT o.public_id FROM tenancy.organizations o WHERE o.id = ${broadcasts.organization_id}
+        )`,
+        broadcastPublicId: broadcasts.public_id,
+        name: broadcasts.name,
+        createdByUserId: broadcasts.created_by_user_id,
+      });
+    return rows[0] ?? null;
+  }
+
+  /**
    * `sending` broadcasts whose audience build stalled (fix-dm-engine-hardening R12, BC1, WC-11;
    * `idx_broadcasts_audience_resume`): no "built" mark, and the last piece — or the start, before
    * any — older than `resumeAfterSeconds` on the database clock (K13); live, of an organization not

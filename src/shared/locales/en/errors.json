@@ -403,7 +403,8 @@
   "broadcastProblems": {
     "messages_missing": "Add at least one message.",
     "audience_missing": "Choose who gets it: a segment or conditions.",
-    "file_not_usable": "This file is not uploaded or cannot be sent."
+    "file_not_usable": "This file is not uploaded or cannot be sent.",
+    "automation_deleted": "An automation in these conditions was deleted. Remove it or pick another."
   },
   "invalidEmailOrPassword": "Invalid email or password",
   "passwordAuthNotEnabled": "Password auth not enabled",

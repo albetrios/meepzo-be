@@ -468,6 +468,35 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       expect(errorOf(noAudience).errors?.map((item) => item.field)).toEqual(['audience']);
     });
 
+    it('refuses the send with 422 broadcast_incomplete naming conditions when a condition names a deleted automation (B-08)', async () => {
+      const automation = await insertAutomation({
+        organizationId: team.organization.id,
+        instagramAccountId: account.id,
+        status: 'live',
+        steps: completeAutomationSteps(),
+      });
+      const draft = await createBroadcast({
+        messages: [TEXT_MESSAGE],
+        conditions: {
+          op: 'and',
+          items: [{ field: 'automation', automation_id: automation.public_id, state: 'never' }],
+        },
+      });
+      // Deleted after the draft was saved (its runs stay, so the draft save allowed it).
+      await operatorQuery`UPDATE app.automations SET deleted_at = now() WHERE id = ${automation.id}`;
+      const refused = await send(draft.id);
+      expect(refused.statusCode).toBe(422);
+      expect(errorOf(refused).reason).toBe('broadcast_incomplete');
+      expect(errorOf(refused).errors).toEqual([
+        expect.objectContaining({ field: 'conditions', reason: 'automation_deleted' }),
+      ]);
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
+    });
+
     it('refuses the send on a broken account and at the month limit with 409', async () => {
       const broadcast = await createCompleteDraft();
       await operatorQuery`

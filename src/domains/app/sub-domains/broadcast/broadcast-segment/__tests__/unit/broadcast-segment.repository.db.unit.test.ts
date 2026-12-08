@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '@/infrastructure/database/connection.js';
@@ -15,6 +16,7 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import {
   insertAutomationCommentLog,
@@ -22,6 +24,8 @@ import {
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /** A time `milliseconds` ago. */
@@ -253,5 +257,40 @@ describe('BroadcastSegmentRepository audience (database)', () => {
       automationPublicIds: [automationPublicId, foreign.public_id],
     });
     expect([...found.keys()]).toEqual([automationPublicId]);
+  });
+
+  it('throws on an automation id the resolved map does not hold — never automation 0 (B-08)', async () => {
+    const missing = generatePublicId('automation');
+    await expect(
+      count(only({ field: 'automation', automation_id: missing, state: 'never' })),
+    ).rejects.toThrow(missing);
+    await expect(
+      count(only({ field: 'automation', automation_id: missing, state: 'started' })),
+    ).rejects.toThrow(missing);
+    await expect(
+      count(only({ field: 'came_in', via: 'first_automation', value: missing })),
+    ).rejects.toThrow(missing);
+  });
+
+  it('resolves only live automations when asked to (Send, B-08 P-D11), deleted ones by default', async () => {
+    const deleted = await insertAutomation({ organizationId, instagramAccountId });
+    await getOperatorDatabase()
+      .update(automations)
+      .set({ deleted_at: new Date() })
+      .where(eq(automations.id, deleted.id));
+    const publicIds = [automationPublicId, deleted.public_id];
+    const byDefault = await repository.findAccountAutomationIds({
+      organizationId,
+      channelAccountId,
+      automationPublicIds: publicIds,
+    });
+    expect([...byDefault.keys()].sort()).toEqual([...publicIds].sort());
+    const liveOnly = await repository.findAccountAutomationIds({
+      organizationId,
+      channelAccountId,
+      automationPublicIds: publicIds,
+      liveOnly: true,
+    });
+    expect([...liveOnly.keys()]).toEqual([automationPublicId]);
   });
 });

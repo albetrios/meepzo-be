@@ -178,6 +178,7 @@ describe('broadcast duties (database)', () => {
     });
     await inUnit((databaseHandle) =>
       recipientService.buildAudiencePiece({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
         databaseHandle,
         broadcastPublicId: broadcast.public_id,
         afterContactPublicId: null,
@@ -281,6 +282,7 @@ describe('broadcast duties (database)', () => {
     });
     await inUnit((databaseHandle) =>
       recipientService.buildAudiencePiece({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
         databaseHandle,
         broadcastPublicId: sending.public_id,
         afterContactPublicId: null,
@@ -420,6 +422,7 @@ describe('broadcast duties (database)', () => {
     const opened = (contactId: number, isOwnerChatting = false) =>
       inUnit((databaseHandle) =>
         recipientService.handleChatOpened({
+          scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
           databaseHandle,
           organizationId: organization.id,
           channelAccountId: account.channel_account_id,

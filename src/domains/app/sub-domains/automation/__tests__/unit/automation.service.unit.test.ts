@@ -426,6 +426,8 @@ describe('AutomationService.deleteAutomation (route 31)', () => {
 
     expect(order).toEqual(['first', 'second']);
     expect(first).toHaveBeenCalledWith({
+      // The delete route's own request scope, passed on to the run end's hook (B-08).
+      scope,
       organizationId: ORGANIZATION_ID,
       automationId: 11,
       databaseHandle: expect.anything(),

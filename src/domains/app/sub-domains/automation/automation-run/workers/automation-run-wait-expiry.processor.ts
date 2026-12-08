@@ -1,4 +1,6 @@
 import { captureException } from '@/infrastructure/observability/sentry/sentry.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import { runDueDateQueue } from '@/infrastructure/queue/worker-runtime/due-date-queue.util.js';
 import type {
   RepairDutyContext,
@@ -30,6 +32,8 @@ import { AUTOMATION_RUN_WAIT_EXPIRY_BATCH } from './automation-run-wait-expiry.c
 export interface AutomationRunWaitExpiryService {
   cancelExpiredWaitingRuns(options: {
     databaseHandle: WorkerDatabaseHandle;
+    /** The job's organization scope — the run end's hook passes it on (B-08). */
+    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
     runIds: readonly number[];
     waitingSinceBefore: Date;
@@ -109,7 +113,13 @@ export async function runAutomationRunWaitExpiryDuty({
         runOrganizationScopedWorkerJob({
           job: { organizationPublicId },
           processor: (databaseHandle) =>
-            runService.expireWaitingRuns({ databaseHandle, organizationId, runs }),
+            runService.expireWaitingRuns({
+              databaseHandle,
+              // The job's own scope, as the context above opened it — the end hook passes it on.
+              scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+              organizationId,
+              runs,
+            }),
         }),
       );
     },
@@ -182,6 +192,7 @@ export async function runAutomationRunWaitExpiryJob({
         processor: (databaseHandle) =>
           runService.cancelExpiredWaitingRuns({
             databaseHandle,
+            scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
             organizationId: group.organizationId,
             runIds: group.rowIds,
             waitingSinceBefore,

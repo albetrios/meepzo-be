@@ -62,11 +62,18 @@ export const BROADCAST_STATUS_BY_MODE: Readonly<Record<BroadcastMode, BroadcastS
 };
 
 /**
- * Why a broadcast was cancelled (BC9, BC11): the owner, a move down (6's plan-change task), or its
+ * Why a broadcast was cancelled (BC9, BC11): the owner, a move down (6's plan-change task), its
  * organization no longer active — suspended, archived or being erased (fix-dm-engine-hardening R12,
- * K12, BC5: the resume and end duties).
+ * K12, BC5: the resume and end duties) — or an automation its conditions name no longer there
+ * (purged after its deletion: the audience build, the "when her chat opens" match and the matched
+ * count — fix-broadcast-missing-automation B-08).
  */
-export const BROADCAST_CANCEL_REASONS = ['owner', 'plan_feature_off', 'organization_off'] as const;
+export const BROADCAST_CANCEL_REASONS = [
+  'owner',
+  'plan_feature_off',
+  'organization_off',
+  'automation_gone',
+] as const;
 
 /**
  * How long a `sending` broadcast's last audience piece (or its start) may be old before the resume

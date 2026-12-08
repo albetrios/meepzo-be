@@ -98,12 +98,15 @@ describe('runAutomationRunWaitExpiryJob', () => {
     ]);
     expect(cancelExpiredWaitingRuns).toHaveBeenNthCalledWith(1, {
       databaseHandle: HANDLE,
+      // Each organization's own job scope, passed on to the run end's hook (B-08).
+      scope: expect.objectContaining({ organizationPublicId: 'org_a' }),
       organizationId: 10,
       runIds: [1, 3],
       waitingSinceBefore: CUTOFF,
     });
     expect(cancelExpiredWaitingRuns).toHaveBeenNthCalledWith(2, {
       databaseHandle: HANDLE,
+      scope: expect.objectContaining({ organizationPublicId: 'org_b' }),
       organizationId: 20,
       runIds: [2],
       waitingSinceBefore: CUTOFF,

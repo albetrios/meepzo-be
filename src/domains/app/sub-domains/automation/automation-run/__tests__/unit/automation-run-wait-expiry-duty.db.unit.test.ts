@@ -353,6 +353,7 @@ describe('the 7-day expiry duty and endRun (database)', () => {
         scope: scope(),
         callback: (databaseHandle) =>
           service.cancelAutomationOpenRuns({
+            scope: scope(),
             organizationId: organization.id,
             automationId: automation.id,
             databaseHandle,
@@ -372,6 +373,7 @@ describe('the 7-day expiry duty and endRun (database)', () => {
         scope: scope(),
         callback: (databaseHandle) =>
           service.cancelAutomationOpenRuns({
+            scope: scope(),
             organizationId: organization.id,
             automationId: other.id,
             databaseHandle,

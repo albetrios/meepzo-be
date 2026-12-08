@@ -208,6 +208,7 @@ src/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── broadcast-audience.processor.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-missing-automation.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-recipient-split.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-recipient.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-recipient.service.db.unit.test.ts
@@ -260,6 +261,7 @@ src/
     │   │   │   │   ├── broadcast-audience-resume.processor.ts
     │   │   │   │   ├── broadcast-end.processor.ts
     │   │   │   │   └── broadcast-start.processor.ts
+    │   │   │   ├── broadcast-automation-check.service.ts
     │   │   │   ├── broadcast.constants.ts
     │   │   │   ├── broadcast.controller.ts
     │   │   │   ├── broadcast.dto.ts

@@ -1,3 +1,4 @@
+import { resolveBroadcastAutomationsOrCancel } from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
 import {
   type OrganizationPrincipalDatabaseScope,
   withAppDatabaseContext,
@@ -497,8 +498,10 @@ export class BroadcastService {
    *
    * @remarks
    * Algorithm: a unit in the job's scope reads the broadcast (gone, or no longer
-   * `waiting_for_chats` → nothing) and its tree's automations (one no longer the account's →
-   * nothing); a second unit counts under the background count's 30 s statement timeout and sets
+   * `waiting_for_chats` → nothing) and its tree's automations through
+   * `resolveBroadcastAutomationsOrCancel` (one no longer there → the broadcast `cancelled` ·
+   * `automation_gone`, its people told, nothing counted — fix-broadcast-missing-automation B-08); a
+   * second unit counts under the background count's 30 s statement timeout and sets
    * `matched` only while the broadcast still waits for chats. Answers the number set, or `null`.
    * Failure modes: a count past 30 s is logged and answers `null` (`matched` stays 0); other database
    * errors propagate. Side effects: `matched`.
@@ -529,13 +532,15 @@ export class BroadcastService {
             return null;
           }
           const conditions = broadcast.conditions;
-          const publicIds = segmentAutomationPublicIds(conditions);
-          const automationIds = await this.segmentRepository.findAccountAutomationIds({
+          // An automation it names is gone: cancelled and told, nothing counted (B-08, P-D13).
+          const automationIds = await resolveBroadcastAutomationsOrCancel({
+            scope,
             organizationId: organization.id,
             channelAccountId: broadcast.channel_account_id,
-            automationPublicIds: publicIds,
+            broadcastId: broadcast.id,
+            conditions,
           });
-          if (publicIds.some((publicId) => !automationIds.has(publicId))) return null;
+          if (automationIds === null) return null;
           const count = await this.segmentRepository.countAudience({
             organizationId: organization.id,
             channelAccountId: broadcast.channel_account_id,
@@ -731,8 +736,10 @@ export class BroadcastService {
   }
 
   /**
-   * The draft's completeness at send (BC10): 1–3 messages, a live audience, every file usable — else
-   * `422 broadcast_incomplete` with `errors[]`; answers the copy of its conditions.
+   * The draft's completeness at send (BC10): 1–3 messages, a live audience whose conditions name
+   * only live automations (a deleted one is refused like a missing one — fix-broadcast-missing-automation
+   * B-08), every file usable — else `422 broadcast_incomplete` with `errors[]`; answers the copy of
+   * its conditions.
    */
   private async requireCompleteDraft({
     scope,
@@ -775,6 +782,18 @@ export class BroadcastService {
         field: 'audience',
         reason: 'missing',
         messageKey: 'errors:broadcastProblems.audience_missing',
+      });
+    } else if (
+      !(await this.areConditionAutomationsLive({
+        organizationId: locked.organization_id,
+        channelAccountId: locked.channel_account_id,
+        conditions,
+      }))
+    ) {
+      items.push({
+        field: 'conditions',
+        reason: 'automation_deleted',
+        messageKey: 'errors:broadcastProblems.automation_deleted',
       });
     }
     if (items.length > 0 || conditions === null) {
@@ -871,6 +890,31 @@ export class BroadcastService {
         messageKey: 'errors:validation.segmentConditionsForeignId',
       });
     }
+  }
+
+  /**
+   * Whether every automation the conditions name is a live (not deleted) automation of the account —
+   * Send's check (fix-broadcast-missing-automation B-08). A draft may keep a deleted one (its runs
+   * stay, BC12); the send refuses it, so no audience is built against an automation that can be
+   * purged before the build.
+   */
+  private async areConditionAutomationsLive({
+    organizationId,
+    channelAccountId,
+    conditions,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    conditions: SegmentConditions;
+  }): Promise<boolean> {
+    const publicIds = segmentAutomationPublicIds(conditions);
+    const live = await this.segmentRepository.findAccountAutomationIds({
+      organizationId,
+      channelAccountId,
+      automationPublicIds: publicIds,
+      liveOnly: true,
+    });
+    return publicIds.every((publicId) => live.has(publicId));
   }
 
   /** The acting user's internal id, or `null` for an API key. */

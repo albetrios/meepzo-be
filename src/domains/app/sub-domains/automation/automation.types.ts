@@ -205,6 +205,8 @@ export interface AutomationDeleteReason {
  * delete's transaction.
  */
 export interface AutomationOpenRunCancelInput {
+  /** The delete route's own request scope — the run end's hook passes it on (B-08). */
+  scope: OrganizationPrincipalDatabaseScope;
   organizationId: number;
   automationId: number;
   /** The delete's own handle — the run end's hook writes on it (fix-dm-engine-hardening AU1). */

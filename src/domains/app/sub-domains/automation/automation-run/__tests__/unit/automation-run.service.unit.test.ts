@@ -301,6 +301,7 @@ describe('AutomationRunService', () => {
       runs.cancelOpenRunsOfAutomation.mockResolvedValueOnce([endedRun(1), endedRun(2)]);
 
       const cancelled = await service.cancelAutomationOpenRuns({
+        scope: scope,
         organizationId: ORGANIZATION_ID,
         automationId: 3,
       });
@@ -331,6 +332,7 @@ describe('AutomationRunService', () => {
 
       expect(
         await service.cancelAutomationOpenRuns({
+          scope: scope,
           organizationId: ORGANIZATION_ID,
           automationId: 3,
         }),
@@ -392,6 +394,7 @@ describe('AutomationRunService', () => {
       const cutoff = new Date('2026-11-13T09:00:00.000Z');
 
       const cancelled = await service.cancelExpiredWaitingRuns({
+        scope: scope,
         databaseHandle,
         organizationId: ORGANIZATION_ID,
         runIds: [5, 6],

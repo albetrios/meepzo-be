@@ -193,6 +193,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   thrown while that upload step prepares the file (a database read or write, the file lookup, a non-Meta upload
   error) is a sure "not sent" — the message is settled `never_connected` at once, back to `waiting` with its counts
   given back, never left `sending` for the repair to call `unknown` (fix-never-connected-retry-and-attachment-claim).
+  Either way, an upload Meta refuses with a stop answer (613 `too_fast`, 190 `login_expired`, …) starts the same stop
+  a refused DM starts: the outcome is decided once and its stop applied, the message back to `waiting` with no try used;
+  an upload that never reached Meta (`never_connected`) waits as a sure "not sent", no try; any other refusal is
+  `attachment`, a used try of 3 (fix-attachment-upload-stop).
 - **Sending fairness** (fix-dm-engine-hardening R17 § 6 SN6–SN10, SN13, R18 K5, K8; all behind
   `FAIR_SENDING_ENABLED`, read at call time; numbers in `FAIR_SENDING_SETTINGS`): **admission before enqueue** — a fast
   ticket refused for want of a place (`fast_busy`) finishes and leaves its message `waiting` (parked, no 500 ms loop);

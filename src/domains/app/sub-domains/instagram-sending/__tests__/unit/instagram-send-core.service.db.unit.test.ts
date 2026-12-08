@@ -11,6 +11,7 @@ import {
   META_GRAPH_BASE_URL,
   sendInstagramMessage,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
+import { MetaGraphApiError } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-error.util.js';
 import type { MetaUsageDecision } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph-usage.util.js';
 import {
   insertContact,
@@ -235,6 +236,20 @@ describe('InstagramSendCoreService (database)', () => {
       scope: scope(),
       context,
     });
+  }
+
+  /** The slow lane's plug composing every DM with a file (`upl_aaaaaaaaaaaaaaaaaaaaa`). */
+  function slowRulesWithFile(): InstagramSendLaneRules {
+    const slow = rulesOf('slow');
+    return {
+      ...slow,
+      composeMessage: async (input) => {
+        const composed = await slow.composeMessage(input);
+        return composed.kind === 'send'
+          ? { ...composed, uploadPublicId: 'upl_aaaaaaaaaaaaaaaaaaaaa' }
+          : composed;
+      },
+    };
   }
 
   function metaAnswers(
@@ -568,16 +583,7 @@ describe('InstagramSendCoreService (database)', () => {
       calls: () => number;
     } {
       let calls = 0;
-      const slow = rulesOf('slow');
-      const withFile: InstagramSendLaneRules = {
-        ...slow,
-        composeMessage: async (input) => {
-          const composed = await slow.composeMessage(input);
-          return composed.kind === 'send'
-            ? { ...composed, uploadPublicId: 'upl_aaaaaaaaaaaaaaaaaaaaa' }
-            : composed;
-        },
-      };
+      const withFile = slowRulesWithFile();
       const built = buildCore({
         attachmentService: {
           findOrUploadAttachment: async () => {
@@ -669,6 +675,98 @@ describe('InstagramSendCoreService (database)', () => {
         },
       });
     });
+  });
+
+  /**
+   * fix-attachment-upload-stop — Meta refusing the file's upload with a stop answer starts the same
+   * stop as a refused DM, with the fence on (file prepared before the claim) and off (after it).
+   */
+  describe('an upload Meta refuses with a stop answer', () => {
+    /** Meta's refusal of the upload, with its Graph code. */
+    function uploadRefusal({ code, httpStatus }: { code: number; httpStatus: number }) {
+      return new MetaGraphApiError({
+        errorClass: code === 190 ? 'auth' : 'refused',
+        category: 'http_4xx',
+        httpStatus,
+        details: { code, subcode: null, type: 'OAuthException', fbtraceId: null },
+        fallbackMessage: 'the upload was refused',
+      });
+    }
+
+    /** The core whose slow lane sends a file Meta's upload refuses with `refusal`; no DM call is made. */
+    function coreWithRefusedUpload(refusal: MetaGraphApiError): InstagramSendCoreService {
+      return buildCore({
+        attachmentService: {
+          findOrUploadAttachment: async () => ({ status: 'upload_failed', error: refusal }),
+          forgetAttachment: async () => true,
+        },
+        laneRules: { slow: slowRulesWithFile(), reply: rulesOf('reply'), fast: rulesOf('fast') },
+      });
+    }
+
+    for (const isFenceOn of [true, false]) {
+      const fence = isFenceOn ? 'fence on' : 'fence off';
+
+      it(`too fast (613) on the upload stops the slow and the broadcast lane; the message waits, no try used (${fence}, AC-1, AC-3)`, async () => {
+        await withHardeningFlags({
+          isOn: isFenceOn,
+          run: async () => {
+            await waitingOpeningMessage();
+            const meta = metaAnswers(200, { message_id: 'mid.never' });
+            core = coreWithRefusedUpload(uploadRefusal({ code: 613, httpStatus: 400 }));
+            await turn('slow');
+            expect(meta.isDone()).toBe(false);
+            expect((await laneRow(account, 'slow')).stop_reason).toBe('too_fast');
+            expect((await laneRow(account, 'broadcast')).stop_reason).toBe('too_fast');
+            expect((await laneRow(account, 'reply')).stop_reason).toBeNull();
+            expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+              status: 'waiting',
+              tries: 0,
+            });
+            expect(await monthUsed()).toBe(0);
+          },
+        });
+      });
+
+      it(`login expired (190) on the upload breaks the connection (${fence}, AC-2, AC-3)`, async () => {
+        await withHardeningFlags({
+          isOn: isFenceOn,
+          run: async () => {
+            await waitingOpeningMessage();
+            core = coreWithRefusedUpload(uploadRefusal({ code: 190, httpStatus: 401 }));
+            await turn('slow');
+            expect(breaks).toHaveLength(1);
+            expect(breaks[0]).toMatchObject({
+              kind: 'connection',
+              input: { channelConnection: { organizationId: organization.id } },
+            });
+            expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+              status: 'waiting',
+              tries: 0,
+            });
+          },
+        });
+      });
+
+      it(`a plain upload refusal (100) still uses a try and starts no stop (${fence}, AC-4)`, async () => {
+        await withHardeningFlags({
+          isOn: isFenceOn,
+          run: async () => {
+            await waitingOpeningMessage();
+            core = coreWithRefusedUpload(uploadRefusal({ code: 100, httpStatus: 400 }));
+            await turn('slow');
+            expect((await laneRow(account, 'slow')).stop_reason).toBeNull();
+            expect(breaks).toHaveLength(0);
+            expect((await readInstagramOutgoingMessages(organization.id))[0]).toMatchObject({
+              status: 'waiting',
+              tries: 1,
+            });
+            const [attempt] = await readInstagramSendAttempts(organization.id);
+            expect(attempt?.result_group).toBe('attachment');
+          },
+        });
+      });
+    }
   });
 
   it('a block on the slow lane stops the account, not its sister; a passed test the next day ends it at half speed (AC-17.10)', async () => {

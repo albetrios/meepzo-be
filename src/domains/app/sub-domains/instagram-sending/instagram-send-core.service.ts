@@ -1582,6 +1582,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
    * what a given-back outcome returns: the count group and the quota period the claim counted in (D42).
    * Without a prepared file (the unfenced send) the file is prepared here, and an error doing so is
    * settled as a sure "not sent" ({@link resolveAttachmentAfterClaim}) — never left `sending`.
+   * A file that is not ready settles with one outcome, decided once as for the DM call: its own,
+   * else {@link decideOutcome} on its reading — so an upload Meta refuses with a stop answer (613
+   * `too_fast`, 190 `login_expired`, …) starts that stop ({@link applyStops}), no try used
+   * (fix-attachment-upload-stop).
    */
   private async sendClaimed({
     target,
@@ -1677,11 +1681,16 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
         message,
       }));
     if (file.kind !== 'ready') {
-      const result = await settle({ reading: file.reading, outcome: file.outcome });
+      // Decided once, as for the DM call: the stop a refused upload answers starts too
+      // (fix-attachment-upload-stop U-D1).
+      const outcome =
+        file.outcome ??
+        (await this.decideOutcome({ target, message, reading: file.reading, context }));
+      const result = await settle({ reading: file.reading, outcome });
       await this.applyStops({
         target,
         access,
-        outcome: file.outcome ?? null,
+        outcome,
         reading: file.reading,
         callError: file.error,
         context,
@@ -2093,8 +2102,9 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   /**
    * The message's file uploaded once per account (6.C, SN20): ready with its id — or the reading and
    * outcome of why not: an unusable file `failed` · `attachment_failed` (not counted); a held account
-   * or Meta's usage → back to `waiting` (no try); a refused upload → its group (a stop is a stop,
-   * else a used try of 3).
+   * or Meta's usage → back to `waiting` (no try); a refused upload → its group and no outcome, so
+   * {@link sendClaimed} decides it (a stop is a stop and starts; `never_connected` — an open circuit,
+   * a refused connection — a sure "not sent", no try; else `attachment`, a used try of 3).
    */
   private async resolveAttachment({
     target,

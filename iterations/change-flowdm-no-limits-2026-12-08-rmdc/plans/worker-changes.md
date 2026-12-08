@@ -1,0 +1,46 @@
+# Worker changes — change-flowdm-no-limits-2026-12-08-rmdc
+
+Iteration `change-flowdm-no-limits-2026-12-08-rmdc` · MODE initial (Baseline none) · Intake `brief`,
+hash `2b4577f1a75b` · 2026-12-08 · **release 1 of 2** (D12).
+
+Everything that happens without a user. WHAT, never HOW: kickoff names the queues, jobs and workers and
+records them in `AS-BUILT.md`. The rules all background work follows are in
+[`requirements/background.md`](requirements/background.md).
+
+| Change | Count |
+| --- | --- |
+| NEW (one-off, after the release-1 deploy) | 1 |
+| CHANGED | 7 |
+| REMOVED | 4 |
+
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | REMOVED | tell the automation editors the workspace reached 80 % / 100 % of its monthly DMs | after a send that crossed the line | notifications | — | — (was: the automation editors, in-app + email) | `background.month-notices-removed` | `BRIEF.md:12`; D7 |
+| WC-2 | REMOVED | backup check for the month notices WC-1 missed | every minute (no longer scheduled) | notifications | work already queued at the deploy ends without doing anything (release 1 only) | — | `background.month-notices-removed` | D7, D34 |
+| WC-3 | CHANGED | claim a send (every DM, every lane: fast, slow, reply, broadcast) | each send | the monthly DM count | unchanged (retried) | nobody | `operations.send-never-blocked-by-month` | `BRIEF.md:12` |
+| WC-4 | CHANGED — kept in release 1 only | wake lanes that the month limit stopped | every minute | send stops, lanes | retried; safe to repeat (a lane already running is skipped) | nobody | `background.month-wake-drains` | D14 |
+| WC-5 | CHANGED | apply a plan change to the workspace's accounts | when the plan changes (up, down, ends, trial ends) | account stops, lanes | retried; safe to repeat | nobody | `operations.change-plan-no-picker` | `BRIEF.md:19`; D13 |
+| WC-6 | CHANGED | repair stops that should have been lifted (plan-stop backup); in release 1 it also releases the accounts the old account cap holds | every 15 minutes (unchanged) | account stops, lanes | retried; safe to repeat (one task per organization per run) | nobody (accounts simply resume) | `background.held-accounts-released` | D14, D27 |
+| WC-7 | CHANGED | give up on a send waiting more than 7 days | when a send has waited 7 days (unchanged) | waiting sends | retried | the owner-problem email when due (unchanged) | `data.history-values-kept` | D21 |
+| WC-8 | CHANGED | the weekly summary | weekly (unchanged) | notifications | retried; never doubled (unchanged) | members who opted in | `notifications.direct-message-limit-kind-removed` | D7, D9 |
+| WC-9 | REMOVED | sync the member count to Stripe as seats | after a member joins, leaves, is restored | Stripe subscription quantity | — | — | `background.seat-sync-removed` | `BRIEF.md:29`; D15 |
+| WC-10 | REMOVED | hourly seat reconcile (already switched off) | hourly | Stripe subscription quantity | — | — | `background.seat-sync-removed` | D15 |
+| WC-11 | CHANGED | the plan-state check (trial ending, grace ended, retired plan) | every 15 minutes (unchanged) | subscriptions, notifications | retried; never doubled (unchanged) | holders of subscription · manage (unchanged) | `background.trial-end-kept` | D6, D22 |
+| WC-13 | NEW — one-off | set every Stripe subscription billed for more than one seat to one seat, no proration | once, after the release-1 deploy (operations runs it, after a dry run) | Stripe subscription quantity | stops on the first failure and reports it; safe to run again (a subscription at 1 is skipped) | operations (a report: subscription, old quantity, new quantity); Finance decides any credit | `background.stripe-quantity-reset` | D15 |
+
+Kept unchanged in release 1 (D6): the end of a running trial from Stripe — the move to Free, the
+trial-ending reminder 3 days and 1 day before — and the trial's plan change. Release 2 removes them.
+
+## Before → after
+
+| # | Background work | What changes | Before | After | Why |
+| --- | --- | --- | --- | --- | --- |
+| WC-3 | claim a send | refusal, lock, stop | refused at the monthly limit (holding the lane until the month turns), a short month lock, and the whole workspace stopped as `plan_limit` | counted, never refused or stopped for the month | `BRIEF.md:12` |
+| WC-4 | the month wake | purpose, timing | lifts `plan_limit` stops when the month turns | lifts every remaining `plan_limit` stop at once (to drain what release 1 leaves); removed in release 2 | D12, D14 |
+| WC-5 | apply a plan change | which accounts stop | a move down keeps the accounts the owner picked (up to the new cap) and stops the rest as `plan_downgrade`; a plan at its month limit stops as `plan_limit` | the plan's stop (if any) applies to every account alike; no pick, no `plan_downgrade`, no `plan_limit`; an old queued task with kept accounts is accepted and its list ignored | D13 |
+| WC-6 | plan-stop repair | stops it repairs | `plan_ended` and `plan_limit` | release 1: `plan_ended` and `plan_downgrade` (the held accounts are released within 15 minutes of the deploy); release 2: `plan_ended` only | D12, D14, D27 |
+| WC-7 | 7-day send expiry | reason written | `plan_limit` for a send the month limit held | never `plan_limit` | D21 |
+| WC-8 | weekly summary | the DM line | "N of LIMIT DMs this month" | "N DMs this month so far" | D7, D9 |
+| WC-11 | plan-state check | retired-plan move down | could trim accounts to the new cap | never trims accounts | D13 |
+
+WC-12 (a one-off release of held accounts and lanes) was retired in planning: WC-4 and WC-6 do it (D27).

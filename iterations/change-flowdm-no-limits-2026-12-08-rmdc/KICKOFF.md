@@ -161,7 +161,7 @@ Every identifier, the feature that uses it and the ROUTE row that reaches it. Fi
 
 ## 7. Open AMBER items
 
-Safe defaults the user did not object to; each can still be changed at the approval.
+Safe defaults the user did not object to. **All confirmed at the approval (D35)**: D26 release 2, D27 the existing sweeps, the rest as written.
 
 | # | Default |
 | --- | --- |

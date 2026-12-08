@@ -1,5 +1,7 @@
 # FlowDM API — final routes, sub-domain by sub-domain (change-flowdm-no-limits, release 1)
 
+**Route review final — 2026-12-08.** Every sub-domain is confirmed (D35); the build follows these routes.
+
 Started on branch `change/flowdm-no-limits` from `main` 5a3cd47, 2026-12-08. Release **1 of 2** (D12).
 B1 adds no table, no column and no route; it removes limits, a trial, seats and one route. Most
 sections therefore say "None" or "No change".
@@ -18,19 +20,19 @@ folder (D10: minimal edits allowed, each listed as a code change).
 
 | # | Sub-domain | Folder (`src/domains/…`) | Paths | Routes changed | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Plan | `billing/sub-domains/plan/` | `/billing/plans` | 2 | — | **rev 1 — awaiting your OK** |
-| 2 | Entitlement | `billing/sub-domains/entitlement/` | `/billing/entitlements`, `/billing/entitlement-overrides`, the organization context (`/auth/me/context`, `/auth/switch-to-*`) | 6 | 1 | **rev 1 — awaiting your OK** |
-| 3 | Subscription | `billing/sub-domains/subscription/` | `/billing/subscriptions` (+ `change-plan`, `cancel`, `resume`) | 6 | 1, 2 | **rev 1 — awaiting your OK** |
-| 4 | Stripe webhook | `billing/sub-domains/stripe-webhook/` | `/billing/webhook` (Stripe-sent) | 1 | 3 | **rev 1 — awaiting your OK** |
-| 5 | Membership | `tenancy/sub-domains/membership/` | `/tenancy/organization/memberships` (+ `restore`, `invitation/resend`), `/tenancy/membership-invitations` (`accept`, `decline`) | 6 | 2, 3 | **rev 1 — awaiting your OK** |
-| 6 | Organization (audit log) | `tenancy/sub-domains/organization/` | `/tenancy/organization/audit-logs` | 0 (release 2) | 2 | **rev 1 — awaiting your OK** |
-| 7 | Channel account (Dev A) | `app/sub-domains/channel-account/` | `/app/social/channel-accounts` (+ `pause`, `resume`, `capabilities`; `activate` removed) | 5 + 1 removed | 2, 3 | **rev 1 — awaiting your OK** |
-| 8 | Channel connection (Dev A) | `app/sub-domains/channel-connection/` | `/app/social/channel-connections` (+ `accounts`, `callback`, `shared-assets`, `connect-options`) | 4 | 2, 7 | **rev 1 — awaiting your OK** |
-| 9 | Instagram sending (Dev A) | `app/sub-domains/instagram-sending/` | `/app/social/instagram/accounts/{channel_account_id}/sending-status`, `/app/usage` | 2 | 2, 7 | **rev 1 — awaiting your OK** |
-| 10 | Automation (Dev A) | `app/sub-domains/automation/` (+ `automation-outcome/`) | `/app/automations/{automation_id}/go-live`, `…/failed-messages/retry` | 2 | 2, 9 | **rev 1 — awaiting your OK** |
-| 11 | Broadcast | `app/sub-domains/broadcast/` | `/app/broadcasts/{broadcast_id}/send` | 1 | 2, 9 | **rev 1 — awaiting your OK** |
-| 12 | Contact | `app/sub-domains/contact/` | `/app/contacts/{contact_id}/failed-messages/retry` | 1 | 2, 9 | **rev 1 — awaiting your OK** |
-| 13 | Notification (Dev A) | `notify/sub-domains/notification/` + `src/shared/constants/notification.constants.ts` | `/users/me/notification-preferences` | 2 | 9 | **rev 1 — awaiting your OK** |
+| 1 | Plan | `billing/sub-domains/plan/` | `/billing/plans` | 2 | — | **final (rev 1, confirmed 2026-12-08)** |
+| 2 | Entitlement | `billing/sub-domains/entitlement/` | `/billing/entitlements`, `/billing/entitlement-overrides`, the organization context (`/auth/me/context`, `/auth/switch-to-*`) | 6 | 1 | **final (rev 1, confirmed 2026-12-08)** |
+| 3 | Subscription | `billing/sub-domains/subscription/` | `/billing/subscriptions` (+ `change-plan`, `cancel`, `resume`) | 6 | 1, 2 | **final (rev 1, confirmed 2026-12-08)** |
+| 4 | Stripe webhook | `billing/sub-domains/stripe-webhook/` | `/billing/webhook` (Stripe-sent) | 1 | 3 | **final (rev 1, confirmed 2026-12-08)** |
+| 5 | Membership | `tenancy/sub-domains/membership/` | `/tenancy/organization/memberships` (+ `restore`, `invitation/resend`), `/tenancy/membership-invitations` (`accept`, `decline`) | 6 | 2, 3 | **final (rev 1, confirmed 2026-12-08)** |
+| 6 | Organization (audit log) | `tenancy/sub-domains/organization/` | `/tenancy/organization/audit-logs` | 0 (release 2) | 2 | **final (rev 1, confirmed 2026-12-08)** |
+| 7 | Channel account (Dev A) | `app/sub-domains/channel-account/` | `/app/social/channel-accounts` (+ `pause`, `resume`, `capabilities`; `activate` removed) | 5 + 1 removed | 2, 3 | **final (rev 1, confirmed 2026-12-08)** |
+| 8 | Channel connection (Dev A) | `app/sub-domains/channel-connection/` | `/app/social/channel-connections` (+ `accounts`, `callback`, `shared-assets`, `connect-options`) | 4 | 2, 7 | **final (rev 1, confirmed 2026-12-08)** |
+| 9 | Instagram sending (Dev A) | `app/sub-domains/instagram-sending/` | `/app/social/instagram/accounts/{channel_account_id}/sending-status`, `/app/usage` | 2 | 2, 7 | **final (rev 1, confirmed 2026-12-08)** |
+| 10 | Automation (Dev A) | `app/sub-domains/automation/` (+ `automation-outcome/`) | `/app/automations/{automation_id}/go-live`, `…/failed-messages/retry` | 2 | 2, 9 | **final (rev 1, confirmed 2026-12-08)** |
+| 11 | Broadcast | `app/sub-domains/broadcast/` | `/app/broadcasts/{broadcast_id}/send` | 1 | 2, 9 | **final (rev 1, confirmed 2026-12-08)** |
+| 12 | Contact | `app/sub-domains/contact/` | `/app/contacts/{contact_id}/failed-messages/retry` | 1 | 2, 9 | **final (rev 1, confirmed 2026-12-08)** |
+| 13 | Notification (Dev A) | `notify/sub-domains/notification/` + `src/shared/constants/notification.constants.ts` | `/users/me/notification-preferences` | 2 | 9 | **final (rev 1, confirmed 2026-12-08)** |
 
 Total: **39 routes** — 38 changed, 1 removed, 0 new. Plan 2 (features lose the two limit keys) ·
 Entitlement 6 (limits leave the entitlement and context answers; overrides refuse the two keys and take
@@ -103,7 +105,7 @@ and are touched by this release:
 
 ---
 
-## 1. Plan — rev 1 (2026-12-08); awaiting your OK
+## 1. Plan — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`plan` sub-domain folder** — `src/domains/billing/sub-domains/plan/` (with `seed/`), plus one new billing migration in `migrations/`.
 
@@ -207,7 +209,7 @@ None — `seed/` is a layer folder, not a nested sub-domain.
 
 ---
 
-## 2. Entitlement — rev 1 (2026-12-08); awaiting your OK
+## 2. Entitlement — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`entitlement` sub-domain folder** — `src/domains/billing/sub-domains/entitlement/`, plus one new billing migration.
 
@@ -308,7 +310,7 @@ None.
 
 ---
 
-## 3. Subscription — rev 1 (2026-12-08); awaiting your OK
+## 3. Subscription — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`subscription` sub-domain folder** — `src/domains/billing/sub-domains/subscription/` (with `queues/`, `workers/`,
 `seed/`), plus `src/infrastructure/payment/stripe.client.ts` and one new script in `src/scripts/ops/`.
@@ -411,7 +413,7 @@ None.
 
 ---
 
-## 4. Stripe webhook — rev 1 (2026-12-08); awaiting your OK
+## 4. Stripe webhook — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`stripe-webhook` sub-domain folder** — `src/domains/billing/sub-domains/stripe-webhook/`.
 
@@ -491,7 +493,7 @@ None.
 
 ---
 
-## 5. Membership — rev 1 (2026-12-08); awaiting your OK
+## 5. Membership — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`membership` sub-domain folder** — `src/domains/tenancy/sub-domains/membership/` (the membership at the
 folder root) with `membership-invitation/` and `membership-additional-roles/`.
@@ -584,8 +586,8 @@ Stays: the pending-invite cap's `409` (`errors:membershipInvitationMaxReached`, 
 
 | Nested sub-domain | Folder (`…/membership/…`) | What B1 changes | Status |
 | --- | --- | --- | --- |
-| 5.A Membership | folder root | MB1–MB4, MB6 (MBC1–MBC4) | awaiting your OK |
-| 5.B Membership invitation | `membership-invitation/` | MB5 only — the clean-up's names and words (MBC5) | awaiting your OK |
+| 5.A Membership | folder root | MB1–MB4, MB6 (MBC1–MBC4) | final (rev 1, confirmed 2026-12-08) |
+| 5.B Membership invitation | `membership-invitation/` | MB5 only — the clean-up's names and words (MBC5) | final (rev 1, confirmed 2026-12-08) |
 | 5.C Membership additional roles | `membership-additional-roles/` | nothing | no change |
 
 Release 2 follow-ups: none in this folder (the `billing` seat columns and checks are dropped there, Plan and
@@ -593,7 +595,7 @@ Subscription sections).
 
 ---
 
-## 6. Organization (audit log) — rev 1 (2026-12-08); awaiting your OK
+## 6. Organization (audit log) — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`organization` sub-domain folder** — `src/domains/tenancy/sub-domains/organization/` (only the audit-log
 read; `organization-settings/`, `organization-api-key/`, `organization-notification-policy/` are untouched).
@@ -684,12 +686,12 @@ Release 2 follow-ups (designed here, built there — no ids in this iteration):
 
 | Nested sub-domain | Folder (`…/organization/…`) | What B1 changes | Status |
 | --- | --- | --- | --- |
-| 6.A Organization | folder root | nothing in release 1 (OG2–OG3 in release 2) | awaiting your OK |
+| 6.A Organization | folder root | nothing in release 1 (OG2–OG3 in release 2) | final (rev 1, confirmed 2026-12-08) |
 | 6.B Organization settings · API key · notification policy | `organization-settings/` · `organization-api-key/` · `organization-notification-policy/` | nothing | no change |
 
 ---
 
-## 7. Channel account — rev 1 (2026-12-08); awaiting your OK
+## 7. Channel account — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`channel-account` sub-domain folder** — `src/domains/app/sub-domains/channel-account/` — **Developer A's
 folder — minimal edits, D10** (each edit is listed in 7.11 and recorded in `AS-BUILT.md`; nothing is sent to Developer A).
@@ -801,7 +803,7 @@ None — the account is one folder. Release 2 follow-ups: drop `plan_limit` and 
 
 ---
 
-## 8. Channel connection — rev 1 (2026-12-08); awaiting your OK
+## 8. Channel connection — final (rev 1, confirmed 2026-12-08)
 
 Code: the **`channel-connection` sub-domain folder** — `src/domains/app/sub-domains/channel-connection/` — **Developer A's
 folder — minimal edits, D10** (each edit is listed in 8.11 and recorded in `AS-BUILT.md`; nothing is sent to Developer A).
@@ -891,7 +893,7 @@ Trial step: no code change in release 1 (CC4).
 
 | Nested sub-domain | Folder (`…/channel-connection/…`) | What B1 changes | Status |
 | --- | --- | --- | --- |
-| 8.A Channel connection | folder root | CC1–CC6 (CCC1–CCC4) | awaiting your OK |
+| 8.A Channel connection | folder root | CC1–CC6 (CCC1–CCC4) | final (rev 1, confirmed 2026-12-08) |
 | 8.B Meta callbacks, token, usage, checks | `channel-connection-meta/`, `channel-connection-meta-callback*`, `channel-connection-token*`, `channel-connection-usage*`, `channel-connection-check*`, `queues/`, `workers/` | nothing | no change |
 
 Release 2 follow-ups: delete the trial step (`isTrialing`, the trial port and its wiring in `src/domains/app/app.container.ts`
@@ -900,7 +902,7 @@ lock now that no limit is behind it.
 
 ---
 
-## 9. Instagram sending — rev 1 (2026-12-08); awaiting your OK
+## 9. Instagram sending — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/app/sub-domains/instagram-sending/` (the root, `queues/`, `workers/`, `events/`; nested
 `instagram-outgoing-message/`, `instagram-attachment/`) — **Developer A's folder — minimal edits, D10**. Every change
@@ -1017,7 +1019,7 @@ No route error is removed (route 64 had none for the limit). The claim's interna
 
 ---
 
-## 10. Automation (+ automation-outcome) — rev 1 (2026-12-08); awaiting your OK
+## 10. Automation (+ automation-outcome) — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/app/sub-domains/automation/` (with `automation-run/`, `automation-backfill/`) and its sibling
 `src/domains/app/sub-domains/automation-outcome/` — **Developer A's folder — minimal edits, D10**. Every change in
@@ -1112,7 +1114,7 @@ No request change. Go-live keeps its strictly empty body.
 
 ---
 
-## 11. Broadcast — rev 1 (2026-12-08); awaiting your OK
+## 11. Broadcast — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/app/sub-domains/broadcast/` (with `broadcast-segment/`, `broadcast-recipient/`). Not one of
 Developer A's folders (D10 does not apply here).
@@ -1193,7 +1195,7 @@ No change: `mode` `now` · `scheduled` (`scheduled_at`) · `when_chat_opens` (`o
 
 ---
 
-## 12. Contact — rev 1 (2026-12-08); awaiting your OK
+## 12. Contact — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/app/sub-domains/contact/` (with `contact-tag-event/`, `contact-bulk-action/`). Not one of
 Developer A's folders (D10 does not apply here).
@@ -1269,7 +1271,7 @@ None removed: route 26 never refused for the month (the send claim held the mess
 
 ---
 
-## 13. Notification — rev 1 (2026-12-08); awaiting your OK
+## 13. Notification — final (rev 1, confirmed 2026-12-08)
 
 Code: `src/domains/notify/sub-domains/notification/` and `src/shared/constants/notification.constants.ts` —
 **Developer A's folder — minimal edits, D10** (the backup-check branch lives in `instagram-webhook/`, also Developer

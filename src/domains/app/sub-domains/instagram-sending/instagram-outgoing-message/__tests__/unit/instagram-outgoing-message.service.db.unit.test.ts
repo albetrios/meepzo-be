@@ -25,6 +25,11 @@ import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram
 import type { enqueueInstagramSendLaneTurn } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
 import { instagramSendFastMessageJobId } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
 import {
+  INSTAGRAM_SEND_CORE_SETTINGS,
+  type InstagramSendLane,
+} from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
+import type { InstagramOutgoingMessageChannel } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
+import {
   insertLanes,
   readLaneRows,
 } from '@/domains/app/sub-domains/instagram-sending/__tests__/factories/instagram-sending.factory.js';
@@ -365,12 +370,102 @@ describe('InstagramOutgoingMessageService (database)', () => {
     });
   });
 
-  describe("a reopened fast message's ticket id, whatever the hardening flags (fix-instagram-automation-test-run SN2, AC-2)", () => {
+  describe("a reopened fast message's ticket id and its stuck re-send, whatever the hardening flags (fix-instagram-automation-test-run SN2, AC-2; fix-reopen-stale-meta-id AC-2)", () => {
     let restoreFlags: () => void = () => undefined;
 
     afterEach(() => {
       restoreFlags();
     });
+
+    /**
+     * A `sent` / `unknown` fast message of a chatting contact, saved again at its run place: the
+     * reopen under test. Answers the service (its after-commit tickets collected) and the first row.
+     */
+    async function reopenFastMessage({
+      status,
+      isOn,
+    }: {
+      status: 'sent' | 'unknown';
+      isOn: boolean;
+    }) {
+      restoreFlags = setHardeningFlags({ isOn });
+      await insertLanes({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      const tickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
+      const fastMessages = new InstagramOutgoingMessageService({
+        recordRunMessageResult: async () => undefined,
+        recordBroadcastMessageResult: async () => undefined,
+        enqueueFastMessage: async (ticket) => {
+          tickets.push(ticket);
+        },
+      });
+      const chatting = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        username: 'chat.reopen',
+        last_direct_message_received_at: new Date(),
+      });
+      const automation = await liveCommentAutomation();
+      const run = await insertAutomationRun({
+        organizationId: organization.id,
+        automationId: automation.id,
+        contactId: chatting.id,
+      });
+      const first = await insertInstagramOutgoingMessage({
+        run,
+        channelAccountId: account.channel_account_id,
+        status,
+        reason: status === 'sent' ? null : 'no_answer',
+        sent_at: status === 'sent' ? new Date() : null,
+        instagram_message_id: status === 'sent' ? 'mid.first' : null,
+      });
+      const saved = await withAppDatabaseContext({
+        scope: scope(),
+        callback: (databaseHandle) =>
+          fastMessages.saveWaitingMessage({
+            databaseHandle,
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            contactId: chatting.id,
+            source: {
+              automationId: automation.id,
+              automationRunId: run.id,
+              automationRunStartedAt: run.started_at,
+            },
+            step: 'messages',
+            messageNumber: 1,
+            versionNumber: null,
+            wordingNumber: null,
+            messageKind: 'text',
+            content: { stepPath: 'steps.messages.0', uploadPublicIds: [] },
+            notBefore: null,
+            triggerOccurredAt: run.trigger_occurred_at,
+            answersEventId: null,
+            scope: scope(),
+            answerDelay: 'none',
+          }),
+      });
+      expect(saved).toEqual({ messagePublicId: first.public_id, status: 'waiting' });
+      return { fastMessages, tickets, first };
+    }
+
+    function repairFor(messageService: InstagramOutgoingMessageService) {
+      const repairTickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
+      const repair = new InstagramSendingRepairService({
+        jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+        messageService,
+        gateService: { readGateOneCount: async () => 0 },
+        addLaneTurns: async (laneTickets) => ({ added: laneTickets.length }),
+        addFastMessages: async (fastTickets) => {
+          repairTickets.push(...fastTickets);
+          return { added: fastTickets.length };
+        },
+        runInDatabaseSlot: (callback) => callback(),
+      });
+      return { repair, repairTickets };
+    }
 
     it.each([
       { status: 'sent' as const, isOn: false },
@@ -380,68 +475,10 @@ describe('InstagramOutgoingMessageService (database)', () => {
     ])(
       'a $status row saved again gets `fast-<igm_…>-r1-0` after the commit, the repair the same id (hardening flags on: $isOn)',
       async ({ status, isOn }) => {
-        restoreFlags = setHardeningFlags({ isOn });
-        await insertLanes({
-          organizationId: organization.id,
-          channelAccountId: account.channel_account_id,
-        });
-        const tickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
-        const fastMessages = new InstagramOutgoingMessageService({
-          recordRunMessageResult: async () => undefined,
-          recordBroadcastMessageResult: async () => undefined,
-          enqueueFastMessage: async (ticket) => {
-            tickets.push(ticket);
-          },
-        });
-        const chatting = await insertContact({
-          organizationId: organization.id,
-          instagramAccountId: account.id,
-          username: 'chat.reopen',
-          last_direct_message_received_at: new Date(),
-        });
-        const automation = await liveCommentAutomation();
-        const run = await insertAutomationRun({
-          organizationId: organization.id,
-          automationId: automation.id,
-          contactId: chatting.id,
-        });
-        const first = await insertInstagramOutgoingMessage({
-          run,
-          channelAccountId: account.channel_account_id,
-          status,
-          reason: status === 'sent' ? null : 'no_answer',
-          sent_at: status === 'sent' ? new Date() : null,
-          instagram_message_id: status === 'sent' ? 'mid.first' : null,
-        });
-        const saved = await withAppDatabaseContext({
-          scope: scope(),
-          callback: (databaseHandle) =>
-            fastMessages.saveWaitingMessage({
-              databaseHandle,
-              organizationId: organization.id,
-              channelAccountId: account.channel_account_id,
-              contactId: chatting.id,
-              source: {
-                automationId: automation.id,
-                automationRunId: run.id,
-                automationRunStartedAt: run.started_at,
-              },
-              step: 'messages',
-              messageNumber: 1,
-              versionNumber: null,
-              wordingNumber: null,
-              messageKind: 'text',
-              content: { stepPath: 'steps.messages.0', uploadPublicIds: [] },
-              notBefore: null,
-              triggerOccurredAt: run.trigger_occurred_at,
-              answersEventId: null,
-              scope: scope(),
-              answerDelay: 'none',
-            }),
-        });
-        expect(saved).toEqual({ messagePublicId: first.public_id, status: 'waiting' });
+        const { fastMessages, tickets, first } = await reopenFastMessage({ status, isOn });
         const [row] = await readInstagramOutgoingMessages(organization.id);
-        // Clearing Meta's old id stays the fenced send's (SNM2).
+        // Clearing Meta's old id stays the fenced send's (SNM2): with the flag off the echo lookups
+        // still know it, and the stuck-send repair never takes it as proof (fix-reopen-stale-meta-id P-D9).
         expect(row).toMatchObject({
           status: 'waiting',
           tries: 0,
@@ -456,22 +493,45 @@ describe('InstagramOutgoingMessageService (database)', () => {
         await operatorQuery`
           UPDATE app.instagram_outgoing_messages SET not_before = now() - interval '5 minutes'
           WHERE organization_id = ${organization.id} AND id = ${first.id}`;
-        const repairTickets: Array<Parameters<typeof instagramSendFastMessageJobId>[0]> = [];
-        const repair = new InstagramSendingRepairService({
-          jobScopeFor: (organizationPublicId) => PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
-          messageService: fastMessages,
-          gateService: { readGateOneCount: async () => 0 },
-          addLaneTurns: async (laneTickets) => ({ added: laneTickets.length }),
-          addFastMessages: async (fastTickets) => {
-            repairTickets.push(...fastTickets);
-            return { added: fastTickets.length };
-          },
-          runInDatabaseSlot: (callback) => callback(),
-        });
+        const { repair, repairTickets } = repairFor(fastMessages);
         await repair.repairLostTurns({ now: new Date(), isBudgetSpent: () => false });
         expect(repairTickets.map((ticket) => instagramSendFastMessageJobId(ticket))).toEqual([
           afterCommitId,
         ]);
+      },
+    );
+
+    it.each([{ isOn: false }, { isOn: true }])(
+      'a reopened sent message whose re-send is stuck past the lease is never settled sent with the old Meta id (fix-reopen-stale-meta-id AC-2; hardening flags on: $isOn)',
+      async ({ isOn }) => {
+        const { fastMessages, first } = await reopenFastMessage({ status: 'sent', isOn });
+        const [reopened] = await readInstagramOutgoingMessages(organization.id);
+        const claimed = await fastMessages.claimMessage({
+          scope: scope(),
+          key: keyOf(first),
+          lane: reopened!.lane as InstagramSendLane,
+          channel: reopened!.channel as InstagramOutgoingMessageChannel | null,
+          countGroup: 'fast',
+        });
+        expect(claimed).not.toBeNull();
+
+        // The worker dies before the result save: the repair runs once the claim's lease has passed.
+        const { repair } = repairFor(fastMessages);
+        const afterLease = new Date(
+          Date.now() + (INSTAGRAM_SEND_CORE_SETTINGS.leaseSeconds + 60) * 1000,
+        );
+        await repair.settleStuckSends({ now: afterLease, isBudgetSpent: () => false });
+
+        const [settled] = await readInstagramOutgoingMessages(organization.id);
+        // Flag off: the call may have begun and its answer was lost → unknown, never sent again by
+        // itself (D17). Flag on: the claim's attempt shows no call began → waiting again (SNM6).
+        // Either way never `sent` with the earlier send's id.
+        expect(settled).toMatchObject({
+          instagram_message_id: null,
+          ...(isOn
+            ? { status: 'waiting', reason: null }
+            : { status: 'unknown', reason: 'worker_lost' }),
+        });
       },
     );
   });

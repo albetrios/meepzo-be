@@ -411,7 +411,7 @@ export class InstagramSendingRepairService {
 
   /**
    * WC-14 — settles stuck sends: a message `sending` past its lease becomes `unknown` · `worker_lost`
-   * through the one result save (one with Meta's id `sent`; a follow check back to waiting) — never
+   * through the one result save (one with proof of Meta's id `sent`; a follow check back to waiting) — never
    * sent again by itself (D17); a lane whose turn lease ran out is released with a new turn now and
    * its ticket; an account test that ran out ends "not clear" (its stop stays). With
    * `SEND_FENCE_ENABLED` the message is settled by its attempt's facts (fix-dm-engine-hardening
@@ -529,10 +529,15 @@ export class InstagramSendingRepairService {
 
   /**
    * How a stuck send settles (WC-14; fence on, fix-dm-engine-hardening SNM6 / WC-8 — by facts): a
-   * follow check goes back to waiting; Meta's id on the message or its attempt → `sent`; with the
-   * fence on, a claim whose call never began → back to `waiting` (no try, its counts given back);
+   * follow check goes back to waiting; with the fence on, Meta's id on the message or its attempt →
+   * `sent`, and a claim whose call never began → back to `waiting` (no try, its counts given back);
    * anything else → `unknown` · `worker_lost` (the call began and Meta's answer was lost — never
    * sent again by itself, D17). A message whose attempt the read cannot find counts as a call begun.
+   * With the fence off the message's own id is no proof: only the result save writes Meta's id
+   * there, and it ends `sending` in the same update, so an id on a stuck row is an earlier send's
+   * that a reopen kept (fix-reopen-stale-meta-id P-D9). Its attempt's id still is: the read joins
+   * the stuck claim's own attempt, which holds an id only when a fenced claim's call began (a claim
+   * left by a crash before the fence was turned off — P-D11).
    */
   private async decideStuckSettle({
     scope,
@@ -547,8 +552,9 @@ export class InstagramSendingRepairService {
     >
   > {
     const isFenced = env.SEND_FENCE_ENABLED;
-    const metaId =
-      message.instagram_message_id ?? (isFenced ? message.provider_message_id : null) ?? null;
+    const metaId = isFenced
+      ? (message.instagram_message_id ?? message.provider_message_id ?? null)
+      : message.provider_message_id;
     if (message.message_type === 'follow_check') {
       return {
         status: 'waiting',

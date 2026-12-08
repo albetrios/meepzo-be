@@ -169,6 +169,58 @@ describe('InstagramSendingRepairService (database)', () => {
     expect(recorded).toHaveLength(2);
   });
 
+  /**
+   * fix-reopen-stale-meta-id P-D9 / P-D11: with the fence off a stuck row's own Meta id is an
+   * earlier send's (a reopen kept it) and never proof, but the stuck claim's own attempt id is — one a
+   * fenced claim wrote before a crash, the fence then turned off.
+   */
+  it('with the fence off, settles a stuck send sent only by its own attempt id, never by an id a reopen kept on the message (fix-reopen-stale-meta-id P-D9, P-D11)', () =>
+    withHardeningFlags({
+      isOn: false,
+      run: async () => {
+        const sendingAt = new Date(Date.now() - 3 * MINUTE);
+        const fencedBeforeCrash = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          status: 'sending',
+          reason: null,
+          sending_at: sendingAt,
+          instagram_message_id: 'mid.fenced',
+        });
+        const reopened = await insertInstagramOutgoingMessage({
+          run,
+          channelAccountId: account.channel_account_id,
+          message_number: 2,
+          status: 'sending',
+          reason: null,
+          sending_at: sendingAt,
+          instagram_message_id: 'mid.earlier-send',
+        });
+        await operatorQuery`
+          INSERT INTO app.instagram_send_attempts
+            (organization_id, channel_account_id, instagram_message_id, contact_id, lane,
+             count_group, started_at, call_started_at, provider_message_id)
+          VALUES
+            (${organization.id}, ${account.channel_account_id}, ${fencedBeforeCrash.id},
+             ${fencedBeforeCrash.contact_id}, 'slow', 'open', ${sendingAt.toISOString()}::timestamptz,
+             ${sendingAt.toISOString()}::timestamptz, 'mid.fenced'),
+            (${organization.id}, ${account.channel_account_id}, ${reopened.id},
+             ${reopened.contact_id}, 'slow', 'open', ${sendingAt.toISOString()}::timestamptz,
+             NULL, NULL)`;
+
+        expect((await service.settleStuckSends(context())).done).toBe(2);
+        expect(await messageOf(fencedBeforeCrash.public_id)).toMatchObject({
+          status: 'sent',
+          instagram_message_id: 'mid.fenced',
+        });
+        expect(await messageOf(reopened.public_id)).toMatchObject({
+          status: 'unknown',
+          reason: 'worker_lost',
+          instagram_message_id: null,
+        });
+      },
+    }));
+
   it('releases a lane whose turn lease ran out with a new turn and its ticket, once (WC-14, AC-17.19)', async () => {
     await operatorQuery`
       UPDATE app.instagram_send_lanes SET state = 'working', working_turn = 0,

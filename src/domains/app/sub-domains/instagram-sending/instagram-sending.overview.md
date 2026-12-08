@@ -50,7 +50,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   R8) WC-14 settles a stuck send by its attempt's facts (SNM6 / WC-8: Meta's id → `sent`; a claim whose call never
   began → `waiting`, its counts back; a call begun without an id → `unknown` · `worker_lost`), and the same
   `repair-stuck-sends` round matches the held echoes again and drops them after 15 minutes (WC-9,
-  `settleHeldEcho`).
+  `settleHeldEcho`). With the flag off a stuck send's own row holds no id of this send (only the result save
+  writes one, ending `sending`), so an id there — an earlier send's, kept by a reopen — is never taken as proof: a
+  stuck send settles `unknown` · `worker_lost`, a follow check `waiting` (fix-reopen-stale-meta-id P-D9); only the stuck claim's own attempt id still proves `sent` — one a fenced claim wrote before a crash and the fence being turned off (P-D11).
 
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and

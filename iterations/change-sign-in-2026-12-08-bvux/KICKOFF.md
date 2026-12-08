@@ -115,16 +115,17 @@ sub-domains in route-review order, then the cross-cutting flow, then acceptance.
 | R8 | Cross-cutting flow: the K3 strong-gate matrix in the security suite, the passkey re-sign-in → device revoke → email change flow, the route catalog and OpenAPI, the audit catalog, en / es parity | flow | R1–R7 | `/be-build-requirement` (+ be-routes-sync, be-i18n-message-guard) | AC-19 | Claude | open |
 | R9 | Acceptance and Close: `plans/acceptance.md`, `AS-BUILT.md` summary, `plans/frontend-route-map.md`, the test report | acceptance | R8 | be-kickoff-iteration › Close | AC-1–AC-20 | Claude | open |
 
-**Parallel lanes** (only under a `/goal` or the owner's go; at most 5 workers, never the same
-file):
+**Parallel lanes** (only under a `/goal` or the owner's go; workers never share a file):
 
-| Lane | Rows | Area (folders in `plans/routes-final.md`) |
+| Lane | Rows | Area (`plans/routes-final.md`) |
 | --- | --- | --- |
-| A | R2 → R6 | sign-in methods and the person's account (§ 1, § 5) |
-| B | R1 → R3 → R5 | passkeys, the authenticator app, the re-sign-in window (§ 2, § 4) |
-| C | R4, R7 | trusted devices, API keys (§ 3, § 6) |
+| A | R1 → R2 → R3 → R4 → R5 → R6, in order | sign-in and account security (§ 1–5) |
+| B | R7, beside lane A | organization API keys (§ 6) |
 
-What every lane touches stays with the coordinator, who merges it after each row:
+The auth rows run one after another, not side by side. They share the auth domain's route
+registration, wiring, events and audit reasons, and § 5 builds on the re-sign-in helper of § 2.
+
+What both lanes touch stays with the coordinator, who merges it after each row:
 
 - the English and Spanish message files
 - the audit catalog
@@ -163,7 +164,9 @@ Which ROUTE row reaches each identifier:
 
 | Id | Safe default | Confirmed by |
 | --- | --- | --- |
-| [D-F1](plans/decisions.md) | The 72-hour "not settled" rule covers any second factor added under an `email_code`, `provisional_mfa` or `provisional_passkey` window. That includes authenticator apps: today only `email_code` triggers it (code read; `plans/routes-final.md` § 4). | the plan's approval |
+| [D-F1](plans/decisions.md) | The 72-hour "not settled" rule covers any second factor added under an `email_code`, `provisional_mfa` or `provisional_passkey` window, or when no window can be read (fail closed). That includes authenticator apps: today only `email_code` triggers it (code read; `plans/routes-final.md` § 2, PK5). | the plan's approval |
+| [D-F2](plans/decisions.md) | The three email-change routes sit beside the sign-in routes, not the person's account routes, so this browser's trusted device survives the confirm (D-B6). | the plan's approval |
+| [D-F3](plans/decisions.md) | A move **to** a global-admin address is refused silently, like a taken address; a move **from** one is refused out loud. | the plan's approval |
 
 ## 8. Standing deviations
 

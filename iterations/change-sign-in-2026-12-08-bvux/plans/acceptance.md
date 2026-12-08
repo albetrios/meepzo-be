@@ -19,7 +19,7 @@ D-F1. Result and Evidence stay empty until built (be-kickoff-iteration fills the
 | AC-12 — moving to an address that already has an account answers exactly like a free one; that address gets an "already has an account" email; no code works | `intake-files/BRIEF.md:176` | | |
 | AC-13 — the right code changes the email, marks it verified, notifies the old address, ends every other session and trusted device, keeps this session | `intake-files/BRIEF.md:177` | | |
 | AC-14 — a wrong code counts a try; the 6th try or an expired code is refused; cancelling ends the pending change | `intake-files/BRIEF.md:178` | | |
-| AC-15 — moving to or from a global-admin address is refused | `intake-files/BRIEF.md:179` | | |
+| AC-15 — moving to or from a global-admin address is refused (from: told so; to: answered like a taken address, D-F3) | `intake-files/BRIEF.md:179` | | |
 | AC-16 — replacing recovery codes: refused without a strong re-sign-in; a conflict without an authenticator app; else 10 new codes, every old code stops working, a security email is sent | `intake-files/BRIEF.md:180` | | |
 | AC-17 — a passkey added without a name gets a readable default; a given name is stored; renaming changes it; the list returns `name`, newest first | `intake-files/BRIEF.md:181` | | |
 | AC-18 — no password code, password locale key, `PASSWORD_ROUTES_ENABLED` or `argon2` left in runtime code, the environment template or the package files; the four routes answer not found; the CI worker-image check passes | `intake-files/BRIEF.md:182` | | |

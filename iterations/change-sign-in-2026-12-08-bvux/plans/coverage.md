@@ -48,6 +48,8 @@ any row is `open`.
 | `intake-files/BRIEF.md:160` | Rule 22 — the API contract, rate limits and plan gates of the neighbours | every `operations.*` | every feature | AC-19 | covered — `plans/routes-final.md` § n.5 per sub-domain |
 | `intake-files/BRIEF.md:185` | Out of scope — column drop, passkey as 2FA, codes-left count, IP or place, revoke-all, frontend, the rest of plan v5 | — | — | — | out-of-scope — D-B8, D-C5, D-C10, D-C1, D-C3, D-A2 |
 | `plans/decisions.md` D-F1 | Finding — an authenticator app added during a weak re-sign-in is settled at once | `access.second-factor-settle-rule` | passkey-re-sign-in | AC-20 | covered (AMBER, confirmed with the approval) |
+| `plans/decisions.md` D-F2 | Finding — the email-change routes move beside the sign-in routes so this browser's trusted device survives the confirm | `operations.email-change-confirm` | change-email | AC-13 | covered (AMBER, confirmed with the approval) |
+| `plans/decisions.md` D-F3 | Finding — a move to a global-admin address is refused silently, like a taken one | `access.global-admin-email-locked`, `quality.no-account-probing` | change-email | AC-15 | covered (AMBER, confirmed with the approval) |
 
 ## Reconciliation
 

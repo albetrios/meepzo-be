@@ -51,9 +51,9 @@ Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, a
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-13 | NEW | POST | `/api/v1/users/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` |
-| RC-14 | NEW | POST | `/api/v1/users/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` |
-| RC-15 | NEW | DELETE | `/api/v1/users/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` |
+| RC-13 | NEW | POST | `/api/v1/auth/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` (path moved from the brief's `/users/me/…`, D-F2) |
+| RC-14 | NEW | POST | `/api/v1/auth/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` (D-F2) |
+| RC-15 | NEW | DELETE | `/api/v1/auth/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` (D-F2) |
 
 ## API keys (sub-domain 6)
 

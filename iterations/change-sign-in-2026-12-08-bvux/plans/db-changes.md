@@ -44,6 +44,8 @@ erDiagram
   authenticator app already has on `auth_method`.
 - **Replaced:** nothing.
 - **Open:** none — the exact columns and how existing rows are filled are in `routes-final.md` § 2.3.
+- **Built (R1):** as planned — the three columns and two checks; existing passkeys read "Passkey". The checks are
+  added in one migration and validated in a second (the repository's pattern), not one file — `AS-BUILT.md` R1.
 
 ```mermaid
 erDiagram

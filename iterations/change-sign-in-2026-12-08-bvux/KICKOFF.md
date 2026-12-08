@@ -109,7 +109,7 @@ sub-domains in route-review order, then the cross-cutting flow, then acceptance.
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | `auth.webauthn_credentials` CHANGED: name, "not settled" marks, default names for existing passkeys (`db-changes.md` Stage 1) | table | — | `/be-build-requirement` (CHANGE table → be-schema-complete chain) | AC-17 (existing passkeys named), AC-6 (marks stored) | Claude | open |
+| R1 | `auth.webauthn_credentials` CHANGED: name, "not settled" marks, default names for existing passkeys (`db-changes.md` Stage 1) | table | — | `/be-build-requirement` (CHANGE table → be-schema-complete chain) | AC-17 (existing passkeys named), AC-6 (marks stored) | Claude | done |
 | R2 | Password code removal (`routes-final.md` § 1, PWC ids): routes 1–4, `PASSWORD_ROUTES_ENABLED`, `argon2`, the password mails and locale keys | sub-domain | — | `/be-build-requirement` (+ be-env-schema-add, be-dependency-security, be-route-complete) | AC-18 | Claude | open |
 | R3 | Passkeys (§ 2, PKC ids): routes 5–9 — names, list order, rename, re-sign-in options and verify, factors `passkey` / `provisional_passkey` (K1), the settle rule for passkeys (K2) | sub-domain | R1 | `/be-build-requirement` (+ be-route-complete) | AC-4–AC-8, AC-17, AC-20 (passkey half) | Claude | open |
 | R4 | Trusted devices (§ 3, TDC ids): routes 10–11 | sub-domain | — | `/be-build-requirement` (+ be-route-complete) | AC-1–AC-3 | Claude | open |

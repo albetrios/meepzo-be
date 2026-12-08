@@ -555,6 +555,32 @@ export class ChannelConnectionRepository {
   }
 
   /**
+   * One connection of the organization by its internal id, any status, locked `FOR NO KEY UPDATE`
+   * until the unit ends; `null` when absent. The token checks take it before they act on Meta's
+   * answer (fix-check-reconnect-race), and route 5's disconnect before its accounts: a login's upsert
+   * locks this row first with the same strength, so the check waits for a reconnect in flight and the
+   * unit's next statement reads the token that reconnect saved. `NO KEY` keeps inserts that reference
+   * the connection (a pick's accounts, usage rows) from waiting on it.
+   */
+  async lockById({
+    organizationId,
+    channelConnectionId,
+  }: ChannelConnectionKey): Promise<ChannelConnectionRow | null> {
+    const rows = await this.db()
+      .select()
+      .from(channel_connections)
+      .where(
+        and(
+          eq(channel_connections.organization_id, organizationId),
+          eq(channel_connections.id, channelConnectionId),
+        ),
+      )
+      .limit(1)
+      .for('no key update');
+    return rows[0] ?? null;
+  }
+
+  /**
    * One connection by its public id inside the job's organization (MC10's token check), any
    * status, or `null` — the organization is named by its public id, as the job carries it.
    */

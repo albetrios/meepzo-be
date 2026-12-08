@@ -36,6 +36,7 @@ import {
   metaIssuedAtAfterConnections,
   metaSignedRequestPayload,
 } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection-meta-callback.factory.js';
+import { replaceChannelConnectionTokensAsReconnect } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 import {
   type ChannelConnectionTokenCheckServices,
   channelConnectionCallbackChecksPerMinute,
@@ -274,6 +275,44 @@ describe('Meta callbacks — verify before revoke (R20)', () => {
     expect(notices).toEqual([
       { type: 'instagram.reconnect_required', key: 'metaAppRemovedConnectionRevoked' },
     ]);
+  });
+
+  it('Meta calling the old token invalid revokes nothing after a reconnect: the check stays pending (fix-check-reconnect-race, AC-4)', async () => {
+    await connectInstagramAccount({
+      app,
+      token: team.ownerToken,
+      profile: buildInstagramProfile(),
+    });
+    await postCallback({ url: META_DEAUTHORIZE_PATH, userId: CONNECTING_PERSON_ID });
+    const notices: Array<{ type: string; key: string }> = [];
+    let reconnectedCiphertext: string | undefined;
+    // The owner reconnects while Meta answers about the token the check read.
+    const debugToken = async () => {
+      reconnectedCiphertext = await replaceChannelConnectionTokensAsReconnect({
+        organizationId: team.organization.id,
+      });
+      return { isValid: false };
+    };
+
+    const result = await runChannelConnectionCallbackChecks({
+      services: dutyServices({ debugToken, notices }),
+      requestId: 'test-callback-checks',
+    });
+
+    // D-3: a reconnect is not a try — the check stays due, its try count unchanged.
+    expect(result).toMatchObject({ invalidCount: 0, deferredCount: 0 });
+    expect((await readCheckTries(team.organization.id))[0]).toMatchObject({
+      result: 'pending',
+      attempt_count: 0,
+    });
+    expect((await readConnections(team.organization.id))[0]?.status).toBe('connected');
+    expect((await readInstagramAccountRows(team.organization.id))[0]?.connection_status).toBe(
+      'connected',
+    );
+    expect(await readInstagramTokenCiphertexts(team.organization.id)).toEqual([
+      reconnectedCiphertext,
+    ]);
+    expect(notices).toEqual([]);
   });
 
   it('Meta down leaves the check pending for a later minute; a full app usage pauses the duty', async () => {

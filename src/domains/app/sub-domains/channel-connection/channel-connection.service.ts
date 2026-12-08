@@ -1134,8 +1134,10 @@ export class ChannelConnectionService {
    *
    * @remarks
    * Algorithm: (1) the team check, the connection (not revoked), its token and accounts; (2) outside
-   * any unit, each account unsubscribed (best effort, logged); (3) one commit: each account revoked
-   * (its lanes stopped — R18), the connection `revoked` with `disconnected_at`, its token deleted.
+   * any unit, each account unsubscribed (best effort, logged); (3) one commit: the connection row
+   * locked first (the order of a login and the token checks — connection → token → accounts, so
+   * none of them deadlocks with it, fix-check-reconnect-race P-D11), each account revoked (its lanes
+   * stopped — R18), the connection `revoked` with `disconnected_at`, its token deleted.
    * Automations, contacts and history stay. Failure modes: `404 channel_connection_not_found` (a
    * repeat), `422` personal organization. Side effects: the commit; Meta calls.
    */
@@ -1178,6 +1180,11 @@ export class ChannelConnectionService {
     const disconnected = await withAppDatabaseContext({
       scope,
       callback: async () => {
+        // Connection first, as a login and the token checks lock it (P-D11).
+        await this.connectionRepository.lockById({
+          organizationId: snapshot.organizationId,
+          channelConnectionId: snapshot.connection.id,
+        });
         const revoked = await this.accountPort.revokeAccountsOfConnection({
           scope,
           organizationId: snapshot.organizationId,

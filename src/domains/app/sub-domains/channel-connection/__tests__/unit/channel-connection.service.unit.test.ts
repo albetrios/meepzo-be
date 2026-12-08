@@ -163,6 +163,8 @@ function setup({
     findByPublicId: vi.fn(async () => connection),
     listByOrganizationId: vi.fn(async () => (connection === null ? [] : [connection])),
     markBroken: vi.fn(async (): Promise<ChannelConnectionRow | null> => connection),
+    // fix-check-reconnect-race: route 5 locks the connection row first, as a login does.
+    lockById: vi.fn(async (): Promise<ChannelConnectionRow | null> => connection),
   };
   const tokenService = {
     findAccessToken: vi.fn(async () => (hasToken ? { encryptedAccessToken: 'v1:cipher' } : null)),

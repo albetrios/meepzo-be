@@ -47,6 +47,7 @@ import {
   insertChannelConnection,
   readChannelConnectionRows,
   readChannelConnectionTokenCiphertexts,
+  replaceChannelConnectionTokensAsReconnect,
 } from '@/domains/app/sub-domains/channel-connection/__tests__/factories/channel-connection.factory.js';
 
 /** The Graph path prefix every mocked call takes. */
@@ -593,6 +594,163 @@ describe('Channel connection token check (MC10)', () => {
       // A second check finds it current and writes nothing.
       mockAssigned([]);
       await expect(runCheck(connection.public_id)).resolves.toMatchObject({ reencrypted: false });
+    });
+  });
+
+  /**
+   * fix-check-reconnect-race: the owner reconnects while the check waits on Meta — the reply below
+   * writes the reconnect's new token first, so the check's verdict is about a token that is gone.
+   */
+  describe('a reconnect while the check waits on Meta (fix-check-reconnect-race)', () => {
+    /** Meta's answer, given only after the reconnect replaced the token. */
+    function afterReconnect(
+      status: number,
+      body: unknown,
+      reconnected: { ciphertext?: string },
+    ): () => Promise<[number, unknown]> {
+      return async () => {
+        reconnected.ciphertext = await replaceChannelConnectionTokensAsReconnect({
+          organizationId: team.organization.id,
+        });
+        return [status, body];
+      };
+    }
+
+    async function expectNothingChanged(newCiphertext: string | undefined): Promise<void> {
+      const [connection] = await readChannelConnectionRows(team.organization.id);
+      expect(connection?.status).toBe('connected');
+      const rows = await readInstagramAccountRows(team.organization.id);
+      expect(rows.map((row) => row.connection_status)).toEqual(['connected', 'connected']);
+      expect(await noticeJobs()).toEqual([]);
+      expect(await readStops()).toEqual([]);
+      expect(newCiphertext).toBeDefined();
+      expect(
+        await readChannelConnectionTokenCiphertexts({ organizationId: team.organization.id }),
+      ).toEqual([newCiphertext]);
+    }
+
+    it('Meta refusing the old token breaks nothing: the check is superseded (AC-1)', async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      const reconnected: { ciphertext?: string } = {};
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/me/assigned_instagram_accounts`)
+        .query(true)
+        .reply(afterReconnect(400, TOKEN_REFUSED, reconnected));
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toMatchObject({
+        outcome: 'superseded',
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+      const [connection] = await readChannelConnectionRows(team.organization.id);
+      expect(connection?.last_check_error).toBeNull();
+    });
+
+    it('an account missing from the old token’s list stays connected (AC-2)', async () => {
+      const { channelConnectionPublicId, accounts } = await connectTwoAccounts();
+      const [kept] = accounts as [TestAssignedAccount, TestAssignedAccount];
+      const reconnected: { ciphertext?: string } = {};
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/me/assigned_instagram_accounts`)
+        .query(true)
+        .reply(afterReconnect(200, { data: [kept] }, reconnected));
+      mockProfile(kept);
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toMatchObject({
+        outcome: 'superseded',
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+    });
+
+    it('an account the old token is refused for stays connected (AC-2)', async () => {
+      const { channelConnectionPublicId, accounts } = await connectTwoAccounts();
+      const [refused, other] = accounts as [TestAssignedAccount, TestAssignedAccount];
+      const reconnected: { ciphertext?: string } = {};
+      mockAssigned(accounts);
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/${refused.id}`)
+        .query(true)
+        .reply(
+          afterReconnect(
+            400,
+            { error: { message: '(#10) Access is denied', type: 'OAuthException', code: 10 } },
+            reconnected,
+          ),
+        );
+      mockProfile(other);
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toMatchObject({
+        outcome: 'superseded',
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+    });
+
+    it('Meta refusing the old token at a profile read breaks nothing: superseded at the profile step (AC-1)', async () => {
+      const { channelConnectionPublicId, accounts } = await connectTwoAccounts();
+      const reconnected: { ciphertext?: string } = {};
+      mockAssigned(accounts);
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/${accounts[0]?.id}`)
+        .query(true)
+        .reply(afterReconnect(400, TOKEN_REFUSED, reconnected));
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toEqual({
+        outcome: 'superseded',
+        step: 'profile',
+        reencrypted: false,
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+    });
+
+    it('a passing check of the old token leaves the new login’s check stamp alone: superseded at the stamp', async () => {
+      const { channelConnectionPublicId, accounts } = await connectTwoAccounts();
+      const [first, second] = accounts as [TestAssignedAccount, TestAssignedAccount];
+      await makeDue({ lastCheckError: 'auth (code 190, HTTP 400)' });
+      const [before] = await readChannelConnectionRows(team.organization.id);
+      const reconnected: { ciphertext?: string } = {};
+      mockAssigned(accounts);
+      mockProfile(first);
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/${second.id}`)
+        .query(true)
+        .reply(afterReconnect(200, { id: second.id, username: second.username }, reconnected));
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toEqual({
+        outcome: 'superseded',
+        step: 'stamp',
+        reencrypted: false,
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+      const [after] = await readChannelConnectionRows(team.organization.id);
+      expect(after?.last_checked_at).toEqual(before?.last_checked_at);
+      expect(after?.last_check_error).toBe('auth (code 190, HTTP 400)');
+    });
+
+    it('the old token’s permission refusal leaves the new login’s scopes and error alone (AC-3)', async () => {
+      const { channelConnectionPublicId } = await connectTwoAccounts();
+      const [before] = await readChannelConnectionRows(team.organization.id);
+      const reconnected: { ciphertext?: string } = {};
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/me/assigned_instagram_accounts`)
+        .query(true)
+        .reply(
+          afterReconnect(
+            403,
+            { error: { message: '(#10) Permission denied', type: 'OAuthException', code: 10 } },
+            reconnected,
+          ),
+        );
+      nock(META_GRAPH_BASE_URL)
+        .get(`${GRAPH_PATH}/me/permissions`)
+        .query(true)
+        .reply(200, { data: [{ permission: 'instagram_business_basic', status: 'granted' }] });
+
+      await expect(runCheck(channelConnectionPublicId)).resolves.toMatchObject({
+        outcome: 'superseded',
+      });
+      await expectNothingChanged(reconnected.ciphertext);
+      const [after] = await readChannelConnectionRows(team.organization.id);
+      expect(after?.scopes).toEqual(before?.scopes);
+      expect(after?.last_check_error).toBe(before?.last_check_error);
     });
   });
 });

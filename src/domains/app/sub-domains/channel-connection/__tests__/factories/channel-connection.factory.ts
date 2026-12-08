@@ -336,3 +336,23 @@ export async function readChannelConnectionTokenCiphertexts({
     );
   return rows.map((row) => row.ciphertext);
 }
+
+/**
+ * What a reconnect's commit does to the token a check read (fix-check-reconnect-race): every
+ * connection of the organization gets a new ciphertext of `plainToken`, its row kept `connected` —
+ * operator. Returns the new ciphertext.
+ */
+export async function replaceChannelConnectionTokensAsReconnect({
+  organizationId,
+  plainToken = 'EAAG-reconnected-token',
+}: {
+  organizationId: number;
+  plainToken?: string;
+}): Promise<string> {
+  const encryptedAccessToken = encryptFieldSecret(plainToken);
+  await getOperatorDatabase()
+    .update(channel_connection_tokens)
+    .set({ encrypted_access_token: encryptedAccessToken })
+    .where(eq(channel_connection_tokens.organization_id, organizationId));
+  return encryptedAccessToken;
+}

@@ -8,7 +8,11 @@ const {
   enqueueChecksMock,
   reencryptMock,
 } = vi.hoisted(() => ({
-  connectionRepository: { findByPublicIdInOrganization: vi.fn(), recordTokenCheck: vi.fn() },
+  connectionRepository: {
+    findByPublicIdInOrganization: vi.fn(),
+    recordTokenCheck: vi.fn(),
+    lockById: vi.fn(),
+  },
   retentionConnectionRepository: { listDueForTokenCheck: vi.fn() },
   tokenRepository: { findByConnection: vi.fn(), replaceEncryptedAccessToken: vi.fn() },
   metaClient: {
@@ -173,6 +177,7 @@ beforeEach(() => {
     status: 'connected',
   });
   connectionRepository.recordTokenCheck.mockResolvedValue(true);
+  connectionRepository.lockById.mockResolvedValue({ id: 5, organization_id: 7 });
   tokenRepository.findByConnection.mockResolvedValue({
     encryptedAccessToken: STORED_CIPHERTEXT,
     encryptedRefreshToken: null,
@@ -367,6 +372,36 @@ describe('processChannelConnectionTokenCheckJob', () => {
     expect(connectionRepository.recordTokenCheck).not.toHaveBeenCalled();
   });
 
+  it('a reconnect that replaced the token before the break writes nothing — superseded (fix-check-reconnect-race)', async () => {
+    metaClient.listMetaAssignedInstagramAccounts.mockRejectedValue(tokenRefused());
+    // The read saw the old token; by the break's unit the reconnect's token is stored.
+    tokenRepository.findByConnection
+      .mockResolvedValueOnce({
+        encryptedAccessToken: STORED_CIPHERTEXT,
+        encryptedRefreshToken: null,
+        tokenType: 'system_user',
+        expiresAt: null,
+      })
+      .mockResolvedValue({
+        encryptedAccessToken: 'v1:reconnected-token-ciphertext',
+        encryptedRefreshToken: null,
+        tokenType: 'system_user',
+        expiresAt: null,
+      });
+
+    await expect(runCheck()).resolves.toEqual({
+      outcome: 'superseded',
+      step: 'assigned_accounts',
+      reencrypted: false,
+    });
+    expect(connectionRepository.lockById).toHaveBeenCalledWith({
+      organizationId: 7,
+      channelConnectionId: 5,
+    });
+    expect(connectionService.markConnectionBroken).not.toHaveBeenCalled();
+    expect(connectionRepository.recordTokenCheck).not.toHaveBeenCalled();
+  });
+
   it('breaks the connection when a profile read finds the token refused', async () => {
     metaClient.readInstagramAccountProfile.mockRejectedValue(tokenRefused());
 
@@ -536,6 +571,20 @@ describe('processChannelConnectionTokenCheckJob', () => {
 
   it('moves a token on an old key version and calls Meta with the new ciphertext (S26)', async () => {
     reencryptMock.mockReturnValue('v2:moved-ciphertext');
+    // The read sees the old version; once moved, the stamp's same-token re-read sees the new one.
+    tokenRepository.findByConnection
+      .mockResolvedValueOnce({
+        encryptedAccessToken: STORED_CIPHERTEXT,
+        encryptedRefreshToken: null,
+        tokenType: 'system_user',
+        expiresAt: null,
+      })
+      .mockResolvedValue({
+        encryptedAccessToken: 'v2:moved-ciphertext',
+        encryptedRefreshToken: null,
+        tokenType: 'system_user',
+        expiresAt: null,
+      });
 
     await expect(runCheck()).resolves.toMatchObject({ outcome: 'checked', reencrypted: true });
     expect(tokenRepository.replaceEncryptedAccessToken).toHaveBeenCalledWith({

@@ -96,7 +96,9 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   queue, `runChannelConnectionCallbackChecks`, at most 60 a minute — 10 from 80 % of Meta's app-wide usage, none from
   95 %) asks Meta's `debug_token` (`debugMetaToken`): valid → `token_verified_at`, and for a callback's own check the
   owner's "connection still active" notice; invalid → `revokeConfirmedInvalidConnection` (accounts, lanes, token — and
-  for `data_deletion` the profiles and posts), the owner's "removed" notice. It reads only due checks, earliest
+  for `data_deletion` the profiles and posts), the owner's "removed" notice — only while the connection still holds
+  the token Meta judged, else (a reconnect meanwhile) nothing is revoked and the check stays due for the next minute,
+  not counted as a try (fix-check-reconnect-race). It reads only due checks, earliest
   `next_attempt_at` first; Meta busy or down (`classifyChannelConnectionCallbackCheckFailure`: throttled, a 5xx, a
   timeout, an open circuit) → one more try (`attempt_count`), the next one 1, 2, 4 … 60 min later
   (`channelConnectionCallbackCheckRetryDelayMs`), `failed` at `CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS` (8);
@@ -109,6 +111,10 @@ apart (MCC10). Team organizations only: a write on a personal one is `422`, a re
   — the daily token check (MC10): the hourly sweep (`sweep-due-channel-connections`, `runGlobalRetentionWorkerJob`
   over `idx_channel_connections_check_due`) and one job per due connection (job id connection + UTC hour), payload
   `organizationPublicId`, `channelConnectionPublicId`; a plain retention-family worker gated on the Meta settings.
+  Every write on Meta's answer — a connection or account break, the check's stamp, the callback duty's revoke — runs
+  in one unit that locks the connection row (`ChannelConnectionRepository.lockById`, the row a login's upsert locks
+  first) and re-reads the token: a reconnect since the check read it → nothing written, outcome `superseded`
+  (fix-check-reconnect-race).
 - `seed/` — one Meta connection with a fake encrypted token per demo team organization.
 - `channel-connection-meta/` — the Meta provider adapter (no table, no route): the one Meta client, the login address
   and code exchange, the usage headers, the error map and the two signature checks

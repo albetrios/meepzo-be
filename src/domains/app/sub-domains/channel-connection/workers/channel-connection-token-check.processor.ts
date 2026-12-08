@@ -4,6 +4,7 @@ import {
   PRINCIPAL_SCOPE,
 } from '@/infrastructure/database/contexts/database-context.js';
 import {
+  type WorkerDatabaseHandle,
   runGlobalRetentionWorkerJob,
   runOrganizationScopedWorkerJob,
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
@@ -206,8 +207,10 @@ export interface ChannelConnectionTokenCheckServices {
  *   lists narrowed to them (U-D27);
  *   `checked` — the counts of accounts refreshed, found missing and refused for a permission
  *   (`permissionRefusedCount`), whether the list was read in full (`isListComplete`, P353) and
- *   whether the token ends soon (`isExpiringSoon`, P355). `reencrypted` tells whether the token
- *   moved off an old key version (S26).
+ *   whether the token ends soon (`isExpiringSoon`, P355);
+ *   `superseded` — a reconnect replaced the token the check read before its `step`'s write
+ *   (`assigned_accounts`, `profile` or `stamp`), so nothing was written (fix-check-reconnect-race).
+ *   `reencrypted` tells whether the token moved off an old key version (S26).
  * - **Failure modes:** none — a return shape (Bull Board shows it as the job's return value).
  * - **Side effects:** none.
  * - **Notes:** logged as `app.channel_connection.token_check.completed`.
@@ -216,6 +219,11 @@ export type ChannelConnectionTokenCheckResult =
   | { outcome: 'skipped'; reason: 'not_connected' | 'token_missing' }
   | { outcome: 'revoked_unpicked' }
   | { outcome: 'deferred'; step: 'assigned_accounts' | 'profile'; reencrypted: boolean }
+  | {
+      outcome: 'superseded';
+      step: 'assigned_accounts' | 'profile' | 'stamp';
+      reencrypted: boolean;
+    }
   | {
       outcome: 'broken';
       step: 'assigned_accounts' | 'profile';
@@ -327,6 +335,85 @@ async function readTarget({
   });
 }
 
+/**
+ * fix-check-reconnect-race: runs a check's write on Meta's answer only while the connection still
+ * holds the token the check read — in one organization unit that first locks the connection row
+ * (the row a login's upsert locks first, so a reconnect in flight commits before; lock order
+ * connection → token → accounts, as the login and route 5's disconnect — a login that moves the last
+ * account off another connection locks that account first, a rare cycle Postgres resolves by
+ * aborting one side, P-D11), then re-reads the token in a new statement. A service the
+ * write calls joins this unit (same-organization reuse). A changed or missing token → `superseded`,
+ * nothing written.
+ */
+async function whileTokenUnchanged<TResult>({
+  organizationPublicId,
+  connection,
+  encryptedAccessToken,
+  write,
+}: {
+  organizationPublicId: string;
+  connection: ChannelConnectionKey;
+  /** The ciphertext the check sent to Meta. */
+  encryptedAccessToken: string;
+  write: (databaseHandle: WorkerDatabaseHandle) => Promise<TResult>;
+}): Promise<{ isSuperseded: true } | { isSuperseded: false; result: TResult }> {
+  return runOrganizationScopedWorkerJob({
+    job: { organizationPublicId },
+    processor: async (databaseHandle) => {
+      const locked =
+        await createWorkerChannelConnectionRepository(databaseHandle).lockById(connection);
+      const token =
+        locked === null
+          ? null
+          : await createWorkerChannelConnectionTokenRepository(databaseHandle).findByConnection(
+              connection,
+            );
+      if (token?.encryptedAccessToken !== encryptedAccessToken) {
+        return { isSuperseded: true as const };
+      }
+      return { isSuperseded: false as const, result: await write(databaseHandle) };
+    },
+  });
+}
+
+/** {@link whileTokenUnchanged} for the token check's target. */
+function whileTargetTokenUnchanged<TResult>({
+  target,
+  write,
+}: {
+  target: TokenCheckTarget;
+  write: (databaseHandle: WorkerDatabaseHandle) => Promise<TResult>;
+}): Promise<{ isSuperseded: true } | { isSuperseded: false; result: TResult }> {
+  return whileTokenUnchanged({
+    organizationPublicId: target.organizationPublicId,
+    connection: {
+      organizationId: target.connection.organizationId,
+      channelConnectionId: target.connection.channelConnectionId,
+    },
+    encryptedAccessToken: target.encryptedAccessToken,
+    write,
+  });
+}
+
+/** The check's end when a reconnect replaced its token before `step`'s write — logged, nothing written. */
+function supersededResult({
+  target,
+  step,
+}: {
+  target: TokenCheckTarget;
+  step: 'assigned_accounts' | 'profile' | 'stamp';
+}): ChannelConnectionTokenCheckResult {
+  logger.info(
+    {
+      organizationPublicId: target.organizationPublicId,
+      channelConnectionPublicId: target.connection.publicId,
+      step,
+    },
+    'app.channel_connection.token_check.superseded',
+  );
+  return { outcome: 'superseded', step, reencrypted: target.reencrypted };
+}
+
 /** MC11: the connection and every `connected` account of it `error`, through the service. */
 async function breakConnection({
   target,
@@ -337,15 +424,21 @@ async function breakConnection({
   error: unknown;
   step: 'assigned_accounts' | 'profile';
 }): Promise<ChannelConnectionTokenCheckResult> {
-  const isWinner = await target.services.connectionService.markConnectionBroken({
-    scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: target.organizationPublicId }),
-    channelConnection: {
-      organizationId: target.connection.organizationId,
-      channelConnectionId: target.connection.channelConnectionId,
-    },
-    lastCheckError: describeMetaGraphError(error),
-    requestId: target.requestId,
+  const broken = await whileTargetTokenUnchanged({
+    target,
+    write: () =>
+      target.services.connectionService.markConnectionBroken({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: target.organizationPublicId }),
+        channelConnection: {
+          organizationId: target.connection.organizationId,
+          channelConnectionId: target.connection.channelConnectionId,
+        },
+        lastCheckError: describeMetaGraphError(error),
+        requestId: target.requestId,
+      }),
   });
+  if (broken.isSuperseded) return supersededResult({ target, step });
+  const isWinner = broken.result;
   logger.warn(
     {
       organizationPublicId: target.organizationPublicId,
@@ -362,7 +455,9 @@ async function breakConnection({
 /**
  * The check's stamp: `last_checked_at` now, `last_check_error` cleared, Meta's codes or the
  * expiry flag; `scopes` replaced when given (P354), every account's own non-null list of the
- * connection narrowed to it in the same unit (change-instagram-ux-polish U-D27).
+ * connection narrowed to it in the same unit (change-instagram-ux-polish U-D27) — only while the
+ * token is still the one the check read. Returns `false` when a reconnect replaced it (nothing
+ * written, fix-check-reconnect-race).
  */
 async function recordCheck({
   target,
@@ -372,10 +467,10 @@ async function recordCheck({
   target: TokenCheckTarget;
   lastCheckError: string | null;
   scopes?: readonly string[] | undefined;
-}): Promise<void> {
-  await runOrganizationScopedWorkerJob({
-    job: { organizationPublicId: target.organizationPublicId },
-    processor: (databaseHandle) =>
+}): Promise<boolean> {
+  const stamped = await whileTargetTokenUnchanged({
+    target,
+    write: (databaseHandle) =>
       createWorkerChannelConnectionRepository(databaseHandle).recordTokenCheck({
         organizationId: target.connection.organizationId,
         channelConnectionId: target.connection.channelConnectionId,
@@ -383,6 +478,7 @@ async function recordCheck({
         scopes,
       }),
   });
+  return !stamped.isSuperseded;
 }
 
 /**
@@ -416,7 +512,12 @@ async function recordPermissionMissing({
       'app.channel_connection.token_check.permissions_unread',
     );
   }
-  await recordCheck({ target, lastCheckError: describeMetaGraphError(error), scopes });
+  const isStamped = await recordCheck({
+    target,
+    lastCheckError: describeMetaGraphError(error),
+    scopes,
+  });
+  if (!isStamped) return supersededResult({ target, step: 'assigned_accounts' });
   logger.warn(
     {
       organizationPublicId: target.organizationPublicId,
@@ -518,14 +619,19 @@ async function handleProfileFailure({
       },
       'app.channel_connection.token_check.profile_permission_refused',
     );
-    const isBroken = await target.services.accountPort.markAccountBroken({
-      scope,
-      organizationId: target.connection.organizationId,
-      channelAccountId: account.internalId,
-      requestId: target.requestId,
-      stopReason: 'wrong_permission',
+    const broken = await whileTargetTokenUnchanged({
+      target,
+      write: () =>
+        target.services.accountPort.markAccountBroken({
+          scope,
+          organizationId: target.connection.organizationId,
+          channelAccountId: account.internalId,
+          requestId: target.requestId,
+          stopReason: 'wrong_permission',
+        }),
     });
-    return isBroken ? 'permission_refused' : 'unchanged';
+    if (broken.isSuperseded) return supersededResult({ target, step: 'profile' });
+    return broken.result ? 'permission_refused' : 'unchanged';
   }
   logger.warn(
     {
@@ -556,14 +662,19 @@ async function checkOneAccount({
   if (!assigned.ids.has(account.providerAccountId)) {
     if (!assigned.isComplete) return 'unchanged';
     // §25.9: the business no longer shares this account — it breaks alone (CA4).
-    const isBroken = await target.services.accountPort.markAccountBroken({
-      scope,
-      organizationId: target.connection.organizationId,
-      channelAccountId: account.internalId,
-      requestId: target.requestId,
-      stopReason: 'account_not_shared',
+    const broken = await whileTargetTokenUnchanged({
+      target,
+      write: () =>
+        target.services.accountPort.markAccountBroken({
+          scope,
+          organizationId: target.connection.organizationId,
+          channelAccountId: account.internalId,
+          requestId: target.requestId,
+          stopReason: 'account_not_shared',
+        }),
     });
-    return isBroken ? 'missing' : 'unchanged';
+    if (broken.isSuperseded) return supersededResult({ target, step: 'assigned_accounts' });
+    return broken.result ? 'missing' : 'unchanged';
   }
   const profile = await readProfile({ target, account });
   if ('failure' in profile) return handleProfileFailure({ target, account, scope, profile });
@@ -602,6 +713,37 @@ async function checkAccounts({
 }
 
 /**
+ * The account-list read's refusal (MC10, MC11, P354): a token refusal breaks the connection, a
+ * permission refusal re-reads the permissions, a transient one defers, any other is stamped as
+ * `refused` — each write only while the token is still the one the check read.
+ */
+async function handleAssignedListFailure({
+  target,
+  error,
+}: {
+  target: TokenCheckTarget;
+  error: unknown;
+}): Promise<ChannelConnectionTokenCheckResult> {
+  const failure = classifyChannelConnectionTokenCheckFailure(error);
+  if (failure === 'break') return breakConnection({ target, error, step: 'assigned_accounts' });
+  if (failure === 'permission') return recordPermissionMissing({ target, error });
+  if (failure === 'defer') {
+    logger.warn(
+      {
+        organizationPublicId: target.organizationPublicId,
+        channelConnectionPublicId: target.connection.publicId,
+        failure: describeMetaGraphError(error),
+      },
+      'app.channel_connection.token_check.deferred',
+    );
+    return { outcome: 'deferred', step: 'assigned_accounts', reencrypted: target.reencrypted };
+  }
+  const isStamped = await recordCheck({ target, lastCheckError: describeMetaGraphError(error) });
+  if (!isStamped) return supersededResult({ target, step: 'assigned_accounts' });
+  return { outcome: 'refused', reencrypted: target.reencrypted };
+}
+
+/**
  * The daily token check of one organization's channel connection (routes-final § 1 MC10, MC11;
  * WC-34; P17): the token and its list of accounts, each connected account's profile, the old-key
  * token moved (S26).
@@ -629,8 +771,11 @@ async function checkAccounts({
  *   alone (`wrong_permission` stop, its reconnect notice); Meta down, busy or its circuit open →
  *   `deferred`, nothing changes and the next hourly sweep adds the connection again (F3: the worker
  *   is never paused); Meta refusing the account list (`refused`) → stamped with its codes; a refused
- *   profile read is logged and skipped. Our own failures (the database, a token that does not
- *   decrypt) are rethrown and take the queue's attempts.
+ *   profile read is logged and skipped. Every write on Meta's answer — a break, an account's break,
+ *   the stamp — runs only while the connection still holds the token the check read (the
+ *   connection row locked, the token re-read): a reconnect meanwhile → `superseded`, nothing
+ *   written, the next check reads the new token (fix-check-reconnect-race). Our own failures (the
+ *   database, a token that does not decrypt) are rethrown and take the queue's attempts.
  * - **Side effects:** Meta calls (their usage recorded per connection, MC19); writes the
  *   connection's check columns, the token's ciphertext (S26), profiles and display names; a break
  *   enqueues reconnect notices after its commit.
@@ -700,24 +845,14 @@ export async function processChannelConnectionTokenCheckJob({
       );
     }
   } catch (error) {
-    const failure = classifyChannelConnectionTokenCheckFailure(error);
-    if (failure === 'break') return breakConnection({ target, error, step: 'assigned_accounts' });
-    if (failure === 'permission') return recordPermissionMissing({ target, error });
-    if (failure === 'defer') {
-      logger.warn(
-        { organizationPublicId, channelConnectionPublicId, failure: describeMetaGraphError(error) },
-        'app.channel_connection.token_check.deferred',
-      );
-      return { outcome: 'deferred', step: 'assigned_accounts', reencrypted: target.reencrypted };
-    }
-    await recordCheck({ target, lastCheckError: describeMetaGraphError(error) });
-    return { outcome: 'refused', reencrypted: target.reencrypted };
+    return handleAssignedListFailure({ target, error });
   }
 
   const accounts = await checkAccounts({ target, assigned });
   if ('outcome' in accounts) return accounts;
   const expiryFlag = readExpiryFlag({ target, now: new Date() });
-  await recordCheck({ target, lastCheckError: expiryFlag });
+  const isStamped = await recordCheck({ target, lastCheckError: expiryFlag });
+  if (!isStamped) return supersededResult({ target, step: 'stamp' });
   if (expiryFlag !== null) {
     logger.warn(
       { organizationPublicId, channelConnectionPublicId, expiresAt: target.tokenExpiresAt },
@@ -852,7 +987,8 @@ type CallbackCheckOutcome = 'valid' | 'invalid' | 'failed' | 'deferred';
  *
  * @remarks
  * - **Algorithm:** `limit` the minute's rate; `listedCount` pending checks read; one count per
- *   outcome — `deferred` stays pending (Meta down or busy), the others are decided.
+ *   outcome — `deferred` stays pending (Meta down or busy, or a reconnect replaced the token Meta
+ *   judged invalid — fix-check-reconnect-race), the others are decided.
  * - **Failure modes:** none — a return shape.
  * - **Side effects:** none.
  * - **Notes:** logged as `app.channel_connection.callback_check.completed`.
@@ -1102,16 +1238,34 @@ async function workCallbackCheck({
     }
     return { outcome: 'valid', stopsRound: false };
   }
-  // Verified: Meta says the token is invalid — the one case a callback revokes (CC1).
-  const change = await services.metaCallbackService.revokeConfirmedInvalidConnection({
-    scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: check.organizationPublicId }),
-    channelConnection: {
+  // Verified: Meta says the token is invalid — the one case a callback revokes (CC1) — only while
+  // the connection still holds that token (fix-check-reconnect-race).
+  const revoked = await whileTokenUnchanged({
+    organizationPublicId: check.organizationPublicId,
+    connection: {
       organizationId: check.organizationId,
       channelConnectionId: check.channelConnectionId,
     },
-    channelConnectionPublicId: check.channelConnectionPublicId,
-    shouldEraseData: check.reason === 'data_deletion',
+    encryptedAccessToken: token.encryptedAccessToken,
+    write: () =>
+      services.metaCallbackService.revokeConfirmedInvalidConnection({
+        scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: check.organizationPublicId }),
+        channelConnection: {
+          organizationId: check.organizationId,
+          channelConnectionId: check.channelConnectionId,
+        },
+        channelConnectionPublicId: check.channelConnectionPublicId,
+        shouldEraseData: check.reason === 'data_deletion',
+      }),
   });
+  if (revoked.isSuperseded) {
+    // A reconnect replaced the token Meta judged: the check stays pending, asked again later.
+    // Not a failure and not a try (D-3): the check stays due, asked again next minute with the
+    // current token, its try count unchanged.
+    logger.info(logFields, 'app.channel_connection.callback_check.superseded');
+    return { outcome: null, stopsRound: false };
+  }
+  const change = revoked.result;
   const isDecided = await recordCallbackCheckResult({ check, result: 'invalid' });
   logger.warn(
     {
@@ -1141,7 +1295,10 @@ async function workCallbackCheck({
  *   the owner's "still active" notice; invalid → the connection revoked through
  *   `ChannelConnectionMetaCallbackService.revokeConfirmedInvalidConnection` (its accounts and token,
  *   and for a data-deletion check the business's profiles and posts — D3), `invalid`, and the
- *   owner's "removed" notice; Meta busy or down (`classifyChannelConnectionCallbackCheckFailure`)
+ *   owner's "removed" notice — only while the connection still holds the token Meta judged (the
+ *   connection row locked, the token re-read, in the revoke's unit): a reconnect meanwhile → nothing
+ *   revoked, the check left due and asked again next minute with the current token, not counted as
+ *   a try (fix-check-reconnect-race, D-3); Meta busy or down (`classifyChannelConnectionCallbackCheckFailure`)
  *   → one more try, the next one after a doubling wait (1 min to 1 h), `failed` at
  *   `CHANNEL_CONNECTION_CALLBACK_CHECK_MAX_ATTEMPTS`; any other failure → `failed` at once (B-02). A
  *   throttled answer or an open circuit ends the round: the checks after it are not called and stay

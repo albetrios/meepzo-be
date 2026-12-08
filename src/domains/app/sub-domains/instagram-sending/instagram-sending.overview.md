@@ -189,7 +189,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `src/infrastructure/queue/worker-runtime/worker-drain.util.ts`) that the shutdown awaits before its pools close,
   and a claim whose call had not started when the shutdown began goes back to `waiting`, its counts given back — so a
   deploy leaves no `unknown` for a call that never started (AC-7). With the flag
-  off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save).
+  off the old order stands (claim, compose, the claim step in its own unit, upload, call, one save); an error
+  thrown while that upload step prepares the file (a database read or write, the file lookup, a non-Meta upload
+  error) is a sure "not sent" — the message is settled `never_connected` at once, back to `waiting` with its counts
+  given back, never left `sending` for the repair to call `unknown` (fix-never-connected-retry-and-attachment-claim).
 - **Sending fairness** (fix-dm-engine-hardening R17 § 6 SN6–SN10, SN13, R18 K5, K8; all behind
   `FAIR_SENDING_ENABLED`, read at call time; numbers in `FAIR_SENDING_SETTINGS`): **admission before enqueue** — a fast
   ticket refused for want of a place (`fast_busy`) finishes and leaves its message `waiting` (parked, no 500 ms loop);
@@ -199,7 +202,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   gate 2 decides; a refused claim or a give-back removes its place. **A sure "not sent"** (`never_connected`) adds to
   `connection_failures` and waits `computeBackoffDelayMilliseconds` (5 s doubling, full jitter, ≤ 10 min), never past her
   chat window less 15 minutes (a private reply: its comment's 7 days less 30 minutes) — past it, the lane's fallback
-  applies at once. **The app limit is the organization's** (K7): Meta's code 4 stops every lane of that organization's
+  applies at once. With the flag off it waits 5 · 15 · 60 s by the same `connection_failures` (counted either
+  way; `tries` never moves for it — fix-never-connected-retry-and-attachment-claim). **The app limit is the
+  organization's** (K7): Meta's code 4 stops every lane of that organization's
   accounts as `too_fast` for the 15 · 30 · 60-minute ladder (`startOrganizationLaneStop`); a second, different
   organization within 5 minutes starts the all-accounts stop. **One owned account test** (D18, D19): only the lane
   holding `testing_lane` ends it; an idle lane taking it hands it on at once, never pushing the stop back — this one

@@ -196,8 +196,9 @@ export interface InstagramSendOutcome {
   stop: InstagramSendStopAction | null;
   /**
    * A sure "not sent" decided from Meta's answer or its absence (`never_connected`) — the save adds
-   * one to `connection_failures`, the count the jittered backoff grows by (fix-dm-engine-hardening
-   * SN8, `FAIR_SENDING_ENABLED`). Absent = not one.
+   * one to `connection_failures`, the count its wait grows by: the jittered backoff with
+   * `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening SN8), else the 5 / 15 / 60 s ladder
+   * (fix-never-connected-retry-and-attachment-claim). Absent = not one.
    */
   isConnectionFailure?: boolean | undefined;
 }
@@ -350,7 +351,9 @@ function stopOf({
  *
  * @remarks
  * - **Algorithm:** a stop group → back to `waiting`, no try used, counts given back (rule 1) + its
- *   stop; `sent` → `sent`; `never_connected` → back after 5 / 15 / 60 s, no try used; `no_answer` →
+ *   stop; `sent` → `sent`; `never_connected` → back after 5 / 15 / 60 s by the message's
+ *   `connection_failures` (each one counted — a sure "not sent" never uses a try, so `tries` cannot
+ *   grow the wait; fix-never-connected-retry-and-attachment-claim P-D1), no try used; `no_answer` →
  *   `unknown` (D17 — a follow check goes back with a used try); `try_later` → a private reply (her
  *   opening DM, a hello or a no-hello run's first step) goes back after 1 / 5 / 15 minutes, then
  *   `failed` · `tries_used_up`, anything else `unknown`; `attachment` → back with a used try, `failed` · `attachment_failed` after 3;
@@ -417,12 +420,18 @@ export function decideInstagramSendOutcome({
           isConnectionFailure: true,
         };
       }
-      return putBack({
-        isTryUsed: false,
-        delayMilliseconds:
-          ladderStep({ ladder: SETTINGS.neverConnectedRetrySeconds, stopCount: tries }) *
-          MILLISECONDS_PER_SECOND,
-      });
+      // A sure "not sent" never uses a try, so the ladder counts the connection failures instead.
+      return {
+        ...putBack({
+          isTryUsed: false,
+          delayMilliseconds:
+            ladderStep({
+              ladder: SETTINGS.neverConnectedRetrySeconds,
+              stopCount: connectionFailures,
+            }) * MILLISECONDS_PER_SECOND,
+        }),
+        isConnectionFailure: true,
+      };
     case 'no_answer':
       return channel === null
         ? putBack({ isTryUsed: true })

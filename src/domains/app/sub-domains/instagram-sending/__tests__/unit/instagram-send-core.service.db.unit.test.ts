@@ -552,6 +552,125 @@ describe('InstagramSendCoreService (database)', () => {
     expect(again.isDone()).toBe(false);
   });
 
+  /**
+   * fix-never-connected-retry-and-attachment-claim — both bugs live on the hardening flags' production
+   * default (off); the harness turns them on, so each case sets them off itself.
+   */
+  describe('a sure "not sent" with the hardening flags off', () => {
+    /** Seconds from now to the message's `not_before`, rounded. */
+    function secondsUntil(notBefore: Date | null | undefined): number {
+      return Math.round(((notBefore?.getTime() ?? 0) - Date.now()) / 1_000);
+    }
+
+    /** The slow lane's plug composing a DM with a file, its file preparation throwing `error`. */
+    function coreWithFailingFile(error: Error): {
+      core: InstagramSendCoreService;
+      calls: () => number;
+    } {
+      let calls = 0;
+      const slow = rulesOf('slow');
+      const withFile: InstagramSendLaneRules = {
+        ...slow,
+        composeMessage: async (input) => {
+          const composed = await slow.composeMessage(input);
+          return composed.kind === 'send'
+            ? { ...composed, uploadPublicId: 'upl_aaaaaaaaaaaaaaaaaaaaa' }
+            : composed;
+        },
+      };
+      const built = buildCore({
+        attachmentService: {
+          findOrUploadAttachment: async () => {
+            calls += 1;
+            throw error;
+          },
+          forgetAttachment: async () => true,
+        },
+        laneRules: { slow: withFile, reply: rulesOf('reply'), fast: rulesOf('fast') },
+      });
+      return { core: built, calls: () => calls };
+    }
+
+    it('counts every "never connected" and waits 5 s, then 15 s — never 5 s again (AC-2)', async () => {
+      await withHardeningFlags({
+        isOn: false,
+        run: async () => {
+          await waitingOpeningMessage();
+          for (const [connectionFailures, waitSeconds] of [
+            [1, 5],
+            [2, 15],
+          ] as const) {
+            nock(META_GRAPH_BASE_URL)
+              .post(/\/v27\.0\/\d+\/messages/)
+              .query(true)
+              .replyWithError(
+                Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' }),
+              );
+            await turn('slow');
+            const [back] = await readInstagramOutgoingMessages(organization.id);
+            expect(back).toMatchObject({
+              status: 'waiting',
+              tries: 0,
+              connection_failures: connectionFailures,
+            });
+            expect(secondsUntil(back?.not_before)).toBe(waitSeconds);
+            // The next turn may take it at once (the plug reads `waiting` only; the wait is not the subject).
+            await operatorQuery`UPDATE app.instagram_outgoing_messages SET not_before = NULL WHERE id = ${back!.id}`;
+          }
+          expect(await monthUsed()).toBe(0);
+        },
+      });
+    });
+
+    it('a database error while the file is prepared after the claim puts the message back, never unknown (AC-4)', async () => {
+      await withHardeningFlags({
+        isOn: false,
+        run: async () => {
+          await waitingOpeningMessage();
+          const meta = metaAnswers(200, { message_id: 'mid.never' });
+          const failing = coreWithFailingFile(
+            Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' }),
+          );
+          core = failing.core;
+          await turn('slow');
+          expect(failing.calls()).toBe(1);
+          expect(meta.isDone()).toBe(false);
+          const [back] = await readInstagramOutgoingMessages(organization.id);
+          expect(back).toMatchObject({
+            status: 'waiting',
+            reason: null,
+            tries: 0,
+            connection_failures: 1,
+          });
+          expect(secondsUntil(back?.not_before)).toBe(5);
+          const [attempt] = await readInstagramSendAttempts(organization.id);
+          expect(attempt?.result_group).toBe('never_connected');
+          // The claim's counts went back: nothing reached Meta.
+          expect(await monthUsed()).toBe(0);
+          expect(await minuteCount()).toBe(0);
+        },
+      });
+    });
+
+    it('with the fence on, the file is still prepared before the claim and its error claims nothing (AC-5)', async () => {
+      await withHardeningFlags({
+        isOn: true,
+        run: async () => {
+          await waitingOpeningMessage();
+          const failing = coreWithFailingFile(new Error('file store unreachable'));
+          core = failing.core;
+          // Before the claim the error propagates as today (the ticket goes back); nothing to assert on it.
+          await turn('slow').catch(() => undefined);
+          expect(failing.calls()).toBe(1);
+          const [kept] = await readInstagramOutgoingMessages(organization.id);
+          expect(kept).toMatchObject({ status: 'waiting', tries: 0, connection_failures: 0 });
+          expect(await readInstagramSendAttempts(organization.id)).toHaveLength(0);
+          expect(await monthUsed()).toBe(0);
+        },
+      });
+    });
+  });
+
   it('a block on the slow lane stops the account, not its sister; a passed test the next day ends it at half speed (AC-17.10)', async () => {
     await waitingOpeningMessage();
     metaAnswers(400, { error: { code: 368 } });

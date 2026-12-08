@@ -463,7 +463,11 @@ export const INSTAGRAM_SEND_CORE_SETTINGS = {
   testMaxTurns: 3,
   /** A waiting opening DM's "try later" waits, then `failed` (`TRY_LATER_MINUTES`). */
   tryLaterMinutes: [1, 5, 15],
-  /** A surely-not-sent call ("never connected") comes back after these seconds (plan §33.1). */
+  /**
+   * A surely-not-sent call ("never connected") comes back after these seconds (plan §33.1), the step
+   * picked by the message's `connection_failures` — the last one repeats (`FAIR_SENDING_ENABLED` off;
+   * on, `neverConnectedBackoff`).
+   */
   neverConnectedRetrySeconds: [5, 15, 60],
   /**
    * With `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening SN8, K4): "never connected" backs off from

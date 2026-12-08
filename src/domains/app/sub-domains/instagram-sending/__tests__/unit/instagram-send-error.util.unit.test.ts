@@ -18,6 +18,7 @@ import {
   INSTAGRAM_SEND_RESULT_GROUPS,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-sending.constants.js';
 import { INSTAGRAM_PERSON_FINAL_ERRORS } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.constants.js';
+import { withHardeningFlags } from '@/tests/helpers/hardening-flags.helper.js';
 
 /** Meta's error answer for a code and subcode, as the client reads it. */
 function metaError({
@@ -216,6 +217,36 @@ describe('instagram send error groups (SNC4)', () => {
     } finally {
       env.FAIR_SENDING_ENABLED = saved;
     }
+  });
+
+  /**
+   * fix-never-connected-retry-and-attachment-claim AC-1 (P-D1, P-D8): with `FAIR_SENDING_ENABLED`
+   * off, a sure "not sent" never uses a try, so the 5 / 15 / 60 s ladder is keyed on the message's
+   * `connection_failures` — and every such answer adds to that count.
+   */
+  it('backs a sure "not sent" off 5 / 15 / 60 / 60 s by its connection failures with fair sending off, each one counted', async () => {
+    await withHardeningFlags({
+      isOn: false,
+      run: () => {
+        const waits = [0, 1, 2, 3].map((connectionFailures) => {
+          const outcome = decideInstagramSendOutcome({
+            reading: reading('never_connected'),
+            lane: 'slow',
+            channel: 'private_reply',
+            tries: 0,
+            connectionFailures,
+          });
+          expect(outcome).toMatchObject({
+            status: 'waiting',
+            isTryUsed: false,
+            isGivenBack: true,
+            isConnectionFailure: true,
+          });
+          return outcome.notBeforeDelayMilliseconds;
+        });
+        expect(waits).toEqual([5_000, 15_000, 60_000, 60_000]);
+      },
+    });
   });
 
   /** fix-dm-engine-hardening SN8, K4, AC-13 (`FAIR_SENDING_ENABLED` on in the harness). */

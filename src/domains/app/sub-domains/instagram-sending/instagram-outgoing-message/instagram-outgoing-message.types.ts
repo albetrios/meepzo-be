@@ -125,7 +125,8 @@ export interface InstagramSendResultInput {
   notBefore?: Date | undefined;
   /**
    * Back to `waiting` only: a sure "not sent" (`never_connected`) — `connection_failures` + 1, the
-   * count its jittered backoff grows by (fix-dm-engine-hardening SN8, `FAIR_SENDING_ENABLED`).
+   * count its wait grows by: the jittered backoff with `FAIR_SENDING_ENABLED` (fix-dm-engine-hardening
+   * SN8), else the 5 / 15 / 60 s ladder (fix-never-connected-retry-and-attachment-claim).
    */
   isConnectionFailure?: boolean | undefined;
   /**

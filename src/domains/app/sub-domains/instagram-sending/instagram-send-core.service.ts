@@ -1580,6 +1580,8 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   /**
    * The part of a send after its claim committed: nothing here gives the ticket back. `giveBack` is
    * what a given-back outcome returns: the count group and the quota period the claim counted in (D42).
+   * Without a prepared file (the unfenced send) the file is prepared here, and an error doing so is
+   * settled as a sure "not sent" ({@link resolveAttachmentAfterClaim}) — never left `sending`.
    */
   private async sendClaimed({
     target,
@@ -1667,11 +1669,12 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
     const { composition } = composed;
     const file =
       prepared?.file ??
-      (await this.resolveAttachment({
+      (await this.resolveAttachmentAfterClaim({
         target,
         access,
         uploadPublicId: composition.uploadPublicId,
         channel,
+        message,
       }));
     if (file.kind !== 'ready') {
       const result = await settle({ reading: file.reading, outcome: file.outcome });
@@ -2047,6 +2050,44 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
       retryAt,
       tries: saved?.tries ?? message.tries + (outcome.isTryUsed ? 1 : 0),
     };
+  }
+
+  /**
+   * {@link resolveAttachment} after the claim — the unfenced send (`SEND_FENCE_ENABLED` off), where
+   * the file is prepared once the message is `sending`. Anything it throws (a database read or write,
+   * the file lookup, a non-Meta upload error — Meta's own answer comes back as `upload_failed`, never
+   * thrown) is a sure "not sent": Meta never got the message. It answers `never_connected`, logged as
+   * the failed step it is, so the caller settles the message back to `waiting` — never left
+   * `sending` for the repair to call `unknown` (fix-never-connected-retry-and-attachment-claim P-D2,
+   * P-D9).
+   */
+  private async resolveAttachmentAfterClaim({
+    target,
+    access,
+    uploadPublicId,
+    channel,
+    message,
+  }: {
+    target: InstagramSendLaneTarget;
+    access: InstagramSendAccess;
+    uploadPublicId: string | null;
+    channel: InstagramOutgoingMessageChannel | null;
+    message: InstagramOutgoingMessageRow;
+  }): ReturnType<InstagramSendCoreService['resolveAttachment']> {
+    try {
+      return await this.resolveAttachment({ target, access, uploadPublicId, channel });
+    } catch (error) {
+      logger.error(
+        {
+          what: 'attachment',
+          instagramMessagePublicId: message.public_id,
+          error_name: (error as Error | null)?.name,
+          error_code: getPostgresErrorCode(error),
+        },
+        'app.instagram_send.step_failed',
+      );
+      return { kind: 'not_ready', reading: readingOf('never_connected'), error };
+    }
   }
 
   /**
@@ -2827,9 +2868,10 @@ export class InstagramSendCoreService implements InstagramLaneTurnWork, Instagra
   }
 
   /**
-   * One answer's outcome (SN4): `decideInstagramSendOutcome` with the message's tries and, with
-   * `FAIR_SENDING_ENABLED` for a sure "not sent", its `connection_failures` and the deadline its
-   * jittered backoff may not pass (fix-dm-engine-hardening SN8, K4).
+   * One answer's outcome (SN4): `decideInstagramSendOutcome` with the message's tries and its
+   * `connection_failures` (a sure "not sent" waits by them, with the flag or without) and, with
+   * `FAIR_SENDING_ENABLED`, the deadline its jittered backoff may not pass (fix-dm-engine-hardening
+   * SN8, K4; fix-never-connected-retry-and-attachment-claim).
    */
   private async decideOutcome({
     target,

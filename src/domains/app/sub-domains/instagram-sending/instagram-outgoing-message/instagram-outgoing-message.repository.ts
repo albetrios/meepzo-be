@@ -624,7 +624,7 @@ export class InstagramOutgoingMessageRepository {
     errorSubcode: number | null;
     /** The fenced save's attempt start (SNM2): see {@link sendingFenceCondition}. */
     fence?: Date | null | undefined;
-    /** A sure "not sent" (fix-dm-engine-hardening SN8): `connection_failures` + 1, the backoff's count. */
+    /** A sure "not sent" (fix-dm-engine-hardening SN8): `connection_failures` + 1, the count its wait grows by. */
     isConnectionFailure?: boolean | undefined;
   }): Promise<InstagramOutgoingMessageRow | null> {
     const [row] = await this.db()

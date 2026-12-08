@@ -51,6 +51,7 @@ import {
   AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES,
   AUTOMATION_COMMENT_TRIGGER_TYPES,
   AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT,
+  AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS,
   AUTOMATION_DEFAULT_SORT,
   AUTOMATION_DUPLICATE_NAME_SUFFIX,
   AUTOMATION_NAME_MAX_LENGTH,
@@ -150,6 +151,17 @@ export interface AutomationServicePorts {
  */
 export function automationNotFoundError(): NotFoundError {
   return new NotFoundError('Automation').withReason('automation_not_found');
+}
+
+/**
+ * `409 automation_recently_changed` (AL4): a status change inside the 10-second lock — the whole
+ * seconds left as `retry_after_seconds` and the `Retry-After` header.
+ */
+function automationRecentlyChangedError(waitSeconds: number): ConflictError {
+  return new ConflictError('errors:automationRecentlyChanged', { seconds: waitSeconds })
+    .withReason('automation_recently_changed')
+    .withFields({ retry_after_seconds: waitSeconds })
+    .withRetryAfter(waitSeconds);
 }
 
 /** `409 automation_ref_code_exists` naming the automation that holds the link name (4.A.9, AC-6.12). */
@@ -812,6 +824,10 @@ export class AutomationService {
           });
           return { automation, warnings: [], isChanged: false };
         }
+        await this.assertStateChangeAllowed({
+          organizationId: organization.id,
+          automationId: stored.id,
+        });
         const fields = toWritableFields(stored);
         const problems = await this.listGoLiveProblems({
           scope,
@@ -923,6 +939,13 @@ export class AutomationService {
             row: stored,
           });
           return { automation, warnings: [], isChanged: false };
+        }
+        // Only live → paused is a status change; a paused one's cancel cut-off is not (AL4, L-D17).
+        if (stored.status === 'live') {
+          await this.assertStateChangeAllowed({
+            organizationId: organization.id,
+            automationId: stored.id,
+          });
         }
         const updatedByUserId =
           await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
@@ -1803,6 +1826,29 @@ export class AutomationService {
         reason: 'cancelled_by_owner',
       });
     }
+  }
+
+  /**
+   * Refuses a status change inside the 10-second lock (AL4): `409 automation_recently_changed`.
+   *
+   * @remarks
+   * Algorithm: reads the seconds left on the database clock (`state_changed_at`), under the row lock
+   * the caller already holds, so two tabs or a double tap never both change the status.
+   * Failure modes: throws `automationRecentlyChangedError`. Side effects: none (one read).
+   */
+  private async assertStateChangeAllowed({
+    organizationId,
+    automationId,
+  }: {
+    organizationId: number;
+    automationId: number;
+  }): Promise<void> {
+    const waitSeconds = await this.automationRepository.readStateChangeWaitSeconds({
+      organizationId,
+      automationId,
+      cooldownSeconds: AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS,
+    });
+    if (waitSeconds > 0) throw automationRecentlyChangedError(waitSeconds);
   }
 
   /**

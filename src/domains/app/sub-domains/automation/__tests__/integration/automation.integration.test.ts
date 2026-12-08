@@ -35,6 +35,7 @@ import {
   commentAutomationBody,
   completeAutomationSteps,
   insertAutomation,
+  expireAutomationStateChangeLock,
   readAutomationRow,
 } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
@@ -859,6 +860,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(renamed.statusCode).toBe(200);
       const keyword = await createDraft({ trigger_type: 'dm_keyword', keywords: ['price'], steps });
       expect((await goLive(keyword)).statusCode).toBe(200);
+      await expireAutomationStateChangeLock(keyword);
       expect(
         (await action({ automationPublicId: keyword, name: 'pause', body: { mode: 'keep' } }))
           .statusCode,
@@ -868,6 +870,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         body: { trigger_type: 'default_reply', default_reply_mode: 'every_time' },
       });
       expect(paused.statusCode).toBe(200);
+      await expireAutomationStateChangeLock(keyword);
       expect(problemsOf(await goLive(keyword))).toEqual(['trigger_type: catch_all_taken']);
     });
   });
@@ -951,6 +954,47 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     });
   });
 
+  describe('routes 32 and 33 — the 10-second lock (AL4, AC-5)', () => {
+    it('a status change within 10 s answers 409 with the seconds left; a no-op repeat never does', async () => {
+      const automationId = await createDraft();
+      expect((await goLive(automationId)).statusCode).toBe(200);
+      // Already live: a repeat changes nothing and is never locked (L-D17).
+      expect((await goLive(automationId)).statusCode).toBe(200);
+      const locked = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'keep' },
+      });
+      expect(locked.statusCode).toBe(409);
+      const error = errorOf(locked) as { reason: string; retry_after_seconds: number };
+      expect(error.reason).toBe('automation_recently_changed');
+      expect(error.retry_after_seconds).toBeGreaterThanOrEqual(1);
+      expect(error.retry_after_seconds).toBeLessThanOrEqual(10);
+      expect(locked.headers['retry-after']).toBe(String(error.retry_after_seconds));
+      expect((await readAutomationRow(automationId))?.status).toBe('live');
+
+      await expireAutomationStateChangeLock(automationId);
+      const paused = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'keep' },
+      });
+      expect(paused.statusCode).toBe(200);
+      // A paused one's cancel cut-off is not a status change: no lock, and it starts none.
+      const cancelled = await action({
+        automationPublicId: automationId,
+        name: 'pause',
+        body: { mode: 'cancel' },
+      });
+      expect(cancelled.statusCode).toBe(200);
+      const tooSoon = await goLive(automationId);
+      expect(tooSoon.statusCode).toBe(409);
+      expect(errorOf(tooSoon).reason).toBe('automation_recently_changed');
+      await expireAutomationStateChangeLock(automationId);
+      expect((await goLive(automationId)).statusCode).toBe(200);
+    });
+  });
+
   describe('routes 33 and 34 — pause and duplicate (AU14, AU15)', () => {
     it('pause keep, then cancel sets the cut-off; a draft cannot pause; go live again from paused (AC-6.15, AC-6.16)', async () => {
       const draft = await createDraft();
@@ -962,6 +1006,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(refused.statusCode).toBe(409);
       expect(errorOf(refused).reason).toBe('transition_not_allowed');
       await goLive(draft);
+      await expireAutomationStateChangeLock(draft);
       const kept = await action({
         automationPublicId: draft,
         name: 'pause',
@@ -978,6 +1023,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         cancelled_before_at: expect.any(String),
       });
       const pausedRow = await readAutomationRow(draft);
+      await expireAutomationStateChangeLock(draft);
       expect((await goLive(draft)).statusCode).toBe(200);
       const resumed = await readAutomationRow(draft);
       expect(resumed?.status).toBe('live');
@@ -1058,6 +1104,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect(dataOf(exact)).toMatchObject({ is_match: true, match_kind: 'exact', reason: null });
       // A resume moves the older one to the front: pause, then go live again.
       await action({ automationPublicId: older.public_id, name: 'pause', body: { mode: 'keep' } });
+      await expireAutomationStateChangeLock(older.public_id);
       expect((await goLive(older.public_id)).statusCode).toBe(200);
       const afterResume = await action({
         automationPublicId: older.public_id,
@@ -1258,6 +1305,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
           .statusCode,
       ).toBe(200);
       expect((await goLive(editorId, team.editorToken)).statusCode).toBe(200);
+      await expireAutomationStateChangeLock(editorId);
       expect(
         (
           await action({
@@ -1285,6 +1333,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const automationId = await createDraft();
       await edit({ automationPublicId: automationId, body: { name: 'Renamed' } });
       await goLive(automationId);
+      await expireAutomationStateChangeLock(automationId);
       await action({ automationPublicId: automationId, name: 'pause', body: { mode: 'cancel' } });
       await action({
         automationPublicId: automationId,

@@ -139,7 +139,8 @@ once ROUTE row R40 wires it.
   automation_not_found`, `404 team_organization_required`; `409 automation_not_ready` (go-live, and a
   live save that breaks an account check),
   `automation_ref_code_exists`, `instagram_not_connected`, `next_post_already_linked`,
-  `record_changed`, `transition_not_allowed`; `422` on a personal organization's writes and a missing
+  `record_changed`, `transition_not_allowed`, `automation_recently_changed` (go-live and pause within
+  10 s of the last status change — `retry_after_seconds` + `Retry-After`, AL4); `422` on a personal organization's writes and a missing
   `X-Idempotency-Key` (routes 28, 34).
 - Two saves of one `ref_code` at the same moment both pass the lookup; the loser's write meets the
   account's link-name unique index and answers `409 automation_ref_code_exists` with

@@ -391,6 +391,7 @@
     "catch_all_taken": "\"{{name}}\" already answers here. Pause it first.",
     "file_not_usable": "Add a file that is uploaded and checked, or remove it."
   },
+  "automationRecentlyChanged": "This automation changed its status a moment ago. Try again in {{seconds}} s.",
   "automationWarnings": {
     "keywordShared": "\"{{keyword}}\" is also used by \"{{name}}\". \"{{winner}}\" answers it: the automation that went live last wins.",
     "keywordSharedWithoutKeyword": "\"{{name}}\" can answer the same messages, as one of the two has no keywords. \"{{winner}}\" answers: the automation that went live last wins.",

@@ -49,7 +49,7 @@ several match — built so they hold as traffic grows.
 | R1 | Schema — `app.automations`: `published_at`, `state_changed_at`, the backfill, hour-limit check with `0` — spec [`routes-final.md` § 1.A.3](plans/routes-final.md); checklist ALC1 | table | — | `/be-build-requirement` (CHANGE table) | AC-6, AC-8 (data part) | Claude | done |
 | R2 | Newest wins — go-live sets `published_at`; candidates, matcher and keyword test newest first; serializer field — spec AL5; checklist ALC5 | sub-domain | R1 | `/be-build-requirement` | AC-6 | Claude | done |
 | R3 | Clash warning by trigger type, "any" clashes — spec AL6; checklist ALC6 | sub-domain | R2 | `/be-build-requirement` | AC-7 | Claude | done |
-| R4 | 10-second lock on go-live and pause — spec AL4; checklist ALC4 | sub-domain | R2 | `/be-build-requirement` | AC-5 | Claude | open |
+| R4 | 10-second lock on go-live and pause — spec AL4; checklist ALC4 | sub-domain | R2 | `/be-build-requirement` | AC-5 | Claude | done |
 | R5 | Restore route — spec AL3, § 1.A.8–9; checklist ALC3 | sub-domain | R1 | `/be-build-requirement` (route chain) | AC-1–AC-4 | Claude | open |
 | R6 | "No cap" — constants, DTO, reply lane branch — spec AL7; checklist ALC7 | background | R1 | `/be-build-requirement` | AC-8 | Claude | open |
 | R7 | Tags — cleaning and `when` — spec AL8; checklist ALC8 | sub-domain | — | `/be-build-requirement` | AC-9, AC-10 | Claude | open |

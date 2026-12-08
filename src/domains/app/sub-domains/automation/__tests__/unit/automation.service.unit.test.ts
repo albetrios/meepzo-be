@@ -184,6 +184,7 @@ function setup({
     findLiveByPublicId: vi.fn(async () => stored),
     lockLiveByPublicId: vi.fn(async () => stored),
     changeState: vi.fn(async () => (stored === null ? null : { ...stored, status: 'paused' })),
+    readStateChangeWaitSeconds: vi.fn(async () => 0),
     softDelete: vi.fn(async () => stored),
     insert: vi.fn(async ({ fields }: { fields: Record<string, unknown> }) => ({
       ...automationRow({ id: 12, public_id: 'aut_copy0000000000000000', status: 'draft' }),
@@ -341,6 +342,20 @@ describe('AutomationService.pauseAutomation (route 33)', () => {
     });
     expect(result.isChanged).toBe(true);
     expect(result.automation).toMatchObject({ status: 'paused' });
+  });
+
+  it('answers 409 automation_recently_changed inside the 10-second lock (AL4)', async () => {
+    const { service, automationRepository } = setup();
+    automationRepository.readStateChangeWaitSeconds.mockResolvedValueOnce(7);
+
+    const failure = service.pauseAutomation(pause('keep'));
+
+    await expect(failure).rejects.toBeInstanceOf(ConflictError);
+    await expect(failure).rejects.toMatchObject({
+      reason: 'automation_recently_changed',
+      retryAfterSeconds: 7,
+    });
+    expect(automationRepository.changeState).not.toHaveBeenCalled();
   });
 
   it('is a no-op for a paused automation with keep', async () => {

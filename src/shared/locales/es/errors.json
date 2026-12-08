@@ -391,6 +391,7 @@
     "catch_all_taken": "\"{{name}}\" ya responde aquí. Páusala primero.",
     "file_not_usable": "Añade un archivo subido y revisado, o quítalo."
   },
+  "automationRecentlyChanged": "Esta automatización cambió de estado hace un momento. Vuelve a intentarlo en {{seconds}} s.",
   "automationWarnings": {
     "keywordShared": "\"{{keyword}}\" también lo usa \"{{name}}\". Responde \"{{winner}}\": gana la automatización que se activó la última.",
     "keywordSharedWithoutKeyword": "\"{{name}}\" puede responder a los mismos mensajes, porque una de las dos no tiene palabras clave. Responde \"{{winner}}\": gana la automatización que se activó la última.",

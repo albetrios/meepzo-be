@@ -281,6 +281,17 @@ export async function insertAutomation({
   return automation;
 }
 
+/**
+ * Moves an automation's last status change a minute back, as if its 10-second lock had passed
+ * (change-automation-lifecycle AL4) — for a test that changes the status twice in a row.
+ */
+export async function expireAutomationStateChangeLock(automationPublicId: string): Promise<void> {
+  await getOperatorDatabase()
+    .update(automations)
+    .set({ state_changed_at: sql`now() - interval '1 minute'` })
+    .where(eq(automations.public_id, automationPublicId));
+}
+
 /** One automation row by its public id, read as the operator (deleted rows included). */
 export async function readAutomationRow(
   automationPublicId: string,

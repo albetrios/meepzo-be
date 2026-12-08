@@ -573,6 +573,8 @@ export class AutomationRepository {
         ...(change.status === 'live'
           ? { published_at: databaseNowTimestamp }
           : { health_status: null, health_reason: null, health_since: null }),
+        // A real status change starts the 10-second lock (AL4); `status` here is the stored one.
+        state_changed_at: sql`CASE WHEN ${automations.status} <> ${change.status} THEN now() ELSE ${automations.state_changed_at} END`,
         ...(change.nextPost === undefined
           ? {}
           : {
@@ -772,6 +774,27 @@ export class AutomationRepository {
       )
       .orderBy(...NEWEST_PUBLISHED_FIRST)
       .limit(limit);
+  }
+
+  /**
+   * Whole seconds before the next status change is allowed (AL4): the cooldown less the time since
+   * `state_changed_at` on the database clock, rounded up; `0` when allowed (never changed, or long
+   * ago). Read under the row lock the caller holds.
+   */
+  async readStateChangeWaitSeconds({
+    organizationId,
+    automationId,
+    cooldownSeconds,
+  }: AutomationKey & { cooldownSeconds: number }): Promise<number> {
+    const rows = await this.db()
+      .select({
+        waitSeconds: sql<number>`GREATEST(0, CEIL(${cooldownSeconds}::int - EXTRACT(EPOCH FROM (now() - ${automations.state_changed_at}))))::int`,
+      })
+      .from(automations)
+      .where(
+        and(eq(automations.organization_id, organizationId), eq(automations.id, automationId)),
+      );
+    return rows[0]?.waitSeconds ?? 0;
   }
 
   /** The account's live automations, newest go-live first — the keyword test's match order (route 35, AU17, AL5). */

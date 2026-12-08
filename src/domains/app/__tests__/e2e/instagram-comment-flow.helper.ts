@@ -62,6 +62,7 @@ import {
   type AutomationFixtureRow,
   automationActionPath,
   automationPath,
+  expireAutomationStateChangeLock,
   insertAutomation,
   readAutomationRow,
 } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
@@ -476,6 +477,8 @@ export class InstagramCommentFlow {
       expect(response.statusCode, response.body).toBe(200);
     }
     if (action !== null) {
+      // The owner acts later than a test does: past the 10-second status lock (AL4).
+      await expireAutomationStateChangeLock(automation.public_id);
       const response = await this.request({
         method: 'POST',
         url: automationActionPath({ automationPublicId: automation.public_id, action }),

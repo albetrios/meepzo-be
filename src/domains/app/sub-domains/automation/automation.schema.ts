@@ -119,6 +119,16 @@ const automationColumns = {
   /** The last run start — moved only when over 60 s old (AU19). */
   last_triggered_at: timestamp('last_triggered_at', { withTimezone: true }),
   /**
+   * When it last went live — every go-live, resume included; the matcher's newest-wins order
+   * (change-automation-lifecycle AL5). Empty = never live.
+   */
+  published_at: timestamp('published_at', { withTimezone: true }),
+  /**
+   * When go-live or pause last changed its status — the 10-second change lock reads it under the
+   * row lock with the database clock (change-automation-lifecycle AL4). Empty = never.
+   */
+  state_changed_at: timestamp('state_changed_at', { withTimezone: true }),
+  /**
    * A live automation's health (feat-automation-health HP4, HP5): `healthy` · `degraded` ·
    * `stopped`, written by the health evaluation only (never bumping `updated_at`); empty while not
    * live — the state change empties it.

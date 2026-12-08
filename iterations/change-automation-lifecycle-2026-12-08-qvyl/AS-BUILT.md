@@ -1,0 +1,28 @@
+# change-automation-lifecycle-2026-12-08-qvyl — as built
+
+Baseline: none · KICKOFF.md approved 2026-12-08 · built under the user's go to run on without stops (L-D5); every row
+is reviewed at Close.
+
+## Rows
+
+| # | Planned | Actually built | Difference | Why | Decision | Commit | Reviewed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R1 | Schema — `published_at`, `state_changed_at`, backfill, hour-limit check with `0` (ALC1) | `migrations/20261208163513_app_automations_lifecycle.sql` (2 nullable columns, backfill `published_at = created_at` for live/paused inside NO FORCE / FORCE RLS, check re-added NOT VALID) + `20261208163514_app_automations_lifecycle_checks.sql` (VALIDATE, SHARE UPDATE EXCLUSIVE only); Drizzle columns; `AUTOMATION_PUBLIC_REPLY_HOUR_LIMITS` gains `0` + `AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP` | the check change is split across two files (add NOT VALID, then validate) | be-db-migration-maintainer: `add_check_without_not_valid`; validating in its own file never blocks writes as the table grows | — | (this commit) | — |
+
+## Revisions to upcoming rows
+
+None yet.
+
+## Summary
+
+- Planned, not built (deferred — user OK): …
+- Built, not planned: …
+- Follow-ups for the next iteration: …
+
+## Standing deviations
+
+The complete list of where the code differs from the drop — the Baseline's list (empty for an initial iteration),
+minus what this iteration resolved, plus its new ones.
+
+| Item | Design says | Built as | Since iteration | Decision |
+| --- | --- | --- | --- | --- |

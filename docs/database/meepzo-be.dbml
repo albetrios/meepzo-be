@@ -367,8 +367,10 @@ Table app.automations {
   public_id varchar(28) [not null]
   public_reply_hour_limit smallint
   public_reply_texts text [not null]
+  published_at timestamptz
   ref_code varchar(64)
   starter_questions text [not null]
+  state_changed_at timestamptz
   status varchar(10) [not null]
   steps ->
   stopped_at timestamptz

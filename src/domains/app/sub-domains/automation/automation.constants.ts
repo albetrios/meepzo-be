@@ -122,8 +122,19 @@ export const AUTOMATION_DEFAULT_REPLY_MODES = ['once_a_day', 'every_time'] as co
 /** One value of {@link AUTOMATION_DEFAULT_REPLY_MODES}. */
 export type AutomationDefaultReplyMode = (typeof AUTOMATION_DEFAULT_REPLY_MODES)[number];
 
-/** The "Reply like a person" public replies per hour an owner may pick (D32, `REPLY_LIKE_PERSON_LIMITS`). */
-export const AUTOMATION_PUBLIC_REPLY_HOUR_LIMITS = [10, 20, 30, 60, 100] as const;
+/**
+ * The "Reply like a person" public replies per hour an owner may pick (D32, `REPLY_LIKE_PERSON_LIMITS`);
+ * `0` = {@link AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP} (change-automation-lifecycle AL7). Mirrors
+ * `chk_automations_public_reply_hour_limit`.
+ */
+export const AUTOMATION_PUBLIC_REPLY_HOUR_LIMITS = [0, 10, 20, 30, 60, 100] as const;
+
+/**
+ * The hour limit that means "no per-automation cap" (change-automation-lifecycle AL7, L-D12): the reply lane
+ * skips the automation's own box, while the account-wide gap and the slow-down at Meta's 80 % usage still
+ * apply.
+ */
+export const AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP = 0;
 
 /** The hour limit an empty `public_reply_hour_limit` means (`REPLY_LIKE_PERSON_LIMIT_DEFAULT`). */
 export const AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_DEFAULT = 60;

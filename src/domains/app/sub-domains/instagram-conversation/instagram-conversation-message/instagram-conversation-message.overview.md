@@ -50,6 +50,9 @@ account's Instagram-app echoes, the sender's result save writing what an automat
   time-split table) makes the parts ahead and drops one 365 days after its month.
 - **One writer per source** (K1); Meta's ids are opaque and bounded, with no format check (C-D16); text never reaches
   a log (K2).
+- **Only her newest message moves the conversation** (fix-late-inbound-reopen): an inbound message sent at or
+  after the conversation's newest message sets `waiting_on_us` and wakes a snooze; a late, older one is stored and
+  counted unread but leaves the state and the snooze — the same "newest" rule as the newest-message columns.
 - **Team replies only** carry a send status and a sending member (CV5): saved `sending`, sent to Meta after the
   commit, then `sent` with Meta's id or `failed` with its group; never counted against the plan's month (I-D10).
 - **Direct calls are guarded** (I-D10): her 24-hour window, the account's `login_expired` / `access_off` /

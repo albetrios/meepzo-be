@@ -297,4 +297,143 @@ describe('InstagramConversationMessageService — message changes and the takeov
 
     expect(await takenBy()).toBe('team_member');
   });
+
+  /**
+   * fix-late-inbound-reopen AC-1–AC-5: only her newest message moves the conversation's state and
+   * snooze; a late one — sent before the conversation's newest message, processed after it — is
+   * stored and counted unread, and leaves both as they are.
+   */
+  describe('a late, older inbound message (fix-late-inbound-reopen)', () => {
+    const newestAt = new Date(Date.now() - 60_000);
+    const snoozedUntil = new Date(Date.now() + 3_600_000);
+
+    async function setConversation({
+      state,
+      isSnoozed = false,
+    }: {
+      state: 'waiting_on_contact' | 'closed';
+      isSnoozed?: boolean;
+    }): Promise<void> {
+      await operatorQuery`
+        UPDATE app.instagram_conversations
+        SET state = ${state}, last_message_at = ${newestAt},
+          last_message_sender_type = 'team_member', last_team_message_at = ${newestAt},
+          snoozed_until = ${isSnoozed ? snoozedUntil : null}, unread_count = 0
+        WHERE id = ${conversationId}`;
+    }
+
+    function recordInbound({ metaMessageId, sentAt }: { metaMessageId: string; sentAt: Date }) {
+      return service.recordInboundMessage({
+        databaseHandle: handle(),
+        organizationId,
+        channelAccountId,
+        contactId: contact.id,
+        message: {
+          metaMessageId,
+          kind: 'text',
+          text: 'sent before your reply',
+          attachments: [],
+          replyToMetaMessageId: null,
+          reaction: null,
+        },
+        sentAt,
+      });
+    }
+
+    async function conversation() {
+      const rows = await operatorQuery<
+        Array<{
+          state: string;
+          snoozed_until: Date | null;
+          unread_count: number;
+          last_message_at: Date;
+          last_message_sender_type: string;
+        }>
+      >`SELECT state, snoozed_until, unread_count, last_message_at, last_message_sender_type
+        FROM app.instagram_conversations
+        WHERE organization_id = ${organizationId} AND contact_id = ${contact.id}`;
+      return rows[0];
+    }
+
+    async function storedCount(metaMessageId: string): Promise<number> {
+      const rows = await operatorQuery<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM app.instagram_conversation_messages
+        WHERE organization_id = ${organizationId} AND meta_message_id = ${metaMessageId}`;
+      return rows[0]?.count ?? 0;
+    }
+
+    it('leaves a conversation answered after it waiting on her — stored, unread + 1 (AC-1)', async () => {
+      await setConversation({ state: 'waiting_on_contact' });
+
+      await recordInbound({
+        metaMessageId: 'm_late',
+        sentAt: new Date(newestAt.getTime() - 300_000),
+      });
+
+      expect(await conversation()).toMatchObject({
+        state: 'waiting_on_contact',
+        unread_count: 1,
+        last_message_at: newestAt,
+        last_message_sender_type: 'team_member',
+      });
+      expect(await storedCount('m_late')).toBe(1);
+    });
+
+    it('leaves a closed conversation closed (AC-2)', async () => {
+      await setConversation({ state: 'closed' });
+
+      await recordInbound({
+        metaMessageId: 'm_late',
+        sentAt: new Date(newestAt.getTime() - 300_000),
+      });
+
+      expect(await conversation()).toMatchObject({ state: 'closed', unread_count: 1 });
+    });
+
+    it('keeps a snoozed conversation snoozed (AC-3)', async () => {
+      await setConversation({ state: 'waiting_on_contact', isSnoozed: true });
+
+      await recordInbound({
+        metaMessageId: 'm_late',
+        sentAt: new Date(newestAt.getTime() - 300_000),
+      });
+
+      expect(await conversation()).toMatchObject({
+        state: 'waiting_on_contact',
+        snoozed_until: snoozedUntil,
+        unread_count: 1,
+      });
+    });
+
+    it.each([
+      ['newer', 60_000],
+      ['same-time', 0],
+    ])(
+      'a %s message still waits on us, wakes the snooze and adds 1 unread (AC-4)',
+      async (_label, after) => {
+        await setConversation({ state: 'waiting_on_contact', isSnoozed: true });
+
+        await recordInbound({
+          metaMessageId: 'm_new',
+          sentAt: new Date(newestAt.getTime() + after),
+        });
+
+        expect(await conversation()).toMatchObject({
+          state: 'waiting_on_us',
+          snoozed_until: null,
+          unread_count: 1,
+          last_message_sender_type: 'contact',
+        });
+      },
+    );
+
+    it('a first message creates her conversation waiting on us (AC-5)', async () => {
+      await operatorQuery`DELETE FROM app.instagram_conversations WHERE id = ${conversationId}`;
+
+      await recordInbound({ metaMessageId: 'm_first', sentAt: newestAt });
+
+      expect(await conversation()).toMatchObject({ state: 'waiting_on_us', unread_count: 1 });
+      expect(await storedCount('m_first')).toBe(1);
+    });
+  });
 });

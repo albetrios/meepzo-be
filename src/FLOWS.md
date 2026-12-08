@@ -960,7 +960,7 @@ sequenceDiagram
   Meta->>Intake: her DM / edit / unsend / read receipt / an echo
   Intake->>DB: her contact (the 24-hour window), the automation engine (skipped while the switch is off, I-D22)
   Intake->>Inbox: recordInboundMessage — the conversation created once (upsert on her contact), the message once per Meta id
-  Inbox->>DB: unread +1, waiting_on_us, a closed or snoozed one reopened; the new-message notice (R12)
+  Inbox->>DB: unread +1; her newest message only: waiting_on_us, a closed or snoozed one reopened (a late, older one leaves the state); the new-message notice (R12)
   Team->>DB: list / counts / changes poll, take (the automations wait) or release, notes, mark read
   Team->>Inbox: route 165 — the reply saved `sending`, sent to Meta after the commit (window, stops, Meta usage guards), then `sent` or `failed`
   Intake->>DB: our reply's echo matched by Meta's id (never stored twice); an echo we did not send → the Instagram app takes the conversation

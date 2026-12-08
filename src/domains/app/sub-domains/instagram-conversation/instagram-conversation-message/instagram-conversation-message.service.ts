@@ -757,8 +757,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
 
   /**
    * The intake's write of one inbound message, in its event transaction (CVC2, K1): once per Meta
-   * id; her conversation created lazily (CV2) and moved — unread + 1, `waiting_on_us`, a closed or
-   * snoozed one reopened, the newest message.
+   * id; her conversation created lazily (CV2) and moved — unread + 1; when it is her newest message,
+   * `waiting_on_us`, a closed or snoozed one reopened, the newest message.
    *
    * @remarks
    * Algorithm: the Meta-id look-up (a repeat stores nothing), the conversation lock-or-create, the
@@ -766,7 +766,9 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * effects: one message row and the conversation row; answers the file copy for after the commit
    * (WC-6, R11). Notes: a reaction is stored as a `reaction` message; like every kind in
    * `INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS` it neither counts as unread nor moves the state —
-   * the same list route 162's recount leaves out.
+   * the same list route 162's recount leaves out. A late message — sent before the conversation's
+   * newest message, processed after it — is stored and counted unread but leaves the state and the
+   * snooze as they are (fix-late-inbound-reopen).
    */
   async recordInboundMessage(
     input: RecordInboundConversationMessageInput,
@@ -816,11 +818,13 @@ export class InstagramConversationMessageService implements InstagramConversatio
       });
       await this.countAutomationReply({ input, conversation, messages });
     }
+    // Only her newest message moves the state and wakes a snooze: a late one (sent before the
+    // conversation's newest message) is stored and counted unread, and changes neither.
+    const isNewest = isNewestMessage({ conversation, sentAt: input.sentAt });
     const change: InstagramConversationChange = isUncounted
       ? {}
       : {
-          state: 'waiting_on_us',
-          snoozed_until: null,
+          ...(isNewest ? { state: 'waiting_on_us', snoozed_until: null } : {}),
           unread_count: conversation.unread_count + 1,
         };
     await conversations.update({
@@ -1832,6 +1836,21 @@ function isWindowOpen(conversation: InstagramConversationViewRow): boolean {
   });
 }
 
+/**
+ * Whether a message sent at `sentAt` is the conversation's newest — at or after its newest message
+ * (the same instant counts as newest). The one rule for the newest-message columns and for the state
+ * an inbound message moves.
+ */
+function isNewestMessage({
+  conversation,
+  sentAt,
+}: {
+  conversation: Pick<InstagramConversationRow, 'last_message_at'>;
+  sentAt: Date;
+}): boolean {
+  return sentAt >= conversation.last_message_at;
+}
+
 /** The newest-message columns when `sentAt` is at or after the conversation's newest message. */
 function newestMessageChange({
   conversation,
@@ -1844,7 +1863,7 @@ function newestMessageChange({
   senderType: string;
   text: string | null;
 }): InstagramConversationChange {
-  if (sentAt < conversation.last_message_at) return {};
+  if (!isNewestMessage({ conversation, sentAt })) return {};
   return {
     last_message_at: sentAt,
     last_message_sender_type: senderType,

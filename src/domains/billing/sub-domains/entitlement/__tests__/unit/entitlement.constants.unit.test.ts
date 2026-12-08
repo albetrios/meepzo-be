@@ -3,25 +3,32 @@ import {
   ENTITLEMENT_LIMIT_KEYS,
   ENTITLEMENT_OVERRIDE_KEYS,
   ENTITLEMENT_OVERRIDE_LIMIT_KEYS,
+  ENTITLEMENT_OVERRIDE_RETIRED_KEYS,
+  ENTITLEMENT_OVERRIDE_STORED_KEYS,
   ENTITLEMENT_REGISTRY,
   ENTITLEMENT_SWITCH_KEYS,
 } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
-import { PLAN_FEATURE_KEYS } from '@/domains/billing/sub-domains/plan/plan.constants.js';
+import {
+  PLAN_FEATURE_KEYS,
+  PLAN_SWITCH_KEYS,
+} from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
  * The entitlement key registry (change-plan-gates EN1, ENC1, P17–P19, P21, P36): every gated key,
  * the switches built from the plan's own list, and the override lists derived from it.
  */
 describe('ENTITLEMENT_REGISTRY (EN1)', () => {
-  it('holds the 11 plan switches, the 2 plan limits and seats, in that order', () => {
+  it('holds the 11 channel switches, audit_log, the 2 plan limits and seats, in that order (change-flowdm-no-limits EN2)', () => {
     expect(ENTITLEMENT_REGISTRY.map((entry) => entry.key)).toEqual([
       ...PLAN_FEATURE_KEYS,
+      'audit_log',
       'message_month_limit',
       'channel_accounts_max',
       'seats',
     ]);
-    expect(ENTITLEMENT_SWITCH_KEYS).toEqual([...PLAN_FEATURE_KEYS]);
-    expect(ENTITLEMENT_SWITCH_KEYS).toHaveLength(11);
+    expect(ENTITLEMENT_SWITCH_KEYS).toEqual([...PLAN_SWITCH_KEYS]);
+    expect(ENTITLEMENT_SWITCH_KEYS).toEqual([...PLAN_FEATURE_KEYS, 'audit_log']);
+    expect(ENTITLEMENT_SWITCH_KEYS).toHaveLength(12);
     expect(ENTITLEMENT_LIMIT_KEYS).toEqual([
       'message_month_limit',
       'channel_accounts_max',
@@ -29,8 +36,13 @@ describe('ENTITLEMENT_REGISTRY (EN1)', () => {
     ]);
   });
 
-  it('every switch is an Instagram switch, off by default and overridable (P19, P36)', () => {
-    for (const entry of ENTITLEMENT_REGISTRY.filter((candidate) => candidate.kind === 'switch')) {
+  it('every channel switch is an Instagram switch, off by default and overridable (P19, P36)', () => {
+    const channelKeys: ReadonlySet<string> = new Set(PLAN_FEATURE_KEYS);
+    const channelSwitches = ENTITLEMENT_REGISTRY.filter((candidate) =>
+      channelKeys.has(candidate.key),
+    );
+    expect(channelSwitches).toHaveLength(11);
+    for (const entry of channelSwitches) {
       expect(entry).toEqual({
         key: entry.key,
         kind: 'switch',
@@ -39,6 +51,16 @@ describe('ENTITLEMENT_REGISTRY (EN1)', () => {
         overridable: true,
       });
     }
+  });
+
+  it('audit_log is a core switch, off by default and overridable (change-flowdm-no-limits EN2)', () => {
+    expect(ENTITLEMENT_REGISTRY.find((entry) => entry.key === 'audit_log')).toEqual({
+      key: 'audit_log',
+      kind: 'switch',
+      product: 'core',
+      default: false,
+      overridable: true,
+    });
   });
 
   it('the two limits have no default and are overridable; seats are core, unlimited and not overridable (P18, P36)', () => {
@@ -67,27 +89,45 @@ describe('ENTITLEMENT_REGISTRY (EN1)', () => {
   });
 });
 
+/** The 14 override keys of this release, in registry order: the 12 switches, then the 2 limits. */
+const OVERRIDE_KEYS_IN_ORDER = [
+  'email_ask',
+  'phone_ask',
+  'reply_like_person',
+  'multiple_public_reply_lines',
+  'message_versions',
+  'broadcasts',
+  'segments',
+  'past_comments',
+  'extra_delay',
+  'starter_questions',
+  'mark_seen',
+  'audit_log',
+  'message_month_limit',
+  'channel_accounts_max',
+];
+
 /**
- * The override key lists are derived from the registry but must stay the 13 keys
- * `chk_organization_entitlement_overrides_key` pins — a change here is a billing migration.
+ * The settable override keys are derived from the registry; the stored keys are the fixed list
+ * `chk_organization_entitlement_overrides_key` pins — a change there is a billing migration
+ * (change-flowdm-no-limits EN3, EN4).
  */
-describe('derived override key lists (EN1 — no migration)', () => {
-  it('ENTITLEMENT_OVERRIDE_KEYS is exactly the 13 keys, in the same order as before the registry', () => {
-    expect([...ENTITLEMENT_OVERRIDE_KEYS]).toEqual([
-      'email_ask',
-      'phone_ask',
-      'reply_like_person',
-      'multiple_public_reply_lines',
-      'message_versions',
-      'broadcasts',
-      'segments',
-      'past_comments',
-      'extra_delay',
-      'starter_questions',
-      'mark_seen',
+describe('derived override key lists (EN1, change-flowdm-no-limits EN3)', () => {
+  it('ENTITLEMENT_OVERRIDE_KEYS is exactly the 14 keys, audit_log after the channel switches (EN2)', () => {
+    expect([...ENTITLEMENT_OVERRIDE_KEYS]).toEqual(OVERRIDE_KEYS_IN_ORDER);
+  });
+
+  it('ENTITLEMENT_OVERRIDE_STORED_KEYS is exactly the 14 keys the database check pins (EN3)', () => {
+    expect([...ENTITLEMENT_OVERRIDE_STORED_KEYS]).toEqual(OVERRIDE_KEYS_IN_ORDER);
+    expect([...ENTITLEMENT_OVERRIDE_STORED_KEYS]).toEqual([
+      ...PLAN_SWITCH_KEYS,
       'message_month_limit',
       'channel_accounts_max',
     ]);
+  });
+
+  it('ENTITLEMENT_OVERRIDE_RETIRED_KEYS is empty while the registry holds both limits (EN4)', () => {
+    expect([...ENTITLEMENT_OVERRIDE_RETIRED_KEYS]).toEqual([]);
   });
 
   it('ENTITLEMENT_OVERRIDE_LIMIT_KEYS is the two plan limits; seats are never overridable', () => {

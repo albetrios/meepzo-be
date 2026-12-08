@@ -67,8 +67,8 @@ describe('Billing entitlement overrides (P270)', () => {
   beforeEach(async () => {
     await cleanupDatabase();
     await seedAllPermissions();
-    // The catalog's Free plan (one account; every PRO switch off but broadcasts and segments, P13) — the
-    // plan every override lays over here.
+    // The catalog's Free plan (one account; only email_ask, phone_ask and reply_like_person off since
+    // change-flowdm-no-limits PL1) — the plan every override lays over here.
     await createTestPlan({
       features: FREE_PLAN_FEATURES,
       priceMonthly: '0.00',
@@ -133,16 +133,16 @@ describe('Billing entitlement overrides (P270)', () => {
   }
 
   it('turns a feature on and a limit up over Free, in the one plan read, and lists them', async () => {
-    // A switch Free keeps off (broadcasts and segments are on for Free since change-plan-gates P13).
+    // A switch Free keeps off (only the three Creator-only ones since change-flowdm-no-limits PL1).
     const before = await planFeatures();
-    expect(before.feature_switches.past_comments).toBe(false);
+    expect(before.feature_switches.email_ask).toBe(false);
     expect(before.channel_accounts_max).toBe(1);
 
-    const feature = await setOverride({ key: 'past_comments', value: true });
+    const feature = await setOverride({ key: 'email_ask', value: true });
     expect(feature.statusCode, feature.body).toBe(200);
     expect(dataOf<OverrideBody>(feature)).toMatchObject({
       organization_id: team.organization.public_id,
-      key: 'past_comments',
+      key: 'email_ask',
       value: true,
       expires_at: null,
       is_active: true,
@@ -157,16 +157,13 @@ describe('Billing entitlement overrides (P270)', () => {
     expect(limit.statusCode, limit.body).toBe(200);
 
     const after = await planFeatures();
-    expect(after.feature_switches.past_comments).toBe(true);
+    expect(after.feature_switches.email_ask).toBe(true);
     expect(after.channel_accounts_max).toBe(3);
     // Every other switch stays the plan's.
     expect(after.feature_switches.segments).toBe(before.feature_switches.segments);
 
     const listed = dataOf<OverrideBody[]>(await listOverrides());
-    expect(listed.map((override) => override.key)).toEqual([
-      'channel_accounts_max',
-      'past_comments',
-    ]);
+    expect(listed.map((override) => override.key)).toEqual(['channel_accounts_max', 'email_ask']);
     // Both raised the features: the app is told as for an upgrade (BL8).
     expect(events.map((event) => event.change)).toEqual(['upgraded', 'upgraded']);
   });
@@ -193,25 +190,27 @@ describe('Billing entitlement overrides (P270)', () => {
       .values({
         public_id: generatePublicId('organizationEntitlementOverride'),
         organization_id: team.organization.id,
-        key: 'past_comments',
+        key: 'email_ask',
         value: true,
         expires_at: new Date(Date.now() - 60_000),
         reason: 'Ended trial deal',
         created_at: new Date(Date.now() - 120_000),
         updated_at: new Date(Date.now() - 120_000),
       });
-    expect((await planFeatures()).feature_switches.past_comments).toBe(false);
+    expect((await planFeatures()).feature_switches.email_ask).toBe(false);
     const [listed] = dataOf<OverrideBody[]>(await listOverrides());
-    expect(listed).toMatchObject({ key: 'past_comments', is_active: false });
+    expect(listed).toMatchObject({ key: 'email_ask', is_active: false });
   });
 
   it('removes an override: back to the plan, 204, then 404 entitlement_override_not_found', async () => {
-    const created = dataOf<OverrideBody>(await setOverride({ key: 'extra_delay', value: true }));
-    expect((await planFeatures()).feature_switches.extra_delay).toBe(true);
+    const created = dataOf<OverrideBody>(
+      await setOverride({ key: 'reply_like_person', value: true }),
+    );
+    expect((await planFeatures()).feature_switches.reply_like_person).toBe(true);
 
     const removed = await removeOverride(created.id);
     expect(removed.statusCode, removed.body).toBe(204);
-    expect((await planFeatures()).feature_switches.extra_delay).toBe(false);
+    expect((await planFeatures()).feature_switches.reply_like_person).toBe(false);
     expect(dataOf<OverrideBody[]>(await listOverrides())).toEqual([]);
     expect(events.map((event) => event.change)).toEqual(['upgraded', 'moved_down']);
 
@@ -220,6 +219,21 @@ describe('Billing entitlement overrides (P270)', () => {
     expect((again.json() as { error: { reason?: string } }).error.reason).toBe(
       'entitlement_override_not_found',
     );
+  });
+
+  it('sets and removes an audit_log override: the stored key check takes it (change-flowdm-no-limits EN2, EN3)', async () => {
+    // audit_log is a core switch, off on every plan in release 1 (PL4): it reads its default.
+    expect((await planFeatures()).feature_switches.audit_log).toBe(false);
+    const created = await setOverride({ key: 'audit_log', value: true });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(dataOf<OverrideBody>(created)).toMatchObject({ key: 'audit_log', value: true });
+    expect((await planFeatures()).feature_switches.audit_log).toBe(true);
+
+    const removed = await removeOverride(dataOf<OverrideBody>(created).id);
+    expect(removed.statusCode, removed.body).toBe(204);
+    expect((await planFeatures()).feature_switches.audit_log).toBe(false);
+    // Turning a switch off is a move down for the app, audit_log included (EN2).
+    expect(events.map((event) => event.change)).toEqual(['upgraded', 'moved_down']);
   });
 
   it('audits each set and remove in the organization log, naming the admin, key and values', async () => {

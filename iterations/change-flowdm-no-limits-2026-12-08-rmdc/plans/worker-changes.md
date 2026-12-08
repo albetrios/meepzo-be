@@ -13,20 +13,20 @@ records them in `AS-BUILT.md`. The rules all background work follows are in
 | CHANGED | 7 |
 | REMOVED | 4 |
 
-| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| WC-1 | REMOVED | tell the automation editors the workspace reached 80 % / 100 % of its monthly DMs | after a send that crossed the line | notifications | — | — (was: the automation editors, in-app + email) | `background.month-notices-removed` | `BRIEF.md:12`; D7 |
-| WC-2 | REMOVED | backup check for the month notices WC-1 missed | every minute (no longer scheduled) | notifications | work already queued at the deploy ends without doing anything (release 1 only) | — | `background.month-notices-removed` | D7, D34 |
-| WC-3 | CHANGED | claim a send (every DM, every lane: fast, slow, reply, broadcast) | each send | the monthly DM count | unchanged (retried) | nobody | `operations.send-never-blocked-by-month` | `BRIEF.md:12` |
-| WC-4 | CHANGED — kept in release 1 only | wake lanes that the month limit stopped | every minute | send stops, lanes | retried; safe to repeat (a lane already running is skipped) | nobody | `background.month-wake-drains` | D14 |
-| WC-5 | CHANGED | apply a plan change to the workspace's accounts | when the plan changes (up, down, ends, trial ends) | account stops, lanes | retried; safe to repeat | nobody | `operations.change-plan-no-picker` | `BRIEF.md:19`; D13 |
-| WC-6 | CHANGED | repair stops that should have been lifted (plan-stop backup); in release 1 it also releases the accounts the old account cap holds | every 15 minutes (unchanged) | account stops, lanes | retried; safe to repeat (one task per organization per run) | nobody (accounts simply resume) | `background.held-accounts-released` | D14, D27 |
-| WC-7 | CHANGED | give up on a send waiting more than 7 days | when a send has waited 7 days (unchanged) | waiting sends | retried | the owner-problem email when due (unchanged) | `data.history-values-kept` | D21 |
-| WC-8 | CHANGED | the weekly summary | weekly (unchanged) | notifications | retried; never doubled (unchanged) | members who opted in | `notifications.direct-message-limit-kind-removed` | D7, D9 |
-| WC-9 | REMOVED | sync the member count to Stripe as seats | after a member joins, leaves, is restored | Stripe subscription quantity | — | — | `background.seat-sync-removed` | `BRIEF.md:29`; D15 |
-| WC-10 | REMOVED | hourly seat reconcile (already switched off) | hourly | Stripe subscription quantity | — | — | `background.seat-sync-removed` | D15 |
-| WC-11 | CHANGED | the plan-state check (trial ending, grace ended, retired plan) | every 15 minutes (unchanged) | subscriptions, notifications | retried; never doubled (unchanged) | holders of subscription · manage (unchanged) | `background.trial-end-kept` | D6, D22 |
-| WC-13 | NEW — one-off | set every Stripe subscription billed for more than one seat to one seat, no proration | once, after the release-1 deploy (operations runs it, after a dry run) | Stripe subscription quantity | stops on the first failure and reports it; safe to run again (a subscription at 1 is skipped) | operations (a report: subscription, old quantity, new quantity); Finance decides any credit | `background.stripe-quantity-reset` | D15 |
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | REMOVED | tell the automation editors the workspace reached 80 % / 100 % of its monthly DMs | after a send that crossed the line | notifications | — | — (was: the automation editors, in-app + email) | `background.month-notices-removed` | `BRIEF.md:12`; D7 | — |
+| WC-2 | REMOVED | backup check for the month notices WC-1 missed | every minute (no longer scheduled) | notifications | work already queued at the deploy ends without doing anything (release 1 only) | — | `background.month-notices-removed` | D7, D34 | — |
+| WC-3 | CHANGED | claim a send (every DM, every lane: fast, slow, reply, broadcast) | each send | the monthly DM count | unchanged (retried) | nobody | `operations.send-never-blocked-by-month` | `BRIEF.md:12` | — |
+| WC-4 | CHANGED — kept in release 1 only | wake lanes that the month limit stopped | every minute | send stops, lanes | retried; safe to repeat (a lane already running is skipped) | nobody | `background.month-wake-drains` | D14 | — |
+| WC-5 | CHANGED | apply a plan change to the workspace's accounts | when the plan changes (up, down, ends, trial ends) | account stops, lanes | retried; safe to repeat | nobody | `operations.change-plan-no-picker` | `BRIEF.md:19`; D13 | — |
+| WC-6 | CHANGED | repair stops that should have been lifted (plan-stop backup); in release 1 it also releases the accounts the old account cap holds | every 15 minutes (unchanged) | account stops, lanes | retried; safe to repeat (one task per organization per run) | nobody (accounts simply resume) | `background.held-accounts-released` | D14, D27 | — |
+| WC-7 | CHANGED | give up on a send waiting more than 7 days | when a send has waited 7 days (unchanged) | waiting sends | retried | the owner-problem email when due (unchanged) | `data.history-values-kept` | D21 | — |
+| WC-8 | CHANGED | the weekly summary | weekly (unchanged) | notifications | retried; never doubled (unchanged) | members who opted in | `notifications.direct-message-limit-kind-removed` | D7, D9 | — |
+| WC-9 | REMOVED | sync the member count to Stripe as seats | after a member joins, leaves, is restored | Stripe subscription quantity | — | — | `background.seat-sync-removed` | `BRIEF.md:29`; D15 | — |
+| WC-10 | REMOVED | hourly seat reconcile (already switched off) | hourly | Stripe subscription quantity | — | — | `background.seat-sync-removed` | D15 | — |
+| WC-11 | CHANGED | the plan-state check (trial ending, grace ended, retired plan) | every 15 minutes (unchanged) | subscriptions, notifications | retried; never doubled (unchanged) | holders of subscription · manage (unchanged) | `background.trial-end-kept` | D6, D22 | — |
+| WC-13 | NEW — one-off | set every Stripe subscription billed for more than one seat to one seat, no proration | once, after the release-1 deploy (operations runs it, after a dry run) | Stripe subscription quantity | stops on the first failure and reports it; safe to run again (a subscription at 1 is skipped) | operations (a report: subscription, old quantity, new quantity); Finance decides any credit | `background.stripe-quantity-reset` | D15 | — |
 
 Kept unchanged in release 1 (D6): the end of a running trial from Stripe — the move to Free, the
 trial-ending reminder 3 days and 1 day before — and the trial's plan change. Release 2 removes them.

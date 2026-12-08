@@ -112,7 +112,11 @@ describe('PlanRepository (database)', () => {
 
     const activePlans = await repository.findAllActive();
     expect(activePlans.map((row) => row.name)).toEqual(['Zero', 'Middle', 'Dear']);
-    expect(activePlans[0]?.features).toEqual(FREE_PLAN_FEATURES);
+    // Read as stored, plus the core switch the row lacks filled off (change-flowdm-no-limits PL4).
+    expect(activePlans[0]?.features).toEqual({
+      ...FREE_PLAN_FEATURES,
+      feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, audit_log: false },
+    });
   });
 
   // AC-11.2 (write half): `chk_plans_features` refuses a row whose features miss a key, carry an

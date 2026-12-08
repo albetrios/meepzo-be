@@ -6,13 +6,15 @@ import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/pla
 
 /**
  * Parses a plan row's `features` with `planFeaturesSchema` (routes-final BL12, P83): a row with an
- * unknown or wrongly typed key, or a missing limit, throws a `ZodError` — a loud error.
+ * unknown or wrongly typed key throws a `ZodError` — a loud error.
  *
  * @remarks
  * Every `billing.plans` read in the repository passes through it, so no caller ever meets an untyped
  * feature map. The database's `chk_plans_features` refuses a bad row first; this is the read half.
- * A feature switch the row lacks reads the plan's switch default, off
- * (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing else is filled.
+ * A switch the row lacks — a channel switch or the core `audit_log` — reads the plan's switch
+ * default, off (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing
+ * else is filled. The two old limit keys are accepted but no longer required (change-flowdm-no-limits
+ * PL3), so a row release 2 strips still reads.
  */
 export function parsePlanRow<Row extends { features: unknown }>(
   row: Row,

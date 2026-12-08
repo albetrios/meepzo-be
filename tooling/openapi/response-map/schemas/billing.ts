@@ -19,7 +19,7 @@ export const planSchema = {
     features: {
       type: 'object',
       description:
-        'The typed plan features: the two limits, priority support and one on / off switch per feature key.',
+        'The typed plan features: priority support, one on / off switch per plan switch (the channel features, then `audit_log`), and the two old limits while a plan row still carries them.',
       properties: {
         message_month_limit: { type: 'integer', minimum: 0 },
         channel_accounts_max: { type: 'integer', minimum: 1, maximum: 100 },
@@ -27,7 +27,8 @@ export const planSchema = {
         feature_switches: {
           type: 'object',
           additionalProperties: { type: 'boolean' },
-          description: 'One boolean per feature key (`PLAN_FEATURE_KEYS`).',
+          description:
+            'One boolean per plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`); a switch the plan row lacks reads off.',
         },
       },
     },
@@ -62,6 +63,7 @@ export const planExample = {
       extra_delay: true,
       starter_questions: true,
       mark_seen: true,
+      audit_log: false,
     },
   },
   created_at: '2026-01-01T00:00:00.000Z',
@@ -234,7 +236,8 @@ export const entitlementOverrideSchema = {
     organization_id: { type: 'string', description: '`org_…`' },
     key: {
       type: 'string',
-      description: 'A plan feature key, `message_month_limit` or `channel_accounts_max`.',
+      description:
+        'A plan switch (a channel feature key or `audit_log`), `message_month_limit` or `channel_accounts_max`.',
     },
     value: { oneOf: [{ type: 'boolean' }, { type: 'integer' }] },
     expires_at: { type: 'string', format: 'date-time', nullable: true },
@@ -328,7 +331,7 @@ export const entitlementsSchema = {
     sources: {
       type: 'object',
       description:
-        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `message_month_limit`, `channel_accounts_max` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
+        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `audit_log`, `message_month_limit`, `channel_accounts_max` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
       additionalProperties: { type: 'string', enum: ['override', 'plan', 'default'] },
     },
   },
@@ -370,6 +373,7 @@ export const entitlementsExample = {
     extra_delay: 'plan',
     starter_questions: 'plan',
     mark_seen: 'plan',
+    audit_log: 'default',
     message_month_limit: 'plan',
     channel_accounts_max: 'override',
     seats: 'plan',

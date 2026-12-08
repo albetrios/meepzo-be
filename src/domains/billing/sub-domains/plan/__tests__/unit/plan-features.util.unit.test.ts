@@ -9,10 +9,24 @@ import {
 
 /** The plan's switch default on a plan row's read (change-plan-gates EN2, P19, P36). */
 describe('parsePlanFeaturesWithDefaults (P19)', () => {
-  it('parses a row that carries every switch exactly as before, nothing defaulted', () => {
-    expect(parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES)).toEqual({
-      features: CREATOR_PLAN_FEATURES,
+  it('parses a row that carries every switch, audit_log included, exactly as stored, nothing defaulted (change-flowdm-no-limits PL4)', () => {
+    const everySwitch = {
+      ...CREATOR_PLAN_FEATURES,
+      feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, audit_log: true },
+    };
+    expect(parsePlanFeaturesWithDefaults(everySwitch)).toEqual({
+      features: everySwitch,
       defaultedKeys: [],
+    });
+  });
+
+  it('fills the core switch audit_log, off, on a row that lacks it — every stored row today (change-flowdm-no-limits PL4)', () => {
+    expect(parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES)).toEqual({
+      features: {
+        ...CREATOR_PLAN_FEATURES,
+        feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, audit_log: false },
+      },
+      defaultedKeys: ['audit_log'],
     });
   });
 
@@ -29,8 +43,8 @@ describe('parsePlanFeaturesWithDefaults (P19)', () => {
     expect(parsed.features.feature_switches.mark_seen).toBe(false);
     expect(parsed.features.feature_switches.broadcasts).toBe(false);
     expect(parsed.features.feature_switches.segments).toBe(true);
-    // In PLAN_FEATURE_KEYS order (the registry's switch order).
-    expect(parsed.defaultedKeys).toEqual(['broadcasts', 'mark_seen']);
+    // In PLAN_SWITCH_KEYS order (the registry's switch order): the channel switches, then the core ones.
+    expect(parsed.defaultedKeys).toEqual(['broadcasts', 'mark_seen', 'audit_log']);
   });
 
   it('never mutates the stored value', () => {
@@ -40,9 +54,22 @@ describe('parsePlanFeaturesWithDefaults (P19)', () => {
     expect(Object.hasOwn(stored.feature_switches, 'mark_seen')).toBe(false);
   });
 
+  it('never fills the two limit keys: a row without them parses without them (change-flowdm-no-limits PL3)', () => {
+    const {
+      message_month_limit: _limit,
+      channel_accounts_max: _accountsMax,
+      ...withoutLimits
+    } = FREE_PLAN_FEATURES;
+    const parsed = parsePlanFeaturesWithDefaults(withoutLimits);
+    expect(parsed.features).not.toHaveProperty('message_month_limit');
+    expect(parsed.features).not.toHaveProperty('channel_accounts_max');
+    expect(parsed.defaultedKeys).toEqual(['audit_log']);
+  });
+
   it('keeps the strict read for everything the default does not cover (P36)', () => {
-    const { message_month_limit: _limit, ...withoutLimit } = FREE_PLAN_FEATURES;
-    expect(() => parsePlanFeaturesWithDefaults(withoutLimit)).toThrow(ZodError);
+    expect(() => parsePlanFeaturesWithDefaults({ ...FREE_PLAN_FEATURES, audit_log: true })).toThrow(
+      ZodError,
+    );
     expect(() =>
       parsePlanFeaturesWithDefaults({
         ...FREE_PLAN_FEATURES,

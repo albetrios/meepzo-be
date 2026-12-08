@@ -36,7 +36,7 @@ erDiagram
 - **Holds:** each plan's price and its features — two limits, priority support and one on / off switch per feature.
 - **Table:** `billing.plans` (EXISTING table; values change).
 - **Sources:** `BRIEF.md:21`, `:24`, `:12`, `:19`; D3 (v18), D11, D18, D26.
-- **Changed:** Free and the retired Starter, Growth and Pro rows turn on `multiple_public_reply_lines`, `message_versions`, `past_comments`, `extra_delay` (Creator and Studio already have them). `message_month_limit` and `channel_accounts_max` stay stored but are **read as optional and ignored** (release 2 strips them). `included_seats` is no longer read (release 2 drops it). `audit_log` is **not** written yet (D26).
+- **Changed:** Free and the retired Starter, Growth and Pro rows turn on `multiple_public_reply_lines`, `message_versions`, `past_comments`, `extra_delay` (Creator and Studio already have them). `message_month_limit` and `channel_accounts_max` stay stored but are **read as optional and ignored** (release 2 strips them). `included_seats` is no longer read (release 2 drops it). `audit_log` is **not** written yet (D26). Built in R1 by migration `20261208175602_billing_free_plan_reply_lines_versions_comments_delay.sql` ([AS-BUILT R1](../AS-BUILT.md#rows)).
 - **Open:** D26 — confirm the audit-log switch turns on for Studio in release 2.
 
 ```mermaid
@@ -54,7 +54,7 @@ erDiagram
 - **Holds:** a per-workspace exception to the plan, set by a platform admin (key, value, until when).
 - **Table:** `billing.organization_entitlement_overrides` (EXISTING; FORCE RLS).
 - **Sources:** D16, D23, D26.
-- **Changed:** rows whose key is `message_month_limit` or `channel_accounts_max` are soft-deleted (the code that reads overrides refuses an unknown key, and it reads expired rows too). The allowed keys gain `audit_log` (support can grant the audit log, D16). Release 2 removes the two limit keys from the allowed list.
+- **Changed:** rows whose key is `message_month_limit` or `channel_accounts_max` are soft-deleted (the code that reads overrides refuses an unknown key, and it reads expired rows too). The allowed keys gain `audit_log` (support can grant the audit log, D16). Release 2 removes the two limit keys from the allowed list. Built in R1 by migration `20261208175603_billing_entitlement_overrides_audit_log_retired_limits.sql`: the key check holds the 14 stored keys (`ENTITLEMENT_OVERRIDE_STORED_KEYS`) ([AS-BUILT R1](../AS-BUILT.md#rows)).
 - **Open:** none.
 
 ```mermaid

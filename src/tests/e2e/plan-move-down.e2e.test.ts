@@ -101,11 +101,16 @@ describe('Flow: a move down at the period end (R58)', () => {
     env.LAPSED_PLAN_READ_ONLY_ENABLED = true;
     await getOperatorDatabase().update(plans).set({ is_active: false });
     catalog = {
+      // Free has past comments since change-flowdm-no-limits PL1; this catalog's Free keeps the switch
+      // off so the move down still ends the unfinished past-comments read (AC-23.6).
       free: await createTestPlan({
         name: 'Free',
         priceMonthly: '0.00',
         priceYearly: '0.00',
-        features: FREE_PLAN_FEATURES,
+        features: {
+          ...FREE_PLAN_FEATURES,
+          feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, past_comments: false },
+        },
       }),
       creator: await createTestPlan({
         name: 'Creator',

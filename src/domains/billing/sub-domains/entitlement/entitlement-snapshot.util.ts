@@ -36,8 +36,8 @@ function resolveKey({
   if (features === null) return registryDefault;
   const value =
     entry.kind === 'switch'
-      ? features.feature_switches[entry.key as EntitlementSwitchKey]
-      : features[entry.key as EntitlementOverrideLimitKey];
+      ? (features.feature_switches[entry.key as EntitlementSwitchKey] ?? registryDefault.value)
+      : (features[entry.key as EntitlementOverrideLimitKey] ?? null);
   let source: EntitlementSource = 'plan';
   if (overriddenKeys.has(entry.key)) source = 'override';
   else if (defaultedKeys.has(entry.key)) source = 'default';

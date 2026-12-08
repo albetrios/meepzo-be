@@ -15,7 +15,7 @@ import { sqlLiteral, sqlLiteralList } from '@/infrastructure/database/utils/sql-
 import { users } from '@/domains/user/user.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import {
-  ENTITLEMENT_OVERRIDE_KEYS,
+  ENTITLEMENT_OVERRIDE_STORED_KEYS,
   ENTITLEMENT_OVERRIDE_REASON_MAX_LENGTH,
 } from './entitlement.constants.js';
 
@@ -25,7 +25,9 @@ import {
  * `expires_at`, set by a global admin with a `reason`.
  *
  * @remarks
- * - **Keys:** `key` ∈ `ENTITLEMENT_OVERRIDE_KEYS` (`chk_…_key`); `value` a JSON boolean (a feature
+ * - **Keys:** `key` ∈ `ENTITLEMENT_OVERRIDE_STORED_KEYS` (`chk_…_key` — a fixed list that keeps a
+ *   retired limit key until release 2, change-flowdm-no-limits EN3; the keys an admin may set are
+ *   `ENTITLEMENT_OVERRIDE_KEYS`); `value` a JSON boolean (a feature
  *   switch) or a JSON number (a limit) — the exact type per key is the validator's and the merge's
  *   (`entitlement-override.util.ts`). At most one live (not deleted) row per organization and key
  *   (`idx_…_organization_key_live`); a set replaces it in place.
@@ -79,7 +81,7 @@ export const organization_entitlement_overrides = billingSchema
         .where(sql`${table.updated_by_user_id} IS NOT NULL`),
       check(
         'chk_organization_entitlement_overrides_key',
-        sql`${table.key} IN (${sqlLiteralList(ENTITLEMENT_OVERRIDE_KEYS)})`,
+        sql`${table.key} IN (${sqlLiteralList(ENTITLEMENT_OVERRIDE_STORED_KEYS)})`,
       ),
       check(
         'chk_organization_entitlement_overrides_value',

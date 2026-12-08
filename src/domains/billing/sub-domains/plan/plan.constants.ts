@@ -36,6 +36,30 @@ export const PLAN_FEATURE_KEYS = [
 export type PlanFeatureKey = (typeof PLAN_FEATURE_KEYS)[number];
 
 /**
+ * The core plan switches (change-flowdm-no-limits PL4, D26) — features of the workspace itself, not of
+ * a connected channel: `audit_log`, the organization's audit-log list.
+ *
+ * @remarks
+ * Kept apart from {@link PLAN_FEATURE_KEYS}, which the channel-account capability list pins to the
+ * channel features. Release 1 only teaches the plan read the key (off by default — no stored row and
+ * no seed writes it), so release 2 can write `audit_log: true` into Studio while release-1 code still
+ * runs; the gate on the audit-log list is release 2 too (D16).
+ */
+export const PLAN_CORE_FEATURE_KEYS = ['audit_log'] as const;
+
+/** One of {@link PLAN_CORE_FEATURE_KEYS}. */
+export type PlanCoreFeatureKey = (typeof PLAN_CORE_FEATURE_KEYS)[number];
+
+/**
+ * Every switch a plan row's `features.feature_switches` may carry, in registry order: the channel
+ * features ({@link PLAN_FEATURE_KEYS}) then the core ones ({@link PLAN_CORE_FEATURE_KEYS}).
+ */
+export const PLAN_SWITCH_KEYS = [...PLAN_FEATURE_KEYS, ...PLAN_CORE_FEATURE_KEYS] as const;
+
+/** One of {@link PLAN_SWITCH_KEYS}. */
+export type PlanSwitchKey = (typeof PLAN_SWITCH_KEYS)[number];
+
+/**
  * The value a feature switch a plan row lacks reads (change-plan-gates P19): `false`, off — the one
  * default of `billing.plans.features`; the limits have none (P36).
  *

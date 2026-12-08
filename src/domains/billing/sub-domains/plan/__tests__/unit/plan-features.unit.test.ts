@@ -4,7 +4,10 @@ import {
   PLAN_FEATURE_KEYS,
   PRO_PLAN_FEATURE_KEYS,
 } from '@/domains/billing/sub-domains/plan/plan.constants.js';
-import { planFeaturesSchema } from '@/domains/billing/sub-domains/plan/plan.types.js';
+import {
+  planFeaturesSchema,
+  planFeaturesWriteSchema,
+} from '@/domains/billing/sub-domains/plan/plan.types.js';
 import { parsePlanRow } from '@/domains/billing/sub-domains/plan/plan.repository.js';
 import {
   CREATOR_PLAN_FEATURES,
@@ -36,17 +39,25 @@ describe('planFeaturesSchema (BL12, P83)', () => {
     });
   });
 
-  it('Free has every PRO switch off but broadcasts and segments (P13) and every other switch on; Creator and Studio have all on', () => {
-    const onForFree: readonly string[] = ['broadcasts', 'segments'];
+  it('Free has every PRO switch on but email_ask, phone_ask and reply_like_person (change-plan-gates P13, change-flowdm-no-limits PL1) and every other switch on; Creator and Studio have all on', () => {
+    const onForFree: readonly string[] = [
+      'multiple_public_reply_lines',
+      'message_versions',
+      'broadcasts',
+      'segments',
+      'past_comments',
+      'extra_delay',
+    ];
     for (const key of PLAN_FEATURE_KEYS) {
       const isPro = (PRO_PLAN_FEATURE_KEYS as readonly string[]).includes(key);
       expect(FREE_PLAN_FEATURES.feature_switches[key], key).toBe(!isPro || onForFree.includes(key));
       expect(CREATOR_PLAN_FEATURES.feature_switches[key]).toBe(true);
       expect(STUDIO_PLAN_FEATURES.feature_switches[key]).toBe(true);
     }
-    expect(Object.keys(FREE_PLAN_FEATURES.feature_switches).sort()).toEqual(
-      [...PLAN_FEATURE_KEYS].sort(),
-    );
+    // No seed writes the core switch `audit_log`: it reads its default, off (change-flowdm-no-limits PL4).
+    for (const features of [FREE_PLAN_FEATURES, CREATOR_PLAN_FEATURES, STUDIO_PLAN_FEATURES]) {
+      expect(Object.keys(features.feature_switches).sort()).toEqual([...PLAN_FEATURE_KEYS].sort());
+    }
   });
 
   it('has no PRO bundle — the switches are per feature', () => {
@@ -61,11 +72,53 @@ describe('planFeaturesSchema (BL12, P83)', () => {
   });
 
   it('refuses a missing top-level key', () => {
-    const { message_month_limit: _dropped, ...missing } = FREE_PLAN_FEATURES;
-    expect(() => planFeaturesSchema.parse(missing)).toThrow(ZodError);
+    const { has_priority_support: _support, ...withoutSupport } = FREE_PLAN_FEATURES;
+    expect(() => planFeaturesSchema.parse(withoutSupport)).toThrow(ZodError);
+    const { feature_switches: _switches, ...withoutSwitches } = FREE_PLAN_FEATURES;
+    expect(() => planFeaturesSchema.parse(withoutSwitches)).toThrow(ZodError);
   });
 
-  it('refuses an unknown top-level key (the old bundle among them)', () => {
+  it('accepts a row without either limit key (change-flowdm-no-limits PL3)', () => {
+    const { message_month_limit: _limit, ...withoutMessageLimit } = FREE_PLAN_FEATURES;
+    const { channel_accounts_max: _accountsMax, ...withoutAccountsMax } = FREE_PLAN_FEATURES;
+    const { message_month_limit: _bothLimits, ...withoutLimits } = withoutAccountsMax;
+    for (const features of [withoutMessageLimit, withoutAccountsMax, withoutLimits]) {
+      expect(planFeaturesSchema.parse(features)).toEqual(features);
+    }
+  });
+
+  it('the write shape still requires both limit keys (change-flowdm-no-limits PL3)', () => {
+    for (const features of [FREE_PLAN_FEATURES, CREATOR_PLAN_FEATURES, STUDIO_PLAN_FEATURES]) {
+      expect(planFeaturesWriteSchema.parse(features)).toEqual(features);
+    }
+    const { message_month_limit: _limit, ...withoutMessageLimit } = FREE_PLAN_FEATURES;
+    const { channel_accounts_max: _accountsMax, ...withoutAccountsMax } = FREE_PLAN_FEATURES;
+    expect(() => planFeaturesWriteSchema.parse(withoutMessageLimit)).toThrow(ZodError);
+    expect(() => planFeaturesWriteSchema.parse(withoutAccountsMax)).toThrow(ZodError);
+  });
+
+  it('accepts the core switch feature_switches.audit_log, on, off or absent (change-flowdm-no-limits PL4)', () => {
+    const switches = FREE_PLAN_FEATURES.feature_switches;
+    for (const auditLog of [true, false]) {
+      const features = {
+        ...FREE_PLAN_FEATURES,
+        feature_switches: { ...switches, audit_log: auditLog },
+      };
+      expect(planFeaturesSchema.parse(features)).toEqual(features);
+      expect(planFeaturesWriteSchema.parse(features)).toEqual(features);
+    }
+    expect(planFeaturesSchema.parse(FREE_PLAN_FEATURES).feature_switches).not.toHaveProperty(
+      'audit_log',
+    );
+    expect(() =>
+      planFeaturesSchema.parse({
+        ...FREE_PLAN_FEATURES,
+        feature_switches: { ...switches, audit_log: 'yes' },
+      }),
+    ).toThrow(ZodError);
+  });
+
+  it('refuses an unknown top-level key (the old bundle and a top-level audit_log among them, change-flowdm-no-limits PL4)', () => {
     expect(() => planFeaturesSchema.parse({ ...FREE_PLAN_FEATURES, is_pro_enabled: true })).toThrow(
       ZodError,
     );
@@ -114,9 +167,13 @@ describe('planFeaturesSchema (BL12, P83)', () => {
 
   it('the repository read refuses a malformed row loudly (AC-11.2, read half)', () => {
     expect(() => parsePlanRow({ id: 1, features: { priority_support: true } })).toThrow(ZodError);
+    // A well-formed row reads as stored, plus the core switch it lacks filled off (change-flowdm-no-limits PL4).
     expect(parsePlanRow({ id: 1, features: CREATOR_PLAN_FEATURES })).toEqual({
       id: 1,
-      features: CREATOR_PLAN_FEATURES,
+      features: {
+        ...CREATOR_PLAN_FEATURES,
+        feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, audit_log: false },
+      },
     });
   });
 

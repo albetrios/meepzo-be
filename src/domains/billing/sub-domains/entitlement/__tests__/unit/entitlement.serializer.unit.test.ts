@@ -5,10 +5,22 @@ import {
 } from '@/domains/billing/sub-domains/entitlement/entitlement.serializer.js';
 import { buildEntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import { PLAN_FEATURE_KEYS } from '@/domains/billing/sub-domains/plan/plan.constants.js';
-import { CREATOR_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
+import {
+  CREATOR_PLAN_FEATURES,
+  FREE_PLAN_FEATURES,
+} from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import type { OrganizationEntitlementOverrideRow } from '@/domains/billing/sub-domains/entitlement/entitlement-override.schema.js';
+import type { PlanAccess } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 
 const NOW = new Date('2026-11-26T12:00:00.000Z');
+
+/**
+ * Creator's and Free's rows as the plan read parses them: no stored row carries `audit_log` yet, so
+ * the read fills it off and names it in the defaulted keys (change-flowdm-no-limits PL4, EN2).
+ */
+const CREATOR_READ = parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES);
+const FREE_READ = parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES);
 
 function row(overrides: Partial<OrganizationEntitlementOverrideRow> = {}) {
   return {
@@ -70,14 +82,14 @@ describe('serializeEntitlementOverride', () => {
 
 /** `GET /billing/entitlements` (P271): the one plan read, the usage and the members, shaped. */
 describe('serializeEntitlements', () => {
-  const planAccess = {
+  const planAccess: PlanAccess = {
     state: 'grace' as const,
     graceEndsAt: new Date('2026-12-10T00:00:00.000Z'),
     trialEndsAt: null,
     plan: { publicId: 'pln_creator', name: 'Creator' },
-    features: { ...CREATOR_PLAN_FEATURES, channel_accounts_max: 7 },
+    features: { ...CREATOR_READ.features, channel_accounts_max: 7 },
     seatLimit: null,
-    defaultedKeys: [],
+    defaultedKeys: CREATOR_READ.defaultedKeys,
     overrides: [
       {
         key: 'channel_accounts_max' as const,
@@ -118,11 +130,99 @@ describe('serializeEntitlements', () => {
       overrides: [{ key: 'channel_accounts_max', expires_at: '2026-12-31T00:00:00.000Z' }],
       sources: {
         ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
+        audit_log: 'default',
         message_month_limit: 'plan',
         channel_accounts_max: 'override',
         seats: 'plan',
       },
     });
+  });
+
+  it('reports audit_log off from its default, in registry order after the channel switches (change-flowdm-no-limits EN2)', () => {
+    const output = serializeEntitlements({
+      snapshot: buildEntitlementSnapshot({ planAccess }),
+      usage: {
+        directMessagesUsed: 0,
+        directMessagesResetsOn: '2026-12-01',
+        channelAccountsUsed: 0,
+      },
+      seats_used: 1,
+    });
+    expect(output.features?.feature_switches.audit_log).toBe(false);
+    expect(CREATOR_READ.defaultedKeys).toEqual(['audit_log']);
+    expect(Object.keys(output.sources)).toEqual([
+      ...PLAN_FEATURE_KEYS,
+      'audit_log',
+      'message_month_limit',
+      'channel_accounts_max',
+      'seats',
+    ]);
+  });
+
+  it("shapes Free's switches: only the three Creator-only ones off (change-flowdm-no-limits PL1)", () => {
+    const output = serializeEntitlements({
+      snapshot: buildEntitlementSnapshot({
+        planAccess: {
+          ...planAccess,
+          state: 'active',
+          graceEndsAt: null,
+          plan: { publicId: 'pln_free', name: 'Free' },
+          features: FREE_READ.features,
+          defaultedKeys: FREE_READ.defaultedKeys,
+          overrides: [],
+        },
+      }),
+      usage: {
+        directMessagesUsed: 0,
+        directMessagesResetsOn: '2026-12-01',
+        channelAccountsUsed: 0,
+      },
+      seats_used: 1,
+    });
+    expect(output.features?.feature_switches).toEqual({
+      email_ask: false,
+      phone_ask: false,
+      reply_like_person: false,
+      multiple_public_reply_lines: true,
+      message_versions: true,
+      broadcasts: true,
+      segments: true,
+      past_comments: true,
+      extra_delay: true,
+      starter_questions: true,
+      mark_seen: true,
+      audit_log: false,
+    });
+    expect(output.sources).toMatchObject({
+      email_ask: 'plan',
+      past_comments: 'plan',
+      audit_log: 'default',
+    });
+  });
+
+  it('reports no limit for a limit the plan row no longer carries (change-flowdm-no-limits PL3)', () => {
+    const {
+      message_month_limit: _messageMonthLimit,
+      channel_accounts_max: _channelAccountsMax,
+      ...withoutLimits
+    } = CREATOR_READ.features;
+    const output = serializeEntitlements({
+      snapshot: buildEntitlementSnapshot({
+        planAccess: { ...planAccess, features: withoutLimits, overrides: [] },
+      }),
+      usage: {
+        directMessagesUsed: 5,
+        directMessagesResetsOn: '2026-12-01',
+        channelAccountsUsed: 2,
+      },
+      seats_used: 1,
+    });
+    expect(output.limits.direct_messages).toEqual({
+      used: 5,
+      limit: null,
+      resets_on: '2026-12-01',
+    });
+    expect(output.limits.channel_accounts).toEqual({ used: 2, limit: null });
   });
 
   it('has no limits without a plan in the catalog', () => {

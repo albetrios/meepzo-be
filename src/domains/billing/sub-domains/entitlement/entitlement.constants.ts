@@ -1,7 +1,11 @@
 import {
+  PLAN_CORE_FEATURE_KEYS,
   PLAN_FEATURE_KEYS,
   PLAN_FEATURE_SWITCH_DEFAULT,
+  PLAN_SWITCH_KEYS,
+  type PlanCoreFeatureKey,
   type PlanFeatureKey,
+  type PlanSwitchKey,
 } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
@@ -47,6 +51,21 @@ const ENTITLEMENT_SWITCH_ENTRIES: ReadonlyArray<EntitlementRegistryEntry<PlanFea
   }));
 
 /**
+ * The plan's core switches as registry entries (change-flowdm-no-limits EN2, PL4) — built from
+ * `PLAN_CORE_FEATURE_KEYS` (`audit_log`): product `core`, off by default like every switch,
+ * overridable. Read from the plan's `feature_switches` like the channel switches; nothing gates on
+ * `audit_log` in release 1.
+ */
+const ENTITLEMENT_CORE_SWITCH_ENTRIES: ReadonlyArray<EntitlementRegistryEntry<PlanCoreFeatureKey>> =
+  PLAN_CORE_FEATURE_KEYS.map((key) => ({
+    key,
+    kind: 'switch',
+    product: 'core',
+    default: PLAN_FEATURE_SWITCH_DEFAULT,
+    overridable: true,
+  }));
+
+/**
  * The plan limits an organization override may raise or lower (plan-gating close, P270) — the two
  * number keys of `billing.plans.features` (BL12), in their registry order. Seats are a limit too but
  * never overridable (P18), so they are not here.
@@ -81,8 +100,8 @@ const ENTITLEMENT_SEATS_ENTRY = {
 export type EntitlementOverrideLimitKey =
   (typeof ENTITLEMENT_OVERRIDABLE_LIMIT_ENTRIES)[number]['key'];
 
-/** A switch key of the registry — a plan feature key (`PLAN_FEATURE_KEYS`). */
-export type EntitlementSwitchKey = PlanFeatureKey;
+/** A switch key of the registry — any plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`). */
+export type EntitlementSwitchKey = PlanSwitchKey;
 
 /** A limit key of the registry: the two plan limits and `seats` (`null` = unlimited). */
 export type EntitlementLimitKey = EntitlementOverrideLimitKey | typeof ENTITLEMENT_SEATS_ENTRY.key;
@@ -93,7 +112,8 @@ export type EntitlementKey = EntitlementSwitchKey | EntitlementLimitKey;
 /**
  * The entitlement key registry (change-plan-gates EN1, P17–P19, P21, P36): every key the code
  * gates, one entry each, in this order — the 11 plan feature switches (`instagram`, off by default,
- * overridable), `message_month_limit` (`metered`, `instagram`, no default, overridable),
+ * overridable), the core switch `audit_log` (`core`, off by default, overridable —
+ * change-flowdm-no-limits EN2), `message_month_limit` (`metered`, `instagram`, no default, overridable),
  * `channel_accounts_max` (`cap`, `instagram`, no default, overridable) and `seats` (`cap`, `core`,
  * unlimited by default, not overridable).
  *
@@ -105,11 +125,12 @@ export type EntitlementKey = EntitlementSwitchKey | EntitlementLimitKey;
  */
 export const ENTITLEMENT_REGISTRY: ReadonlyArray<EntitlementRegistryEntry<EntitlementKey>> = [
   ...ENTITLEMENT_SWITCH_ENTRIES,
+  ...ENTITLEMENT_CORE_SWITCH_ENTRIES,
   ...ENTITLEMENT_OVERRIDABLE_LIMIT_ENTRIES,
   ENTITLEMENT_SEATS_ENTRY,
 ];
 
-/** The registry's switch keys, in registry order (the plan's `PLAN_FEATURE_KEYS`). */
+/** The registry's switch keys, in registry order (the plan's `PLAN_SWITCH_KEYS`). */
 export const ENTITLEMENT_SWITCH_KEYS: readonly EntitlementSwitchKey[] = ENTITLEMENT_REGISTRY.filter(
   (entry) => entry.kind === 'switch',
 ).map((entry) => entry.key as EntitlementSwitchKey);
@@ -135,15 +156,15 @@ export const ENTITLEMENT_OVERRIDE_LIMIT_KEYS = ENTITLEMENT_REGISTRY.filter(
 export type EntitlementOverrideKey = EntitlementSwitchKey | EntitlementOverrideLimitKey;
 
 /**
- * Every key an organization entitlement override may carry (P270) — derived from the registry's
- * `overridable` entries (EN1): the plan feature switches (`PLAN_FEATURE_KEYS`, a boolean), then the
- * plan limits ({@link ENTITLEMENT_OVERRIDE_LIMIT_KEYS}, an integer) — the same 13 keys in the same
- * order as before the registry.
+ * Every key an organization entitlement override may be set to (P270) — derived from the registry's
+ * `overridable` entries (EN1): the plan switches (`PLAN_SWITCH_KEYS`, a boolean), then the plan
+ * limits ({@link ENTITLEMENT_OVERRIDE_LIMIT_KEYS}, an integer) — 14 keys since `audit_log`
+ * (change-flowdm-no-limits EN2).
  *
  * @remarks
- * `billing.organization_entitlement_overrides.chk_organization_entitlement_overrides_key` pins the
- * same list, so a new overridable key is a billing migration here too (as it already is for the plan
- * rows, P83); a unit test pins the 13 keys so the registry cannot move the check by accident.
+ * The keys an admin may **set** follow the registry, so the list shrinks as the limit keys leave it
+ * (change-flowdm-no-limits EN3). The database check pins {@link ENTITLEMENT_OVERRIDE_STORED_KEYS}
+ * instead, which keeps a retired key until release 2; a unit test pins both lists.
  */
 export const ENTITLEMENT_OVERRIDE_KEYS = ENTITLEMENT_REGISTRY.filter(
   (entry) => entry.overridable,
@@ -151,6 +172,44 @@ export const ENTITLEMENT_OVERRIDE_KEYS = ENTITLEMENT_REGISTRY.filter(
   EntitlementOverrideKey,
   ...EntitlementOverrideKey[],
 ];
+
+/**
+ * Every key a stored override row may carry (change-flowdm-no-limits EN3) — a fixed list, not the
+ * registry: the plan switches (`PLAN_SWITCH_KEYS`, 12) and the two limit keys
+ * (`message_month_limit`, `channel_accounts_max`), 14 keys.
+ *
+ * @remarks
+ * `billing.organization_entitlement_overrides.chk_organization_entitlement_overrides_key` is built
+ * from this list (migration `20261208175603_billing_entitlement_overrides_audit_log_retired_limits.sql`),
+ * so a new overridable key is a billing migration here too (as it already is for the plan rows,
+ * P83). It keeps the two limit keys while the registry drops them (R2, R3), because the running
+ * release-1 code must still be able to store them during the rollout (D12); release 2 narrows the
+ * check to the live keys and drops this list.
+ */
+export const ENTITLEMENT_OVERRIDE_STORED_KEYS = [
+  ...PLAN_SWITCH_KEYS,
+  'message_month_limit',
+  'channel_accounts_max',
+] as const;
+
+/** One of {@link ENTITLEMENT_OVERRIDE_STORED_KEYS}: a key a stored override row may carry. */
+export type EntitlementOverrideStoredKey = (typeof ENTITLEMENT_OVERRIDE_STORED_KEYS)[number];
+
+/**
+ * The stored override keys an admin may no longer set (change-flowdm-no-limits EN4) —
+ * {@link ENTITLEMENT_OVERRIDE_STORED_KEYS} minus {@link ENTITLEMENT_OVERRIDE_KEYS}.
+ *
+ * @remarks
+ * Empty while the registry still holds both limit keys; `message_month_limit` joins it when the
+ * registry drops that key, `channel_accounts_max` likewise. The plan read skips a live row with a
+ * retired key (with a warning) instead of throwing, because the old code can still write one during
+ * the rollout after the migration soft-deleted them.
+ */
+export const ENTITLEMENT_OVERRIDE_RETIRED_KEYS: ReadonlySet<string> = new Set(
+  ENTITLEMENT_OVERRIDE_STORED_KEYS.filter(
+    (key) => !(ENTITLEMENT_OVERRIDE_KEYS as readonly string[]).includes(key),
+  ),
+);
 
 /** The longest `reason` an override records (the operator's note: a support ticket, a deal). */
 export const ENTITLEMENT_OVERRIDE_REASON_MAX_LENGTH = 500;

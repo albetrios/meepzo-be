@@ -90,7 +90,8 @@ export function assertKeptChannelAccounts({
       messageKey: 'errors:keepChannelAccountsInvalid',
     });
   if (direction !== 'down') throw invalid();
-  if (keepChannelAccountIds.length > targetFeatures.channel_accounts_max) throw invalid();
+  const targetChannelAccountsMax = targetFeatures.channel_accounts_max ?? Number.POSITIVE_INFINITY;
+  if (keepChannelAccountIds.length > targetChannelAccountsMax) throw invalid();
   const live = new Set(accounts.map((account) => account.publicId));
   if (!keepChannelAccountIds.every((identifier) => live.has(identifier))) throw invalid();
 }

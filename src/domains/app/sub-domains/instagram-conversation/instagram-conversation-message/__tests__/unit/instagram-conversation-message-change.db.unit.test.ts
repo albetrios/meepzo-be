@@ -128,6 +128,36 @@ describe('InstagramConversationMessageService — message changes and the takeov
     expect(rows[0]?.replies_received).toBe(1);
   });
 
+  it('her text counts as unread, her reaction after it does not (fix-mark-read-reactions AC-4)', async () => {
+    const record = ({
+      metaMessageId,
+      isReaction,
+    }: {
+      metaMessageId: string;
+      isReaction: boolean;
+    }) =>
+      service.recordInboundMessage({
+        databaseHandle: handle(),
+        organizationId,
+        channelAccountId,
+        contactId: contact.id,
+        message: {
+          metaMessageId,
+          kind: isReaction ? 'reaction' : 'text',
+          text: isReaction ? null : 'hello',
+          attachments: [],
+          replyToMetaMessageId: null,
+          reaction: isReaction ? { emoji: 'love', target_meta_message_id: 'm_text' } : null,
+        },
+        sentAt: new Date(),
+      });
+    await record({ metaMessageId: 'm_text', isReaction: false });
+    await record({ metaMessageId: 'm_reaction', isReaction: true });
+    const rows = await operatorQuery<Array<{ unread_count: number }>>`
+      SELECT unread_count FROM app.instagram_conversations WHERE id = ${conversationId}`;
+    expect(rows[0]?.unread_count).toBe(1);
+  });
+
   it('her edit replaces the text and marks it edited (WC-2)', async () => {
     const id = await insertMessage({
       metaMessageId: 'm_hers',

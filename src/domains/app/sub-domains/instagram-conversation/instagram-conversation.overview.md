@@ -69,6 +69,9 @@ erase of a contact's or an account's conversations with their copied files (CV11
 ## Key invariants
 
 - **One per contact** (CV2): unique `(organization_id, contact_id)` — the lazy upsert's target.
+- **One unread rule** (fix-mark-read-reactions): a kind in `INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS`
+  (a reaction) never counts as unread — the intake adds nothing for it, and route 162's recount with
+  `up_to_message_id` leaves it out, so the badge means the same however it was set.
 - **The holder in step** (CV4): no take time without a holder; the Instagram app never names a member.
 - **Take is not a steal**: another member's conversation answers `409 instagram_conversation_taken` (reassign
   through route 159); the Instagram app's is taken over; a repeat take changes nothing.

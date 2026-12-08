@@ -60,6 +60,7 @@ import {
 } from './instagram-conversation-message.repository.js';
 import { serializeInstagramConversationMessage } from './instagram-conversation-message.serializer.js';
 import { conversationMessagePreview } from './instagram-conversation-message.util.js';
+import { INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS } from './instagram-conversation-message.constants.js';
 import type {
   InstagramConversationMessageListInput,
   InstagramConversationMessageOutput,
@@ -763,8 +764,9 @@ export class InstagramConversationMessageService implements InstagramConversatio
    * Algorithm: the Meta-id look-up (a repeat stores nothing), the conversation lock-or-create, the
    * insert, the conversation's change. Failure modes: a database error rolls the event back. Side
    * effects: one message row and the conversation row; answers the file copy for after the commit
-   * (WC-6, R11). Notes: a reaction is stored as a `reaction` message; it neither counts as unread
-   * nor moves the state.
+   * (WC-6, R11). Notes: a reaction is stored as a `reaction` message; like every kind in
+   * `INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS` it neither counts as unread nor moves the state —
+   * the same list route 162's recount leaves out.
    */
   async recordInboundMessage(
     input: RecordInboundConversationMessageInput,
@@ -803,8 +805,8 @@ export class InstagramConversationMessageService implements InstagramConversatio
       sent_at: input.sentAt,
     });
     if (inserted === null) return null;
-    const isReaction = input.message.kind === 'reaction';
-    if (!isReaction) {
+    const isUncounted = INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS.includes(input.message.kind);
+    if (!isUncounted) {
       await this.dependencies.dayCounts?.({
         databaseHandle: input.databaseHandle,
         organizationId: input.organizationId,
@@ -814,7 +816,7 @@ export class InstagramConversationMessageService implements InstagramConversatio
       });
       await this.countAutomationReply({ input, conversation, messages });
     }
-    const change: InstagramConversationChange = isReaction
+    const change: InstagramConversationChange = isUncounted
       ? {}
       : {
           state: 'waiting_on_us',
@@ -834,8 +836,9 @@ export class InstagramConversationMessageService implements InstagramConversatio
         }),
       },
     });
-    // The new-message notice (CV10, R12) — not for a reaction; a notice never undoes the write.
-    if (!isReaction && input.noticeScope !== undefined) {
+    // The new-message notice (CV10, R12) — not for an uncounted kind (a reaction); a notice never
+    // undoes the write.
+    if (!isUncounted && input.noticeScope !== undefined) {
       await this.notice.tellNewMessage({
         scope: input.noticeScope,
         databaseHandle: input.databaseHandle,

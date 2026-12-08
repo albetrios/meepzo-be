@@ -12,6 +12,7 @@ import { memberships } from '@/domains/tenancy/sub-domains/membership/membership
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message.schema.js';
+import { INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS } from './instagram-conversation-message.constants.js';
 
 /**
  * The month split key `sent_at` matched within its millisecond: a key read back into a JS `Date`
@@ -108,6 +109,21 @@ const MEMBER_JOIN = and(
   eq(memberships.organization_id, instagram_conversation_messages.organization_id),
   eq(memberships.id, instagram_conversation_messages.sent_by_membership_id),
 );
+
+/**
+ * The uncounted message kinds (`INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS`, a reaction) as a
+ * SQL parameter list, for a raw `m.kind NOT IN (…)` (fix-mark-read-reactions M-D12).
+ *
+ * @remarks
+ * The one list the intake, route 162's recount and the analytics and automation-outcome reply
+ * fills share, so a reaction never counts as unread or as a reply anywhere.
+ */
+export function uncountedMessageKindsSql(): SQL {
+  return sql.join(
+    INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS.map((kind) => sql`${kind}`),
+    sql`, `,
+  );
+}
 
 /**
  * `app.instagram_conversation_messages` reads and writes (feat-instagram-inbox routes-final § 2.B,

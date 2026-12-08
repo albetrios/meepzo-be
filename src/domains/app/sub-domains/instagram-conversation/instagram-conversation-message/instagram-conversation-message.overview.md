@@ -38,6 +38,11 @@ account's Instagram-app echoes, the sender's result save writing what an automat
 
 ## Key invariants
 
+- **Uncounted kinds** (fix-mark-read-reactions M-D8, M-D12): `INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS`
+  (`instagram-conversation-message.constants.ts`, today a reaction) is the one list of kinds that are not a new
+  message from her: the intake adds no unread, moves no state, sends no notice and counts no reply for them; route
+  162's recount and the analytics and automation-outcome reply fills (`uncountedMessageKindsSql()` in the
+  repository) leave them out too.
 - **A saved reply** (route 165's `saved_reply_id`, R10): its text when none is typed, `{first_name}` /
   `{username}` filled from her, its use counted in the reply's commit; another organization's is `404
   saved_reply_not_found` and nothing is sent.

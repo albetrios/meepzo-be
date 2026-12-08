@@ -558,6 +558,42 @@ describe('Instagram conversation routes (list, counts, changes, open, change, ta
       expect(errorOf(unknown).reason).toBe('instagram_conversation_message_not_found');
     });
 
+    it('marks read up to a message — her reactions after it never count as unread, as at the intake (fix-mark-read-reactions AC-1, AC-2)', async () => {
+      const now = Date.now();
+      const cut = await insertInstagramConversationMessage({
+        conversation,
+        sentAt: new Date(now - 240_000),
+      });
+      await insertInstagramConversationMessage({
+        conversation,
+        sentAt: new Date(now - 180_000),
+        kind: 'reaction',
+      });
+      await insertInstagramConversationMessage({
+        conversation,
+        sentAt: new Date(now - 120_000),
+        kind: 'reaction',
+      });
+      const reactionsOnly = await request({
+        method: 'POST',
+        url: conversationPath(conversation.public_id, 'read'),
+        token: team.viewerToken,
+        payload: { up_to_message_id: cut },
+      });
+      expect(reactionsOnly.statusCode).toBe(200);
+      expect(dataOf<ConversationAnswer>(reactionsOnly).unread_count).toBe(0);
+
+      await insertInstagramConversationMessage({ conversation, sentAt: new Date(now - 60_000) });
+      const textAndReactions = await request({
+        method: 'POST',
+        url: conversationPath(conversation.public_id, 'read'),
+        token: team.viewerToken,
+        payload: { up_to_message_id: cut },
+      });
+      expect(textAndReactions.statusCode).toBe(200);
+      expect(dataOf<ConversationAnswer>(textAndReactions).unread_count).toBe(1);
+    });
+
     it("refuses the Viewer's change, take and release with 403", async () => {
       for (const [method, action, payload] of [
         ['PATCH', undefined, { state: 'closed' }],

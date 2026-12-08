@@ -44,26 +44,33 @@ export async function insertInstagramConversationMessage({
   sentAt,
   senderType = 'contact',
   metaMessageId = null,
+  kind = 'text',
 }: {
   conversation: InstagramConversationFixtureRow;
   sentAt: Date;
   senderType?: 'contact' | 'automation';
   /** Meta's `mid` (route 166 reacts only to a message that has one). */
   metaMessageId?: string | null;
+  /** The message kind: `text` (default) or `reaction` — a ❤️ on an earlier message, no text. */
+  kind?: 'text' | 'reaction';
 }): Promise<string> {
   const publicId = generatePublicId('instagramConversationMessage');
-  await getOperatorDatabase().insert(instagram_conversation_messages).values({
-    public_id: publicId,
-    organization_id: conversation.organization_id,
-    instagram_conversation_id: conversation.id,
-    channel_account_id: conversation.channel_account_id,
-    contact_id: conversation.contact_id,
-    sender_type: senderType,
-    kind: 'text',
-    text: 'Hello',
-    meta_message_id: metaMessageId,
-    sent_at: sentAt,
-  });
+  const isReaction = kind === 'reaction';
+  await getOperatorDatabase()
+    .insert(instagram_conversation_messages)
+    .values({
+      public_id: publicId,
+      organization_id: conversation.organization_id,
+      instagram_conversation_id: conversation.id,
+      channel_account_id: conversation.channel_account_id,
+      contact_id: conversation.contact_id,
+      sender_type: senderType,
+      kind,
+      text: isReaction ? null : 'Hello',
+      reaction: isReaction ? { emoji: 'love', target_meta_message_id: 'm_target' } : null,
+      meta_message_id: metaMessageId,
+      sent_at: sentAt,
+    });
   return publicId;
 }
 

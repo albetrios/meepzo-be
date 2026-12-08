@@ -9,6 +9,7 @@ import {
   ilike,
   isNull,
   ne,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -33,6 +34,7 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { instagram_conversation_messages } from './instagram-conversation-message/instagram-conversation-message.schema.js';
+import { INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS } from './instagram-conversation-message/instagram-conversation-message.constants.js';
 import { instagram_conversations } from './instagram-conversation.schema.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CLOSING_LEAD_MILLISECONDS } from './instagram-conversation-notice.constants.js';
 import type { InstagramConversationRepositoryListQuery } from './instagram-conversation.types.js';
@@ -626,7 +628,9 @@ export class InstagramConversationRepository {
 
   /**
    * How many of the contact's messages to this conversation stay unread after `upTo` (route 162
-   * with `up_to_message_id`): the contact's messages sent after it.
+   * with `up_to_message_id`): the contact's messages sent after it, not unsent, and of a kind the
+   * intake counts — `INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS` (a reaction) never counts
+   * (fix-mark-read-reactions).
    */
   async countContactMessagesAfter({
     organizationId,
@@ -647,6 +651,9 @@ export class InstagramConversationRepository {
           eq(instagram_conversation_messages.sender_type, 'contact'),
           gt(instagram_conversation_messages.sent_at, upTo),
           ne(instagram_conversation_messages.is_unsent, true),
+          notInArray(instagram_conversation_messages.kind, [
+            ...INSTAGRAM_CONVERSATION_UNCOUNTED_MESSAGE_KINDS,
+          ]),
         ),
       );
     return Number(rows[0]?.value ?? 0);

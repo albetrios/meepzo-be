@@ -1,3 +1,4 @@
+import { uncountedMessageKindsSql } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.repository.js';
 import { type SQL, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -393,7 +394,7 @@ export class AutomationOutcomeRepository {
         FROM app.instagram_conversation_messages m, bounds b
         WHERE m.organization_id = ${organizationId}
           AND m.channel_account_id = ${channelAccountId}
-          AND m.kind <> 'reaction'
+          AND m.kind NOT IN (${uncountedMessageKindsSql()})
           AND m.sent_at >= b.from_at - interval '1 month'
           AND m.sent_at < b.to_at
       ),

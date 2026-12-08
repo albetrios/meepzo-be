@@ -158,16 +158,17 @@ describe('AutomationTestService.testAutomationKeyword (route 35) — the keyword
     });
   });
 
-  it('names the older automation that would answer first, and stops matched there', async () => {
+  it('names the automation that would answer first — the first in the newest-go-live order — and stops matched there', async () => {
     const stored = automationRow();
-    const older = automationRow({ id: 3, public_id: 'aut_older000000000000000', name: 'Older' });
-    const { service } = setup({ stored, liveOfAccount: [older, stored] });
+    const newer = automationRow({ id: 3, public_id: 'aut_newer000000000000000', name: 'Newer' });
+    // listLiveOfAccount reads newest go-live first (change-automation-lifecycle AL5).
+    const { service } = setup({ stored, liveOfAccount: [newer, stored] });
 
     const result = await service.testAutomationKeyword(input({ text: 'guide please' }));
     expect(result).toMatchObject({
       is_match: false,
       matched_keyword: 'guide',
-      first_answering_automation: { id: 'aut_older000000000000000', name: 'Older' },
+      first_answering_automation: { id: 'aut_newer000000000000000', name: 'Newer' },
       reason: 'other_answers_first',
       would_start: false,
     });

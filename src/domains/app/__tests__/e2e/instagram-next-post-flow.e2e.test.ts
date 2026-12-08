@@ -408,7 +408,7 @@ describe('Instagram "next post" linking flow (e2e)', () => {
   });
 
   describe('two waiting automations whose windows hold the post (AC-10.4, AQ4)', () => {
-    it('both link to it; for a comment both match the older one answers, each answers its own keyword', async () => {
+    it('both link to it; for a comment both match the newest go-live answers (AL5), each answers its own keyword', async () => {
       const anyPost = await comments.createFinalMessageAutomation({
         name: 'Every post',
         keywords: [],
@@ -433,10 +433,11 @@ describe('Instagram "next post" linking flow (e2e)', () => {
       );
       const answers = await answersOf(bothId);
       expect(answers).toHaveLength(3);
+      // Newest wins (change-automation-lifecycle AL5): "Newer" went live last.
       expect(answers).toEqual(
-        expect.arrayContaining([answeredBy(older), leftTo(newer), leftTo(anyPost)]),
+        expect.arrayContaining([answeredBy(newer), leftTo(older), leftTo(anyPost)]),
       );
-      expect(await comments.runsOf(newer)).toEqual([]);
+      expect(await comments.runsOf(older)).toEqual([]);
 
       const priceId = await commentOn({ postId, person: sam, text: 'what is the price?' });
       expect(await answersOf(priceId)).toEqual(

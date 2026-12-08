@@ -6,10 +6,18 @@ import { closeBullMqRedis } from '@/infrastructure/cache/bullmq-redis.client.js'
 import { closeRedis } from '@/infrastructure/cache/redis.client.js';
 import { closeMailQueue } from '@/infrastructure/mail/queues/mail.queue.js';
 import { closeNotificationQueue } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
+import { closeNotificationContactDetailsQueue } from '@/domains/notify/sub-domains/notification/queues/notification-contact-details.queue.js';
+import { closeNotificationWeeklySummaryQueue } from '@/domains/notify/sub-domains/notification/queues/notification-weekly-summary.queue.js';
 import { closeWebhookDeliveryQueue } from '@/domains/notify/sub-domains/webhook/webhook-delivery/queues/webhook-delivery.queue.js';
 import { closeSubscriptionSeatSyncQueue } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
 import { closeStripeWebhookQueue } from '@/domains/billing/sub-domains/stripe-webhook/queues/stripe-webhook.queue.js';
 import { closeUserDataExportQueue } from '@/domains/user/sub-domains/user-data-export/queues/user-data-export.queue.js';
+import { closeInstagramReconnectNoticeQueue } from '@/domains/app/sub-domains/instagram-account/queues/instagram-reconnect-notice.queue.js';
+import { closeInstagramWebhookQueue } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
+import { closeInstagramSendSlowQueue } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-slow.queue.js';
+import { closeInstagramSendFastQueue } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-send-fast.queue.js';
+import { closeInstagramTasksQueue } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-tasks.queue.js';
+import { closeInstagramDatabaseTasksQueue } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-database-tasks.queue.js';
 import { flushSentry } from '@/infrastructure/observability/sentry/sentry.js';
 import { shutdownPostHog } from '@/infrastructure/observability/posthog/posthog.js';
 import { closeBullMQMetricsQueues } from '@/infrastructure/observability/metrics/bullmq-metrics.js';
@@ -66,6 +74,8 @@ const shutdownMiddleware: FastifyPluginAsync = async (app) => {
     await Promise.allSettled([
       closeMailQueue(),
       closeNotificationQueue(),
+      closeNotificationContactDetailsQueue(),
+      closeNotificationWeeklySummaryQueue(),
       closeWebhookDeliveryQueue(),
       // REQ-4: producer queue used by change-plan + member add/remove on the request path.
       closeSubscriptionSeatSyncQueue(),
@@ -74,6 +84,18 @@ const shutdownMiddleware: FastifyPluginAsync = async (app) => {
       // graceful shutdown (previously only 4 of the 6 producer queues were drained here).
       closeStripeWebhookQueue(),
       closeUserDataExportQueue(),
+      // Launch IA9: a token error on a request path (the post and story pickers) enqueues the
+      // reconnect notice after its commit.
+      closeInstagramReconnectNoticeQueue(),
+      // Launch WH10: the Instagram webhook (route 17) adds each account's processing job after
+      // its events are stored.
+      closeInstagramWebhookQueue(),
+      // SN2 (R37): a lane wake after a route's commit adds a lane ticket (R42), a retry route a task
+      // (R46).
+      closeInstagramSendSlowQueue(),
+      closeInstagramSendFastQueue(),
+      closeInstagramTasksQueue(),
+      closeInstagramDatabaseTasksQueue(),
     ]);
     // The same pooled BullMQ clients the readiness probe uses — released before the shared
     // connections so the API does not leave Redis sockets open on the way out.

@@ -20,8 +20,9 @@ One script per scenario (`package.json` → `load:*`), each running a file under
 
 ```bash
 pnpm load:health                  # health probe SLO
-pnpm load:auth                    # sign-in flow (needs the full seed with DEMO_PASSWORD)
+pnpm load:auth                    # sign-in flow (needs the full seed; signs DEMO_EMAIL in by email code under TEST_MODE)
 pnpm load:journey                 # comprehensive journey: sets up every prerequisite, then runs k6
+pnpm load:sweeps                  # the sweep load proof: seeds 10k accounts, a Meta-faked worker, D14 thresholds
 ```
 
 `BASE_URL` points k6 at the API (default `http://localhost:3000`).
@@ -29,13 +30,16 @@ pnpm load:journey                 # comprehensive journey: sets up every prerequ
 ## Fixtures and helpers
 
 - Scenarios under `k6/scenarios/` define RPS / VU / duration patterns and their thresholds.
+- `k6/sweep-load/` holds the sweep load proof's in-process Meta Graph fake (a worker preload) and
+  its read-only database probe; `k6/run-sweep-load.sh` starts both with a worker and an API.
 - `k6/helpers/` holds the shared helpers (config — base URL, thresholds and the `reason` a role or
   membership delete carries — auth bootstrap, data generators, idempotency keys, the credential pool).
 
 ## Dependencies
 
 - **k6** binary — installed locally or in CI.
-- **Live API** at `BASE_URL`, seeded for the scenarios that sign in.
+- **Live API** at `BASE_URL`, seeded for the scenarios that sign in (the sweep load proof starts
+  its own API, worker and probe).
 
 ## Failure modes
 

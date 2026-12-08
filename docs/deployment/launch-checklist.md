@@ -10,11 +10,11 @@ snapshots; the frontend's half of this list is
 
 - [ ] **A lapsed plan turns read-only after a grace period.** Decided 2026-10-17 (D3): 14 days of
       grace, then read-only; the owner and admins are never suspended and no data is deleted.
-      **Built, switched off:** behind `BILLING_READ_ONLY_ENFORCED` (default `false`) — a TEAM
+      **Built, switched off:** behind `LAPSED_PLAN_READ_ONLY_ENABLED` (default `false`) — a TEAM
       organization without a paid plan gets 14 days from its creation (or
-      `BILLING_DUNNING_GRACE_DAYS` after a lapsed subscription's period), then every write behind
-      the product write guard (`SubscriptionService.assertOrganizationWritable`) answers 403
-      `organization_read_only`; `GET /auth/me/context` reports `active_organization.plan_access`
+      `BILLING_DUNNING_GRACE_DAYS` after a lapsed subscription's period), then every write that
+      declares the `read_only` plan gate (go-live and broadcast send, behind the entitlement
+      module's one plan guard) answers 403 `organization_read_only`; `GET /auth/me/context` reports `active_organization.plan_access`
       ([unpaid-organization-read-only-flow](../../src/FLOWS.md#unpaid-organization-read-only-flow)).
       It stays off until organizations can pay — on now, an unpaid organization would have no way
       out. Tick this when the flag is on in production. Switching it on turns every unpaid
@@ -40,7 +40,9 @@ snapshots; the frontend's half of this list is
 - [x] **No staff lock-out on a lapsed plan** (2026-10-17) — a lapsed entitlement no longer
       suspends members: the Stripe-event path logs `billing.entitlement_lost`, the hourly
       seat-reconcile job logs `subscription-seat-reconcile.entitlement_lapsed`. The Free plan's
-      single seat had suspended every non-owner member.
+      single seat had suspended every non-owner member. (Since feat-instagram-dm-sending R52 the
+      seat sync and its reconcile are off — members are unlimited — and a lapsed grace ends through
+      the 15-minute plan-state check, which stops the accounts' lanes with `plan_ended`.)
 
 ## Owner actions that don't wait on code
 

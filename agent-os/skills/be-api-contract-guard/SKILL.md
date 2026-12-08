@@ -17,7 +17,7 @@ indexNote: route params / public-ids / method→status policy / header matrix �
 ## Route params — snake_case, semantic, entity-typed
 
 - Every path param is snake_case and semantic: `{plan_id}`, `{subscription_id}`, `{session_id}`, `{upload_id}`, `{auth_method_id}`, … — never `{id}` or camelCase. The active organization is NOT a path param — it is carried by the signed `org` JWT claim; the active-organization resource is the singular `/tenancy/organization` (sub-resources like settings/memberships/roles/api-keys nest under it).
-- Entity-id param names must exist in `PARAM_NAME_TO_ENTITY` (src/shared/utils/identity/public-id.util.ts) so validators, test materializers, and OpenAPI docs derive the entity automatically. The only non-entity params are `{provider}` (OAuth provider name) and `{slug}` (organization slug) — unregistered by design.
+- Entity-id param names must exist in `PARAM_NAME_TO_ENTITY` (src/shared/utils/identity/public-id.util.ts) so validators, test materializers, and OpenAPI docs derive the entity automatically. The only non-entity params are `{provider}` (OAuth / channel provider name), `{slug}` (organization slug) and `{payment_method_id}` (Stripe's `pm_…` card id — cards live only in Stripe, so it is shape-checked by `PAYMENT_METHOD_ID_PATTERN` and ownership-checked against the organization's customer; feat-instagram-dm-sending P78) and `{instagram_media_id}` (Meta's digit media id — `app.instagram_media` has no public id, so it is shape-checked by `INSTAGRAM_ID_REGEX` and read only within the account; feat-instagram-insights N-D12) — unregistered by design.
 - Zod params-DTO object keys must equal the route param name exactly.
 
 ## Public ids — Paddle-style prefixed
@@ -40,7 +40,7 @@ indexNote: route params / public-ids / method→status policy / header matrix �
 | --- | ---- | --------- | ------ |
 | 200 | 200  | 200       | 204    |
 
-Exceptions (protocol-owned, stay 200): `POST /billing/webhook`, `POST /api/v1/mcp`.
+Protocol-owned routes that keep the uniform 200: `POST /billing/webhook`, `POST /api/v1/mcp`. The one status exception is the Apple form callback, `POST /auth/oauth/apple/callback` → **303** — the single entry of `METHOD_STATUS_POLICY_EXCEPTIONS`.
 The policy is enforced centrally in `method-status-policy.middleware.ts`; declared statuses live in `tooling/openapi/route-catalog/route-success-statuses.json` and are runtime-verified by `pnpm validate:route-success-coverage` (drift fails CI).
 
 ## Error status — when to set which (full guide: docs/reference/api/response-codes.md)
@@ -71,7 +71,7 @@ additive, surfaced on 4xx only (masked on 5xx), and is the ONLY dependable branc
 ## Personal vs team organizations (one route surface, availability from `type`)
 
 - The route surface is identical for personal and team organizations — there are **no** personal-only or team-only paths.
-- Team-only capabilities (add or invite members, manage roles, transfer ownership, delete the organization, manage billing) reject a **personal** organization with **422** via `assertTeamOrganization({ organization, capability })` (`src/domains/tenancy/sub-domains/organization/organization-capability.ts`, capability buckets `MEMBERS | ROLES | MUTATION | BILLING`). A read never answers 422: a team-only read checks `isPersonalOrganization` and answers **404** with reason `team_organization_required`.
+- Team-only capabilities (add or invite members, manage roles, transfer ownership, delete the organization, manage billing, the `app` domain's Instagram automation writes) reject a **personal** organization with **422** via `assertTeamOrganization({ organization, capability })` (`src/domains/tenancy/sub-domains/organization/organization-capability.ts`, capability buckets `MEMBERS | ROLES | MUTATION | BILLING | INSTAGRAM`). A read never answers 422: a team-only read checks `isPersonalOrganization` and answers **404** with reason `team_organization_required` — call `assertTeamOrganizationForRead({ organization })` from the same file.
 - There is **no** `capabilities` object on the API response — the organization `type` (`PERSONAL` / `TEAM`) is the signal, describing the organization type rather than the caller's permission. Clients gate a team-only action on `type === 'TEAM'` **and** the caller's permission (e.g. `subscription:manage`), never by probing for a 422. See `ORGANIZATION_TYPE_CAPABILITY_MATRIX` in [`src/POLICIES.md`](../../../src/POLICIES.md) and §1.1 of [`docs/reference/api/route-consistency-and-organization-model.md`](../../../docs/reference/api/route-consistency-and-organization-model.md).
 - The route catalog encodes this as the `O` column (`both` | `team`), kept in sync with `tooling/openapi/route-catalog/route-organization-scope.json` by `pnpm validate:route-organization-scope`.
 
@@ -96,13 +96,14 @@ Every organization-scoped list endpoint uses the **shared** helpers in `src/shar
 - `Content-Type: application/json` — any body.
 - `X-Organization-Id` — **removed**. Organization-scoped routes resolve the active organization from the signed `org` JWT claim only; switch it via `/auth/switch-to-personal` / `/auth/switch-to-organization` (which re-mint the access token). Never reintroduce an organization header.
 - `X-Idempotency-Key` — all mutating routes (optional, auto-generate in clients); REQUIRED on the writes registered with `config.idempotencyRequired: true` (for example organization create, subscription create, uploads). Live list = the `I` (`req`) column in `docs/routes.txt` — never copy a count or list of it elsewhere.
-- `X-Captcha-Token` — public auth forms only (login, email verification-code send + login, password forgot/reset, mfa/login, webauthn authenticate options, oauth authorize).
+- `X-Captcha-Token` — public auth forms only (email verification-code send + login, mfa/login, webauthn authenticate options).
 - `X-CSRF-Token` — POST /auth/refresh only (double-submit of the csrf_token cookie). Keeps the X- form (frontend-framework default).
 - `Stripe-Signature` — sent BY Stripe to the webhook routes; the app never sends it.
+- `X-Hub-Signature-256` — sent BY Meta to the Instagram webhook delivery (`POST /app/social/channel-connections/meta/webhooks/instagram`): `sha256=` + the hex HMAC-SHA256 of the raw body with the Instagram app secret; missing or wrong → `400 invalid_webhook_signature`. The app never sends it. Meta's subscription check (`GET` on the same path) is proved by `hub.verify_token` instead.
 
 ## Headers kept in X- form (ecosystem standards)
 
-`X-Request-Id`, `X-Client-Request-Id`, `X-Api-Key`, `X-CSRF-Token`, `X-RateLimit-*` (server-emitted with `Retry-After` on 429), Helmet's security headers, `X-Forwarded-For`, `X-Requested-With` (CORS-allowlisted in `cors.middleware.ts` so browser/XHR-library preflights pass — the app reads no meaning from it). Custom headers use the X- form for visual consistency with the infrastructure headers: `X-Idempotency-Key`, `X-Idempotency-Replay` (response marker), `X-Captcha-Token`. Standards keep their fixed names: `Authorization`, `Stripe-Signature`, `Retry-After`.
+`X-Request-Id`, `X-Client-Request-Id`, `X-Api-Key`, `X-CSRF-Token`, `X-RateLimit-*` (server-emitted with `Retry-After` on 429), Helmet's security headers, `X-Forwarded-For`, `X-Requested-With` (CORS-allowlisted in `cors.middleware.ts` so browser/XHR-library preflights pass — the app reads no meaning from it). Custom headers use the X- form for visual consistency with the infrastructure headers: `X-Idempotency-Key`, `X-Idempotency-Replay` (response marker), `X-Captcha-Token`. Standards keep their fixed names: `Authorization`, `Stripe-Signature`, `X-Hub-Signature-256` (Meta's), `Retry-After`.
 
 ## Sync checklist when touching any of the above
 
@@ -111,7 +112,8 @@ Every organization-scoped list endpoint uses the **shared** helpers in `src/shar
 3. `ROUTE_EXAMPLE_CAPTURE=1 pnpm test && pnpm routes:examples` to refresh captured samples.
 4. `pnpm docs:generate:multilang && pnpm docs:postman` then `pnpm docs:check`.
 5. Gates: `validate:route-success-statuses`, `validate:route-success-coverage`, unit suites for the response map and examples fixture.
-6. Frontend client contract: when an auth **entry-flow** route or its response body changes (login, email verification-code send/login, oauth, webauthn, mfa/login, refresh, switch-to-organization/personal, or `GET /auth/me/context`), or a **client-sent header** requirement (the header matrix above) changes, update `docs/reference/api/frontend-auth-guide.md` — its entry-flow → calls-to-dashboard matrix and the typed `landOnDashboard()` client mirror those shapes. Server-internal sequences for the same journeys live in `src/FLOWS.md`.
+6. Plan gate: every new write route carries `config.planGate` — its gates (`read_only`, `feature:<switch key>`, `limit:<limit key>`) or a one-line `open` reason (`PLAN_GATE_OPEN_REASON` when one fits); never attach a plan guard by hand. Gate: `src/tests/global/plan-gate-coverage.global.test.ts` (pattern `plan-gates` in `src/PATTERNS.md`).
+7. Frontend client contract: when an auth **entry-flow** route or its response body changes (login, email verification-code send/login, oauth, webauthn, mfa/login, refresh, switch-to-organization/personal, or `GET /auth/me/context`), or a **client-sent header** requirement (the header matrix above) changes, update `docs/reference/api/frontend-auth-guide.md` — its entry-flow → calls-to-dashboard matrix and the typed `landOnDashboard()` client mirror those shapes. Server-internal sequences for the same journeys live in `src/FLOWS.md`.
 
 ---
 

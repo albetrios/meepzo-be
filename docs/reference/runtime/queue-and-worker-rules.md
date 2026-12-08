@@ -29,6 +29,12 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    [`worker-registration.registry.ts`](../../../src/infrastructure/queue/worker-runtime/worker-registration.registry.ts)
    — never start it in `bootstrap.ts`. The entry drives startup, the Postgres connection budget and
    scheduler filtering. **(test)** `worker-registration.registry.unit.test.ts`
+   The entry also declares the plan gate of **every job** the queue runs (`jobPlanGates`, the
+   route `config.planGate` shape: `{ gates }` from the entitlement registry, or `{ open }` with a
+   one-line reason; shared reasons in `JOB_PLAN_GATE_OPEN_REASON`). A declaration only — nothing
+   reads it at run time. **(test)** `plan-gate-coverage.global.test.ts` (checks it against the job
+   names the code puts on each queue: the scheduler, every enqueue, the task handlers, the routed
+   `job.name` branches)
 3. Add the queue name to `WORKER_QUEUE_NAMES` in
    [`queue-catalog.ts`](../../../src/infrastructure/queue/queue-catalog.ts) (and
    `WORKER_THROUGHPUT_QUEUE_NAMES` for a throughput worker). That one list gives the queue its
@@ -87,8 +93,13 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    error leaves the row pending — never marks it failed — and a sweep re-enqueues rows still pending
    after a cutoff (`mail-outbox-sweeper`, `webhook-delivery-reclaim`,
    `stripe-webhook-event-reclaim`, `subscription-seat-reconcile`,
-   `reclaim-pending-user-data-exports`). Table: [When Redis refuses the
-   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue).
+   `reclaim-pending-user-data-exports`, `reclaim-instagram-webhook-events`, `repair-bulk-action-resume`,
+   `repair-broadcast-audience-resume`). Work chained in pieces commits its cursor with each piece, so
+   the sweep re-adds the next piece from the row (`app.contact_bulk_actions.cursor`,
+   `app.broadcasts.audience_cursor`). Table: [When Redis refuses the
+   enqueue](workers-and-events.md#when-redis-refuses-the-enqueue). **(test)**
+   `enqueue-recovery.global.test.ts` — every producer and every job name not itself scheduled names
+   its sweep or the reason it is not recovered.
 7. A queue may set a **rate limiter** only for a real provider limit (mail:
    `RESEND_MAX_REQUESTS_PER_SECOND`, counted across every replica). Put urgent work ahead with
    `priority` lanes (sign-in mail before bulk), not with a second queue.
@@ -99,8 +110,16 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    `getWebhookWorkerOptions()` (lock 60 s, two stalls) or `getRetentionWorkerOptions()` (lock
    120 s); connection `getBullMQConnectionOptions()`; `prefix: getBullMQKeyPrefix()`.
 2. **Concurrency**: a throughput worker reads its family's setting (`getWorkerConcurrencyMail /
-   Notify / Webhook / Stripe`, default `WORKER_CONCURRENCY` = 4); a cron or sweep runs at
-   `RETENTION_WORKER_CONCURRENCY` (1).
+   Notify / Webhook / Stripe / Instagram`, default `WORKER_CONCURRENCY` = 4); a cron or sweep runs at
+   `RETENTION_WORKER_CONCURRENCY` (1) — except `instagram-sending-repair`, which runs
+   `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (25) jobs at once — one place per scheduler on its queue (the
+   month wake and the plan-stop backup, 3 watches, 19 repair duties, the canary; `scheduler.unit.test.ts` pins the two
+   together) — with every database unit in a slot of the `instagram-database` limiter (P94, SN24). A scheduled job
+   repeats by a cron or, under a minute, by `everyMilliseconds` (exactly one — `resolveScheduledJobRepeat`).
+   Schedulers that share a cadence and a limiter do not all start at second 0: a cron may lead with a
+   seconds field, and the 19 repair duties each start at their own second — their index × 3 s
+   (`instagramSendRepairDutyCron`, `<offset> * * * * *`, still once a minute; fix-instagram-pipeline-tuning
+   T2, P-D6) — pinned by `scheduler.unit.test.ts`.
 3. **Return a `WorkerHandle`** (`buildWorkerHandle`) and log the `stalled` event. Bootstrap attaches
    the dead-letter + Sentry hook, the job-duration histogram and the queue heartbeat to every
    registered worker — do not add your own `failed` handler that reports to Sentry.
@@ -151,11 +170,18 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
    runs (`mail-outbox-sweeper` → `mail`, `stripe-webhook-event-reclaim` → `stripe`,
    `webhook-delivery-reclaim` → `webhook`). A sweep may instead ride on the queue it backs up as a
    second job name its worker routes on `job.name` (`subscription-seat-reconcile` on
-   `subscription-seat-sync`, `reclaim-pending-user-data-exports` on `user-data-export`) — no worker
-   or connection budget of its own.
+   `subscription-seat-sync`, `reclaim-pending-user-data-exports` on `user-data-export`,
+   `reclaim-instagram-webhook-events`, `sweep-instagram-missed-comments`,
+   `watch-automation-backfill-reads` and `sweep-next-post-linking` on `instagram-webhook`)
+   — no worker or connection budget of its own.
 3. **Bounded and idempotent**: a fixed batch per run, oldest first, safe to run twice; a delete runs
    in batches with a per-run cap (`deleteInBatchesByCondition`, `BATCH_DELETE_MAX_BATCHES_PER_RUN`)
-   and a savepoint per batch, so one blocked row never aborts the run.
+   and a savepoint per batch, so one blocked row never aborts the run. A sweep that must keep up with
+   every row uses the **due-date queue** (`due-date-queue.util.ts`, fix-dm-engine-hardening K11): rows
+   due by the database's clock, oldest first after a `(due, id)` cursor, each organization's piece
+   re-checked and taken `FOR UPDATE SKIP LOCKED` in its own context, pieces until the repair duty's
+   40 s budget is spent (`repair-run-wait-expiry`, `repair-missed-comment-sweep`,
+   `repair-mention-text-reread`, `repair-comment-reply-settle`).
 4. **A cross-tenant sweep reads under `runGlobalRetentionWorkerJob`** and adds its jobs after the
    context closes.
 5. **Keep `SCHEDULER_ENABLED=true` on every worker service.** Each process registers only the crons
@@ -167,11 +193,13 @@ what to do, why, and what enforces it. The mechanisms behind the rules are expla
 
 | Setting | Default | Rule |
 | --- | --- | --- |
-| `WORKER_CONCURRENCY` (+ `_MAIL`, `_NOTIFY`, `_WEBHOOK`, `_STRIPE`) | 4 | Per worker per process; replicas multiply it |
-| `WORKER_QUEUE_FAMILIES` | `all` | Split services by family; every family's sweeps run with it |
+| `WORKER_CONCURRENCY` (+ `_MAIL`, `_NOTIFY`, `_WEBHOOK`, `_STRIPE`, `_INSTAGRAM`) | 4 | Per worker per process; replicas multiply it |
+| `WORKER_CONCURRENCY_INSTAGRAM_SEND_SLOW` / `_SEND_FAST` / `_TASKS` | 50 / 100 / 20 | Job places of the Instagram send and task queues (max 200) — they wait on Meta and cost no connection |
+| `WORKER_INSTAGRAM_DATABASE_SLOTS` | 3 | The in-process database limiter those queues share (`databaseSlotLimiterName`): the budget counts it once per process; a unit of work waiting 2 s for a slot puts its ticket back, no try used. With `FAIR_SENDING_ENABLED` slots go by priority class (result › repair › claim › intake), round-robin by organization inside a class, the last one never to a claim or intake (K5) |
+| `WORKER_QUEUE_FAMILIES` | `all` | Split services by family; every family's sweeps run with it (the Instagram send queues are family `instagram`, in the one `worker`) |
 | `SCHEDULER_ENABLED` | `true` | `true` on every worker service (§7) |
 | `RESEND_MAX_REQUESTS_PER_SECOND` | 10 | Your Resend plan's limit; shared by every replica |
-| `DATABASE_POOL_MAX` / `DATABASE_MAINTENANCE_POOL_MAX` | 70 / 10 | replicas × (pool + maintenance) must fit `max_connections`; the worker's peak demand must fit its pool, checked at boot **(test)** `worker-pool-budget.policy.unit.test.ts` |
+| `DATABASE_POOL_MAX` / `DATABASE_MAINTENANCE_POOL_MAX` | 80 / 10 | replicas × (pool + maintenance) must fit `max_connections`; the worker's peak demand must fit its pool, checked at boot **(test)** `worker-pool-budget.policy.unit.test.ts` |
 | Redis `maxmemory-policy` | — | `noeviction` (or no `maxmemory`); the worker refuses to start otherwise |
 | `DLQ_AUTO_RETRY_*` | on, 3 times, 30 min cooldown, 20 per run | Leave on |
 

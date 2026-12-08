@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+// The platform's custom roles are switched off in this product (feat-instagram-dm-sending TN3); this
+// suite tests the role and membership rules underneath with the switch on
+// (`custom-roles-off.integration.test.ts` covers it off).
+vi.mock(
+  '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    TENANCY_CUSTOM_ROLES_ENABLED: true,
+  }),
+);
+
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -303,7 +314,7 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
         token: context.token,
         headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
         payload: {
-          email: `accomplice-${randomUUID()}@example.com`,
+          emails: [`accomplice-${randomUUID()}@example.com`],
           role_ids: [privilegedRole.public_id],
         },
       });
@@ -328,7 +339,7 @@ describe('Security: tenancy grant escalation (API-key scopes, role assignment, o
         token: context.token,
         headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
         payload: {
-          email: `peer-${randomUUID()}@example.com`,
+          emails: [`peer-${randomUUID()}@example.com`],
           role_ids: [peerRole.public_id],
         },
       });

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * sec-r5-followup-tc-3 regression — every credential-sensitive auth / MFA /
  * WebAuthn route MUST carry `STRICT_AUTHED_RATE_LIMIT` so a hijacked session
- * cannot churn password / MFA / passkey operations. The Round 5 preset-shape
+ * cannot churn step-up / MFA / passkey operations. The Round 5 preset-shape
  * test in `preset-authed-burst.security.test.ts` covers the PRESET; this test
  * covers the per-route APPLICATION. A future routes refactor that quietly
  * drops `...STRICT_AUTHED_RATE_LIMIT` from one of these specific entries
@@ -34,6 +34,7 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
   }
 
   const STRICT_AUTHED_ROUTES: Array<{ method: string; url: string; description: string }> = [
+    // PASSWORD-ROUTES-DISABLED: inside the PASSWORD_ROUTES_ENABLED block of auth.routes.ts.
     { method: 'post', url: '/password/change', description: 'authenticated password change' },
     { method: 'post', url: '/step-up', description: 'recent-step-up re-auth' },
     { method: 'post', url: '/me/mfa/enroll', description: 'MFA enrollment phase 1' },
@@ -141,7 +142,7 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
     });
   }
 
-  // OAuth initiation only returns the provider's authorization URL; Google/GitHub authenticate
+  // OAuth initiation only returns the provider's authorization URL; Google/Apple authenticate
   // the user, so it carries no captcha (the challenge on click was the slowest part of "Sign in
   // with Google") — the strict public rate limit above still applies.
   it('GET /oauth/:provider carries no captchaPreHandler', () => {

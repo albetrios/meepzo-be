@@ -1,11 +1,11 @@
 import { env } from '@/shared/config/env.config.js';
-import { NEW_ORGANIZATION_TRIAL_DAYS } from '@/shared/constants/billing.constants.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { isPaidPlan } from '@/domains/billing/sub-domains/plan/plan.service.js';
 import { isPersonalOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import { INACTIVE_SUBSCRIPTION_STATUSES } from './subscription.repository.js';
 import { ACTIVE_PLAN_ACCESS, PLAN_ACCESS_STATE } from './subscription.constants.js';
-import type { PlanAccess, PlanAccessSubject } from './subscription.types.js';
+import { applyEntitlementOverrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
+import type { PlanAccess, PlanAccessPlan, PlanAccessSubject } from './subscription.types.js';
 
 /**
  * Dunning subscription statuses — a payment has failed but the subscription has not yet been
@@ -80,63 +80,135 @@ export function requiresFreeSeatCeiling({
   );
 }
 
-/**
- * Whether a subscription currently grants a paid plan: ACTIVE or TRIALING on a plan priced above
- * zero, or a dunning subscription (PAST_DUE / UNPAID) still inside its grace.
- *
- * @remarks
- * Built on {@link requiresFreeSeatCeiling} — the same entitlement the seat ceiling enforces — plus
- * {@link isPaidPlan}, since an ACTIVE row on the Free plan is a subscription but no payment. A
- * terminal row (CANCELED, INCOMPLETE_EXPIRED) grants nothing.
- */
-export function holdsPaidEntitlement({
-  subscription,
-  now,
-}: {
-  subscription: NonNullable<PlanAccessSubject['subscription']>;
-  now: Date;
-}): boolean {
-  if (TERMINAL_STATUSES.has(subscription.status)) return false;
-  if (requiresFreeSeatCeiling({ seatState: subscription, now })) return false;
-  if (DUNNING_STATUSES.has(subscription.status)) return true;
-  return subscription.plan !== null && isPaidPlan({ plan: subscription.plan });
+function planEntitlement(
+  plan: PlanAccessPlan | null,
+): Pick<PlanAccess, 'plan' | 'features' | 'seatLimit' | 'defaultedKeys'> {
+  return plan
+    ? {
+        plan: { publicId: plan.public_id, name: plan.name },
+        features: plan.features,
+        seatLimit: plan.included_seats,
+        defaultedKeys: [...plan.defaulted_keys],
+      }
+    : { plan: null, features: null, seatLimit: null, defaultedKeys: [] };
 }
 
 /**
- * Decides an organization's plan access (owner decision D3, 2026-10-17) from its organization and current
- * subscription.
+ * Decides an organization's plan entitlement (owner decision D3; routes-final BL2, BL3) from its
+ * organization, its current subscription and the catalog's Free plan.
  *
  * @remarks
- * - **Algorithm:** a PERSONAL organization, an organization not found, or one with a paid entitlement
- *   ({@link holdsPaidEntitlement}) is `active`. Any other TEAM organization is unpaid and gets a
- *   grace: a lapsed paid subscription (cancelled, expired, paused, never paid, or dunning past its
- *   period) until {@link entitlementGraceEndsAt}; an organization that never paid — no subscription, or one
- *   on the Free plan — until `created_at + NEW_ORGANIZATION_TRIAL_DAYS`, a new organization's trial. Up to
- *   that instant it is `grace`; after it, `read_only`, `graceEndsAt` then being when read-only began.
- * - **Failure modes:** none — pure.
- * - **Notes:** whether read-only is enforced at all (`BILLING_READ_ONLY_ENFORCED`) is the caller's
- *   decision, read before any query (`SubscriptionService.getPlanAccess`).
+ * - **Algorithm (BL3):** **Free never ends** — no subscription, a PERSONAL organization, a row on the
+ *   Free plan (the local Free row of a move down or an unpaid trial end), an unpaid row that never
+ *   earned its plan (`INCOMPLETE`, `PAUSED`) or a terminal row that was not a cancelled paid plan
+ *   (`INCOMPLETE_EXPIRED`) → `active` on Free. `ACTIVE` / `TRIALING` → `active` on its plan
+ *   (`trialEndsAt` = `trial_end` while `TRIALING`). `PAST_DUE` / `UNPAID` → `grace` on its plan until
+ *   {@link entitlementGraceEndsAt} (`current_period_end + BILLING_DUNNING_GRACE_DAYS`), then
+ *   `read_only` on Free. A **cancelled paid plan** ends at its period end with no grace: `active` on
+ *   its plan until `current_period_end`, then `read_only` on Free ("plan ended"). A switched-off old
+ *   plan row carries Free's features itself (P80), so it needs no case here — only
+ *   `isPlanChoiceRequired` names it (BL24: a live row on a switched-off plan). A missing plan row
+ *   reads as Free.
+ * - **Overrides (P270):** the organization's overrides in force at `now` are laid over the decided
+ *   plan's features (`applyEntitlementOverrides`) — whichever plan applies, Free included; they
+ *   never change `state` or its dates. `overrides` lists them.
+ * - **Registry defaults (change-plan-gates P19):** `defaultedKeys` carries the decided plan row's
+ *   switches that read their registry default (the row lacked them), for the entitlement snapshot's
+ *   `source`; empty with no plan.
+ * - **`isReadOnlyEnforced` false** (`LAPSED_PLAN_READ_ONLY_ENABLED` off): the state is always `active`
+ *   with no grace date; the plan and features are decided as above.
+ * - **Failure modes:** none — pure. `plan` and `features` are `null` only when the catalog has no
+ *   Free plan and the subscription grants none.
  */
-export function resolvePlanAccess({
+export function resolvePlanAccess(options: {
+  subject: PlanAccessSubject | null;
+  now: Date;
+  isReadOnlyEnforced: boolean;
+}): PlanAccess {
+  const entitlement = resolvePlanEntitlement(options);
+  const { features, active } = applyEntitlementOverrides({
+    features: entitlement.features,
+    overrides: options.subject?.overrides ?? [],
+    now: options.now,
+  });
+  return {
+    ...entitlement,
+    features,
+    overrides: active,
+    isPlanChoiceRequired: isPlanChoiceRequired(options.subject),
+  };
+}
+
+/**
+ * BL24 (P80): the organization's live subscription points at a switched-off plan row (Starter,
+ * Growth, Pro) — it is held to Free's features until it picks Creator or Studio. A terminal row, no
+ * row or a PERSONAL organization never requires a choice.
+ */
+function isPlanChoiceRequired(subject: PlanAccessSubject | null): boolean {
+  const subscription = subject?.subscription;
+  if (!(subject && subscription?.plan) || isPersonalOrganization(subject.organization)) {
+    return false;
+  }
+  return !(TERMINAL_STATUSES.has(subscription.status) || subscription.plan.is_active);
+}
+
+function resolvePlanEntitlement({
   subject,
   now,
+  isReadOnlyEnforced,
 }: {
   subject: PlanAccessSubject | null;
   now: Date;
-}): PlanAccess {
-  if (!subject || isPersonalOrganization(subject.organization)) return ACTIVE_PLAN_ACCESS;
+  isReadOnlyEnforced: boolean;
+}): Omit<PlanAccess, 'isPlanChoiceRequired' | 'overrides'> {
+  if (!subject) return ACTIVE_PLAN_ACCESS;
+  const onFree = planEntitlement(subject.freePlan);
+  const active = ({
+    entitlement,
+    trialEndsAt = null,
+  }: {
+    entitlement: Pick<PlanAccess, 'plan' | 'features' | 'seatLimit' | 'defaultedKeys'>;
+    trialEndsAt?: Date | null;
+  }): Omit<PlanAccess, 'isPlanChoiceRequired' | 'overrides'> => ({
+    state: PLAN_ACCESS_STATE.ACTIVE,
+    graceEndsAt: null,
+    trialEndsAt,
+    ...entitlement,
+  });
   const { subscription } = subject;
-  if (subscription && holdsPaidEntitlement({ subscription, now })) return ACTIVE_PLAN_ACCESS;
-  const graceEndsAt =
-    subscription?.plan && isPaidPlan({ plan: subscription.plan })
-      ? entitlementGraceEndsAt({ currentPeriodEnd: subscription.current_period_end })
-      : new Date(
-          new Date(subject.organization.created_at).getTime() +
-            NEW_ORGANIZATION_TRIAL_DAYS * MILLISECONDS_PER_DAY,
-        );
-  return {
-    state:
-      now.getTime() > graceEndsAt.getTime() ? PLAN_ACCESS_STATE.READ_ONLY : PLAN_ACCESS_STATE.GRACE,
-    graceEndsAt,
-  };
+  if (isPersonalOrganization(subject.organization) || !subscription)
+    return active({ entitlement: onFree });
+
+  const subscriptionPlan = subscription.plan;
+  if (!(subscriptionPlan && isPaidPlan({ plan: subscriptionPlan })))
+    return active({ entitlement: onFree });
+  const onPlan = planEntitlement(subscriptionPlan);
+  const ended = (graceEndsAt: Date): Omit<PlanAccess, 'isPlanChoiceRequired' | 'overrides'> =>
+    isReadOnlyEnforced
+      ? { state: PLAN_ACCESS_STATE.READ_ONLY, graceEndsAt, trialEndsAt: null, ...onFree }
+      : active({ entitlement: onFree });
+
+  if (subscription.status === 'CANCELED') {
+    const periodEnd = new Date(subscription.current_period_end);
+    return now.getTime() < periodEnd.getTime() ? active({ entitlement: onPlan }) : ended(periodEnd);
+  }
+  if (
+    TERMINAL_STATUSES.has(subscription.status) ||
+    UNPAID_ENTITLEMENT_STATUSES.has(subscription.status)
+  ) {
+    return active({ entitlement: onFree });
+  }
+  if (DUNNING_STATUSES.has(subscription.status)) {
+    const graceEndsAt = entitlementGraceEndsAt({
+      currentPeriodEnd: subscription.current_period_end,
+    });
+    if (now.getTime() > graceEndsAt.getTime()) return ended(graceEndsAt);
+    return isReadOnlyEnforced
+      ? { state: PLAN_ACCESS_STATE.GRACE, graceEndsAt, trialEndsAt: null, ...onPlan }
+      : active({ entitlement: onPlan });
+  }
+  return active({
+    entitlement: onPlan,
+    trialEndsAt: subscription.status === 'TRIALING' ? (subscription.trial_end ?? null) : null,
+  });
 }

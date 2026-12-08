@@ -1,7 +1,9 @@
 import {
   ConflictError,
   ForbiddenError,
+  ConfigurationError,
   NotFoundError,
+  UnprocessableEntityError,
   ValidationError,
 } from '@/shared/errors/index.js';
 import { assertTeamOrganization } from './organization-capability.js';
@@ -17,13 +19,15 @@ import type { OrganizationRepository } from './organization.repository.js';
 import type {
   Organization,
   OrganizationBillingContext,
+  OrganizationChooserOutput,
+  OrganizationCounts,
   OrganizationMembershipContext,
   OrganizationOutput,
 } from './organization.types.js';
 import {
   validateCreateOrganization,
   validateUpdateOrganization,
-  validateListOrganizationsQuery,
+  validateListOrganizationChooserQuery,
   validateUploadLogo,
 } from './organization.validator.js';
 import { buildDomainEvent, eventBus } from '@/core/events/event-bus.js';
@@ -40,7 +44,18 @@ import { buildOrganizationLogoKeyPrefix } from '@/domains/upload/upload.constant
 import { isSvgContentType } from '@/domains/upload/utils/upload-svg.util.js';
 import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { isPostgresUniqueViolation } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import {
+  getPostgresConstraintName,
+  isPostgresUniqueViolation,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { generateRandomLowercaseAlphanumeric } from '@/shared/utils/identity/public-id.util.js';
+import { slugFromText } from '@/shared/utils/validation/validation.util.js';
+import {
+  ORGANIZATION_SLUG_FALLBACK,
+  ORGANIZATION_SLUG_MAX_ATTEMPTS,
+  ORGANIZATION_SLUG_MAX_LENGTH,
+  ORGANIZATION_SLUG_SUFFIX_LENGTH,
+} from './organization.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { UploadService } from '@/domains/upload/upload.service.js';
 
@@ -51,6 +66,36 @@ type OrganizationOutputRow = Omit<
 > & {
   owner_user_id: number;
 };
+
+/** The live-slug unique index a taken team slug collides with. */
+const ORGANIZATION_SLUG_UNIQUE_INDEX = 'idx_organizations_slug';
+
+/**
+ * The slugs a create tries when the body names none (TN7): the name in kebab form first, then that
+ * form with a short random suffix (`acme-x7k2p9`), up to {@link ORGANIZATION_SLUG_MAX_ATTEMPTS}.
+ */
+function madeOrganizationSlugCandidates(name: string): string[] {
+  const suffixLength = ORGANIZATION_SLUG_SUFFIX_LENGTH + 1;
+  const base =
+    slugFromText({ text: name, maxLength: ORGANIZATION_SLUG_MAX_LENGTH - suffixLength }) ||
+    ORGANIZATION_SLUG_FALLBACK;
+  return [
+    base,
+    ...Array.from(
+      { length: ORGANIZATION_SLUG_MAX_ATTEMPTS - 1 },
+      () => `${base}-${generateRandomLowercaseAlphanumeric(ORGANIZATION_SLUG_SUFFIX_LENGTH)}`,
+    ),
+  ];
+}
+
+/** `409 organization_slug_exists` for a taken slug. */
+function organizationSlugExistsError(slug: string): ConflictError {
+  return new ConflictError(
+    'errors:organizationSlugExists',
+    { slug },
+    `Organization with slug "${slug}" already exists`,
+  ).withReason('organization_slug_exists');
+}
 
 /**
  * Structural port for the billing side of organization offboarding (route-audit-#2).
@@ -68,19 +113,96 @@ export type OrganizationSubscriptionOffboardingPort = {
 };
 
 /**
+ * What an organization delete erased of its Instagram accounts (launch D54): the accounts something
+ * changed on, and how many stored posts went with them — for the delete's audit entry.
+ *
+ * @remarks
+ * - **Algorithm:** the answer of {@link OrganizationInstagramOffboardingPort}; a structural shape, so
+ *   tenancy imports nothing from the `app` domain.
+ * - **Failure modes:** none — a return shape.
+ * - **Side effects:** none.
+ * - **Notes:** public ids and a count only — never a username or a token.
+ */
+export interface OrganizationInstagramErasure {
+  /** `cha_…` of every account something changed on. */
+  instagramAccountPublicIds: string[];
+  /** Stored posts erased. */
+  erasedPostCount: number;
+}
+
+/**
+ * Structural port for the Instagram side of organization offboarding (launch D54).
+ *
+ * @remarks
+ * - **Algorithm:** declared as a minimal interface (not an import of the `app` domain's service) so
+ *   `delete` can erase the organization's Instagram accounts without tenancy depending on `app`,
+ *   which already depends on tenancy. Called in the organization's own scope while it is live: after
+ *   the soft delete row-level security hides its rows from that scope.
+ * - **Failure modes:** the implementer throws on a database failure, aborting the delete before the
+ *   soft delete; its Instagram call (the webhook unsubscribe) is best-effort and never throws.
+ * - **Side effects:** none on this type — the implementer revokes the accounts and erases their
+ *   tokens, profiles and stored posts.
+ * - **Notes:** safe to repeat (the reconcile worker runs the delete again); `null` when there was
+ *   nothing to erase.
+ */
+export type OrganizationInstagramOffboardingPort = {
+  eraseForOrganizationOffboarding(
+    scope: OrganizationPrincipalDatabaseScope,
+  ): Promise<OrganizationInstagramErasure | null>;
+};
+
+/**
+ * The app's counts port for the organization chooser (feat-instagram-dm-sending UN1, UN5): members,
+ * channel accounts and live automations of the caller's organizations.
+ *
+ * @remarks
+ * - **Algorithm:** declared here as a minimal interface (not an import of the `app` domain's service)
+ *   so the chooser can show app numbers without tenancy depending on `app`, which already depends on
+ *   tenancy — the launch's erase-step pattern ({@link OrganizationInstagramOffboardingPort}). The app's
+ *   implementation calls one SECURITY DEFINER function once per page.
+ * - **Failure modes:** the implementer propagates a database failure; the route answers 500.
+ * - **Side effects:** none — a read.
+ * - **Notes:** the implementer answers only organizations where the user holds an active membership;
+ *   an organization missing from the answer reads as zero counts.
+ */
+export type OrganizationCountsPort = {
+  listOrganizationCountsForUser(options: {
+    userPublicId: string;
+    organizationPublicIds: readonly string[];
+  }): Promise<OrganizationCounts[]>;
+};
+
+/**
+ * What {@link OrganizationService.delete} did on the way — for the caller's audit entry.
+ *
+ * @remarks
+ * - **Algorithm:** returned once the organization is soft-deleted.
+ * - **Failure modes:** none — a return shape; a failed step throws instead.
+ * - **Side effects:** none.
+ * - **Notes:** the audit entry is the controller's, after the delete. The reconcile worker's
+ *   {@link OrganizationService.resumeOffboarding} returns nothing and writes none.
+ */
+export interface OrganizationDeletionResult {
+  /** The Instagram accounts the delete erased (launch D54), or `null` when there was nothing to erase. */
+  erasedInstagram: OrganizationInstagramErasure | null;
+}
+
+/**
  * Optional collaborators wired into {@link OrganizationService} after the
- * upload (and billing) domains have booted, used to tombstone tenant uploads,
- * confirm S3 keys during logo attachment, and cancel the org's subscription on delete.
+ * upload (and billing and app) domains have booted, used to tombstone tenant uploads,
+ * confirm S3 keys during logo attachment, and on delete cancel the org's subscription and erase its
+ * Instagram accounts.
  *
  * @remarks
  * - **Algorithm:** populated lazily by `wireOffboardingUploadService` so the
- *   tenancy container can be constructed before the upload/billing containers exist.
+ *   tenancy container can be constructed before the upload/billing/app containers exist.
  * - **Failure modes:** until wired, `uploadLogo` and `delete` either throw
  *   (logo confirmation requires the upload service) or silently skip the
- *   upload-tombstone / subscription-cancel step.
+ *   upload-tombstone / subscription-cancel / Instagram-erase step.
  * - **Side effects:** none on construction; downstream calls invoke
- *   `UploadService.tombstoneAllByOrganizationId`, `assertKeyConfirmedForOwner`, and
- *   `OrganizationSubscriptionOffboardingPort.cancelActiveForOrganizationOffboarding`.
+ *   `UploadService.tombstoneAllByOrganizationId`, `assertKeyConfirmedForOwner`,
+ *   `OrganizationSubscriptionOffboardingPort.cancelActiveForOrganizationOffboarding` and
+ *   `OrganizationInstagramOffboardingPort.eraseForOrganizationOffboarding`.
  * - **Notes:** the public {@link OrganizationService.offboardingUploadService}
  *   reference exists for composition-root assertions only.
  */
@@ -88,6 +210,8 @@ export type OrganizationOffboardingDependencies = {
   uploadService: UploadService;
   /** route-audit-#2: cancels the org's active subscription on delete so billing stops. */
   subscriptionService?: OrganizationSubscriptionOffboardingPort | undefined;
+  /** Launch D54: erases the organization's Instagram accounts on delete. */
+  instagramErasureService?: OrganizationInstagramOffboardingPort | undefined;
 };
 
 /**
@@ -106,8 +230,8 @@ export type OrganizationOffboardingDependencies = {
  *   slug collision; `ValidationError` for bad logo keys, missing S3 objects,
  *   or disallowed `image/svg+xml` content.
  * - **Side effects:** S3 deletes and head-object calls via the injected
- *   {@link ObjectStoragePort}; tombstones uploads and clears the logo URL on
- *   organization deletion (cross-domain wiring through
+ *   {@link ObjectStoragePort}; tombstones uploads, clears the logo URL, cancels the subscription and
+ *   erases the Instagram accounts on organization deletion (cross-domain wiring through
  *   {@link OrganizationOffboardingDependencies}); purges the org's permission
  *   cache on soft-delete via {@link invalidateOrganizationPermissions}; does not
  *   emit domain events or write audit logs directly.
@@ -117,6 +241,7 @@ export type OrganizationOffboardingDependencies = {
  */
 export class OrganizationService {
   private offboardingDependencies: OrganizationOffboardingDependencies | null = null;
+  private organizationCounts: OrganizationCountsPort | null = null;
   /** Public reference for composition-root assertions; populated at boot via wireOffboardingUploadService. */
   public offboardingUploadService: UploadService | null = null;
 
@@ -128,12 +253,17 @@ export class OrganizationService {
   wireOffboardingUploadService({
     uploadService,
     subscriptionService,
-  }: {
-    uploadService: UploadService;
-    subscriptionService?: OrganizationSubscriptionOffboardingPort | undefined;
-  }): void {
-    this.offboardingDependencies = { uploadService, subscriptionService };
+    instagramErasureService,
+  }: OrganizationOffboardingDependencies): void {
+    this.offboardingDependencies = { uploadService, subscriptionService, instagramErasureService };
     this.offboardingUploadService = uploadService;
+  }
+
+  /**
+   * Wires the app's counts port for the chooser (UN1) — at boot, after the app container exists.
+   */
+  wireOrganizationCounts(organizationCounts: OrganizationCountsPort): void {
+    this.organizationCounts = organizationCounts;
   }
 
   /**
@@ -405,6 +535,24 @@ export class OrganizationService {
     return this.repository.resolveUserPublicIdsByInternalIds(user_internal_ids);
   }
 
+  /**
+   * The display names of a batch of users by internal id — for a list that shows who wrote each row
+   * (feat-instagram-inbox: the team replies of route 164, the notes of routes 167–169).
+   *
+   * @remarks
+   * - **Algorithm:** one call to the `auth.resolve_user_summaries_by_ids` SECURITY DEFINER resolver
+   *   ({@link OrganizationRepository.resolveUserNamesByInternalIds}) for the whole set, repeats folded.
+   * - **Failure modes:** none raised; an id with no active user is absent from the map.
+   * - **Side effects:** one read-only Postgres lookup, or none for empty input.
+   * - **Notes:** `auth.users` is FORCE RLS — a plain join under an organization context sees only the
+   *   caller's own row, so another member's name would be NULL (the inbox pre-merge review).
+   */
+  async resolveUserNamesByInternalIds(
+    user_internal_ids: readonly number[],
+  ): Promise<Map<number, { first_name: string | null; last_name: string | null }>> {
+    return this.repository.resolveUserNamesByInternalIds(user_internal_ids);
+  }
+
   async updateStripeCustomerIdForOrganization({
     organization_public_id,
     stripe_customer_id,
@@ -471,26 +619,65 @@ export class OrganizationService {
   }
 
   /**
-   * Cross-organization read for the current user. Wraps in `withAppDatabaseContext (user scope)`
-   * so the `organizations_user_discovery` and `memberships_user_self_discovery`
-   * RLS policies see `app.current_user_public_id` (introduced by migration
-   * `20260520000004_organization_discovery_and_invitation_lookup_rls.sql`). Without
-   * this wrap the call returns empty.
+   * The organization chooser (`GET /users/me/organizations`, route 132, feat-instagram-dm-sending UN5).
+   *
+   * @remarks
+   * - **Algorithm:** one `withAppDatabaseContext` in the user scope (the `organizations_user_discovery`
+   *   and `memberships_user_self_discovery` policies read `app.current_user_public_id`): the team
+   *   organizations the caller owns or actively belongs to, `q` on the name, cursor paging; then for
+   *   the page, ONE read of the caller's main roles (`tenancy.resolve_main_roles_for_user`) and ONE
+   *   call of the app's counts port ({@link OrganizationCountsPort}), merged per organization.
+   * - **Failure modes:** a bad query → `ValidationError`; the counts port not wired →
+   *   `ConfigurationError` (a boot-order bug).
+   * - **Side effects:** none — reads.
+   * - **Notes:** the personal organization is never listed (plan:L7857). An organization the counts
+   *   port does not answer (an owner without an active membership) reads as zero counts.
    */
   async listForUser({ query, user_public_id }: { query: unknown; user_public_id: string }) {
-    const parsed = validateListOrganizationsQuery(query);
+    const parsed = validateListOrganizationChooserQuery(query);
+    const organizationCounts = this.organizationCounts;
+    if (!organizationCounts) {
+      throw new ConfigurationError(
+        'Organization counts port is not wired (wireOrganizationCounts).',
+      );
+    }
     const pagination = omitUndefined({
       after: parsed.after,
       limit: parsed.limit,
+      q: parsed.q,
     });
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: user_public_id }),
       callback: async () => {
         const result = await this.repository.findAllForUser(user_public_id, pagination);
-        return {
-          ...result,
-          items: await this.toOrganizationOutputs(result.items),
-        };
+        const organizationIds = result.items.map((row) => row.id);
+        // Sequential, not Promise.all: the reads share this unit of work's one connection.
+        const outputs = await this.toOrganizationOutputs(result.items);
+        const mainRoles = await this.repository.resolveMainRolesForUser(
+          user_public_id,
+          organizationIds,
+        );
+        const counts =
+          organizationIds.length === 0
+            ? []
+            : await organizationCounts.listOrganizationCountsForUser({
+                userPublicId: user_public_id,
+                organizationPublicIds: result.items.map((row) => row.public_id),
+              });
+        const roleByOrganizationId = new Map(mainRoles.map((row) => [row.organization_id, row]));
+        const countsByPublicId = new Map(counts.map((row) => [row.organizationPublicId, row]));
+        const items: OrganizationChooserOutput[] = result.items.map((row, index) => {
+          const role = roleByOrganizationId.get(row.id);
+          const organizationCount = countsByPublicId.get(row.public_id);
+          return {
+            ...outputs[index]!,
+            role: role ? { id: role.role_public_id, name: role.role_name } : null,
+            members_count: organizationCount?.membersCount ?? 0,
+            channel_accounts_count: organizationCount?.channelAccountsCount ?? 0,
+            live_automations_count: organizationCount?.liveAutomationsCount ?? 0,
+          };
+        });
+        return { ...result, items };
       },
     });
   }
@@ -576,37 +763,40 @@ export class OrganizationService {
             `Maximum number of team organizations (${env.MAX_TEAM_ORGANIZATIONS_PER_OWNER}) reached for this account`,
           );
         }
-        const existing = await this.repository.findBySlug(parsed.slug);
-        if (existing)
-          throw new ConflictError(
-            'errors:organizationSlugExists',
-            { slug: parsed.slug },
-            `Organization with slug "${parsed.slug}" already exists`,
-          ).withReason('organization_slug_exists');
-        try {
-          // Atomically create the organization AND bootstrap the owner's role + full
-          // permissions + membership — without this the creator resolves zero permissions
-          // on their own organization (the permission path is a strict role→membership join).
-          const { organization } = await provisionOrganizationWithOwner({
-            name: parsed.name,
-            slug: parsed.slug,
-            type: 'TEAM',
-            ownerUserId: ownerId,
-          });
-          return await this.toOrganizationOutput(organization);
-        } catch (error) {
-          // Two concurrent creates can both pass the findBySlug pre-check; the
-          // loser hits the `idx_organizations_slug` unique index. Map the
-          // Postgres unique_violation to a 409 instead of a 500.
-          if (isPostgresUniqueViolation(error)) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
-          }
-          throw error;
+        // A chosen slug is checked and kept (a clash is 409, as built); without one the slug is made
+        // from the name (TN7) and a clash moves on to a suffixed candidate. Only the caller's own
+        // organizations are visible here (`organizations_user_discovery`), so the live-slug unique
+        // index is the real arbiter: provisioning runs in its own transaction, so a collision there
+        // leaves this context usable for the next candidate.
+        const candidates =
+          parsed.slug === undefined ? madeOrganizationSlugCandidates(parsed.name) : [parsed.slug];
+        if (parsed.slug !== undefined && (await this.repository.findBySlug(parsed.slug))) {
+          throw organizationSlugExistsError(parsed.slug);
         }
+        for (const [attempt, slug] of candidates.entries()) {
+          try {
+            // Atomically create the organization AND bootstrap the owner's role + full
+            // permissions + membership — without this the creator resolves zero permissions
+            // on their own organization (the permission path is a strict role→membership join).
+            const { organization } = await provisionOrganizationWithOwner({
+              name: parsed.name,
+              slug,
+              type: 'TEAM',
+              ownerUserId: ownerId,
+              logoColor: parsed.logo_color,
+            });
+            return await this.toOrganizationOutput(organization);
+          } catch (error) {
+            // Two concurrent creates can both pass the findBySlug pre-check; the loser hits the
+            // `idx_organizations_slug` unique index. Map the Postgres unique_violation to a 409
+            // instead of a 500 — or, for a made slug, try the next candidate.
+            if (!isPostgresUniqueViolation(error)) throw error;
+            const slugTaken = getPostgresConstraintName(error) === ORGANIZATION_SLUG_UNIQUE_INDEX;
+            if (slugTaken && attempt < candidates.length - 1) continue;
+            throw organizationSlugExistsError(slug);
+          }
+        }
+        throw organizationSlugExistsError(candidates.at(-1) ?? parsed.name);
       },
     });
     // After the create's own context: provisioning committed the organization in its own
@@ -618,18 +808,19 @@ export class OrganizationService {
   }
 
   /**
-   * Changes the organization (`PATCH /tenancy/organization`): name, slug, time zone —
-   * and `status`, which only its owner may change (B2-3).
+   * Changes the organization (`PATCH /tenancy/organization`): name, tile colour, time zone —
+   * and `status`, which only its owner may change (B2-3). The slug is read only (TN7).
    *
    * @remarks
-   * - **Algorithm:** inside the organization context — a body carrying `status` is refused unless
-   *   the caller is the owner (the route also demands a fresh step-up for it); the slug is checked
-   *   free; the row is written and `organization.updated` emitted. After commit, a status change
-   *   purges the organization's cached permissions, so suspending it stops every member at once
-   *   (the owner keeps what reactivating it takes — see the permission repository).
-   * - **Failure modes:** `NotFoundError('Organization')`; `ForbiddenError` (`owner_only`) for a
-   *   `status` from anyone but the owner, an API key included; `ConflictError`
-   *   (`organization_slug_exists`).
+   * - **Algorithm:** a body carrying `slug` is refused before anything is read; then, inside the
+   *   organization context, a body carrying `status` is refused unless the caller is the owner (the
+   *   route also demands a fresh step-up for it); the row is written and `organization.updated`
+   *   emitted. After commit, a status change purges the organization's cached permissions, so
+   *   suspending it stops every member at once (the owner keeps what reactivating it takes — see
+   *   the permission repository).
+   * - **Failure modes:** `UnprocessableEntityError` (`slug_read_only`) for a body with `slug`;
+   *   `NotFoundError('Organization')`; `ForbiddenError` (`owner_only`) for a `status` from anyone
+   *   but the owner, an API key included.
    * - **Side effects:** one `tenancy.organizations` write; one event; a permission-cache purge on a
    *   status change.
    */
@@ -643,14 +834,18 @@ export class OrganizationService {
     updated_by_user_public_id: string | undefined;
   }): Promise<OrganizationOutput> {
     const public_id = scope.organizationPublicId;
-    const parsed = validateUpdateOrganization(body);
+    const { slug, ...changes } = validateUpdateOrganization(body);
+    if (slug !== undefined) {
+      // TN7: the slug is made once at create and never changes.
+      throw new UnprocessableEntityError('errors:slugReadOnly').withReason('slug_read_only');
+    }
     let statusChanged = false;
     const result = await withAppDatabaseContext({
       scope,
       callback: async () => {
         const organization = await this.repository.findByPublicId(public_id);
         if (!organization) throw new NotFoundError('Organization');
-        if (parsed.status !== undefined) {
+        if (changes.status !== undefined) {
           // B2-3: suspending or archiving decides whether anyone can use the organization — the owner's
           // call alone, never an Admin's (who could otherwise lock the owner out).
           await this.assertCallerOwnsOrganization({
@@ -660,33 +855,11 @@ export class OrganizationService {
           });
         }
         const userId = await this.repository.resolveUserIdByPublicId(updated_by_user_public_id);
-        if (parsed.slug) {
-          const existing = await this.repository.findBySlug(parsed.slug);
-          if (existing && existing.public_id !== public_id) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
-          }
-        }
-        let updated: Awaited<ReturnType<typeof this.repository.update>>;
-        try {
-          updated = await this.repository.update(public_id, omitUndefined(parsed), userId ?? null);
-        } catch (error) {
-          // Two concurrent slug updates (on different organizations, to the same new slug) can both pass
-          // the findBySlug pre-check above; the loser hits the `idx_organizations_slug` unique
-          // index. Map the unique_violation to a 409 instead of letting it surface as a 500 —
-          // mirroring the create path.
-          if (parsed.slug && isPostgresUniqueViolation(error)) {
-            throw new ConflictError(
-              'errors:organizationSlugExists',
-              { slug: parsed.slug },
-              `Organization with slug "${parsed.slug}" already exists`,
-            ).withReason('organization_slug_exists');
-          }
-          throw error;
-        }
+        const updated = await this.repository.update(
+          public_id,
+          omitUndefined(changes),
+          userId ?? null,
+        );
         if (!updated) throw new NotFoundError('Organization');
         statusChanged = updated.status !== organization.status;
         const output = await this.toOrganizationOutput(updated);
@@ -708,7 +881,7 @@ export class OrganizationService {
    * @remarks
    * - **Algorithm:** delegates to the idempotent {@link OrganizationService.delete}
    *   sequence; `deletion_started_at` makes each step safe to re-run, so a partial
-   *   offboarding resumes (logo/upload cleanup, subscription cancel, soft-delete,
+   *   offboarding resumes (logo/upload cleanup, subscription cancel, Instagram erase, soft-delete,
    *   permission-cache purge) and completes.
    * - **Failure modes:** propagates so the reconciler can count + alert and retry on
    *   the next tick; a PERSONAL organization (never deletable standalone, and excluded by the
@@ -735,10 +908,11 @@ export class OrganizationService {
    * - **Failure modes:** `ForbiddenError('errors:onlyOwnerCanDeleteOrganization')` (`owner_only`)
    *   for anyone but the owner, an API key included; `NotFoundError('Organization')`;
    *   `ConflictError` for a PERSONAL organization.
-   * - **Side effects:** as `offboardOrganization`.
+   * - **Side effects:** as `offboardOrganization`. Returns what it erased of the organization's
+   *   Instagram accounts (launch D54), for the caller's audit entry.
    */
-  async delete(scope: OrganizationPrincipalDatabaseScope): Promise<void> {
-    await this.offboardOrganization({
+  async delete(scope: OrganizationPrincipalDatabaseScope): Promise<OrganizationDeletionResult> {
+    return this.offboardOrganization({
       scope,
       options: { personalAllowed: false, ownerOnly: true },
     });
@@ -747,7 +921,8 @@ export class OrganizationService {
   /**
    * Tombstones the personal organization of a user whose account is being deleted — the only way a
    * PERSONAL organization is ever deleted. Same steps as {@link delete}: logo and uploads removed,
-   * subscription cancelled, soft-deleted, permissions purged. No-op when it is already gone.
+   * subscription cancelled, Instagram erased (a personal organization never has one), soft-deleted,
+   * permissions purged. No-op when it is already gone.
    */
   async offboardPersonalOrganization({
     userInternalId,
@@ -777,7 +952,7 @@ export class OrganizationService {
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     options: { personalAllowed: boolean; ownerOnly: boolean };
-  }): Promise<void> {
+  }): Promise<OrganizationDeletionResult> {
     const public_id = scope.organizationPublicId;
     const organization = await withAppDatabaseContext({
       scope,
@@ -815,6 +990,15 @@ export class OrganizationService {
         public_id,
       );
     }
+    // Launch D54: erase the organization's Instagram accounts, so each is free to connect elsewhere and
+    // no token outlives the team. The last step before the soft-delete — after a Stripe failure nothing
+    // is erased, and the window a late connect could fall into is the shortest — and in the
+    // organization's own scope while it is live: once soft-deleted, RLS hides its rows from that scope
+    // and the erase would silently change none.
+    const erasedInstagram =
+      (await this.offboardingDependencies?.instagramErasureService?.eraseForOrganizationOffboarding(
+        scope,
+      )) ?? null;
     // The tombstoning UPDATE runs under the global-retention context: sec-new-D3 keeps
     // `deleted_at IS NULL` on the tenant SELECT arm, and Postgres requires the UPDATE's
     // NEW row to stay SELECT-visible — under the plain organization scope the soft-delete is
@@ -828,6 +1012,7 @@ export class OrganizationService {
     // Purge every member's cached permissions for this organization so access stops
     // immediately on soft-delete rather than lingering until the cache TTL.
     await invalidateOrganizationPermissions(public_id);
+    return { erasedInstagram };
   }
 
   async uploadLogo({

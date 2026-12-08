@@ -40,6 +40,7 @@ import {
   notificationPolicyIdParamsDto,
   updateOrganizationNotificationPolicyDto,
 } from './organization-notification-policy/organization-notification-policy.dto.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
 /**
  * Service collaborators required by the organization routes plugin. Includes
@@ -84,7 +85,8 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       {
         schema: {
           summary: 'Get active organization',
-          description: 'Returns organization details including name, slug, status, and logo.',
+          description:
+            'Returns organization details including name, slug, status, logo and the tile colour (`logo_color`: sky, lavender, sage, peach or slate).',
           tags: ['Organization'],
         },
         onRequest: [app.authenticate],
@@ -112,11 +114,17 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // without a cap an authenticated user could flood the endpoint. Merge rateLimit
         // into the existing config object rather than spreading STRICT_AUTHED_RATE_LIMIT at
         // the top level to preserve idempotencyRequired alongside the rate-limit config.
-        config: { idempotencyRequired: true, ...STRICT_AUTHED_RATE_LIMIT.config },
+        config: {
+          idempotencyRequired: true,
+          ...STRICT_AUTHED_RATE_LIMIT.config,
+          planGate: {
+            open: 'a new organization starts on Free — its plan gates what it does next',
+          },
+        },
         schema: {
           summary: 'Create organization',
           description:
-            'Creates a new organization. The authenticated user becomes the owner automatically.',
+            'Creates a new team organization from its name. The authenticated user becomes the owner automatically. `slug` is optional — without one it is made from the name (kebab case, with a short random suffix when taken); a chosen slug that is taken answers 409 `organization_slug_exists`. `logo_color` is optional — without one the name picks it (one name always gets one colour).',
           tags: ['Organization'],
           body: createOrganizationDto,
         },
@@ -130,11 +138,14 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // sec-r4-I2: organization-scoped mutation — cap per (organization, actor) so a
         // single member cannot churn organization metadata in a loop or starve
         // siblings, and a cross-tenant probe cannot exhaust the victim's bucket.
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Update organization',
           description:
-            "Updates organization details (name, slug, timezone, status). Requires ORGANIZATION_UPDATE permission. `status` is the owner's alone (403 `owner_only` for anyone else, an API key included) and needs a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A SUSPENDED or ARCHIVED organization grants its members no permission, refuses its API keys and cannot be switched into — except by its owner, who keeps organization:read and organization:update to reactivate it.",
+            "Updates organization details (name, tile colour `logo_color`, timezone, status). Requires ORGANIZATION_UPDATE permission. The slug is read only — a body with `slug` answers 422 `slug_read_only`. `status` is the owner's alone (403 `owner_only` for anyone else, an API key included) and needs a recent step-up on this session (`POST /auth/step-up`, within 10 minutes). A SUSPENDED or ARCHIVED organization grants its members no permission, refuses its API keys and cannot be switched into — except by its owner, who keeps organization:read and organization:update to reactivate it.",
           tags: ['Organization'],
           body: updateOrganizationDto,
         },
@@ -155,11 +166,14 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // tier (5 req / 5 min keyed by actor) so a hijacked session cannot bulk
         // delete tenants. The keyGenerator is user-scoped (not organization-scoped) since
         // a delete burst targets multiple organizations by definition.
-        ...EXPENSIVE_AUTHED_RATE_LIMIT,
+        config: {
+          ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.REMOVING },
+        },
         schema: {
           summary: 'Delete organization',
           description:
-            'Deletes an organization: it disappears from every read at once, its uploads are tombstoned and its subscription is canceled, and the rows are hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires ORGANIZATION_DELETE permission, and only the organization owner may delete it (403 `owner_only` for anyone else, an API key included). Requires a recent step-up on this session (`POST /auth/step-up`, within 10 minutes).',
+            'Deletes an organization: it disappears from every read at once, its uploads are tombstoned, its subscription is canceled and its Instagram account is unsubscribed (best effort), revoked and erased — token, profile and stored posts — so it can connect elsewhere at once, and the rows are hard-deleted after TOMBSTONE_RETENTION_DAYS (default 90). Requires ORGANIZATION_DELETE permission, and only the organization owner may delete it (403 `owner_only` for anyone else, an API key included). Requires a recent step-up on this session (`POST /auth/step-up`, within 10 minutes).',
           tags: ['Organization'],
         },
         onRequest: [app.authenticate],
@@ -179,7 +193,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // sec-r4-I2: logo upload writes to S3 and rewrites the organization row; cap at
         // the organization-scoped tier so a hijacked session cannot mint unbounded
         // storage objects for one tenant.
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Upload organization logo',
           description:
@@ -197,7 +214,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       {
         // sec-r4-I2: same organization-scoped tier as upload — each call deletes an S3
         // object and rewrites the organization row.
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.ORGANIZATION_UPDATE)],
         schema: {
@@ -246,7 +266,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       {
         // sec-r4-I2: organization-scoped settings mutation — bound per (organization, actor) so
         // policy churn or notification-config flapping cannot loop unbounded.
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Update organization settings',
           description:
@@ -297,7 +320,11 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // single Admin role-holder (or a hijacked session for one) cannot churn
         // unbounded API key rows. Parity with sec-r4-I2 / sec-r4-I3 on every
         // other organization-scoped mutation.
-        config: { idempotencyRequired: true, ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
+        config: {
+          idempotencyRequired: true,
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Create API key',
           description:
@@ -314,7 +341,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/api-keys/:api_key_id',
       {
         // R4: organization-scoped admin mutation — cap per (organization, actor).
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Update API key',
           description:
@@ -332,7 +362,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/api-keys/:api_key_id',
       {
         // R4: organization-scoped admin mutation — cap per (organization, actor).
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.REMOVING },
+        },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
         schema: {
@@ -350,7 +383,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       {
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.API_KEY_MANAGE)],
-        ...STRICT_AUTHED_RATE_LIMIT,
+        config: {
+          ...STRICT_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Rotate API key',
           description:
@@ -400,7 +436,11 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
         // with no enum constraint and no per-organization row cap, so without this
         // limiter an Admin-role-holder could churn policies and flap
         // downstream notification routing. Parity with sec-r4-I2.
-        config: { idempotencyRequired: true, ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config },
+        config: {
+          idempotencyRequired: true,
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Create notification policy',
           description:
@@ -417,7 +457,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/notification-policies/:notification_policy_id',
       {
         // R4: organization-scoped admin mutation — cap per (organization, actor).
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
+        },
         schema: {
           summary: 'Update notification policy',
           description:
@@ -435,7 +478,10 @@ export function organizationRoutes(deps: OrganizationRoutesDeps): FastifyPluginA
       '/organization/notification-policies/:notification_policy_id',
       {
         // R4: organization-scoped admin mutation — cap per (organization, actor).
-        ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.REMOVING },
+        },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.NOTIFICATION_POLICY_MANAGE)],
         schema: {

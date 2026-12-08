@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   isDatabaseUnavailableError,
+  isPostgresDataRefusal,
   isPostgresForeignKeyViolation,
+  isPostgresLockConflict,
   isPostgresUniqueViolation,
   isTransientConnectionError,
   runInsertWithPublicIdentifierRetry,
@@ -95,6 +97,40 @@ describe('postgres-error.util', () => {
       expect(isTransientConnectionError({ code: '42601' })).toBe(false); // syntax_error
       expect(isTransientConnectionError(null)).toBe(false);
       expect(isTransientConnectionError(new Error('plain'))).toBe(false);
+    });
+  });
+
+  describe('isPostgresLockConflict', () => {
+    it('detects a deadlock (40P01) and a serialization failure (40001), wrapped or not', () => {
+      expect(isPostgresLockConflict({ code: '40P01' })).toBe(true);
+      expect(isPostgresLockConflict({ code: '40001' })).toBe(true);
+      expect(isPostgresLockConflict({ query: 'insert ...', cause: { code: '40P01' } })).toBe(true);
+    });
+
+    it('leaves timeouts and other errors alone', () => {
+      expect(isPostgresLockConflict({ code: '55P03' })).toBe(false); // lock_not_available
+      expect(isPostgresLockConflict({ code: '57014' })).toBe(false); // query_canceled
+      expect(isPostgresLockConflict({ code: '23505' })).toBe(false);
+      expect(isPostgresLockConflict(new Error('plain'))).toBe(false);
+      expect(isPostgresLockConflict(null)).toBe(false);
+    });
+  });
+
+  describe('isPostgresDataRefusal (fix-webhook-poison-entry P-D9)', () => {
+    it('detects class 22 (data exception) and class 23 (integrity constraint violation), wrapped or not', () => {
+      expect(isPostgresDataRefusal({ code: '22P05' })).toBe(true); // untranslatable_character
+      expect(isPostgresDataRefusal({ code: '22001' })).toBe(true); // string_data_right_truncation
+      expect(isPostgresDataRefusal({ code: '23514' })).toBe(true); // check_violation
+      expect(isPostgresDataRefusal({ query: 'insert ...', cause: { code: '23502' } })).toBe(true);
+    });
+
+    it('leaves every other error alone — a retry or a deploy can fix those', () => {
+      expect(isPostgresDataRefusal({ code: '57014' })).toBe(false); // query_canceled
+      expect(isPostgresDataRefusal({ code: '40P01' })).toBe(false); // deadlock_detected
+      expect(isPostgresDataRefusal({ code: '42703' })).toBe(false); // undefined_column
+      expect(isPostgresDataRefusal({ code: 'ECONNREFUSED' })).toBe(false);
+      expect(isPostgresDataRefusal(new Error('plain'))).toBe(false);
+      expect(isPostgresDataRefusal(null)).toBe(false);
     });
   });
 

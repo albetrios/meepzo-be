@@ -1,6 +1,7 @@
 import type { Worker } from 'bullmq';
 import type { WorkerHandle } from '@/infrastructure/queue/bootstrap.js';
 import { getRemainingShutdownBudgetMs } from '@/infrastructure/queue/worker-runtime/shutdown-timing.util.js';
+import { awaitStartedWork } from '@/infrastructure/queue/worker-runtime/worker-drain.util.js';
 import { sanitizeWorkerFailures } from '@/infrastructure/queue/worker-runtime/worker-failure-sanitizer.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
@@ -14,6 +15,35 @@ export async function closeWorkerHandle(handle: WorkerHandle): Promise<void> {
     return;
   }
   await handle.close();
+}
+
+/**
+ * Drains this process's workers on shutdown (fix-dm-engine-hardening K6, SNM8, WC-10): every
+ * handle closes — BullMQ takes no new job and waits for its active ones — while the started work
+ * of `startWorkUnlessDraining` (a provider call and its save) is awaited, both within what is
+ * left of the one shutdown budget. The caller closes its queues and pools after this returns.
+ *
+ * @remarks
+ * - **Algorithm:** {@link closeWorkerHandle} for each handle and {@link awaitStartedWork} with
+ *   {@link getRemainingShutdownBudgetMs}, all at once; settles when every part has.
+ * - **Failure modes:** none — a handle whose close fails or times out is logged by
+ *   {@link closeWorkerWithTimeout}; started work still running at the deadline is logged here and
+ *   cut by the pool close that follows.
+ * - **Side effects:** the closes; a `worker.shutdown.started_work` log line when started work was
+ *   running.
+ * - **Notes:** work that was claimed but not started yet sees the shutdown and puts itself back
+ *   (the send core's drain, A5), so only started work holds the budget.
+ */
+export async function drainWorkerHandles(handles: readonly WorkerHandle[]): Promise<void> {
+  const [, startedWork] = await Promise.all([
+    Promise.allSettled(handles.map((handle) => closeWorkerHandle(handle))),
+    awaitStartedWork({ timeoutMilliseconds: getRemainingShutdownBudgetMs() }),
+  ]);
+  if (startedWork.startedCount > 0) {
+    const fields = { started: startedWork.startedCount, unfinished: startedWork.unfinishedCount };
+    if (startedWork.unfinishedCount > 0) logger.warn(fields, 'worker.shutdown.started_work');
+    else logger.info(fields, 'worker.shutdown.started_work');
+  }
 }
 
 /**

@@ -1,0 +1,13 @@
+# Decisions — fix-inbound-flood-window-2026-12-03-vpqw
+
+Add-only: a changed mind is a new row that supersedes an old one. Kind: `RED` (answered by the user), `AMBER` (safe
+default, still open), `SCOPE` (a scope decision during implementation).
+
+| # | Question | Options | Decision | Date | Who | Kind |
+| --- | --- | --- | --- | --- | --- | --- |
+| P-D1 | The fix (bug fix process steps 2–3) | **A** drop the flag gate: always `before: created_at + 1 ms` · **B** A plus an inclusive id bound (`id <= event.id`) · **C** a subquery that reads the event's own microsecond `created_at` and counts `(created_at, id) <= (its created_at, its id)` | **B** — A fixes TS-35's case (DMs saved one by one) but one webhook delivery saves its whole batch in one insert with one `created_at` (`defaultNow()`), so 26 DMs in one delivery would still all count 26 and all be `flood`; the id bound orders them (a multi-row insert takes its ids in order). C is exact to the microsecond but adds a second read of a partitioned table to every DM's intake for no case B misses in practice. B is one more condition on rows the flood index already narrows; no migration, no new index | 2026-12-03 | user (overnight go, given in advance) | RED |
+| P-D2 | Process, repositories and branch | lite · full; own branch · detached worktree | **lite fix, backend only**, in the detached worktree `meepzo-be-wt-reconnect` on `32ccc28d`, after fix-private-reply-person-gap (left staged: its local commit was refused by the permission check, see its AS-BUILT); `pnpm iteration:new` read the branch name through a read-only `git branch --show-current` shim | 2026-12-03 | user | RED |
+| P-D3 | Push and commit policy | push · local commit | **one local commit in the worktree, detached HEAD; never push, no PR, no merge, no branch** — if the permission check allows it; else left uncommitted for the user | 2026-12-03 | user | RED |
+| P-D4 | Two deliveries saving her events at the same moment can take ids out of time order (the later transaction's insert first) | accept · order by `(created_at, id)` exactly (option C) | **accept** — the event concerned misses at most the other delivery's rows saved in the same millisecond, so a flood is caught one event later at worst; never a false `flood` | 2026-12-03 | Claude | AMBER |
+| P-D5 | `SCALED_SWEEPS_ENABLED`'s description (env schema, `.env.example`) | change · leave | **leave** — it never named the flood window; the flag keeps its other behaviours | 2026-12-03 | Claude | AMBER |
+| P-D6 | Gates (the user's overnight brief) | the full Close · the brief's list | **the brief's list**: `pnpm lint`, `pnpm typecheck`, the new and nearby tests (instagram-webhook unit and integration, the intake processor's) | 2026-12-03 | user | RED |

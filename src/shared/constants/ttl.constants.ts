@@ -27,6 +27,16 @@ export const SECONDS_PER_DAY = 86_400;
  */
 export const SEVEN_DAYS = 7;
 
+/**
+ * Days in a (non-leap) year — the one 365 that windows and keep times measured in years share.
+ *
+ * @remarks
+ * Readers: the broadcast segment's longest look-back (`SEGMENT_LOOKBACK_MAX_DAYS`) and the
+ * conversation messages' keep time (`INSTAGRAM_CONVERSATION_MESSAGE_KEEP_DAYS`, feat-instagram-inbox
+ * I-D5). A day more or less in a leap year does not matter to either.
+ */
+export const DAYS_PER_YEAR = 365;
+
 /** Seconds in seven days (BullMQ job history eviction window). */
 export const SEVEN_DAYS_SECONDS = SEVEN_DAYS * SECONDS_PER_DAY;
 
@@ -151,6 +161,38 @@ export const PERMISSION_CACHE_RECOMPUTE_LOCK_TTL_SECONDS = 15;
 export const NOTIFICATION_UNREAD_COUNT_CACHE_TTL_SECONDS = 60;
 
 /**
+ * How long a channel connection's Meta usage is served from Redis, in seconds (routes-final § 1
+ * MC19, P5 — the Redis copy of the usage Postgres holds, P32).
+ *
+ * @remarks
+ * A backstop, not the invalidation strategy: every usage write tombstones the entry. Its own
+ * literal (not an alias of another cache's TTL), at the 60 s ceiling of be-read-cache-guard.
+ */
+export const CHANNEL_CONNECTION_USAGE_CACHE_TTL_SECONDS = 60;
+
+/**
+ * How long an organization's month count of sent messages is served from Redis, in seconds
+ * (feat-instagram-dm-sending routes-final § 6 SN11, P5 — route 64's DM meter).
+ *
+ * @remarks
+ * Short on purpose: every message the organization sends moves the count, and each add tombstones
+ * the entry after its commit, so on a busy organization the copy mostly saves the meter's repeat
+ * reads within a few seconds. Its own literal, under the 60 s ceiling of be-read-cache-guard.
+ */
+export const MESSAGE_MONTH_COUNT_CACHE_TTL_SECONDS = 10;
+
+/**
+ * Redis copy of a segment audience count the background count wrote (feat-instagram-dm-sending
+ * routes-final § 7.B BC14, WC-39, P5): `app:segment_count:<organization>:<account>:<conditions hash>`.
+ *
+ * @remarks
+ * The count is derived from Postgres and every contact write moves it, so nothing tombstones it:
+ * the TTL is the bound on how old a preview number may be. The 60 s of BC14, at the ceiling of
+ * be-read-cache-guard; its own literal.
+ */
+export const SEGMENT_COUNT_CACHE_TTL_SECONDS = 60;
+
+/**
  * How long a FRESHNESS invalidation tombstone blocks repopulation, in seconds.
  *
  * @remarks
@@ -213,7 +255,7 @@ export const NOTIFICATION_EMAIL_DISPATCH_IDEMPOTENCY_TTL_SECONDS = SECONDS_PER_D
 /** Browser CORS preflight cache max-age (seconds). */
 export const CORS_PREFLIGHT_MAX_AGE_SECONDS = SECONDS_PER_DAY;
 
-/** Password-reset verification token lifetime (minutes). */
+/** Password-reset link lifetime in minutes (PASSWORD-ROUTES-DISABLED: `POST /auth/password/forgot` and `/reset` only). */
 export const PASSWORD_RESET_EXPIRES_IN_MINUTES = 60;
 
 /** Public catalog HTTP Cache-Control max-age (seconds); aligns with permission cache TTL. */

@@ -1,0 +1,424 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
+
+// Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
+vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  CONTACT_BULK_ACTION_PIECE_SIZE: 2,
+}));
+
+import { env } from '@/shared/config/env.config.js';
+import type { RepairDutyContext } from '@/infrastructure/queue/worker-runtime/repair-duty.util.js';
+import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
+import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import type {
+  ContactBulkActionFilter,
+  ContactBulkActionJobInput,
+  ContactBulkActionResumeInput,
+  ContactTagChangeEvent,
+} from '@/domains/app/sub-domains/contact/contact.types.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
+import {
+  type ContactBulkActionTaskInput,
+  contactBulkActionCursorJobId,
+  contactBulkActionTaskInputSchema,
+} from '@/domains/app/sub-domains/contact/queues/contact-bulk-action.job.schema.js';
+import { runContactBulkActionPiece } from '@/domains/app/sub-domains/contact/workers/contact-bulk-action.processor.js';
+import { runContactBulkActionResumeDuty } from '@/domains/app/sub-domains/contact/workers/contact-bulk-action-resume.processor.js';
+import {
+  insertContact,
+  insertInstagramAccount,
+  readContactRow,
+} from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { PRINCIPAL_SCOPE } from '@/infrastructure/database/contexts/database-context.js';
+import { createTestOrganization } from '@/tests/factories/organization.factory.js';
+import { createTestUser } from '@/tests/factories/user.factory.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/**
+ * The bulk action row and its resume (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2,
+ * WC-12; AC-8): route 21 writes the row in its commit, each piece commits its contacts and the
+ * row's cursor together, a piece that fails mid-way leaves the cursor where the last commit put it,
+ * and the resume duty re-enqueues a stalled action from that cursor — the organization resolved
+ * first (K12). Every write runs in the job's organization scope, so the suite also holds under
+ * `pnpm test:rls-role`.
+ */
+describe('contact bulk action row and resume (database, AC-8)', () => {
+  const enabled = env.RESUME_SWEEPS_ENABLED;
+  let owner: { id: number; public_id: string };
+  let organization: { id: number; public_id: string; type: string };
+  let account: { id: number; public_id: string; channel_account_id: number };
+  let events: ContactTagChangeEvent[];
+  let failOnEventCall: number | null;
+  let eventCalls: number;
+  let queued: ContactBulkActionJobInput[];
+  let resumed: ContactBulkActionResumeInput[];
+  let service: ContactService;
+  let organizationService: OrganizationService;
+
+  const context = (): RepairDutyContext => ({ now: new Date(), isBudgetSpent: () => false });
+  const slot = <T>(callback: () => Promise<T>) => callback();
+  const queue = {
+    enqueueContactBulkAction: async (input: ContactBulkActionJobInput) => {
+      queued.push(input);
+    },
+    resumeContactBulkAction: async (input: ContactBulkActionResumeInput) => {
+      resumed.push(input);
+    },
+  };
+
+  beforeEach(async () => {
+    env.RESUME_SWEEPS_ENABLED = true;
+    await cleanupDatabase();
+    const user = await createTestUser();
+    owner = { id: user.id, public_id: user.public_id };
+    organization = await createTestOrganization({ ownerUserId: user.id });
+    account = await insertInstagramAccount({ organizationId: organization.id });
+    events = [];
+    failOnEventCall = null;
+    eventCalls = 0;
+    queued = [];
+    resumed = [];
+    organizationService = {
+      requireOrganizationByPublicId: async () => organization,
+      resolveUserInternalIdByPublicId: async () => owner.id,
+    } as unknown as OrganizationService;
+    service = buildService(queue);
+  });
+
+  function buildService(bulkActionQueue: typeof queue): ContactService {
+    return new ContactService(new ContactRepository(), organizationService, [], async () => null, {
+      tagEventRecorder: {
+        recordContactTagEvents: async ({ events: recorded }) => {
+          eventCalls += 1;
+          // A crash between the piece's contacts and its commit: the unit rolls back.
+          if (eventCalls === failOnEventCall) throw new Error('piece crashed mid-way');
+          events.push(...recorded);
+        },
+      },
+      bulkActionQueue,
+    });
+  }
+
+  afterEach(() => {
+    env.RESUME_SWEEPS_ENABLED = enabled;
+  });
+
+  /** Route 21's filter "tagged lead" with every other filter unset. */
+  const leadFilter = (): ContactBulkActionFilter => ({
+    q: undefined,
+    tags: ['lead'],
+    hasEmail: undefined,
+    hasPhone: undefined,
+    isFollowingAccount: undefined,
+    firstSeenFrom: undefined,
+    firstSeenTo: undefined,
+    automationPublicId: undefined,
+    isOptedOut: undefined,
+    isAutomationsPaused: undefined,
+    cameInVia: [],
+    firstAutomationPublicId: undefined,
+  });
+
+  const caller = () => ({
+    scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
+    userPublicId: owner.public_id,
+  });
+
+  async function readActions() {
+    return getOperatorDatabase()
+      .select()
+      .from(contact_bulk_actions)
+      .where(eq(contact_bulk_actions.organization_id, organization.id));
+  }
+
+  async function backdateLastPiece(minutes: number): Promise<void> {
+    await getOperatorDatabase().execute(sql`
+      UPDATE app.contact_bulk_actions
+      SET last_piece_at = now() - make_interval(mins => ${minutes})
+      WHERE organization_id = ${organization.id}`);
+  }
+
+  /** The first piece's task input from what route 21 queued (as `app.tasks.ts` builds it). */
+  function firstPieceOf(input: ContactBulkActionJobInput): ContactBulkActionTaskInput {
+    return contactBulkActionTaskInputSchema.parse({
+      bulkActionToken: input.bulkActionToken,
+      pieceNumber: 1,
+      channelAccountPublicId: input.channelAccountPublicId,
+      action: input.action,
+      tag: input.tag,
+      contactPublicIds: input.contactPublicIds,
+      filter: input.filter,
+      actorUserPublicId: input.actorUserPublicId,
+      afterContactPublicId: null,
+    });
+  }
+
+  /** Runs one piece; answers the next piece's input (or `null` after the last). */
+  async function runPiece(
+    taskInput: ContactBulkActionTaskInput,
+  ): Promise<ContactBulkActionTaskInput | null> {
+    let next: ContactBulkActionTaskInput | null = null;
+    await runContactBulkActionPiece({
+      contactService: service,
+      organizationPublicId: organization.public_id,
+      taskInput,
+      runInDatabaseSlot: slot,
+      enqueuePiece: async ({ taskInput: added }) => {
+        next = contactBulkActionTaskInputSchema.parse(JSON.parse(JSON.stringify(added)));
+      },
+    });
+    return next;
+  }
+
+  async function startTagAction(): Promise<ContactBulkActionTaskInput> {
+    await service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'add_tag',
+        tag: 'vip',
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+    expect(queued).toHaveLength(1);
+    return firstPieceOf(queued[0]!);
+  }
+
+  /** `count` contacts tagged `lead`, made one after another so the array is in id order. */
+  async function leads(count: number) {
+    const made = [];
+    for (let index = 0; index < count; index += 1) {
+      made.push(
+        await insertContact({
+          organizationId: organization.id,
+          instagramAccountId: account.id,
+          tags: ['lead'],
+        }),
+      );
+    }
+    return made;
+  }
+
+  it('route 21 writes the running row in its commit and queues the first piece under its token (CT1)', async () => {
+    await leads(3);
+
+    const first = await startTagAction();
+
+    const [row] = await readActions();
+    expect(row).toMatchObject({
+      token: first.bulkActionToken,
+      action: 'add_tag',
+      tag: 'vip',
+      status: 'running',
+      cursor: null,
+      done_count: 0,
+      finished_at: null,
+      actor_user_public_id: owner.public_id,
+    });
+    expect(row!.selection).toEqual({
+      contactPublicIds: null,
+      filter: { tags: ['lead'], cameInVia: [] },
+    });
+    expect(contactBulkActionCursorJobId(first)).toBe(`contact-bulk-${first.bulkActionToken}-start`);
+  });
+
+  it('keeps the row when the first add fails: the route still answers queued (the row is the outbox)', async () => {
+    await leads(1);
+    service = buildService({
+      ...queue,
+      enqueueContactBulkAction: async () => {
+        throw new Error('redis down');
+      },
+    });
+
+    const result = await service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'add_tag',
+        tag: 'vip',
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+
+    expect(result).toEqual({ action: 'add_tag', matched_count: 1, is_queued: true });
+    expect((await readActions())[0]?.status).toBe('running');
+  });
+
+  it('commits each piece with the cursor; a piece that fails mid-way resumes from the committed cursor without redoing done work (AC-8)', async () => {
+    const contacts = await leads(5);
+    const first = await startTagAction();
+
+    // Piece 1 commits two contacts and the cursor together.
+    const second = await runPiece(first);
+    let [row] = await readActions();
+    expect(row).toMatchObject({ status: 'running', done_count: 2, cursor: contacts[1]!.public_id });
+    expect(second?.afterContactPublicId).toBe(contacts[1]!.public_id);
+
+    // Piece 2 crashes before its commit: contacts, events and cursor roll back together.
+    failOnEventCall = 2;
+    await expect(runPiece(second!)).rejects.toThrow('piece crashed mid-way');
+    [row] = await readActions();
+    expect(row).toMatchObject({ status: 'running', done_count: 2, cursor: contacts[1]!.public_id });
+    expect((await readContactRow(contacts[2]!.id))?.tags).toEqual(['lead']);
+
+    // Not yet stalled: the duty leaves a fresh action alone.
+    await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot });
+    expect(resumed).toEqual([]);
+
+    // Two minutes later the duty re-enqueues it from the committed cursor.
+    await backdateLastPiece(3);
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+    expect(outcome).toEqual({ done: 1, backlog: 0 });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      organizationPublicId: organization.public_id,
+      channelAccountPublicId: account.public_id,
+      bulkActionToken: first.bulkActionToken,
+      action: 'add_tag',
+      tag: 'vip',
+      afterContactPublicId: contacts[1]!.public_id,
+      actorUserPublicId: owner.public_id,
+    });
+
+    // The resumed chain finishes; contacts 1–2 are never written again.
+    const eventsBeforeResume = events.length;
+    let next: ContactBulkActionTaskInput | null = contactBulkActionTaskInputSchema.parse({
+      ...firstPieceOf(resumed[0]!),
+      afterContactPublicId: resumed[0]!.afterContactPublicId,
+    });
+    while (next !== null) next = await runPiece(next);
+    const resumedContactIds = events.slice(eventsBeforeResume).map((event) => event.contactId);
+    expect(resumedContactIds.sort()).toEqual(
+      contacts
+        .slice(2)
+        .map((contact) => contact.id)
+        .sort(),
+    );
+    [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 5, cursor: contacts[4]!.public_id });
+    expect(row!.finished_at).not.toBeNull();
+    for (const contact of contacts) {
+      expect((await readContactRow(contact.id))?.tags).toEqual(['lead', 'vip']);
+    }
+
+    // A finished action is never resumed, and a stale job of it changes nothing.
+    await backdateLastPiece(10);
+    resumed = [];
+    await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot });
+    expect(resumed).toEqual([]);
+    const eventsAfter = events.length;
+    expect(await runPiece(first)).toBeNull();
+    expect(events.length).toBe(eventsAfter);
+  });
+
+  it('reads the cursor from the row: a repeated first piece after the row moved on starts at the row (no redo)', async () => {
+    const contacts = await leads(4);
+    const first = await startTagAction();
+    await runPiece(first);
+    const eventsBefore = events.length;
+
+    // The same first job again (a stalled duplicate): it continues at the row's cursor.
+    await runPiece(first);
+
+    expect(events.slice(eventsBefore).map((event) => event.contactId)).toEqual([
+      contacts[2]!.id,
+      contacts[3]!.id,
+    ]);
+  });
+
+  it('resolves the organization first: a suspended organization’s stalled action is failed, not resumed (K12)', async () => {
+    await leads(3);
+    await startTagAction();
+    await backdateLastPiece(3);
+    await getOperatorDatabase()
+      .update(organizations)
+      .set({ status: 'SUSPENDED' })
+      .where(eq(organizations.id, organization.id));
+
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+
+    expect(outcome.done).toBe(1);
+    expect(resumed).toEqual([]);
+    const [row] = await readActions();
+    expect(row?.status).toBe('failed');
+    expect(row?.finished_at).not.toBeNull();
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off: no row is written and the duty does nothing (today’s behaviour)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    await leads(2);
+
+    await service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'add_tag',
+        tag: 'vip',
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+
+    expect(await readActions()).toEqual([]);
+    expect(queued[0]?.bulkActionToken).toBeUndefined();
+    expect(
+      await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot }),
+    ).toEqual({ done: 0, backlog: 0 });
+  });
+
+  it('holds the table’s rules: one row per token, a finished time exactly when not running, a tag only for the tag actions', async () => {
+    const base = {
+      organization_id: organization.id,
+      channel_account_id: account.channel_account_id,
+      selection: { contactPublicIds: null, filter: null },
+    };
+    const database = getOperatorDatabase();
+    await database
+      .insert(contact_bulk_actions)
+      .values({ ...base, token: 'tokenone1', action: 'add_tag', tag: 'vip' });
+
+    const failures = await Promise.all(
+      [
+        { ...base, token: 'tokenone1', action: 'add_tag' as const, tag: 'vip' },
+        { ...base, token: 'tokentwo2', action: 'add_tag' as const, tag: null },
+        { ...base, token: 'tokenthree', action: 'pause_automations' as const, tag: 'vip' },
+        {
+          ...base,
+          token: 'tokenfour4',
+          action: 'add_tag' as const,
+          tag: 'vip',
+          status: 'done' as const,
+        },
+        { ...base, token: 'NOT-A-TOKEN', action: 'add_tag' as const, tag: 'vip' },
+      ].map((values) =>
+        database
+          .insert(contact_bulk_actions)
+          .values(values)
+          .then(
+            () => null,
+            (error: unknown) => getPostgresErrorCode(error) ?? 'error',
+          ),
+      ),
+    );
+
+    expect(failures).toEqual(['23505', '23514', '23514', '23514', '23514']);
+  });
+});

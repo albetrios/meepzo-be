@@ -9,6 +9,8 @@ import {
   type OutboundIntegrationName,
 } from '@/infrastructure/outbound/outbound-defaults.js';
 
+import type { CircuitBreaker } from '@/infrastructure/resilience/circuit-breaker.js';
+
 const REQUEST_ID_HEADER = 'X-Request-Id';
 
 /** Fetch-compatible callable; defaults to `globalThis.fetch` and is overridden in tests. */
@@ -26,6 +28,11 @@ export interface OutboundFetchOptions {
   fetchImplementation?: OutboundFetchImplementation;
   expectedStatus?: number | number[];
   classifyResponseError?: (response: Response, body: string) => Error | undefined;
+  /**
+   * The circuit this call checks instead of the integration's default (`null` = none) — one
+   * integration with a circuit per call class (Meta's send, read and token, fix-dm-engine-hardening K8).
+   */
+  circuit?: CircuitBreaker | null;
 }
 
 /**
@@ -41,6 +48,7 @@ export type OutboundFetchOptionsInput = {
   fetchImplementation?: OutboundFetchImplementation | undefined;
   expectedStatus?: number | number[] | undefined;
   classifyResponseError?: ((response: Response, body: string) => Error | undefined) | undefined;
+  circuit?: CircuitBreaker | null | undefined;
 };
 
 /** Strips `undefined` keys from {@link OutboundFetchOptionsInput} to produce {@link OutboundFetchOptions}. */
@@ -108,7 +116,8 @@ async function runOutboundFetch<T>({
     buildOutboundCallOptions({
       name: fetchOptions.name,
       timeoutMs: defaults.timeoutMs,
-      circuit: defaults.circuit ?? null,
+      circuit:
+        fetchOptions.circuit !== undefined ? fetchOptions.circuit : (defaults.circuit ?? null),
       requestId: fetchOptions.requestId,
       operation: async (signal) => {
         const response = await fetchImplementation(fetchOptions.url, {
@@ -181,5 +190,85 @@ export async function outboundFetchJson<T>(options: OutboundFetchOptions): Promi
   return runOutboundFetch({
     fetchOptions: options,
     readResponse: async (response) => (await response.json()) as T,
+  });
+}
+
+/** What {@link outboundFetchBytes} read: the body and its headers, or `too_large` past the cap. */
+export type OutboundBytesAnswer =
+  | { kind: 'read'; body: Buffer; headers: Headers }
+  | { kind: 'too_large'; headers: Headers };
+
+/**
+ * {@link outboundFetch} that reads the body as bytes inside the outbound call, at most `maxBytes`.
+ *
+ * @remarks
+ * - **Algorithm:** the same fetch, then the body streamed through a byte counter under the same
+ *   timeout: a declared `content-length` over `maxBytes`, or a stream that grows past it, is
+ *   cancelled at once and answers `too_large` — the whole body is never held when it is too big.
+ * - **Failure modes:** a body that times out or breaks mid-stream is an `ExternalServiceError` of
+ *   the integration (never a raw `TimeoutError`).
+ * - **Side effects:** one HTTP request.
+ * - **Notes:** for downloads from a third party (feat-instagram-inbox WC-6, the inbound DM file
+ *   copy), where an unbounded body could exhaust the worker's memory.
+ */
+export async function outboundFetchBytes({
+  maxBytes,
+  ...options
+}: OutboundFetchOptions & { maxBytes: number }): Promise<OutboundBytesAnswer> {
+  return runOutboundFetch({
+    fetchOptions: options,
+    readResponse: async (response): Promise<OutboundBytesAnswer> => {
+      const headers = response.headers;
+      const declaredLength = Number(headers.get('content-length') ?? '0');
+      if (declaredLength > maxBytes) {
+        await response.body?.cancel();
+        return { kind: 'too_large', headers };
+      }
+      const reader = response.body?.getReader();
+      if (reader === undefined) return { kind: 'read', body: Buffer.alloc(0), headers };
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          return { kind: 'too_large', headers };
+        }
+        chunks.push(value);
+      }
+      return { kind: 'read', body: Buffer.concat(chunks, total), headers };
+    },
+  });
+}
+
+/** A JSON answer and its response headers — for a client that reads headers on success too. */
+export interface OutboundJsonAnswer<T> {
+  body: T;
+  headers: Headers;
+}
+
+/**
+ * {@link outboundFetchJson} that also returns the response headers — for an integration whose
+ * headers carry state the caller keeps (Meta's usage headers, routes-final § 1 MC19).
+ *
+ * @remarks
+ * - **Algorithm:** the same fetch, then `response.json()` under the same timeout; the headers are
+ *   returned beside the body.
+ * - **Failure modes:** as {@link outboundFetchJson}; an error answer's headers reach the caller
+ *   through `classifyResponseError`, which receives the response.
+ * - **Side effects:** one HTTP request.
+ * - **Notes:** the payload is cast, not validated — check the fields you rely on.
+ */
+export async function outboundFetchJsonWithHeaders<T>(
+  options: OutboundFetchOptions,
+): Promise<OutboundJsonAnswer<T>> {
+  return runOutboundFetch({
+    fetchOptions: options,
+    readResponse: async (response) => ({
+      body: (await response.json()) as T,
+      headers: response.headers,
+    }),
   });
 }

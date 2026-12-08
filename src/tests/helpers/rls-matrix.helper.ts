@@ -13,6 +13,8 @@ import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { uploads } from '@/domains/upload/upload.schema.js';
 import { notifications } from '@/domains/notify/sub-domains/notification/notification.schema.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
+import { trial_accounts } from '@/domains/billing/sub-domains/subscription/trial-account.schema.js';
+import { organization_entitlement_overrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.schema.js';
 import { logs } from '@/domains/audit/audit.schema.js';
 import { organization_settings } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.schema.js';
 import { organization_notification_policies } from '@/domains/tenancy/sub-domains/organization/organization-notification-policy/organization-notification-policy.schema.js';
@@ -22,9 +24,50 @@ import { user_settings } from '@/domains/user/sub-domains/user-settings/user-set
 import { user_data_exports } from '@/domains/user/sub-domains/user-data-export/user-data-export.schema.js';
 import { user_bug_reports } from '@/domains/user/sub-domains/user-bug-report/user-bug-report.schema.js';
 import { webauthn_credentials } from '@/domains/auth/sub-domains/auth-webauthn/webauthn-credential.schema.js';
+import { trusted_devices } from '@/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.schema.js';
 import { mfa_recovery_codes } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa-recovery-code.schema.js';
 import { mfa_methods } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa-method.schema.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
+import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
+import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
+import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
+import { channel_connection_tokens } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.schema.js';
+import { channel_connection_checks } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.schema.js';
+import { channel_connection_usages } from '@/domains/app/sub-domains/channel-connection/channel-connection-usage.schema.js';
+import { instagram_account_settings } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.schema.js';
+import { instagram_media } from '@/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.schema.js';
+import { instagram_webhook_events } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.schema.js';
+import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
+import { instagram_conversations } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation.schema.js';
+import { instagram_conversation_messages } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-message/instagram-conversation-message.schema.js';
+import { instagram_mentions } from '@/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.schema.js';
+import { instagram_insight_snapshots } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.schema.js';
+import { health_problems } from '@/domains/app/sub-domains/health-problem/health-problem.schema.js';
+import { instagram_story_insights } from '@/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.schema.js';
+import { instagram_conversation_notes } from '@/domains/app/sub-domains/instagram-conversation/instagram-conversation-note/instagram-conversation-note.schema.js';
+import { instagram_comments } from '@/domains/app/sub-domains/instagram-account/instagram-comment/instagram-comment.schema.js';
+import { saved_replies } from '@/domains/app/sub-domains/saved-reply/saved-reply.schema.js';
+import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
+import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
+import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.schema.js';
+import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
+import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
+import { automation_counts } from '@/domains/app/sub-domains/automation/automation-count.schema.js';
+import { automation_reply_states } from '@/domains/app/sub-domains/automation/automation-reply-state.schema.js';
+import { automation_backfills } from '@/domains/app/sub-domains/automation/automation-backfill/automation-backfill.schema.js';
+import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
+import { automation_run_events } from '@/domains/app/sub-domains/automation/automation-run/automation-run-event.schema.js';
+import { instagram_outgoing_messages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.schema.js';
+import { instagram_send_attempts } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-send-attempt.schema.js';
+import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
+import { instagram_send_lanes } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.schema.js';
+import { instagram_send_stops } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.schema.js';
+import { instagram_attachments } from '@/domains/app/sub-domains/instagram-sending/instagram-attachment/instagram-attachment.schema.js';
+import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
+import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
+import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 
 import {
   EXPECTED_FORCE_RLS_TABLES,
@@ -56,6 +99,7 @@ export const USER_SCOPED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'auth', tableName: 'user_data_exports' },
   { schemaName: 'auth', tableName: 'user_bug_reports' },
   { schemaName: 'auth', tableName: 'webauthn_credentials' },
+  { schemaName: 'auth', tableName: 'trusted_devices' },
   { schemaName: 'auth', tableName: 'mfa_recovery_codes' },
   { schemaName: 'auth', tableName: 'mfa_methods' },
 ];
@@ -283,6 +327,39 @@ export async function deleteRowAsTenant(
   });
 }
 
+/** One `app.instagram_comments` row per organization's account (feat-instagram-engage R1). */
+async function seedInstagramCommentPair({
+  organizationIds,
+  channelAccountIds,
+  contactIds,
+}: {
+  organizationIds: { organizationA: number; organizationB: number };
+  channelAccountIds: { organizationA: number; organizationB: number };
+  contactIds: { organizationA: number; organizationB: number };
+}): Promise<{ organizationA: number; organizationB: number }> {
+  const commentIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, metaSuffix] of [
+    ['organizationA', '1'],
+    ['organizationB', '2'],
+  ] as const) {
+    const [comment] = await database
+      .insert(instagram_comments)
+      .values({
+        public_id: generatePublicId('instagramComment'),
+        organization_id: organizationIds[side],
+        channel_account_id: channelAccountIds[side],
+        instagram_media_id: `1790000000000000${metaSuffix}`,
+        instagram_comment_id: `1780000000000000${metaSuffix}`,
+        contact_id: contactIds[side],
+        text: 'rls matrix comment',
+        commented_at: new Date(),
+      })
+      .returning();
+    commentIds[side] = comment!.id;
+  }
+  return commentIds;
+}
+
 export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   const ownerA = await createTestUser();
   const ownerB = await createTestUser();
@@ -462,6 +539,50 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     organizationB: subscriptionB!.id,
   });
 
+  // feat-instagram-dm-sending R24 (BL7): one trial account row per organization.
+  const [trialAccountA] = await database
+    .insert(trial_accounts)
+    .values({
+      public_id: generatePublicId('trialAccount'),
+      organization_id: organizationA.id,
+      instagram_user_id: '17841400000000771',
+      plan_id: plan.id,
+      subscription_id: subscriptionA!.id,
+    })
+    .returning();
+  const [trialAccountB] = await database
+    .insert(trial_accounts)
+    .values({
+      public_id: generatePublicId('trialAccount'),
+      organization_id: organizationB.id,
+      instagram_user_id: '17841400000000772',
+      plan_id: plan.id,
+      subscription_id: subscriptionB!.id,
+    })
+    .returning();
+  rowIdsByTable.set(tableKey({ schemaName: 'billing', tableName: 'trial_accounts' }), {
+    organizationA: trialAccountA!.id,
+    organizationB: trialAccountB!.id,
+  });
+
+  // Plan-gating close (P270): one entitlement override per organization.
+  const [entitlementOverrideA, entitlementOverrideB] = await database
+    .insert(organization_entitlement_overrides)
+    .values(
+      [organizationA, organizationB].map((organization) => ({
+        public_id: generatePublicId('organizationEntitlementOverride'),
+        organization_id: organization.id,
+        key: 'broadcasts',
+        value: true,
+        reason: 'RLS matrix',
+      })),
+    )
+    .returning();
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'billing', tableName: 'organization_entitlement_overrides' }),
+    { organizationA: entitlementOverrideA!.id, organizationB: entitlementOverrideB!.id },
+  );
+
   const [auditA] = await database
     .insert(logs)
     .values({
@@ -522,6 +643,783 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     organizationB: uploadB!.id,
   });
 
+  // The channel connection (feat-instagram-dm-sending R3): one connection per organization with its
+  // token (ciphertext placeholder — never decrypted here) and one usage reading; then the Instagram
+  // account sub-domain (launch R3, R5, R12): one connected account per organization through that
+  // connection, its default settings, a stored post and a received webhook event.
+  const channelConnectionIds = { organizationA: 0, organizationB: 0 };
+  const channelConnectionTokenIds = { organizationA: 0, organizationB: 0 };
+  const channelConnectionUsageIds = { organizationA: 0, organizationB: 0 };
+  const channelConnectionCheckIds = { organizationA: 0, organizationB: 0 };
+  const channelAccountIds = { organizationA: 0, organizationB: 0 };
+  const instagramAccountIds = { organizationA: 0, organizationB: 0 };
+  const instagramSettingsIds = { organizationA: 0, organizationB: 0 };
+  const instagramMediaIds = { organizationA: 0, organizationB: 0 };
+  const instagramWebhookEventIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const instagramUserId = side === 'organizationA' ? '17841400000000001' : '17841400000000002';
+    const [connection] = await database
+      .insert(channel_connections)
+      .values({
+        public_id: generatePublicId('channelConnection'),
+        organization_id: organization.id,
+        client_business_id: side === 'organizationA' ? '5550000000001' : '5550000000002',
+        config_id: '1234567890',
+      })
+      .returning();
+    const [token] = await database
+      .insert(channel_connection_tokens)
+      .values({
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        encrypted_access_token: `v1:rls-matrix-placeholder-${side}`,
+      })
+      .returning();
+    const [usage] = await database
+      .insert(channel_connection_usages)
+      .values({
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        asset_id: instagramUserId,
+        usage_type: 'instagram',
+        usage_percent: 10,
+        read_at: new Date(),
+      })
+      .returning();
+    // One pending callback token check (fix-dm-engine-hardening R20).
+    const [connectionCheck] = await database
+      .insert(channel_connection_checks)
+      .values({
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        reason: 'deauthorize',
+      })
+      .returning();
+    channelConnectionCheckIds[side] = connectionCheck!.id;
+    // The channel account (R5) the Instagram account extends, 1:1.
+    const [channelAccount] = await database
+      .insert(channel_accounts)
+      .values({
+        public_id: generatePublicId('channelAccount'),
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        provider_account_id: instagramUserId,
+        display_name: `@rls_${side.toLowerCase()}`,
+      })
+      .returning();
+    const [account] = await database
+      .insert(instagram_accounts)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccount!.id,
+        instagram_user_id: instagramUserId,
+        username: `rls_${side.toLowerCase()}`,
+      })
+      .returning();
+    const [settings] = await database
+      .insert(instagram_account_settings)
+      .values({ organization_id: organization.id, channel_account_id: channelAccount!.id })
+      .returning();
+    // One stored post (launch R5), owned by the account through the composite key.
+    const [media] = await database
+      .insert(instagram_media)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccount!.id,
+        instagram_media_id: side === 'organizationA' ? '18030000000000001' : '18030000000000002',
+        published_at: new Date(),
+      })
+      .returning();
+    // One received comment event of the channel account (launch R12; keyed by the channel account
+    // since feat-instagram-dm-sending R16).
+    const [webhookEvent] = await database
+      .insert(instagram_webhook_events)
+      .values({
+        public_id: generatePublicId('instagramWebhookEvent'),
+        organization_id: organization.id,
+        channel_account_id: channelAccount!.id,
+        instagram_user_id: instagramUserId,
+        contact_instagram_user_id: '17841400000000099',
+        event_kind: 'comment',
+        event_key: `comment:rls-matrix-${side}`,
+        payload: { field: 'comments', value: { id: `rls-matrix-${side}`, text: 'Price?' } },
+      })
+      .returning();
+    channelConnectionIds[side] = connection!.id;
+    channelConnectionTokenIds[side] = token!.id;
+    channelConnectionUsageIds[side] = usage!.id;
+    channelAccountIds[side] = channelAccount!.id;
+    instagramAccountIds[side] = account!.id;
+    instagramSettingsIds[side] = settings!.id;
+    instagramMediaIds[side] = media!.id;
+    instagramWebhookEventIds[side] = webhookEvent!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_accounts' }),
+    channelAccountIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_accounts' }),
+    instagramAccountIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connections' }),
+    channelConnectionIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connection_checks' }),
+    channelConnectionCheckIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connection_tokens' }),
+    channelConnectionTokenIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'channel_connection_usages' }),
+    channelConnectionUsageIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_account_settings' }),
+    instagramSettingsIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_media' }),
+    instagramMediaIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_webhook_events' }),
+    instagramWebhookEventIds,
+  );
+
+  // The sending sub-domain (feat-instagram-dm-sending R18): one lane and one stop of each
+  // organization's channel account.
+  const sendLaneIds = { organizationA: 0, organizationB: 0 };
+  const sendStopIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [lane] = await database
+      .insert(instagram_send_lanes)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        lane: 'slow',
+      })
+      .returning();
+    const [stop] = await database
+      .insert(instagram_send_stops)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        lane: 'fast',
+        reason: 'too_fast',
+      })
+      .returning();
+    sendLaneIds[side] = lane!.id;
+    sendStopIds[side] = stop!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_send_lanes' }),
+    sendLaneIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_send_stops' }),
+    sendStopIds,
+  );
+
+  // A message file's Meta id per organization's account (feat-instagram-dm-sending § 6.C.3, R20).
+  const attachmentIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [attachment] = await database
+      .insert(instagram_attachments)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        upload_public_id: generatePublicId('upload'),
+        attachment_id: `rls-matrix-attachment-${side}`,
+      })
+      .returning();
+    attachmentIds[side] = attachment!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_attachments' }),
+    attachmentIds,
+  );
+
+  // The contact sub-domain (launch R8, R10): one live contact of each organization's account, with
+  // its activity row (S5) and one tag count (S7).
+  const contactIds = { organizationA: 0, organizationB: 0 };
+  const contactActivityIds = { organizationA: 0, organizationB: 0 };
+  const contactTagCountIds = { organizationA: 0, organizationB: 0 };
+  const contactTagEventIds = { organizationA: 0, organizationB: 0 };
+  const contactTagCountDeltaIds = { organizationA: 0, organizationB: 0 };
+  const unmatchedEchoIds = { organizationA: 0, organizationB: 0 };
+  const bulkActionIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [contact] = await database
+      .insert(contacts)
+      .values({
+        public_id: generatePublicId('contact'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        instagram_user_id: side === 'organizationA' ? '17841400000000101' : '17841400000000102',
+        username: `rls_contact_${side.toLowerCase()}`,
+        tags: ['vip'],
+        first_seen_at: new Date(),
+      })
+      .returning();
+    contactIds[side] = contact!.id;
+    const [activity] = await database
+      .insert(contact_activities)
+      .values({
+        contact_id: contact!.id,
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        last_message_received_at: new Date(),
+      })
+      .returning();
+    contactActivityIds[side] = activity!.id;
+    const [tagCount] = await database
+      .insert(contact_tag_counts)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        tag: 'vip',
+        contact_count: 1,
+      })
+      .returning();
+    contactTagCountIds[side] = tagCount!.id;
+    const [tagEvent] = await database
+      .insert(contact_tag_events)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        contact_id: contact!.id,
+        tag: 'vip',
+        kind: 'added',
+        source: 'owner',
+      })
+      .returning();
+    contactTagEventIds[side] = tagEvent!.id;
+    // Tag-count deltas (fix-dm-engine-hardening R5) and held echoes (R7): one row each.
+    const [tagCountDelta] = await database
+      .insert(contact_tag_count_deltas)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        tag: 'vip',
+        change: 1,
+      })
+      .returning();
+    contactTagCountDeltaIds[side] = tagCountDelta!.id;
+    const [heldEcho] = await database
+      .insert(instagram_unmatched_echoes)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        contact_id: contact!.id,
+        provider_message_id: `mid.rls-${side}`,
+        payload_fingerprint: 'a'.repeat(64),
+      })
+      .returning();
+    unmatchedEchoIds[side] = heldEcho!.id;
+    // Bulk actions (fix-dm-engine-hardening R11): one running action each.
+    const [bulkAction] = await database
+      .insert(contact_bulk_actions)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        token: side === 'organizationA' ? 'rlsbulkactiona' : 'rlsbulkactionb',
+        action: 'add_tag',
+        tag: 'vip',
+        selection: { contactPublicIds: [contact!.public_id], filter: null },
+      })
+      .returning();
+    bulkActionIds[side] = bulkAction!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_tag_count_deltas' }),
+    contactTagCountDeltaIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_unmatched_echoes' }),
+    unmatchedEchoIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_bulk_actions' }),
+    bulkActionIds,
+  );
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'contacts' }), contactIds);
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_activities' }),
+    contactActivityIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_tag_counts' }),
+    contactTagCountIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_tag_events' }),
+    contactTagEventIds,
+  );
+
+  // The team inbox (feat-instagram-inbox R2): one conversation per organization's contact.
+  const conversationIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [conversation] = await database
+      .insert(instagram_conversations)
+      .values({
+        public_id: generatePublicId('instagramConversation'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        contact_id: contactIds[side],
+        last_message_at: new Date(),
+        last_message_sender_type: 'contact',
+      })
+      .returning();
+    conversationIds[side] = conversation!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_conversations' }),
+    conversationIds,
+  );
+
+  // Conversation messages (feat-instagram-inbox R3): one inbound message per conversation.
+  const conversationMessageIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [message] = await database
+      .insert(instagram_conversation_messages)
+      .values({
+        public_id: generatePublicId('instagramConversationMessage'),
+        organization_id: organization.id,
+        instagram_conversation_id: conversationIds[side],
+        channel_account_id: channelAccountIds[side],
+        contact_id: contactIds[side],
+        sender_type: 'contact',
+        kind: 'text',
+        text: 'rls matrix',
+        sent_at: new Date(),
+      })
+      .returning();
+    conversationMessageIds[side] = message!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_conversation_messages' }),
+    conversationMessageIds,
+  );
+
+  // Mentions (feat-instagram-engage R2): one caption mention per channel account.
+  const mentionIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [mention] = await database
+      .insert(instagram_mentions)
+      .values({
+        public_id: generatePublicId('instagramMention'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        source: 'caption',
+        instagram_media_id: '17900000000000001',
+        mentioned_by_username: 'rls_matrix',
+        text: 'rls matrix',
+        is_text_read: true,
+        mentioned_at: new Date(),
+      })
+      .returning();
+    mentionIds[side] = mention!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'instagram_mentions' }), mentionIds);
+
+  // Meta's numbers (feat-instagram-insights R2, R3): one account snapshot and one ended story per
+  // channel account.
+  const snapshotIds = { organizationA: 0, organizationB: 0 };
+  const storyInsightIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [snapshot] = await database
+      .insert(instagram_insight_snapshots)
+      .values({
+        public_id: generatePublicId('instagramInsightSnapshot'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        subject: 'account',
+        snapshot_date: new Date().toISOString().slice(0, 10),
+        metrics: { reach: 1 },
+      })
+      .returning();
+    snapshotIds[side] = snapshot!.id;
+    const [storyInsight] = await database
+      .insert(instagram_story_insights)
+      .values({
+        public_id: generatePublicId('instagramStoryInsight'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        instagram_story_id: '17900000000000003',
+        metrics: { reach: 1 },
+        received_at: new Date(),
+      })
+      .returning();
+    storyInsightIds[side] = storyInsight!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_insight_snapshots' }),
+    snapshotIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_story_insights' }),
+    storyInsightIds,
+  );
+
+  // Health problems (feat-automation-health R2): one open account problem per channel account.
+  const healthProblemIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [problem] = await database
+      .insert(health_problems)
+      .values({
+        public_id: generatePublicId('healthProblem'),
+        organization_id: organization.id,
+        subject: 'instagram_account',
+        kind: 'insights_refused',
+        channel_account_id: channelAccountIds[side],
+      })
+      .returning();
+    healthProblemIds[side] = problem!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'health_problems' }),
+    healthProblemIds,
+  );
+
+  // Conversation notes (feat-instagram-inbox R4): one note per conversation, by the organization's owner.
+  const conversationNoteIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [author] = (
+      await database.execute<{ id: string }>(
+        drizzleSql`SELECT id::text FROM tenancy.memberships WHERE organization_id = ${organization.id} ORDER BY id LIMIT 1`,
+      )
+    ).rows;
+    const [note] = await database
+      .insert(instagram_conversation_notes)
+      .values({
+        public_id: generatePublicId('instagramConversationNote'),
+        organization_id: organization.id,
+        instagram_conversation_id: conversationIds[side],
+        author_membership_id: Number(author!.id),
+        text: 'rls matrix note',
+      })
+      .returning();
+    conversationNoteIds[side] = note!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_conversation_notes' }),
+    conversationNoteIds,
+  );
+
+  // The comment inbox (feat-instagram-engage R1): one comment per organization's account.
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_comments' }),
+    await seedInstagramCommentPair({
+      organizationIds: { organizationA: organizationA.id, organizationB: organizationB.id },
+      channelAccountIds,
+      contactIds,
+    }),
+  );
+
+  // Saved replies (feat-instagram-inbox R5): one per organization.
+  const savedReplyIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [savedReply] = await database
+      .insert(saved_replies)
+      .values({
+        public_id: generatePublicId('savedReply'),
+        organization_id: organization.id,
+        title: `rls ${side}`,
+        text: 'Thanks for writing!',
+      })
+      .returning();
+    savedReplyIds[side] = savedReply!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'saved_replies' }), savedReplyIds);
+
+  // Segments (feat-instagram-dm-sending R21): one saved segment of each organization's account.
+  const segmentIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [segment] = await database
+      .insert(segments)
+      .values({
+        public_id: generatePublicId('segment'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        name: `RLS matrix segment ${side}`,
+        conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
+      })
+      .returning();
+    segmentIds[side] = segment!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'segments' }), segmentIds);
+
+  // Broadcasts (feat-instagram-dm-sending R22): one draft of each organization's account.
+  const broadcastIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [broadcast] = await database
+      .insert(broadcasts)
+      .values({
+        public_id: generatePublicId('broadcast'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        name: `RLS matrix broadcast ${side}`,
+      })
+      .returning();
+    broadcastIds[side] = broadcast!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'broadcasts' }), broadcastIds);
+
+  // The automation sub-domain (feat-instagram-dm-sending R13): one draft comment automation of each
+  // organization's channel account, its count slot and its reply state.
+  const automationIds = { organizationA: 0, organizationB: 0 };
+  const automationCountIds = { organizationA: 0, organizationB: 0 };
+  const automationReplyStateIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [automation] = await database
+      .insert(automations)
+      .values({
+        public_id: generatePublicId('automation'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        name: `RLS matrix automation ${side}`,
+        trigger_type: 'comment',
+      })
+      .returning();
+    automationIds[side] = automation!.id;
+    const [countRow] = await database
+      .insert(automation_counts)
+      .values({ organization_id: organization.id, automation_id: automation!.id, slot: 0 })
+      .returning();
+    automationCountIds[side] = countRow!.id;
+    const [replyState] = await database
+      .insert(automation_reply_states)
+      .values({
+        organization_id: organization.id,
+        automation_id: automation!.id,
+        channel_account_id: channelAccountIds[side],
+      })
+      .returning();
+    automationReplyStateIds[side] = replyState!.id;
+  }
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'automations' }), automationIds);
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'automation_counts' }),
+    automationCountIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'automation_reply_states' }),
+    automationReplyStateIds,
+  );
+
+  // The past-comments reads (feat-instagram-dm-sending R15): one done read of each organization's
+  // automation.
+  const automationBackfillIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [backfill] = await database
+      .insert(automation_backfills)
+      .values({
+        public_id: generatePublicId('automationBackfill'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        automation_id: automationIds[side],
+        days: 3,
+        status: 'done',
+      })
+      .returning();
+    automationBackfillIds[side] = backfill!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'automation_backfills' }),
+    automationBackfillIds,
+  );
+
+  // The run engine (launch R10): one waiting run of each organization's automation for its
+  // contact, its status event, and the comment log of the comment that started it.
+  const runIds = { organizationA: 0, organizationB: 0 };
+  const runEventIds = { organizationA: 0, organizationB: 0 };
+  const commentLogIds = { organizationA: 0, organizationB: 0 };
+  const messageIds = { organizationA: 0, organizationB: 0 };
+  const attemptIds = { organizationA: 0, organizationB: 0 };
+  const runTriggerIds = {
+    organizationA: { commentId: '17950000000000001', mediaId: '18030000000000001' },
+    organizationB: { commentId: '17950000000000002', mediaId: '18030000000000002' },
+  };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const { commentId, mediaId } = runTriggerIds[side];
+    const [run] = await database
+      .insert(automation_runs)
+      .values({
+        public_id: generatePublicId('automationRun'),
+        organization_id: organization.id,
+        automation_id: automationIds[side],
+        contact_id: contactIds[side],
+        trigger_type: 'comment',
+        trigger_instagram_media_id: mediaId,
+        trigger_instagram_comment_id: commentId,
+        trigger_occurred_at: new Date(),
+        once_key: mediaId,
+        status: 'waiting',
+        current_step: 'comment_reply',
+        waiting_for: 'opening_message_button',
+        waiting_since_at: new Date(),
+        last_instagram_event_key: `comment:${commentId}`,
+      })
+      .returning();
+    const [runEvent] = await database
+      .insert(automation_run_events)
+      .values({
+        organization_id: organization.id,
+        automation_run_id: run!.id,
+        automation_run_started_at: run!.started_at,
+        event_type: 'status_changed',
+        status: 'waiting',
+      })
+      .returning();
+    const [commentLog] = await database
+      .insert(automation_comment_logs)
+      .values({
+        public_id: generatePublicId('automationCommentLog'),
+        organization_id: organization.id,
+        automation_id: automationIds[side],
+        automation_name: `RLS matrix automation ${side}`,
+        automation_run_id: run!.id,
+        automation_run_started_at: run!.started_at,
+        contact_id: contactIds[side],
+        instagram_media_id: mediaId,
+        instagram_comment_id: commentId,
+        overall_status: 'waiting',
+        waiting_for: 'opening_message_button',
+      })
+      .returning();
+    // The run's opening private reply, waiting, and one call to Meta for it (§ 6.B.3, R19).
+    const [message] = await database
+      .insert(instagram_outgoing_messages)
+      .values({
+        public_id: generatePublicId('instagramMessage'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        automation_id: automationIds[side],
+        automation_run_id: run!.id,
+        automation_run_started_at: run!.started_at,
+        contact_id: contactIds[side],
+        message_type: 'opening_message',
+        message_kind: 'text',
+        lane: 'slow',
+        channel: 'private_reply',
+        is_counted_as_direct_message: true,
+        not_before: new Date(),
+        trigger_occurred_at: run!.trigger_occurred_at,
+      })
+      .returning();
+    const [attempt] = await database
+      .insert(instagram_send_attempts)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        instagram_message_id: message!.id,
+        automation_id: automationIds[side],
+        contact_id: contactIds[side],
+        lane: 'slow',
+        count_group: 'open',
+      })
+      .returning();
+    runIds[side] = run!.id;
+    runEventIds[side] = runEvent!.id;
+    commentLogIds[side] = commentLog!.id;
+    messageIds[side] = message!.id;
+    attemptIds[side] = attempt!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_outgoing_messages' }),
+    messageIds,
+  );
+
+  // Broadcast recipients (feat-instagram-dm-sending R23): each organization's contact on its draft.
+  const broadcastRecipientIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [recipient] = await database
+      .insert(broadcast_recipients)
+      .values({
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        broadcast_id: broadcastIds[side],
+        contact_id: contactIds[side],
+        // The week split key (BC3, fix-dm-engine-hardening R16): a draft's creation time.
+        broadcast_started_at: drizzleSql`(SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = ${broadcastIds[side]})`,
+      })
+      .returning();
+    broadcastRecipientIds[side] = recipient!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'broadcast_recipients' }),
+    broadcastRecipientIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'instagram_send_attempts' }),
+    attemptIds,
+  );
+  rowIdsByTable.set(tableKey({ schemaName: 'app', tableName: 'automation_runs' }), runIds);
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'automation_run_events' }),
+    runEventIds,
+  );
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'automation_comment_logs' }),
+    commentLogIds,
+  );
+
   return {
     organizationAPublicId: organizationA.public_id,
     organizationBPublicId: organizationB.public_id,
@@ -569,7 +1467,7 @@ export async function seedUserScopedRlsFixtures(): Promise<RlsUserFixture> {
     .values({
       public_id: generatePublicId('organization'),
       user_id: userB.id,
-      method_type: 'PASSWORD',
+      method_type: 'EMAIL_CODE',
       is_primary: true,
     })
     .returning();
@@ -640,6 +1538,25 @@ export async function seedUserScopedRlsFixtures(): Promise<RlsUserFixture> {
   rowIdsByTable.set(tableKey({ schemaName: 'auth', tableName: 'webauthn_credentials' }), {
     userA: credentialA!.id,
     userB: credentialB!.id,
+  });
+
+  const trustedDeviceRow = (user: { id: number }) => ({
+    public_id: generatePublicId('trustedDevice'),
+    user_id: user.id,
+    token_hash: generatePublicId('trustedDevice').padEnd(64, '0'),
+    expires_at: new Date(Date.now() + 86_400_000),
+  });
+  const [trustedDeviceA] = await database
+    .insert(trusted_devices)
+    .values(trustedDeviceRow(userA))
+    .returning();
+  const [trustedDeviceB] = await database
+    .insert(trusted_devices)
+    .values(trustedDeviceRow(userB))
+    .returning();
+  rowIdsByTable.set(tableKey({ schemaName: 'auth', tableName: 'trusted_devices' }), {
+    userA: trustedDeviceA!.id,
+    userB: trustedDeviceB!.id,
   });
 
   const [recoveryA] = await database

@@ -23,7 +23,8 @@ are enforced by gates — do not re-litigate what a gate already proves.
    the client `X-Idempotency-Key` as Stripe's `idempotencyKey`.
 3. **API contract** — snake_case body keys and route params, semantic
    `{plan_id}`-style params, `<prefix>_<21>` public ids, success 200 for every
-   method except DELETE (204) — POST included (`method-status-policy.middleware.ts`).
+   method except DELETE (204) — POST included (`method-status-policy.middleware.ts`);
+   the one named exception is the Apple form callback (303, `METHOD_STATUS_POLICY_EXCEPTIONS`).
 4. **Layer discipline** — controllers coordinate; services own intent (no raw
    SQL); repositories own SQL; cross-domain access only via the other domain's
    service.
@@ -50,8 +51,8 @@ Every reviewer — the `/be-pre-merge-review` agents, `/code-review`, a review s
 each finding on one line, in this shape, so one report can merge them:
 
 ```markdown
-- **major** · `src/domains/billing/sub-domains/invoices/invoices.repository.ts:142` · RLS — the refund
-  update runs on the GUC-less pool, so another organization's invoice can be refunded → fix: be-rls-tenant-isolation-guard
+- **major** · `src/domains/billing/sub-domains/subscription/subscription.repository.ts:142` · RLS — the
+  cancel update runs on the GUC-less pool, so another organization's subscription can be cancelled → fix: be-rls-tenant-isolation-guard
 ```
 
 - **Severity** — one of this file's four: `critical`, `major`, `minor`, `nit`. No other scale

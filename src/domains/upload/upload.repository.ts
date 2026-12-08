@@ -7,6 +7,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   notExists,
   or,
@@ -36,7 +37,8 @@ export type PendingUploadSweepRow = Pick<
 
 /** Insert payload for {@link UploadRepository.create}; status defaults to `PENDING` when omitted. */
 export interface UploadCreateData {
-  user_id: number;
+  /** `null` for a file the server stored itself (a DM file copied from Instagram — feat-instagram-inbox R11). */
+  user_id: number | null;
   organization_id?: number | null;
   file_name: string;
   file_key: string;
@@ -73,6 +75,7 @@ export class UploadRepository {
             bucket: data.bucket,
             status: data.status ?? 'PENDING',
             created_by_user_id: data.created_by_user_id ?? data.user_id,
+            ...(data.status === 'UPLOADED' ? { uploaded_at: new Date() } : {}),
           })
           .returning();
         return rows[0]!;
@@ -216,6 +219,35 @@ export class UploadRepository {
       )
       .returning();
     return rows[0] ?? null;
+  }
+
+  /**
+   * Tombstones the organization's live uploads with these public ids whose key sits under
+   * `keyPrefix/` (the purpose's prefix) — inside the caller's unit of work. Answers how many.
+   */
+  async softDeleteOrganizationFilesByPublicIds({
+    organizationId,
+    publicIds,
+    keyPrefix,
+  }: {
+    organizationId: number;
+    publicIds: readonly string[];
+    keyPrefix: string;
+  }): Promise<number> {
+    if (publicIds.length === 0) return 0;
+    const rows = await getRequestDatabase()
+      .update(uploads)
+      .set({ deleted_at: databaseNowTimestamp, updated_at: databaseNowTimestamp })
+      .where(
+        and(
+          eq(uploads.organization_id, organizationId),
+          inArray(uploads.public_id, [...publicIds]),
+          like(uploads.file_key, `${keyPrefix}/%`),
+          isNull(uploads.deleted_at),
+        ),
+      )
+      .returning({ id: uploads.id });
+    return rows.length;
   }
 
   async softDeleteById(id: number): Promise<UploadRow | null> {

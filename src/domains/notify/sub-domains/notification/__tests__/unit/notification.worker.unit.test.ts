@@ -37,7 +37,11 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
         callback: (handle: unknown) => Promise<unknown>;
       }) =>
         scope.organizationPublicId !== undefined
-          ? organizationPrincipalContextMock(scope.organizationPublicId, callback)
+          ? organizationPrincipalContextMock(
+              scope.organizationPublicId,
+              callback,
+              scope.userPublicId,
+            )
           : userPrincipalContextMock(scope.userPublicId, callback),
     ),
   };
@@ -100,6 +104,7 @@ function dispatch(options: {
     notificationPublicId: NOTIFICATION_PUBLIC_ID,
     organizationPublicId:
       options.organizationPublicId === undefined ? 'org_public_id' : options.organizationPublicId,
+    userPublicId: 'usr_recipient00000000001',
     jobContext: options.jobContext ?? { id: 'job-1' },
     notificationRepository: options.notificationRepository,
   });
@@ -153,7 +158,7 @@ describe('notification.worker', () => {
         tags: [{ name: 'category', value: 'notification-billing.invoice_ready' }],
       }),
     );
-    // Fan-out email rides the bulk lane, behind sign-in codes and password resets.
+    // Fan-out email rides the bulk lane, behind sign-in codes and invitations.
     expect(dispatchOutboxEmailMock).toHaveBeenCalledWith({
       mailOutboxToken: MAIL_OUTBOX_TOKEN,
       options: {
@@ -330,7 +335,21 @@ describe('notification.worker', () => {
     expect(recordOutboxEmailMock).not.toHaveBeenCalled();
   });
 
-  it('dedupes the outbox row on the notification public id, never the bigserial', async () => {
+  it("keys the outbox row by type, the emitter's dedupe key and the recipient (UN11, P88)", async () => {
+    const repository = createNotificationRepository(
+      buildNotificationRow({ data: { channels: ['email'], dedupe_key: 'inv_once' } }),
+    );
+
+    await dispatch({ notificationRepository: repository });
+
+    expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dedupeKey: 'notification:billing.invoice_ready:inv_once:usr_recipient00000000001',
+      }),
+    );
+  });
+
+  it('a row written before UN11 (no dedupe_key) keeps the per-row key, never the bigserial', async () => {
     const repository = createNotificationRepository(
       buildNotificationRow({ data: { channels: ['email'] } }),
     );
@@ -388,7 +407,7 @@ describe('notification.worker', () => {
       expect(result).toEqual({ outcome: 'dispatched', channels: ['in_app:persisted'] });
     });
 
-    it("reads an organization's notification under the organization scope", async () => {
+    it("reads an organization's notification under the organization and its recipient's scope", async () => {
       const findByPublicIdMock = vi.fn().mockResolvedValue(buildNotificationRow({ data: {} }));
       createWorkerNotificationRepositoryMock.mockReturnValue({
         findByPublicIdForDispatch: findByPublicIdMock,
@@ -402,9 +421,12 @@ describe('notification.worker', () => {
         },
       });
 
+      // Both: the organization's row is tenant-scoped, the recipient's `auth.users` row readable
+      // only by the recipient — the organization scope alone finds no row as the app role.
       expect(organizationPrincipalContextMock).toHaveBeenCalledWith(
         'org_public_id',
         expect.any(Function),
+        'usr_public_id_42',
       );
       expect(userPrincipalContextMock).not.toHaveBeenCalled();
       expect(globalAdminMaintenanceContextMock).not.toHaveBeenCalled();

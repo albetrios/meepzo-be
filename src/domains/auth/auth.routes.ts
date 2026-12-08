@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { captchaPreHandler } from '@/shared/middlewares/security/captcha.middleware.js';
 import {
   requireRecentStepUpPreHandler,
+  requireRecentStepUpWhenQueryIs,
   requireStrongRecentStepUpPreHandler,
 } from '@/shared/middlewares/core/recent-step-up.middleware.js';
 import {
@@ -13,11 +14,17 @@ import {
   STRICT_PUBLIC_RATE_LIMIT,
 } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { createPerEmailRateLimitPreHandler } from '@/shared/middlewares/rate-limit/per-email-rate-limit.js';
+import { authenticateWhenBearerPresent } from '@/shared/middlewares/core/auth.middleware.js';
+import { OAUTH_FORM_CALLBACK_BODY_LIMIT_BYTES } from '@/shared/constants/limits.constants.js';
+import { getEnv } from '@/shared/config/env.config.js';
 import { createAuthController } from './auth.controller.js';
+import { OAUTH_LINK_INTENT } from '@/domains/auth/sub-domains/auth-method/oauth/oauth.types.js';
 import {
+  AppleFormCallbackDto,
   authMethodPublicIdParamsDto,
   ChangePasswordDto,
   CreateAuthMethodDto,
+  EmailConfirmDto,
   EmailLoginDto,
   EmailSendCodeDto,
   ForgotPasswordDto,
@@ -29,6 +36,7 @@ import {
   mfaMethodIdParamsDto,
   OauthCallbackQueryDto,
   oauthProviderParamsDto,
+  OauthStartQueryDto,
   ResetPasswordDto,
   sessionIdParamsDto,
   StepUpVerifyDto,
@@ -39,35 +47,27 @@ import {
   webauthnCredentialIdParamsDto,
   webauthnRegisterVerifyDto,
 } from './sub-domains/auth-webauthn/webauthn.dto.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
-/** Fastify plugin that registers all `/api/v1/auth/*` routes — login, logout, refresh, email verification-code login, OAuth, password, MFA, WebAuthn, sessions, and auth-method management. */
+/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, OAuth, MFA, WebAuthn, sessions, and auth-method management; the four password routes only when `PASSWORD_ROUTES_ENABLED` is true (PASSWORD-ROUTES-DISABLED, P251). */
 export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   const controller = createAuthController(app.authDomain);
   const zodApplication = app.withTypeProvider<ZodTypeProvider>();
 
+  // Public — strict rate limits on the email-code endpoints.
   // Per-identity (per-email) throttle layered on top of the IP-only STRICT_PUBLIC_RATE_LIMIT.
   // Applied to unauthenticated credential and outbound-email endpoints so abuse cannot bypass
   // the cap by rotating spoofed IPs (defense in depth alongside Turnstile CAPTCHA).
   // A standalone limiter, so it counts even though the route's IP limit already ran this request.
   const perEmailRateLimit = createPerEmailRateLimitPreHandler(app);
 
-  // Public — strict rate limits on login/email-code/password endpoints
-  zodApplication.post('/login', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
-    preHandler: [perEmailRateLimit, captchaPreHandler],
-    schema: {
-      summary: 'Login with email and password',
-      description:
-        'Authenticates a user with email and password credentials. Returns access and refresh tokens on success. If MFA is enabled, returns a challenge requiring a second factor.',
-      tags: ['Auth'],
-      body: LoginDto,
-    },
-    handler: controller.login,
-  });
   zodApplication.post(
     '/logout',
     {
-      ...STRICT_PUBLIC_RATE_LIMIT,
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Logout current session',
         description:
@@ -78,28 +78,51 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     controller.logout,
   );
   zodApplication.post('/email/send-code', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
+    config: {
+      ...STRICT_PUBLIC_RATE_LIMIT.config,
+      planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+    },
     preHandler: [perEmailRateLimit, captchaPreHandler],
     schema: {
       summary: 'Send email sign-in code',
       description:
-        'Sends a one-time alphanumeric verification code to the provided email address for passwordless login or sign-up. Always returns a uniform success (no account enumeration) and the code expires after a short period. Re-call this endpoint to resend a code.',
+        'Sends a one-time 6-digit verification code to the provided email address for passwordless login or sign-up. Answers the same for a known and an unknown email (no account enumeration): resend_after_seconds (when a new code may be asked) and expires_in_seconds (900). A resend within 60 seconds of the last code is refused with 429 code_resend_too_soon and retry_after_seconds.',
       tags: ['Email Login'],
       body: EmailSendCodeDto,
     },
     handler: controller.sendEmailCode,
   });
   zodApplication.post('/email/login', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
+    config: {
+      ...STRICT_PUBLIC_RATE_LIMIT.config,
+      planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+    },
     preHandler: [captchaPreHandler],
     schema: {
       summary: 'Log in with an email verification code',
       description:
-        'Validates the 6-character email verification code and returns an access token + session on success (auto-signing-up an unknown email). If MFA is enabled, returns a challenge requiring a second factor.',
+        'Validates the 6-digit email verification code and returns an access token + session on success. If MFA is enabled, returns a challenge requiring a second factor. Refusals carry a reason: 401 code_wrong (+ tries_left; also an unknown email or a used code), 401 code_expired (the newest code is over 15 minutes old), 401 code_used_up (5 wrong tries on this code), 429 code_day_limit (+ retry_after_seconds; 20 wrong tries for this email in 24 hours).',
       tags: ['Email Login'],
       body: EmailLoginDto,
     },
     handler: controller.emailLogin,
+  });
+  // Route 134 (feat-instagram-dm-sending UN7): the emailed link's page posts its token here. No
+  // captcha — the 32-byte token is the proof and a guess space no captcha would shrink; the strict
+  // public limit (as the former reset route) bounds probing.
+  zodApplication.post('/email/confirm', {
+    config: {
+      ...STRICT_PUBLIC_RATE_LIMIT.config,
+      planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+    },
+    schema: {
+      summary: 'Confirm the email with the emailed link',
+      description:
+        "Public — body { token }, the token of the link `POST /users/me/email-confirmation` emailed. Consumes the one-use token and marks the person's email confirmed: 200 { is_email_verified: true }. A person whose email is already confirmed (a code sign-in confirmed it) gets the same success with nothing changed. An unknown, spent or expired (over 24 hours) token is 400 with reason email_confirm_token_invalid. No session is made.",
+      tags: ['Email Login'],
+      body: EmailConfirmDto,
+    },
+    handler: controller.confirmEmail,
   });
   zodApplication.get(
     '/oauth/providers',
@@ -108,75 +131,94 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List available OAuth providers',
         description:
-          'Returns a list of configured OAuth providers (e.g. Google, GitHub) available for login.',
+          'Returns the configured sign-in providers of Google and Apple ({ providers: ["google", "apple"] }); a provider whose settings are unset is left out.',
         tags: ['OAuth'],
       },
     },
     controller.listOauthProviders,
   );
   // No captcha: this only returns the provider's authorization URL (with a PKCE/state nonce);
-  // Google/GitHub authenticate the user themselves, and the strict public rate limit still
+  // Google/Apple authenticate the user themselves, and the strict public rate limit still
   // applies. A Turnstile challenge here was the slowest part of "Sign in with Google".
+  // `intent=link` (AT12) needs a bearer and a recent step-up — read optionally, so the route stays
+  // the PUBLIC sign-in start without it.
   zodApplication.get('/oauth/:provider', {
     ...STRICT_PUBLIC_RATE_LIMIT,
+    preHandler: [
+      authenticateWhenBearerPresent,
+      requireRecentStepUpWhenQueryIs({ field: 'intent', value: OAUTH_LINK_INTENT }),
+    ],
     schema: {
       summary: 'Initiate OAuth flow',
       description:
-        'Returns the OAuth provider authorization URL and nonce cookie for a browser client to begin the login flow.',
+        'Returns the OAuth provider authorization URL and nonce cookie for a browser client to begin the flow (provider google or apple; any other is a 400 on provider; a provider whose settings are unset is a 404). Apple is asked for response_mode=form_post with the name and email scopes, so it posts its answer to POST /auth/oauth/apple/callback. With intent=link (a bearer and a recent step-up required — 401 without a bearer, 403 recent_step_up_required without the step-up) the flow links that Google or Apple account to the signed-in person instead of signing in.',
       tags: ['OAuth'],
       params: oauthProviderParamsDto,
+      querystring: OauthStartQueryDto,
     },
     handler: controller.oauthRedirect,
+  });
+  // Apple's form callback (AT10, route 124): Apple posts application/x-www-form-urlencoded, the
+  // only body parser of this encapsulated context (so any other body answers 415), under a 16 KiB
+  // limit (413). No captcha (Apple posts it) and no cookie of ours arrives on this cross-site POST
+  // — the nonce cookie is checked by the app's GET …/apple/callback. The one named exception to
+  // the method→status policy: it answers 303 (P85, METHOD_STATUS_POLICY_EXCEPTIONS).
+  await app.register(async (formApplication) => {
+    formApplication.removeAllContentTypeParsers();
+    formApplication.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string' },
+      (_request, body, done) => {
+        done(null, Object.fromEntries(new URLSearchParams(String(body))));
+      },
+    );
+    // Named like the outer one on purpose: the route catalogue and the OpenAPI extractor find a
+    // route by that name.
+    const zodApplication = formApplication.withTypeProvider<ZodTypeProvider>();
+    zodApplication.post('/oauth/apple/callback', {
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      bodyLimit: OAUTH_FORM_CALLBACK_BODY_LIMIT_BYTES,
+      schema: {
+        summary: "Apple's sign-in form callback",
+        description:
+          "Apple posts its sign-in answer here (response_mode=form_post) as an application/x-www-form-urlencoded form: state, code or error, user (Apple's JSON with the name, sent the first time only, at most 4 KiB) and id_token (ignored here). Never signs anyone in: it checks the state is live without using it up, keeps the user JSON next to the state for the state's life, and answers 303 with Location <FRONTEND_URL>/callback/apple?code&state — the app then calls GET /auth/oauth/apple/callback with the nonce cookie. Apple's error answers 303 to the same page with reason oauth_cancelled (user_cancelled_authorize) or oauth_failed; an unknown, spent or expired state answers 303 with reason oauth_expired. A missing state is a 400; a body over 16 KiB a 413; a body that is not a form a 415. The one named exception to the method→status policy (303).",
+        tags: ['OAuth'],
+        body: AppleFormCallbackDto,
+      },
+      handler: controller.appleFormCallback,
+    });
   });
   zodApplication.get('/oauth/:provider/callback', {
     ...STRICT_PUBLIC_RATE_LIMIT,
     schema: {
       summary: 'OAuth callback',
       description:
-        'Handles the OAuth provider callback after user authorization. Exchanges the code for tokens and creates or links the user account.',
+        "Handles the OAuth provider callback after user authorization (google or apple; for Apple the app calls it after POST /auth/oauth/apple/callback sent the browser to its page). Uses the state once and checks the nonce cookie, swaps the code for tokens, matches the person by the provider account (Apple's later sign-ins may carry no email), then by email, and signs in — creating the person or linking the provider to a verified account. In link mode (the flow began with intent=link) it links that Google or Apple account to the signed-in person, even with another email, and answers the linked way instead of a session; an account already linked to someone else is a 409 provider_account_in_use. Refusals carry a reason: 401 oauth_expired (state missing, spent, expired or not this browser's), 401 oauth_failed (the provider refused the code or its answer did not verify), 403 oauth_link_needs_verified_email, 403 login_method_turned_off, 401 account_not_active.",
       tags: ['OAuth'],
       params: oauthProviderParamsDto,
       querystring: OauthCallbackQueryDto,
     },
     handler: controller.oauthCallback,
   });
-  zodApplication.post('/password/forgot', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
-    preHandler: [perEmailRateLimit, captchaPreHandler],
-    schema: {
-      summary: 'Request password reset',
-      description:
-        'Sends a password reset email to the user. Returns 200 even if the email is not registered (to prevent enumeration).',
-      tags: ['Password'],
-      body: ForgotPasswordDto,
-    },
-    handler: controller.forgotPassword,
-  });
-  zodApplication.post('/password/reset', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
-    preHandler: [captchaPreHandler],
-    schema: {
-      summary: 'Reset password with token',
-      description:
-        'Resets the user password using a valid reset token received via email, revokes all prior sessions, marks the email verified (the token proves email control), clears any failed-login lockout, and logs the user in immediately (returns an access token and sets the session cookie). MFA-enabled users receive an mfa_required challenge instead of a session.',
-      tags: ['Password'],
-      body: ResetPasswordDto,
-    },
-    handler: controller.resetPassword,
-  });
   zodApplication.post(
     '/mfa/login',
     {
-      ...STRICT_PUBLIC_RATE_LIMIT,
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       // sec-new-A1: add bot-protection at the MFA step. The mfa_session_token is
       // single-use (GETDEL), so per-email rate-limiting is already enforced at
-      // POST /auth/login (which mints the token). Captcha here adds a second
+      // the first factor that mints the token (POST /auth/email/login). Captcha here adds a second
       // friction layer against automated TOTP guessing from accumulated tokens.
       preHandler: [captchaPreHandler],
       schema: {
         summary: 'Complete MFA during login',
         description:
-          'Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by POST /auth/login after password verification, plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success.',
+          "Completes the login flow for an MFA-enabled account. Requires the short-lived mfa_session_token issued by the first factor (email code, OAuth or passkey), plus a valid TOTP or recovery code. Returns access and refresh tokens and sets the session cookie on success. With trust_device true a right code also sets the httpOnly trusted_device cookie for 30 days: the next sign-in on this browser skips the code — never when one of the person's organizations requires 2FA, never for a super_admin, and never for a step-up (at most 10 trusted devices per person; an 11th ends the oldest). A wrong code answers 401 mfa_code_wrong with tries_left; over 10 wrong codes in 15 minutes answers 429 mfa_locked with retry_after_seconds; an unknown or expired mfa_session_token answers 401 mfa_session_invalid.",
         tags: ['MFA'],
         body: MfaLoginVerifyDto,
       },
@@ -184,7 +226,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     controller.verifyMfaLogin,
   );
   zodApplication.post('/webauthn/authenticate/options', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
+    config: {
+      ...STRICT_PUBLIC_RATE_LIMIT.config,
+      planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+    },
     preHandler: [perEmailRateLimit, captchaPreHandler],
     schema: {
       summary: 'Begin passkey authentication',
@@ -196,7 +241,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     handler: controller.webauthnAuthenticateOptions,
   });
   zodApplication.post('/webauthn/authenticate/verify', {
-    ...STRICT_PUBLIC_RATE_LIMIT,
+    config: {
+      ...STRICT_PUBLIC_RATE_LIMIT.config,
+      planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+    },
     schema: {
       summary: 'Complete passkey authentication',
       description:
@@ -209,7 +257,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   zodApplication.post(
     '/refresh',
     {
-      ...REFRESH_RATE_LIMIT,
+      config: { ...REFRESH_RATE_LIMIT.config, planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY } },
       schema: {
         summary: 'Refresh access token',
         description:
@@ -225,7 +273,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // Per-user cap: each switch re-mints a JWT and hits the DB, so throttle like the other
       // moderate authed operations rather than leaving it on the global limiter alone.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Switch to personal organization',
         description:
@@ -239,7 +290,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/switch-to-organization',
     {
       onRequest: [app.authenticate],
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Switch active organization',
         description:
@@ -256,32 +310,92 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     controller.switchToOrganization,
   );
 
-  // Authenticated
-  zodApplication.post(
-    '/password/change',
-    {
-      onRequest: [app.authenticate],
-      preHandler: [requireRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
-      schema: {
-        summary: 'Change current password',
-        description:
-          "Changes the authenticated user's password. Requires the current password for verification.",
-        tags: ['Password'],
-        body: ChangePasswordDto,
+  /**
+   * PASSWORD-ROUTES-DISABLED — the four password routes (RC-98–RC-101), restored from R30 and kept
+   * disabled instead of removed (owner instruction 2026-11-25, P251, superseding P84). Registered
+   * only when `PASSWORD_ROUTES_ENABLED` is true; off (the default), they are not registered and
+   * answer 404. Sign-in otherwise is the email code, Google, Apple or a passkey.
+   */
+  if (getEnv().PASSWORD_ROUTES_ENABLED) {
+    zodApplication.post('/login', {
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
       },
-    },
-    controller.changePassword,
-  );
+      preHandler: [perEmailRateLimit, captchaPreHandler],
+      schema: {
+        summary: 'Login with email and password',
+        description:
+          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Authenticates a user with email and password credentials. Returns an access token and sets the session cookie on success; if MFA is enabled or the organization requires it, returns an mfa_required challenge instead. 401 for an unknown email, an account with no password or a wrong password (one uniform message); 429 once this IP has too many failed logins.',
+        tags: ['Password'],
+        body: LoginDto,
+      },
+      handler: controller.login,
+    });
+    zodApplication.post('/password/forgot', {
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      preHandler: [perEmailRateLimit, captchaPreHandler],
+      schema: {
+        summary: 'Request password reset',
+        description:
+          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Sends a password reset email to the user. Returns 200 with the same message even if the email is not registered (to prevent enumeration).',
+        tags: ['Password'],
+        body: ForgotPasswordDto,
+      },
+      handler: controller.forgotPassword,
+    });
+    zodApplication.post('/password/reset', {
+      config: {
+        ...STRICT_PUBLIC_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      preHandler: [captchaPreHandler],
+      schema: {
+        summary: 'Reset password with token',
+        description:
+          'PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Resets the user password using a valid reset token received via email, revokes all prior sessions, marks the email verified (the token proves email control), clears any failed-login lockout, and logs the user in immediately (returns an access token and sets the session cookie). MFA-enabled users receive an mfa_required challenge instead of a session.',
+        tags: ['Password'],
+        body: ResetPasswordDto,
+      },
+      handler: controller.resetPassword,
+    });
+    zodApplication.post(
+      '/password/change',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireRecentStepUpPreHandler],
+        config: {
+          ...STRICT_AUTHED_RATE_LIMIT.config,
+          planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+        },
+        schema: {
+          summary: 'Change current password',
+          description:
+            "PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (404 otherwise). Changes the authenticated user's password after a recent step-up (the email code or MFA). Requires the current password for verification; every other session is signed out.",
+          tags: ['Password'],
+          body: ChangePasswordDto,
+        },
+      },
+      controller.changePassword,
+    );
+  }
+
+  // Authenticated
   zodApplication.post(
     '/step-up',
     {
       onRequest: [app.authenticate],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Step-up (re-authenticate)',
         description:
-          'Opens a short "recent step-up" window required before sensitive credential mutations. Re-verify with your password, or — for a passwordless account with no MFA — a 6-character email verification code (bootstrap-only, so the account can enroll its first MFA/passkey). MFA users must complete an MFA verification instead. An email-code window can enroll a factor but cannot perform destructive mutations (revoking sessions, deleting a credential / MFA / auth-method), which require a password or MFA step-up. Returns 401 for a wrong password/code.',
+          'Opens a short "recent step-up" window on this session, required before sensitive credential mutations. Re-verify with the 6-digit email code (send one with POST /auth/email/send-code). For a person without settled two-factor sign-in the window is strong: it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor. A person with settled 2FA is refused with 403 mfa_step_up_required and steps up with POST /auth/me/mfa/verify instead (a factor enrolled in the last 72 hours under an email-code window is not settled yet). Answers { stepped_up, factor }. A wrong code answers 401 code_wrong with tries_left, 401 code_expired or 401 code_used_up.',
         tags: ['Auth'],
         body: StepUpVerifyDto,
       },
@@ -293,7 +407,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       preHandler: [requireRecentStepUpPreHandler],
-      config: { ...STRICT_AUTHED_RATE_LIMIT.config },
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Begin MFA enrollment (phase 1 of 2)',
         description:
@@ -309,7 +426,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       preHandler: [requireRecentStepUpPreHandler],
-      config: { ...STRICT_AUTHED_RATE_LIMIT.config },
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Confirm MFA enrollment (phase 2 of 2)',
         description:
@@ -325,7 +445,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       preHandler: [requireRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Begin passkey registration',
         description:
@@ -341,7 +464,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       preHandler: [requireRecentStepUpPreHandler],
-      config: { ...STRICT_AUTHED_RATE_LIMIT.config },
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Complete passkey registration',
         description:
@@ -370,13 +496,16 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/webauthn/credentials/:credential_id',
     {
       onRequest: [app.authenticate],
-      // Destructive: a bootstrap email-code step-up window must not revoke a credential (sec-A2).
+      // Destructive: a strong step-up (2FA, or the email code without settled 2FA — AT15; sec-A2).
       preHandler: [requireStrongRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Revoke a passkey',
         description:
-          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires recent step-up authentication. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
+          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
         tags: ['WebAuthn'],
         params: webauthnCredentialIdParamsDto,
       },
@@ -400,13 +529,16 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/mfa/:mfa_method_id',
     {
       onRequest: [app.authenticate],
-      // Destructive: a bootstrap email-code step-up window must not delete an MFA method (sec-A2).
+      // Destructive: a strong step-up (2FA, or the email code without settled 2FA — AT15; sec-A2).
       preHandler: [requireStrongRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Remove MFA method',
         description:
-          'Deletes an enrolled MFA method. Cannot remove the last MFA method if MFA is required by organization policy.',
+          "Deletes an enrolled MFA method. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Cannot remove the last MFA method if MFA is required by organization policy. Removing the last one turns 2FA off and ends every trusted device of the person (and clears this browser's trusted_device cookie).",
         tags: ['MFA'],
         params: mfaMethodIdParamsDto,
       },
@@ -419,15 +551,18 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // sec-A7: a stolen bearer must not be able to kick the legitimate user out of their
       // own browser. Requiring recent step-up forces the attacker to also possess the
-      // second factor (or password for non-MFA users — sec-A1 blocks the password-only
-      // step-up path for MFA-enabled accounts). A STRONG step-up is required, so a bootstrap
-      // email-code window (passwordless-no-MFA) can enroll a factor but never revoke sessions.
+      // second factor (sec-A1 blocks the email-code step-up path for accounts with settled 2FA).
+      // A STRONG step-up is required: 2FA, or the email code for a person without settled 2FA
+      // (AT15 — their mailbox can already sign them in, so it gives no new power).
       preHandler: [requireStrongRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Revoke all sessions',
         description:
-          'Revokes all active sessions for the authenticated user except the current one. Requires recent step-up authentication.',
+          "Revokes all active sessions for the authenticated user except the current one, and ends every trusted device but this browser's (its trusted_device cookie). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
         tags: ['Session'],
       },
     },
@@ -437,11 +572,14 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/mfa/verify',
     {
       onRequest: [app.authenticate],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Verify MFA code',
         description:
-          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it.",
+          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it — meanwhile the email code (POST /auth/step-up) still opens a strong one.",
         tags: ['MFA'],
         body: MfaVerifyDto,
       },
@@ -456,7 +594,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Get my session context',
         description:
-          "Returns the authenticated caller's identity, active organization (with its `type` and `plan_access`: `state` `active`, `grace` — no paid plan, writes allowed until `grace_ends_at` — or `read_only` — no paid plan since `grace_ends_at`, every write under /app answers 403 `organization_read_only`), their own membership there (`membership_id` — the id of their `GET /app/memberships` row), the roles they hold (`my_role_ids`, and `my_roles` naming each with its `name`, `tone` and `is_system` — the main role first), the permission codes they hold in that organization, and their global role. One authoritative call for rendering a permission-aware UI — identical for personal and team organizations; without an active organization or a live membership `membership_id` is null and the role lists are empty. The organizations the caller belongs to are NOT here: that list is paginated and lives at GET /users/me/organizations.",
+          "Returns the authenticated caller's identity, active organization (with its `type` and `plan_access`: `state` `active` — a live plan, Free never ends —, `grace` — a lapsed paid plan, writes allowed until `grace_ends_at` — or `read_only` — a lapsed or cancelled paid plan since `grace_ends_at`, go-live and the broadcast send answer 403 `organization_read_only`; `trial_ends_at` while a trial runs), their own membership there (`membership_id` — the id of their `GET /app/memberships` row), the roles they hold (`my_role_ids`, and `my_roles` naming each with its `name`, `tone` and `is_system` — the main role first), the permission codes they hold in that organization, and their global role. One authoritative call for rendering a permission-aware UI — identical for personal and team organizations; without an active organization or a live membership `membership_id` is null and the role lists are empty. The organizations the caller belongs to are NOT here: that list is paginated and lives at GET /users/me/organizations.",
         tags: ['Auth'],
       },
     },
@@ -470,7 +608,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List my auth methods',
         description:
-          'Returns all authentication methods (password, OAuth, email code) linked to the authenticated user.',
+          'Returns all authentication methods (OAuth, email code, MFA) linked to the authenticated user.',
         tags: ['Auth Method'],
       },
     },
@@ -481,7 +619,10 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       preHandler: [requireRecentStepUpPreHandler],
-      config: { ...STRICT_AUTHED_RATE_LIMIT.config },
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Add auth method',
         description:
@@ -496,13 +637,16 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/auth-methods/:auth_method_id',
     {
       onRequest: [app.authenticate],
-      // Destructive: a bootstrap email-code step-up window must not remove an auth method (sec-A2).
+      // Destructive: a strong step-up (2FA, or the email code without settled 2FA — AT15; sec-A2).
       preHandler: [requireStrongRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Remove auth method',
         description:
-          "Removes an authentication method from the user's account. Cannot remove the last auth method.",
+          "Removes an authentication method from the user's account. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. The email-code way can never be removed (409 email_code_always_on); the last sign-in way cannot be removed either.",
         tags: ['Auth Method'],
         params: authMethodPublicIdParamsDto,
       },
@@ -529,11 +673,14 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // sec-A7: see the comment on DELETE /me/sessions above — same threat model (strong step-up).
       preHandler: [requireStrongRecentStepUpPreHandler],
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
       schema: {
         summary: 'Revoke a specific session',
         description:
-          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires recent step-up authentication.',
+          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
         tags: ['Session'],
         params: sessionIdParamsDto,
       },

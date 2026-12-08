@@ -418,6 +418,10 @@ Run `pnpm iteration:list` and show:
 
 - Eligible = Status `planning`. Recommend the earliest-opened eligible iteration (the launch always
   comes first). If the user named one, check it against the rule.
+- **Push policy** — unless `plans/decisions.md` already has its row, ask once (AskUserQuestion):
+  push during the build, or commit locally after every green row and push once after the freeze
+  (recommended; also the answer when the user declines to push). Record it as a `RED` decision row;
+  `be-kickoff-iteration` follows it and never asks again.
 - **Incremental — only when the user names a Baseline** ("build on <iteration>"): record it with
   `pnpm iteration:baseline <iteration> <baseline>` (it needs a complete `intake-files/`). Never
   suggest or ask for one: without one the iteration is from scratch (MODE initial).
@@ -562,11 +566,15 @@ absent:
    built as · since iteration · decision), and whether this iteration keeps or resolves each.
 9. **Definition of done** — every ROUTE row `done` (or `deferred` with the user's OK);
    `plans/acceptance.md` filled; the `AS-BUILT.md` summary and Standing deviations written; the
-   repository's gates green.
+   Close gates green; `plans/test-report.md` and its log row written.
 10. **Verification** — the gates that close the iteration and the acceptance check: by Intake mode,
     `full` / `overlay` → the PRD's acceptance traced in `plans/acceptance.md`; `brief` → the
     `BRIEF.md` acceptance criteria; MODE incremental, every mode → the existing end-to-end tests
-    for everything touched.
+    for everything touched. Name the tests by the selection rules, never a fixed suite list
+    (be-kickoff-iteration › How tests are chosen): each row and Close run what the change can reach,
+    the full suite only when the plan touches code on the escalation list — say here whether it does
+    (e.g. "touches `src/infrastructure/` → full once at Close") — and the Close writes the test
+    report (`pnpm iteration:test-report`).
 
 **Stop.**
 

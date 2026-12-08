@@ -33,7 +33,7 @@ For every `app.<method>(path, ...)` call, extract:
 | ----------------- | ----------------------------------------------------------- |
 | **Method**        | `app.get`, `app.post`, `app.patch`, `app.put`, `app.delete` |
 | **Relative path** | First string argument (e.g. `'/organizations/:id'`)         |
-| **S** (status)    | Declared happy-path status from `route-success-statuses.json` (success 200 for every method except DELETE 204; no exemptions) |
+| **S** (status)    | Declared happy-path status from `route-success-statuses.json` (success 200 for every method except DELETE 204; the one named exception: the Apple form callback, 303) |
 | **I** (idempotency) | `req` if the route is one of the 8 `idempotencyRequired` writes (`X-Idempotency-Key` mandatory), else `-` |
 | **O** (organization scope) | `both` if the route works for personal **and** team organizations; `team` if it is team-only (rejects a personal organization with 422). Backed by `tooling/openapi/route-catalog/route-organization-scope.json` |
 | **Access**        | Inspect the `preHandler` array in the options object        |
@@ -80,21 +80,19 @@ Legend:
   ROLE    = Global role required (super_admin, user)
   PERM    = Organization-scoped permission required
   TOKEN   = Non-JWT bearer token required
-  Columns after the path: S = success status · I = idempotency (req | -) · O = organization scope (both | team-only, 422 on personal)
+  Columns after the path: S = success status · I = idempotency (req | -) · O = organization scope (both | team-only: on a personal organization a write answers 422, a read 404 team_organization_required)
 
 ================================================================================
   DOMAIN: AUTH (/api/v1/auth)
   Routes: <count>
 ================================================================================
 
-  POST   /api/v1/auth/login                                       200  -    both  PUBLIC
   POST   /api/v1/auth/logout                                      200  -    both  PUBLIC
   ...
   GET    /api/v1/auth/me/mfa                                      200  -    both  AUTH
   POST   /api/v1/auth/me/mfa/enroll                               200  -    both  AUTH
   POST   /api/v1/auth/me/webauthn/register/options               200  -    both  AUTH
   POST   /api/v1/auth/mfa/login                                   200  -    both  PUBLIC
-  POST   /api/v1/auth/password/change                             200  -    both  AUTH
   ...
 
 ================================================================================

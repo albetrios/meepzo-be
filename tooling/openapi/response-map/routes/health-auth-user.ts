@@ -8,19 +8,26 @@ import * as schemas from '@tooling/openapi/response-map/resource-schemas.js';
 
 /**
  * The active organization in `GET /auth/me/context` and the organization switches: the organization
- * plus its plan access (owner decision D3 — read-only mode for unpaid organizations).
+ * plus its plan access (owner decision D3 — read-only mode for unpaid organizations) and its
+ * not-revoked channel account count (feat-instagram-dm-sending BL16).
  */
 const activeOrganizationSchema = {
   ...schemas.organizationSchema,
   properties: {
     ...schemas.organizationSchema.properties,
     plan_access: schemas.planAccessSchema,
+    channel_accounts_count: {
+      type: 'integer',
+      minimum: 0,
+      description: 'How many not-revoked channel accounts the organization has.',
+    },
   },
 };
 
 const activeOrganizationExample = {
   ...schemas.organizationExample,
   plan_access: schemas.planAccessExample,
+  channel_accounts_count: 1,
 };
 
 export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = {
@@ -127,9 +134,14 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     schema: wrapSuccess(schemas.accessTokenSchema, schemas.accessTokenExample),
     example: null,
   },
+  'POST /api/v1/auth/email/confirm': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailConfirmedSchema, schemas.emailConfirmedExample),
+    example: null,
+  },
   'GET /api/v1/auth/oauth/providers': {
     statusCode: 200,
-    schema: wrapSuccess(schemas.oauthProvidersSchema, { providers: ['google', 'github'] }),
+    schema: wrapSuccess(schemas.oauthProvidersSchema, { providers: ['google', 'apple'] }),
     example: null,
   },
   'GET /api/v1/auth/oauth/{provider}': {
@@ -140,6 +152,13 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
       { type: 'object', properties: { redirect_url: { type: 'string', format: 'uri' } } },
       { redirect_url: 'https://accounts.google.com/o/oauth2/v2/auth?...' },
     ),
+    example: null,
+  },
+  'POST /api/v1/auth/oauth/apple/callback': {
+    // Apple's form post (route 124): no body — 303 with Location to the app's /callback/apple page,
+    // the one named exception to the method→status policy (P85).
+    statusCode: 303,
+    schema: null,
     example: null,
   },
   'GET /api/v1/auth/oauth/{provider}/callback': {
@@ -232,7 +251,13 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
         access_token: schemas.accessTokenExample.access_token,
         active_organization: {
           ...activeOrganizationExample,
-          plan_access: { state: 'active', grace_ends_at: null },
+          plan_access: {
+            ...schemas.planAccessExample,
+            state: 'active',
+            grace_ends_at: null,
+            plan: { id: 'pln_a1b2c3d4e5f6g7h8i9j0k', name: 'Free' },
+          },
+          channel_accounts_count: 0,
         },
         my_permissions: ['organization:read'],
         global_role: null,
@@ -400,10 +425,12 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     example: null,
   },
   // Tenancy data, user scope — the route lives under /users/me because the caller scopes it. It
-  // never counts: no `meta.pagination.estimated_total` (SHELL-M2).
+  // never counts: no `meta.pagination.estimated_total` (SHELL-M2). The chooser (route 132, UN5).
   'GET /api/v1/users/me/organizations': {
     statusCode: 200,
-    schema: wrapUncountedPaginated(schemas.organizationSchema, [schemas.organizationExample]),
+    schema: wrapUncountedPaginated(schemas.organizationChooserSchema, [
+      schemas.organizationChooserExample,
+    ]),
     example: null,
   },
   // The caller's pending invitations (launch D84) — tenancy data in the caller's scope, uncounted.
@@ -433,19 +460,24 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     schema: wrapSuccess(schemas.userSettingsSchema, schemas.userSettingsExample),
     example: null,
   },
+  'POST /api/v1/users/me/email-confirmation': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailConfirmationSentSchema, schemas.emailConfirmationSentExample),
+    example: null,
+  },
   'GET /api/v1/users/me/notification-preferences': {
     statusCode: 200,
     schema: wrapSuccess(
-      { type: 'array', items: schemas.notificationPreferenceSchema },
-      schemas.notificationPreferenceExamples,
+      schemas.notificationPreferencesSchema,
+      schemas.notificationPreferencesExample,
     ),
     example: null,
   },
   'PUT /api/v1/users/me/notification-preferences': {
     statusCode: 200,
     schema: wrapSuccess(
-      { type: 'array', items: schemas.notificationPreferenceSchema },
-      schemas.notificationPreferenceExamples,
+      schemas.notificationPreferencesSchema,
+      schemas.notificationPreferencesExample,
     ),
     example: null,
   },

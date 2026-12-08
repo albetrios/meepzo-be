@@ -19,6 +19,7 @@ Answer these before running anything. `/be-iteration` asks them for you.
 | 5 | **Are you on the branch it will be built on?** `<type>/<topic>`, per the branch-naming rule | The README records the current branch | `README.md` › Branch |
 | 6 | **What arrived, and where?** The whole drop (`full`), only the changed files (`overlay`), or only a written change, `BRIEF.md` (`brief`) — a folder or a single file | It picks the Intake mode; every mode still leaves a full snapshot | `intake-files/`, `README.md` › Intake mode, Drop source |
 | 7 | **What does it build on?** The Baseline — for a later iteration, normally the latest `done` / `frozen` one, and it must have its own `intake-files/` | The incremental delta is a diff of the two `intake-files/` folders | `README.md` › Baseline (confirmed at planning Step 0) |
+| 8 | **Push during the build, or after the freeze?** The default (and the answer when you decline to push): commit locally after every green row, push once after the freeze | Unpushed work is never mistaken for reviewed work, and the pushed branch is the tested, frozen one; asked once, never again | `plans/decisions.md` (the push policy row) |
 
 ## The steps
 
@@ -118,17 +119,19 @@ skill confirms the iteration (eligible: `approved`, Baseline `none` or `done`/`f
 1. builds it through its driver, with its route-review section as the spec — a **NEW table** through the
    [staged-build prompt](../../getting-started/staged-build-prompt.md) (its Stage 1 is where you
    approve the table design, and its Stage 3 runs the tests the change selects); a **CHANGE table,
-   flow or background work** through `/be-build-requirement`;
-2. verifies it (`pnpm validate`, the row's acceptance and tests — `pnpm test:select --run`);
+   flow or background work** through `/be-build-requirement` from the approved row (no draft review);
+2. verifies it (`pnpm validate`, the row's acceptance and the tests the change can reach — `pnpm test:select --run`, chosen automatically; see [How tests are chosen](#how-tests-are-chosen));
 3. writes the row into `AS-BUILT.md` — planned, actually built, difference, why, decision, commit;
 4. checks the impact on upcoming rows — a **scope** change (a row added or removed, an acceptance
    changed, the order changed) stops and asks you first;
 5. stops for your review.
 
 At kickoff the skill also offers a `/goal` line whose condition is the iteration's Close. Set it to
-let the rows run on without a stop each: a row then ends with a one-line report, the plan's open
-decisions are taken as recommendations (logged AMBER in `plans/decisions.md`), the rows are
-reviewed at Close — and a scope change or a RED question still stops and asks.
+let the rows run on without a stop each (rows may then run in parallel lanes): a row then ends with
+a one-line report, a point `plans/routes-final.md` or the PRD left open is taken as the
+recommendation (logged AMBER in `plans/decisions.md`), the rows are reviewed at Close — and a
+conflict with what `plans/routes-final.md` states, a scope change or a RED question still stops
+and asks.
 
 **The plan proposes; agent-os decides.** The backend's agent-os — its skills, rules and agents — is
 the expert: whenever the plan and agent-os disagree, or anything is unclear, agent-os wins, and it may
@@ -140,12 +143,25 @@ where agent-os cannot, the row stops and asks before anything differs.
 **Ask after every row:** does what was built match the plan — and if not, is the reason in
 `AS-BUILT.md`? Is anything deferred — and did you agree to it?
 
+### How tests are chosen
+
+Nobody picks tests by hand during an iteration, and nobody is asked. Every run — a row's verify, a fix
+round, Close — runs the tests its change can reach: the selector follows imports, the domain map and the
+files tests name; a migration counts for the domain that owns its tables; the full suite runs only when
+the change touches shared code (dependencies, the test harness or gate tooling, auth, audit,
+`src/shared`, `src/core`, `src/infrastructure`) or SQL no one domain owns. A check already green on a
+tree the newer changes cannot reach is reused, not rerun — the push after a green Close included. Every
+Close writes a report of how the tests were chosen and how they went, and adds a row to the running
+[test selection log](../../reference/testing/test-selection-log.md), so a miss or a wasted run corrects
+the rules. Detail: [testing-conventions.md › Selecting the affected tests](../../reference/testing/testing-conventions.md#selecting-the-affected-tests).
+
 ### Step 7 — Close
 
-The skill runs the repository's gates (`pnpm validate`, `pnpm ci:local`), `/be-pre-merge-review` as
-a review only, checks each criterion of the `/goal` (when one was set) with its evidence, fills `plans/acceptance.md`, writes the `AS-BUILT.md` summary (planned-not-built,
+The skill runs the Close gates (be-kickoff-iteration › Close), `/be-pre-merge-review` — a critical or
+major finding is fixed or accepted by you before `done` — checks each criterion of the `/goal` (when one was set) with its evidence, fills `plans/acceptance.md`, writes the `AS-BUILT.md` summary (planned-not-built,
 built-not-planned, follow-ups) and the frontend's route map `plans/frontend-route-map.md` (sections 1, 2
-and 4 by hand), then:
+and 4 by hand), writes the test report (`pnpm iteration:test-report <iteration>` → `plans/test-report.md`
+and the iteration's row in the [test selection log](../../reference/testing/test-selection-log.md)), then:
 
 ```bash
 pnpm iteration:frontend-map <iteration>   # section 3: every route
@@ -165,8 +181,9 @@ pnpm iteration:status <iteration> done
 - PR CI's **Iteration freeze** lane fails while an iteration the PR changes is not `frozen`, and on
   any edit to a merged frozen iteration other than a hash-keeping `--compact`. Run it before raising
   the PR: `pnpm iteration:freeze-check`.
-- Raise the PR yourself — agents never push, open a PR or merge. After the merge the folder is never
-  edited; a correction is a new `fix` iteration.
+- Under push-after-freeze (question 8), the agent asks once and pushes the frozen branch — the only
+  push of the build. Otherwise agents never push. Raise the PR yourself — agents never open a PR or
+  merge. After the merge the folder is never edited; a correction is a new `fix` iteration.
 
 ## Status at each step
 

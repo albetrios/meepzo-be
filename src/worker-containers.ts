@@ -1,3 +1,5 @@
+import type { AppContainer } from '@/domains/app/app.container.js';
+import { createAppContainer } from '@/domains/app/app.container.js';
 import type { AuditContainer } from '@/domains/audit/audit.container.js';
 import { createAuditContainer } from '@/domains/audit/audit.container.js';
 import type { AuthContainer } from '@/domains/auth/auth.container.js';
@@ -31,6 +33,11 @@ export type DomainContainers = {
   billingDomain: BillingContainer;
   notifyDomain: NotifyContainer;
   uploadDomain: UploadContainer;
+  /**
+   * The Instagram automation (launch): its workers — the connection's token check, the 7-day wait
+   * check, the Instagram account and send jobs — use its services.
+   */
+  appDomain: AppContainer;
 };
 
 /**
@@ -60,13 +67,34 @@ export function createDomainContainers(
   });
   const notifyDomain = createNotifyContainer({
     organizationService: tenancyDomain.organizationService,
+    membershipService: tenancyDomain.membershipService,
     userService: userBase.userService,
+    organizationSettingsService: tenancyDomain.organizationSettingsService,
   });
   const uploadDomain = createUploadContainer({
     userService: userBase.userService,
     organizationService: tenancyDomain.organizationService,
     objectStorage,
   });
+  // Built after the domains it reads, as `domainContainersPlugin` does for the API.
+  const appDomain = createAppContainer({
+    organizationService: tenancyDomain.organizationService,
+    entitlementService: billingDomain.entitlementService,
+    trialPort: billingDomain.subscriptionTrialService,
+    messageFilePort: uploadDomain.uploadService,
+    inboundFilePort: uploadDomain.uploadService,
+  });
+  // Billing's accounts port (feat-instagram-dm-sending § 8.10) is the app's — late-wired, as the API.
+  billingDomain.subscriptionService.wireChannelAccounts(appDomain.channelAccountService);
+  // Plan-gating item 12: the Stripe webhook's and the plan-state check's audit rows (as the API).
+  billingDomain.subscriptionService.wirePlanStateAudit(auditDomain.auditService);
+  // The account set-up's failure email (WC-30, R40) reads tenancy's and notify's services — only the
+  // worker process runs the account tasks.
+  appDomain.instagramAccountTaskSlots.noticeServices = {
+    membershipService: tenancyDomain.membershipService,
+    organizationSettingsService: tenancyDomain.organizationSettingsService,
+    notificationService: notifyDomain.notificationService,
+  };
 
   const userDataExportRepository = new UserDataExportRepository();
   const userDataExportService = new UserDataExportService(
@@ -101,14 +129,26 @@ export function createDomainContainers(
     webhookPayloadErasure: notifyDomain.webhookService,
   });
 
+  // feat-instagram-dm-sending UN1: the organization chooser's counts are the app's — a port, wired
+  // here because the app is built after tenancy (no container cycle).
+  tenancyDomain.organizationService.wireOrganizationCounts(appDomain.channelAccountService);
+
   tenancyDomain.organizationService.wireOffboardingUploadService({
     uploadService: uploadDomain.uploadService,
     subscriptionService: billingDomain.subscriptionService,
+    instagramErasureService: appDomain.instagramAccountErasureService,
   });
 
-  // REQ-4: late-wire billing's subscription service into the membership service so seat enforcement
-  // + Stripe seat reconciliation work in the worker process too (membership↔subscription cycle).
-  tenancyDomain.membershipService.wireSeatEnforcement(billingDomain.subscriptionService);
+  // REQ-4: late-wire billing into the membership service so seat enforcement + Stripe seat
+  // reconciliation work in the worker process too (membership↔subscription cycle). The locked seat
+  // ceiling comes through the entitlement module (change-plan-gates SE1, K3); the Stripe seat sync
+  // stays with subscription.
+  tenancyDomain.membershipService.wireSeatEnforcement({
+    reserveSeatCeilingForMemberAdd: (organizationId) =>
+      billingDomain.entitlementService.reserveSeatCeilingForMemberAdd(organizationId),
+    enqueueSeatQuantitySync: (options) =>
+      billingDomain.subscriptionService.enqueueSeatQuantitySync(options),
+  });
 
   userDomain.userDataExportService.wireCrossDomainServices({
     authSessionService: authDomain.authSessionService,
@@ -125,6 +165,7 @@ export function createDomainContainers(
     billingDomain,
     notifyDomain,
     uploadDomain,
+    appDomain,
   };
 }
 

@@ -36,6 +36,181 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   'billing.stripe_webhook_events': [],
   'tenancy.permissions': [],
 
+  // The run engine's four tables: organization-scoped, plus the retention sweep arm in USING (the
+  // 7-day wait scan, the open-key repair, the part upkeep — feat-instagram-dm-sending § 4.B.3).
+  'app.automation_comment_logs': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.automation_run_events': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.automation_run_open_keys': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.automation_runs': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The team inbox (feat-instagram-inbox R2, R3): organization-scoped, plus the retention sweep arm in
+  // USING (the idle release and the part upkeep read across organizations).
+  'app.instagram_conversations': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_conversation_messages': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // The comment inbox (feat-instagram-engage R1): organization-scoped, plus the retention sweep arm in USING (K3).
+  'app.instagram_comments': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Mentions (feat-instagram-engage R2): the part upkeep reads across organizations.
+  'app.instagram_mentions': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Our analytics day counts (feat-instagram-insights R1): the part upkeep reads across organizations.
+  'app.instagram_analytics_day_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // The automation outcome counts (feat-automation-health R1): the part upkeep reads across organizations.
+  'app.automation_outcome_day_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Health problems (feat-automation-health R2): the daily clean-up deletes resolved ones across organizations.
+  'app.health_problems': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Meta's numbers (feat-instagram-insights R2, R3): the part upkeep reads across organizations.
+  'app.instagram_insight_snapshots': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_story_insights': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Notes (R4): organization-scoped only — nothing reads them across organizations.
+  'app.instagram_conversation_notes': ['app.current_organization_public_id'],
+  // Saved replies (R5): organization-scoped only.
+  'app.saved_replies': ['app.current_organization_public_id'],
+  // Automations: organization-scoped, plus the retention sweep arm in USING (routes-final § 3.3).
+  'app.automations': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.automation_counts': ['app.current_organization_public_id'],
+  // The repair duties' cross-organization joins (WC-17, WC-18 — migration 20261125210000).
+  'app.automation_reply_states': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Past-comments reads (4.C): the organization arm, plus the read's watch across organizations (R41).
+  'app.automation_backfills': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Contacts: organization-scoped, plus the retention sweep arm in USING (routes-final § 2.3).
+  'app.contacts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The repair duties' cross-organization joins (WC-17, WC-18 — migration 20261125210000).
+  'app.contact_activities': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.contact_tag_counts': ['app.current_organization_public_id'],
+  // Tag-count deltas (fix-dm-engine-hardening R5): organization-scoped, plus the fold duty's arm
+  // that lists the organizations with pending deltas.
+  'app.contact_tag_count_deltas': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Callback token checks (fix-dm-engine-hardening R20): organization-scoped, plus the paced duty's
+  // and the 90-day clean-up's arm.
+  'app.channel_connection_checks': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Bulk actions (fix-dm-engine-hardening R11): organization-scoped, plus the resume duty's and the
+  // 90-day clean-up's arm.
+  'app.contact_bulk_actions': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Held echoes (fix-dm-engine-hardening R7): organization-scoped, plus the 15-minute clean-up's arm.
+  'app.instagram_unmatched_echoes': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Segments (feat-instagram-dm-sending R21): organization-scoped, plus the purge's sweep arm (7.3).
+  'app.segments': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Broadcasts (feat-instagram-dm-sending R22): organization-scoped, plus the duties' and the
+  // purge's sweep arm (7.3).
+  'app.broadcasts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // Broadcast recipients (feat-instagram-dm-sending R23): organization-scoped, plus the 90-day
+  // clean-up's sweep arm (7.C.3).
+  'app.broadcast_recipients': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Tag events (3.B): the organization arm, plus the pick-up scan and the 8-day clean-up (CT17).
+  'app.contact_tag_events': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The channel connection: organization-scoped, plus the token check's sweep (MC10). Its token and
+  // usage: the organization arm only — no sweep arm reads a token (MC9).
+  'app.channel_accounts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'app.channel_connection_tokens': ['app.current_organization_public_id'],
+  'app.channel_connection_usages': ['app.current_organization_public_id'],
+  'app.channel_connections': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The Instagram account and its settings: organization-scoped, plus the daily sweep's read
+  // (IA8).
+  'app.instagram_account_settings': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_accounts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The stored posts (launch R5): organization-scoped, plus the retention sweep arm (1.3).
+  'app.instagram_media': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  // The Instagram webhook event keys (R16, WH20): organization-scoped (the store function), plus
+  // the upkeep's oldest-part check (the sweep arm in USING only).
+  'app.instagram_webhook_event_keys': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // The Instagram webhook events: organization-scoped (route 18, the receiver's verified scope,
+  // processing), plus the stuck-event pick-up's and the 30-day clean-up's sweep (WH3, WH19).
+  'app.instagram_webhook_events': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Instagram's message files (feat-instagram-dm-sending § 6.C.3, R20): organization-scoped, plus
+  // the deleted-automation purge's cross-organization read (USING only, WC-47).
+  'app.instagram_attachments': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // Instagram's messages and send attempts (feat-instagram-dm-sending § 6.B.3, R19): organization-
+  // scoped, plus the repair duties' and the upkeep's cross-organization reads (USING only).
+  'app.instagram_outgoing_messages': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_send_attempts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // The sending engine's tenant tables (feat-instagram-dm-sending § 6.A.3, R18): organization-scoped,
+  // plus the repair duties' and clean-ups' cross-organization reads (the sweep arm in USING only).
+  'app.instagram_send_day_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_send_lanes': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_send_minute_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.instagram_send_stops': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  'app.message_month_counts': [
+    'app.current_organization_public_id',
+    'app.global_retention_cleanup',
+  ],
+  // The one tenantless sending row (P16): the maintenance arm only, in USING and WITH CHECK.
+  'app.sending_states': ['app.sending_state_access'],
   'audit.logs': [
     'app.current_organization_public_id',
     'app.current_user_public_id',
@@ -57,6 +232,7 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_user_public_id',
     'app.session_retention_cleanup',
   ],
+  'auth.trusted_devices': ['app.current_user_public_id', 'app.session_retention_cleanup'],
   'auth.user_bug_reports': ['app.current_user_public_id'],
   'auth.user_data_exports': ['app.current_user_public_id', 'app.global_retention_cleanup'],
   'auth.user_notification_preferences': ['app.current_user_public_id'],
@@ -64,6 +240,8 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
   'auth.users': ['app.current_user_public_id', 'app.global_admin', 'app.global_retention_cleanup'],
   'auth.webauthn_credentials': ['app.current_user_public_id'],
   'billing.subscriptions': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
+  'billing.trial_accounts': ['app.current_organization_public_id'],
+  'billing.organization_entitlement_overrides': ['app.current_organization_public_id'],
   'notify.notifications': [
     'app.current_organization_public_id',
     'app.current_user_public_id',
@@ -160,6 +338,10 @@ const REVIEWED_WRITE_BYPASS_ARMS = new Map<string, string>([
   [
     'auth.auth_methods auth_methods_self_or_admin_access: app.global_admin',
     'platform admin user management',
+  ],
+  [
+    'app.sending_states sending_states_maintenance_access: app.sending_state_access',
+    'the one tenantless sending row (P16): the environment id, settings versions and app usage',
   ],
   [
     'audit.outbox audit_outbox_drain_update: app.audit_outbox_drain',

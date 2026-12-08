@@ -12,7 +12,7 @@ import {
 } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { GLOBAL_ROLES } from '@/shared/constants/index.js';
 import { requireRole } from '@/shared/utils/auth/authorization.util.js';
-import { listOrganizationsQueryDto } from '@/domains/tenancy/sub-domains/organization/organization.dto.js';
+import { listOrganizationChooserQueryDto } from '@/domains/tenancy/sub-domains/organization/organization.dto.js';
 import { listMyMembershipInvitationsQueryDto } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.dto.js';
 import { createUserController } from './user.controller.js';
 import { createUserDataExportController } from './sub-domains/user-data-export/user-data-export.controller.js';
@@ -28,10 +28,11 @@ import {
   UploadAvatarDto,
   userIdParamsDto,
 } from './user.dto.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
 /**
  * Fastify plugin that mounts the user domain HTTP surface: admin user management routes, the
- * `/me` self-service routes (profile, settings, notification preferences, avatar, bug reports), and the GDPR
+ * `/me` self-service routes (profile, settings, notification preferences, avatar, bug reports, the confirm-email link), and the GDPR
  * data-export request/status endpoints. Admin routes require the `SUPER_ADMIN` or `ADMIN` global
  * role; data-export request is rate-limited via {@link EXPENSIVE_AUTHED_RATE_LIMIT}.
  */
@@ -45,6 +46,8 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     ...app.userDomain,
     organizationService: app.tenancyDomain?.organizationService,
     membershipInvitationService: app.tenancyDomain?.membershipInvitationService,
+    // Route 133's confirm-email link is auth's token flow (feat-instagram-dm-sending § 11.B).
+    emailConfirmationService: app.authDomain?.emailConfirmationService,
   });
   const dataExportController = createUserDataExportController(app.userDomain.userDataExportService);
   const bugReportController = createUserBugReportController(app.userDomain.userBugReportService);
@@ -81,7 +84,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/:user_id',
     {
       // route-#4: bound admin user-mutations so a compromised admin token cannot bulk-edit accounts.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'global-admin user management (super_admin) — no organization plan' },
+      },
       onRequest: [app.authenticate],
       // A-2: a `status` change suspends or reactivates the account — strong step-up, like suspend.
       preHandler: [
@@ -103,7 +109,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/:user_id',
     {
       // route-#4: stronger bound on the destructive admin delete (matches DELETE /me).
-      ...EXPENSIVE_AUTHED_RATE_LIMIT,
+      config: {
+        ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'global-admin user management (super_admin) — no organization plan' },
+      },
       onRequest: [app.authenticate],
       preHandler: [requireRole(GLOBAL_ROLES.SUPER_ADMIN), requireStrongRecentStepUpPreHandler],
       schema: {
@@ -119,7 +128,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
   zodApplication.post(
     '/:user_id/suspend',
     {
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'global-admin user management (super_admin) — no organization plan' },
+      },
       onRequest: [app.authenticate],
       preHandler: [requireRole(GLOBAL_ROLES.SUPER_ADMIN), requireStrongRecentStepUpPreHandler],
       schema: {
@@ -135,7 +147,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
   zodApplication.post(
     '/:user_id/unsuspend',
     {
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'global-admin user management (super_admin) — no organization plan' },
+      },
       onRequest: [app.authenticate],
       preHandler: [requireRole(GLOBAL_ROLES.SUPER_ADMIN)],
       schema: {
@@ -169,11 +184,11 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List my organizations',
         description:
-          "Returns the organizations the authenticated user owns or is an active member of, newest last. Always the caller's own organizations, whatever their global role.",
+          "The organization chooser: the team organizations the authenticated user owns or is an active member of, oldest first — the personal organization is never listed. `q` searches the name (any case). Each carries the caller's main role (`role`: `{ id, name }`) and its `members_count` (active members), `channel_accounts_count` (accounts not revoked) and `live_automations_count`. Always the caller's own organizations, whatever their global role.",
         // Tagged with the owning domain, like `/tenancy/organization/audit-logs` is tagged
         // `Audit Log` — the tag follows the data, the path follows the scope.
         tags: ['Organization'],
-        querystring: listOrganizationsQueryDto,
+        querystring: listOrganizationChooserQueryDto,
       },
     },
     controller.listMyOrganizations,
@@ -201,7 +216,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       // touches PII columns and downstream notification preferences, so cap at
       // the moderate-authed tier (30 req / 60s) consistent with other authed
       // mutation paths. Unauthenticated traffic is already rejected upstream.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Update current user profile',
         description:
@@ -217,7 +235,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       // A self-service write like PATCH /me — the moderate-authed tier.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Set my presence',
         description:
@@ -229,12 +250,33 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     controller.putMyPresence,
   );
   zodApplication.post(
+    '/me/email-confirmation',
+    {
+      onRequest: [app.authenticate],
+      // Each request sends an email: the strict authed tier on top of the 60 s wait per person.
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
+      schema: {
+        summary: 'Email me a confirm link',
+        description:
+          "Emails the signed-in person a one-use link (`<frontend>/confirm-email?token=…`, valid 24 hours) that confirms their email through `POST /auth/email/confirm`; a new link ends the previous one. No body (an empty object is accepted; any field is 400). Answers `resend_after_seconds` (60) and the link's `expires_at`. Within 60 seconds of the last link: 429 with reason email_confirmation_resend_too_soon and `retry_after_seconds`. Email already confirmed: 409 with reason email_already_confirmed. Always sent — not a notification choice.",
+        tags: ['User'],
+      },
+    },
+    controller.requestEmailConfirmation,
+  );
+  zodApplication.post(
     '/me/onboarding/complete',
     {
       onRequest: [app.authenticate],
       // Idempotent one-shot stamp on wizard finish; moderate-authed tier matches
       // the other self-service mutations.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Mark onboarding complete',
         description:
@@ -252,7 +294,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       // memberships, schedules retention sweep). Cap at the expensive-authed
       // tier (5 req / 5 min) so a hijacked session cannot rip through victim
       // accounts in bulk.
-      ...EXPENSIVE_AUTHED_RATE_LIMIT,
+      config: {
+        ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       // Irreversible: a stolen access token alone must not be enough.
       preHandler: [requireRecentStepUpPreHandler],
       schema: {
@@ -283,7 +328,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // sec-r4-I1: moderate-authed tier for self-service settings mutations so a
       // session-token holder cannot churn settings rows unbounded.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Update my settings',
         description:
@@ -301,7 +349,7 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Get my notification preferences',
         description:
-          "Returns the authenticated user's notification preferences per type and channel.",
+          "Returns the authenticated user's notification choices as the nine kinds (automation problem, direct message limit, contact details left, team change, billing, weekly summary, broadcast or past comments done, team inbox new message, team inbox reply window closing), each with its types and its EMAIL, IN_APP and WEB_PUSH channels — the effective value, `is_default` while never chosen, and `is_locked` for billing email, which is always sent.",
         tags: ['Notification Preferences'],
       },
     },
@@ -311,14 +359,16 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/notification-preferences',
     {
       onRequest: [app.authenticate],
-      // sec-r4-I1: cap notification-preference replacement at the moderate-authed
-      // tier — a PUT replaces the full set per call and could otherwise be looped
-      // to churn rows or trigger downstream cache invalidation storms.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      // sec-r4-I1: cap notification-preference saves at the moderate-authed tier — a PUT
+      // upserts up to 21 kind × channel items per call and could otherwise be looped to churn rows.
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
-        summary: 'Replace notification preferences',
+        summary: 'Save notification preferences',
         description:
-          'Replaces all notification preferences for the authenticated user. Sends a complete set of preferences.',
+          'Saves 1–27 `{ kind, channel, is_enabled }` choices (no kind × channel twice; channels EMAIL, IN_APP, WEB_PUSH) — only the items sent change, each written for every type of its kind — and returns the whole preferences object. Setting billing email off is 422 with reason `notification_preference_locked`.',
         tags: ['Notification Preferences'],
         body: PutNotificationPreferencesDto,
       },
@@ -332,7 +382,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       // sec-r4-I1: each avatar upload writes to S3 and rewrites the user row;
       // cap at moderate-authed (30 req / 60s) so a hijacked session cannot
       // mint unbounded S3 objects.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Upload avatar',
         description: "Uploads or replaces the authenticated user's avatar image.",
@@ -348,7 +401,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // sec-r4-I1: avatar deletion calls S3 and rewrites the user row; same
       // moderate-authed bound as the upload counterpart.
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Remove avatar',
         description: "Removes the authenticated user's avatar image.",
@@ -365,7 +421,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
       onRequest: [app.authenticate],
       // A report is a deliberate act: 10 a minute per person stops a stuck client or a script
       // from flooding the table (feat-bug-report BR7).
-      ...STRICT_AUTHED_RATE_LIMIT,
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       schema: {
         summary: 'Report a bug',
         description:
@@ -382,7 +441,10 @@ export const userRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/me/data-export',
     {
       onRequest: [app.authenticate],
-      ...EXPENSIVE_AUTHED_RATE_LIMIT,
+      config: {
+        ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.USER },
+      },
       // The bundle is every piece of personal data: a stolen access token alone must not get it.
       preHandler: [requireRecentStepUpPreHandler],
       schema: {

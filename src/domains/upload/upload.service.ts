@@ -12,6 +12,7 @@ import {
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { UserService } from '@/domains/user/user.service.js';
 import {
+  getUploadMaxSizeForContentType,
   UPLOAD_PURPOSE_CONFIG,
   UPLOAD_PURPOSE_REQUIRED_TARGET,
   UPLOAD_PURPOSES,
@@ -46,6 +47,7 @@ import type {
   UploadCreateOutput,
   UploadDetailOutput,
   UploadPrincipal,
+  UsableMessageFile,
 } from './upload.types.js';
 import type { UploadRepository, UploadRow } from './upload.repository.js';
 import { serializeUploadCreate, serializeUploadDetail } from './upload.serializer.js';
@@ -237,7 +239,11 @@ export class UploadService {
         key: pendingKey,
         contentType: input.content_type,
         minContentLength: 1,
-        maxContentLength: config.maxSize,
+        // The declared type's own cap when the purpose names one (a message picture: 8 MB).
+        maxContentLength: getUploadMaxSizeForContentType({
+          purpose: input.purpose,
+          contentType: input.content_type,
+        }),
         expiresInSeconds: PRESIGNED_URL_EXPIRY_SECONDS,
         metadata: {
           purpose: input.purpose,
@@ -496,6 +502,236 @@ export class UploadService {
       });
     }
     return links;
+  }
+
+  /**
+   * Stores a file a contact sent in an Instagram DM, copied by the inbox's copy job
+   * (feat-instagram-inbox WC-6, I-D7 — ROUTE row R11): the `instagram-inbound-media` purpose,
+   * written by the server only.
+   *
+   * @remarks
+   * - **Algorithm:** the type (parameters dropped, lower case) must be one the purpose allows, the
+   *   bytes within its cap for that type and starting as that type does (magic bytes); the object
+   *   goes to `instagram-inbound-media/<organization public id>/<uuid><ext>`, then one `UPLOADED` row
+   *   with no user (in the caller's organization context).
+   * - **Failure modes:** answers `refused` (`type`, `size`, `content`) and stores nothing; a storage
+   *   or database error propagates (the copy job retries; an object without its row is the pending
+   *   sweep's to remove).
+   * - **Side effects:** one PUT on the object store; one upload row.
+   */
+  async storeInboundMessageFile(options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    contentType: string;
+    body: Buffer;
+    /** The worker's database slot for the row insert; the S3 PUT runs outside it. */
+    runInDatabaseSlot?: <T>(callback: () => Promise<T>) => Promise<T>;
+  }): Promise<
+    | { kind: 'stored'; uploadPublicId: string }
+    | { kind: 'refused'; reason: 'type' | 'size' | 'content' }
+  > {
+    const purpose = UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA;
+    const config = UPLOAD_PURPOSE_CONFIG[purpose];
+    const contentType = options.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!config.allowedTypes.includes(contentType)) return { kind: 'refused', reason: 'type' };
+    if (options.body.length > getUploadMaxSizeForContentType({ purpose, contentType })) {
+      return { kind: 'refused', reason: 'size' };
+    }
+    if (!verifyFileMagicBytes({ buffer: options.body, contentType })) {
+      return { kind: 'refused', reason: 'content' };
+    }
+    const bucket = getEnv().S3_BUCKET;
+    if (!bucket) throw new ConfigurationError('S3_BUCKET is not configured');
+    const fileName = `instagram-${randomUUID()}${getCanonicalExtensionForContentType(contentType)}`;
+    const fileKey = `${config.keyPrefix}/${options.scope.organizationPublicId}/${fileName}`;
+    await this.objectStorage.putObject({ key: fileKey, body: options.body, contentType });
+    const runInDatabaseSlot =
+      options.runInDatabaseSlot ?? (<T>(callback: () => Promise<T>) => callback());
+    const row = await runInDatabaseSlot(() =>
+      withAppDatabaseContext({
+        scope: options.scope,
+        callback: async () => {
+          const organization = await this.organizationService.requireOrganizationByPublicId(
+            options.scope.organizationPublicId,
+          );
+          return this.repository.create({
+            user_id: null,
+            organization_id: organization.id,
+            file_name: fileName,
+            file_key: fileKey,
+            mime_type: contentType,
+            file_size: options.body.length,
+            storage_provider: 's3',
+            bucket,
+            status: UPLOAD_STATUS.UPLOADED,
+          });
+        },
+      }),
+    );
+    return { kind: 'stored', uploadPublicId: row.public_id };
+  }
+
+  /**
+   * Short-lived read links of the organization's copied DM files by upload public id (route 164's
+   * attachments — feat-instagram-inbox R11); a file that is gone, another organization's or another
+   * purpose's has no link.
+   *
+   * @remarks
+   * - **Algorithm:** each live, `UPLOADED` row of the organization whose key sits under its
+   *   `instagram-inbound-media/<organization public id>/` gets a presigned GET valid
+   *   {@link PRESIGNED_URL_EXPIRY_SECONDS}. Runs in the caller's organization context.
+   * - **Failure modes:** a presign error propagates (signing is local).
+   * - **Side effects:** none.
+   */
+  async createInboundMessageFileReadUrls(options: {
+    organizationId: number;
+    organizationPublicId: string;
+    uploadPublicIds: readonly string[];
+  }): Promise<Map<string, string>> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/${options.organizationPublicId}/`;
+    const links = new Map<string, string>();
+    for (const uploadPublicId of new Set(options.uploadPublicIds)) {
+      const row = await this.repository.findByPublicId(uploadPublicId, options.organizationId);
+      if (
+        !row ||
+        row.status !== UPLOAD_STATUS.UPLOADED ||
+        !row.file_key.startsWith(prefix) ||
+        row.file_key.includes('..')
+      ) {
+        continue;
+      }
+      links.set(
+        uploadPublicId,
+        await this.objectStorage.createPresignedDownloadUrl({
+          key: row.file_key,
+          expiresInSeconds: PRESIGNED_URL_EXPIRY_SECONDS,
+          fileName: row.file_name,
+        }),
+      );
+    }
+    return links;
+  }
+
+  /**
+   * Tombstones copied DM files (an unsent message, a lost copy race — feat-instagram-inbox R11) and
+   * answers their object keys for {@link deleteInboundMessageObjects} after the caller's commit; a
+   * file already gone, another organization's or another purpose's is left.
+   *
+   * @remarks
+   * - **Algorithm:** in the caller's organization context, each row under the organization's
+   *   `instagram-inbound-media/` prefix is soft-deleted and its key collected — no storage call, so
+   *   the database unit never waits on S3 (the inbox pre-merge review).
+   * - **Failure modes:** a database error propagates (the caller logs; the 12-month retention
+   *   removes what is left).
+   * - **Side effects:** row tombstones.
+   */
+  async tombstoneInboundMessageFiles(options: {
+    organizationId: number;
+    organizationPublicId: string;
+    uploadPublicIds: readonly string[];
+  }): Promise<string[]> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/${options.organizationPublicId}/`;
+    const fileKeys: string[] = [];
+    for (const uploadPublicId of new Set(options.uploadPublicIds)) {
+      const row = await this.repository.findByPublicId(uploadPublicId, options.organizationId);
+      if (!row || row.deleted_at !== null || !row.file_key.startsWith(prefix)) continue;
+      await this.repository.softDeleteById(row.id);
+      fileKeys.push(row.file_key);
+    }
+    return fileKeys;
+  }
+
+  /**
+   * Deletes the stored objects of tombstoned DM files — outside any database context, after the
+   * commit that tombstoned them ({@link tombstoneInboundMessageFiles}).
+   *
+   * @remarks
+   * - **Algorithm:** one object DELETE per key, only keys under the `instagram-inbound-media/` prefix.
+   * - **Failure modes:** a storage error propagates (the caller logs; the row is already gone from
+   *   every read, the object stays private).
+   * - **Side effects:** object DELETEs.
+   */
+  async deleteInboundMessageObjects(fileKeys: readonly string[]): Promise<void> {
+    const prefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix}/`;
+    for (const fileKey of new Set(fileKeys)) {
+      if (!fileKey.startsWith(prefix)) continue;
+      await this.objectStorage.deleteObject(fileKey);
+    }
+  }
+
+  /**
+   * The organization's message file by its upload public id, ready to send — or `null` when it is
+   * not usable: another organization's, another purpose, not confirmed (pending or failed), or
+   * deleted. The one read the automation go-live check (R13) and the Instagram attachment task
+   * (R20) make; the app keeps only the upload public id (no cross-domain key, P25).
+   *
+   * @remarks
+   * - **Algorithm:** in the caller's organization context, resolve the organization and read the
+   *   live upload by public id within it; usable only when its status is `UPLOADED` and its key sits
+   *   under `message-media/<organization public id>/` (the purpose is encoded in the key prefix —
+   *   the row has no purpose column). Then a presigned GET valid
+   *   {@link PRESIGNED_URL_EXPIRY_SECONDS} for the attachment task to hand to Meta.
+   * - **Failure modes:** `null` for every "not usable" case, never a throw; a storage presign
+   *   error propagates (signing is local — no request).
+   * - **Side effects:** none.
+   */
+  async findUsableMessageFile(options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    uploadPublicId: string;
+  }): Promise<UsableMessageFile | null> {
+    const { scope, uploadPublicId } = options;
+    const row = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.findOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        if (!organization) return null;
+        return this.repository.findByPublicId(uploadPublicId, organization.id);
+      },
+    });
+    const messageMediaPrefix = `${UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.MESSAGE_MEDIA].keyPrefix}/${scope.organizationPublicId}/`;
+    if (
+      !row ||
+      row.status !== UPLOAD_STATUS.UPLOADED ||
+      !row.file_key.startsWith(messageMediaPrefix) ||
+      row.file_key.includes('..')
+    ) {
+      return null;
+    }
+    return {
+      upload_public_id: row.public_id,
+      content_type: row.mime_type,
+      file_size: row.file_size,
+      download_url: await this.objectStorage.createPresignedDownloadUrl({
+        key: row.file_key,
+        expiresInSeconds: PRESIGNED_URL_EXPIRY_SECONDS,
+        fileName: row.file_name,
+      }),
+    };
+  }
+
+  /**
+   * Tombstones the organization's copied Instagram DM files among `uploadPublicIds` (the
+   * `instagram-inbound-media` purpose, feat-instagram-inbox CV11) — the inbox's erase of a contact's
+   * conversation or of an account's conversations (Meta's data deletion, the organization delete).
+   *
+   * @remarks
+   * - **Algorithm:** one guarded `UPDATE` in the caller's organization context (the erase's own
+   *   transaction): live rows of the organization whose key sits under the purpose's prefix only —
+   *   a team member's `message-media` file is never touched.
+   * - **Failure modes:** a database error propagates and rolls the erase back.
+   * - **Side effects:** `deleted_at` on the rows; the storage objects go with the tombstone
+   *   retention, as every other tombstoned upload.
+   */
+  async tombstoneInstagramInboundFiles(options: {
+    organizationInternalId: number;
+    uploadPublicIds: readonly string[];
+  }): Promise<number> {
+    return this.repository.softDeleteOrganizationFilesByPublicIds({
+      organizationId: options.organizationInternalId,
+      publicIds: options.uploadPublicIds,
+      keyPrefix: UPLOAD_PURPOSE_CONFIG[UPLOAD_PURPOSES.INSTAGRAM_INBOUND_MEDIA].keyPrefix,
+    });
   }
 
   /**

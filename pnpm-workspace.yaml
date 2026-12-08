@@ -49,6 +49,10 @@ overrides:
   # uuid <14.0.0 — GHSA-w5hq-g745-h8pq / GHSA-qmq6-f8pr-cx5x (buffer bounds in v3/v5/v6).
   # postman-collection pins 8.3.2; confined to it.
   'postman-collection>uuid': '^14.0.1'
+  # cross-spawn 7.0.x — GHSA-ghv9-86vm-4v8m (critical, command injection when spawning batch files
+  # on Windows, fixed 7.1.0). argon2 (the production tree) reaches it through cross-env, which
+  # resolved 7.0.6.
+  'cross-spawn@>=7.0.0 <7.1.0': '^7.1.0'
   # re2js <2.8.7 — GHSA-gg6h-894w-4m9c (high, quadratic-time lookbehind DoS). Dev tree only:
   # markdownlint (via markdownlint-cli2) pins 2.8.6; confined to it, on the 2.8 patch line.
   'markdownlint>re2js': '~2.8.7'
@@ -67,9 +71,13 @@ overrides:
   'markdown-it@<15.0.3': '^15.0.3'
   # yaml 1.10.2 — stack overflow on deeply nested collections (moderate), fixed in 1.10.3.
   yaml@1.10.2: 1.10.3
-  # @hono/node-server <2.1.3 (moderate, fixed 2.1.3). Dev tree only: the @scalar/cli servers
-  # resolved 2.1.1; the same major.
-  '@hono/node-server@<2.1.3': '^2.1.3'
+  # @hono/node-server <2.1.6 — GHSA-qv5m-9pm6-hqp3 and the backslash path advisory (moderate,
+  # fixed 2.1.6). Production tree: @modelcontextprotocol/sdk; also the @scalar/cli servers. Same
+  # major.
+  '@hono/node-server@<2.1.6': '^2.1.6'
+  # hono <4.13.16 — mount(), RegExpRouter, csrf() text/ping, validator('form') (moderate) and the
+  # css helper (low) advisories, fixed 4.13.16. Production tree via @hono/node-server. Same major.
+  'hono@<4.13.16': '^4.13.16'
   # esbuild <=0.24.2 — GHSA-67mh-4wv8-2f99 (moderate). @esbuild-kit/core-utils (via
   # drizzle-kit) pins ~0.18.20; confined to it, on the 0.25 line drizzle-kit itself declares.
   '@esbuild-kit/core-utils>esbuild': '^0.25.12'
@@ -77,9 +85,11 @@ overrides:
   # AbortSignal fires). The production tree: @fastify/static (via @bull-board/fastify) and
   # @sentry/bundler-plugins (via @sentry/node) declare glob 13 and no 13.x fix exists, so the
   # jump is confined to those two. glob 14 brings minimatch 11, which clears minimatch <11.0.1 —
-  # GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS) — on the same paths.
-  '@fastify/static>glob': '^14.0.2'
-  '@sentry/bundler-plugins>glob': '^14.0.2'
+  # GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS) — on the same paths. Raised to
+  # 14.0.6 for GHSA-qxr8-q827-836c (moderate, `ignore` patterns lack the braceExpandMax limit,
+  # 13.0.5–14.0.5 affected).
+  '@fastify/static>glob': '^14.0.6'
+  '@sentry/bundler-plugins>glob': '^14.0.6'
   # minimatch >=7.0.0 <11.0.1 — GHSA-g3hv-75wg-m249 (moderate, globparts amplification DoS). Dev
   # tree only: @stryker-mutator/core pins ~10.2.4 and no 10.x fix exists, so the jump is confined to
   # it; it imports only `minimatch` and `Minimatch`, both kept in 11. (@stoplight/spectral-core's

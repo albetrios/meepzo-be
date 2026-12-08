@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "name": "reach",
+      "period": "day",
+      "title": "Accounts reached",
+      "description": "The number of unique accounts that have seen your content at least once.",
+      "total_value": {
+        "value": 1240,
+        "breakdowns": [
+          {
+            "dimension_keys": ["media_product_type"],
+            "results": [
+              {
+                "dimension_values": ["POST"],
+                "value": 900,
+                "end_time": "2026-11-28T08:00:00+0000"
+              },
+              { "dimension_values": ["REEL"], "value": 340, "end_time": "2026-11-28T08:00:00+0000" }
+            ]
+          }
+        ]
+      },
+      "id": "17841405309211844/insights/reach/day"
+    },
+    {
+      "name": "views",
+      "period": "day",
+      "title": "Views",
+      "description": "The number of times your content was played or displayed.",
+      "total_value": { "value": 3100 },
+      "id": "17841405309211844/insights/views/day"
+    }
+  ],
+  "paging": {
+    "previous": "https://graph.facebook.com/v27.0/17841405309211844/insights?access_token=EAAG-redacted&metric=reach%2Cviews&period=day&metric_type=total_value&since=1795651200&until=1795737600",
+    "next": "https://graph.facebook.com/v27.0/17841405309211844/insights?access_token=EAAG-redacted&metric=reach%2Cviews&period=day&metric_type=total_value&since=1795824000&until=1795910400"
+  }
+}

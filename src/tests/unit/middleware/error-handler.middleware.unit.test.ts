@@ -52,6 +52,54 @@ async function createErrorHandlerApp() {
       'membership_already_exists',
     );
   });
+  application.get('/rate-limited-with-fields', async () => {
+    throw new AppError('RATE_LIMITED', 429, 'errors:rateLimited', undefined, 'Too many')
+      .withReason('code_day_limit')
+      .withRetryAfter(120)
+      .withFields({ retry_after_seconds: 120, tries_left: 0 });
+  });
+  application.get('/plan-refusal-with-fields', async () => {
+    throw new AppError('FORBIDDEN', 403, 'errors:organizationReadOnly', undefined, 'Read-only')
+      .withReason('organization_read_only')
+      .withFields({
+        grace_ends_at: '2026-11-01T00:00:00.000Z',
+        upgrade_required: true,
+        feature: 'broadcasts',
+        limit: 3,
+        used: 2,
+      });
+  });
+  application.get('/plan-refusal-with-wrong-kinds', async () => {
+    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
+    // A value of the wrong kind (only reachable around the type) is dropped, never sent.
+    error.fields = {
+      limit: 2.5,
+      used: Number.NaN,
+      feature: '',
+      grace_ends_at: 'not a date',
+      upgrade_required: 'yes',
+      resets_on: '2026-12-01T00:00:00.000Z',
+      unknown_field: 1,
+    } as unknown as NonNullable<AppError['fields']>;
+    throw error;
+  });
+  application.get('/month-refusal-with-fields', async () => {
+    throw new AppError('CONFLICT', 409, 'errors:messageMonthLimitReached', undefined, 'Month')
+      .withReason('message_month_limit_reached')
+      .withFields({ limit: 1000, used: 1000, resets_on: '2026-12-01' });
+  });
+  application.get('/plan-room-with-extra-key', async () => {
+    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
+    error.fields = {
+      plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0, internal_id: 42 },
+    } as unknown as NonNullable<AppError['fields']>;
+    throw error;
+  });
+  application.get('/server-error-with-fields', async () => {
+    throw new AppError('INTERNAL_ERROR', 500, 'errors:internal', undefined, 'Internal').withFields({
+      tries_left: 2,
+    });
+  });
   application.get('/server-error-with-reason', async () => {
     throw new AppError('INTERNAL_ERROR', 500, 'errors:internal', undefined, 'Internal').withReason(
       'should_not_leak',
@@ -147,6 +195,81 @@ describe('error-handler.middleware', () => {
     const response = await application.inject({ method: 'GET', url: '/conflict-with-reason' });
     expect(response.statusCode).toBe(409);
     expect(response.json().error.reason).toBe('membership_already_exists');
+  });
+
+  it('AT3: serializes tries_left / retry_after_seconds beside the Retry-After header on a 4xx', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/rate-limited-with-fields' });
+    expect(response.statusCode).toBe(429);
+    expect(response.headers['retry-after']).toBe('120');
+    expect(response.json().error).toMatchObject({
+      reason: 'code_day_limit',
+      retry_after_seconds: 120,
+      tries_left: 0,
+    });
+  });
+
+  it('P269: serializes the plan refusal fields on a 4xx', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/plan-refusal-with-fields' });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toMatchObject({
+      reason: 'organization_read_only',
+      grace_ends_at: '2026-11-01T00:00:00.000Z',
+      upgrade_required: true,
+      feature: 'broadcasts',
+      limit: 3,
+      used: 2,
+    });
+  });
+
+  it('change-plan-gates P6: serializes the month refusal numbers, resets_on a calendar date', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/month-refusal-with-fields' });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toMatchObject({
+      reason: 'message_month_limit_reached',
+      limit: 1000,
+      used: 1000,
+      resets_on: '2026-12-01',
+    });
+  });
+
+  it('P269: drops an extra field whose value is not of its kind, and an unknown name', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({
+      method: 'GET',
+      url: '/plan-refusal-with-wrong-kinds',
+    });
+    const error = response.json().error;
+    for (const name of [
+      'limit',
+      'used',
+      'feature',
+      'grace_ends_at',
+      'upgrade_required',
+      'resets_on',
+    ]) {
+      expect(error[name]).toBeUndefined();
+    }
+    expect(error.unknown_field).toBeUndefined();
+  });
+
+  it('sends a plan room with its three keys only (feat-meta-connect-flow CN6)', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/plan-room-with-extra-key' });
+    expect(response.json().error.plan_room).toEqual({
+      accounts_max: 3,
+      accounts_used: 3,
+      accounts_free: 0,
+    });
+  });
+
+  it('AT3: never serializes the extra fields on a masked 5xx', async () => {
+    application = await createErrorHandlerApp();
+    const response = await application.inject({ method: 'GET', url: '/server-error-with-fields' });
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error.tries_left).toBeUndefined();
   });
 
   it('omits reason when none is set on the error', async () => {

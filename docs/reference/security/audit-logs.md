@@ -20,7 +20,7 @@ changed; a security-policy change; a new webhook destination — plus every deni
 
 **Organization log.** A row carries `organization_id` — and so appears in that organization's own
 `GET /tenancy/organization/audit-logs` — when the change belongs to an organization: everything under
-Tenancy, Billing and Notify below. Auth, User and operations rows are tenantless. A deleted
+Tenancy, Billing, Notify and App below. Auth, User and operations rows are tenantless. A deleted
 organization's pending rows still land: the `audit.logs` insert policy resolves the organization
 through a resolver that sees deleted organizations.
 
@@ -28,17 +28,20 @@ through a resolver that sees deleted organizations.
 
 | Action | Resource type | When |
 | ------ | ------------- | ---- |
-| `auth.login` | `session` | Successful login on any surface — password, email code, WebAuthn, OAuth, MFA second factor (`metadata.source`) |
+| `auth.login` | `session` | Successful login on any surface — email code, WebAuthn, OAuth, MFA second factor (`metadata.source`) |
 | `auth.login_failure` | `session` | Failed login on any surface — anonymous actor (see [Actors](#actors)) |
 | `auth.logout` | `session` | Bearer logout |
 | `auth.organization.switch` | `session` | Active organization switched (`metadata.target`) |
 | `auth.session.revoke` | `session` | One session revoked |
 | `auth.session.revoke_all` | `session` | All sessions revoked |
-| `auth.password.change` | `user` | Authenticated password change |
-| `auth.password.reset` | `user` | Completed password reset (`WARNING`) |
+| `auth.password.change` | `user` | Password changed by the signed-in person (`POST /auth/password/change`; the routes are off unless `PASSWORD_ROUTES_ENABLED`) |
+| `auth.password.reset` | `user` | Password reset completed with a reset token (`WARNING`, attributed to the user; off unless `PASSWORD_ROUTES_ENABLED`) |
 | `auth.step_up` | `user` | Step-up re-authentication passed (`metadata.factor`) |
 | `auth.auth_method.create` | `auth_method` | Sign-in method linked |
 | `auth.auth_method.delete` | `auth_method` | Sign-in method removed |
+| `auth.oauth.link` | `auth_method` | A Google or Apple account linked to the signed-in person by the OAuth link mode (`WARNING`, `metadata.provider`, `metadata.auth_method_id`) |
+| `auth.trusted_device.create` | `trusted_device` | "Trust this device for 30 days" ticked on a right 2FA code (`POST /auth/mfa/login`, `metadata.trusted_device_ids`) |
+| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`) |
 | `auth.mfa.enroll_init` | `mfa_method` | MFA enrollment started |
 | `auth.mfa.enroll_confirm` | `mfa_method` | MFA enrollment confirmed — recovery codes issued |
 | `auth.mfa.delete` | `mfa_method` | MFA method removed |
@@ -56,9 +59,9 @@ through a resolver that sees deleted organizations.
 | ------ | ------------- | ---- |
 | `tenancy.organization.create` | `organization` | Organization created — recorded in the new organization's log |
 | `tenancy.organization.update` | `organization` | Name, slug or status changed (`metadata.changed_fields`; a status change at `WARNING`) |
-| `tenancy.organization.delete` | `organization` | Organization deleted (`WARNING`) |
+| `tenancy.organization.delete` | `organization` | Organization deleted (`WARNING`; when the delete erased Instagram accounts (launch D54), `metadata.erased_instagram_account_public_ids` and `metadata.erased_instagram_post_count` — the one record of that erase; a delete the reconcile worker finishes writes no row) |
 | `tenancy.organization_settings.update` | `organization_settings` | Settings changed (`metadata.changed_fields`; a `security_policy` change at `WARNING`) |
-| `tenancy.membership.create` | `membership` | Member added — an invitation is sent |
+| `tenancy.membership.create` | `membership` | Member invited — one entry per email of an invite answered `invited`; an invitation is sent |
 | `tenancy.membership.update` | `membership` | Member's role or status changed (the member in `target_user_id`) |
 | `tenancy.membership.delete` | `membership` | Member removed |
 | `tenancy.membership.leave` | `membership` | Member left the organization |
@@ -86,9 +89,15 @@ through a resolver that sees deleted organizations.
 | Action | Resource type | When |
 | ------ | ------------- | ---- |
 | `billing.subscription.create` | `subscription` | Subscription started (`metadata.plan_public_id`) |
-| `billing.subscription.change_plan` | `subscription` | Plan changed (`metadata.plan_public_id` is the new plan) |
+| `billing.subscription.trial_start` | `subscription` | The 7-day no-card trial started (WARNING; `metadata.plan_public_id`, `channel_account_count` — the Instagram accounts it covers) |
+| `billing.subscription.change_plan` | `subscription` | Plan changed (`metadata.plan_public_id` is the plan now; `is_scheduled` — a move down waiting for the period end; `scheduled_change_at`; `kept_channel_account_count`) |
 | `billing.subscription.cancel` | `subscription` | Cancellation requested |
 | `billing.subscription.resume` | `subscription` | Cancellation withdrawn |
+| `billing.plan_state.changed` | `subscription` | A plan-state change no user made — Stripe's webhook or the plan-state check (grace end, trial end, a scheduled move); no actor (`metadata.source` `stripe` with `stripe_event_id`, or `system` with `change_key`; `change`, `previous` / `current` `{state, plan_public_id}`) — one row per change (P366, P367) |
+| `billing.entitlement_override.set` | `entitlement_override` | A super admin set an organization's entitlement override (WARNING, in the target organization's log; `metadata.key`, `value`, `previous_value` — `null` for a new key, `expires_at`, `reason`) (P270) |
+| `billing.entitlement_override.remove` | `entitlement_override` | A super admin removed an organization's entitlement override (WARNING; `metadata.key`, `value` `null`, `previous_value`) (P270) |
+| `billing.payment_method.delete` | `payment_method` | A card removed from the organization's Stripe customer (WARNING; `metadata.card_brand`, `card_last_digits` — never more of the card) |
+| `billing.payment_method.set_default` | `payment_method` | A card made the default for the customer and the live subscription (WARNING; `metadata.card_brand`, `card_last_digits`) |
 
 ### Notify
 
@@ -100,6 +109,58 @@ through a resolver that sees deleted organizations.
 
 A webhook URL is recorded as its origin only — the path and query can carry the receiver's secret.
 
+### App
+
+| Action | Resource type | When |
+| ------ | ------------- | ---- |
+| `app.channel_connection.connect` | `channel_connection` | A channel connection's login finished — a new connection, or a reconnect of an existing one (`POST /app/social/channel-connections/{provider}/callback`) (`WARNING`, `metadata.channel_connection_public_id`, `metadata.provider`, `metadata.is_reconnect`, `metadata.reconnected_account_count`) — after the commit, best-effort; public ids only, never the token, the code or the state; replaces the launch's `app.instagram_account.connect` |
+| `app.channel_account.connect` | `channel_account` | One account connected by a pick (`POST /app/social/channel-connections/{channel_connection_id}/accounts`) — one row per account the pick connected (`WARNING`, `metadata.channel_account_public_id`, `metadata.channel_connection_public_id`) — after the pick's commit, best-effort |
+| `app.channel_connection.disconnect` | `channel_connection` | A channel connection disconnected (`DELETE /app/social/channel-connections/{channel_connection_id}`) — every account on it revoked and its token erased (`WARNING`, `metadata.channel_connection_public_id`, `metadata.disconnected_account_count`) — after the commit, best-effort |
+| `app.channel_account.disconnect` | `channel_account` | One channel account disconnected (route 8) — revoked, its lanes stopped; the connection's token erased with its last account (`WARNING`, `metadata.channel_account_public_id`, `metadata.old_value` / `metadata.new_value` — `{ connection_status }`) — after the commit, best-effort; replaces the launch's `app.instagram_account.disconnect` |
+| `app.channel_account.pause` | `channel_account` | The owner paused the account's sending (route 9) (`INFO`, `metadata.channel_account_public_id`, `metadata.old_value` / `metadata.new_value` — `{ is_paused }`) |
+| `app.channel_account.resume` | `channel_account` | The owner's pause cleared (route 10) (`INFO`, as pause) |
+| `app.channel_account.activate` | `channel_account` | A "not in your plan" account made active (route 11) (`WARNING`, `metadata.channel_account_public_id`, `metadata.stopped_channel_account_public_id` — the account swapped out, or `null`, `metadata.old_value` / `metadata.new_value` — `{ plan_stop_reason }`) |
+| `app.channel_connection.deauthorize` | `channel_connection` | Meta's deauthorize callback (route 16, `…/channel-connections/meta/deauthorize`) — the app was removed; in this organization the accounts the signed id reached (the account of that id, else every account of that business's connections) were revoked, and a connection's token erased with its last account (`WARNING`, anonymous actor, `metadata.source = 'meta'`, `metadata.match` — `provider_account` or `provider_business`, `metadata.channel_account_public_ids`, `metadata.revoked_channel_connection_public_ids` — on a business match) — one row per organization changed, after its commit, best-effort; none when nothing was left to do; replaces the launch's `app.instagram_account.deauthorize`. With `META_CALLBACK_VERIFY_ENABLED` (fix-dm-engine-hardening R20, CC1) nothing is revoked at the callback: `metadata.match` may also be `provider_user` (the person who made the connection, matched first), the id lists are empty and `metadata.queued_check_count` says how many token checks wait — the paced check revokes only a connection Meta says is invalid; an unmatched id's paced checks of every live connection write no row |
+| `app.channel_connection.data_deletion` | `channel_connection` | Meta's data-deletion callback (route 17) — as the deauthorize, plus the accounts' profiles and stored posts erased in this organization (`WARNING`, anonymous actor, `metadata.source = 'meta'`, `metadata.match`, `metadata.channel_account_public_ids`, `metadata.revoked_channel_connection_public_ids`, `metadata.confirmation_code` — the code Meta got, the request's only record, `metadata.erased_post_count`) — one row per organization changed, after its commit, best-effort; none when nothing was left to do; replaces the launch's `app.instagram_account.data_deletion`. With `META_CALLBACK_VERIFY_ENABLED` (R20, CC2): the checks as the deauthorize, plus `metadata.erased_person_connection_count` — the connections whose Meta person id (`provider_user_id`) the request erased; the business's profiles and posts go only when a check confirms its token invalid |
+| `app.instagram_webhook_event.replayed` | `instagram_webhook_event` | The operator replay of webhook events (`pnpm ops:instagram-webhook:replay`, fix-dm-engine-hardening R15, WH4): this organization's **skipped** events (except `erased` / `unsent`) that still held their masked payload and its **failed** events sent back to intake (never a processed one) (`WARNING`, anonymous actor, `metadata.source = 'operator'`, `metadata.reason`, `metadata.channel_account_public_id`, `metadata.received_from` / `received_to`, `metadata.listed_count`, `metadata.replayed_count`) — one row per run, best-effort |
+| `app.instagram_account_settings.update` | `instagram_account` | Instagram account settings changed (`PATCH /app/social/instagram/accounts/{channel_account_id}/settings`, route 12) (`INFO`, `metadata.channel_account_public_id`, `metadata.changed_fields` — the changed field names, `metadata.old_value` / `metadata.new_value` — those fields' values before and after) — recorded after the change commits, best-effort |
+| `app.contact.delete` | `contact` | A contact's personal data erased at the person's request (`WARNING`, `metadata.contact_public_id` only) — recorded after the erase commits, best-effort |
+| `app.contact.update` | `contact` | The team changed a contact's note or tags (`INFO`, `metadata.contact_public_id` and `changed_fields` — names only, never the note or a tag) — after commit, best-effort (feat-instagram-dm-sending CT10) |
+| `app.contact.automations_pause` | `contact` | The team paused automations for one contact (`WARNING`, `metadata.contact_public_id`; D71) — after commit, best-effort |
+| `app.contact.automations_resume` | `contact` | The team switched that pause off (`WARNING`, `metadata.contact_public_id`) — after commit, best-effort |
+| `app.contact.bulk_action` | `contact` | A bulk tag or pause action on one account's contacts was queued (`INFO`, `metadata.channel_account_public_id`, `action`, `matched_count`) — after the job is queued (CT7) |
+| `app.instagram_message.retry` | `contact` · `automation` | The owner pressed "Retry failed messages" on a contact (route 26) or an automation (route 37) (`INFO`, `metadata.contact_public_id` or `automation_public_id`, `failed_count`, `retried_count`, `not_retryable`, `is_queued`) — counts only (SN18) |
+| `app.automation.create` | `automation` | Automation created — also the frontend's Duplicate (`INFO`, `metadata.automation_public_id`) — recorded after the create commits, best-effort |
+| `app.automation.update` | `automation` | Automation edited or turned on or off (`INFO`, `metadata.automation_public_id`, `metadata.changed_fields` — names only, never values; `expected_updated_at` is not a change) |
+| `app.automation.go_live` | `automation` | Automation went live — every go-live check passed (`INFO`, `metadata.automation_public_id`) — none when it was already live (feat-instagram-dm-sending R13, route 32) |
+| `app.automation.pause` | `automation` | Automation paused (`INFO`, `metadata.automation_public_id`, `metadata.mode` — `keep` or `cancel` for its open runs) — none when it was already paused (R13, route 33) |
+| `app.automation.duplicate` | `automation` | Automation copied as a draft (`INFO`, `metadata.automation_public_id` — the copy, `metadata.source_automation_public_id`) (R13, route 34) |
+| `app.automation.delete` | `automation` | Automation deleted with why (`WARNING`, `metadata.automation_public_id`, `metadata.delete_reason`, `metadata.cancelled_run_count` — the open runs cancelled with it) |
+| `app.automation_backfill.start` | `automation_backfill` | A past-comments read started on a live comment automation (`INFO`, `metadata.automation_backfill_public_id`, `metadata.automation_public_id`, `metadata.days`) — after the start commits, best-effort (feat-instagram-dm-sending R15, route 38) |
+| `app.segment.create` | `segment` | A segment saved on one channel account (`INFO`, `metadata.segment_public_id`, `channel_account_public_id`) — after the create commits, best-effort (feat-instagram-dm-sending BC6) |
+| `app.segment.update` | `segment` | A segment's name or conditions changed (`INFO`, `metadata.segment_public_id`, `changed_fields` — names only); none when nothing changed |
+| `app.instagram_conversation.update` | `instagram_conversation` | The team changed a conversation's state, holder or snooze (route 159, `INFO`, `metadata.instagram_conversation_public_id` and `changed_fields` — names only); none when nothing changed (feat-instagram-inbox R7) |
+| `app.instagram_conversation.take` | `instagram_conversation` | A member took a conversation — the automations wait (route 160, `INFO`, `metadata.instagram_conversation_public_id`); none for a repeat by the same member |
+| `app.instagram_conversation.release` | `instagram_conversation` | A conversation was released — the automations resume (route 161, `INFO`, `metadata.instagram_conversation_public_id`) |
+| `app.instagram_conversation.reply` | `instagram_conversation` | A team member's reply was sent directly (route 165, `INFO`, `metadata.instagram_conversation_public_id`, `instagram_conversation_message_public_id` and `send_status` — never the text); written after the send's result is saved (feat-instagram-inbox R8) |
+| `app.instagram_conversation.note_add` | `instagram_conversation` | A member added an internal note to a conversation (route 168, `INFO`, `metadata.instagram_conversation_public_id` and `instagram_conversation_note_public_id` — never the text) (feat-instagram-inbox R9) |
+| `app.instagram_conversation.note_delete` | `instagram_conversation` | A note was removed — the author's own, or another member's with `contact:delete` (route 169, `INFO`, the conversation's and the note's public ids) |
+| `app.instagram_comment.reply` | `instagram_comment` | The team replied publicly under a comment (route 176, `INFO`, `metadata.channel_account_public_id` and `instagram_comment_public_id` — never the text); none when Instagram may have taken the reply but did not answer — the reply is kept `unconfirmed` and its later settle by the replies reads writes no audit row either (feat-instagram-engage R3; change-instagram-ux-polish R4) |
+| `app.instagram_comment.hide` | `instagram_comment` | A comment hidden on Instagram (route 177, `INFO`, the account's and the comment's public ids); none for a repeat |
+| `app.instagram_comment.unhide` | `instagram_comment` | A hidden comment shown again (route 178, `INFO`, the account's and the comment's public ids); none for a repeat |
+| `app.instagram_comment.delete` | `instagram_comment` | A comment deleted on Instagram and removed from the comment inbox (route 179, `WARNING`, the account's and the comment's public ids) |
+| `app.segment.delete` | `segment` | A segment deleted (soft, `WARNING`, `metadata.segment_public_id`) |
+| `app.saved_reply.create` | `saved_reply` | A saved reply added (route 171, `INFO`, `metadata.saved_reply_public_id` — never the title or text) (feat-instagram-inbox R10) |
+| `app.saved_reply.update` | `saved_reply` | A saved reply's title or text changed (route 173, `INFO`, `metadata.saved_reply_public_id` and `changed_fields` — names only); none when nothing changed |
+| `app.saved_reply.delete` | `saved_reply` | A saved reply deleted for good (route 174, `WARNING`, `metadata.saved_reply_public_id`) |
+| `app.broadcast.create` | `broadcast` | A broadcast draft made on one channel account (`INFO`, `metadata.broadcast_public_id`, `channel_account_public_id`) — after the create commits, best-effort (feat-instagram-dm-sending BC6, ROUTE R22) |
+| `app.broadcast.update` | `broadcast` | A draft's name, audience, messages or button automation changed (`INFO`, `metadata.broadcast_public_id`, `changed_fields` — names only); none when nothing changed |
+| `app.broadcast.send` | `broadcast` | A draft sent — now, at a time or when her chat opens (`INFO`, `metadata.broadcast_public_id`, `mode`) |
+| `app.broadcast.cancel` | `broadcast` | A broadcast cancelled by its owner (`WARNING`, `metadata.broadcast_public_id`, `previous_status`) |
+| `app.broadcast.delete` | `broadcast` | A draft, done or cancelled broadcast deleted (soft, `WARNING`, `metadata.broadcast_public_id`, `status`) |
+
+No Instagram account row ever holds the Instagram token or the authorization code; the contact row never holds an erased value (launch CT12).
+
 ### User
 
 | Action | Resource type | When |
@@ -107,6 +168,7 @@ A webhook URL is recorded as its origin only — the path and query can carry th
 | `user.settings.update` | `user_settings` | User settings changed |
 | `user.settings.analytics_consent.update` | `user_settings` | The person gave an analytics answer while signed in (a receipt — the browser's cookie decides what runs); `metadata` holds the decision, its policy version and when — the proof of consent (launch D85, change-cookie-consent CC2) |
 | `user.self.delete` | `user` | Account deleted by its owner (`WARNING`) |
+| `user.email.confirm` | `user` | The person confirmed their email with the emailed link (`POST /auth/email/confirm`, feat-instagram-dm-sending UN7); the actor is the person the token belonged to |
 | `user.data_export.request` | `user_data_export` | Personal-data export requested |
 | `user.data_export.url_minted` | `user_data_export` | Export download link issued |
 | `user.admin.update` | `user` | A super admin changed a user |
@@ -153,7 +215,7 @@ Every row names exactly one actor:
 | ----- | ----------- | --------- |
 | User | `actorUserPublicId` | `actor_user_id` |
 | Organization API key | `actorApiKeyPublicId` | `actor_api_key_id` |
-| Anonymous — pre-authentication events only (`auth.login_failure`) | `anonymousActor: true` | both actor columns NULL, `metadata.actor_kind = 'anonymous'` |
+| Anonymous — pre-authentication events (`auth.login_failure`) and Meta's signed callbacks (`app.channel_connection.deauthorize`, `.data_deletion` — `metadata.source = 'meta'`) | `anonymousActor: true` | both actor columns NULL, `metadata.actor_kind = 'anonymous'` |
 | System — the DLQ sweeper's automatic retry (`queue.dlq.auto_retried`, written straight to `audit.logs`) | — | both actor columns NULL, `metadata.actor_kind = 'system'` |
 
 `buildAuditActorFields(auth)` picks the user or key field for a request principal. An anonymous row
@@ -164,7 +226,7 @@ Three layers hold the rule. The `AuditActor` type ([`audit.types.ts`](../../../s
 makes an actorless call fail to compile. The outbox CHECK `chk_audit_outbox_actor_present` admits an
 actorless row only when it is declared anonymous. `AuditService.record` logs `audit.record.missingActor`
 at `error` and drops a value that bypassed the type. Before the actor was a type, actorless calls
-compiled and were dropped at runtime — failed logins, password resets, recovery-code uses and API-key
+compiled and were dropped at runtime — failed logins, recovery-code uses and API-key
 permission denials never reached `audit.logs`.
 
 ## Storage & partitioning
@@ -194,7 +256,7 @@ Daily NDJSON export to S3 is documented in [audit-export.md](./audit-export.md).
 ## Tests
 
 - `src/tests/security/infrastructure/mutation-audit.security.test.ts` — login, logout, user settings.
-- `src/domains/auth/__tests__/integration/auth-audit-trail.integration.test.ts` — failed login, password reset, recovery-code login and API-key permission denial, end to end into `audit.logs` (real routes, real drain).
+- `src/domains/auth/__tests__/integration/auth-audit-trail.integration.test.ts` — one entry per sign-in / step-up / removed way (AC-13.13), failed email-code login, recovery-code login and API-key permission denial, end to end into `audit.logs` (real routes, real drain).
 - `src/tests/integration/queue/audit-outbox-drain.integration.test.ts` — the drain: anonymous rows, the actor CHECK, unresolvable actors, concurrent drainers, per-row savepoints.
 - `src/domains/tenancy/__tests__/integration/tenancy-audit-trail.integration.test.ts`, `src/domains/billing/__tests__/integration/billing-audit-trail.integration.test.ts`, `src/domains/notify/__tests__/integration/notify-audit-trail.integration.test.ts` — every organization governance change (membership, invitation, ownership, settings, role permissions, notification policies, API keys, subscriptions, webhooks, organization create and delete) staged with its actor and organization, then drained.
 - `src/domains/audit/__tests__/unit/audit-action-catalog.policy.unit.test.ts` — this catalog and the emitted actions are one set.

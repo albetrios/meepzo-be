@@ -19,13 +19,30 @@ const ALLOWED_IMPORTERS = [
   'src/domains/auth/sub-domains/auth-method/auth-method.service.ts',
   'src/domains/auth/sub-domains/auth-mfa/auth-mfa.service.ts',
   'src/domains/auth/sub-domains/auth-session/auth-session.service.ts',
+  // Trusted devices (R32, AT17): read and written for a person the first factor, the 2FA step or the
+  // signed-in session already proved.
+  'src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.service.ts',
   'src/domains/auth/sub-domains/auth-webauthn/webauthn.service.ts',
   // Admin/system flows resolving actors outside a token scope.
   'src/domains/audit/audit.service.ts',
+  // Meta's Instagram deauthorize / data-deletion callbacks (launch IA18–IA20): each organization is
+  // named by the SECURITY DEFINER resolver for the app-scoped id in Meta's verified signed request.
+  'src/domains/app/sub-domains/channel-connection/channel-connection-meta-callback.service.ts',
+  // The global admin's per-organization plan overrides (plan-gating close, P270): the route's
+  // requireRole(SUPER_ADMIN) proves the caller; the organization is named in the request (and
+  // proved to exist) or resolved by the SECURITY DEFINER resolver from the override's id.
+  'src/domains/billing/sub-domains/entitlement/entitlement.service.ts',
   // Stripe-webhook–driven billing mutations (organization resolved from the Stripe event).
   'src/domains/billing/sub-domains/subscription/subscription.service.ts',
-  // Messaging-webhook ingress (launch D77): the organization resolved from the signed Meta
-  // callback's WhatsApp number / Instagram account (SECURITY DEFINER resolver).
+  // Instagram webhook ingress (routes-final WH3): the organization resolved from the signed Meta
+  // delivery's Instagram account by sub-domain 1's SECURITY DEFINER resolver
+  // (`app.resolve_organization_public_id_for_instagram_user`); the events are stored in its scope.
+  'src/domains/app/sub-domains/instagram-webhook/instagram-webhook.service.ts',
+  // Billing's accounts port (feat-instagram-dm-sending § 8.10, R24): billing passes the organization
+  // it already proved (the caller's signed `org` claim on routes 102, 103, 108) and the channel
+  // account service reads that organization's accounts in its scope. Tenancy's chooser counts port
+  // (feat-instagram-dm-sending UN1, R34) passes the signed-in caller's own user id.
+  'src/domains/app/sub-domains/channel-account/channel-account.service.ts',
   // Notification inbox reads keyed on resolved ids. (The dispatch worker left this ledger: the
   // recipient's public id now travels in its job, so it mints PRINCIPAL_SCOPE.JOB.)
   'src/domains/notify/sub-domains/notification/notification.service.ts',

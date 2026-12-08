@@ -7,6 +7,7 @@ import {
 } from '@/infrastructure/database/pool/organization-rls-checkout-counter.js';
 import errorHandlerMiddleware from '@/shared/middlewares/core/error-handler.middleware.js';
 import overloadGuardMiddleware, {
+  OVERLOAD_SHED_LAST_FACTOR,
   shouldShedRequest,
 } from '@/shared/middlewares/core/overload-guard.middleware.js';
 import {
@@ -75,6 +76,27 @@ describe('overload-guard.middleware', () => {
           }),
         ).toBe(false);
       }
+    });
+
+    it("holds a shed-last route (Meta's webhook, S10) to twice each threshold — the UI sheds first", () => {
+      const overloaded = {
+        ...baseShedOptions,
+        recentEventLoopDelayMs: 300,
+        activeDbCheckouts: 20,
+        oldestConnectionWaitMs: 2_500,
+      };
+      expect(OVERLOAD_SHED_LAST_FACTOR).toBe(2);
+      expect(shouldShedRequest(overloaded)).toBe(true);
+      expect(shouldShedRequest({ ...overloaded, isShedLast: true })).toBe(false);
+      expect(
+        shouldShedRequest({ ...baseShedOptions, isShedLast: true, activeDbCheckouts: 36 }),
+      ).toBe(true);
+      expect(
+        shouldShedRequest({ ...baseShedOptions, isShedLast: true, recentEventLoopDelayMs: 500 }),
+      ).toBe(true);
+      expect(
+        shouldShedRequest({ ...baseShedOptions, isShedLast: true, oldestConnectionWaitMs: 4_000 }),
+      ).toBe(true);
     });
 
     it('does not shed when both signals are below threshold', () => {
@@ -167,10 +189,13 @@ describe('overload-guard.middleware', () => {
         expect(response.statusCode).toBe(503);
         expect(response.headers['retry-after']).toBe('1');
         expect(response.json().error.reason).toBeUndefined();
-        expect(warning).toHaveBeenCalledWith(
-          expect.objectContaining({ reason: 'database_pool_overload' }),
-          'request.service_unavailable',
-        );
+        // One line per shed request, with the internal signal (D56).
+        expect(warning.mock.calls).toEqual([
+          [
+            expect.objectContaining({ reason: 'database_pool_overload' }),
+            'request.service_unavailable',
+          ],
+        ]);
       } finally {
         vi.restoreAllMocks();
         resetOrganizationRlsCheckoutCountForTests();
@@ -196,10 +221,14 @@ describe('overload-guard.middleware', () => {
         const response = await app.inject({ method: 'GET', url: '/x' });
         expect(response.statusCode).toBe(503);
         expect(response.headers['retry-after']).toBe('1');
-        expect(warning).toHaveBeenCalledWith(
-          expect.objectContaining({ reason: 'database_pool_wait_overload' }),
-          'request.service_unavailable',
-        );
+        expect(response.json().error.reason).toBeUndefined();
+        // One line per shed request, with the internal signal (D56).
+        expect(warning.mock.calls).toEqual([
+          [
+            expect.objectContaining({ reason: 'database_pool_wait_overload' }),
+            'request.service_unavailable',
+          ],
+        ]);
       } finally {
         vi.restoreAllMocks();
         resetOrganizationRlsCheckoutCountForTests();
@@ -227,10 +256,13 @@ describe('overload-guard.middleware', () => {
         expect(response.statusCode).toBe(503);
         expect(response.headers['retry-after']).toBe('1');
         expect(response.json().error.reason).toBeUndefined();
-        expect(warning).toHaveBeenCalledWith(
-          expect.objectContaining({ reason: 'event_loop_overload' }),
-          'request.service_unavailable',
-        );
+        // One line per shed request, with the internal signal (D56).
+        expect(warning.mock.calls).toEqual([
+          [
+            expect.objectContaining({ reason: 'event_loop_overload' }),
+            'request.service_unavailable',
+          ],
+        ]);
       } finally {
         vi.restoreAllMocks();
         await app.close();

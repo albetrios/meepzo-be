@@ -10,7 +10,8 @@
  * migration is narrowed here (`unitLevel`): it selects the unit tests that read migrations, since
  * only the database tests see it through the schema, and CI runs those. A changed test also selects
  * the policies that read every test's source, and those run first and alone ({@link prePushRuns}).
- * CI still runs every suite.
+ * CI still runs every suite. A fast lane already green on a tree the push's later changes cannot
+ * reach (a green-run stamp, `tooling/vitest/test-stamp.util.ts`) is reused instead of rerun.
  *
  * Proven before it became the default (18 Oct 2026): eight planted breaks, one at a time, each
  * against the full unit project — every failing test was in the selection (0 misses), after the
@@ -20,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { changedSince, resolveBase } from '@tooling/setup/common/git-environment.js';
+import { findReusableCheck, mergeBase } from '@tooling/vitest/test-stamp.util.js';
 import {
   selectTests,
   TEST_SOURCE_POLICIES,
@@ -73,6 +75,18 @@ function main(): void {
       selectTests({ changedFiles: changedSince({ base }), repositoryRoot, unitLevel: true }),
   });
   console.log(`Pre-push unit tests: ${plan.run} — ${plan.reason}`);
+  if (plan.run !== 'none') {
+    // A fast lane already green on a tree this push's later changes cannot reach (rule T-4).
+    const reuse = findReusableCheck({
+      cwd: repositoryRoot,
+      check: 'tests:fast',
+      base: mergeBase({ cwd: repositoryRoot, ref: base }),
+      needsFull: plan.run === 'all',
+      files: plan.files,
+    });
+    console.log(`Pre-push unit tests: ${reuse.reused ? 'reused' : 'run'} — ${reuse.why}`);
+    if (reuse.reused) return;
+  }
   for (const args of prePushRuns(plan)) {
     const status = spawnSync('pnpm', args, { cwd: repositoryRoot, stdio: 'inherit' }).status ?? 1;
     if (status !== 0) {

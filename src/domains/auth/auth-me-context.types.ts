@@ -13,6 +13,11 @@ export interface AuthMeContextData {
   activeOrganization: OrganizationOutput | null;
   /** The active organization's plan access (owner decision D3); `null` without an active organization. */
   planAccess: PlanAccess | null;
+  /**
+   * The active organization's not-revoked channel accounts (feat-instagram-dm-sending BL16, billing's
+   * accounts port); `null` without an active organization.
+   */
+  channelAccountsCount: number | null;
   /** The caller's membership in the active organization (`mem_…`); `null` without one (N10). */
   membershipId: string | null;
   myPermissions: string[];
@@ -26,11 +31,17 @@ export interface AuthMeContextData {
 /** The active organization in `GET /api/v1/auth/me/context`: the organization plus its plan access. */
 export type AuthMeContextActiveOrganizationOutput = OrganizationOutput & {
   /**
-   * Whether the organization may still write under the app routes (owner decision D3): `active`, `grace`
-   * (unpaid, writes allowed until `grace_ends_at`) or `read_only` (unpaid since `grace_ends_at`;
-   * every write under `/api/v1/app/` answers 403 `organization_read_only`).
+   * Whether the organization may still write under the app routes (owner decision D3, BL3): `active`
+   * (Free never ends), `grace` (a lapsed paid plan, writes allowed until `grace_ends_at`) or
+   * `read_only` (a lapsed or cancelled paid plan since `grace_ends_at`;
+   * go-live and the broadcast send answer 403 `organization_read_only`, P10).
    */
   plan_access: PlanAccessOutput;
+  /**
+   * How many not-revoked channel accounts the organization has (feat-instagram-dm-sending BL16) — the
+   * "being set up" notice of the billing screen.
+   */
+  channel_accounts_count: number;
 };
 
 /** Public response body for `GET /api/v1/auth/me/context`. */

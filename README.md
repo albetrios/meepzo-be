@@ -17,7 +17,7 @@
 ## ✨ Features
 
 - **Multi-tenancy** — organization-scoped data with Postgres RLS as defense-in-depth
-- **Authentication** — passwords (argon2id), email verification codes, OAuth, MFA (TOTP), WebAuthn, RS256 JWT
+- **Authentication** — no passwords: email verification codes, OAuth, MFA (TOTP), WebAuthn, RS256 JWT
 - **Billing** — Stripe-backed plans and subscriptions with webhook reconciliation
 - **Notifications** — in-app, email (Resend), and outbound webhooks via transactional outbox
 - **Audit** — append-only audit log for security- and governance-relevant actions
@@ -33,7 +33,7 @@
 | --- | --- |
 | **Runtime / HTTP** | [Node.js 24](https://nodejs.org/), [Fastify 5](https://fastify.dev), [Zod 4](https://zod.dev) |
 | **Data / Queue** | [Drizzle 0.45](https://orm.drizzle.team), [Postgres](https://www.postgresql.org/), [ioredis 6](https://github.com/redis/ioredis), [BullMQ 6](https://docs.bullmq.io) |
-| **Auth / Security** | [jose 6](https://github.com/panva/jose), [argon2id](https://github.com/ranisalt/node-argon2), [otplib](https://github.com/yeojz/otplib), [@simplewebauthn/server](https://simplewebauthn.dev) |
+| **Auth / Security** | [jose 6](https://github.com/panva/jose), [otplib](https://github.com/yeojz/otplib), [@simplewebauthn/server](https://simplewebauthn.dev) |
 | **Integrations** | [Stripe 23](https://stripe.com), [Resend 6](https://resend.com), AWS SDK v3 S3 |
 | **Observability** | [Pino 10](https://getpino.io), [Sentry 11](https://sentry.io), [OpenTelemetry API](https://opentelemetry.io) (trace context across queued jobs, under Sentry), [@prometheus-io/client](https://github.com/prometheus/client_js) |
 | **Testing / Tooling** | [Vitest 5](https://vitest.dev), [k6](https://k6.io), [Toxiproxy](https://github.com/Shopify/toxiproxy), [Biome](https://biomejs.dev), [pnpm 12](https://pnpm.io), [Husky](https://typicode.github.io/husky/) |

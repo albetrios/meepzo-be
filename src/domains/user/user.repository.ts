@@ -106,7 +106,7 @@ export class UserRepository {
   }
 
   /**
-   * Resolves a user by email for the pre-session authentication phase (login, forgot-password,
+   * Resolves a user by email for the pre-session authentication phase (email-code login,
    * webauthn auth-options, OAuth find-or-create). Goes through the `auth.resolve_user_*` SECURITY
    * DEFINER resolver because `auth.users` is FORCE RLS and no `app.current_user_public_id` is set yet — a
    * plain SELECT would resolve the owner policy to NULL and return zero rows, rejecting every login.
@@ -121,7 +121,7 @@ export class UserRepository {
 
   /**
    * Resolves a user by internal id for the pre-session token-consume flows (email-code login,
-   * password reset, email verify) and session refresh — same FORCE RLS rationale as
+   * email verify) and session refresh — same FORCE RLS rationale as
    * {@link UserRepository.findByEmail}. Mirrors the historical no-`deleted_at`-filter behaviour.
    */
   async findById(identifier: number): Promise<UserRow | null> {
@@ -132,36 +132,16 @@ export class UserRepository {
     return rows[0] ? mapResolverRowToUserRow(rows[0]) : null;
   }
 
+  /**
+   * PASSWORD-ROUTES-DISABLED: stores a new Argon2id `password_hash` and stamps
+   * `last_password_change_at` (the password reset and change routes, registered only when
+   * `PASSWORD_ROUTES_ENABLED` is true). Caller runs inside the owner's `withAppDatabaseContext`.
+   */
   async updatePassword(publicId: string, passwordHash: string) {
     const rows = await getRequestDatabase()
       .update(users)
       .set({
         password_hash: passwordHash,
-        last_password_change_at: new Date(),
-        updated_at: databaseNowTimestamp,
-      })
-      .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
-      .returning();
-    return rows[0] ?? null;
-  }
-
-  /**
-   * Sets `users.password_hash = NULL` for the given user (sec-r5-auth-session-info-1).
-   *
-   * @remarks
-   * Called by {@link AuthMethodService.delete} when revoking a PASSWORD auth_method
-   * row so the user-facing "I removed my password" view matches the auth view
-   * (`POST /auth/login` no longer authenticates with the previous credential).
-   * Pre-fix, removing the PASSWORD auth-method only flipped `auth_methods.revoked_at`
-   * but left the stale hash on `auth.users`, so the credential remained valid.
-   * Caller MUST be inside `withAppDatabaseContext (user scope)` so the FORCE-RLS owner-access
-   * policy is satisfied.
-   */
-  async clearPasswordHash(publicId: string) {
-    const rows = await getRequestDatabase()
-      .update(users)
-      .set({
-        password_hash: null,
         last_password_change_at: new Date(),
         updated_at: databaseNowTimestamp,
       })
@@ -226,6 +206,8 @@ export class UserRepository {
       first_name?: string | null;
       last_name?: string | null;
       job_title?: string | null;
+      instagram_handle?: string | null;
+      goal?: string | null;
       avatar_url?: string | null;
       presence?: UserPresence;
     },
@@ -386,6 +368,10 @@ export class UserRepository {
     return rows.length > 0;
   }
 
+  /**
+   * PASSWORD-ROUTES-DISABLED: sets the password-login failure counter and lock window (cleared by a
+   * correct password or a reset). Reached only through the password routes (`PASSWORD_ROUTES_ENABLED`).
+   */
   async updateLoginAttempt(
     publicId: string,
     failedLoginCount: number,
@@ -404,11 +390,11 @@ export class UserRepository {
   }
 
   /**
-   * Atomically record one failed login: increment `failed_login_count` in SQL
-   * (`count + 1`, never a read-modify-write) and, in the same statement, set the
-   * lockout window once the new count reaches `maxAttempts`. Computing both from
-   * the live row value eliminates the lost-update race where two simultaneous
-   * failures each read the same stale count and write back the same `+1`.
+   * PASSWORD-ROUTES-DISABLED: atomically record one failed password login — increment
+   * `failed_login_count` in SQL (`count + 1`, never a read-modify-write) and, in the same statement,
+   * set the lockout window once the new count reaches `maxAttempts`. Computing both from the live
+   * row value eliminates the lost-update race where two simultaneous failures each read the same
+   * stale count and write back the same `+1`.
    */
   async incrementFailedLoginAttempt(
     publicId: string,
@@ -417,8 +403,6 @@ export class UserRepository {
     const rows = await getRequestDatabase()
       .update(users)
       .set({
-        // COALESCE keeps the +1 null-safe (the column is NOT NULL today, but this preserves the
-        // old `(count ?? 0) + 1` intent and is correct regardless of the row's prior value).
         failed_login_count: sql`COALESCE(${users.failed_login_count}, 0) + 1`,
         account_locked_until: sql`CASE
           WHEN COALESCE(${users.failed_login_count}, 0) + 1 >= ${options.maxAttempts}

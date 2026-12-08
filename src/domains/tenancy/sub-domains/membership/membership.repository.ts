@@ -8,7 +8,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  ne,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -118,6 +117,16 @@ export interface MembershipRoleSummaryRow {
   name: string;
   tone: string;
   is_system: boolean;
+}
+
+/**
+ * One line of {@link MembershipRepository.countLiveByMainRole}: a role that is some live member's
+ * main role, and how many live members hold it as their main role.
+ */
+export interface MembershipMainRoleCountRow {
+  role_public_id: string;
+  name: string;
+  count: number;
 }
 
 /** Raw live-invitation reference from {@link MembershipRepository.resolveLiveInvitationsByMembershipIds}. */
@@ -359,6 +368,24 @@ export class MembershipRepository {
   }
 
   /**
+   * The internal user ids of every ACTIVE, not removed member of the organization — the "every
+   * member" notification recipients (feat-instagram-dm-sending UN2).
+   */
+  async findActiveUserIds(organization_id: number): Promise<number[]> {
+    const rows = await getRequestDatabase()
+      .select({ user_id: memberships.user_id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.organization_id, organization_id),
+          eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
+          isNull(memberships.deleted_at),
+        ),
+      );
+    return rows.map((row) => row.user_id);
+  }
+
+  /**
    * Returns the internal user ids of every ACTIVE member of an organization whose (non-deleted)
    * role grants the given permission code — e.g. all `membership:create` holders, for the
    * invite-accepted notification fan-out.
@@ -462,6 +489,43 @@ export class MembershipRepository {
   }
 
   /**
+   * The members list's header counts (feat-instagram-dm-sending TN9, route 116): live members
+   * (`invited`, `active`, `suspended` — not ended) grouped by their **main** role, whatever the
+   * list's filters.
+   *
+   * @remarks
+   * One grouped query beside the page query. Ordered with the organization owner's main role first
+   * (the Owner role — a role is never recognised by its name), then by the role's `created_at` and
+   * id, so the system roles keep their provisioning order. Bounded by the organization's roles.
+   */
+  async countLiveByMainRole(organization_id: number): Promise<MembershipMainRoleCountRow[]> {
+    const ownerMainRole = sql`(
+      SELECT owner_membership.role_id FROM ${memberships} AS owner_membership
+      JOIN ${organizations} ON ${organizations.id} = owner_membership.organization_id
+      WHERE owner_membership.organization_id = ${organization_id}
+        AND owner_membership.user_id = ${organizations.owner_user_id}
+        AND owner_membership.deleted_at IS NULL
+      LIMIT 1
+    )`;
+    const rows = await getRequestDatabase()
+      .select({
+        role_public_id: roles.public_id,
+        name: roles.name,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(memberships)
+      .innerJoin(roles, eq(roles.id, memberships.role_id))
+      .where(and(eq(memberships.organization_id, organization_id), isNull(memberships.deleted_at)))
+      .groupBy(roles.id, roles.public_id, roles.name, roles.created_at)
+      .orderBy(
+        sql`CASE WHEN ${roles.id} = ${ownerMainRole} THEN 0 ELSE 1 END`,
+        asc(roles.created_at),
+        asc(roles.id),
+      );
+    return rows.map((row) => ({ ...row, count: Number(row.count) }));
+  }
+
+  /**
    * Counts the seat-occupying memberships in an organization (REQ-4).
    *
    * @remarks
@@ -484,53 +548,6 @@ export class MembershipRepository {
         ),
       );
     return rows[0]?.count ?? 0;
-  }
-
-  /**
-   * F2: suspends up to `suspend_count` non-owner ACTIVE members, most-recently-joined first.
-   *
-   * @remarks
-   * - **Algorithm:** selects the candidate ids (`ACTIVE`, not the owner, not soft-deleted) ordered
-   *   by `joined_at DESC` and capped at `suspend_count`, then flips them to `SUSPENDED` in one
-   *   `UPDATE … WHERE id IN (…)`. Two steps (select then update) avoid a self-referential update
-   *   subquery and let the caller log exactly how many were suspended.
-   * - **Failure modes:** none beyond the underlying queries; runs inside the caller's organization
-   *   DB context (RLS-scoped) and transaction.
-   * - **Side effects:** writes `status = 'suspended'` (a suspended seat is not counted toward the
-   *   cap, so this lowers the org's seat usage). Returns the suspended membership rows (empty when
-   *   no non-owner ACTIVE members remain — e.g. an owner-only organization that can't shrink
-   *   further) so the caller can emit their events and purge each member's permission cache.
-   */
-  async suspendExcessActiveMembers(options: {
-    organization_id: number;
-    owner_user_id: number;
-    suspend_count: number;
-  }): Promise<MembershipRow[]> {
-    if (options.suspend_count <= 0) return [];
-    const candidates = await getRequestDatabase()
-      .select({ id: memberships.id, user_id: memberships.user_id })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.organization_id, options.organization_id),
-          eq(memberships.status, MEMBERSHIP_STATUS.ACTIVE),
-          ne(memberships.user_id, options.owner_user_id),
-          isNull(memberships.deleted_at),
-        ),
-      )
-      .orderBy(desc(memberships.joined_at))
-      .limit(options.suspend_count);
-    if (candidates.length === 0) return [];
-    return getRequestDatabase()
-      .update(memberships)
-      .set({ status: MEMBERSHIP_STATUS.SUSPENDED, updated_at: new Date() })
-      .where(
-        inArray(
-          memberships.id,
-          candidates.map((candidate) => candidate.id),
-        ),
-      )
-      .returning();
   }
 
   async findByUserAndOrganization(

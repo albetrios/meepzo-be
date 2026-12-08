@@ -1,0 +1,13 @@
+# Acceptance — fix-late-inbound-reopen-2026-12-08-oqgj
+
+Brief mode: each item is a `BRIEF.md` acceptance criterion. Result and Evidence are filled at Close (AC-1–AC-5) and
+at step 8 (AC-6). There is no re-test on the real Instagram account: the final proof is AC-6 (P-D7).
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 — an inbound message older than the conversation's newest message (a team reply after it) leaves the state `waiting_on_contact`, is stored in the thread, and adds 1 unread; red today, green with the fix | `intake-files/BRIEF.md` (Acceptance, item 1) | pass | `instagram-conversation-message-change.db.unit.test.ts` › "leaves a conversation answered after it waiting on her — stored, unread + 1 (AC-1)": red on the old code (`state` `waiting_on_us`), green with the fix ([AS-BUILT](../AS-BUILT.md) › R1, R2) |
+| AC-2 — an older inbound message leaves a `closed` conversation closed; red today, green with the fix | `intake-files/BRIEF.md` (item 2) | pass | › "leaves a closed conversation closed (AC-2)": red on the old code, green with the fix (R1, R2) |
+| AC-3 — an older inbound message keeps a snoozed conversation's `snoozed_until`; red today, green with the fix | `intake-files/BRIEF.md` (item 3) | pass | › "keeps a snoozed conversation snoozed (AC-3)": red on the old code (`snoozed_until` null), green with the fix (R1, R2) |
+| AC-4 — a newer (or same-time) inbound message still moves the conversation to `waiting_on_us`, clears the snooze and adds 1 unread | `intake-files/BRIEF.md` (item 4) | pass | › "a newer / same-time message still waits on us … (AC-4)" (`it.each`): green before and after (R1, R2) |
+| AC-5 — a first message still creates the conversation as `waiting_on_us` | `intake-files/BRIEF.md` (item 5) | pass | › "a first message creates her conversation waiting on us (AC-5)": green before and after (R1, R2) |
+| AC-6 — step 8: a replayed late webhook event through the running API + worker leaves the database at the expected values (`waiting_on_contact`, unread + 1, the message stored) | `intake-files/BRIEF.md` (item 6) | partial (user OK, P-D16) | Step 8 on the frozen code: the bug test and the webhook intake processor db-unit green (2 files, 46 passed). Live replay: a signed `messages` webhook (message time 5 min before a team reply, `m_step8_replay_1796709278131`) → the running API answered `200` and stored the event with its late `occurred_at`; the running local worker never took it (still `received`, 0 attempts — as the bulk seed's 30 `received` events), so the live worker leg is unproven; the same leg is proven in-process by the intake processor test ([AS-BUILT](../AS-BUILT.md) › R5) |

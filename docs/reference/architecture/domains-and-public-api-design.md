@@ -46,15 +46,16 @@ src/domains/<domain>/              # domain = DB schema
 | Domain (folder) | Sub-domains (folders)                                                                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **audit**       | (single domain, no sub-domains)                                                                                                                                                 |
-| **auth**        | auth-method (email verification-code, oauth; verification-token nested persistence module), auth-session, auth-mfa, auth-mfa-session (Redis MFA challenge-ticket store), auth-webauthn        |
+| **auth**        | auth-method (email verification-code, oauth; verification-token nested persistence module), auth-session, auth-mfa, auth-mfa-session (Redis MFA challenge-ticket store), auth-webauthn, auth-trusted-device (the 30-day trusted-device store, no routes) |
 | **user**        | user-settings, user-notification-preferences, user-data-export, user-bug-report                                                                                                 |
 | **tenancy**     | organization (organization-settings, organization-notification-policy, organization-api-key), membership (membership-invitation, membership-additional-roles), member-roles (member-role-permission), permission |
-| **billing**     | plan, subscription, stripe-webhook                                                                                                                                              |
+| **billing**     | plan, subscription, stripe-webhook, entitlement (the plan's features and limits, overrides, the plan refusal)                                                                   |
 | **notify**      | notification, webhook (webhook-event, webhook-delivery)                                                                                                                          |
 | **upload**      | (single domain, no sub-domains)                                                                                                                                                 |
+| **app**         | channel-connection, channel-account, instagram-account (instagram-account-settings, instagram-media, instagram-comment, instagram-mention, instagram-insight), instagram-analytics, contact, automation, broadcast, instagram-conversation, saved-reply, instagram-webhook, instagram-sending — the full map with each folder's tables, routes and workers: [`src/domains/CLAUDE.md`](../../../src/domains/CLAUDE.md#domain-and-sub-domain-mapping) |
 
 - **Code:** `src/domains/auth/sub-domains/auth-method/`, `src/domains/tenancy/sub-domains/organization/`, etc. Use `.cursor/skills/be-domain-generator/SKILL.md` and **CLAUDE.md** when adding or extending sub-domains.
-- **DB:** Schemas `auth`, `tenancy`, `billing`, `notify`, `audit`, `upload` in Postgres (same names as domain folders; the `user` domain has no dedicated schema — its `users` table lives in `auth`).
+- **DB:** Schemas `auth`, `tenancy`, `billing`, `notify`, `audit`, `upload`, `app` in Postgres (same names as domain folders; the `user` domain has no dedicated schema — its `users` table lives in `auth`).
 
 ### 1.3 Sub-domain nesting (sub-domains may contain sub-domains)
 
@@ -262,7 +263,7 @@ Domain folder = DB schema; each **sub-domain** is a folder with its own controll
 
 ### 4.1 auth — sub-domain: users
 
-- **Path:** `src/domains/auth/` (controller, service, repos; sub-domains: auth-method, auth-session, auth-mfa, auth-mfa-session, auth-webauthn).
+- **Path:** `src/domains/auth/` (controller, service, repos; sub-domains: auth-method, auth-session, auth-mfa, auth-mfa-session, auth-webauthn, auth-trusted-device).
 - **Routes:** Auth flows `POST /api/v1/auth/login`, `logout`, `email verification-code`, `oauth/:provider`; under `/auth/me`: `GET|POST|DELETE /api/v1/auth/me/auth-methods`, `GET /api/v1/auth/me/sessions`, `DELETE /api/v1/auth/me/sessions/:session_id`. The current user and their profile sub-resources belong to the **user** domain, not auth: `GET|PATCH|DELETE /api/v1/users/me`, `GET|PATCH /api/v1/users/me/settings`, `GET|PUT /api/v1/users/me/notification-preferences`.
 - **Self-service MFA / WebAuthn (authenticated, under `/auth/me/`):** managing a user's own second factor is a self-service operation and lives under `/auth/me/`: `GET /api/v1/auth/me/mfa`, `DELETE /api/v1/auth/me/mfa/:mfa_method_id`, `POST /api/v1/auth/me/mfa/enroll`, `POST /api/v1/auth/me/mfa/enroll/confirm`, `POST /api/v1/auth/me/mfa/verify`, `POST /api/v1/auth/me/webauthn/register/options`, `POST /api/v1/auth/me/webauthn/register/verify`. MFA-method ids use the `am_` (auth-method) prefix — `mfa_method_id` validates `^am_[a-z0-9]{21}$`.
 - **Public login-flow second factor (unauthenticated):** the routes used **during login**, before a session exists, stay at the top level: `POST /api/v1/auth/mfa/login`, `POST /api/v1/auth/webauthn/authenticate/options`, `POST /api/v1/auth/webauthn/authenticate/verify`. The old `/auth/mfa*` (non-login) paths now return 404 — there are no deprecation aliases (pre-first-release).
@@ -291,7 +292,7 @@ An organization has an immutable `type` — `PERSONAL` (single-owner workspace) 
 
 - **No `capabilities` object** — the organization `type` (`PERSONAL` / `TEAM`) is the sole signal. A client gates a team-only action on `type === 'TEAM'` **and** the caller's permission (e.g. `subscription:manage`); permissions/roles govern what the caller may do, separately. (A redundant type-derived `capabilities` object was removed; reintroduce a purpose-built `features`/`entitlements` object only if availability ever stops being purely type-derived.)
 - **The team-only routes** are the ones marked `team` in the `O` column of [`docs/routes.txt`](../../routes.txt) — organization deletion, transfer of ownership, adding and restoring members, creating roles and the billing writes. Each route with the guard it uses: **[route-consistency-and-organization-model.md §1.2](../api/route-consistency-and-organization-model.md#12-the-team-only-routes-and-the-assertteamorganization-backstop)**.
-- **Backstop guard** — `assertTeamOrganization({ organization, capability })` (capability buckets `MEMBERS | ROLES | MUTATION | BILLING`) is the single point of enforcement shared by those routes. It returns 422 (not 409) because the organization `type` is immutable, so an identical retry can never succeed. See **[response-codes.md](../api/response-codes.md)** (`409 vs 422`) and **[route-consistency-and-organization-model.md](../api/route-consistency-and-organization-model.md)**.
+- **Backstop guard** — `assertTeamOrganization({ organization, capability })` (capability buckets `MEMBERS | ROLES | MUTATION | BILLING | INSTAGRAM`) is the single point of enforcement shared by those routes. It returns 422 (not 409) because the organization `type` is immutable, so an identical retry can never succeed. See **[response-codes.md](../api/response-codes.md)** (`409 vs 422`) and **[route-consistency-and-organization-model.md](../api/route-consistency-and-organization-model.md)**.
 
 ### 4.3 billing — sub-domains: plans, subscriptions
 
@@ -318,7 +319,7 @@ An organization has an immutable `type` — `PERSONAL` (single-owner workspace) 
 - **Body field casing:** Request body and response body property keys are **snake_case** (`file_name`, `created_at`, `avatar_key`) — matching the DB columns and the `meta`/`pagination` envelope; the single external identifier is `id`. Validation `error.errors[].field` values are snake_case too. Internal TypeScript identifiers may stay camelCase. Verbatim third-party / browser-native payloads (Stripe webhooks, OAuth, WebAuthn W3C JSON) and JWT claims are the only exceptions. Enforced by `src/tests/unit/api/snake-case-body-keys.policy.unit.test.ts`.
 - **API prefix:** `/api/v1/`.
 - **Request ID:** Every response (success and error) includes `meta.request_id` (UUID).
-- **Drizzle:** snake_case columns; DB schema names auth, tenancy, billing, notify, audit, upload (match domain folder names).
+- **Drizzle:** snake_case columns; DB schema names auth, tenancy, billing, notify, audit, upload, app (match domain folder names).
 - **JWT:** `sub` = user `public_id` for consistency.
 - **Env files:** Root only — `.env` at project root (local, never committed); `.env.example` at root (committed). No `env/` directory.
 
@@ -370,9 +371,7 @@ All 19 phases from the Consolidated Master Plan (Domain API Upgrade + CI/CD + en
 ### Phase 3 — Security hardening
 
 - [x] JWT: RS256 only, 15-min access token expiry, issuer + audience claims
-- [x] Argon2id password hashing (`src/shared/utils/security/password.util.ts`) — Argon2id only
-- [x] NIST 12-character minimum password length enforced in DTOs (ResetPasswordDto, ChangePasswordDto)
-- [x] Account lockout after 10 failed attempts (30-min window)
+- [x] ~~Argon2id password hashing, 12-character minimum, account lockout after 10 failed attempts~~ — superseded: passwords removed (feat-instagram-dm-sending P84); sign-in is email code (5 tries per code, 20 wrong a day), Google / Apple, or a passkey
 - [x] `.strict()` on all 17 DTO files to reject unknown fields
 - [x] `maxLength` on all string fields across DTOs
 - [x] Helmet middleware with explicit CSP directives

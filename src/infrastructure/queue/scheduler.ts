@@ -14,6 +14,15 @@ import {
   AUDIT_OUTBOX_DRAIN_QUEUE_NAME,
   DEFAULT_AUDIT_OUTBOX_DRAIN_CRON,
 } from '@/domains/audit/workers/audit-outbox-drain.constants.js';
+import { NOTIFICATION_WEEKLY_SUMMARY_SWEEP_JOB_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-weekly-summary.constants.js';
+import { NOTIFICATION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
+import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
+import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
+import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
+import {
+  HEALTH_EVALUATION_SWEEP_CRON,
+  HEALTH_EVALUATION_SWEEP_JOB_NAME,
+} from '@/domains/app/sub-domains/health-problem/queues/health-evaluation.job.schema.js';
 import { NOTIFICATION_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-retention.constants.js';
 import { SESSION_CLEANUP_QUEUE_NAME } from '@/domains/auth/sub-domains/auth-session/workers/session-cleanup.constants.js';
 import { WEBHOOK_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/workers/webhook-tombstone-retention.constants.js';
@@ -41,28 +50,116 @@ import {
 import { STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-reclaim.constants.js';
 import { SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME } from '@/domains/billing/sub-domains/subscription/workers/subscription-seat-reconcile.constants.js';
 import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
+import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
+import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
+import {
+  SUBSCRIPTION_PLAN_STATE_CHECK_CRON,
+  SUBSCRIPTION_PLAN_STATE_CHECK_SWEEP_JOB_NAME,
+} from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.constants.js';
+import {
+  INSTAGRAM_CANARY_PASS_CRON,
+  INSTAGRAM_CANARY_PASS_JOB_NAME,
+  INSTAGRAM_REPAIR_MONTH_WAKE_CRON,
+  INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME,
+  INSTAGRAM_REPAIR_PLAN_STOPS_CRON,
+  INSTAGRAM_REPAIR_PLAN_STOPS_JOB_NAME,
+  INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+} from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.constants.js';
+import {
+  INSTAGRAM_WATCH_LIVE_CHECK_CRON,
+  INSTAGRAM_WATCH_LIVE_CHECK_JOB_NAME,
+  INSTAGRAM_WATCH_OUTAGE_CHECK_EVERY_MILLISECONDS,
+  INSTAGRAM_WATCH_OUTAGE_CHECK_JOB_NAME,
+  INSTAGRAM_WATCH_WAITING_ESTIMATE_CRON,
+  INSTAGRAM_WATCH_WAITING_ESTIMATE_JOB_NAME,
+} from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-watch.constants.js';
 import { WEBHOOK_DELIVERY_RECLAIM_QUEUE_NAME } from '@/domains/notify/sub-domains/webhook/webhook-delivery/workers/webhook-delivery-reclaim.constants.js';
 import { USER_DATA_EXPORT_QUEUE_NAME } from '@/domains/user/sub-domains/user-data-export/queues/user-data-export.queue.js';
 import { USER_DATA_EXPORT_RECLAIM_JOB_NAME } from '@/domains/user/sub-domains/user-data-export/workers/user-data-export-reclaim.constants.js';
 import { STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-catchup.constants.js';
 import { STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-retention.constants.js';
 import { AUDIT_EXPORT_QUEUE_NAME } from '@/domains/audit/workers/audit-export.constants.js';
+import { CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME } from '@/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.js';
+import { CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME } from '@/domains/app/sub-domains/channel-connection/channel-connection-check.constants.js';
+import {
+  CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME,
+  INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
+} from '@/domains/app/sub-domains/channel-connection/workers/channel-connection-token-check.constants.js';
+import {
+  APP_PARTITION_UPKEEP_DROP_JOB_NAME,
+  APP_PARTITION_UPKEEP_MAKE_JOB_NAME,
+  APP_PARTITION_UPKEEP_QUEUE_NAME,
+} from '@/domains/app/workers/app-partition-upkeep.constants.js';
+import { APP_TABLE_CLEAN_UP_JOB_NAME } from '@/domains/app/workers/app-table-clean-up.constants.js';
+import { INSTAGRAM_WEBHOOK_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
+import { INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-reclaim.constants.js';
+import { INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.constants.js';
+import { INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/instagram-account/instagram-insight/workers/instagram-insight-snapshot.constants.js';
+import { AUTOMATION_RUN_WAIT_EXPIRY_QUEUE_NAME } from '@/domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.constants.js';
+import { AUTOMATION_TOMBSTONE_RETENTION_QUEUE_NAME } from '@/domains/app/sub-domains/automation/workers/automation-tombstone-retention.constants.js';
+import { AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME } from '@/domains/app/sub-domains/automation/workers/automation-next-post-linking.constants.js';
+import { AUTOMATION_BACKFILL_WATCH_JOB_NAME } from '@/domains/app/sub-domains/automation/automation-backfill/workers/automation-backfill-watch.constants.js';
+import {
+  instagramSendRepairDutyCron,
+  INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES,
+} from '@/domains/app/sub-domains/instagram-sending/workers/instagram-send-repair-duties.processor.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { env } from '@/shared/config/env.config.js';
 
 /**
  * One row in the canonical scheduler registry: maps a BullMQ queue to its stable
- * `schedulerId` (used by BullMQ for upsert deduplication), the cron-driven job name, and
- * the cron pattern. The optional `timezone` is forwarded to BullMQ as `tz` and is sourced
- * from `SCHEDULER_TIMEZONE` so all scheduled runs agree on a wall clock.
+ * `schedulerId` (used by BullMQ for upsert deduplication), the job name, and how it repeats —
+ * exactly one of a cron pattern or a fixed interval in milliseconds (feat-instagram-dm-sending
+ * SNC5: the 10-second outage watch; {@link resolveScheduledJobRepeat} refuses both or neither).
+ * The optional `timezone` is forwarded to BullMQ as `tz` (cron only) and is sourced from
+ * `SCHEDULER_TIMEZONE` so all scheduled runs agree on a wall clock.
  */
 export interface ScheduledJob {
   queueName: string;
   schedulerId: string;
   jobName: string;
-  cronPattern: string;
-  /** Passed to BullMQ as `tz` when set. */
+  /**
+   * A cron pattern — five fields, or six with a leading seconds field (the repair duties' start
+   * offsets) — or set {@link ScheduledJob.everyMilliseconds}.
+   */
+  cronPattern?: string;
+  /** A fixed repeat interval in milliseconds, for a cadence under a minute (SNC5). */
+  everyMilliseconds?: number;
+  /** Passed to BullMQ as `tz` when set (cron only). */
   timezone?: string;
+}
+
+/**
+ * The BullMQ repeat options of one scheduled job: `{ pattern, tz? }` for a cron, `{ every }` for
+ * an interval (feat-instagram-dm-sending SNC5).
+ *
+ * @remarks
+ * - **Algorithm:** exactly one of `cronPattern` / `everyMilliseconds` must be set; an interval
+ *   must be a whole number of milliseconds of at least 1,000.
+ * - **Failure modes:** throws on both, neither or a bad interval — a registry bug, caught by the
+ *   scheduler unit test before it ships.
+ * - **Side effects:** none.
+ */
+export function resolveScheduledJobRepeat(
+  job: ScheduledJob,
+): { pattern: string; tz?: string } | { every: number } {
+  const hasCron = job.cronPattern !== undefined;
+  const hasInterval = job.everyMilliseconds !== undefined;
+  if (hasCron === hasInterval) {
+    throw new Error(
+      `scheduled job ${job.schedulerId} needs exactly one of cronPattern / everyMilliseconds`,
+    );
+  }
+  if (job.everyMilliseconds !== undefined) {
+    if (!Number.isInteger(job.everyMilliseconds) || job.everyMilliseconds < 1000) {
+      throw new Error(`scheduled job ${job.schedulerId} needs an interval of at least 1000 ms`);
+    }
+    return { every: job.everyMilliseconds };
+  }
+  return {
+    pattern: job.cronPattern as string,
+    ...(job.timezone !== undefined ? { tz: job.timezone } : {}),
+  };
 }
 
 /**
@@ -79,7 +176,11 @@ const DEFAULT_AUDIT_RETENTION_CRON = '0 3 * * *';
 const DEFAULT_NOTIFICATION_RETENTION_CRON = '30 3 * * *';
 /** Offboarding reconcilers run every 15 minutes so a stuck delete completes promptly, not next day. */
 const DEFAULT_OFFBOARDING_RECONCILE_CRON = '*/15 * * * *';
-const DEFAULT_SESSION_CLEANUP_CRON = '0 4 * * *';
+/**
+ * feat-instagram-dm-sending WC-64 (P92): hourly within the clean-up time budget (was daily at
+ * 04:00 UTC) — sessions and, since ROUTE row R50, ended trusted devices.
+ */
+const DEFAULT_SESSION_CLEANUP_CRON = '12 * * * *';
 /** GDPR export artifact purge runs before upload tombstone retention. */
 const DEFAULT_USER_DATA_EXPORT_RETENTION_CRON = '44 5 * * *';
 /** Tombstone purge order: uploads → organizations → child tombstones → users (FK-safe). */
@@ -112,8 +213,88 @@ const DEFAULT_WEBHOOK_DELIVERY_RECLAIM_CRON = '*/5 * * * *';
 const DEFAULT_USER_DATA_EXPORT_RECLAIM_CRON = '*/5 * * * *';
 /** Hourly: lost seat-sync enqueues and lapsed dunning entitlements. */
 const DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON = '17 * * * *';
+/**
+ * Every minute (feat-instagram-dm-sending WH17, worker-changes WC-12): the Instagram accounts whose
+ * events still wait a minute after they arrived go back to intake, and the `failed` events whose
+ * hourly retry is due go back to `received`. A fixed cadence, not a setting.
+ */
+const DEFAULT_INSTAGRAM_WEBHOOK_RECLAIM_CRON = '* * * * *';
+/**
+ * Every 30 minutes (feat-instagram-dm-sending WH17, worker-changes WC-26,
+ * `INSTAGRAM_MISSED_COMMENT_ROUND_MINUTES`): one missed-comment look per watched account, spread
+ * over the round; the full pass for an account whose rounds were missed. A fixed cadence.
+ */
+const DEFAULT_INSTAGRAM_MISSED_COMMENT_SWEEP_CRON = '*/30 * * * *';
+/**
+ * Every hour at minute 17 (feat-instagram-insights WC-1, IN2): one insight snapshot task per connected
+ * account, spread over the hour. An account whose ended day is already taken makes no Meta call, so a
+ * day Meta refused is tried again the next hour — within the day, never twice once stored. A fixed
+ * cadence: hourly reaches each organization's midnight within the hour, whatever its time zone.
+ */
+const DEFAULT_INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_CRON = '17 * * * *';
+/**
+ * Every 10 minutes (feat-instagram-dm-sending AU32, worker-changes WC-41): the past-comments watch
+ * wakes the read of every account whose read had no new page for 30 minutes or whose queued read's
+ * job was lost. A fixed cadence.
+ */
+const DEFAULT_AUTOMATION_BACKFILL_WATCH_CRON = '*/10 * * * *';
+/**
+ * Every 15 minutes (feat-instagram-dm-sending AU6, worker-changes WC-43): one "next post" linking
+ * task per account with a live waiting "my next post" automation — Meta sends no new-post event.
+ */
+const DEFAULT_AUTOMATION_NEXT_POST_LINKING_CRON = '*/15 * * * *';
+/** Every minute (WC-56, WC-57, P94): the owners' problem emails and the month notices' backup check. */
+const DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON = '* * * * *';
+const DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON = '* * * * *';
+/** The team inbox's window-closing check (feat-instagram-inbox WC-9): every five minutes. */
+const DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON = '*/5 * * * *';
+/** Hourly (UN12): the weekly summary's sweep finds the organizations whose Monday 09:00 it is. */
+const DEFAULT_NOTIFICATION_WEEKLY_SUMMARY_SWEEP_CRON = '3 * * * *';
 const DEFAULT_STRIPE_WEBHOOK_EVENT_RETENTION_CRON = '0 3 * * *';
+/**
+ * feat-instagram-dm-sending WC-55 (WHC13, S17): the shared partition upkeep makes the coming parts
+ * once a day at a quiet hour (02:23 UTC with `SCHEDULER_TIMEZONE=UTC`) — besides the pass at worker
+ * start — and drops the expired ones every hour (WC-48–WC-52, P92), off the hour's busy minute. The
+ * launch's 03:00 webhook-event batch delete is retired (WHC15). Fixed times, not settings.
+ */
+const DEFAULT_APP_PARTITION_UPKEEP_MAKE_CRON = '23 2 * * *';
+const DEFAULT_APP_PARTITION_UPKEEP_DROP_CRON = '37 * * * *';
+/**
+ * feat-instagram-dm-sending WC-53, WC-54, WC-62 (P92, ROUTE row R50): the hourly batch clean-up of
+ * the plain app tables, on the partition upkeep's queue — at :07, so its 10-minute budget ends
+ * before the :37 drop.
+ */
+const DEFAULT_APP_TABLE_CLEAN_UP_CRON = '7 * * * *';
 const DEFAULT_AUDIT_EXPORT_CRON = '15 2 * * *';
+/**
+ * feat-instagram-dm-sending MC10 (WC-34): the channel connection's token check sweep, every hour —
+ * each connection is checked once every 24 hours, spread over the day by connection. A fixed
+ * cadence, not a setting. It replaced the launch's daily Instagram account check (IA8).
+ */
+const DEFAULT_CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_CRON = '0 * * * *';
+/**
+ * feat-instagram-dm-sending WC-25 (ROUTE row R40): every 10 minutes
+ * (`INSTAGRAM_WEBHOOK_SUBSCRIPTION_CHECK_MINUTES`), each connected account's webhook subscription
+ * check is handed to the task queue, spread over the window by account.
+ */
+const DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON = '*/10 * * * *';
+/**
+ * fix-dm-engine-hardening CC4 (WC-21): every minute, the paced callback-check duty works the token
+ * checks Meta's callbacks queued — at most N a minute, by Meta's app-wide usage. A fixed cadence.
+ */
+const DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON = '* * * * *';
+/**
+ * Launch D8 (routes-final § 3.B AU25, WC-13): every hour, cancel the runs that have waited more
+ * than 7 days. A fixed cadence, not a setting.
+ */
+const DEFAULT_AUTOMATION_RUN_WAIT_EXPIRY_CRON = '0 * * * *';
+/**
+ * Launch D8 (AU25, AQ7): the automations deleted more than 180 days ago that nothing points at any
+ * more are removed — hourly at :47 within the clean-up time budget since feat-instagram-dm-sending
+ * WC-47 (P92; was 03:40 daily). A fixed cadence, not a setting. (The launch's webhook-event, run and
+ * comment-log batch deletes are retired — R14 and R49: their parts are dropped by the shared upkeep.)
+ */
+const DEFAULT_AUTOMATION_TOMBSTONE_RETENTION_CRON = '47 * * * *';
 
 function withSchedulerTimezone({
   timezone,
@@ -123,6 +304,65 @@ function withSchedulerTimezone({
   job: Omit<ScheduledJob, 'timezone'>;
 }): ScheduledJob {
   return timezone !== undefined ? { ...job, timezone } : job;
+}
+
+/**
+ * The app domain's clean-ups: the shared partition upkeep of the fourteen time-split tables (the daily
+ * make and the hourly drop, feat-instagram-dm-sending WC-55, P96 — ROUTE row R49; runs, run events,
+ * comment logs, messages, send attempts, webhook events and their keys — and, with
+ * `SCALED_SWEEPS_ENABLED`, broadcast recipients (fix-dm-engine-hardening WC-18) — expire by part
+ * drops), and
+ * launch D8's (routes-final § 3.B AU25, AQ7) hourly 7-day wait cancel and daily deleted-automation
+ * removal.
+ */
+function getAutomationCleanupScheduledJobs(timezone: string | undefined): ScheduledJob[] {
+  return [
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: APP_PARTITION_UPKEEP_QUEUE_NAME,
+        schedulerId: 'daily-app-partition-make',
+        jobName: APP_PARTITION_UPKEEP_MAKE_JOB_NAME,
+        cronPattern: DEFAULT_APP_PARTITION_UPKEEP_MAKE_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: APP_PARTITION_UPKEEP_QUEUE_NAME,
+        schedulerId: 'hourly-app-partition-drop',
+        jobName: APP_PARTITION_UPKEEP_DROP_JOB_NAME,
+        cronPattern: DEFAULT_APP_PARTITION_UPKEEP_DROP_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: APP_PARTITION_UPKEEP_QUEUE_NAME,
+        schedulerId: 'hourly-app-table-clean-up',
+        jobName: APP_TABLE_CLEAN_UP_JOB_NAME,
+        cronPattern: DEFAULT_APP_TABLE_CLEAN_UP_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: AUTOMATION_RUN_WAIT_EXPIRY_QUEUE_NAME,
+        schedulerId: 'automation-run-wait-expiry-hourly',
+        jobName: 'cancel-long-waiting-automation-runs',
+        cronPattern: DEFAULT_AUTOMATION_RUN_WAIT_EXPIRY_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: AUTOMATION_TOMBSTONE_RETENTION_QUEUE_NAME,
+        schedulerId: 'hourly-automation-tombstone-cleanup',
+        jobName: 'purge-old-deleted-automations',
+        cronPattern: DEFAULT_AUTOMATION_TOMBSTONE_RETENTION_CRON,
+      },
+    }),
+  ];
 }
 
 function getTombstoneRetentionScheduledJobs(timezone: string | undefined): ScheduledJob[] {
@@ -287,13 +527,49 @@ function getRecoverySweepScheduledJobs(timezone: string | undefined): ScheduledJ
           env.STRIPE_WEBHOOK_EVENT_CATCHUP_CRON ?? DEFAULT_STRIPE_WEBHOOK_EVENT_CATCHUP_CRON,
       },
     }),
+    // Off with the seat sync (BL9, WC-65 — feat-instagram-dm-sending R52): members are unlimited.
+    ...(BILLING_SEAT_SYNC_ENABLED
+      ? [
+          withSchedulerTimezone({
+            timezone,
+            job: {
+              queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
+              schedulerId: 'subscription-seat-reconcile',
+              jobName: SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME,
+              cronPattern: DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON,
+            },
+          }),
+        ]
+      : []),
+    // feat-instagram-dm-sending BL17 (WC-59): the plan-state check sweeps every 15 minutes — a
+    // grace that ended, the trial notices, a subscription on a switched-off plan row.
     withSchedulerTimezone({
       timezone,
       job: {
-        queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
-        schedulerId: 'subscription-seat-reconcile',
-        jobName: SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME,
-        cronPattern: DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON,
+        queueName: SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME,
+        schedulerId: 'subscription-plan-state-check',
+        jobName: SUBSCRIPTION_PLAN_STATE_CHECK_SWEEP_JOB_NAME,
+        cronPattern: SUBSCRIPTION_PLAN_STATE_CHECK_CRON,
+      },
+    }),
+    // feat-instagram-dm-sending SN6 (P94): the sending repair duties, one scheduler each — the month
+    // wake's check every minute (WC-37) and the plan-stop backup every 15 minutes (WC-38).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-repair-month-wake',
+        jobName: INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME,
+        cronPattern: INSTAGRAM_REPAIR_MONTH_WAKE_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-repair-plan-stops',
+        jobName: INSTAGRAM_REPAIR_PLAN_STOPS_JOB_NAME,
+        cronPattern: INSTAGRAM_REPAIR_PLAN_STOPS_CRON,
       },
     }),
     withSchedulerTimezone({
@@ -315,7 +591,152 @@ function getRecoverySweepScheduledJobs(timezone: string | undefined): ScheduledJ
         cronPattern: DEFAULT_USER_DATA_EXPORT_RECLAIM_CRON,
       },
     }),
+    ...getInstagramIntakeSweepScheduledJobs(timezone),
   ];
+}
+
+/**
+ * The sweeps that ride Instagram intake's queue `instagram-webhook` (run by its worker): the stuck-event
+ * pick-up (WH15), the missed-comment sweep (WH17, R39) and the automations' past-comments watch and
+ * "next post" linking (R41) — in the order {@link getScheduledJobs} registers them.
+ */
+function getInstagramIntakeSweepScheduledJobs(timezone: string | undefined): ScheduledJob[] {
+  return [
+    // The stuck-event pick-up rides the Instagram event-processing queue (run by its worker).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-webhook-reclaim',
+        jobName: INSTAGRAM_WEBHOOK_RECLAIM_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_WEBHOOK_RECLAIM_CRON,
+      },
+    }),
+    // The missed-comment sweep rides the same queue (run by its worker); its looks go to
+    // `instagram-tasks`.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-missed-comment-sweep',
+        jobName: INSTAGRAM_MISSED_COMMENT_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_MISSED_COMMENT_SWEEP_CRON,
+      },
+    }),
+    // The hourly insight snapshot sweep rides the same queue (run by its worker); its snapshots go
+    // to `instagram-tasks` (feat-instagram-insights WC-1).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-insight-snapshot-sweep',
+        jobName: INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_INSIGHT_SNAPSHOT_SWEEP_CRON,
+      },
+    }),
+    // The automations' past-comments watch and "next post" linking sweep ride the same queue (run by
+    // its worker, R41); their work goes to `instagram-tasks`.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'automation-backfill-watch',
+        jobName: AUTOMATION_BACKFILL_WATCH_JOB_NAME,
+        cronPattern: DEFAULT_AUTOMATION_BACKFILL_WATCH_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'automation-next-post-linking',
+        jobName: AUTOMATION_NEXT_POST_LINKING_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_AUTOMATION_NEXT_POST_LINKING_CRON,
+      },
+    }),
+  ];
+}
+
+/**
+ * The notices' scheduled runs (feat-instagram-dm-sending WC-56–WC-58, ROUTE row R53): the owners'
+ * problem emails and the month notices' backup check every minute on the intake queue, and the
+ * weekly summary's hourly sweep on the notification queue — in the order {@link getScheduledJobs} registers
+ * them.
+ */
+function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
+  return [
+    // The owners' problem emails and the month notices' backup check ride the same queue (R53),
+    // each its own every-minute run (WC-57, WC-56).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-owner-problem-email',
+        jobName: INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'message-month-notice-check',
+        jobName: MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON,
+      },
+    }),
+    // The health evaluation's sweep rides the intake queue too (feat-automation-health HPC3): every
+    // five minutes; its per-organization tasks run on `instagram-database-tasks`.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'health-evaluation-sweep',
+        jobName: HEALTH_EVALUATION_SWEEP_JOB_NAME,
+        cronPattern: HEALTH_EVALUATION_SWEEP_CRON,
+      },
+    }),
+    // The team inbox's window-closing check rides the intake queue too (feat-instagram-inbox WC-9).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
+        schedulerId: 'instagram-conversation-window-check',
+        jobName: INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON,
+      },
+    }),
+    // The weekly summary's hourly sweep rides the notification queue (run by its worker, UN12).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: NOTIFICATION_QUEUE_NAME,
+        schedulerId: 'notification-weekly-summary-sweep',
+        jobName: NOTIFICATION_WEEKLY_SUMMARY_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_NOTIFICATION_WEEKLY_SUMMARY_SWEEP_CRON,
+      },
+    }),
+  ];
+}
+
+/**
+ * The repair duties (feat-instagram-dm-sending § 6 SN6, SNC5; P94 — ROUTE row R47): one scheduler
+ * per duty, every minute, each working until its 40 s budget is spent — all nineteen on the repair
+ * queue `instagram-sending-repair` beside R52's duties and R48's watches (the R47 × R48 merge). Each
+ * starts at its own second of the minute, its index × 3 s (fix-instagram-pipeline-tuning T2, P-D6).
+ */
+function getRepairDutyScheduledJobs(timezone: string | undefined): ScheduledJob[] {
+  return Object.values(INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES).map((jobName, dutyIndex) =>
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: `instagram-${jobName}`,
+        jobName,
+        cronPattern: instagramSendRepairDutyCron(dutyIndex),
+      },
+    }),
+  );
 }
 
 /**
@@ -404,7 +825,7 @@ export function getScheduledJobs(): ScheduledJob[] {
       timezone,
       job: {
         queueName: SESSION_CLEANUP_QUEUE_NAME,
-        schedulerId: 'daily-session-cleanup',
+        schedulerId: 'hourly-session-cleanup',
         jobName: 'cleanup-sessions',
         cronPattern: env.AUTH_SESSION_CLEANUP_CRON ?? DEFAULT_SESSION_CLEANUP_CRON,
       },
@@ -446,9 +867,89 @@ export function getScheduledJobs(): ScheduledJob[] {
         cronPattern: env.AUDIT_EXPORT_CRON ?? DEFAULT_AUDIT_EXPORT_CRON,
       },
     }),
+    // The hourly sweep rides the token-check queue; its worker adds one check per due connection.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME,
+        schedulerId: 'hourly-channel-connection-token-check',
+        jobName: CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_CHANNEL_CONNECTION_TOKEN_CHECK_SWEEP_CRON,
+      },
+    }),
+    // The 10-minute webhook subscription sweep rides the same queue (WC-25); its checks run on
+    // `instagram-tasks`.
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME,
+        schedulerId: 'instagram-webhook-subscription-sweep',
+        jobName: INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_JOB_NAME,
+        cronPattern: DEFAULT_INSTAGRAM_WEBHOOK_SUBSCRIPTION_SWEEP_CRON,
+      },
+    }),
+    // The paced callback checks ride the same queue (fix-dm-engine-hardening CC4, WC-21).
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: CHANNEL_CONNECTION_TOKEN_CHECK_QUEUE_NAME,
+        schedulerId: 'channel-connection-callback-checks',
+        jobName: CHANNEL_CONNECTION_CALLBACK_CHECK_JOB_NAME,
+        cronPattern: DEFAULT_CHANNEL_CONNECTION_CALLBACK_CHECK_CRON,
+      },
+    }),
+    ...getAutomationCleanupScheduledJobs(timezone),
     ...getTombstoneRetentionScheduledJobs(timezone),
     ...getOperationalSweepScheduledJobs(timezone),
     ...getRecoverySweepScheduledJobs(timezone),
+    ...getNoticeScheduledJobs(timezone),
+    ...getRepairDutyScheduledJobs(timezone),
+    ...getInstagramSendingWatchScheduledJobs(timezone),
+  ];
+}
+
+/**
+ * feat-instagram-dm-sending SN6, SNC5 (P94 — ROUTE row R48): the sending watches on the repair
+ * queue, one scheduler each — the outage watch every 10 seconds (`everyMilliseconds`, WC-22), the
+ * Live check every minute (WC-16) and the waiting estimate every 10 minutes (WC-24); and the
+ * synthetic DM canary's pass every 10 minutes (fix-dm-engine-hardening WC-2, ROUTE row R8b — a
+ * no-op while `BACKLOG_ALERTS_ENABLED` is off or no canary organization is named).
+ */
+function getInstagramSendingWatchScheduledJobs(timezone: string | undefined): ScheduledJob[] {
+  return [
+    {
+      queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+      schedulerId: 'instagram-watch-outage-check',
+      jobName: INSTAGRAM_WATCH_OUTAGE_CHECK_JOB_NAME,
+      everyMilliseconds: INSTAGRAM_WATCH_OUTAGE_CHECK_EVERY_MILLISECONDS,
+    },
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-watch-live-check',
+        jobName: INSTAGRAM_WATCH_LIVE_CHECK_JOB_NAME,
+        cronPattern: INSTAGRAM_WATCH_LIVE_CHECK_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-watch-waiting-estimate',
+        jobName: INSTAGRAM_WATCH_WAITING_ESTIMATE_JOB_NAME,
+        cronPattern: INSTAGRAM_WATCH_WAITING_ESTIMATE_CRON,
+      },
+    }),
+    withSchedulerTimezone({
+      timezone,
+      job: {
+        queueName: INSTAGRAM_SENDING_REPAIR_QUEUE_NAME,
+        schedulerId: 'instagram-canary-pass',
+        jobName: INSTAGRAM_CANARY_PASS_JOB_NAME,
+        cronPattern: INSTAGRAM_CANARY_PASS_CRON,
+      },
+    }),
   ];
 }
 
@@ -578,18 +1079,15 @@ export async function registerScheduledJobs(
         defaultJobOptions: SCHEDULED_QUEUE_DEFAULT_JOB_OPTIONS,
       });
       queues.push(queue);
-      await queue.upsertJobScheduler(
-        job.schedulerId,
-        {
-          pattern: job.cronPattern,
-          ...(job.timezone !== undefined ? { tz: job.timezone } : {}),
-        },
-        { name: job.jobName, opts: SCHEDULED_QUEUE_DEFAULT_JOB_OPTIONS },
-      );
+      await queue.upsertJobScheduler(job.schedulerId, resolveScheduledJobRepeat(job), {
+        name: job.jobName,
+        opts: SCHEDULED_QUEUE_DEFAULT_JOB_OPTIONS,
+      });
       logger.info(
         {
           queueName: job.queueName,
-          cronPattern: job.cronPattern,
+          cronPattern: job.cronPattern ?? null,
+          everyMilliseconds: job.everyMilliseconds ?? null,
           timezone: job.timezone ?? null,
         },
         'scheduler.job.registered',

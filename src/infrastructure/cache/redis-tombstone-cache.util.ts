@@ -40,28 +40,62 @@ export async function readTombstonedCacheEntry({
 }
 
 /**
+ * The versioned populate (fix-dm-engine-hardening K10): `SET … NX` that also stamps the sibling
+ * `<key>:version`, so a later {@link writeThroughVersionedCacheEntry} of an older reading is
+ * refused. Refuses when the value key exists (a value or a tombstone) or a newer version is
+ * stored; an equal version may populate (the same reading).
+ */
+const VERSIONED_POPULATE_LUA = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+local stored = redis.call('GET', KEYS[2])
+if stored and tonumber(stored) > tonumber(ARGV[2]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+return 1`;
+
+/**
  * Populates a cache entry, but never over an invalidation tombstone.
  *
  * @remarks
  * - **Algorithm:** `SET key value EX ttl NX`. The `NX` is the whole point: a read that missed,
  *   queried Postgres, and is only now writing its answer must lose to any invalidation that
  *   happened in between. Without it the classic read-through race reinstates a value the write
- *   already superseded, and it survives for the full TTL.
+ *   already superseded, and it survives for the full TTL. With a `version` — a cache that is also
+ *   written through by {@link writeThroughVersionedCacheEntry} (fix-dm-engine-hardening K10) —
+ *   one `EVAL` does the same `NX` write and stamps the sibling `<key>:version` with the reading's
+ *   version, refusing when a newer version is already stored; without the stamp, a later
+ *   write-through of an OLDER reading would find no version and overwrite the newer value.
  * - **Failure modes:** Redis errors are logged and swallowed — the caller's request already has
  *   its answer and must not fail because the cache did.
- * - **Side effects:** one short-lived Redis key, or none when the tombstone wins.
+ * - **Side effects:** one short-lived Redis key (and its `:version` sibling with a `version`), or
+ *   none when the tombstone wins.
  * - **Notes:** `ttlSeconds <= 0` writes nothing, so callers capping a TTL against an expiry
- *   (`min(ttl, expiresAt - now)`) can pass the result through unguarded.
+ *   (`min(ttl, expiresAt - now)`) can pass the result through unguarded. `version` is on the
+ *   write-through's scale (a number that only grows — a reading's time in milliseconds).
  */
 export async function populateTombstonedCacheEntry(options: {
   key: string;
   value: string;
   ttlSeconds: number;
   metricName: string;
+  /** The populated reading's version, for a cache that is also written through (K10). */
+  version?: number | undefined;
 }): Promise<void> {
   if (options.ttlSeconds <= 0) return;
   try {
-    await redisConnection.set(options.key, options.value, 'EX', options.ttlSeconds, 'NX');
+    if (options.version === undefined) {
+      await redisConnection.set(options.key, options.value, 'EX', options.ttlSeconds, 'NX');
+      return;
+    }
+    await redisConnection.eval(
+      VERSIONED_POPULATE_LUA,
+      2,
+      options.key,
+      `${options.key}:version`,
+      options.value,
+      String(options.version),
+      String(options.ttlSeconds),
+    );
   } catch (error) {
     logger.warn({ error, key: options.key }, `${options.metricName}.cache.set.failed`);
   }
@@ -104,5 +138,59 @@ export async function invalidateTombstonedCacheEntry(options: {
     await redisConnection.set(options.key, CACHE_INVALIDATION_TOMBSTONE, 'EX', options.ttlSeconds);
   } catch (error) {
     logger.warn({ error, key: options.key }, `${options.metricName}.cache.invalidate.failed`);
+  }
+}
+
+/**
+ * Writes `value` only when `version` is newer than the version already written (compare-and-set
+ * in one Lua call) — the newest reading wins whatever order the writers land in. The value key is
+ * left exactly as {@link readTombstonedCacheEntry} reads it; the version lives in a sibling key.
+ */
+const VERSIONED_WRITE_THROUGH_LUA = `
+local stored = redis.call('GET', KEYS[2])
+if stored and tonumber(stored) >= tonumber(ARGV[2]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+return 1`;
+
+/**
+ * Writes a cache value through after a commit, but only when it is newer than what is cached
+ * (fix-dm-engine-hardening K10): a stale writer landing last can no longer overwrite a newer
+ * value, and readers are never left cold by a tombstone after every write.
+ *
+ * @remarks
+ * - **Algorithm:** one `EVAL`: compare `version` (a number that only grows — a reading's time in
+ *   milliseconds, a row's update time) with the sibling `<key>:version`; write both with the TTL
+ *   when newer. Answers whether it wrote.
+ * - **Failure modes:** fail-open — a Redis error is logged and answers `false`; Postgres stays
+ *   the truth.
+ * - **Side effects:** the value key and its `:version` key.
+ * - **Notes:** reads stay {@link readTombstonedCacheEntry}; a tombstone written later still wins
+ *   until a newer version is written through. A cache written this way populates with its
+ *   reading's `version` ({@link populateTombstonedCacheEntry}), so a populated value is versioned
+ *   too.
+ */
+export async function writeThroughVersionedCacheEntry(options: {
+  key: string;
+  value: string;
+  version: number;
+  ttlSeconds: number;
+  metricName: string;
+}): Promise<boolean> {
+  if (options.ttlSeconds <= 0) return false;
+  try {
+    const written = await redisConnection.eval(
+      VERSIONED_WRITE_THROUGH_LUA,
+      2,
+      options.key,
+      `${options.key}:version`,
+      options.value,
+      String(options.version),
+      String(options.ttlSeconds),
+    );
+    return Number(written) === 1;
+  } catch (error) {
+    logger.warn({ error, key: options.key }, `${options.metricName}.cache.write_through.failed`);
+    return false;
   }
 }

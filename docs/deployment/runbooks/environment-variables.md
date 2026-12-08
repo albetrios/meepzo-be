@@ -334,7 +334,7 @@ instead of running insecure — you cannot ship the dev value:
 | `ALLOWED_ORIGINS`                     | `http://localhost:3000`   | absolute `https://` only; no `*`, path, userinfo, query, or trailing slash        |
 | `FRONTEND_URL`                        | optional (dev fallback)   | **required**, `https://` (emailed links and the OAuth callback are built from it) |
 | `S3_BUCKET` + `S3_REGION`             | optional                  | **required** (uploads and personal-data exports); the access-key pair is set together or not at all |
-| `RESEND_API_KEY`                      | optional (mail skipped)   | **required** (email codes, password resets, invitations) — and with it `EMAIL_FROM_ADDRESS` |
+| `RESEND_API_KEY`                      | optional (mail skipped)   | **required** (email codes, invitations) — and with it `EMAIL_FROM_ADDRESS` |
 | `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` | empty (no payment provider) | **both required**: the live key (`sk_live_…`) and the signing secret (`whsec_…`) of the production webhook endpoint — unset, subscriptions are recorded locally and never charged, and Stripe events are refused |
 | `WEBAUTHN_RP_ID`                      | `localhost` / fallback    | optional; when set, a bare hostname the `FRONTEND_URL` host equals or sits under (passkeys are bound to it) |
 | `COOKIE_SECURE`                       | `false`                   | `true` (cookies sent over HTTPS only)                                              |
@@ -418,7 +418,7 @@ Environment through `.env.<environment>` + `pnpm github:sync`.
 | --- | --- | --- | --- | --- |
 | `MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED` | `false` | `true` (local QA accepts invitations without the email) | `false` unless QA needs it | `false` — enforced (refused outside `local` / `development`) |
 | `MAIL_RESERVED_DOMAIN_SKIP_ENABLED` | `false` | `true` (seeded `example.com` accounts never reach Resend, which refuses them with a 422) | `true` (the same seeded accounts) | `false` — enforced (refused outside `local` / `development`) |
-| `BILLING_READ_ONLY_ENFORCED` | `false` | `false` (set `true` in `.env.local` to work on the grace and read-only screens) | `false` | `false` until organizations can pay — then `true`: an organization without a paid plan turns read-only 14 days after it was created, or `BILLING_DUNNING_GRACE_DAYS` after a lapsed subscription's period (owner decision D3). Not refined — switching it on is a launch decision, not a security posture |
+| `LAPSED_PLAN_READ_ONLY_ENABLED` | `false` | `false` (set `true` in `.env.local` to work on the grace and read-only screens) | `false` | `false` until organizations can pay — then `true`: a lapsed paid plan turns read-only once its grace ends (`BILLING_DUNNING_GRACE_DAYS` after the period end), a cancelled paid plan from its period end; Free never ends, so an organization that never paid stays active (owner decision D3). While read-only, only the automation go-live and the broadcast send answer `403 organization_read_only`. Default `false`. Not refined — switching it on is a launch decision, not a security posture |
 
 The allowed values and a description of each key are in [reference/env-catalog.md](../../reference/env-catalog.md).
 

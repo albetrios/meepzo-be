@@ -7,6 +7,9 @@
  * least one — so every Sonar finding on the deployed-app surface must be cleared before the commit
  * is accepted. Exits 0 when the project is clean.
  *
+ * A clean scan is stamped (`tooling/vitest/test-stamp.util.ts`); a later run on a tree where no code
+ * changed since reuses it — `pnpm sonar:scan --fresh` scans anyway.
+ *
  * Run directly with `pnpm sonar:scan`. See docs/reference/quality/sonarqube-local.md.
  */
 import { randomBytes } from 'node:crypto';
@@ -19,6 +22,11 @@ import { resolveDerivedNames } from '@tooling/setup/codegen/project-identity.uti
 import { loadConfig } from '@tooling/setup/common/config.js';
 import { requireTool } from '@tooling/setup/common/require-tool.js';
 import { isMain, parseCommandLine } from '@tooling/setup/common/script.js';
+import {
+  findReusableCheck,
+  recordGreenCheck,
+  workingTreeHash,
+} from '@tooling/vitest/test-stamp.util.js';
 
 const DERIVED_NAMES = resolveDerivedNames(loadConfig());
 const SONAR_URL = process.env.SONAR_HOST_URL ?? 'http://localhost:9000';
@@ -399,10 +407,24 @@ export function formatFindings({
   return lines.join('\n');
 }
 
-function reportAndExit(issues: SonarIssue[], hotspots: SonarHotspot[]): never {
+function reportAndExit(options: {
+  issues: SonarIssue[];
+  hotspots: SonarHotspot[];
+  tree: string | null;
+  startedAt: string;
+}): never {
+  const { issues, hotspots } = options;
   const dashboard = `${SONAR_URL}/dashboard?id=${PROJECT_KEY}`;
   if (issues.length === 0 && hotspots.length === 0) {
     log(`✓ SonarQube clean — 0 issues / 0 hotspots. Dashboard: ${dashboard}`);
+    recordGreenCheck({
+      cwd: process.cwd(),
+      tree: options.tree,
+      check: 'sonar',
+      scope: 'full',
+      command: 'pnpm sonar:scan',
+      startedAt: options.startedAt,
+    });
     process.exit(0);
   }
   process.stderr.write(formatFindings({ issues, hotspots, dashboard }));
@@ -410,13 +432,24 @@ function reportAndExit(issues: SonarIssue[], hotspots: SonarHotspot[]): never {
 }
 
 async function main(): Promise<void> {
-  parseCommandLine({ args: process.argv.slice(2) });
+  const { values } = parseCommandLine({
+    args: process.argv.slice(2),
+    options: { fresh: { type: 'boolean' } },
+  });
+  // A clean scan on a tree no code changed since is reused (rule T-4); `--fresh` scans anyway.
+  const tree = workingTreeHash(process.cwd());
+  const startedAt = new Date().toISOString();
+  if (values.fresh !== true) {
+    const reuse = findReusableCheck({ cwd: process.cwd(), check: 'sonar', needsFull: true, tree });
+    log(`${reuse.reused ? '○ reused' : 'scan'} — ${reuse.why}`);
+    if (reuse.reused) process.exit(0);
+  }
   await ensureServerUp();
   const token = await ensureToken();
   const scanOutput = runScanner(token);
   await waitForAnalysis(token, parseCeTaskId(scanOutput));
   const [issues, hotspots] = await Promise.all([fetchOpenIssues(token), fetchOpenHotspots(token)]);
-  reportAndExit(issues, hotspots);
+  reportAndExit({ issues, hotspots, tree, startedAt });
 }
 
 if (isMain(import.meta.url)) {

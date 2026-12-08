@@ -1,4 +1,5 @@
 /** Auth and user resource schemas. */
+import { LIVE_AUTH_METHOD_TYPES } from '@/domains/auth/sub-domains/auth-method/auth-method.constants.js';
 import { loadConfig } from '@tooling/setup/common/config.js';
 
 /** TOTP issuer used in example provisioning URIs — matches the runtime issuer. */
@@ -15,6 +16,19 @@ export const userSchema = {
     is_mfa_enabled: { type: 'boolean' },
     first_name: { type: 'string', nullable: true },
     last_name: { type: 'string', nullable: true },
+    instagram_handle: {
+      type: 'string',
+      nullable: true,
+      description: "Onboarding's Instagram handle — no `@`, lower case; a profile note only.",
+      example: 'john.doe',
+    },
+    goal: {
+      type: 'string',
+      nullable: true,
+      enum: ['capture_leads', 'drive_sales', 'grow_community', null],
+      description: 'Possible values: capture_leads | drive_sales | grow_community | null',
+      example: 'capture_leads',
+    },
     avatar_url: { type: 'string', nullable: true },
     presence: { type: 'string', enum: ['online', 'busy', 'away'] },
     status: {
@@ -35,6 +49,8 @@ export const userExample = {
   is_mfa_enabled: false,
   first_name: 'John',
   last_name: 'Doe',
+  instagram_handle: 'john.doe',
+  goal: 'capture_leads',
   avatar_url: 'https://cdn.example.com/avatars/john-doe.jpg',
   presence: 'online',
   status: 'ACTIVE',
@@ -49,6 +65,7 @@ export const userSettingsSchema = {
   type: 'object',
   required: [
     'is_dark_mode_enabled',
+    'is_reduce_motion_enabled',
     'is_notifications_enabled',
     'language',
     'preferred_locales',
@@ -58,6 +75,7 @@ export const userSettingsSchema = {
   ],
   properties: {
     is_dark_mode_enabled: { type: 'boolean' },
+    is_reduce_motion_enabled: { type: 'boolean' },
     is_notifications_enabled: { type: 'boolean' },
     language: { type: 'string' },
     preferred_locales: { type: 'array', items: { type: 'string' } },
@@ -69,6 +87,7 @@ export const userSettingsSchema = {
 
 export const userSettingsExample = {
   is_dark_mode_enabled: false,
+  is_reduce_motion_enabled: false,
   is_notifications_enabled: true,
   language: 'en',
   preferred_locales: ['en', 'es'],
@@ -77,33 +96,80 @@ export const userSettingsExample = {
   analytics_consent_at: '2026-10-10T08:00:00.000Z',
 };
 
-// ── Notification Preference ──
-export const notificationPreferenceSchema = {
+// ── Notification Preferences (routes 135–136, feat-instagram-dm-sending UN10) ──
+const notificationPreferenceChannelSchema = {
   type: 'object',
   properties: {
-    notification_type: { type: 'string' },
     channel: {
       type: 'string',
-      enum: ['EMAIL', 'SMS', 'WEB_PUSH', 'IN_APP'],
-      description: 'Possible values: EMAIL | SMS | WEB_PUSH | IN_APP',
+      enum: ['EMAIL', 'IN_APP', 'WEB_PUSH'],
+      description: 'Possible values: EMAIL | IN_APP | WEB_PUSH',
       example: 'EMAIL',
     },
-    is_enabled: { type: 'boolean' },
+    is_enabled: { type: 'boolean', description: 'The effective value' },
+    is_default: { type: 'boolean', description: 'True while the person never chose one' },
+    is_locked: { type: 'boolean', description: 'Always on (billing email); cannot be set off' },
   },
 };
 
-export const notificationPreferenceExamples = [
-  {
-    notification_type: 'subscription.updated',
-    channel: 'EMAIL',
-    is_enabled: true,
+export const notificationPreferencesSchema = {
+  type: 'object',
+  properties: {
+    kinds: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          kind: {
+            type: 'string',
+            enum: [
+              'automation_problem',
+              'direct_message_limit',
+              'contact_details_left',
+              'team_change',
+              'billing',
+              'weekly_summary',
+              'broadcast_or_past_comments_done',
+              'instagram_conversation_new_message',
+              'instagram_conversation_window_closing',
+            ],
+          },
+          types: { type: 'array', items: { type: 'string' } },
+          channels: { type: 'array', items: notificationPreferenceChannelSchema },
+        },
+      },
+    },
   },
-  {
-    notification_type: 'member.invited',
-    channel: 'WEB_PUSH',
-    is_enabled: false,
-  },
-];
+};
+
+export const notificationPreferencesExample = {
+  kinds: [
+    {
+      kind: 'contact_details_left',
+      types: ['contact.details_left'],
+      channels: [
+        { channel: 'EMAIL', is_enabled: false, is_default: true, is_locked: false },
+        { channel: 'IN_APP', is_enabled: true, is_default: true, is_locked: false },
+        { channel: 'WEB_PUSH', is_enabled: false, is_default: true, is_locked: false },
+      ],
+    },
+    {
+      kind: 'billing',
+      types: [
+        'billing.payment_failed',
+        'billing.payment_succeeded',
+        'subscription.updated',
+        'billing.trial_ending',
+        'billing.plan_choice_required',
+      ],
+      channels: [
+        { channel: 'EMAIL', is_enabled: true, is_default: true, is_locked: true },
+        { channel: 'IN_APP', is_enabled: false, is_default: false, is_locked: false },
+        { channel: 'WEB_PUSH', is_enabled: false, is_default: true, is_locked: false },
+      ],
+    },
+  ],
+};
 
 // ── Access Token ──
 export const accessTokenSchema = {
@@ -133,13 +199,40 @@ export const verificationCodeSentSchema = {
   type: 'object',
   properties: {
     message: { type: 'string' },
-    expires_in_minutes: { type: 'integer' },
+    resend_after_seconds: { type: 'integer' },
+    expires_in_seconds: { type: 'integer' },
   },
 };
 
 export const verificationCodeSentExample = {
   message: 'If an account exists with this email, you will receive a sign-in code shortly.',
-  expires_in_minutes: 15,
+  resend_after_seconds: 60,
+  expires_in_seconds: 900,
+};
+
+// ── Confirm your email (feat-instagram-dm-sending § 11.B) ──
+export const emailConfirmationSentSchema = {
+  type: 'object',
+  properties: {
+    resend_after_seconds: { type: 'integer' },
+    expires_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const emailConfirmationSentExample = {
+  resend_after_seconds: 60,
+  expires_at: '2026-11-25T10:00:00.000Z',
+};
+
+export const emailConfirmedSchema = {
+  type: 'object',
+  properties: {
+    is_email_verified: { type: 'boolean', enum: [true] },
+  },
+};
+
+export const emailConfirmedExample = {
+  is_email_verified: true,
 };
 
 // ── Message ──
@@ -187,10 +280,9 @@ export const authMethodSchema = {
     id: { type: 'string', pattern: '^am_[a-z0-9]{21}$' },
     method_type: {
       type: 'string',
-      enum: ['PASSWORD', 'EMAIL_CODE', 'OAUTH', 'MFA_TOTP', 'MFA_SMS', 'MFA_EMAIL'],
-      description:
-        'Possible values: PASSWORD | EMAIL_CODE | OAUTH | MFA_TOTP | MFA_SMS | MFA_EMAIL',
-      example: 'PASSWORD',
+      enum: [...LIVE_AUTH_METHOD_TYPES],
+      description: `Possible values: ${LIVE_AUTH_METHOD_TYPES.join(' | ')}`,
+      example: 'EMAIL_CODE',
     },
     provider: { type: 'string', nullable: true },
     is_primary: { type: 'boolean' },
@@ -200,7 +292,7 @@ export const authMethodSchema = {
 
 export const authMethodExample = {
   id: 'am_k7x9m2pqr4w8n1v3a5b6c',
-  method_type: 'PASSWORD',
+  method_type: 'EMAIL_CODE',
   provider: null,
   is_primary: true,
   verified_at: '2026-01-15T10:30:00.000Z',
@@ -227,6 +319,25 @@ export const sessionSchema = {
       description:
         'Browser family parsed from user_agent (e.g. "Chrome", "Safari"); null if unknown.',
     },
+    place: {
+      type: 'object',
+      nullable: true,
+      description:
+        "Where the session's IP is, from the server's local IP-to-place file (DB-IP IP to City Lite); null when nothing is known. Set at sign-in and when a refresh comes from a new IP.",
+      properties: {
+        city: {
+          type: 'string',
+          nullable: true,
+          description: 'English city name; null if unknown.',
+        },
+        country_code: {
+          type: 'string',
+          nullable: true,
+          pattern: '^[A-Z]{2}$',
+          description: 'ISO 3166-1 alpha-2 country code; null if unknown.',
+        },
+      },
+    },
     is_current: {
       type: 'boolean',
       description: 'True for the session the request is authenticated with.',
@@ -243,6 +354,7 @@ export const sessionExample = {
   user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
   device: 'Mac',
   browser: 'Chrome',
+  place: { city: 'Mumbai', country_code: 'IN' },
   is_current: true,
   last_active_at: '2026-02-14T08:30:00.000Z',
   expires_at: '2026-02-21T08:30:00.000Z',

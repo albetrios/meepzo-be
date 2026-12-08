@@ -1,4 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// The platform's custom roles are switched off in this product (feat-instagram-dm-sending TN3); this
+// suite tests the role and membership rules underneath with the switch on
+// (`custom-roles-off.unit.test.ts` covers it off).
+vi.mock(
+  '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    TENANCY_CUSTOM_ROLES_ENABLED: true,
+  }),
+);
 
 vi.mock('@/domains/tenancy/sub-domains/permission/permission-cache.service.js', () => ({
   invalidatePermissions: vi.fn().mockResolvedValue(undefined),
@@ -151,6 +161,7 @@ describe('MembershipService — directory, restore, wired ports and setup reads'
     ),
     resolveLiveInvitationsByMembershipIds: vi.fn(async () => new Map()),
     countActiveByOrganization: vi.fn().mockResolvedValue(0),
+    countLiveByMainRole: vi.fn().mockResolvedValue([]),
   } as unknown as MembershipRepository;
 
   const authorizationService = {

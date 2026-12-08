@@ -2,6 +2,7 @@ import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/memb
 import { and, asc, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
+import { alias } from 'drizzle-orm/pg-core';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
@@ -14,14 +15,58 @@ import { DEFAULT_REPOSITORY_LIST_LIMIT } from '@/shared/constants/query-limits.c
 import { capListWithWarning } from '@/shared/utils/infrastructure/list-cap.util.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import {
+  NEVER_BILLED_SUBSCRIPTION_STATUSES,
+  QUOTA_PERIOD_ANCHOR_STATUSES,
+} from './subscription-period.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
 import type {
+  PlanAccessPlan,
   PlanAccessSubject,
-  SubscriptionPublicState,
+  StripeSubscriptionPriorState,
   SubscriptionCreateData,
   SubscriptionUpdateData,
   StripeSubscriptionOrderingState,
 } from './subscription.types.js';
+import { organization_entitlement_overrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.schema.js';
+import { parseEntitlementOverrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
+
+/**
+ * A joined plan's columns as one {@link PlanAccessPlan}, its features parsed (a switch the row lacks
+ * reads the plan's switch default and is named in `defaulted_keys`, change-plan-gates P19); `null` when
+ * no row joined.
+ */
+function toPlanAccessPlan(columns: {
+  public_id: string | null;
+  name: string | null;
+  is_active: boolean | null;
+  price_monthly: string | null;
+  price_yearly: string | null;
+  features: unknown;
+  included_seats: number | null;
+}): PlanAccessPlan | null {
+  if (
+    columns.public_id === null ||
+    columns.name === null ||
+    columns.is_active === null ||
+    columns.price_monthly === null ||
+    columns.price_yearly === null
+  ) {
+    return null;
+  }
+  const { features, defaultedKeys } = parsePlanFeaturesWithDefaults(columns.features);
+  return {
+    public_id: columns.public_id,
+    name: columns.name,
+    is_active: columns.is_active,
+    price_monthly: columns.price_monthly,
+    price_yearly: columns.price_yearly,
+    features,
+    defaulted_keys: defaultedKeys,
+    included_seats: columns.included_seats,
+  };
+}
 
 /**
  * Subscription statuses that release the per-organization subscription slot.
@@ -66,6 +111,13 @@ const subscriptionRowWithPlanPublicId = {
   created_by_user_id: subscriptions.created_by_user_id,
   updated_by_user_id: subscriptions.updated_by_user_id,
   last_stripe_event_created_at: subscriptions.last_stripe_event_created_at,
+  scheduled_plan_id: subscriptions.scheduled_plan_id,
+  scheduled_change_at: subscriptions.scheduled_change_at,
+  downgrade_keep: subscriptions.downgrade_keep,
+  /** The scheduled plan's public id (BL5), read through a sub-select — `null` with no scheduled change. */
+  scheduled_plan_public_id: sql<
+    string | null
+  >`(SELECT scheduled_plan.public_id FROM billing.plans AS scheduled_plan WHERE scheduled_plan.id = ${subscriptions.scheduled_plan_id})`,
   plan_public_id: plans.public_id,
   // REQ-4: the joined plan's seat allowance — the fallback for seats_total when the
   // subscription has no Stripe-synced `seats` yet.
@@ -236,31 +288,144 @@ export class SubscriptionRepository {
   }
 
   /**
-   * What an organization's plan access is decided from (owner decision D3): the organization's type and
-   * `created_at`, and its current subscription — the live (non-terminal) row when it has one, else
-   * its most recent — with that subscription plan's prices.
+   * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
+   * creation time, the database clock, whether it has any subscription row that billed a cycle — any
+   * status outside `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED`), live or
+   * ended (the month count's carry, D8, D68, D70; an `EXISTS` in the organization's own statement,
+   * `idx_subscriptions_org_status`), and its most recent subscription that still
+   * bills in cycles (`null` when it has none). `null` when the organization does not exist.
+   */
+  async findQuotaPeriodSubject(organization_public_id: string): Promise<{
+    organization_created_at: Date;
+    database_now: Date;
+    had_subscription: boolean;
+    subscription: { status: string; current_period_start: Date } | null;
+  } | null> {
+    const [organization] = await this.db()
+      .select({
+        id: organizations.id,
+        created_at: organizations.created_at,
+        database_now: sql<Date>`now()`.mapWith((value: string | Date) => new Date(value)),
+        had_subscription: sql<boolean>`EXISTS (
+          SELECT 1 FROM ${subscriptions}
+          WHERE ${subscriptions.organization_id} = ${organizations.id}
+            AND ${notInArray(subscriptions.status, [...NEVER_BILLED_SUBSCRIPTION_STATUSES])})`.mapWith(
+          (value: boolean | string) => value === true || value === 't',
+        ),
+      })
+      .from(organizations)
+      .where(eq(organizations.public_id, organization_public_id))
+      .limit(1);
+    if (organization === undefined) return null;
+    const [subscription] = await this.db()
+      .select({
+        status: subscriptions.status,
+        current_period_start: subscriptions.current_period_start,
+      })
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.organization_id, organization.id),
+          inArray(subscriptions.status, [...QUOTA_PERIOD_ANCHOR_STATUSES]),
+        ),
+      )
+      .orderBy(desc(subscriptions.created_at))
+      .limit(1);
+    return {
+      organization_created_at: organization.created_at,
+      database_now: organization.database_now,
+      had_subscription: organization.had_subscription,
+      subscription: subscription ?? null,
+    };
+  }
+
+  /**
+   * Whether the organization ever had a trial (BL7): a subscription row of it with `trial_end` set —
+   * rows are never deleted (billing ledgers). Served by `idx_subscriptions_org_trialled`.
+   */
+  async hasOrganizationTrialled(organization_id: number): Promise<boolean> {
+    const rows = await this.db()
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.organization_id, organization_id),
+          sql`${subscriptions.trial_end} IS NOT NULL`,
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  /**
+   * What an organization's plan entitlement is decided from (owner decision D3, routes-final BL2): the
+   * organization's type, its current subscription — the live (non-terminal) row when it has one, else
+   * its most recent — with that subscription's plan, and the catalog's Free plan.
    *
    * @remarks
    * - **Algorithm:** one query: the organization row LEFT JOIN its subscriptions (served by
-   *   `idx_subscriptions_org_status`) LEFT JOIN the plan, ordered live-first then newest, `LIMIT 1`.
-   *   An organization has one live row at most (`idx_subscriptions_org`) and a short history.
+   *   `idx_subscriptions_org_status`) LEFT JOIN the subscription's plan LEFT JOIN the Free plan (the
+   *   active plan priced zero on both cycles, lowest id — a scalar subquery over the small catalog),
+   *   ordered live-first then newest, `LIMIT 1`. An organization has one live row at most
+   *   (`idx_subscriptions_org`) and a short history. Both plans' features are parsed with
+   *   `planFeaturesSchema` (BL12) — a malformed row throws — after the plan's switch default fills a
+   *   switch the row lacks (`parsePlanFeaturesWithDefaults`, change-plan-gates P19).
    * - **Failure modes:** returns `null` when the organization is not visible in the current context
-   *   (RLS) or does not exist; `subscription` is `null` when it never had one.
+   *   (RLS) or does not exist; `subscription` is `null` when it never had one; `freePlan` is `null`
+   *   when the catalog has no Free plan.
    * - **Side effects:** none — read-only, under the caller's organization context.
    */
   async findPlanAccessSubject(organization_public_id: string): Promise<PlanAccessSubject | null> {
+    const freePlan = alias(plans, 'free_plan');
     const rows = await this.db()
       .select({
         organization_type: organizations.type,
-        organization_created_at: organizations.created_at,
         subscription_status: subscriptions.status,
         subscription_current_period_end: subscriptions.current_period_end,
+        subscription_trial_end: subscriptions.trial_end,
+        plan_public_id: plans.public_id,
+        plan_name: plans.name,
+        plan_is_active: plans.is_active,
         plan_price_monthly: plans.price_monthly,
         plan_price_yearly: plans.price_yearly,
+        plan_features: plans.features,
+        plan_included_seats: plans.included_seats,
+        free_plan_public_id: freePlan.public_id,
+        free_plan_name: freePlan.name,
+        free_plan_is_active: freePlan.is_active,
+        free_plan_price_monthly: freePlan.price_monthly,
+        free_plan_price_yearly: freePlan.price_yearly,
+        free_plan_features: freePlan.features,
+        free_plan_included_seats: freePlan.included_seats,
+        // P270: the organization's not-deleted overrides, in the same read (BL2) — expired ones too;
+        // `resolvePlanAccess` keeps those in force at its clock.
+        overrides: sql<unknown>`(
+          SELECT coalesce(
+            jsonb_agg(
+              jsonb_build_object(
+                'key', ${organization_entitlement_overrides.key},
+                'value', ${organization_entitlement_overrides.value},
+                'expires_at', ${organization_entitlement_overrides.expires_at}
+              )
+              ORDER BY ${organization_entitlement_overrides.key}
+            ),
+            '[]'::jsonb
+          )
+          FROM ${organization_entitlement_overrides}
+          WHERE ${organization_entitlement_overrides.organization_id} = ${organizations.id}
+            AND ${organization_entitlement_overrides.deleted_at} IS NULL
+        )`,
       })
       .from(organizations)
       .leftJoin(subscriptions, eq(subscriptions.organization_id, organizations.id))
       .leftJoin(plans, eq(plans.id, subscriptions.plan_id))
+      .leftJoin(
+        freePlan,
+        eq(
+          freePlan.id,
+          sql`(SELECT ${plans.id} FROM ${plans} WHERE ${plans.is_active} AND ${plans.price_monthly} = 0 AND ${plans.price_yearly} = 0 ORDER BY ${plans.id} LIMIT 1)`,
+        ),
+      )
       .where(eq(organizations.public_id, organization_public_id))
       .orderBy(
         // false (live) sorts before true (terminal); an organization without rows has one NULL row.
@@ -272,18 +437,38 @@ export class SubscriptionRepository {
     const row = rows[0];
     if (!row) return null;
     return {
-      organization: { type: row.organization_type, created_at: row.organization_created_at },
+      organization: { type: row.organization_type },
       subscription:
         row.subscription_status === null || row.subscription_current_period_end === null
           ? null
           : {
               status: row.subscription_status,
               current_period_end: row.subscription_current_period_end,
-              plan:
-                row.plan_price_monthly === null || row.plan_price_yearly === null
-                  ? null
-                  : { price_monthly: row.plan_price_monthly, price_yearly: row.plan_price_yearly },
+              trial_end: row.subscription_trial_end,
+              plan: toPlanAccessPlan({
+                public_id: row.plan_public_id,
+                name: row.plan_name,
+                is_active: row.plan_is_active,
+                price_monthly: row.plan_price_monthly,
+                price_yearly: row.plan_price_yearly,
+                features: row.plan_features,
+                included_seats: row.plan_included_seats,
+              }),
             },
+      freePlan: toPlanAccessPlan({
+        public_id: row.free_plan_public_id,
+        name: row.free_plan_name,
+        is_active: row.free_plan_is_active,
+        price_monthly: row.free_plan_price_monthly,
+        price_yearly: row.free_plan_price_yearly,
+        features: row.free_plan_features,
+        included_seats: row.free_plan_included_seats,
+      }),
+      overrides: parseEntitlementOverrides(
+        Array.isArray(row.overrides)
+          ? (row.overrides as { key: unknown; value: unknown; expires_at: unknown }[])
+          : [],
+      ),
     };
   }
 
@@ -362,6 +547,32 @@ export class SubscriptionRepository {
           .onConflictDoNothing({
             target: subscriptions.provider_subscription_id,
             where: sql`${subscriptions.provider_subscription_id} IS NOT NULL`,
+          })
+          .returning();
+        return rows[0] ?? null;
+      },
+    });
+    return inserted === null
+      ? null
+      : this.reloadInsertedSubscription(inserted.public_id, data.organization_id);
+  }
+
+  /**
+   * Inserts the organization's local `ACTIVE` Free row (no Stripe id) unless it already holds a live
+   * row — the Stripe webhook's unpaid trial end and scheduled move to Free (routes-final § 8.D BL22).
+   * `null` when a live row exists: `ON CONFLICT DO NOTHING` on the one-live-row index
+   * (`idx_subscriptions_org`) keeps the webhook's transaction usable (a caught unique violation would
+   * abort it) — the organization subscribed again meanwhile, and that row is its plan.
+   */
+  async createLocalFreeRowUnlessLive(data: SubscriptionCreateData) {
+    const inserted = await runInsertWithPublicIdentifierRetry({
+      insert: async () => {
+        const rows = await this.db()
+          .insert(subscriptions)
+          .values(buildSubscriptionInsertValues(data))
+          .onConflictDoNothing({
+            target: subscriptions.organization_id,
+            where: sql`${subscriptions.status} NOT IN ('CANCELED', 'INCOMPLETE_EXPIRED')`,
           })
           .returning();
         return rows[0] ?? null;
@@ -505,10 +716,112 @@ export class SubscriptionRepository {
     };
   }
 
-  /** The customer-visible fields a Stripe sync can change, before the sync runs (`null` when absent). */
+  /**
+   * One page of the subscriptions the plan-state check must look at (BL17, BL24 — WC-59): read across
+   * tenants, so only under the retention maintenance context (the subscriptions policy's `USING`
+   * bypass arm). A row is due when (a) its dunning grace ended within the last `lookbackDays`, (b)
+   * its trial ends within `trialNoticeMaxDays`, or (c) it is live on a switched-off plan row.
+   *
+   * @remarks
+   * Keyset by `subscriptions.id` (`afterId`), `limit` rows a page, team organizations not deleted
+   * only. Served by the plan-state indexes of R24 (`current_period_end` of the dunning rows,
+   * `trial_end` of the trialing rows) and `plan_id`'s index.
+   */
+  async listPlanStateCheckDue(options: {
+    dunningGraceDays: number;
+    lookbackDays: number;
+    trialNoticeMaxDays: number;
+    afterId: number;
+    limit: number;
+  }): Promise<
+    { subscriptionId: number; subscriptionPublicId: string; organizationPublicId: string }[]
+  > {
+    const graceEnd = sql`${subscriptions.current_period_end} + make_interval(days => ${options.dunningGraceDays})`;
+    return this.db()
+      .select({
+        subscriptionId: subscriptions.id,
+        subscriptionPublicId: subscriptions.public_id,
+        organizationPublicId: organizations.public_id,
+      })
+      .from(subscriptions)
+      .innerJoin(organizations, eq(organizations.id, subscriptions.organization_id))
+      .where(
+        and(
+          eq(organizations.type, 'TEAM'),
+          isNull(organizations.deleted_at),
+          sql`${subscriptions.id} > ${options.afterId}`,
+          or(
+            and(
+              inArray(subscriptions.status, ['PAST_DUE', 'UNPAID']),
+              sql`${graceEnd} <= now()`,
+              sql`${graceEnd} > now() - make_interval(days => ${options.lookbackDays})`,
+            ),
+            and(
+              eq(subscriptions.status, 'TRIALING'),
+              sql`${subscriptions.trial_end} > now()`,
+              sql`${subscriptions.trial_end} <= now() + make_interval(days => ${options.trialNoticeMaxDays})`,
+            ),
+            and(
+              notInArray(subscriptions.status, [...INACTIVE_SUBSCRIPTION_STATUSES]),
+              sql`${subscriptions.plan_id} IN (SELECT ${plans.id} FROM ${plans} WHERE NOT ${plans.is_active})`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(subscriptions.id))
+      .limit(options.limit);
+  }
+
+  /**
+   * One subscription of the organization as the plan-state check re-reads it inside the organization
+   * (BL17): its status, period end, trial end, plan and whether that plan row is still on, and the
+   * organization's name (the notices' text); `null` when absent.
+   */
+  async findPlanStateCheckRow({
+    organizationId,
+    subscriptionPublicId,
+  }: {
+    organizationId: number;
+    subscriptionPublicId: string;
+  }): Promise<{
+    publicId: string;
+    status: string;
+    currentPeriodEnd: Date;
+    trialEnd: Date | null;
+    planPublicId: string | null;
+    isPlanActive: boolean | null;
+    organizationName: string;
+  } | null> {
+    const rows = await this.db()
+      .select({
+        publicId: subscriptions.public_id,
+        status: subscriptions.status,
+        currentPeriodEnd: subscriptions.current_period_end,
+        trialEnd: subscriptions.trial_end,
+        planPublicId: plans.public_id,
+        isPlanActive: plans.is_active,
+        organizationName: organizations.name,
+      })
+      .from(subscriptions)
+      .innerJoin(organizations, eq(organizations.id, subscriptions.organization_id))
+      .leftJoin(plans, eq(plans.id, subscriptions.plan_id))
+      .where(
+        and(
+          eq(subscriptions.organization_id, organizationId),
+          eq(subscriptions.public_id, subscriptionPublicId),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The customer-visible fields a Stripe sync can change, and what decides its plan-state case (the
+   * trial end, the scheduled move down), before the sync runs (`null` when absent).
+   */
   async findPublicStateByProviderSubscriptionId(
     provider_subscription_id: string,
-  ): Promise<SubscriptionPublicState | null> {
+  ): Promise<StripeSubscriptionPriorState | null> {
     const rows = await this.db()
       .select({
         status: subscriptions.status,
@@ -517,6 +830,10 @@ export class SubscriptionRepository {
         current_period_start: subscriptions.current_period_start,
         current_period_end: subscriptions.current_period_end,
         plan_id: subscriptions.plan_id,
+        billing_cycle: subscriptions.billing_cycle,
+        trial_end: subscriptions.trial_end,
+        scheduled_plan_id: subscriptions.scheduled_plan_id,
+        downgrade_keep: subscriptions.downgrade_keep,
       })
       .from(subscriptions)
       .where(eq(subscriptions.provider_subscription_id, provider_subscription_id))
@@ -607,8 +924,9 @@ export class SubscriptionRepository {
 }
 
 /**
- * {@link SubscriptionRepository} bound to a retention maintenance handle — the seat reconcile's
- * cross-tenant read ({@link SubscriptionRepository.findSeatReconcileCandidates}).
+ * {@link SubscriptionRepository} bound to a retention maintenance handle — the cross-tenant reads of
+ * the seat reconcile ({@link SubscriptionRepository.findSeatReconcileCandidates}) and the plan-state
+ * check's sweep ({@link SubscriptionRepository.listPlanStateCheckDue}).
  */
 export function createRetentionSubscriptionRepository(
   databaseHandle: WorkerDatabaseHandle,

@@ -26,6 +26,7 @@ import {
   isFactoryDefaultUserLocaleSettings,
   preferredLocalesForOrganizationDefaultLocale,
 } from '@/domains/user/sub-domains/user-settings/user-settings-locale-defaults.util.js';
+import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { OrganizationMembershipContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
@@ -43,13 +44,18 @@ import {
   type CallerMembershipContext,
   type MembershipAccessRefs,
   type MembershipActionOptions,
+  type MembershipInviteeInput,
+  type MembershipInviteLine,
+  type MembershipInviteResultWithInvited,
   type MembershipOutput,
   type MembershipProfileData,
+  type MembershipRoleCount,
   type MembershipRow,
   membershipStatusConsumesSeat,
   type MembershipUserSummary,
 } from './membership.types.js';
 import {
+  isInvitableEmail,
   validateCreateMembership,
   validateDeleteMembershipQuery,
   validateUpdateMembership,
@@ -60,6 +66,13 @@ import { serializeMembership } from './membership.serializer.js';
 import { buildDomainEvent, eventBus } from '@/core/events/event-bus.js';
 import type { OrganizationResourceEventPayload } from '@/core/events/organization-resource-event.js';
 import { MEMBERSHIP_EVENT, type MembershipEventType } from './events/membership.events.js';
+import {
+  MEMBERSHIP_NOTICE_EVENT,
+  type MembershipRemovedPayload,
+  type MembershipRoleChangedPayload,
+} from './events/membership-notice.events.js';
+import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import { DEFAULT_LANGUAGE } from '@/shared/constants/i18n.constants.js';
 import { resolveStoredMediaReadUrl } from '@/shared/utils/infrastructure/media-url.util.js';
 import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
 import type { UserService } from '@/domains/user/user.service.js';
@@ -72,15 +85,20 @@ import type { MembershipInvitationOutput } from './membership-invitation/members
 import { invalidatePermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
 import type { OrganizationApiKeyRepository } from '@/domains/tenancy/sub-domains/organization/organization-api-key/organization-api-key.repository.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
+import { assertMembershipRolesAllowed } from '@/domains/tenancy/sub-domains/member-roles/member-role-capability.js';
 import { MembershipAdditionalRolesRepository } from './membership-additional-roles/membership-additional-roles.repository.js';
 import {
   MEMBERSHIP_DELETE_REASON,
+  MEMBERSHIP_INVITE_RESULT,
   MEMBERSHIP_ROLE_IDS_MAX,
   MEMBERSHIP_STATUS,
   type MembershipDeleteReason,
 } from './membership.constants.js';
 import { ADMIN_ROLE_NAME } from '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js';
-import type { CreateMembershipInput, UpdateMembershipInput } from './membership.dto.js';
+import type { UpdateMembershipInput } from './membership.dto.js';
+
+/** An invite's expiry when the body names none, in days (the `expires_in_days` default). */
+const DEFAULT_INVITE_EXPIRES_IN_DAYS = 7;
 
 /**
  * Ends a manager cannot undo (B2-6): the person left or deleted their account, or the invite was
@@ -116,14 +134,16 @@ export type MembershipLeavePort = {
 };
 
 /**
- * Cross-domain port for REQ-4 seat enforcement and Stripe seat reconciliation, satisfied by
- * billing's `SubscriptionService`.
+ * Cross-domain port for REQ-4 seat enforcement and Stripe seat reconciliation: the locked seat
+ * ceiling is answered by billing's entitlement module (`EntitlementService`, change-plan-gates SE1,
+ * K3), which delegates to subscription's locked read; the Stripe seat sync by billing's
+ * `SubscriptionService`.
  *
  * @remarks
- * - **Algorithm:** declared as a minimal structural interface (not a `SubscriptionService` import)
- *   so tenancy does not depend on billing — billing already depends on tenancy, so importing the
- *   concrete service here would create a cycle. The composition root late-wires the concrete
- *   service in via {@link MembershipService.wireSeatEnforcement}.
+ * - **Algorithm:** declared as a minimal structural interface (not a billing service import)
+ *   so tenancy does not depend on billing's services — billing already depends on tenancy, so
+ *   importing a concrete service here would create a cycle. The composition root late-wires the
+ *   two billing services in via {@link MembershipService.wireSeatEnforcement}.
  * - **Failure modes:** `reserveSeatCeilingForMemberAdd` returns `null` (no ceiling) when the organization has
  *   no active subscription or the plan is unlimited; the implementer takes a row lock so concurrent
  *   adds serialize. `enqueueSeatQuantitySync` is best-effort (swallows enqueue failures).
@@ -485,7 +505,7 @@ export class MembershipService {
   /** The staff profile columns of a create or update body (`commission_percent` as numeric text). */
   private toProfileData(
     parsed: Pick<
-      CreateMembershipInput & UpdateMembershipInput,
+      UpdateMembershipInput,
       'phone' | 'tone' | 'working_days' | 'work_starts_at' | 'work_ends_at' | 'commission_percent'
     >,
   ): MembershipProfileData {
@@ -521,8 +541,8 @@ export class MembershipService {
    * REQ-4 seat enforcement + Stripe seat-sync port, late-wired by the composition root.
    *
    * @remarks
-   * billing's `SubscriptionService` (which enforces the seat ceiling and enqueues the Stripe
-   * quantity sync) itself depends on tenancy for `seats_used`, so the membership↔subscription
+   * billing (the entitlement module answers the locked seat ceiling, `SubscriptionService` enqueues
+   * the Stripe quantity sync) itself depends on tenancy for `seats_used`, so the membership↔billing
    * relationship is a true cycle. It is broken by constructing both services, then setting this
    * field via {@link MembershipService.wireSeatEnforcement} — never a constructor param. Left
    * `null` in minimal test harnesses, where seat enforcement is simply skipped.
@@ -558,8 +578,9 @@ export class MembershipService {
    * Enforces the plan seat limit before a member is added (REQ-4). MUST run inside the organization
    * transaction so the advisory lock (and the billing port's FOR UPDATE, when a subscription
    * exists) serializes concurrent adds. No-op when the seat-enforcement port is unwired (minimal
-   * harness) or when the plan grants unlimited seats (`ceiling === null`). Throws
-   * `ConflictError('errors:seatLimitReached')` with reason `seat_limit_reached` once
+   * harness) or when the plan grants unlimited seats (`ceiling === null`). Throws the entitlement
+   * module's refusal (`buildPlanRefusal`, change-plan-gates SE2: `409`
+   * `errors:seatLimitReached`) with reason `seat_limit_reached` once
    * `used >= ceiling` (a seat is consumed by ACTIVE + INVITED memberships, so an outstanding invite
    * already counts and a burst of invites cannot overshoot the limit).
    *
@@ -584,10 +605,7 @@ export class MembershipService {
     const seatsUsed =
       await this.membershipRepository.countActiveByOrganization(organizationInternalId);
     if (seatsUsed >= seatCeiling) {
-      throw new ConflictError('errors:seatLimitReached', {
-        used: seatsUsed,
-        limit: seatCeiling,
-      }).withReason('seat_limit_reached');
+      throw buildPlanRefusal({ reason: 'seat_limit_reached', limit: seatCeiling, used: seatsUsed });
     }
   }
 
@@ -619,37 +637,6 @@ export class MembershipService {
     if (userPublicId) {
       await invalidatePermissions({ userId: userPublicId, organizationId: organization_public_id });
     }
-  }
-
-  /**
-   * The same purge for a whole set of members, in one id lookup instead of one per member.
-   *
-   * @remarks
-   * The single-member version above resolves one internal id per call, so running it in a loop
-   * costs a round trip per member — and the seat-ceiling path's loop is as long as the number
-   * of members being suspended, which a large downgrade makes unbounded. One batch resolve,
-   * then the Redis purges together: `invalidatePermissions` swallows its own failures (it retries,
-   * then fails closed by bypassing the cache — B2-9), so no purge can reject the others.
-   *
-   * An id the resolver does not return has no active user, which is exactly the case the
-   * single-member version skips on `null`.
-   */
-  /**
-   * Purges each listed member's cached permission set in one organization — Redis only, so it is
-   * safe after the unit of work that changed their access has committed, in any process.
-   */
-  private async invalidatePermissionsForUsers({
-    user_public_ids,
-    organization_public_id,
-  }: {
-    user_public_ids: readonly string[];
-    organization_public_id: string;
-  }): Promise<void> {
-    await Promise.all(
-      user_public_ids.map((userPublicId) =>
-        invalidatePermissions({ userId: userPublicId, organizationId: organization_public_id }),
-      ),
-    );
   }
 
   private async applyOrganizationLocaleDefaults({
@@ -811,6 +798,113 @@ export class MembershipService {
     return outputs;
   }
 
+  /** {@link emitMembershipNotice} for a role change — only when the main role moved on a joined member. */
+  private async emitMainRoleChangedNotice(options: {
+    before: MembershipRow;
+    after: MembershipRow;
+    organization: SerializingOrganization & { id: number; name: string };
+    actingUserId: number | null;
+  }): Promise<void> {
+    if (
+      options.after.role_id === options.before.role_id ||
+      options.after.status === MEMBERSHIP_STATUS.INVITED
+    ) {
+      return;
+    }
+    await this.emitMembershipNotice({
+      notice: { type: 'role_changed', previousRoleId: options.before.role_id },
+      membership: options.after,
+      organization: options.organization,
+      actingUserId: options.actingUserId,
+    });
+  }
+
+  /**
+   * Tells the people concerned that a live member's main role changed or that a manager removed
+   * them (feat-instagram-dm-sending UN8, UNC6) — the notify domain sends `membership.role_changed` /
+   * `membership.removed` to the `membership:update` holders and the member, minus `actingUserId`.
+   *
+   * @remarks
+   * - **Algorithm:** inside the write's organization context: the recipients, the role names (a
+   *   role change), the organization's language; one {@link MEMBERSHIP_NOTICE_EVENT} emitted with
+   *   them. The once key is the membership's public id with its `updated_at` (a role change) or
+   *   `removed` (a removal).
+   * - **Failure modes:** none escape — a failure is logged and the write stands (the bus swallows
+   *   handler errors; the reads here are wrapped).
+   * - **Side effects:** one in-process event; the notify handler writes the notifications in this
+   *   unit.
+   * - **Notes:** an invited member (never joined) gets no notice. The kind's recipients resolver
+   *   (`resolveNotificationRecipients`, ROUTE R34) may take this over later.
+   */
+  private async emitMembershipNotice(options: {
+    notice: { type: 'role_changed'; previousRoleId: number } | { type: 'removed' };
+    membership: MembershipRow;
+    organization: SerializingOrganization & { id: number; name: string };
+    actingUserId: number | null;
+  }): Promise<void> {
+    const { membership, organization } = options;
+    try {
+      const managerUserIds = await this.membershipRepository.findUserIdsWithPermission(
+        organization.id,
+        TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE,
+      );
+      const recipientUserIds = [...new Set([...managerUserIds, membership.user_id])].filter(
+        (userId) => userId !== options.actingUserId,
+      );
+      if (recipientUserIds.length === 0) return;
+      const [output] = await this.serializeMemberships({ rows: [membership], organization });
+      const base = {
+        recipient_user_ids: recipientUserIds,
+        organization_id: organization.id,
+        organization_name: organization.name,
+        membership_public_id: membership.public_id,
+        member_name: output?.display_name ?? '',
+        locale:
+          (await this.organizationSettingsService?.resolveDefaultLocaleForOrganization(
+            organization.public_id,
+          )) ?? DEFAULT_LANGUAGE,
+      };
+      if (options.notice.type === 'removed') {
+        await eventBus.emit(
+          buildDomainEvent({
+            type: MEMBERSHIP_NOTICE_EVENT.REMOVED,
+            payload: {
+              ...base,
+              dedupe_key: `${membership.public_id}:removed`,
+            } satisfies MembershipRemovedPayload,
+          }),
+        );
+        return;
+      }
+      const [role, previousRole] = await Promise.all([
+        this.memberRoleService.findRoleRecordByInternalId({
+          organization_id: organization.id,
+          role_internal_id: membership.role_id,
+        }),
+        this.memberRoleService.findRoleRecordByInternalId({
+          organization_id: organization.id,
+          role_internal_id: options.notice.previousRoleId,
+        }),
+      ]);
+      await eventBus.emit(
+        buildDomainEvent({
+          type: MEMBERSHIP_NOTICE_EVENT.ROLE_CHANGED,
+          payload: {
+            ...base,
+            role_name: role?.name ?? '',
+            previous_role_name: previousRole?.name ?? '',
+            dedupe_key: `${membership.public_id}:${membership.updated_at.toISOString()}`,
+          } satisfies MembershipRoleChangedPayload,
+        }),
+      );
+    } catch (error) {
+      logger.error(
+        { err: error, membershipPublicId: membership.public_id, notice: options.notice.type },
+        'membership.notice.failed',
+      );
+    }
+  }
+
   /**
    * Turns a role named by public id into the list filter; `null` when it is not of this
    * organization — the list is then empty, never a 400 (a filter, not a write).
@@ -837,7 +931,8 @@ export class MembershipService {
 
   /**
    * The team list (launch §2.B route 2): every status, filtered by `status`, `role_id` and `q`; ended members with `include_ended=true` (D58); the capped total on
-   * the first page.
+   * the first page; and `counts_by_role` — live members per main role, Owner first, whatever the
+   * filters (feat-instagram-dm-sending TN9, route 116).
    */
   async list({ scope, query }: { scope: OrganizationPrincipalDatabaseScope; query: unknown }) {
     const organization_public_id = scope.organizationPublicId;
@@ -849,12 +944,22 @@ export class MembershipService {
           await this.organizationService.requireOrganizationRecordByPublicId(
             organization_public_id,
           );
+        const counts_by_role: MembershipRoleCount[] = (
+          await this.membershipRepository.countLiveByMainRole(organization.id)
+        ).map((row) => ({ role_id: row.role_public_id, name: row.name, count: row.count }));
         const filters = await this.resolveListFilters({
           organizationId: organization.id,
           rolePublicId: parsed.role_id,
         });
         if (filters === null) {
-          return { items: [], total: 0, limit: parsed.limit, has_more: false, next_cursor: null };
+          return {
+            items: [],
+            total: 0,
+            limit: parsed.limit,
+            has_more: false,
+            next_cursor: null,
+            counts_by_role,
+          };
         }
         const result = await this.membershipRepository.list(organization.id, {
           ...filters,
@@ -871,6 +976,7 @@ export class MembershipService {
           ...result,
           // Batch-resolve user + role summaries + live invitations for the page (no N+1).
           items: await this.serializeMemberships({ rows: result.items, organization }),
+          counts_by_role,
         };
       },
     });
@@ -955,18 +1061,30 @@ export class MembershipService {
     });
   }
 
+  /** Refuses the Owner role (the owner's main role) in `role_ids`: a 400 on `role_ids` (§ 9.C.9). */
+  private async assertNotOwnerRole(options: {
+    organization: OrganizationMembershipContext;
+    roleIds: readonly number[];
+  }): Promise<void> {
+    const ownerMembership = await this.membershipRepository.findByUserAndOrganization(
+      options.organization.owner_user_id,
+      options.organization.id,
+    );
+    if (ownerMembership && options.roleIds.includes(ownerMembership.role_id)) {
+      throw new ValidationError('errors:validation.inviteOwnerRole', undefined, undefined, [
+        { field: 'role_ids', messageKey: 'errors:validation.inviteOwnerRole' },
+      ]);
+    }
+  }
+
   /**
-   * The checks a member add must pass, in order — a TEAM organization, `role_ids` that are live roles
-   * here (main first, D5), the caller holding every code those roles grant, and a free seat — and
-   * what passed them. MUST run inside the organization's database context; the seat check takes the
-   * per-organization seat lock, held until that context commits.
-   *
-   * @remarks
-   * - **Failure modes:** `UnprocessableEntityError` for a PERSONAL organization; `ValidationError` on
-   *   `role_ids`; `ForbiddenError` (`cannotGrantPermissionNotHeld`); `ConflictError`
-   *   (`seat_limit_reached`).
+   * The role checks of a member add — a TEAM organization, `role_ids` that are live roles here
+   * (main first, D5) and allowed while custom roles are off, the caller holding every code they
+   * grant. MUST run inside the organization's database context. The invite runs it once for the
+   * whole request (with the Owner-role refusal); each address's add runs it again with the seat
+   * check.
    */
-  private async assertMemberAddAllowed(options: {
+  private async assertMemberRolesGrantable(options: {
     organizationPublicId: string;
     rolePublicIds: readonly string[];
     invitedByUserPublicId: string | undefined;
@@ -987,25 +1105,69 @@ export class MembershipService {
       organizationId: organization.id,
       rolePublicIds: options.rolePublicIds,
     });
+    // TN3: one system role while custom roles are off (403 custom_roles_off).
+    assertMembershipRolesAllowed({ roles });
     const [role, ...additionalRoles] = roles;
     if (!role) throw new ValidationError('errors:invalidInput');
+    const roleIds = roles.map((resolved) => resolved.id);
     // Privilege-escalation guard: the caller must already hold every permission the assigned roles
     // would grant, or a MEMBERSHIP_CREATE holder could mint an Admin membership for a throwaway
     // address and accept it → full organization takeover. Runs BEFORE any row is persisted.
     await this.assertCallerCanGrantRoles({
-      roleIds: roles.map((resolved) => resolved.id),
+      roleIds,
       callerUserPublicId: options.invitedByUserPublicId,
       organizationPublicId: options.organizationPublicId,
     });
+    return { organization, role, additionalRoles };
+  }
+
+  /**
+   * The checks a member add must pass, in order — a TEAM organization, `role_ids` that are live roles
+   * here (main first, D5), the caller holding every code those roles grant, and a free seat — and
+   * what passed them. MUST run inside the organization's database context; the seat check takes the
+   * per-organization seat lock, held until that context commits.
+   *
+   * @remarks
+   * - **Failure modes:** `UnprocessableEntityError` for a PERSONAL organization; `ValidationError` on
+   *   `role_ids`; `ForbiddenError` (`custom_roles_off` — more than one role, or a custom one, while
+   *   custom roles are off; `cannotGrantPermissionNotHeld`); `ConflictError`
+   *   (`seat_limit_reached`).
+   */
+  private async assertMemberAddAllowed(options: {
+    organizationPublicId: string;
+    rolePublicIds: readonly string[];
+    invitedByUserPublicId: string | undefined;
+  }): Promise<{
+    organization: OrganizationMembershipContext;
+    role: ResolvedRole;
+    additionalRoles: ResolvedRole[];
+  }> {
+    const allowed = await this.assertMemberRolesGrantable(options);
     // REQ-4: enforce the plan seat limit before persisting the new membership. Runs INSIDE the
     // caller's organization transaction so the per-organization advisory lock (plus the FOR UPDATE
     // row lock when a subscription exists) serializes concurrent adds — two simultaneous adds cannot
     // both pass the same count and exceed the limit, on the paid OR the free-tier path (audit-#M1).
     // Ceiling of null (unlimited plan / unwired port) is a no-op.
-    await this.assertSeatAvailableForMemberAdd(organization.id);
-    return { organization, role, additionalRoles };
+    await this.assertSeatAvailableForMemberAdd(allowed.organization.id);
+    return allowed;
   }
 
+  /**
+   * Invites one address (one line of {@link MembershipService.invite}): provisions or finds the
+   * login, creates (or revives, K7) an `invited` membership with the given role and emails its
+   * invitation.
+   *
+   * @remarks
+   * - **Algorithm:** the add checks in a short unit of work first (team, roles, the grant guard, a
+   *   free seat — B2-7), then the login in its own transaction, then the membership,
+   *   the invitation and the events in the organization's unit of work. After commit: the
+   *   permission cache and the Stripe seat quantity.
+   * - **Failure modes:** `ValidationError` (`disposable_email`, `role_ids`); `ForbiddenError`
+   *   (`custom_roles_off`, a code the caller does not hold); `UnprocessableEntityError` (a personal
+   *   organization); `ConflictError` (`membership_already_exists` — a live membership of the login,
+   *   `seat_limit_reached`); `NotFoundError('User')` for an unknown inviter.
+   * - **Side effects:** may create a login; writes the membership and invitation; emails the token.
+   */
   async create({
     scope,
     body,
@@ -1013,12 +1175,15 @@ export class MembershipService {
     options,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
-    body: unknown;
+    body: MembershipInviteeInput;
     invited_by_user_public_id: string | undefined;
     options?: { requestId?: string } | undefined;
   }): Promise<MembershipOutput> {
     const organization_public_id = scope.organizationPublicId;
-    const parsed = validateCreateMembership(body);
+    const parsed = {
+      ...body,
+      expires_in_days: body.expires_in_days ?? DEFAULT_INVITE_EXPIRES_IN_DAYS,
+    };
     const userService = this.userService;
     const membershipInvitationService = this.membershipInvitationService;
     if (!(userService && membershipInvitationService)) {
@@ -1078,7 +1243,7 @@ export class MembershipService {
                 organizationId: organization.id,
                 roleId: role.id,
                 invitedByUserId: inviterId,
-                profile: this.toProfileData(parsed),
+                profile: {},
               })
             : null;
           created =
@@ -1090,7 +1255,7 @@ export class MembershipService {
               status: MEMBERSHIP_STATUS.INVITED,
               invited_by_user_id: inviterId,
               created_by_user_id: inviterId,
-              profile: this.toProfileData(parsed),
+              profile: {},
             }));
         } catch (error) {
           // The invitee already belongs to this organization (idx_memberships_user_org_unique) —
@@ -1144,6 +1309,144 @@ export class MembershipService {
     // Enqueued AFTER the organization transaction commits so the worker re-reads the new count. Best-effort.
     this.enqueueSeatQuantitySync(organization_public_id);
     return result;
+  }
+
+  /**
+   * The "Invite" action (feat-instagram-dm-sending route 117, TN10, P82): 1–20 addresses with one
+   * role, one line per address.
+   *
+   * @remarks
+   * - **Algorithm:** validate the body; fold repeats (the addresses are already trimmed and
+   *   lower-cased); refuse the whole invite up front when the role cannot be given (a team
+   *   organization, one live system role — not the Owner role — the caller holding its codes); then
+   *   each address in order, each in its own unit of work: not an email we accept →
+   *   `invalid_email`; a live membership of that login → `already_member` (or `already_invited`
+   *   while it is `invited`); else {@link MembershipService.create} → `invited`. A membership a
+   *   concurrent request created between the read and the write is read again and classified.
+   * - **Failure modes:** `ValidationError` (`emails`, `role_ids`), `ForbiddenError`
+   *   (`custom_roles_off`, `cannotGrantPermissionNotHeld`), `UnprocessableEntityError` (personal
+   *   organization) — before any address is touched; `ConflictError` `seat_limit_reached` from an
+   *   address (unreachable while plans carry no seats, TN4) ends the request after the lines before
+   *   it were committed — a retry with the same key re-runs and answers those `already_invited`.
+   * - **Side effects:** per `invited` address, as {@link MembershipService.create}.
+   */
+  async invite({
+    scope,
+    body,
+    invited_by_user_public_id,
+    options,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    body: unknown;
+    invited_by_user_public_id: string | undefined;
+    options?: { requestId?: string } | undefined;
+  }): Promise<MembershipInviteResultWithInvited> {
+    const parsed = validateCreateMembership(body);
+    const userService = this.userService;
+    if (!userService) {
+      throw new ConfigurationError(
+        'UserService must be wired on MembershipService (tenancy.container).',
+      );
+    }
+    const organization = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const allowed = await this.assertMemberRolesGrantable({
+          organizationPublicId: scope.organizationPublicId,
+          rolePublicIds: parsed.role_ids,
+          invitedByUserPublicId: invited_by_user_public_id,
+        });
+        // § 9.C.9: the Owner role is never given by an invite — ownership passes only by transfer.
+        await this.assertNotOwnerRole({
+          organization: allowed.organization,
+          roleIds: [allowed.role.id, ...allowed.additionalRoles.map((extra) => extra.id)],
+        });
+        return allowed.organization;
+      },
+    });
+    const results: MembershipInviteLine[] = [];
+    const invited: MembershipOutput[] = [];
+    for (const email of [...new Set(parsed.emails)]) {
+      if (!isInvitableEmail(email) || isDisposableEmailBlocked(email)) {
+        results.push({
+          email,
+          result: MEMBERSHIP_INVITE_RESULT.INVALID_EMAIL,
+          membership_id: null,
+        });
+        continue;
+      }
+      const existing = await this.classifyExistingInvitee({ scope, organization, email });
+      if (existing) {
+        results.push(existing);
+        continue;
+      }
+      try {
+        const membership = await this.create({
+          scope,
+          body: { email, role_ids: parsed.role_ids, expires_in_days: parsed.expires_in_days },
+          invited_by_user_public_id,
+          options,
+        });
+        invited.push(membership);
+        const echoedToken = membership.invitation?.debug_invitation_token;
+        results.push({
+          email,
+          result: MEMBERSHIP_INVITE_RESULT.INVITED,
+          membership_id: membership.id,
+          ...(echoedToken === undefined ? {} : { debug_invitation_token: echoedToken }),
+        });
+      } catch (error) {
+        if (!(error instanceof ConflictError && error.reason === 'membership_already_exists')) {
+          throw error;
+        }
+        results.push(
+          (await this.classifyExistingInvitee({ scope, organization, email })) ?? {
+            email,
+            result: MEMBERSHIP_INVITE_RESULT.ALREADY_INVITED,
+            membership_id: null,
+          },
+        );
+      }
+    }
+    return {
+      output: {
+        results,
+        invited_count: results.filter((line) => line.result === MEMBERSHIP_INVITE_RESULT.INVITED)
+          .length,
+      },
+      invited,
+    };
+  }
+
+  /**
+   * The invite line of an address whose login already holds a live membership here:
+   * `already_invited` while it is `invited`, else `already_member` with its id; `null` when the
+   * address has no login or the login no live membership.
+   */
+  private async classifyExistingInvitee(options: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organization: OrganizationMembershipContext;
+    email: string;
+  }): Promise<MembershipInviteLine | null> {
+    const user = await this.userService?.findByEmail(options.email);
+    if (!user || user.deleted_at) return null;
+    const membership = await withAppDatabaseContext({
+      scope: options.scope,
+      callback: () =>
+        this.membershipRepository.findByUserAndOrganization(user.id, options.organization.id),
+    });
+    if (!membership) return null;
+    return membership.status === MEMBERSHIP_STATUS.INVITED
+      ? {
+          email: options.email,
+          result: MEMBERSHIP_INVITE_RESULT.ALREADY_INVITED,
+          membership_id: null,
+        }
+      : {
+          email: options.email,
+          result: MEMBERSHIP_INVITE_RESULT.ALREADY_MEMBER,
+          membership_id: membership.public_id,
+        };
   }
 
   /**
@@ -1220,6 +1523,8 @@ export class MembershipService {
                 rolePublicIds: parsed.role_ids,
               });
         if (roles !== undefined) {
+          // TN3: one system role while custom roles are off (403 custom_roles_off).
+          assertMembershipRolesAllowed({ roles });
           assertOwnerKeepsMainRole({
             membership,
             ownerUserId: organization.owner_user_id,
@@ -1289,6 +1594,12 @@ export class MembershipService {
           type: MEMBERSHIP_EVENT.UPDATED,
           memberships: [updated],
           organization,
+        });
+        await this.emitMainRoleChangedNotice({
+          before: membership,
+          after: updated,
+          organization,
+          actingUserId: userId ?? null,
         });
         return output!;
       },
@@ -1399,6 +1710,16 @@ export class MembershipService {
             throw ownerMembershipFixedError('errors:ownerCannotBeRemoved');
           }
           throw new NotFoundError('Membership');
+        }
+        if (membership.status !== MEMBERSHIP_STATUS.INVITED) {
+          await this.emitMembershipNotice({
+            notice: { type: 'removed' },
+            membership: deleted,
+            organization,
+            actingUserId: await this.organizationService.resolveUserInternalIdByPublicId(
+              scope.userPublicId,
+            ),
+          });
         }
         affectedUserInternalId = deleted.user_id;
       },
@@ -2047,6 +2368,17 @@ export class MembershipService {
           memberships: [newOwnerUpdated, formerOwnerUpdated],
           organization: transferred,
         });
+        for (const [before, after] of [
+          [newOwnerMembership, newOwnerUpdated],
+          [formerOwnerMembership, formerOwnerUpdated],
+        ] as const) {
+          await this.emitMainRoleChangedNotice({
+            before,
+            after,
+            organization: { ...transferred, id: organization.id },
+            actingUserId: currentUserId,
+          });
+        }
         return output!;
       },
     });
@@ -2168,71 +2500,65 @@ export class MembershipService {
   }
 
   /**
-   * F2: suspends the most-recently-joined non-owner ACTIVE members until the org's active headcount
-   * fits `ceiling`; returns how many were suspended. Cross-domain entry point billing's
-   * `SubscriptionService` calls after a downgrade commits.
+   * The internal user ids of every ACTIVE member of the scope's organization whose role (main or
+   * additional, not deleted) grants `permissionCode` — the cross-domain SERVICE entry point over
+   * {@link MembershipRepository.findUserIdsWithPermission}.
    *
    * @remarks
-   * - **Algorithm:** counts ACTIVE + INVITED seats; if `seatsUsed > ceiling`, suspends
-   *   `seatsUsed - ceiling` non-owner ACTIVE members ordered by `joined_at DESC` (longest-tenured
-   *   kept) and reads their user public ids in the same context, then — after the commit, Redis
-   *   only — purges each suspended member's permission cache so access is revoked at once rather
-   *   than lingering for the cache TTL. Nothing touches the database after the commit, so the
-   *   worker process (the hourly seat reconcile) runs it whole. The **owner is never suspended**, so an owner-only or
-   *   owner-plus-invites organization may remain above `ceiling` (invitations are not suspendable) — the
-   *   add-member ceiling check still blocks further growth.
-   * - **Failure modes:** `NotFoundError('Organization')` for a missing organization; otherwise none beyond the
-   *   underlying queries. Runs in the organization DB context + transaction so the count and suspend are
-   *   consistent and RLS-scoped.
-   * - **Side effects:** flips excess memberships to `SUSPENDED` (one `membership.updated` event
-   *   each); invalidates permission caches.
+   * - **Algorithm:** one read in the caller's organization scope (joining the caller's open unit
+   *   of work for the same organization): resolve the organization, then the distinct holders.
+   * - **Failure modes:** `NotFoundError('Organization')` when the scope's organization does not
+   *   resolve.
+   * - **Side effects:** none — read-only.
+   * - **Notes:** the app domain's reconnect notice (launch IA9) finds its recipients here
+   *   (`channel-account:manage` holders); other domains read memberships only through this
+   *   service, never the repository.
    */
-  async suspendExcessActiveMembersToFitCeiling(options: {
-    organizationPublicId: string;
-    ceiling: number;
-  }): Promise<number> {
-    const suspended = await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: options.organizationPublicId }),
+  async findActiveUserIdsWithPermission({
+    scope,
+    permissionCode,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    permissionCode: string;
+  }): Promise<number[]> {
+    return withAppDatabaseContext({
+      scope,
       callback: async () => {
-        const organization = await this.organizationService.requireOrganizationRecordByPublicId(
-          options.organizationPublicId,
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
         );
-        const seatsUsed = await this.membershipRepository.countActiveByOrganization(
-          organization.id,
-        );
-        const excess = seatsUsed - options.ceiling;
-        if (excess <= 0) return { count: 0, userPublicIds: [] as string[] };
-        const suspendedMemberships = await this.membershipRepository.suspendExcessActiveMembers({
-          organization_id: organization.id,
-          owner_user_id: organization.owner_user_id,
-          suspend_count: excess,
-        });
-        await this.emitMembershipEvents({
-          type: MEMBERSHIP_EVENT.UPDATED,
-          memberships: suspendedMemberships,
-          organization,
-        });
-        // Their public ids are read here, in the organization's context: after the commit there is
-        // none, and the worker process — the hourly seat reconcile — refuses database access
-        // outside one, which left the suspended members' permissions cached.
-        const publicIdsByInternalId =
-          await this.organizationService.resolveUserPublicIdsByInternalIds(
-            suspendedMemberships.map((membership) => membership.user_id),
-          );
-        return {
-          count: suspendedMemberships.length,
-          userPublicIds: [...publicIdsByInternalId.values()],
-        };
+        return this.membershipRepository.findUserIdsWithPermission(organization.id, permissionCode);
       },
     });
-    // Post-commit (policy audit R11): purge each suspended member's permission cache OUTSIDE the
-    // organization context block, so a concurrent recompute can't re-cache the pre-suspension permission set
-    // before the suspend transaction commits.
-    await this.invalidatePermissionsForUsers({
-      user_public_ids: suspended.userPublicIds,
-      organization_public_id: options.organizationPublicId,
+  }
+
+  /**
+   * The internal user ids of every ACTIVE member of the scope's organization — the cross-domain
+   * SERVICE entry point over {@link MembershipRepository.findActiveUserIds}.
+   *
+   * @remarks
+   * - **Algorithm:** one read in the caller's organization scope (joining the caller's open unit
+   *   of work for the same organization): resolve the organization, then its active members.
+   * - **Failure modes:** `NotFoundError('Organization')` when the scope's organization does not
+   *   resolve.
+   * - **Side effects:** none — read-only.
+   * - **Notes:** the notify domain's recipients resolver reads the "every member" rule here
+   *   (feat-instagram-dm-sending UN2).
+   */
+  async findActiveUserIds({
+    scope,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+  }): Promise<number[]> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        return this.membershipRepository.findActiveUserIds(organization.id);
+      },
     });
-    return suspended.count;
   }
 
   /**

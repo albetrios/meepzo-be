@@ -7,11 +7,13 @@
  *   CHECK constraints, so adding a value is one edit here plus a migration that replaces the CHECKs.
  * - **Failure modes:** a value outside a list violates the table's CHECK (Postgres `23514`).
  * - **Notes:** the lowercase machine values are the launch drop's (`schema-routes.md` › Enum tone,
- *   weekday, delete_reason), which meepzo-fe already sends.
+ *   weekday, delete_reason), which meepzo-fe already sends — except the lavender tone, written in
+ *   full as `lavender` since feat-instagram-dm-sending (P81; migration
+ *   `20261124062834_tenancy_chip_tone_lavender.sql` rewrote the stored `lav`).
  */
 export const CHIP_TONE = {
   BUTTER: 'butter',
-  LAVENDER: 'lav',
+  LAVENDER: 'lavender',
   SKY: 'sky',
   SAGE: 'sage',
   BLUSH: 'blush',
@@ -56,6 +58,15 @@ export const DEFAULT_WORKING_DAYS: readonly Weekday[] = [
 ];
 /** A phone number: `+91` and ten digits (`chk_<table>_phone`). */
 export const PHONE_NUMBER_PATTERN = '^\\+91\\d{10}$';
+/**
+ * A phone number from anywhere: an optional leading `+`, then 10–15 digits, stored normalised —
+ * spaces, dashes, dots and brackets dropped (`chk_contacts_phone`). The India-only
+ * {@link PHONE_NUMBER_PATTERN} stays for team members; an Instagram contact may live in any
+ * country (routes-final § 2, CT10).
+ */
+export const INTERNATIONAL_PHONE_NUMBER_PATTERN = '^\\+?[0-9]{10,15}$';
+/** The longest short text a record field holds — a `varchar(255)` name, an email, a tag. */
+export const RECORD_SHORT_TEXT_MAX_LENGTH = 255;
 
 /** Why an record was soft-deleted (the confirm drawer's choices). */
 export const RECORD_DELETE_REASON = {

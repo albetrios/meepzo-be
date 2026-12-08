@@ -87,9 +87,8 @@ describe('buildIdempotencyRequestFingerprint — the concrete record (G2-6)', ()
 
 describe('isIdempotencyRouteExcluded', () => {
   // Matched against the full prefixed Fastify route template (request.routeOptions.url), e.g.
-  // `/api/v1/auth/login` — the patterns are suffix-anchored so the /api/v{n} prefix is irrelevant.
+  // `/api/v1/auth/email/login` — the patterns are suffix-anchored so the /api/v{n} prefix is irrelevant.
   it('excludes auth token issuance and api-key creation routes', () => {
-    expect(isIdempotencyRouteExcluded('/api/v1/auth/login')).toBe(true);
     expect(isIdempotencyRouteExcluded('/api/v1/auth/email/login')).toBe(true);
     expect(isIdempotencyRouteExcluded('/api/v1/auth/mfa/login')).toBe(true);
     expect(isIdempotencyRouteExcluded('/api/v1/auth/oauth/google/callback')).toBe(true);
@@ -149,6 +148,17 @@ describe('responseBodyContainsSecretFields', () => {
     }
   });
 
+  it('launch IA5: flags the Instagram token ciphertext (never cached, never stored)', () => {
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { instagram_account: { encrypted_access_token: 'v1:abc' } } }),
+      ),
+    ).toBe(true);
+    expect(
+      responseBodyContainsSecretFields('<<<not json "encrypted_access_token": "v1:abc" >>>'),
+    ).toBe(true);
+  });
+
   it('sec-C/M #12: catches sensitive fields via the isSensitiveKey backstop (beyond the named allowlist)', () => {
     // Fields NOT in IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES but caught by the substring matcher.
     expect(responseBodyContainsSecretFields(JSON.stringify({ data: { client_secret: 's' } }))).toBe(
@@ -160,6 +170,63 @@ describe('responseBodyContainsSecretFields', () => {
     expect(responseBodyContainsSecretFields(JSON.stringify({ data: { password: 'p' } }))).toBe(
       true,
     );
+  });
+
+  // Launch D38: the logs hide a contact's personal data, but it is not a secret — a response
+  // carrying it is cached and a repeated key replays it (route 1's answer holds `username`, D35).
+  it('caches a response that carries personal data only: username, phone, full name, picture', () => {
+    const contact = {
+      id: 'con_p3k8w2m9x4r7n1v5a1b2c',
+      username: 'jordan.lee',
+      phone: '+15550100123',
+      full_name: 'Jordan Lee',
+      profile_picture_url: 'https://cdn.example.com/jordan.jpg',
+    };
+    expect(responseBodyContainsSecretFields(JSON.stringify({ data: contact }))).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { instagram_account: { username: 'acme.shop' } } }),
+      ),
+    ).toBe(false);
+  });
+
+  // Launch D40: an email address is personal data too — an automation's create answer carries
+  // `is_email_collection_enabled` and `email_request_message` and must replay (AC-5.3).
+  it('caches a response that carries an email or an email-named field', () => {
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { email: 'jordan.lee@example.com', is_email_verified: true } }),
+      ),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({
+          data: {
+            id: 'aut_m4q8x2k7p9r3t1v5a1b2c',
+            is_email_collection_enabled: true,
+            email_request_message: { text: 'Your email?' },
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { email: 'jordan.lee@example.com', access_token: 'leak' } }),
+      ),
+    ).toBe(true);
+  });
+
+  it('still never caches a response with an access token or a secret beside personal data', () => {
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { username: 'jordan.lee', access_token: 'leak' } }),
+      ),
+    ).toBe(true);
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { full_name: 'Jordan Lee', client_secret: 's' } }),
+      ),
+    ).toBe(true);
   });
 
   it('fails closed via a substring scan when the response body is not valid JSON', () => {

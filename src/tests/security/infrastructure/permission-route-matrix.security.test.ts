@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+// The platform's custom roles are switched off in this product (feat-instagram-dm-sending TN3); this
+// suite tests the role and membership rules underneath with the switch on
+// (`custom-roles-off.integration.test.ts` covers it off).
+vi.mock(
+  '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    TENANCY_CUSTOM_ROLES_ENABLED: true,
+  }),
+);
+
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -59,6 +70,12 @@ function grantedPermissionCodes(route: (typeof organizationPermissionRoutes)[num
 }
 
 function placeholderForParamName(paramName: string): string {
+  // `{provider}` is a non-entity param whose schema takes `meta` only (feat-instagram-dm-sending MC1).
+  if (paramName === 'provider') return 'meta';
+  // `{payment_method_id}` is Stripe's card id, a non-entity param (feat-instagram-dm-sending P78).
+  if (paramName === 'payment_method_id') return 'pm_placeholder';
+  // `{instagram_media_id}` is Meta's media id (digits), a non-entity param (feat-instagram-insights N-D12).
+  if (paramName === 'instagram_media_id') return '17900000000000001';
   const entity = PARAM_NAME_TO_ENTITY[paramName as keyof typeof PARAM_NAME_TO_ENTITY];
   return entity ? publicIdPlaceholderFor(entity) : 'placeholder';
 }
@@ -79,8 +96,82 @@ function materializeOrganizationScopedPath(
   ) {
     return `${path}?reason=mistake`;
   }
+  // An automation's DELETE takes an optional reason (feat-instagram-dm-sending AU16, P11).
+  if (route.method === 'DELETE' && route.path.includes('/app/automations/')) {
+    return `${path}?reason=mistake`;
+  }
+  // The automation list names its channel account (feat-instagram-dm-sending AU10).
+  if (route.method === 'GET' && route.path.endsWith('/app/automations')) {
+    return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
+  }
+  // The ad picker's ads read needs one ad account (feat-instagram-dm-sending route 15, P57).
+  if (route.method === 'GET' && route.path.endsWith('/:channel_connection_id/ads')) {
+    return `${path}?ad_account_id=1234567890123`;
+  }
+  // The contact list and the tag list name their channel account (feat-instagram-dm-sending CT2).
+  if (
+    route.method === 'GET' &&
+    /\/app\/(contacts|contact-tags|segments|broadcasts)$/.test(route.path)
+  ) {
+    return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
+  }
+  // The inbox's changes poll needs its cursor (feat-instagram-inbox route 157).
+  if (route.method === 'GET' && route.path.endsWith('/social/instagram/conversations/changes')) {
+    return `${path}?since=2026-11-27T00:00:00.000Z`;
+  }
   return path;
 }
+
+/**
+ * The contact writes (feat-instagram-dm-sending R10) the automation actions with a body (R13) and
+ * the segment writes (R21): the smallest body each schema accepts.
+ */
+const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
+  'POST /automations/:automation_id/pause': { mode: 'keep' },
+  'POST /automations/:automation_id/keyword-test': { text: 'price please' },
+  'POST /automations/:automation_id/backfills': { days: 3 },
+  'PATCH /contacts/:contact_id': { note: 'Matrix note' },
+  'POST /contacts/bulk-actions': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    action: 'pause_automations',
+    contact_ids: [publicIdPlaceholderFor('contact')],
+  },
+  // The segment writes (feat-instagram-dm-sending R21): a valid one-condition tree.
+  'POST /segments': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    name: 'Matrix segment',
+    conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
+  },
+  'PATCH /segments/:segment_id': { name: 'Matrix segment renamed' },
+  // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
+  'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
+  'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },
+  // The inbox's reply and reaction (feat-instagram-inbox routes 165, 166).
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages': {
+    text: 'Matrix reply',
+  },
+  'POST /social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions':
+    { emoji: 'love' },
+  // The inbox's note (feat-instagram-inbox route 168).
+  'POST /social/instagram/conversations/:instagram_conversation_id/notes': { text: 'Matrix note' },
+  // The comment inbox's reply (feat-instagram-engage route 176).
+  'POST /social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies': {
+    text: 'Matrix comment reply',
+  },
+  // The inbox's change (feat-instagram-inbox route 159).
+  'PATCH /social/instagram/conversations/:instagram_conversation_id': { state: 'closed' },
+  // The broadcast writes (feat-instagram-dm-sending R22): a bare draft, a rename, a send now.
+  'POST /broadcasts': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    name: 'Matrix broadcast',
+  },
+  'PATCH /broadcasts/:broadcast_id': { name: 'Matrix broadcast renamed' },
+  'POST /broadcasts/:broadcast_id/send': { mode: 'now' },
+  'POST /segments/audience-count': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
+  },
+};
 
 function payloadForPermissionRoute(
   route: (typeof organizationPermissionRoutes)[number],
@@ -90,7 +181,7 @@ function payloadForPermissionRoute(
   // The tenancy team writes: the smallest body each schema accepts.
   if (route.method === 'POST' && route.path.endsWith('/tenancy/organization/memberships')) {
     return {
-      email: 'matrix-member@example.test',
+      emails: ['matrix-member@example.test'],
       role_ids: [publicIdPlaceholderFor('memberRole')],
     };
   }
@@ -144,11 +235,36 @@ function payloadForPermissionRoute(
   if (route.path.includes('/roles/:role_id')) {
     return { name: 'Matrix role updated' };
   }
+  const appPayload = APP_WRITE_PAYLOADS[`${route.method} ${route.path.replace(/^.*\/app/, '')}`];
+  if (appPayload !== undefined) return appPayload;
+  if (route.path.endsWith('/app/social/instagram/accounts/:channel_account_id/settings')) {
+    // A setting in range, so body validation (400) does not preempt the permission check (403).
+    return { is_automation_enabled: false };
+  }
   if (route.path.endsWith('/settings')) {
     return { is_email_notifications_enabled: true };
   }
   if (route.path.endsWith('/tenancy/organization')) {
     return { name: 'Matrix organization' };
+  }
+  if (route.method === 'POST' && route.path.endsWith('/app/automations')) {
+    // The smallest draft (feat-instagram-dm-sending AU11), so body validation (400) does not
+    // preempt the permission check.
+    return {
+      name: 'Matrix automation',
+      channel_account_id: publicIdPlaceholderFor('channelAccount'),
+      trigger_type: 'dm_keyword',
+    };
+  }
+  if (route.method === 'PATCH' && route.path.includes('/app/automations/:automation_id')) {
+    return { name: 'Matrix automation renamed' };
+  }
+  if (route.path.endsWith('/app/social/channel-connections/:provider/callback')) {
+    // A well-formed code and state, so body validation (400) does not preempt the permission check.
+    return { code: 'AQB-permission-matrix-code', state: 'A'.repeat(43) };
+  }
+  if (route.path.endsWith('/app/social/channel-connections/:channel_connection_id/accounts')) {
+    return { channel: 'instagram', provider_account_ids: ['17841400000000001'] };
   }
   return {};
 }

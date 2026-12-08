@@ -23,24 +23,24 @@ Alongside them, **`pnpm db:seed:stripe-catalog`** (`stripe-catalog.ts`, the sync
 - **`composeContributions(...)`** — folds children up the tree (nested sub-domain → sub-domain → domain): runs each part's `seedReference` first, then each part's `seedBulk`.
 - **`orderModules(...)`** — topologically orders domain modules by `dependsOn`.
 - **`SeedContext`** — `{ counts, faker, registry, logger }` handed to every seeder.
-- **`SeedRegistry`** — cross-domain parents. The user and tenancy bulk seeders append created users/organizations; downstream domains (billing, notify, upload, audit) read them. Each domain seeds **only its own tables** — cross-domain wiring lives only here, never inside a domain seeder.
+- **`SeedRegistry`** — cross-domain parents. The user and tenancy bulk seeders append created users/organizations; downstream domains (billing, notify, upload, audit, app) read them. Each domain seeds **only its own tables** — cross-domain wiring lives only here, never inside a domain seeder.
 
 ## Orchestrator and config
 
 - **`bulk.ts`** — `MODULES` (one `DomainSeedModule` per domain), `runBulkSeed` (guard → resolve config → all `seedReference`, then all `seedBulk` in `dependsOn` order), `closeDatabase()` in `finally`.
-- **`bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`) and `resolveCounts` (`BULK_PROFILE`, `SCALE` multiplier, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`). `HARD_CAP` keeps a run in the tens-of-thousands band — exceeding it is a fatal config error (the COPY-based load path is out of scope).
+- **`bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`) and `resolveCounts` (`BULK_PROFILE`, `SCALE` multiplier, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`, and `BULK_SWEEP_LOAD_ACCOUNTS` — 0 in every profile, never scaled: the sweep load proof's extra Instagram accounts, spread over the registry organizations, each with a watched post, a live comment automation and three contacts whose runs wait for the 7-day expiry; the app domain seeds them after every demo row with batched inserts, and a re-run re-arms their due times instead of adding rows; fix-dm-engine-hardening D13, `pnpm load:sweeps`). `HARD_CAP` keeps a run in the tens-of-thousands band — exceeding it is a fatal config error (the COPY-based load path is out of scope).
 - **`production-guard.ts`** — `assertBulkSeedAllowed`: refuses on a non-loopback `DATABASE_URL` unless `ALLOW_BULK_SEED=1` (a deliberate override; no script passes it). The bulk seed, the full seed, the demo admin and the load-test credential pool call it before any write; the minimal seed every deploy runs does not.
 - **`seed-registry.ts`** — in-memory `createSeedRegistry()`.
-- **`faker-data.ts`** — `initFakerSeed()` and shared faker helpers. **`helpers.ts`** — re-exports such as `closeDatabase`.
+- **`faker-data.ts`** — `initFakerSeed()` and shared faker helpers. **`helpers.ts`** — re-exports such as `closeDatabase`, and `splitIntoSeedBatches` (batches of 1,000 rows per insert, under Postgres' 65,535 bind parameters — the demo stored-posts seeder failed at about 1,600 accounts without it).
 
-Dependency order: `user` → `tenancy` → `billing` / `notify` / `upload` / `audit`. `seedReference` runs for all domains before any `seedBulk`.
+Dependency order: `user` → `tenancy` → `billing` / `notify` / `upload` / `audit` / `app`. `seedReference` runs for all domains before any `seedBulk`.
 
 ## Determinism and idempotency
 
 - `SEED` pins faker (`initFakerSeed()`) so a given seed reproduces the same data.
 - Re-running any tier is a no-op for existing rows. Two patterns:
   - **`onConflictDoNothing()`** — use when the row is the source of truth and no fields need refreshing (bulk-seeded rows, reference codes, role-permission join rows).
-  - **`onConflictDoUpdate({ target, set })`** — use for demo seed helpers where fields must stay current on re-run (e.g. `password_hash`, `first_name`, `last_name` in `seedUser`; `name` in `seedOrganization`). For unique indexes with a `WHERE` clause (partial indexes), also supply `targetWhere: sql\`${table.deleted_at} IS NULL\`` so Drizzle can resolve the correct index.
+  - **`onConflictDoUpdate({ target, set })`** — use for demo seed helpers where fields must stay current on re-run (e.g. `first_name`, `last_name` in `seedUser`; `name` in `seedOrganization`). For unique indexes with a `WHERE` clause (partial indexes), also supply `targetWhere: sql\`${table.deleted_at} IS NULL\`` so Drizzle can resolve the correct index.
 - Natural keys are deterministic (slug/email from faker + index); high-count tables (`audit.logs`, notifications) use batched multi-row inserts with `ON CONFLICT DO NOTHING`.
 
 ## Usage
@@ -51,6 +51,7 @@ pnpm db:seed:full                         # fixed demo set
 pnpm db:seed:bulk                         # demo profile (default)
 BULK_PROFILE=load SCALE=5 pnpm db:seed:bulk
 BULK_PROFILE=edge BULK_ORGS=200 pnpm db:seed:bulk
+BULK_ORGS=2000 BULK_USERS_PER_ORG=1 BULK_SWEEP_LOAD_ACCOUNTS=10000 pnpm db:seed:bulk   # the sweep load set
 pnpm db:seed:stripe-catalog               # sandbox prices for the paid plans (after db:seed)
 pnpm db:seed:stripe-catalog --dry-run     # say what it would create; write nothing
 ```

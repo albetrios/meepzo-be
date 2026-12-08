@@ -3,8 +3,10 @@ import type { SupportedLanguage } from '@/shared/constants/i18n.constants.js';
 /** Event-bus topic codes emitted by the auth-method service so the email handlers can enqueue the corresponding transactional emails. */
 export const AUTH_EVENT = {
   EMAIL_VERIFICATION_CODE_REQUESTED: 'auth.email_verification_code.requested',
-  PASSWORD_RESET_REQUESTED: 'auth.password_reset.requested',
   ACCOUNT_SECURITY_NOTICE_REQUESTED: 'auth.account_security_notice.requested',
+  EMAIL_CONFIRM_LINK_REQUESTED: 'auth.email_confirm_link.requested',
+  /** PASSWORD-ROUTES-DISABLED: emitted only by `POST /auth/password/forgot` (`PASSWORD_ROUTES_ENABLED`). */
+  PASSWORD_RESET_REQUESTED: 'auth.password_reset.requested',
 } as const;
 
 /** Union of valid event-bus topic codes in {@link AUTH_EVENT}. */
@@ -19,7 +21,11 @@ export interface EmailVerificationCodePayload {
   locale: SupportedLanguage;
 }
 
-/** Payload of `AUTH_EVENT.PASSWORD_RESET_REQUESTED`; carries the raw reset token and TTL minutes used to build the password reset link. */
+/**
+ * PASSWORD-ROUTES-DISABLED — payload of `AUTH_EVENT.PASSWORD_RESET_REQUESTED`; carries the raw reset
+ * token (persisted only as its SHA-256) and the TTL minutes used to build the password reset link.
+ * Emitted only while `PASSWORD_ROUTES_ENABLED` is true.
+ */
 export interface PasswordResetEmailPayload {
   email: string;
   reset_token: string;
@@ -30,7 +36,8 @@ export interface PasswordResetEmailPayload {
 
 /**
  * The account changes the owner is emailed about, each with a "this wasn't me" line (A-1): a new
- * second factor or passkey, every other session signed out, a password changed or reset.
+ * second factor or passkey, every other session signed out, and — PASSWORD-ROUTES-DISABLED, only
+ * while `PASSWORD_ROUTES_ENABLED` is true — a password changed or reset.
  */
 export const ACCOUNT_SECURITY_NOTICE = {
   FACTOR_ENROLLED: 'factor_enrolled',
@@ -47,5 +54,18 @@ export interface AccountSecurityNoticePayload {
   email: string;
   notice: AccountSecurityNotice;
   /** The language of the request that made the change — the email is written in it. */
+  locale: SupportedLanguage;
+}
+
+/**
+ * Payload of `AUTH_EVENT.EMAIL_CONFIRM_LINK_REQUESTED` (feat-instagram-dm-sending UN6): the raw link
+ * token (persisted only as its SHA-256), the hours the link lasts and the email's language. The
+ * handler builds `<FRONTEND_URL>/confirm-email?token=<token>`.
+ */
+export interface EmailConfirmLinkPayload {
+  email: string;
+  token: string;
+  expires_in_hours: number;
+  /** The language of the request that asked for the link — the email is written in it. */
   locale: SupportedLanguage;
 }

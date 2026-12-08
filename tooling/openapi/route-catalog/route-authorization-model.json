@@ -1,4 +1,151 @@
 {
+  "DELETE /api/v1/app/contacts/:contact_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contacts/:contact_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/contacts/:contact_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/automations/:automation_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/automations/:automation_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/automations/:automation_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/automations/:automation_id/go-live": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/automations/:automation_id/pause": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/automations/:automation_id/duplicate": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/automations/:automation_id/keyword-test": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/automations/:automation_id/backfills": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/automations/:automation_id/backfills/:automation_backfill_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-connections/:channel_connection_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-connections/:channel_connection_id/ad-accounts": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-connections/:channel_connection_id/ads": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-connections/:channel_connection_id/shared-assets": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-connections/:provider/connect-options": {
+    "model": "organization"
+  },
+  "DELETE /api/v1/app/social/channel-connections/:channel_connection_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-connections/:channel_connection_id/reconnect": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-connections/:provider/callback": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-connections/:provider/start": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-accounts/:channel_account_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/channel-accounts/:channel_account_id/capabilities": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/sending-status": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/usage": {
+    "model": "organization"
+  },
+  "DELETE /api/v1/app/social/channel-accounts/:channel_account_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "PATCH /api/v1/app/social/instagram/accounts/:channel_account_id/settings": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/message-access-checks": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-accounts/:channel_account_id/pause": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-accounts/:channel_account_id/resume": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/channel-accounts/:channel_account_id/activate": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/media": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/stories": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/mentions": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/analytics/channel-accounts/:channel_account_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/analytics/automations/:automation_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/analytics/broadcasts/:broadcast_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/insights/stories": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media": {
+    "model": "organization"
+  },
   "DELETE /api/v1/auth/me/auth-methods/:auth_method_id": {
     "model": "user",
     "verifyNoMutation": true
@@ -13,6 +160,14 @@
   },
   "DELETE /api/v1/auth/me/webauthn/credentials/:credential_id": {
     "model": "user",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/billing/payment-methods/:payment_method_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/billing/payment-methods/:payment_method_id/default": {
+    "model": "organization",
     "verifyNoMutation": true
   },
   "GET /api/v1/billing/subscriptions/:subscription_id": {
@@ -166,6 +321,10 @@
     "model": "global-role",
     "verifyNoMutation": true
   },
+  "DELETE /api/v1/billing/entitlement-overrides/:entitlement_override_id": {
+    "model": "global-role",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/users/:user_id/suspend": {
     "model": "global-role",
     "verifyNoMutation": true
@@ -184,5 +343,151 @@
   "POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/decline": {
     "model": "email",
     "verifyNoMutation": true
+  },
+  "GET /api/v1/app/segments/:segment_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/segments/:segment_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/segments/:segment_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/saved-replies/:saved_reply_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/saved-replies/:saved_reply_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/saved-replies/:saved_reply_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contacts/:contact_id/activity": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/contacts/:contact_id/failed-messages/summary": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/contacts/:contact_id/automation-outcomes": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/contacts/:contact_id/failed-messages/retry": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/automations/:automation_id/failed-messages/summary": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/automations/:automation_id/health": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/health/problems": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/automations/:automation_id/failed-messages/retry": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/broadcasts/:broadcast_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/broadcasts/:broadcast_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/broadcasts/:broadcast_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/broadcasts/:broadcast_id/send": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/broadcasts/:broadcast_id/cancel": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id": {
+    "model": "organization"
+  },
+  "PATCH /api/v1/app/social/instagram/conversations/:instagram_conversation_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/health": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics": {
+    "model": "organization"
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
+  "GET /api/v1/app/contacts/:contact_id/trace": {
+    "model": "organization"
+  },
+  "GET /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace": {
+    "model": "organization"
   }
 }

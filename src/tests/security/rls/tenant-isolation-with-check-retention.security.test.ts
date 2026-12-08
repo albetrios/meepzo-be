@@ -37,6 +37,50 @@ const ORG_SCOPED_TABLES = [
   { schemaName: 'tenancy', tableName: 'roles' },
   { schemaName: 'tenancy', tableName: 'api_keys' },
   { schemaName: 'tenancy', tableName: 'organization_notification_policies' },
+  // The Instagram account and its settings carry the sweep arm in USING only (launch R3). The
+  // token table carries none, so a retention context does not even see a token (IA5) — covered by
+  // instagram-account-resolvers.security.test.ts.
+  { schemaName: 'app', tableName: 'instagram_accounts' },
+  { schemaName: 'app', tableName: 'instagram_account_settings' },
+  // The stored posts (launch R5) carry the same sweep arm in USING only.
+  { schemaName: 'app', tableName: 'instagram_media' },
+  // The Instagram webhook events: the sweep arm in USING only (the pick-up and the 30-day clean-up,
+  // launch R12), WITH CHECK the organization arm only.
+  { schemaName: 'app', tableName: 'instagram_webhook_events' },
+  // Contacts carry the sweep arm in USING only too (launch R8, routes-final § 2.3).
+  { schemaName: 'app', tableName: 'contacts' },
+  // Automations: the sweep arm in USING only (the "next post" expiry scan and the purge read across
+  // organizations; each change runs in its organization's own context — launch R9, § 3.3).
+  { schemaName: 'app', tableName: 'automations' },
+  // The run engine's runs, run events and comment logs: the sweep arm in USING only (the 7-day wait
+  // scan and the retentions read across organizations — launch R10, § 3.B.3).
+  { schemaName: 'app', tableName: 'automation_runs' },
+  { schemaName: 'app', tableName: 'automation_run_events' },
+  { schemaName: 'app', tableName: 'automation_comment_logs' },
+  // Instagram's messages and send attempts (feat-instagram-dm-sending § 6.B.3, R19): the sweep arm
+  // in USING only (the repair duties and the part upkeep read across organizations).
+  { schemaName: 'app', tableName: 'instagram_outgoing_messages' },
+  { schemaName: 'app', tableName: 'instagram_send_attempts' },
+  // The broadcast recipients, split by week since fix-dm-engine-hardening R16 (BC3, AW4): the sweep
+  // arm in USING only (the batch clean-up with SCALED_SWEEPS_ENABLED off), WITH CHECK the
+  // organization arm only, on the partitioned parent.
+  { schemaName: 'app', tableName: 'broadcast_recipients' },
+  // Instagram's message files (§ 6.C.3, R20): the sweep arm in USING only (the purge, WC-47).
+  { schemaName: 'app', tableName: 'instagram_attachments' },
+  // The team inbox (feat-instagram-inbox R2, R3): the sweep arm in USING only.
+  { schemaName: 'app', tableName: 'instagram_conversations' },
+  { schemaName: 'app', tableName: 'instagram_conversation_messages' },
+  // The comment inbox (feat-instagram-engage R1): the sweep arm in USING only (K3).
+  { schemaName: 'app', tableName: 'instagram_comments' },
+  { schemaName: 'app', tableName: 'instagram_mentions' },
+  // Our analytics day counts (feat-instagram-insights R1) carry the same arm but no id column, as
+  // the send counters: their isolation is in instagram-sending-rls.security.test.ts, the policy
+  // shape (WITH CHECK without the arm) in `validate:rls-policies`.
+  // Meta's numbers (feat-instagram-insights R2, R3): the sweep arm in USING only (K3).
+  { schemaName: 'app', tableName: 'instagram_insight_snapshots' },
+  { schemaName: 'app', tableName: 'instagram_story_insights' },
+  // Health problems (feat-automation-health R2): the clean-up's sweep arm in USING only.
+  { schemaName: 'app', tableName: 'health_problems' },
 ] as const;
 
 async function resolveOrganizationInternalId(organizationPublicId: string): Promise<number> {

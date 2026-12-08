@@ -1,5 +1,10 @@
 # Frontend auth & headers guide
 
+> **No passwords.** Sign in by email code, Google/Apple OAuth or a passkey; `POST /auth/login` and
+> `/auth/password/*` do not exist (404). A person with two-factor sign-in (TOTP) adds the 2FA code
+> after the first factor, and may tick "trust this device for 30 days". Step-up before a sensitive
+> action is the email code for a person without settled 2FA, the 2FA code otherwise.
+
 How a browser frontend (SPA) authenticates against meepzo-be, keeps the user logged in, switches the
 active organization, and which headers it must send on which routes. This is the **client-integration**
 companion to the backend security docs — it does not restate the server internals, it tells the
@@ -69,7 +74,7 @@ flowchart LR
 | `Authorization: Bearer <access_token>` | every authenticated request | **Yes** (authed routes) | The in-memory access token. Carries the active `org` claim. |
 | `Content-Type: application/json` | any request with a JSON body | **Yes** for JSON bodies | — |
 | `X-Idempotency-Key: <uuid>` | `POST`/`PUT`/`PATCH` writes | **Required** on the routes marked `req` in the [route catalog](../../routes.txt), optional elsewhere | `422` if missing on a required route. See [Idempotency keys](#idempotency-keys). |
-| `X-Captcha-Token: <widget token>` | public auth forms | **Required only when Turnstile is configured** (production) | From the Cloudflare Turnstile widget. Routes: `login`, `email/send-code`, `email/login`, `password/forgot`, `password/reset`, `mfa/login`, `webauthn/authenticate/options`. Not OAuth init (`GET /auth/oauth/:provider`) — the provider authenticates the user. |
+| `X-Captcha-Token: <widget token>` | public auth forms | **Required only when Turnstile is configured** (production) | From the Cloudflare Turnstile widget. Routes: `email/send-code`, `email/login`, `mfa/login`, `webauthn/authenticate/options`. Not OAuth init (`GET /auth/oauth/:provider`) — the provider authenticates the user. |
 | `X-CSRF-Token: <csrf_token cookie value>` | `POST /auth/refresh` **only**, **only if you don't send `Origin`** | Browsers: **not needed** | Browsers always send `Origin`, which satisfies the refresh origin check. This is a fallback for non-browser clients. |
 
 **Cookies — never touched by JS.** The browser stores and sends `session_id` (httpOnly) and
@@ -77,7 +82,7 @@ flowchart LR
 `credentials: 'include'` so they ride along on auth routes.
 
 **Server-managed headers you never set:** `X-Request-Id` (correlation; echoed in responses),
-`X-RateLimit-*` (response only), `Stripe-Signature` (Stripe → server only), and the metrics scrape
+`X-RateLimit-*` (response only), `Stripe-Signature` (Stripe → server only), `X-Hub-Signature-256` (Meta → server only, the Instagram webhook), and the metrics scrape
 token (ops/Prometheus only — not a browser concern).
 
 **What you do *not* send for multi-tenancy:** there is **no** organization header and **no**
@@ -96,9 +101,10 @@ You don't watch a clock. When a call returns `401` (token expired), refresh once
 
 | Step | Request | Result |
 |------|---------|--------|
-| **Email code — send** | `POST /auth/email/send-code` | `200` (uniform — no enumeration). Emails a one-time alphanumeric sign-in code; auto-creates a passwordless account for an unknown email. |
-| **Email code — login** | `POST /auth/email/login` | `200` → `{ data: { access_token } }` + `Set-Cookie: session_id` (or `{ mfa_required, mfa_session_token }`). Verifies the code, logging in or completing first-time sign-up. |
-| Login | `POST /auth/login` | `200` → `{ data: { access_token } }` + `Set-Cookie: session_id` |
+| **Email code — send** | `POST /auth/email/send-code` | `200` (uniform — no enumeration). Emails a one-time 6-digit sign-in code; auto-creates an account for an unknown email. Answers `resend_after_seconds` (60) and `expires_in_seconds` (900); a resend sooner is `429 code_resend_too_soon` + `retry_after_seconds`. |
+| **Email code — login** | `POST /auth/email/login` | `200` → `{ data: { access_token } }` + `Set-Cookie: session_id` (or `{ mfa_required, mfa_session_token }`). Verifies the code, logging in or completing first-time sign-up. Refusals: `401 code_wrong` + `tries_left`, `401 code_expired`, `401 code_used_up` (ask a new code), `429 code_day_limit` + `retry_after_seconds`. |
+| **Confirm email — ask** | `POST /users/me/email-confirmation` + `Authorization: Bearer` | `200 { resend_after_seconds: 60, expires_at }` — emails a one-use link `<frontend>/confirm-email?token=…` (24 hours; a new link ends the old). Sooner than 60 s: `429 email_confirmation_resend_too_soon` + `retry_after_seconds`; already confirmed: `409 email_already_confirmed`. Show the "confirm your email" notice from `user.is_email_verified` in `GET /auth/me/context`. |
+| **Confirm email — click** | `POST /auth/email/confirm { token }` (public, from the `/confirm-email` page) | `200 { is_email_verified: true }` (also when a code sign-in already confirmed it). Unknown, spent or expired token: `400 email_confirm_token_invalid` — offer "send a new link". No session is made. |
 | Use | any route + `Authorization: Bearer` | `2xx` |
 | Expiry | any route | `401` → trigger refresh |
 | Refresh | `POST /auth/refresh` (cookie auto-sent) | `200` → `{ data: { access_token } }`, session cookie rotated |
@@ -142,8 +148,10 @@ nothing to store on the client. `switch-to-personal` leaves the remembered organ
 To let someone **choose** the organization that opens at sign-in, read and write `default_organization_id`
 on `GET` / `PATCH /users/me/settings`: an `org_…` id pins that organization (it then wins over the organization
 last switched to), `null` returns to automatic. Only an organization they actively belong to can be pinned —
-anything else is `422` with `error.reason: "default_organization_unavailable"`. `GET` reports `null`
-while a pinned organization is not usable (they left it, or it was suspended).
+anything else is `422` with `error.reason: "default_organization_unavailable"`, and their own personal
+organization is `422` with `error.reason: "team_organization_required"` (feat-instagram-dm-sending UN4).
+`GET` reports `null` while a pinned organization is not usable (they left it, or it was suspended). The
+same settings carry `is_reduce_motion_enabled` (default `false`) — keep animations to a minimum when it is on.
 
 **One authoritative call — `GET /auth/me/context`.** Instead of stitching several endpoints, this returns everything a permission-aware UI needs in one request:
 
@@ -154,12 +162,20 @@ while a pinned organization is not usable (they left it, or it was suspended).
     "active_organization": {
       "id": "org_…",
       "type": "TEAM",
-      "plan_access": { "state": "grace", "grace_ends_at": "2026-10-31T09:30:00.000Z" }
+      "plan_access": {
+        "state": "grace",
+        "grace_ends_at": "2026-10-31T09:30:00.000Z",
+        "trial_ends_at": null,
+        "plan": { "id": "pln_…", "name": "Creator" },
+        "features": { "message_month_limit": 10000, "channel_accounts_max": 3, "has_priority_support": false, "feature_switches": { "broadcasts": true } },
+        "is_plan_choice_required": false
+      },
+      "channel_accounts_count": 2
     },
     "membership_id": "mem_…",
     "my_permissions": ["organization:read", "membership:create"],
     "my_role_ids": ["rol_…"],
-    "my_roles": [{ "id": "rol_…", "name": "Admin", "tone": "lav", "is_system": true }],
+    "my_roles": [{ "id": "rol_…", "name": "Admin", "tone": "lavender", "is_system": true }],
     "global_role": null
   }
 }
@@ -171,16 +187,23 @@ while a pinned organization is not usable (they left it, or it was suspended).
   member without `role:read` can show their own role. A system role's name never changes. Without an
   active organization or a live membership, `membership_id` is `null` and both lists are empty.
 
-- **Can this organization still write — `active_organization.plan_access`.** `state` is `active` (a paid
-  plan; always for a personal organization, and for every organization while the server's read-only
-  mode is off), `grace` (no paid plan — everything works until `grace_ends_at`, so show the
-  countdown and the way to pay) or `read_only` (no paid plan since `grace_ends_at`). In `read_only`
-  every product write behind the write guard answers **403 with `error.reason`
-  `organization_read_only`** — disable those write actions up front; reads, billing
-  (so the organization can pay), auth, user, tenancy and upload stay open. `grace_ends_at` is ISO 8601,
-  `null` when `active`. Paying lifts it on the next request — re-fetch this context after checkout.
+- **Can this organization still write — `active_organization.plan_access`.** `state` is `active` (a
+  live plan — Free never ends; always for a personal organization, and for every organization while the
+  server's read-only mode is off), `grace` (a paid plan whose payment failed — everything works until
+  `grace_ends_at`, so show the countdown and the way to pay) or `read_only` (a lapsed or cancelled paid
+  plan since `grace_ends_at`). In `read_only` the guarded writes — go-live and the broadcast send —
+  answer **403 with `error.reason` `organization_read_only`** (plus `error.grace_ends_at` and
+  `error.upgrade_required: true`) — disable those actions up front; reads, drafts, edits, billing (so
+  the organization can choose a plan), auth, user, tenancy and upload stay open.
+  `grace_ends_at` is ISO 8601, `null` when `active`; `trial_ends_at` is when a running trial ends,
+  `null` otherwise. Paying lifts it on the next request — re-fetch this context after checkout.
+  `plan` (`{ id, name }`) and `features` are the plan whose limits and switches apply now (read the
+  exact switch in `features.feature_switches` before showing a paid feature); `is_plan_choice_required`
+  is `true` while the organization still pays a retired plan (Starter, Growth, Pro) — it is held to
+  Free's features until it picks Creator or Studio, so show "Choose Creator or Studio".
+  `channel_accounts_count` is how many channel accounts are connected (not revoked).
 - **`type` vs `my_permissions` — render on the intersection.** The organization `type` says what the organization **kind** allows (only a `TEAM` organization can invite members); `my_permissions` is what **this caller** may do in the active organization (resolved permission codes). Show a team-only action only when `type === 'TEAM'` **and** the caller holds the permission.
-- **The organization-switcher list is NOT here.** It lives at `GET /users/me/organizations`, which is **paginated** — follow the cursor to the end before rendering, or a user in more than one page of organizations silently loses the rest from their switcher. It was embedded in this response once, as a flat array with no cursor filled by a default-limit read, which is exactly the truncation this split fixes. Derive each row's "is this the active one?" by comparing its `id` to `active_organization.id`.
+- **The organization-switcher list is NOT here.** It lives at `GET /users/me/organizations` — the organization chooser (feat-instagram-dm-sending UN5): team organizations only (the personal one is never listed), `q` searches the name, and each row carries the caller's main `role` (`{ id, name }`), `members_count`, `channel_accounts_count` and `live_automations_count`. Show the chooser when it lists 2 or more; with none, send the person to onboarding. It is **paginated** — follow the cursor to the end before rendering, or a user in more than one page of organizations silently loses the rest from their switcher. It was embedded in this response once, as a flat array with no cursor filled by a default-limit read, which is exactly the truncation this split fixes. Derive each row's "is this the active one?" by comparing its `id` to `active_organization.id`.
 - **Switch flow (one call):** `POST /auth/switch-to-organization` (or `…-personal`) re-mints the token **and returns the active-organization delta** — `{ access_token, active_organization, my_permissions, global_role }`, `active_organization` carrying its `plan_access` as here. Swap your in-memory Bearer for the new `access_token` and repaint from `active_organization` + `my_permissions`. The `user` is stable across a switch, so **no follow-up `GET /auth/me/context` is needed** — re-fetch the full context only on a cold reload. Your cached organization list is stable too: switching changes which organization is active, not which ones you belong to, so re-derive the active row from the new `active_organization.id` rather than re-fetching the list.
 - **Join flow:** `POST /tenancy/membership-invitations/{membership_invitation_id}/accept` returns the joined `organization_id`; pass it straight to `POST /auth/switch-to-organization` (above) to land on the new team's dashboard — no lookup in between If the team requires MFA and the session hasn't proved it, the switch answers `403` `mfa_required` — see [Organizations that require MFA](#organizations-that-require-mfa).
   - **Invited user with no account (first time):** the invite already created a passwordless, unverified **placeholder** for that email, and `accept` requires a **verified** email (else `403 errors:invitationRequiresVerifiedEmail` — a forwarded invite must not be claimable by the wrong person). So the new user first authenticates in a way that proves email control: **email verification-code** (`/auth/email/send-code` → `/auth/email/login`) or **OAuth** both claim the placeholder, verify the email, and provision their personal organization in one step. After that, the same `accept` → (`organization_id`) → `switch-to-organization` tail applies. Don't hard-block the UI when `is_email_verified` is false — route the user through the email-code login, then call `accept`.
@@ -188,7 +211,7 @@ while a pinned organization is not usable (they left it, or it was suspended).
 
 This works **identically for personal and team organizations** — there is one route surface, and the organization `type` (not different URLs) tells the UI what to show. See [route-consistency-and-organization-model.md](route-consistency-and-organization-model.md).
 
-`GET /users/me` (profile + `personal_organization_id`) and `GET /users/me/organizations` (paginated organization list) remain available if you need them individually.
+`GET /users/me` (profile + `personal_organization_id`, and onboarding's `instagram_handle` and `goal`, which `PATCH /users/me` saves — a leading `@` and capitals are accepted and saved without `@`, in lower case) and `GET /users/me/organizations` (paginated team organization list) remain available if you need them individually.
 
 > The organization-scoped resources are **flat**: `/api/v1/tenancy/organization` (singular — settings, logo,
 > audit-logs, api-keys, notification-policies, memberships, roles, invitations live under it),
@@ -198,8 +221,13 @@ This works **identically for personal and team organizations** — there is one 
 > `POST /api/v1/tenancy/membership-invitations/{membership_invitation_id}/accept`.
 >
 > **Inviting is not a separate resource.** There is **no** `POST` or `GET /tenancy/organization/invitations`.
-> To invite a teammate, `POST /api/v1/tenancy/organization/memberships` with `{ email, role_id }` — this
-> creates an **`invited` membership** and emails a token. Invited people appear in the **members list**
+> To invite teammates, `POST /api/v1/tenancy/organization/memberships` with `{ emails, role_ids }` — 1–20
+> emails and exactly one role (a system role, not Owner). Each email answers its own line in `results`
+> (`invited` · `already_member` · `already_invited` · `invalid_email`, with `membership_id` when invited or
+> already a member) plus `invited_count`; each invited email gets an **`invited` membership** and an
+> emailed token. The members list's `meta.counts_by_role` gives the header counts per main role. The
+> invitation page reads `POST /api/v1/tenancy/membership-invitations/{membership_invitation_id}/preview`
+> with `{ token }` (public; send the bearer when signed in for `email_matches`). Invited people appear in the **members list**
 > (`GET /api/v1/tenancy/organization/memberships`) with `status: "invited"` and an embedded `invitation`
 > object; there is no separate pending-invitations list to fetch. Revoke with
 > `DELETE /api/v1/tenancy/organization/memberships/{membership_id}/invitation` and resend with
@@ -240,28 +268,54 @@ The recovery is the same in every case:
 Deleting the account (`DELETE /users/me`), requesting the data export (`POST /users/me/data-export`),
 transferring ownership (`POST /tenancy/organization/transfer-ownership`), deleting the organization
 (`DELETE /tenancy/organization`) and changing its `status` (`PATCH /tenancy/organization` with
-`status` — the owner's alone, like deleting it) need a recent step-up on **this** session, valid for 10 minutes:
-`POST /auth/step-up` with the password (a passwordless account without MFA uses an emailed code), or an
-MFA verification for an MFA user. Without it they answer
-`403 errors:recentStepUpRequired` — ask the user to confirm who they are, then retry. A stolen access
-token alone can therefore not erase an account or an organization.
+`status` — the owner's alone, like deleting it) need a recent step-up on **this** session, valid for 10 minutes: `POST /auth/step-up` with an
+emailed code for a person without settled two-factor sign-in, or `POST /auth/me/mfa/verify` with the
+2FA code for a person with it. Without it they answer `403 errors:recentStepUpRequired` — ask the
+user to confirm who they are, then retry. A stolen access token alone can therefore not erase an
+account or an organization.
+
+The same step-up guards the security settings: revoking one session or every other one
+(`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), removing a passkey, a sign-in
+way or the 2FA factor. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
+otherwise): the email code is strong for a person without settled 2FA — their mailbox can already
+sign them in, so it gives no new power — and the 2FA code is strong for everyone. A TOTP factor
+enrolled in the last 72 hours under an email-code step-up is not settled yet: until then the email
+code still opens a strong step-up, and the new factor's own code opens only a weak one (enough to
+enroll another factor).
 
 **Client checklist (meepzo-fe).** Each of the calls above needs the same wrapper:
 
 1. Send the request. On `403` with `errors:recentStepUpRequired`, keep the request and open a
    "confirm it's you" prompt; any other status is handled as before.
-2. Step up on the current session, by the account's kind (`GET /auth/me` / `GET /auth/me/context`):
-   - MFA enabled → `POST /auth/me/mfa/verify { code }` (TOTP or recovery code). A password here is
-     refused with `403 errors:mfaStepUpRequired`.
-   - has a password → `POST /auth/step-up { password }`. A wrong password is `401`; an email code is
-     refused with `403 errors:passwordStepUpRequired`.
-   - passwordless, no MFA → `POST /auth/email/send-code { email }` (one code per 60 s), then
-     `POST /auth/step-up { code }`.
+2. Step up on the current session with the email code first:
+   - `POST /auth/email/send-code { email }` (one code per 60 s — a sooner send answers
+     `429 code_resend_too_soon` with `retry_after_seconds`), then `POST /auth/step-up { code }` →
+     `200 { stepped_up: true, factor: 'email_code' }`. A wrong code answers `401 code_wrong` with
+     `tries_left`; `401 code_expired` asks for a new code; `401 code_used_up` after 5 wrong tries.
+   - If it answers `403` with reason `mfa_step_up_required`, the person has settled 2FA: ask for the
+     2FA code and `POST /auth/me/mfa/verify { code }` instead.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
    refresh keeps the session, a new login does not — so a second action inside it needs no prompt.
 
-The k6 scenarios `user-data-export.js` and `fe-full-surface.js` (step 53) do exactly this with a
-password.
+```ts
+/** Opens a step-up window on this session: the email code, or the 2FA code when asked for it. */
+export async function stepUp(email: string, askForCode: (kind: 'email' | 'mfa') => Promise<string>) {
+  await postPublic('/auth/email/send-code', { email });
+  const emailCode = await askForCode('email');
+  const res = await apiFetch('/auth/step-up', { method: 'POST', body: JSON.stringify({ code: emailCode }) });
+  if (res.ok) return;
+  const { error } = await res.json();
+  if (res.status === 403 && error?.reason === 'mfa_step_up_required') {
+    const mfaCode = await askForCode('mfa');
+    const verified = await apiFetch('/auth/me/mfa/verify', { method: 'POST', body: JSON.stringify({ code: mfaCode }) });
+    if (verified.ok) return;
+  }
+  throw new Error(error?.reason ?? 'step_up_failed');                // code_wrong (tries_left), code_expired, …
+}
+```
+
+The k6 scenarios `comprehensive-journey.js`, `fe-full-surface.js` (step 53) and
+`auth-security-lifecycle.js` step up with the email code exactly this way.
 
 ## Entry flows → how many calls to the dashboard
 
@@ -272,10 +326,10 @@ sequenceDiagram
   participant FE as Frontend SPA
   participant API as meepzo-be
   Note over FE,API: step 1 — obtain an access token (any entry flow below)
-  FE->>API: POST /auth/login  [or email verification-code login / oauth callback / passkey verify / refresh]
-  alt user has MFA, or organization policy requires it
+  FE->>API: POST /auth/email/login  [or oauth callback / passkey verify / refresh]
+  alt user has 2FA (and this browser is not trusted), or organization policy requires it
     API-->>FE: 200 { mfa_required: true, mfa_session_token }
-    FE->>API: POST /auth/mfa/login { mfa_session_token, totp_code }
+    FE->>API: POST /auth/mfa/login { mfa_session_token, totp_code, trust_device? }
   end
   API-->>FE: 200 { access_token, session_id }  + Set-Cookie session_id
   Note over FE: keep access_token in memory
@@ -284,20 +338,32 @@ sequenceDiagram
   Note over FE: dashboard painted
 ```
 
-The first-factor entry points (`login`, `email/send-code`, `email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`, `password/reset`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
+The first-factor entry points (`email/login`, `oauth/.../callback`, `webauthn/authenticate/verify`) all return the **same discriminated body** — branch on the field, **not** the HTTP status (every POST here is `200`):
 
 - `{ access_token, session_id }` → logged in; store the token and call `GET /auth/me/context`.
 - `{ mfa_required: true, mfa_session_token }` → collect a TOTP or recovery code and call `POST /auth/mfa/login`, which then returns `{ access_token, session_id }`.
 
+**The 2FA step (`POST /auth/mfa/login`).** Offer a "Trust this device for 30 days" box and send it as
+`trust_device: true`: a right code then also sets the httpOnly `trusted_device` cookie (path
+`/api/v1/auth`, 30 days — sent with `credentials: 'include'` like the session cookie), and the next
+sign-in on this browser skips the 2FA code — never when one of the person's organizations requires
+2FA, never for a super_admin, and never for a step-up. A person keeps at most 10 trusted browsers (an
+11th ends the oldest); turning 2FA off, removing the last factor, or "sign out everywhere else" (all
+but this browser) ends them. Its answers, by `error.reason`:
+
+| Status · reason | When | What the app shows |
+| --- | --- | --- |
+| `401 mfa_code_wrong` (+ `tries_left`) | a wrong TOTP or recovery code | "That code is not right" — from the 3rd wrong try, a stronger line with the tries left |
+| `429 mfa_locked` (+ `retry_after_seconds`) | over 10 wrong codes in 15 minutes | the wait; offer a recovery code (not counted) |
+| `401 mfa_session_invalid` | the `mfa_session_token` expired, was spent or is unknown | start the sign-in again |
+
 | Entry flow | API call sequence (in order) | Terminal success body | Calls to dashboard |
 |------------|------------------------------|-----------------------|--------------------|
-| **Email + password — login** | `POST /auth/login` → `GET /auth/me/context` | `{ access_token, session_id }` *or* `{ mfa_required }` | **2** (+1 if MFA) |
 | **MFA second factor** *(continues any first factor)* | `POST /auth/mfa/login` → `GET /auth/me/context` | `{ access_token, session_id }` | the **+1** above |
 | **Email verification-code / email OTP** | `POST /auth/email/send-code` → `POST /auth/email/login` → `GET /auth/me/context` | `{ access_token, session_id }` — unknown emails are auto-signed-up | **3** (+1 if MFA) |
-| **OAuth (Google / GitHub / …)** | `GET /auth/oauth/{provider}` *(redirect to provider)* → `GET /auth/oauth/{provider}/callback` → `GET /auth/me/context` | `{ access_token, session_id }` | **3** (+1 if MFA; optional `GET /auth/oauth/providers` to list) |
+| **OAuth (Google / Apple)** | `GET /auth/oauth/{provider}` *(redirect to provider)* → `GET /auth/oauth/{provider}/callback` → `GET /auth/me/context` | `{ access_token, session_id }` | **3** (+1 if MFA; optional `GET /auth/oauth/providers` to list) |
 | **WebAuthn / passkey** | `POST /auth/webauthn/authenticate/options` → `POST /auth/webauthn/authenticate/verify` → `GET /auth/me/context` | `{ access_token, session_id }` | **3** (+1 if MFA) |
 | **Silent resume (app boot / reload)** | `POST /auth/refresh` → `GET /auth/me/context` | `{ access_token }` — no `session_id`; restores the previously-active `org` | **2** |
-| **Forgot / reset password** | `POST /auth/password/forgot` → `POST /auth/password/reset` → `GET /auth/me/context` | `{ access_token, session_id }` — logs straight in | **3** (+1 if MFA) |
 | **Invited teammate → land in the team** | *onboard via email verification-code / OAuth (2–3)* → `POST /tenancy/membership-invitations/{membership_invitation_id}/accept` → `POST /auth/switch-to-organization` | `{ access_token, active_organization, my_permissions, global_role }` — switch delta, no `/auth/me/context` needed | onboarding **+ 2** |
 
 Notes:
@@ -371,23 +437,25 @@ function refresh() {
 }
 
 // --- entry points -------------------------------------------------------------
-export async function login(email, password, captchaToken) {
-  const r = await fetch(`${API}/auth/login`, {
+// Email-code sign-in: POST /auth/email/send-code { email }, then this with the code the person typed.
+export async function login(email, code, captchaToken) {
+  const r = await fetch(`${API}/auth/email/login`, {
     method: 'POST',
-    credentials: 'include',
+    credentials: 'include', // sends the trusted_device cookie, so a trusted browser skips the 2FA step
     headers: {
       'Content-Type': 'application/json',
       ...(captchaToken ? { 'X-Captcha-Token': captchaToken } : {}),
     },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, code }),
   });
-  const { data } = await r.json();
+  const { data, error } = await r.json();
+  if (!r.ok) throw new Error(error?.reason ?? 'login_failed'); // code_wrong (tries_left), code_expired, …
   if (data.mfa_required) return data; // { mfa_required: true, mfa_session_token } → MFA step
   accessToken = data.access_token;
   return data;
 }
 
-export async function completeMfaLogin(mfaSessionToken, totpCode, captchaToken) {
+export async function completeMfaLogin(mfaSessionToken, totpCode, captchaToken, trustDevice = false) {
   const r = await fetch(`${API}/auth/mfa/login`, {
     method: 'POST',
     credentials: 'include',
@@ -395,10 +463,11 @@ export async function completeMfaLogin(mfaSessionToken, totpCode, captchaToken) 
       'Content-Type': 'application/json',
       ...(captchaToken ? { 'X-Captcha-Token': captchaToken } : {}),
     },
-    // send `recovery_code` instead of `totp_code` to use a backup code
-    body: JSON.stringify({ mfa_session_token: mfaSessionToken, totp_code: totpCode }),
+    // send `recovery_code` instead of `totp_code` to use a backup code; trust_device: "trust this device for 30 days"
+    body: JSON.stringify({ mfa_session_token: mfaSessionToken, totp_code: totpCode, trust_device: trustDevice }),
   });
-  const { data } = await r.json();
+  const { data, error } = await r.json();
+  if (!r.ok) throw new Error(error?.reason ?? 'mfa_failed'); // mfa_code_wrong (tries_left), mfa_locked, mfa_session_invalid
   accessToken = data.access_token;
   return data;
 }
@@ -491,18 +560,33 @@ export interface Organization {
   status: string;
   owner_user_id: string | null; // usr_… — the owner; compare with user.id (null only if the login is gone)
   logo_url: string | null;
+  logo_color: 'sky' | 'lavender' | 'sage' | 'peach' | 'slate'; // the tile colour without a logo
   timezone: string;             // IANA time zone
   currency: string;             // always `INR` at launch
   created_at: string;           // ISO-8601
   updated_at: string;
 }
+// source: src/domains/billing/sub-domains/plan/plan.types.ts → PlanFeatures
+export interface PlanFeatures {
+  message_month_limit: number;
+  channel_accounts_max: number;
+  has_priority_support: boolean;
+  feature_switches: Record<string, boolean>; // one switch per feature key
+}
 // source: src/domains/billing/sub-domains/subscription/subscription.types.ts → PlanAccessOutput
 export interface PlanAccess {
   state: 'active' | 'grace' | 'read_only';
   grace_ends_at: string | null; // ISO-8601; null when `active`
+  trial_ends_at: string | null; // ISO-8601; null unless a trial runs
+  plan: { id: string; name: string } | null; // the plan whose features apply
+  features: PlanFeatures | null; // that plan's limits and one switch per feature
+  is_plan_choice_required: boolean; // on a retired plan: held to Free until Creator or Studio
 }
 // source: src/domains/auth/auth-me-context.types.ts → AuthMeContextActiveOrganizationOutput
-export type ActiveOrganization = Organization & { plan_access: PlanAccess };
+export type ActiveOrganization = Organization & {
+  plan_access: PlanAccess;
+  channel_accounts_count: number; // connected (not revoked) channel accounts
+};
 // source: src/shared/constants/roles.constants.ts → GlobalRole
 export type GlobalRole = 'super_admin' | 'user';
 
@@ -605,10 +689,6 @@ export const passkeyOptions = (email?: string) =>
   postPublic<unknown>('/auth/webauthn/authenticate/options', { email });   // feed to navigator.credentials.get()
 export const verifyPasskey = (assertion: unknown) =>
   postPublic<FirstFactorResponse>('/auth/webauthn/authenticate/verify', assertion);
-export const requestPasswordReset = (email: string, captcha?: string) =>
-  postPublic<{ message: string }>('/auth/password/forgot', { email }, captcha);
-export const resetPassword = (token: string, password: string, captcha?: string) =>
-  postPublic<FirstFactorResponse>('/auth/password/reset', { token, password }, captcha);
 export const acceptInvitation = (invitationId: string, token: string) =>   // authenticated write → apiFetch
   apiFetch(`/tenancy/membership-invitations/${invitationId}/accept`, { method: 'POST', body: JSON.stringify({ token }) })
     .then(async (r) => {
@@ -621,17 +701,10 @@ export const landOnDashboard = {
   // 3 calls — send-code + login + /me/context (unknown emails are auto-signed-up)
   emailCodeLogin: async (email: string, code: string) => finishFirstFactor(await emailLogin(email, code)),
 
-  // 2 calls (+1 if MFA) — login + /me/context; the reference login() sets the token on the non-MFA branch
-  login: async (email: string, password: string, captcha?: string): Promise<LandResult> => {
-    const data = await login(email, password, captcha);
-    return 'mfa_required' in data
-      ? { status: 'mfa_required', mfaSessionToken: data.mfa_session_token }
-      : { status: 'ready', dashboard: await getMeContext() };
-  },
-
   // the +1 for any MFA flow — mfa/login + /me/context. Recovery code: completeMfaLogin posts { recovery_code } instead.
-  completeMfa: async (mfaSessionToken: string, totpCode: string, captcha?: string) => {
-    await completeMfaLogin(mfaSessionToken, totpCode, captcha);   // reference client fn (sets the token)
+  // trustDevice: the "trust this device for 30 days" box — the next sign-in on this browser skips this step.
+  completeMfa: async (mfaSessionToken: string, totpCode: string, trustDevice = false, captcha?: string) => {
+    await completeMfaLogin(mfaSessionToken, totpCode, captcha, trustDevice); // reference client fn (sets the token)
     return getMeContext();
   },
 
@@ -648,11 +721,6 @@ export const landOnDashboard = {
   // 3 calls — options + verify + /me/context
   passkeyOptions: (email?: string) => passkeyOptions(email),
   passkeyVerify: async (assertion: unknown) => finishFirstFactor(await verifyPasskey(assertion)),
-
-  // 3 calls — forgot + reset + /me/context (user clicks the emailed link between the two)
-  passwordForgot: (email: string, captcha?: string) => requestPasswordReset(email, captcha),
-  passwordReset: async (token: string, password: string, captcha?: string) =>
-    finishFirstFactor(await resetPassword(token, password, captcha)),
 
   // 2 calls — silent refresh + /me/context; null when there is no live session
   resume: async (): Promise<MeContext | null> => (await bootstrap()) ? getMeContext() : null,

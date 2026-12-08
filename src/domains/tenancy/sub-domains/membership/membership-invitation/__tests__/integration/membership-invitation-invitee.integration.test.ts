@@ -1,8 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// The platform's custom roles are switched off in this product (feat-instagram-dm-sending TN3); this
+// suite tests the role and membership rules underneath with the switch on
+// (`custom-roles-off.integration.test.ts` covers it off).
+vi.mock(
+  '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    TENANCY_CUSTOM_ROLES_ENABLED: true,
+  }),
+);
+
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
+import {
+  invitedMembershipPublicId,
+  pendingInvitationPublicId,
+} from '@/tests/helpers/membership-invite.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { injectAuthenticated } from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -99,11 +114,14 @@ describe('An invited person signs in (launch D84)', () => {
       url: testApiPath('/tenancy/organization/memberships'),
       token: clinic.adminToken,
       headers: { 'x-idempotency-key': `idem-${randomUUID()}` },
-      payload: { email, role_ids: [clinic.memberRole.public_id] },
+      payload: { emails: [email], role_ids: [clinic.memberRole.public_id] },
     });
     expect(response.statusCode).toBe(200);
-    const body = response.json() as { data: { id: string; invitation: { id: string } } };
-    return { membershipPublicId: body.data.id, invitationPublicId: body.data.invitation.id };
+    const membershipPublicId = invitedMembershipPublicId(response);
+    return {
+      membershipPublicId,
+      invitationPublicId: await pendingInvitationPublicId(membershipPublicId),
+    };
   }
 
   async function listMine(inviteeToken: string, query = '') {

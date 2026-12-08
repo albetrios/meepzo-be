@@ -1,3 +1,4 @@
+import type { UserGoal } from './user.constants.js';
 import type { UserOutput } from './user.types.js';
 
 /**
@@ -13,6 +14,8 @@ export const UserSerializer = {
     first_name: string | null;
     last_name: string | null;
     job_title: string | null;
+    instagram_handle: string | null;
+    goal: string | null;
     avatar_url: string | null;
     presence: string;
     status: string;
@@ -28,6 +31,8 @@ export const UserSerializer = {
       first_name: row.first_name,
       last_name: row.last_name,
       job_title: row.job_title,
+      instagram_handle: row.instagram_handle,
+      goal: row.goal as UserGoal | null,
       avatar_url: row.avatar_url,
       presence: row.presence,
       status: row.status,
@@ -36,6 +41,13 @@ export const UserSerializer = {
       onboarding_completed: row.onboarding_completed_at != null,
       created_at: row.created_at.toISOString(),
       updated_at: row.updated_at.toISOString(),
+    };
+  },
+  /** `POST /users/me/email-confirmation` (route 133, UN6): when a new link may be asked, and when this one ends. */
+  emailConfirmationSent(result: { resend_after_seconds: number; expires_at: Date }) {
+    return {
+      resend_after_seconds: result.resend_after_seconds,
+      expires_at: result.expires_at.toISOString(),
     };
   },
 };

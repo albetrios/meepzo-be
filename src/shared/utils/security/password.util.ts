@@ -3,6 +3,9 @@ import argon2 from 'argon2';
 /**
  * Password hashing utility — uses Argon2id (OWASP recommended).
  *
+ * PASSWORD-ROUTES-DISABLED: used only by the four password routes, which are registered only when
+ * `PASSWORD_ROUTES_ENABLED` is true (owner instruction 2026-11-25, feat-instagram-dm-sending P251).
+ *
  * Argon2id parameters follow OWASP 2024 recommendations:
  *   memoryCost: 19456 KiB (~19 MB), timeCost: 2, parallelism: 1
  */
@@ -31,14 +34,14 @@ export const DUMMY_ARGON2_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$DesFxz144SQTxwQTYSQixw$yURO8nyJ9JO7gWawKpX+uutayJl5m6m2DkvWIp2kHiM';
 
 /**
- * Hash a password with Argon2id.
+ * Hash a password with Argon2id (PASSWORD-ROUTES-DISABLED: reset and change only).
  */
 export async function hashPassword(plaintext: string): Promise<string> {
   return argon2.hash(plaintext, ARGON2_OPTIONS);
 }
 
 /**
- * Verify a password against a stored Argon2id hash.
+ * Verify a password against a stored Argon2id hash (PASSWORD-ROUTES-DISABLED: login and change only).
  * Returns `needsRehash` when Argon2 parameters should be upgraded.
  */
 export async function verifyPassword({

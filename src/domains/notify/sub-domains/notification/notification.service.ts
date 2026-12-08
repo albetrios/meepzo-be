@@ -1,18 +1,66 @@
-import { UnauthorizedError } from '@/shared/errors/index.js';
+import { NotFoundError, UnauthorizedError } from '@/shared/errors/index.js';
+import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
 import {
   PRINCIPAL_SCOPE,
   withAppDatabaseContext,
+  type OrganizationPrincipalDatabaseScope,
   type UserPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
+import type { SupportedLanguage } from '@/shared/constants/i18n.constants.js';
+import type { NotificationType } from '@/shared/constants/notification.constants.js';
 import { PAGINATION } from '@/shared/constants/pagination.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { NotificationRepository } from './notification.repository.js';
 import type { UserService } from '@/domains/user/user.service.js';
+import { createAndDispatchNotification } from './notification-dispatch.service.js';
 import {
   getCachedUnreadNotificationCount,
   invalidateCachedUnreadNotificationCount,
+  invalidateCachedUnreadNotificationCounts,
   setCachedUnreadNotificationCount,
 } from './notification-unread-count.cache.js';
+
+/**
+ * One notification an organization's members are sent by
+ * {@link NotificationService.createOrganizationNotifications} — already in the organization's
+ * language.
+ *
+ * @remarks
+ * - **Algorithm:** stored as each recipient's row; `channels` and `locale` ride in `data`, where
+ *   the notification worker reads them (in-app is the row itself; `email` goes through the mail
+ *   outbox in `locale`).
+ * - **Failure modes:** none — a value shape.
+ * - **Side effects:** none.
+ * - **Notes:** `title` and `message` are plain text; the inbox and the email escape them.
+ */
+export interface OrganizationNotificationContent {
+  type: NotificationType;
+  title: string;
+  message: string;
+  /** Where the notification links; an absolute `http(s)` URL also becomes the email's button. */
+  actionUrl: string;
+  channels: readonly ('in_app' | 'email')[];
+  locale: SupportedLanguage;
+  /** The emitter's own facts for the inbox row's `data` (never personal data). */
+  data?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/**
+ * What {@link NotificationService.createOrganizationNotifications} did.
+ *
+ * @remarks
+ * - **Algorithm:** `createdCount` recipients were notified (an inbox row, or the email alone where
+ *   in-app is off); `deduplicated` is `true` when an earlier call
+ *   with the same key had already sent them, and nothing was written.
+ * - **Failure modes:** none — a return shape.
+ * - **Side effects:** none.
+ * - **Notes:** a recipient whose row failed is logged and counted in `failedCount`.
+ */
+export interface OrganizationNotificationsResult {
+  createdCount: number;
+  failedCount: number;
+  deduplicated: boolean;
+}
 
 /**
  * Options forwarded from controllers/event handlers into {@link NotificationService.listForUser}.
@@ -39,7 +87,8 @@ export interface NotificationListServiceOptions {
  *   Postgres RLS sees the correct identity GUCs; the data-export path
  *   (`listForUserDataExport`, a worker caller) stays on `withAppDatabaseContext (user scope)`.
  *   Creating and dispatching a notification is `createAndDispatchNotification`
- *   (`notification-dispatch.service.ts`).
+ *   (`notification-dispatch.service.ts`); another domain notifies an organization's members
+ *   through {@link NotificationService.createOrganizationNotifications}, which wraps it.
  * - **Failure modes:** `UnauthorizedError` for unknown user public ids; repository errors
  *   propagate.
  * - **Side effects:** Postgres reads/writes against `notify.notifications` (mark-read,
@@ -188,5 +237,93 @@ export class NotificationService {
     // in hand at this point and that redundant invalidation costs one Postgres count at worst.
     if (result) await invalidateCachedUnreadNotificationCount(scope.userPublicId);
     return result;
+  }
+
+  /**
+   * Sends one notification to each of the organization's recipients — once per `dedupeKey` — and
+   * queues each for dispatch (in-app, email) after the commit. The cross-domain SERVICE entry point
+   * other domains' background work uses to notify an organization's members (the app domain's
+   * reconnect notice, launch IA9), in the API and the worker process alike.
+   *
+   * @remarks
+   * - **Algorithm:** one unit of work in the caller's organization scope (joining the caller's open
+   *   unit for the same organization): resolve the organization; when a notification of this type
+   *   already carries `dedupeKey` in the organization, stop; else one `createAndDispatchNotification`
+   *   for all the recipients — the check before send (UN11) reads their choices in one query, then
+   *   writes the inbox row where in-app is on and records the email alone where only email is on,
+   *   both keyed by `dedupeKey`. The cached unread counts of the recipients that got a row are
+   *   dropped after the commit.
+   * - **Failure modes:** `NotFoundError('Organization')` when the scope's organization does not
+   *   resolve. One recipient's failure is logged (`notify.dispatch.recipient_failed`) and skipped;
+   *   when every recipient failed, the first error is rethrown, so a retry sends them all.
+   * - **Side effects:** `notify.notifications` rows and `auth.mail_outbox` rows; one `notification`
+   *   or mail job per recipient after the commit; one unread-count tombstone per inbox row.
+   * - **Notes:** the worker process builds this container too (`createDomainContainers`), so the
+   *   dispatch `createAndDispatchNotification` relies on is configured there as in the API. The
+   *   once-only check and the email's outbox key (`notification:<type>:<dedupeKey>:<user>`) make a
+   *   re-run of the caller's job send nothing twice, even when nobody got an inbox row; recipients are internal user ids resolved by the caller through the
+   *   membership service.
+   */
+  async createOrganizationNotifications({
+    scope,
+    recipientUserIds,
+    notification,
+    dedupeKey,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    recipientUserIds: readonly number[];
+    notification: OrganizationNotificationContent;
+    dedupeKey: string;
+  }): Promise<OrganizationNotificationsResult> {
+    const outcome = await withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organizationId = await this.repository.findOrganizationIdByPublicId(
+          scope.organizationPublicId,
+        );
+        if (organizationId === null) throw new NotFoundError('Organization');
+        // Two emitters of one key at once (two servers crossing the same month line) wait here, so
+        // the second sees the first's rows and sends nothing (feat-instagram-dm-sending AC-10.5).
+        await this.repository.lockOrganizationNotificationKey({
+          organization_id: organizationId,
+          type: notification.type,
+          dedupe_key: dedupeKey,
+        });
+        const alreadySent = await this.repository.existsOrganizationNotificationWithDedupeKey({
+          organization_id: organizationId,
+          type: notification.type,
+          dedupe_key: dedupeKey,
+        });
+        if (alreadySent) return { createdUserIds: [], failedCount: 0, deduplicated: true };
+
+        const dispatched = await createAndDispatchNotification({
+          input: {
+            recipientUserIds,
+            organization_id: organizationId,
+            type: notification.type,
+            title: notification.title,
+            message: notification.message,
+            action_url: notification.actionUrl,
+            channels: notification.channels,
+            locale: notification.locale,
+            dedupe_key: dedupeKey,
+            data: notification.data,
+          },
+        });
+        await runEnqueueAfterCommit(async () => {
+          await invalidateCachedUnreadNotificationCounts(dispatched.inAppUserPublicIds);
+        });
+        return {
+          createdUserIds: [...dispatched.inAppUserIds, ...dispatched.emailOnlyUserIds],
+          failedCount: dispatched.failedCount,
+          deduplicated: false,
+        };
+      },
+    });
+    return {
+      createdCount: outcome.createdUserIds.length,
+      failedCount: outcome.failedCount,
+      deduplicated: outcome.deduplicated,
+    };
   }
 }

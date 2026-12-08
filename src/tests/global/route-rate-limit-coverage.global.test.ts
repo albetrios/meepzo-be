@@ -51,6 +51,41 @@ const GLOBAL_LIMITER_ONLY_ALLOWLIST = new Set<string>([
   'src/domains/user/user.routes.ts → GET /me',
   'src/domains/user/user.routes.ts → GET /me/settings',
   'src/domains/user/user.routes.ts → GET /me/notification-preferences',
+  // The channel account reads (feat-instagram-dm-sending R5, routes 6, 7): plain authenticated reads.
+  'src/domains/app/sub-domains/channel-account/channel-account.routes.ts → GET /social/channel-accounts',
+  // The DM meter (feat-instagram-dm-sending R18, route 64): a plain authenticated read behind a
+  // 10-second Redis copy.
+  'src/domains/app/sub-domains/instagram-sending/instagram-sending.routes.ts → GET /usage',
+  // The post and story pickers (launch R5): plain authenticated reads, one Instagram call each.
+  'src/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.routes.ts → GET /social/instagram/accounts/:channel_account_id/media',
+  'src/domains/app/sub-domains/instagram-account/instagram-media/instagram-media.routes.ts → GET /social/instagram/accounts/:channel_account_id/stories',
+  // The mention list and the tagged media (feat-instagram-engage routes 180–181): plain reads.
+  'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/mentions',
+  'src/domains/app/sub-domains/instagram-account/instagram-mention/instagram-mention.routes.ts → GET /social/instagram/accounts/:channel_account_id/tagged-media',
+  // Meta's numbers from the stored snapshots and stories (feat-instagram-insights routes 185, 187, 188):
+  // plain reads (182–184 and 186 carry the organization-scoped limit).
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id',
+  'src/domains/app/sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.routes.ts → GET /social/instagram/accounts/:channel_account_id/insights/stories',
+  'src/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/instagram-webhook-event.routes.ts → GET /social/instagram/webhook-events',
+  'src/domains/app/sub-domains/contact/contact.routes.ts → GET /contacts',
+  // The tag list (feat-instagram-dm-sending R10, route 22): a plain authenticated read.
+  'src/domains/app/sub-domains/contact/contact.routes.ts → GET /contact-tags',
+  // The automation reads (launch R9): plain authenticated reads of the organization's automations.
+  'src/domains/app/sub-domains/automation/automation.routes.ts → GET /automations',
+  'src/domains/app/sub-domains/automation/automation.routes.ts → GET /automations/:automation_id',
+  // The segment list (feat-instagram-dm-sending R21, route 77): a plain authenticated read.
+  'src/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.routes.ts → GET /segments',
+  // The team inbox reads (feat-instagram-inbox R7, routes 155–157): plain authenticated reads.
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations',
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/counts',
+  'src/domains/app/sub-domains/instagram-conversation/instagram-conversation.routes.ts → GET /social/instagram/conversations/changes',
+  // The saved-reply list (feat-instagram-inbox R10, route 170): a plain authenticated read.
+  'src/domains/app/sub-domains/saved-reply/saved-reply.routes.ts → GET /saved-replies',
+  // The broadcast list (feat-instagram-dm-sending R22, route 70): a plain authenticated read.
+  'src/domains/app/sub-domains/broadcast/broadcast.routes.ts → GET /broadcasts',
+  // The channel connections list (feat-instagram-dm-sending R3): a plain authenticated read.
+  'src/domains/app/sub-domains/channel-connection/channel-connection.routes.ts → GET /social/channel-connections',
   // (The organization-switch POSTs previously lived here as a flagged follow-up; they now carry
   //  MODERATE_AUTHED_RATE_LIMIT, so they are enforced by the preset check below, not allowlisted.)
 ]);

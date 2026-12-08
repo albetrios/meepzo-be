@@ -30,7 +30,7 @@
  * seed — is one step, `pnpm db:migrate` / `db:seed` / `db:seed:full` (`src/scripts/ops/db-prepare.ts`).
  *
  * Targeted `.env.local` updates, every run:
- * - Third-party API keys (Stripe, Resend, S3, PostHog — `external-credentials.ts`)
+ * - Third-party API keys (Stripe, Resend, S3, PostHog, Instagram — `external-credentials.ts`)
  *   still on their `.env.example` placeholder are copied from the hosted development target's env
  *   file, else from the process environment; key names are printed, never values.
  * - `--with-captcha` / `--without-captcha` turn local CAPTCHA on (Cloudflare test keys) or off.
@@ -496,12 +496,14 @@ function syncExternalCredentials(reports: StepReport[], options: BootstrapOption
       : []),
     { label: PROCESS_ENVIRONMENT_LABEL, values: process.env },
   ];
+  const local = readFileSync(ENV_LOCAL_PATH, 'utf8');
   const fill = fillExternalCredentials({
-    local: readFileSync(ENV_LOCAL_PATH, 'utf8'),
+    local,
     example: readFileSync(examplePath, 'utf8'),
     sources,
   });
-  const changed = fill.copied.length > 0;
+  // A copied key, or a retired placeholder set back to the template's blank.
+  const changed = fill.content !== local;
   if (changed && !options.check) writeFileSync(ENV_LOCAL_PATH, fill.content);
 
   const copiedLabel = [

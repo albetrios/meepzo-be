@@ -142,3 +142,44 @@ export async function withOperatorTransaction<Result>(
     client.release();
   }
 }
+
+/**
+ * Waits until another connection's statement on `tableName` waits on a lock — a race test's
+ * hand-off point: the unit holding the lock may commit once the other side is queued behind it.
+ *
+ * @remarks
+ * - **Why:** a race test must release its held unit only after the racing statement has reached
+ *   the lock, or it proves nothing; one poll serves every such test (reuse before create).
+ * - **Algorithm:** polls `pg_stat_activity` every 25 ms for a backend of the worker's own database
+ *   in a `Lock` wait whose statement text contains `tableName` and, when `statementPatterns` is
+ *   given, matches at least one of them (`ILIKE`).
+ * - **Failure modes:** throws `failureMessage` when nothing waited within `timeoutMilliseconds`.
+ */
+export async function waitForLockWait({
+  tableName,
+  statementPatterns = [],
+  failureMessage,
+  timeoutMilliseconds = 5_000,
+}: {
+  /** Matched in the waiting statement's text, e.g. `contacts` or `"contacts"`. */
+  tableName: string;
+  /** `ILIKE` patterns, at least one of which the waiting statement must match; none = any. */
+  statementPatterns?: readonly string[];
+  /** The error thrown when nothing waited in time. */
+  failureMessage: string;
+  /** How long to poll before failing. */
+  timeoutMilliseconds?: number;
+}): Promise<void> {
+  const deadline = Date.now() + timeoutMilliseconds;
+  const anyStatement = statementPatterns.length === 0;
+  while (Date.now() < deadline) {
+    const [row] = await operatorQuery<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+        AND query LIKE ${`%${tableName}%`}
+        AND (${anyStatement} OR query ILIKE ANY(${[...statementPatterns]}::text[]))`;
+    if (Number(row?.waiting ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(failureMessage);
+}

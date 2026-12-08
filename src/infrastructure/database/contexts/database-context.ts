@@ -767,6 +767,22 @@ export const MAINTENANCE_CONTEXTS = {
     appliesWorkerStatementTimeout: true,
     grants: 'exclusive SELECT/UPDATE/DELETE on audit.outbox',
   },
+  SENDING_STATE: {
+    guc: 'app.sending_state_access',
+    opensTransaction: true,
+    workerContextKind: 'sending_state',
+    appliesWorkerStatementTimeout: false,
+    grants:
+      'exclusive SELECT/INSERT/UPDATE on app.sending_states (the one tenantless sending row, P16)',
+  },
+  APP_PARTITION_UPKEEP: {
+    guc: null,
+    opensTransaction: true,
+    workerContextKind: 'system_table',
+    appliesWorkerStatementTimeout: true,
+    grants:
+      'EXECUTE on app.fn_manage_time_partitions only — the SECURITY DEFINER part maker / dropper of the fourteen time-split app tables, granted to the maintenance role alone (feat-instagram-dm-sending WC-55, P410; one part per call with SCALED_SWEEPS_ENABLED, fix-dm-engine-hardening AW2); no table access of its own',
+  },
   SYSTEM_TABLE_RETENTION: {
     guc: null,
     opensTransaction: true,

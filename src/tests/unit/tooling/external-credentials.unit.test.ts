@@ -16,6 +16,10 @@ const EXAMPLE = [
   'S3_SECRET_ACCESS_KEY=xxx',
   'POSTHOG_KEY=phc_...',
   'POSTHOG_HOST=https://us.i.posthog.com',
+  'META_APP_ID=...',
+  'META_APP_SECRET=',
+  'META_CONFIG_ID=...',
+  'META_REDIRECT_URI=http://localhost:5173/auth/meta/callback',
   'LOG_LEVEL=debug',
   '',
 ].join('\n');
@@ -44,6 +48,10 @@ describe('setup:local — third-party API keys for .env.local', () => {
         'S3_SECRET_ACCESS_KEY=real/secret+key=',
         'POSTHOG_KEY=phc_realProjectKey',
         'POSTHOG_HOST=https://eu.i.posthog.com',
+        'META_APP_ID=instagram-app-id-from-file',
+        'META_APP_SECRET=instagram-app-secret-from-file',
+        'META_CONFIG_ID=meta-config-id-from-file',
+        'META_REDIRECT_URI=https://development.example.test/auth/meta/callback',
         'LOG_LEVEL=info',
       ].join('\n'),
     );
@@ -56,8 +64,12 @@ describe('setup:local — third-party API keys for .env.local', () => {
     expect(result.STRIPE_SECRET_KEY).toBe('stripe-key-from-file');
     expect(result.EMAIL_FROM_ADDRESS).toBe('Example Sender <no-reply@mail.example.test>');
     expect(result.S3_SECRET_ACCESS_KEY).toBe('real/secret+key=');
+    expect(result.META_APP_SECRET).toBe('instagram-app-secret-from-file');
     // Not an external credential: the local value stays even though the source differs.
     expect(result.LOG_LEVEL).toBe('debug');
+    // Per environment, like the OAuth redirects: the local callback is never replaced by the
+    // development one, which would send a local connect to the hosted frontend.
+    expect(result.META_REDIRECT_URI).toBe('http://localhost:5173/auth/meta/callback');
   });
 
   it('falls back to the process environment, per key, when the env file is absent or lacks a key', () => {
@@ -137,6 +149,31 @@ describe('setup:local — third-party API keys for .env.local', () => {
     // the collector auth headers are optional.
     expect(fill.missing).toEqual(REPORTED_KEYS);
     expect(fill.missing).not.toContain('S3_REGION');
+  });
+
+  describe('a file made while the template still shipped `...` for a key it now leaves blank', () => {
+    const local = EXAMPLE.replace('META_APP_SECRET=', 'META_APP_SECRET=...');
+
+    it('is filled like any placeholder when a source has the real value', () => {
+      const fill = fillExternalCredentials({
+        local,
+        example: EXAMPLE,
+        sources: [file('env file', 'META_APP_SECRET=instagram-app-secret-from-file')],
+      });
+      expect(fill.copied).toEqual([{ key: 'META_APP_SECRET', source: 'env file' }]);
+      expect(dotenv.parse(fill.content).META_APP_SECRET).toBe('instagram-app-secret-from-file');
+    });
+
+    it('goes blank, as the template, when none has — the old placeholder would stop the boot', () => {
+      const fill = fillExternalCredentials({
+        local,
+        example: EXAMPLE,
+        sources: [file('env file', 'META_APP_SECRET=...')],
+      });
+      expect(fill.missing).toContain('META_APP_SECRET');
+      expect(fill.kept).not.toContain('META_APP_SECRET');
+      expect(dotenv.parse(fill.content).META_APP_SECRET).toBe('');
+    });
   });
 
   it('adds a key the local file does not declare at all', () => {

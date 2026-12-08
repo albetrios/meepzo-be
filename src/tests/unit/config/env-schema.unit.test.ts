@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import dotenv from 'dotenv';
 import { describe, expect, it } from 'vitest';
 import { envSchema, envSchemaDefaults, envSchemaKeys } from '@/shared/config/env-schema.js';
 
@@ -78,14 +79,134 @@ describe('env-schema', () => {
       expect(parsed.OAUTH_GOOGLE_REDIRECT_URI).toBe('https://app.example.com/callback/google');
     });
 
-    it('requires OAUTH_GITHUB_REDIRECT_URI once the GitHub client is configured', () => {
-      expect(() =>
-        envSchema.parse({ ...commonRequiredBase, OAUTH_GITHUB_CLIENT_ID: 'github-client-id' }),
-      ).toThrow();
+    const appleSignIn = {
+      OAUTH_APPLE_CLIENT_ID: 'com.example.signin',
+      OAUTH_APPLE_TEAM_ID: 'TEAMID1234',
+      OAUTH_APPLE_KEY_ID: 'KEYID12345',
+      OAUTH_APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----',
+      OAUTH_APPLE_REDIRECT_URI: 'https://api.example.com/api/v1/auth/oauth/apple/callback',
+    };
+
+    it('accepts Sign in with Apple with all five settings (AT11)', () => {
+      expect(() => envSchema.parse({ ...commonRequiredBase, ...appleSignIn })).not.toThrow();
+    });
+
+    it('refuses a half-configured Sign in with Apple — all five or none (AT11)', () => {
+      const { OAUTH_APPLE_PRIVATE_KEY: _omitted, ...withoutKey } = appleSignIn;
+      expect(() => envSchema.parse({ ...commonRequiredBase, ...withoutKey })).toThrow();
     });
 
     it('leaves both optional when neither provider is configured', () => {
       expect(() => envSchema.parse({ ...commonRequiredBase })).not.toThrow();
+    });
+  });
+
+  describe('Instagram app settings (IA4)', () => {
+    const instagramApp = {
+      META_APP_ID: 'instagram-app-id',
+      META_APP_SECRET: 'instagram-app-secret-of-32-chars',
+      META_REDIRECT_URI: 'https://app.example.com/auth/instagram/callback',
+    };
+
+    it('lets production boot without them — the Instagram routes answer 503 instead', () => {
+      const parsed = envSchema.parse(productionRequiredBase);
+      expect(parsed.META_APP_ID).toBeUndefined();
+      expect(parsed.META_APP_SECRET).toBeUndefined();
+      expect(parsed.META_REDIRECT_URI).toBeUndefined();
+    });
+
+    it('reads all three when set, in production too', () => {
+      const parsed = envSchema.parse({ ...productionRequiredBase, ...instagramApp });
+      expect(parsed).toMatchObject(instagramApp);
+    });
+
+    it.each(Object.keys(instagramApp))(
+      'accepts %s on its own (no cross-field rule: a missing one is a 503 at the route)',
+      (key) => {
+        const value = instagramApp[key as keyof typeof instagramApp];
+        expect(() => envSchema.parse({ ...commonRequiredBase, [key]: value })).not.toThrow();
+      },
+    );
+
+    it('refuses an META_REDIRECT_URI that is not an absolute URL', () => {
+      const parsed = envSchema.safeParse({
+        ...commonRequiredBase,
+        META_REDIRECT_URI: '/auth/instagram/callback',
+      });
+      expect(parsed.success).toBe(false);
+      const issue = parsed.success
+        ? undefined
+        : parsed.error.issues.find((candidate) => candidate.path.includes('META_REDIRECT_URI'));
+      expect(issue).toBeDefined();
+    });
+
+    it.each(['META_APP_ID', 'META_APP_SECRET'])('refuses a blank %s', (key) => {
+      expect(() => envSchema.parse({ ...commonRequiredBase, [key]: '' })).toThrow();
+    });
+
+    // D53: the secret is the HMAC key of Meta's signatures — a placeholder or a guessable one would
+    // let anybody sign a delivery, so a short one stops the boot instead of opening the receivers.
+    it.each([
+      ['production', productionRequiredBase],
+      ['development', commonRequiredBase],
+    ])('refuses an META_APP_SECRET shorter than 32 characters in %s', (_label, base) => {
+      for (const secret of ['...', 's'.repeat(31)]) {
+        const parsed = envSchema.safeParse({ ...base, META_APP_SECRET: secret });
+        const issues = parsed.success
+          ? []
+          : parsed.error.issues.filter((issue) => issue.path.includes('META_APP_SECRET'));
+        expect(issues).not.toEqual([]);
+      }
+      expect(envSchema.parse({ ...base, META_APP_SECRET: 's'.repeat(32) }).META_APP_SECRET).toBe(
+        's'.repeat(32),
+      );
+    });
+
+    it('ships the app secret blank in .env.example — no placeholder a deploy could sign with', () => {
+      const template = dotenv.parse(readFileSync(join(process.cwd(), '.env.example'), 'utf8'));
+      expect(template.META_APP_SECRET).toBe('');
+    });
+  });
+
+  describe('META_WEBHOOK_VERIFY_TOKEN (WH7, launch D39)', () => {
+    function verifyTokenIssues(environment: Record<string, unknown>): string[] {
+      const parsed = envSchema.safeParse(environment);
+      return parsed.success
+        ? []
+        : (parsed.error.flatten().fieldErrors.META_WEBHOOK_VERIFY_TOKEN ?? []);
+    }
+
+    it('lets production boot without it — the subscription check answers 503 instead', () => {
+      const parsed = envSchema.parse(productionRequiredBase);
+      expect(parsed.META_WEBHOOK_VERIFY_TOKEN).toBeUndefined();
+    });
+
+    it('allows it unset outside production too', () => {
+      const parsed = envSchema.parse({ ...commonRequiredBase });
+      expect(parsed.META_WEBHOOK_VERIFY_TOKEN).toBeUndefined();
+    });
+
+    it.each([
+      ['production', productionRequiredBase],
+      ['development', commonRequiredBase],
+    ])('accepts a 32-character token in %s', (_label, base) => {
+      const parsed = envSchema.parse({ ...base, META_WEBHOOK_VERIFY_TOKEN: 'v'.repeat(32) });
+      expect(parsed.META_WEBHOOK_VERIFY_TOKEN).toBe('v'.repeat(32));
+    });
+
+    it.each([
+      ['production', productionRequiredBase],
+      ['development', commonRequiredBase],
+    ])('refuses a token shorter than 32 characters in %s (guessable)', (_label, base) => {
+      expect(verifyTokenIssues({ ...base, META_WEBHOOK_VERIFY_TOKEN: 'v'.repeat(31) })).not.toEqual(
+        [],
+      );
+    });
+
+    it('refuses a blank one everywhere', () => {
+      expect(
+        verifyTokenIssues({ ...commonRequiredBase, META_WEBHOOK_VERIFY_TOKEN: '' }),
+      ).not.toEqual([]);
     });
   });
 

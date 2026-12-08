@@ -1,6 +1,24 @@
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and, asc, eq, or, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import type { PlanFeatures } from '@/domains/billing/sub-domains/plan/plan.types.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
+
+/**
+ * Parses a plan row's `features` with `planFeaturesSchema` (routes-final BL12, P83): a row with an
+ * unknown or wrongly typed key, or a missing limit, throws a `ZodError` — a loud error.
+ *
+ * @remarks
+ * Every `billing.plans` read in the repository passes through it, so no caller ever meets an untyped
+ * feature map. The database's `chk_plans_features` refuses a bad row first; this is the read half.
+ * A feature switch the row lacks reads the plan's switch default, off
+ * (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing else is filled.
+ */
+export function parsePlanRow<Row extends { features: unknown }>(
+  row: Row,
+): Omit<Row, 'features'> & { features: PlanFeatures } {
+  return { ...row, features: parsePlanFeaturesWithDefaults(row.features).features };
+}
 
 /**
  * Hard cap on the number of active plan rows returned by `findAllActive`.
@@ -18,12 +36,15 @@ const PLAN_FIND_ALL_ACTIVE_LIMIT = 100;
  * table (no organization scope), so reads do not depend on RLS context.
  */
 export class PlanRepository {
+  /** The active plans, cheapest first (route 100), each row's features parsed ({@link parsePlanRow}). */
   async findAllActive() {
-    return getRequestDatabase()
+    const rows = await getRequestDatabase()
       .select()
       .from(plans)
       .where(eq(plans.is_active, true))
+      .orderBy(asc(plans.price_monthly), asc(plans.id))
       .limit(PLAN_FIND_ALL_ACTIVE_LIMIT);
+    return rows.map(parsePlanRow);
   }
 
   async findByPublicId(public_id: string) {
@@ -32,12 +53,33 @@ export class PlanRepository {
       .from(plans)
       .where(eq(plans.public_id, public_id))
       .limit(1);
-    return rows[0] ?? null;
+    return rows[0] ? parsePlanRow(rows[0]) : null;
   }
 
   async findById(id: number) {
     const rows = await getRequestDatabase().select().from(plans).where(eq(plans.id, id)).limit(1);
-    return rows[0] ?? null;
+    return rows[0] ? parsePlanRow(rows[0]) : null;
+  }
+
+  /**
+   * The catalog's Free plan — the active plan with both prices zero, lowest id first: the same rule
+   * the entitlement read uses for "Free" (`SubscriptionRepository.findPlanAccessSubject`). `null` when
+   * the catalog has none. Read by the Stripe webhook's unpaid trial end (routes-final § 8.D BL22).
+   */
+  async findFreePlan() {
+    const rows = await getRequestDatabase()
+      .select()
+      .from(plans)
+      .where(
+        and(
+          eq(plans.is_active, true),
+          sql`${plans.price_monthly} = 0`,
+          sql`${plans.price_yearly} = 0`,
+        ),
+      )
+      .orderBy(asc(plans.id))
+      .limit(1);
+    return rows[0] ? parsePlanRow(rows[0]) : null;
   }
 
   /**
@@ -91,6 +133,6 @@ export class PlanRepository {
         ),
       )
       .limit(1);
-    return rows[0] ?? null;
+    return rows[0] ? parsePlanRow(rows[0]) : null;
   }
 }

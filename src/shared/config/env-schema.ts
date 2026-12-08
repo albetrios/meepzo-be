@@ -264,8 +264,8 @@ const SERVER_VARS = {
   // DB-pool exhaustion shows as awaiting-promise time (the loop stays idle), so the event-loop valve
   // never trips on it; shedding at pool saturation bounds that tail. The gauge counts units of work
   // still waiting for a connection too, so a ratio above 1 lets a bounded queue form first: 10 sheds at
-  // ten times the pool (the pool busy plus a queue nine times its size — a synchronized 240-user burst
-  // on the default pool of 30 queues, bounded by DATABASE_POOL_ACQUIRE_TIMEOUT_MS, instead of failing
+  // ten times the pool (the pool busy plus a queue nine times its size — a synchronized 640-user burst
+  // on the default pool of 80 queues, bounded by DATABASE_POOL_ACQUIRE_TIMEOUT_MS, instead of failing
   // fast). Set 0 to disable (loop valve stays on).
   OVERLOAD_DB_POOL_SHED_RATIO: envVar({
     schema: z.coerce.number().min(0).max(10).default(10),
@@ -297,19 +297,264 @@ const SERVER_VARS = {
 } satisfies Record<string, EnvVarSpec>;
 
 /**
- * Billing behaviour switches. `BILLING_READ_ONLY_ENFORCED` turns on read-only mode for unpaid organizations
- * (owner decision D3, 2026-10-17): a TEAM organization without a paid entitlement keeps writing
- * through its grace, then reports `plan_access` `read_only`.
- * Category-A: the static default `false` is the production-safe value until organizations can pay in
- * ₹ — on, an organization would be locked with no way out — so no refine pins it.
+ * Billing behaviour switches. `LAPSED_PLAN_READ_ONLY_ENABLED` turns on read-only mode (owner decision D3,
+ * 2026-10-17; routes-final BL3, BL4): an organization whose PAID plan lapsed keeps writing through
+ * its dunning grace, then reports `plan_access` `read_only`; a cancelled paid plan reads `read_only`
+ * from its period end. Free never ends, so an organization that never paid is always `active`.
+ * Category-A: billing policy, not a security guard, so no refine pins it. The static default is `false`
+ * (change-plan-gates P5, the product-first launch): a lapsed paid plan keeps writing until a deploy turns
+ * read-only on with an explicit `true`.
  */
 const BILLING_POLICY_VARS = {
-  BILLING_READ_ONLY_ENFORCED: envVar({
+  LAPSED_PLAN_READ_ONLY_ENABLED: envVar({
     schema: booleanString('false'),
     meta: {
       allowed: 'true | false (or 1 | 0)',
       description:
-        'Read-only mode for unpaid organizations: a TEAM organization without a paid plan reports plan_access read_only once its grace ends (14 days after creation, or BILLING_DUNNING_GRACE_DAYS after a lapsed subscription period). Off, every organization reports plan_access active.',
+        'Read-only mode for lapsed paid plans: a TEAM organization whose paid plan lapsed reports plan_access read_only once its grace ends (BILLING_DUNNING_GRACE_DAYS after the period end), and a cancelled paid plan from its period end. Free never ends. While read-only, only POST /app/automations/{automation_id}/go-live and POST /app/broadcasts/{broadcast_id}/send answer 403 organization_read_only (P10); drafts, edits, pause and delete stay open, as do billing, auth, team management and data export, so the owner can always pay. Off, every organization reports plan_access active.',
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * PASSWORD-ROUTES-DISABLED — the switch of the four password routes (owner instruction 2026-11-25,
+ * feat-instagram-dm-sending P251, superseding P84's "remove"): `POST /auth/login`,
+ * `/auth/password/forgot`, `/auth/password/reset` and `/auth/password/change` are registered only
+ * when `PASSWORD_ROUTES_ENABLED` is true; off, they are not registered and answer `404`.
+ * Category-A: the static default `false` is the production-safe value and the development value
+ * (`false` too — the owner keeps them disabled). Turning it on loosens no other guard: the password
+ * routes carry their own (argon2id, the lockout, the per-IP failed-login throttle, captcha and the
+ * per-email limit), so no refine pins it. Runtime code reads `env.PASSWORD_ROUTES_ENABLED` alone.
+ */
+const PASSWORD_ROUTE_VARS = {
+  PASSWORD_ROUTES_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Registers the four password routes (POST /auth/login, /auth/password/forgot, /auth/password/reset, /auth/password/change). Off (the default), they are not registered and answer 404; sign-in is the email code, Google, Apple or a passkey.',
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The DM engine hardening steps (fix-dm-engine-hardening D9, D22): one switch per build step, each
+ * turning on exactly one step's behaviour. Category-A: the static default `false` keeps today's
+ * behaviour, the production-safe value; the development value ships active in `.env.example` and the
+ * test harness. A step is turned on in production after its gauges look right. Runtime code reads one
+ * flag alone, never combined with another (CLAUDE.md env rule 2).
+ */
+const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
+  BACKLOG_ALERTS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 0 of the DM engine hardening: the backlog alert duties (repair-duty age reporting beyond the metrics, the canary). Off keeps the previous behaviour.',
+    },
+  }),
+  BILLING_PERIOD_COUNTERS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
+    },
+  }),
+  SEND_FENCE_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 2 of the DM engine hardening: the fenced send (the claim as the fence, Meta ids saved first, the three duplicate nets, the deploy drain, and settings version 2 so servers without the fence take no tickets). Off keeps the previous behaviour.',
+    },
+  }),
+  RESUME_SWEEPS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 3 of the DM engine hardening: resuming broadcasts and bulk contact actions from their row. Off keeps the previous behaviour.',
+    },
+  }),
+  SCALED_SWEEPS_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 4 of the DM engine hardening: the budgeted 7-day expiry, the due-date comment sweep, webhook hygiene and the partition safety changes. Off keeps the previous behaviour.',
+    },
+  }),
+  FAIR_SENDING_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 5 of the DM engine hardening: admission before enqueue, jittered backoff, the organization-scoped app-limit stop, per-conversation intake and the fair webhook store. Off keeps the previous behaviour.',
+    },
+  }),
+  META_CALLBACK_VERIFY_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Step 6 of the DM engine hardening: verifying a Meta deauthorize or data-deletion callback with a token check before revoking anything. Off keeps the previous behaviour.',
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The synthetic canary's organization (fix-dm-engine-hardening D36, ROUTE row R8b): the `org_…`
+ * public id of an ordinary organization whose one Instagram account sends through the dry-run
+ * sender — no Meta call, a synthetic `mid.canary.<uuid>` id — and which the canary duty drives every
+ * 10 minutes while `BACKLOG_ALERTS_ENABLED` is on. Configuration, not a behaviour flag: unset (the
+ * production-safe static default) means no organization is the canary and the duty does nothing.
+ * Category-A: naming an organization loosens no guard — its messages only stop reaching Meta.
+ */
+const INSTAGRAM_CANARY_VARS = {
+  INSTAGRAM_CANARY_ORGANIZATION_PUBLIC_ID: envVar({
+    schema: z
+      .string()
+      .regex(/^org_[a-z0-9]{21}$/)
+      .optional(),
+    meta: {
+      allowed:
+        'an organization public id (`org_` + 21 lower-case letters or digits); unset by default',
+      description:
+        "The synthetic canary's organization (fix-dm-engine-hardening R8b): its Instagram messages go through the dry-run sender (no Meta call, a `mid.canary.<uuid>` id), and the canary duty sends one message every 10 minutes through it while BACKLOG_ALERTS_ENABLED is on, setting instagram_canary_last_pass_timestamp_seconds on each full pass. Unset, no organization is the canary.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The sending switch and the environment id (feat-instagram-dm-sending routes-final § 6 SN7, D20, P4,
+ * P74). `SENDING_ENABLED` is the one flag for "this deployment may send": off, the send workers, the
+ * tasks that call Meta and the repair duties are not registered and nothing is sent (the webhook
+ * still saves). Category-A: the static default `false` is the production-safe value; the
+ * development value ships active in `.env.example` (P74). `SENDING_ENVIRONMENT_ID` must equal
+ * `app.sending_states.environment_id` — a restored or copied database (which carries production's
+ * id) never sends from another server; `prepareDatabase` writes it into a database that has no
+ * row yet. A production refine requires it, and `REDIS_BULLMQ_URL` (S18, P97), while sending is on.
+ * Runtime code reads `env.SENDING_ENABLED` alone, never combined with another flag.
+ */
+const SENDING_VARS = {
+  SENDING_ENABLED: envVar({
+    schema: booleanString('false'),
+    meta: {
+      allowed: 'true | false (or 1 | 0)',
+      description:
+        'Whether this deployment may send Instagram messages: off, no send worker, Meta-calling task or repair duty runs (webhooks are still saved). Also needs SENDING_ENVIRONMENT_ID to match the database.',
+    },
+  }),
+  SENDING_ENVIRONMENT_ID: envVar({
+    schema: z.string().min(1).max(64).optional(),
+    meta: {
+      allowed: 'string, 1–64 characters (e.g. production, development, local)',
+      description:
+        "This deployment's sending environment id: must equal the database's app.sending_states.environment_id, which prepareDatabase writes when the row is missing — so a restored or copied database never sends from another server. Required in production while SENDING_ENABLED is on.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The test harness's lane isolation (owner-approved 2026-11-25, feat-instagram-dm-sending decision
+ * P139): several checkouts of this repository on one machine run their Vitest suites at the same
+ * time, each on its own test databases and Redis namespace. Read only by the harness
+ * (`src/tests/helpers/local-test-database.ts`, before the schema parses); runtime code never reads
+ * them. Category-A: unset — the production-safe static default — is one test stack per machine,
+ * the behaviour before lanes, and a deployed runtime has no harness to change.
+ */
+const TEST_HARNESS_VARS = {
+  TEST_DATABASE_NAME_SUFFIX: envVar({
+    schema: z
+      .string()
+      .regex(/^[a-z0-9_]{1,32}$/)
+      .optional(),
+    meta: {
+      allowed: '1–32 lower-case letters, digits or underscores (e.g. `lane_b`); unset by default',
+      description:
+        "Test harness only: isolates this checkout's test run to a lane — the test databases become `<project>_test_<suffix>` and `<project>_test_<suffix>_worker_<n>`, the wipe guard accepts only those, the database-suite lock follows them, and the Redis test namespace (and with it the BullMQ prefix) becomes `<stem>:<suffix>:worker-<n>:test:`. Unset, the unsuffixed names.",
+    },
+  }),
+  TEST_REDIS_DATABASE: envVar({
+    schema: z.coerce.number().int().min(0).max(15).optional(),
+    meta: {
+      allowed: 'integer 0–15; unset by default',
+      description:
+        "Test harness only: the Redis logical database the harness points `REDIS_URL` at, so a lane keeps its keys out of the dev stack's database 0. Unset, the database of `REDIS_URL` itself.",
+    },
+  }),
+} satisfies Record<string, EnvVarSpec>;
+
+/**
+ * The Meta app's settings (Unified Login, routes-final § 1 MC3, D24; full names and one app secret,
+ * D20). Only the Meta adapter (`src/domains/app/sub-domains/channel-connection/channel-connection-meta/`)
+ * and Meta's signature checks read them. The four app settings are optional everywhere, production
+ * included: unset, every route that needs one answers 503 (`instagram_not_configured` — the reason
+ * names the product, not the vendor) — it fails closed, as the Stripe webhook does without its
+ * secret — so no refine pins them. The webhook's verify token (WH7) is optional the same way,
+ * production included (launch D39): unset, Meta's subscription check answers 503
+ * `instagram_webhook_not_configured`. Set, the app secret and the verify token must each be at least
+ * 32 characters, like `OPS_ADMIN_TOKEN` — the secret is the HMAC key of every Meta signature and of
+ * `appsecret_proof`, so a placeholder or guessable one would let anyone sign a delivery (launch D53;
+ * Meta's own are 32), and a guessable token lets anyone subscribe the endpoint. The app id, the
+ * login configuration id and the redirect URI are GitHub Variables, the secret and the verify token
+ * GitHub Secrets (`classifyKey`).
+ */
+const META_VARS = {
+  META_APP_ID: envVar({
+    schema: z.string().min(1).optional(),
+    meta: {
+      allowed: 'non-empty string (the app ID from the Meta App Dashboard)',
+      description:
+        'The Meta app id: the client_id of the Unified Login address and its code exchange (public — the login address carries it). Unset, the Instagram routes answer 503 instagram_not_configured.',
+    },
+  }),
+  // Optional and fail closed (launch D53): unset, the routes answer 503; set, at least 32 characters.
+  META_APP_SECRET: envVar({
+    schema: z.string().min(32).optional(),
+    meta: {
+      allowed: 'string of at least 32 characters (the Meta app secret; a GitHub Secret), or unset',
+      description:
+        "The Meta app's one secret: the client_secret of the code exchange, the key of every call's appsecret_proof, and the HMAC-SHA256 key that checks Meta's signed requests and the webhook's X-Hub-Signature-256. Unset, every route that needs it answers 503.",
+    },
+  }),
+  META_CONFIG_ID: envVar({
+    schema: z.string().min(1).optional(),
+    meta: {
+      allowed: 'non-empty string (the Facebook Login for Business configuration ID), or unset',
+      description:
+        'The Unified Login configuration id (config_id of the login address): which permissions and assets the login asks for. Not secret. Unset, the Instagram routes answer 503 instagram_not_configured.',
+    },
+  }),
+  // Optional (default unset): the second login configuration for an account shared without its
+  // Facebook Page (Meta's Unified Login messaging-webhook limit, P358). Routes 1 and 40 use it only
+  // when asked (`with_page: true`); asked while unset → 400 instagram_page_login_not_configured.
+  META_PAGE_CONFIG_ID: envVar({
+    schema: z.string().min(1).optional(),
+    meta: {
+      allowed:
+        'non-empty string (a second Facebook Login for Business configuration ID — the one that also requests the linked Facebook Page and pages_show_list), or unset',
+      description:
+        "The second Unified Login configuration id, for an Instagram account shared without its linked Facebook Page (Meta's temporary limit: such an account may receive no messages webhooks). It asks for the Page and pages_show_list, so the login goes through Facebook. Not secret. Routes 1 and 40 use it only when their body says with_page: true; unset, that answers 400 instagram_page_login_not_configured and the default login (META_CONFIG_ID) is unaffected.",
+    },
+  }),
+  META_REDIRECT_URI: envVar({
+    schema: z.url().optional(),
+    meta: {
+      allowed: 'absolute URL',
+      description:
+        "The frontend's return page of the Meta login. It must equal one of the Meta app's valid OAuth redirect URIs exactly — the code exchange sends it again. Unset, the Instagram routes answer 503 instagram_not_configured.",
+    },
+  }),
+  // Optional and fail closed in every environment (WH7, launch D39): unset, the subscription check
+  // answers 503; set, at least 32 characters.
+  META_WEBHOOK_VERIFY_TOKEN: envVar({
+    schema: z.string().min(32).optional(),
+    meta: {
+      allowed: 'string of at least 32 characters (a GitHub Secret), or unset',
+      description:
+        "The Meta webhook's verify token: the value typed into the Meta App Dashboard's webhook setup, which Meta sends back as hub.verify_token when it checks the subscription (GET /api/v1/app/social/channel-connections/meta/webhooks/instagram). Unset, that check answers 503 instagram_webhook_not_configured — in production too, which still boots.",
     },
   }),
 } satisfies Record<string, EnvVarSpec>;
@@ -597,7 +842,7 @@ const envSchemaBase = z.object({
   HEALTH_VERBOSE_BODY_ENABLED: booleanString('false'),
   /**
    * Opt-in (default off): when true, `/readyz` returns 503 if any managed external circuit breaker
-   * (Stripe/S3/Resend/Turnstile) is OPEN. Off by default so an external-dependency blip is reported
+   * (Stripe/S3/Resend/Turnstile/Instagram) is OPEN. Off by default so an external-dependency blip is reported
    * as `degraded` in the body without pulling the API out of load-balancer rotation.
    */
   READYZ_503_ON_OPEN_CIRCUIT: booleanString('false'),
@@ -624,6 +869,14 @@ const envSchemaBase = z.object({
   WEBAUTHN_RP_ID: z.string().min(1).optional(),
   /** WebAuthn relying party display name shown in passkey prompts. */
   WEBAUTHN_RP_NAME: z.string().min(1).optional(),
+
+  /**
+   * Local IP-to-place file (`.mmdb`, DB-IP "IP to City Lite") that gives each session its city and
+   * country (GET /auth/me/sessions). Optional: unset → every session's place stays empty, never an
+   * error. The image build puts the file at `/app/data/session-place.mmdb` when it is built with
+   * `SESSION_PLACE_DATABASE_URL`; no address ever leaves the process.
+   */
+  SESSION_PLACE_DATABASE_PATH: z.string().min(1).optional(),
 
   // App URLs
   // Required (https) in production — see the FRONTEND_URL production refine below.
@@ -741,9 +994,25 @@ const envSchemaBase = z.object({
   OAUTH_GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   OAUTH_GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
   OAUTH_GOOGLE_REDIRECT_URI: z.url().optional(),
-  OAUTH_GITHUB_CLIENT_ID: z.string().min(1).optional(),
-  OAUTH_GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
-  OAUTH_GITHUB_REDIRECT_URI: z.url().optional(),
+  // Sign in with Apple (feat-instagram-dm-sending AT11) — optional, like Google's: unset, Apple is
+  // absent from GET /auth/oauth/providers and its start answers 404. All five together (refine below).
+  OAUTH_APPLE_CLIENT_ID: z.string().min(1).optional(),
+  OAUTH_APPLE_TEAM_ID: z.string().min(1).optional(),
+  OAUTH_APPLE_KEY_ID: z.string().min(1).optional(),
+  OAUTH_APPLE_PRIVATE_KEY: z.string().min(1).optional(),
+  OAUTH_APPLE_REDIRECT_URI: z.url().optional(),
+
+  // Meta — declared in the META_VARS registry above (allowed values + description).
+  ...toSchemaShape(META_VARS),
+
+  // Instagram sending — the SENDING_VARS registry (the switch and the environment id).
+  ...toSchemaShape(SENDING_VARS),
+  // DM engine hardening — one switch per build step (fix-dm-engine-hardening D22).
+  ...toSchemaShape(DIRECT_MESSAGE_ENGINE_STEP_VARS),
+  ...toSchemaShape(INSTAGRAM_CANARY_VARS),
+
+  // Test harness lanes — the TEST_HARNESS_VARS registry (database suffix and Redis database).
+  ...toSchemaShape(TEST_HARNESS_VARS),
 
   // Stripe
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
@@ -770,6 +1039,8 @@ const envSchemaBase = z.object({
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid organizations — the BILLING_POLICY_VARS registry.
   ...toSchemaShape(BILLING_POLICY_VARS),
+  // The password routes' switch (PASSWORD-ROUTES-DISABLED) — the PASSWORD_ROUTE_VARS registry.
+  ...toSchemaShape(PASSWORD_ROUTE_VARS),
 
   // Sentry
   SENTRY_DSN: z.url().optional(),
@@ -881,6 +1152,36 @@ const envSchemaBase = z.object({
   WORKER_CONCURRENCY_NOTIFY: z.coerce.number().int().min(1).max(20).optional(),
   WORKER_CONCURRENCY_WEBHOOK: z.coerce.number().int().min(1).max(20).optional(),
   WORKER_CONCURRENCY_STRIPE: z.coerce.number().int().min(1).max(20).optional(),
+  /** Instagram event processing: accounts one worker process handles side by side (WH5). */
+  WORKER_CONCURRENCY_INSTAGRAM: z.coerce.number().int().min(1).max(20).optional(),
+  /**
+   * Instagram sending (feat-instagram-dm-sending SN2, P91): job places of the slow-lane queue
+   * (`instagram-send-slow` — the slow, reply and broadcast lane turns) per process. Their own maximum
+   * (200), not the 20 of the other places: a place waits on Meta, not on Postgres — the database
+   * is reached only through `WORKER_INSTAGRAM_DATABASE_SLOTS`.
+   */
+  WORKER_CONCURRENCY_INSTAGRAM_SEND_SLOW: z.coerce.number().int().min(1).max(200).default(50),
+  /** Job places of the fast-message queue (`instagram-send-fast`) per process (SN2, P91). */
+  WORKER_CONCURRENCY_INSTAGRAM_SEND_FAST: z.coerce.number().int().min(1).max(200).default(100),
+  /** Job places of the Instagram task queue (`instagram-tasks`) per process (SN2, P91). */
+  WORKER_CONCURRENCY_INSTAGRAM_TASKS: z.coerce.number().int().min(1).max(200).default(20),
+  /**
+   * Job places of the database-heavy Instagram task queue (`instagram-database-tasks` — bulk contact
+   * changes, segment counts, broadcast audiences, the failed-message retry) per process (scale
+   * review S19, P97). Small on purpose: each place works a unit of work in a slot of
+   * `WORKER_INSTAGRAM_DATABASE_SLOTS`, and one organization holds at most 2 of them.
+   */
+  WORKER_CONCURRENCY_INSTAGRAM_DATABASE_TASKS: z.coerce.number().int().min(1).max(50).default(4),
+  /**
+   * The in-process database limiter of the Instagram send, intake and task workers (SN24, P91): how
+   * many units of work of one process hold a Postgres connection at once. The worker connection
+   * budget counts these slots once per process, not the job places above. A unit of work that waits
+   * 2 s for a slot puts its ticket back with no try used. Default 3 (P140): every queue runs in the
+   * one `worker` service, and its demand (60 + the slots) must fit the default pool of 80 with 25 %
+   * burst headroom; a deployment that raises the slots raises `DATABASE_POOL_MAX` with them
+   * (`docs/deployment/runbooks/resource-limits.md`).
+   */
+  WORKER_INSTAGRAM_DATABASE_SLOTS: z.coerce.number().int().min(1).max(64).default(3),
   /** HTTP port for worker GET /livez, /readyz, and optional /metrics (default 9090). */
   WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(9090),
   /** Max age of throughput queue heartbeats before /readyz returns 503 (default 5 min). */
@@ -892,7 +1193,9 @@ const envSchemaBase = z.object({
     .default(300_000),
   /**
    * Comma-separated BullMQ queue families this worker process runs: `mail`, `notify`,
-   * `webhook`, `stripe`, `retention`, `observability`, or `all` (default monolithic worker).
+   * `webhook`, `stripe`, `instagram`, `retention`, `observability`, or `all` (default monolithic
+   * worker). The Instagram send queues are family `instagram`: they run in the existing `worker`
+   * service, with no service of their own (P140).
    * Use split services in production so each process pool budget matches its registered workers.
    */
   WORKER_QUEUE_FAMILIES: z.string().min(1).default('all'),
@@ -901,19 +1204,22 @@ const envSchemaBase = z.object({
    *
    * Each HTTP request runs in its own RLS transaction holding one pooled connection for its
    * duration, so the pool size is the per-process in-flight DB concurrency ceiling. The default
-   * is the monolithic worker's demand with burst headroom: with every optional queue on, the 36
-   * Postgres-using queues peak at 54 connections at the default concurrency, 68 with the 25%
-   * burst margin, and `assertPostgresConnectionBudget` refuses to boot a worker whose pool is
+   * is the monolithic worker's demand with burst headroom: with every optional queue on, the
+   * Postgres-using queues peak at 58 connections at the template's concurrency (55, plus the
+   * template's 3 Instagram database slots — SN24), 73 with the 25%
+   * burst margin (within the default 80) (it was 70 until the Instagram automation workers; CI's API boots share a
+   * 100-connection Postgres and accept no default above 80 — `ci-boot-connection-budget.policy`),
+   * and `assertPostgresConnectionBudget` refuses to boot a worker whose pool is
    * below its demand. The default used to be 30 (sized for a 100-connection Postgres), below
    * that demand — a production worker configured at the old value restart-looped on 2026-10-13
    * — so it now equals the committed template value (`.env.example`), and
    * `worker-pool-budget.policy.unit.test.ts` fails when the registry outgrows it. The
    * cluster-wide budget `(api + worker replicas) × (DATABASE_POOL_MAX +
    * DATABASE_MAINTENANCE_POOL_MAX) ≤ max_connections − reserved` is still enforced fail-closed at
-   * boot (3 processes × 80 = 240 against Neon's 450); see
+   * boot (3 processes × 90 = 270 against Neon's 450); see
    * docs/deployment/runbooks/resource-limits.md.
    */
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(70),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(80),
   /**
    * Pool size per process for the maintenance role's pool (`DATABASE_MAINTENANCE_URL`) — mail
    * outbox and ledger workers, retention purges, system audit inserts. Its checkouts are short, so
@@ -1049,8 +1355,8 @@ const envSchemaBase = z.object({
     .optional()
     .default('true')
     .transform((value) => value !== 'false' && value !== '0'),
-  /** Interpret cron patterns in this IANA timezone; omit for server default. */
-  SCHEDULER_TIMEZONE: z.string().min(1).optional(),
+  /** Interpret cron patterns in this IANA time zone; defaults to UTC so a schedule never follows the host's zone. */
+  SCHEDULER_TIMEZONE: z.string().min(1).default('UTC'),
   AUDIT_RETENTION_CRON: z.string().min(1).optional(),
   NOTIFICATION_RETENTION_CRON: z.string().min(1).optional(),
   AUTH_SESSION_CLEANUP_CRON: z.string().min(1).optional(),
@@ -1520,7 +1826,7 @@ export const envSchema = envSchemaBase
   .refine(
     (data) => {
       /**
-       * Every emailed link (verification code, password reset, invitation) and the OAuth callback
+       * Every emailed link (verification code, invitation) and the OAuth callback
        * fallback is built from `FRONTEND_URL`; unset, they point at the local-dev fallback
        * `DEFAULT_FRONTEND_URL` (http://localhost:5173). Production requires it, over https.
        */
@@ -1571,13 +1877,13 @@ export const envSchema = envSchemaBase
   .refine(
     (data) =>
       /**
-       * Email codes, password resets and invitations are sent through Resend. Without a key the
+       * Email codes and invitations are sent through Resend. Without a key the
        * mail worker never starts and every one of those mails waits in the outbox forever.
        */
       data.NODE_ENV !== 'production' || Boolean(data.RESEND_API_KEY),
     {
       message:
-        'RESEND_API_KEY must be set in production (email codes, password resets and invitations are sent through it).',
+        'RESEND_API_KEY must be set in production (email codes and invitations are sent through it).',
       path: ['RESEND_API_KEY'],
     },
   )
@@ -1685,11 +1991,23 @@ export const envSchema = envSchemaBase
     },
   )
   .refine(
-    (data) => !data.OAUTH_GITHUB_CLIENT_ID || Boolean(data.OAUTH_GITHUB_REDIRECT_URI?.trim()),
+    (data) => {
+      const appleKeys = [
+        data.OAUTH_APPLE_CLIENT_ID,
+        data.OAUTH_APPLE_TEAM_ID,
+        data.OAUTH_APPLE_KEY_ID,
+        data.OAUTH_APPLE_PRIVATE_KEY,
+        data.OAUTH_APPLE_REDIRECT_URI,
+      ];
+      const setCount = appleKeys.filter((value) => Boolean(value?.trim())).length;
+      return setCount === 0 || setCount === appleKeys.length;
+    },
     {
+      // A half-configured Apple sign-in fails at the first swap (no key to sign the client secret,
+      // or Apple's `redirect_uri_mismatch`); refuse it at boot instead.
       message:
-        "OAUTH_GITHUB_REDIRECT_URI is required when OAUTH_GITHUB_CLIENT_ID is set — it must match the GitHub App callback URL exactly and point at the SPA's /callback/github page (e.g. https://app.example.com/callback/github).",
-      path: ['OAUTH_GITHUB_REDIRECT_URI'],
+        'Sign in with Apple needs all five of OAUTH_APPLE_CLIENT_ID, OAUTH_APPLE_TEAM_ID, OAUTH_APPLE_KEY_ID, OAUTH_APPLE_PRIVATE_KEY and OAUTH_APPLE_REDIRECT_URI, or none. OAUTH_APPLE_REDIRECT_URI is the public URL of POST /api/v1/auth/oauth/apple/callback (e.g. https://api.example.com/api/v1/auth/oauth/apple/callback), registered on the Apple Services ID.',
+      path: ['OAUTH_APPLE_CLIENT_ID'],
     },
   )
   .refine(
@@ -2063,6 +2381,29 @@ export const envSchema = envSchemaBase
   // payments and cancellations never reach a subscription. Both keys are required (non-empty) in
   // production — one refine per key, so the error names the missing one. Outside production both
   // stay optional: a developer's machine, CI and the load-test rig run without a payment provider.
+  // feat-instagram-dm-sending SN7, S18: production may send only with its own environment id (the
+  // database's row must match it) and its own BullMQ Redis (sized for the send queues' delayed
+  // jobs). Outside production both stay optional: a developer's machine sends on REDIS_URL.
+  .refine(
+    (data) =>
+      data.NODE_ENV !== 'production' ||
+      !data.SENDING_ENABLED ||
+      Boolean(data.SENDING_ENVIRONMENT_ID),
+    {
+      message:
+        "SENDING_ENVIRONMENT_ID must be set in production while SENDING_ENABLED is on — it must equal the database's app.sending_states.environment_id, so a restored copy never sends.",
+      path: ['SENDING_ENVIRONMENT_ID'],
+    },
+  )
+  .refine(
+    (data) =>
+      data.NODE_ENV !== 'production' || !data.SENDING_ENABLED || Boolean(data.REDIS_BULLMQ_URL),
+    {
+      message:
+        'REDIS_BULLMQ_URL must be set in production while SENDING_ENABLED is on — the send queues need their own BullMQ Redis (S18).',
+      path: ['REDIS_BULLMQ_URL'],
+    },
+  )
   .refine((data) => data.NODE_ENV !== 'production' || Boolean(data.STRIPE_SECRET_KEY), {
     message:
       'STRIPE_SECRET_KEY must be set in production (the live `sk_live_` key) — without it subscriptions are recorded locally and never charged.',
@@ -2140,6 +2481,12 @@ export const envSchema = envSchemaBase
 export const ENV_VAR_REGISTRY: Readonly<Record<string, EnvVarSpec>> = {
   ...SERVER_VARS,
   ...BILLING_POLICY_VARS,
+  ...PASSWORD_ROUTE_VARS,
+  ...META_VARS,
+  ...SENDING_VARS,
+  ...DIRECT_MESSAGE_ENGINE_STEP_VARS,
+  ...INSTAGRAM_CANARY_VARS,
+  ...TEST_HARNESS_VARS,
 };
 
 /** Ordered list of env var names from the schema (for .env.example sync and scripts). */
@@ -2241,6 +2588,15 @@ export const envSchemaConditionallyRequiredKeys: ReadonlyArray<{
   {
     key: 'STRIPE_WEBHOOK_SECRET',
     condition: 'NODE_ENV=production (Stripe events update subscription state through it)',
+  },
+  {
+    key: 'SENDING_ENVIRONMENT_ID',
+    condition: 'NODE_ENV=production and SENDING_ENABLED=true (a restored database never sends)',
+  },
+  {
+    key: 'REDIS_BULLMQ_URL',
+    condition:
+      'NODE_ENV=production and SENDING_ENABLED=true (the send queues need their own Redis)',
   },
   {
     key: 'FRONTEND_URL',

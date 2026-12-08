@@ -6,6 +6,13 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { TENANCY_PERMISSIONS } from '@/domains/tenancy/tenancy.permissions.js';
+import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
+import { UPLOAD_PERMISSIONS } from '@/domains/upload/upload.permissions.js';
+import {
+  ADMIN_ROLE_NAME,
+  EDITOR_ROLE_NAME,
+  VIEWER_ROLE_NAME,
+} from '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js';
 import {
   DEFAULT_TEAM_ROLES,
   ownerPermissionCodesForOrganizationType,
@@ -103,6 +110,10 @@ describe('team organization provisioning (database)', () => {
     expect(granted).not.toContain(BILLING_PERMISSIONS.SUBSCRIPTION_MANAGE);
     expect(granted).not.toContain(NOTIFY_PERMISSIONS.WEBHOOK_READ);
     expect(granted).not.toContain(NOTIFY_PERMISSIONS.WEBHOOK_MANAGE);
+    // Launch IA3: the app surface is team-only — a personal owner holds none of the nine.
+    for (const code of Object.values(APP_PERMISSIONS)) {
+      expect(granted).not.toContain(code);
+    }
   });
 
   it('provisions the default team roles as system roles for a TEAM org (launch D5, D40)', async () => {
@@ -134,9 +145,16 @@ describe('team organization provisioning (database)', () => {
       expect(row.public_id.startsWith('rol_')).toBe(true);
     }
 
-    // Every preset carries organization:read so an assigned member can load the dashboard.
-    for (const defaultRole of DEFAULT_TEAM_ROLES) {
-      const row = roleRows.find((candidate) => candidate.name === defaultRole.name)!;
+    // Admin, Editor and Viewer carry organization:read so an assigned person can load the
+    // organization (launch D31). Editor's and Viewer's codes are pinned exactly below.
+    const adminRow = roleRows.find((candidate) => candidate.name === ADMIN_ROLE_NAME)!;
+    const adminGrants = await database
+      .select({ code: role_permissions.permission_code })
+      .from(role_permissions)
+      .where(eq(role_permissions.role_id, adminRow.id));
+    expect(adminGrants.map((grant) => grant.code)).toContain(TENANCY_PERMISSIONS.ORGANIZATION_READ);
+    for (const name of [EDITOR_ROLE_NAME, VIEWER_ROLE_NAME]) {
+      const row = roleRows.find((candidate) => candidate.name === name)!;
       const grants = await database
         .select({ code: role_permissions.permission_code })
         .from(role_permissions)
@@ -155,6 +173,65 @@ describe('team organization provisioning (database)', () => {
         [...defaultRole.permissionCodes].sort(),
       );
     }
+  });
+
+  it('gives a new team exactly the four roles and their codes: Owner and Admin every app code, Editor and Viewer theirs (launch IA2, TN1, AC-12.1)', async () => {
+    const user = await createTestUser();
+
+    const result = await provisionOrganizationWithOwner({
+      name: 'Acme App Codes',
+      slug: 'acme-team-app-codes',
+      type: 'TEAM',
+      ownerUserId: user.id,
+    });
+
+    const roleRows = await database
+      .select({ id: roles.id, name: roles.name })
+      .from(roles)
+      .where(eq(roles.organization_id, result.organization.id));
+    const appCodes = new Set<string>(Object.values(APP_PERMISSIONS));
+    const grantsOf = async (name: string): Promise<string[]> => {
+      const row = roleRows.find((candidate) => candidate.name === name)!;
+      const grants = await database
+        .select({ code: role_permissions.permission_code })
+        .from(role_permissions)
+        .where(eq(role_permissions.role_id, row.id));
+      return grants.map((grant) => grant.code).sort();
+    };
+    const appGrantsOf = async (name: string): Promise<string[]> =>
+      (await grantsOf(name)).filter((code) => appCodes.has(code));
+
+    expect(roleRows.map((row) => row.name).sort()).toEqual(['Admin', 'Editor', 'Owner', 'Viewer']);
+
+    expect(await appGrantsOf('Owner')).toEqual([...appCodes].sort());
+    expect(await appGrantsOf(ADMIN_ROLE_NAME)).toEqual([...appCodes].sort());
+    // The plan's table (plan:L7867–L7877): Editor makes, runs and deletes automations, tags and
+    // notes contacts, uploads message files and answers comments; Viewer only reads.
+    expect(await grantsOf(EDITOR_ROLE_NAME)).toEqual(
+      [
+        TENANCY_PERMISSIONS.ORGANIZATION_READ,
+        UPLOAD_PERMISSIONS.UPLOAD_MANAGE,
+        APP_PERMISSIONS.CHANNEL_ACCOUNT_READ,
+        APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ,
+        APP_PERMISSIONS.AUTOMATION_READ,
+        APP_PERMISSIONS.AUTOMATION_CREATE,
+        APP_PERMISSIONS.AUTOMATION_UPDATE,
+        APP_PERMISSIONS.AUTOMATION_DELETE,
+        APP_PERMISSIONS.CONTACT_READ,
+        APP_PERMISSIONS.CONTACT_UPDATE,
+        APP_PERMISSIONS.INSTAGRAM_COMMENT_MANAGE,
+      ].sort(),
+    );
+    expect(await grantsOf(VIEWER_ROLE_NAME)).toEqual(
+      [
+        TENANCY_PERMISSIONS.ORGANIZATION_READ,
+        APP_PERMISSIONS.CHANNEL_ACCOUNT_READ,
+        APP_PERMISSIONS.INSTAGRAM_ACCOUNT_READ,
+        APP_PERMISSIONS.AUTOMATION_READ,
+        APP_PERMISSIONS.CONTACT_READ,
+      ].sort(),
+    );
+    expect(await appGrantsOf(ADMIN_ROLE_NAME)).toContain(APP_PERMISSIONS.CONTACT_UPDATE);
   });
 
   it("locks the Owner role and gives every role the design's tone (D81 (4))", async () => {
@@ -181,7 +258,7 @@ describe('team organization provisioning (database)', () => {
         .filter((row) => row.is_locked)
         .map((row) => row.name)
         .sort(),
-    ).toEqual(['Admin', 'Owner']);
+    ).toEqual(['Admin', 'Editor', 'Owner', 'Viewer']);
   });
 
   it('provisions only the Owner role for a PERSONAL organization (no default team roles)', async () => {

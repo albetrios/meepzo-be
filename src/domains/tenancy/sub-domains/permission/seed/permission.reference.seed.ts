@@ -50,6 +50,25 @@ export const SYSTEM_PERMISSIONS = [
   { code: 'audit-log:read', name: 'View Audit Logs', category: 'audit' },
   // Upload
   { code: 'upload:manage', name: 'Manage Uploads', category: 'upload' },
+  // App (APP_PERMISSIONS, launch IA2): the Instagram, Automations and Contacts rows of the Roles matrix.
+  { code: 'channel-account:read', name: 'View Channel Accounts', category: 'instagram' },
+  { code: 'channel-account:manage', name: 'Manage Channel Accounts', category: 'instagram' },
+  { code: 'instagram-account:read', name: 'View Instagram Account', category: 'instagram' },
+  { code: 'instagram-account:manage', name: 'Manage Instagram Account', category: 'instagram' },
+  { code: 'instagram-comment:manage', name: 'Manage Instagram Comments', category: 'instagram' },
+  {
+    code: 'instagram-webhook-event:read',
+    name: 'View Instagram Webhook Events',
+    category: 'instagram',
+  },
+  { code: 'automation:read', name: 'View Automations', category: 'automations' },
+  { code: 'automation:create', name: 'Create Automations', category: 'automations' },
+  { code: 'automation:update', name: 'Update Automations', category: 'automations' },
+  { code: 'automation:delete', name: 'Delete Automations', category: 'automations' },
+  { code: 'contact:read', name: 'View Contacts', category: 'contacts' },
+  // feat-instagram-dm-sending P20 (TN2): a contact's note, tags and pause.
+  { code: 'contact:update', name: 'Update Contacts', category: 'contacts' },
+  { code: 'contact:delete', name: 'Delete Contacts', category: 'contacts' },
 ] as const;
 
 /**

@@ -223,6 +223,10 @@ See also [api-versioning.md](../api/api-versioning.md).
 - Do not unit-test BullMQ wiring alone
 - **Coverage**: worker processors are included in `pnpm test:coverage` when they live under `src/domains/**/workers/`; prioritize branch coverage on organization scoping and retry/DLQ paths over line coverage on queue registration boilerplate
 
+### The DM engine hardening flags
+
+`src/tests/setup.ts` turns the seven DM engine hardening flags on (`BACKLOG_ALERTS_ENABLED`, `BILLING_PERIOD_COUNTERS_ENABLED`, `SEND_FENCE_ENABLED`, `RESUME_SWEEPS_ENABLED`, `SCALED_SWEEPS_ENABLED`, `FAIR_SENDING_ENABLED`, `META_CALLBACK_VERIFY_ENABLED`), while production defaults them off. A fix that must work whatever the flags say is tested both ways with [`src/tests/helpers/hardening-flags.helper.ts`](../../../src/tests/helpers/hardening-flags.helper.ts): `describeWithHardeningFlags({ title, body })` declares a block once with every flag at its schema default (off) and once with every flag on, `withHardeningFlags({ isOn, run })` does the same inside one test, and `setHardeningFlags({ isOn })` answers a restore for a hook. Never copy the flag list into a test.
+
 ---
 
 ## Domain integration test steps
@@ -254,10 +258,29 @@ All tiers share one root **`vitest.config.ts`**. Named projects live in **`tooli
 | Always run | on any source change under `src/`: the security project (RLS, the permission matrix), `src/tests/e2e/`, the global scans, every test that imports nothing from the repository, and every **unreachable** test — one a change it depends on would not select: an app-booting test outside every domain (the API contract and OpenAPI response suites, the cross-cutting integration and performance suites), or one that reaches non-escalating code only through the harness or a wiring file (63 today) |
 
 Everything runs when a change touches the escalation list (dependencies, Vitest config and
-`tooling/vitest/`, the test harness, auth, audit, `src/shared/`, `src/core/`,
-`src/infrastructure/`, `migrations/`, the app entry files), a path outside the known roots, a
-deleted file nothing imports any more, or when the selector fails. So an app sub-domain change
-gets a small selection and a core-domain change runs everything — by design.
+`tooling/vitest/`, the test harness, auth, audit, `src/shared/` — every folder but
+`src/shared/constants/` —, `src/core/`, `src/infrastructure/`, the app entry files), a path outside
+the known roots, a deleted file nothing imports any more, or when the selector fails. So an app
+sub-domain change gets a small selection and a core-domain change runs everything — by design. A
+shared constants file is imported like domain code, so it is judged by its importers
+(fix-selection-and-debt S-D6: one list added to `instagram.constants.ts` had run all 1,533 files); a
+unit test keeps every other `src/shared/` folder on the list.
+
+**Migrations are judged by their tables** (`tooling/vitest/migration-selection.util.ts`,
+`fix-gate-test-reuse` G1). Each statement is read on its own: one that changes a schema-qualified
+table — `CREATE` / `ALTER` / `DROP TABLE` (a `PARTITION OF` part counts as its parent), an index,
+policy, trigger or comment on it, a grant on it or its sequence, rows written to it — maps to the
+`*.schema.ts` that declares the table, and that schema file counts as changed; the tests that read
+the migrations and the tests that name a changed table (partition upkeep, query plans, clean-up)
+are added. Every `schema.name` a statement mentions outside its strings must be such a table, so a
+second table, a foreign key's target or a function default is judged too. Everything runs for the
+baseline, a dollar-quoted body (a `DO` block, a function — shared code such as
+`fn_manage_time_partitions`), a schema, role, extension or `SELECT` statement, a statement that moves
+or renames a table, a table no schema file declares, or a core table (the `auth`, `audit` and
+`tenancy` schemas — `auth` holds the users too). Measured on 1 Dec 2026: 47 of the 203 migrations
+map to one domain set (app 29, billing 14, notify 6, upload 2); most of the rest add a table with a
+partition `DO` block or a foreign key to `tenancy.organizations` / `auth.users`. The
+`app.instagram_comments` checks migration selects 412 of 1,511 test files instead of all.
 
 Tenancy and user left the list on 21 Oct 2026: they are judged by the import graph like any other
 domain, since a change there reaches far fewer tests than "everything". Measured on the real graph,
@@ -270,8 +293,8 @@ pre-push runs only the unit project, and a unit-level test sees a migration only
 `migrations` folder, so a migration selects every test whose source names it (18 unit files
 today: the migration lints, the role and login policy scans, `db-prepare`) instead of the whole
 unit project — 15 s instead of about 7 minutes for a migration-only push. A database test sees a
-migration through the schema, so everything else — PR CI's matrix, the early signal below,
-`pnpm test:select` — still treats `migrations/` as escalating. Proven on 20 Oct 2026 with four
+migration through the schema, so everything else — the early signal below, `pnpm test:select` —
+judges it by its tables (above), and PR CI's matrix runs every suite. Proven on 20 Oct 2026 with four
 planted migration breaks against the full unit project: all 3 failing files were in the
 selection (0 misses).
 
@@ -292,14 +315,52 @@ fixture per sub-domain and nested sub-domain, tenancy and user included (its mai
 every test in its folder), checks that auth and audit run everything and that every unreachable
 test is always run (`tooling/vitest/selector-fixtures.check.ts`).
 
+### Green-run stamps: never re-test unchanged code
+
+A check that passes is stamped: `<git-dir>/<project>-test-stamps/<tree>.json`
+(`tooling/vitest/test-stamp.util.ts`), per clone and worktree, never committed. The tree is the
+working tree's hash — tracked and untracked files — taken when the run **starts**. The checks:
+`tests:fast`, `tests:db-bound` (written by `pnpm test` per green lane, and by `pnpm test:select --run`
+per lane — `full` when everything was selected, else `selected` with its merge base), `rls-role`
+(`pnpm test:rls-role` full, `pnpm test:rls-role:changed` selected) and `sonar` (`pnpm sonar:scan`).
+
+A later run of the same check — `test:select --run` per lane, `test:pre-push` (`tests:fast`),
+`test:rls-role:changed`, `sonar:scan` — first looks for a stamp that still covers the working tree:
+the files changed since the stamped tree go through the selector, and the check is reused when that
+selection picks nothing in its projects (SonarQube: when no code file, `package.json` or lockfile
+changed). A `selected` stamp counts only for the same merge base, and only when it ran every test
+file the new run needs (it records them) — a filtered run (`--changed-only`, `--exclude`, `--files`)
+writes no stamp. It prints `reused — <why>` or `run — <why>`; anything uncertain reruns. `--fresh`
+(`test:select`, `sonar:scan`) ignores the stamps, and is the answer after a change to an ignored file
+the tests read (the machine-local env file). So the push after a green Close reruns nothing; after a
+docs-only commit, only a check whose tests read those docs reruns — usually the fast lane, whose
+docs and agent-os policy tests name them.
+
+`pnpm test:select --run --lane <lane>` runs only that lane, also when everything is selected (its
+projects whole); without `--lane`, everything selected hands over to `pnpm test`.
+
+### Tests in an iteration
+
+Inside a design iteration nobody picks tests and nobody is asked (be-kickoff-iteration › How tests are
+chosen): rows and fix rounds run the selection, and Close runs `pnpm ci:local --selected` — every
+static step of `tooling/validate/gates.ts`, with `pnpm test:select --run` in place of the full suite
+and the route success coverage only when everything is selected. At Close,
+`pnpm iteration:test-report <iteration>` writes `plans/test-report.md` (what changed, how the tests were
+chosen and by which rule, the areas that ran without a change and why, the areas skipped, the
+results from the stamps, where to tune) and the iteration's row in the
+[test selection log](test-selection-log.md); `pnpm iteration:freeze-check` refuses a frozen
+iteration (opened from 1 Dec 2026) without both. The log is where the rules get corrected: a miss
+becomes a fixture and a rule, a wasted full run a narrower rule.
+
 ### Selected tests at push
 
 `.husky/pre-push` runs its unit tests through `pnpm test:pre-push`
 (`tooling/vitest/pre-push-tests.ts`): only the unit-project files the selection picks for the
 pushed commits, always-run files included. A core-domain change (auth, audit,
-`src/shared/`, `src/core/`, `src/infrastructure/`) escalates, so it runs the whole unit project
-(`pnpm test:unit`), as does a selection that cannot be built. CI still runs every suite.
-`pnpm test:affected` previews it.
+`src/shared/` but its `constants/`, `src/core/`, `src/infrastructure/`) escalates, so it runs the whole unit project
+(`pnpm test:unit`), as does a selection that cannot be built. A fast lane already green on a tree
+the pushed changes since cannot reach is reused (green-run stamps, above), and so are the
+application-role tests and SonarQube. CI still runs every suite. `pnpm test:affected` previews it.
 
 Pushed code under `src/domains/` (a unit test aside) also runs its e2e and integration tests as the
 application role, `meepzo_be_app`, through `pnpm test:rls-role:changed`
@@ -375,6 +436,23 @@ parallel runs 1,087–1,376 s, with at most 19 Postgres connections seen. Under 
 parallel workers on a 4-core machine pushed one API query past its 5 s statement timeout
 (`DATABASE_HTTP_STATEMENT_TIMEOUT_MS`), a 500 in one test of 1,671 (18 Oct), while every plain
 parallel run stayed green — so `--coverage` runs those files one at a time, on the same clones.
+
+### Lanes: several checkouts at once
+
+Two checkouts (worktrees) of this repository on one machine would otherwise share
+`<project>_test`, its clones and the one suite lock, so the second run refused to start. Two
+harness-only variables give each checkout its own test stack (default: both unset — the single
+stack above; decision P139 of `feat-instagram-dm-sending-2026-11-23-oxak`):
+
+| Variable | Effect |
+| --- | --- |
+| `TEST_DATABASE_NAME_SUFFIX=lane_b` | test database `<project>_test_lane_b`, clones `<project>_test_lane_b_worker_<n>`; the wipe guard accepts only this lane's clones; the suite lock follows the database, so lanes never block each other; the Redis test namespace becomes `<stem>:lane_b:worker-<n>:test:` (BullMQ's `…bull` prefix moves with it) |
+| `TEST_REDIS_DATABASE=2` | the harness points `REDIS_URL` at logical database 2 (applied after the env files load, so a machine-local file cannot put the run back on the dev stack's database 0) |
+
+Set them on the command line: `TEST_DATABASE_NAME_SUFFIX=lane_b TEST_REDIS_DATABASE=2 pnpm vitest
+run --project e2e …`. The Redis cleanup (`src/tests/helpers/test-redis.ts`) deletes only keys
+under the worker's own `…:test:` prefix — never `FLUSHDB` — so the namespace alone already keeps
+lanes apart on one Redis database; the database index keeps test keys out of the dev stack's.
 
 ### What global setup prepares
 

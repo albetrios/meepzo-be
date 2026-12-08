@@ -35,11 +35,11 @@ BullMQ workers run as a **separate process** (`node dist/worker.js` / `Dockerfil
 
 ## Splitting worker services by family
 
-Workers are grouped into six families in the [worker registry](../../reference/runtime/workers-and-events.md#worker-registry-and-queue-families): `mail`, `notify`, `webhook`, `stripe`, `retention`, `observability`. `WORKER_QUEUE_FAMILIES` (default `all` = monolithic) selects which families a process runs.
+Workers are grouped into seven families in the [worker registry](../../reference/runtime/workers-and-events.md#worker-registry-and-queue-families): `mail`, `notify`, `webhook`, `stripe`, `instagram`, `retention`, `observability`. `WORKER_QUEUE_FAMILIES` (default `all` = monolithic) selects which families a process runs.
 
 | When to split                                              | Why                                                                                                                     |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Monolithic worker exceeds `DATABASE_POOL_MAX`              | Default demand is 54 Postgres slots; splitting reduces per-process demand and avoids contention.                       |
+| Monolithic worker exceeds `DATABASE_POOL_MAX`              | Default demand is 60 Postgres connections plus the Instagram database limiter (`WORKER_INSTAGRAM_DATABASE_SLOTS`, default 3, counted once — the database tasks and the repair duties use it with sending off too); raise `DATABASE_POOL_MAX` with the slots first, split only past that. |
 | Retention crons compete with throughput jobs at peak hours | Isolate `retention` to its own service so audit/tombstone runs do not steal connections from `mail`/`webhook`/`stripe`. |
 | Need to size memory or replicas differently per workload   | Throughput families benefit from more replicas; retention typically needs only one replica.                             |
 
@@ -47,9 +47,19 @@ Recommended layout (see [resource-limits.md → Example Railway split](resource-
 
 | Service                | `WORKER_QUEUE_FAMILIES`      | `SCHEDULER_ENABLED` | Notes                                                                            |
 | ---------------------- | ---------------------------- | ------------------- | -------------------------------------------------------------------------------- |
-| `worker-throughput`    | `mail,notify,webhook,stripe` | `true`              | Horizontal-scale freely; replicas multiply pool demand.                          |
+| `worker-throughput`    | `mail,notify,webhook,stripe,instagram` | `true`              | Horizontal-scale freely; replicas multiply pool demand.                          |
 | `worker-retention`     | `retention`                  | `true`              | Run **one replica** — cron jobs are not idempotent across overlapping processes. |
 | `worker-observability` | `observability`              | `true`              | Mostly Redis-only (`dlq-auto-retry` takes one Postgres connection); tiny footprint. |
+
+**Instagram sending runs in the existing `worker` service** (owner, P140 — superseding P91's send
+service and P408's split layout): the send queues (`instagram-send-slow`, `instagram-send-fast`) and
+`instagram-tasks` are family `instagram`, so the one deployed `worker` (monolithic,
+`WORKER_QUEUE_FAMILIES` unset) runs them beside every other queue — no extra Railway service and no
+`RAILWAY_SEND_WORKER_SERVICE_ID`. The worker sets `SENDING_ENABLED=true` and `SENDING_ENVIRONMENT_ID`,
+or the three run nothing. Their job places (`WORKER_CONCURRENCY_INSTAGRAM_SEND_SLOW` / `_FAST` /
+`_TASKS`) wait on Meta and cost no connection; the process's one database limiter
+(`WORKER_INSTAGRAM_DATABASE_SLOTS`) is what the pool pays, so raise the slots and `DATABASE_POOL_MAX`
+together ([resource-limits.md › Instagram sending](resource-limits.md#instagram-sending-the-database-limiter-in-the-one-worker)).
 
 Keep `SCHEDULER_ENABLED=true` (the default) on **every** worker service. The scheduler in each process registers only the crons of the queues whose workers run in that process, so turning it off on a service leaves that service's crons unregistered — on `worker-throughput` that means the mail outbox sweeper, commit-dispatch recovery, the Stripe reclaim / catch-up / retention and the webhook delivery reclaim never run, and lost work is never recovered. Registration is an idempotent upsert keyed by scheduler id, so replicas never double a cron. A process that runs cron queues with the scheduler off logs `scheduler.disabled.crons_not_registered` listing them.
 

@@ -29,6 +29,8 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
   WEBAUTHN_CREDENTIAL: 0x57_42_41_4e,
   /** Per-user concurrent active-session cap, keyed by user id. ASCII `SESN`. */
   AUTH_SESSION: 0x53_45_53_4e,
+  /** Per-user live trusted-device cap (`TRUSTED_DEVICES_MAX`), keyed by user id. ASCII `TDEV`. */
+  TRUSTED_DEVICE: 0x54_44_45_56,
   /** Per-organization pending membership-invitation cap, keyed by organization id. ASCII `INVT`. */
   MEMBERSHIP_INVITATION: 0x49_4e_56_54,
   /**
@@ -37,6 +39,40 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    * other resource reuses the lock space.
    */
   MEMBERSHIP_STAFF_NUMBER: 0x53_54_41_46,
+  /**
+   * Per-organization "next post" window check and link, keyed by organization id. ASCII `ANXP`.
+   * Not a quota: an automation save's overlap check and its write, and the linking of a new post,
+   * run under it, so two saves never both pass the check (launch routes-final § 3 AU9, AU15).
+   */
+  AUTOMATION_NEXT_POST: 0x41_4e_58_50,
+  /**
+   * Per-organization channel account limit, keyed by organization id. ASCII `CHAP`. The pick of
+   * a channel connection (feat-instagram-dm-sending routes-final § 1 MC7) counts the organization's
+   * not-revoked accounts and connects the picks under it, so two first connects never both pass
+   * the plan's `channel_accounts_max` (plan:L3553); route 11 takes it too (CA9, ROUTE row R5).
+   */
+  CHANNEL_ACCOUNT_LIMIT: 0x43_48_41_50,
+  /**
+   * Per-channel-account past-comments read, keyed by `<organization id>:<channel account id>`.
+   * ASCII `ABFR`. Not a quota: the read job's start takes it, so one read at a time runs per account
+   * (feat-instagram-dm-sending routes-final § 4.C AU32, ROUTE row R41).
+   */
+  AUTOMATION_BACKFILL_READ: 0x41_42_46_52,
+  /**
+   * Per-organization message month limit, keyed by organization id. ASCII `MMON`. Not a quota of
+   * rows: the send claim takes it only when the month's count is within the organization's send
+   * lanes of the plan's `message_month_limit`, then locks every lane and re-reads, so parallel
+   * accounts never push the month over its limit (feat-instagram-dm-sending SN8, the hard cap of
+   * owner 2026-11-26 superseding D34's soft cap).
+   */
+  MESSAGE_MONTH_LIMIT: 0x4d_4d_4f_4e,
+  /**
+   * Per Instagram webhook event key, keyed by `<organization id>:<channel account id>:<event key>`.
+   * ASCII `IWEK`. Not a quota: the store function's nearby-day look and its key insert run under
+   * it, so two writers of one event around UTC midnight never both pass the look
+   * (fix-dm-engine-hardening WH7, F35).
+   */
+  INSTAGRAM_WEBHOOK_EVENT_KEY: 0x49_57_45_4b,
 } as const;
 
 /**

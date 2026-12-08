@@ -26,11 +26,11 @@ alongside \`${MCP_OPENAPI_RESOURCE_URI}\` (full spec) and \`${MCP_ROUTES_RESOURC
 
 ## 1. Authentication
 
-- **Password login:** \`POST /api/v1/auth/login\` with \`{ email, password }\` →
+- **Email-code sign-in:** \`POST /api/v1/auth/email/send-code\` with \`{ email }\`, then
+  \`POST /api/v1/auth/email/login\` with \`{ email, code }\` (six digits) →
   \`{ data: { access_token, ... } }\`. Public auth forms must send an
-  \`X-Captcha-Token\` header.
-- **Alternatives:** email verification-code login (\`POST /api/v1/auth/email/send-code\`
-  then \`/auth/email/login\`), OAuth (\`/api/v1/auth/oauth/...\`), and MFA / WebAuthn
+  \`X-Captcha-Token\` header. There are no passwords.
+- **Alternatives:** OAuth (\`/api/v1/auth/oauth/...\`), passkeys, and MFA / WebAuthn
   step-up for sensitive actions.
 - The \`access_token\` is a short-lived RS256 JWT. Send it as
   \`Authorization: Bearer <access_token>\` on every authenticated request. It
@@ -89,8 +89,8 @@ The active organization is implicit (from the token), so routes are flat:
   (team-organization create, membership create, transfer-ownership, invitation create,
   subscription create / change-plan / cancel / resume).
 - \`X-CSRF-Token\` — required on \`POST /api/v1/auth/refresh\`.
-- \`X-Captcha-Token\` — required on the public auth forms once Turnstile is configured: login,
-  email code send + login, password forgot + reset, MFA login and passkey sign-in options.
+- \`X-Captcha-Token\` — required on the public auth forms once Turnstile is configured:
+  email code send + login, MFA login and passkey sign-in options.
 
 ## 6. Status codes
 

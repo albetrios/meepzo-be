@@ -1,7 +1,22 @@
 import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper.js';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// The platform's custom roles are switched off in this product (feat-instagram-dm-sending TN3); this
+// suite tests the role and membership rules underneath with the switch on
+// (`custom-roles-off.integration.test.ts` covers it off).
+vi.mock(
+  '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    TENANCY_CUSTOM_ROLES_ENABLED: true,
+  }),
+);
+
 import { eq } from 'drizzle-orm';
+import {
+  invitedMembershipPublicId,
+  pendingInvitationPublicId,
+} from '@/tests/helpers/membership-invite.helper.js';
 import type { FastifyInstance } from 'fastify';
 import { AUDIT_PERMISSIONS } from '@/domains/audit/audit.permissions.js';
 import { audit_outbox } from '@/domains/audit/audit-outbox.schema.js';
@@ -182,13 +197,18 @@ describe('tenancy audit trail — organization governance changes reach the audi
       method: 'POST',
       path: '/tenancy/organization/memberships',
       payload: {
-        email: `audit-invitee-${randomUUID()}@test.com`,
+        emails: [`audit-invitee-${randomUUID()}@test.com`],
         role_ids: [context.memberRole.public_id],
       },
     });
     expect(added.statusCode).toBe(200);
+    const invitedRead = await send({
+      token,
+      method: 'GET',
+      path: `/tenancy/organization/memberships/${invitedMembershipPublicId(added)}`,
+    });
     const invited = (
-      added.json() as {
+      invitedRead.json() as {
         data: {
           id: string;
           user_id: string;
@@ -258,14 +278,13 @@ describe('tenancy audit trail — organization governance changes reach the audi
       method: 'POST',
       path: '/tenancy/organization/memberships',
       payload: {
-        email: `audit-resend-${randomUUID()}@test.com`,
+        emails: [`audit-resend-${randomUUID()}@test.com`],
         role_ids: [context.memberRole.public_id],
       },
     });
     expect(added.statusCode).toBe(200);
-    const invited = (added.json() as { data: { id: string; invitation: { id: string } } }).data;
-    const membershipId = invited.id;
-    const invitationId = invited.invitation.id;
+    const membershipId = invitedMembershipPublicId(added);
+    const invitationId = await pendingInvitationPublicId(membershipId);
     expect(
       (
         await send({

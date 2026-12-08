@@ -1,0 +1,11 @@
+# Acceptance — fix-bad-text-stop-clear-2026-12-06-cupy
+
+Brief mode: each item is a `BRIEF.md` acceptance criterion. Result and Evidence are filled at Close (AC-5 at step 8).
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 — the same steps with their keys in another order count as unchanged: the stop stays | `intake-files/BRIEF.md` (Acceptance, item 1) | pass | "answers false for the same steps with their keys in another order (a jsonb read)" — green; the automation folder 119 / 119 ([test-report](test-report.md) › 7) |
+| AC-2 — a changed text, value, array order or part counts as changed: the stop clears | `intake-files/BRIEF.md` (item 2) | pass | "answers true when a text, a value, an array order or a part changes" — green (text, `wait_minutes`, `hello` removed, two messages swapped) |
+| AC-3 — a unit regression test proves both and shows the old `JSON.stringify` strings differ for the unchanged case | `intake-files/BRIEF.md` (item 3) | pass | the unchanged case asserts `JSON.stringify(reordered) !== JSON.stringify(steps)` (the old compare's false "changed") and the helper answers unchanged ([AS-BUILT](../AS-BUILT.md) › R1) |
+| AC-4 — lint and typecheck pass; the tests the user picks pass | `intake-files/BRIEF.md` (item 4) | pass | lint, typecheck, tsdoc 0 / 0, build, validate:domain, docs:lint clean; picked tests green — validator unit 33 / 33, automation folder 119 / 119; skips and their risk in [test-report](test-report.md) › 7 |
+| AC-5 — step 8: on the frozen version, a route-30 replay keeps the stop on an unchanged re-send and clears it on a changed text (`app.automations.stopped_reason`) | bug fix process v4 › step 8 | pass | The replay against the running API (`:3000`, tsx watch on the frozen tree), demo user → Demo Organization; a paused automation stopped `bad_text`, its `steps` stored as `jsonb` (`{"kind", "text", "wait_minutes"}`). PATCH 1 — a rename + the same steps in the client's key order (`{"kind", "wait_minutes", "text"}`): 200, `stopped_reason` **`bad_text`** (kept). PATCH 2 — a changed text: 200, `stopped_reason` **NULL** (cleared). Red proof: the same replay on the old `JSON.stringify` line cleared the stop at PATCH 1. Bug test re-run: 33 / 33 ([test-report](test-report.md) › 8) |

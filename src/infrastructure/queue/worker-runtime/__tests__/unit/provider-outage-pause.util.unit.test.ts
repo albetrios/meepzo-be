@@ -93,6 +93,28 @@ describe('toProviderOutageError', () => {
     ).resolves.toBeNull();
   });
 
+  it('pauses an Instagram queue on the meta circuit — its own managed breaker', async () => {
+    const getState = vi.spyOn(MANAGED_CIRCUIT_BREAKERS.meta, 'getState').mockResolvedValue('OPEN');
+    const circuitOpen = new CircuitBreakerOpenError('meta', 30_000, 'open');
+    const instagramOutage = Object.assign(new Error('instagram 503'), { status: 503 });
+
+    const fromOpenCircuit = await toProviderOutageError({
+      error: circuitOpen,
+      provider: 'meta',
+    });
+    const fromFailure = await toProviderOutageError({
+      error: instagramOutage,
+      provider: 'meta',
+    });
+
+    expect(fromOpenCircuit?.provider).toBe('meta');
+    expect(fromFailure?.cause).toBe(instagramOutage);
+    expect(getState).toHaveBeenCalledOnce();
+    await expect(
+      toProviderOutageError({ error: circuitOpen, provider: 'resend' }),
+    ).resolves.toBeNull();
+  });
+
   it('passes on an outage a processor already reported, for its own provider only', async () => {
     const reported = new ProviderOutageError({ provider: 'resend', cause: new Error('down') });
     await expect(toProviderOutageError({ error: reported, provider: 'resend' })).resolves.toBe(

@@ -25,16 +25,19 @@ import type {
 import type {
   AcceptMembershipInvitationOutput,
   MembershipInvitationOutput,
+  MembershipInvitationPreviewOutput,
   MembershipInvitationRow,
   MyMembershipInvitationOutput,
 } from './membership-invitation.types.js';
 import {
   validateAcceptMembershipInvitation,
   validateListMyMembershipInvitationsQuery,
+  validatePreviewMembershipInvitation,
   validateResendMembershipInvitation,
 } from './membership-invitation.validator.js';
 import {
   serializeMembershipInvitation,
+  serializeMembershipInvitationPreview,
   serializeMyMembershipInvitation,
 } from './membership-invitation.serializer.js';
 import { resolveStoredMediaReadUrl } from '@/shared/utils/infrastructure/media-url.util.js';
@@ -255,9 +258,8 @@ export class MembershipInvitationService {
 
   /**
    * The signed-in person behind an invitee-facing call (accept, decline): their user record, with
-   * a **verified** email. email-code / OAuth sign-in proves control of the email; an
-   * email/password claim of a pre-provisioned invited account stays unverified until the emailed
-   * code is entered — without this, someone merely FORWARDED the invite email could claim the
+   * a **verified** email. email-code / OAuth sign-in proves control of the email, and no
+   * other way (passwords are off, P84) can claim a pre-provisioned invited account — without this, someone merely FORWARDED the invite email could claim the
    * invited address and act on it (sec-T4 follow-up).
    *
    * @remarks
@@ -380,7 +382,7 @@ export class MembershipInvitationService {
     }
     const token = generateInvitationToken();
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + params.expires_in_days);
+    expiresAt.setUTCDate(expiresAt.getUTCDate() + params.expires_in_days);
     const row = await this.invitationRepository.create({
       membership_id: params.membership_id,
       email: params.email,
@@ -409,6 +411,44 @@ export class MembershipInvitationService {
       }),
     );
     return withInvitationTokenEcho({ output, token });
+  }
+
+  /**
+   * The invitation page (feat-instagram-dm-sending route 118, TN11): what an invitation says to
+   * whoever holds its emailed token, signed in or not.
+   *
+   * @remarks
+   * - **Algorithm:** validate the body; the SECURITY DEFINER preview read by public id AND the
+   *   token's SHA-256; when a signed-in caller came with it, their login — `email_matches` is true
+   *   only for a verified email equal to the invitation's.
+   * - **Failure modes:** `ValidationError` (`token`); `NotFoundError` for an unknown id, a wrong
+   *   token or a deleted organization — one answer, so the route says nothing without the token.
+   * - **Side effects:** none — no row written, no audit entry.
+   */
+  async preview({
+    invitation_public_id,
+    body,
+    signedInUserPublicId,
+  }: {
+    invitation_public_id: string;
+    body: unknown;
+    /** The caller's user public id when a valid bearer came with the request; else `null`. */
+    signedInUserPublicId: string | null;
+  }): Promise<MembershipInvitationPreviewOutput> {
+    const parsed = validatePreviewMembershipInvitation(body);
+    const row = await this.invitationRepository.findPreviewByPublicIdAndTokenHash({
+      invitation_public_id,
+      token_hash: hashInvitationToken(parsed.token),
+    });
+    if (!row) throw new NotFoundError(MEMBERSHIP_INVITATION_RESOURCE);
+    if (signedInUserPublicId === null) {
+      return serializeMembershipInvitationPreview({ row, signed_in: false, email_matches: null });
+    }
+    const caller = await this.userService?.findUserRecordByPublicId(signedInUserPublicId);
+    const email_matches =
+      caller?.is_email_verified === true &&
+      caller.email.toLowerCase() === row.invitee_email.toLowerCase();
+    return serializeMembershipInvitationPreview({ row, signed_in: true, email_matches });
   }
 
   async accept({
@@ -506,6 +546,7 @@ export class MembershipInvitationService {
                 type: MEMBERSHIP_INVITATION_EVENT.ACCEPTED,
                 payload: {
                   recipient_user_ids: recipientUserIds,
+                  invitation_public_id,
                   organization_id: lookup.organization_id,
                   organization_name: organization?.name ?? '',
                   invitee_name: memberDisplayName(actingUser),
@@ -657,6 +698,7 @@ export class MembershipInvitationService {
           type: MEMBERSHIP_INVITATION_EVENT.DECLINED,
           payload: {
             recipient_user_ids: recipientUserIds,
+            invitation_public_id: options.invitation.public_id,
             organization_id: options.organizationId,
             organization_name: organization?.name ?? '',
             invitee_name: options.inviteeName,
@@ -715,7 +757,7 @@ export class MembershipInvitationService {
         // T11: an expired invite gets a new token and a new expiry like any other.
         const token = generateInvitationToken();
         const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + parsed.expires_in_days);
+        expiresAt.setUTCDate(expiresAt.getUTCDate() + parsed.expires_in_days);
         const updated = await this.invitationRepository.resend(
           row.public_id,
           hashInvitationToken(token),

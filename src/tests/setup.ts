@@ -1,5 +1,6 @@
 import '@/shared/config/load-env-files.js';
 import '@/tests/helpers/harness-provider-env.js';
+import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_FRONTEND_URL } from '@/shared/constants/index.js';
@@ -9,8 +10,9 @@ import {
   REDIS_KEY_PREFIX_STEM,
 } from '@/shared/constants/project-identity.constants.js';
 import {
-  LOCAL_TEST_DATABASE_URL,
+  localTestDatabaseUrl,
   pointHarnessAtLocalTestDatabase,
+  pointHarnessAtTestRedisDatabase,
   pointWorkerAtItsOwnDatabase,
   testRedisKeyPrefix,
 } from '@/tests/helpers/local-test-database.js';
@@ -45,10 +47,23 @@ process.env.MEMBERSHIP_INVITATION_TOKEN_ECHO_ENABLED = 'false';
 // pin it OFF with a plain assignment: the suite tests the production answer (every recipient goes
 // to Resend), and the mail processor's unit test switches it on per test.
 process.env.MAIL_RESERVED_DOMAIN_SKIP_ENABLED = 'false';
-// Read-only mode for unpaid organizations is off by default, and most suites
-// build organizations with no subscription — pin it OFF with a plain assignment so a machine that switched
-// it on in `.env.local` does not turn their writes into 403s. The suites that cover it switch it on.
-process.env.BILLING_READ_ONLY_ENFORCED = 'false';
+// Read-only mode is ON by default (BL4) — the harness pins it OFF with a plain assignment so the suites
+// that do not test billing (and build organizations with lapsed or odd subscriptions) are not turned
+// into 403s. The suites that cover it switch it on.
+process.env.LAPSED_PLAN_READ_ONLY_ENABLED = 'false';
+// Sending (feat-instagram-dm-sending SN7) ships ON in `.env.example` (P74), so pin it OFF with a
+// plain assignment: no suite sends, and the suites that cover the switch set it per test. The
+// environment id is the harness's own.
+process.env.SENDING_ENABLED = 'false';
+// The DM engine hardening steps run on in tests, so every new path is exercised (fix-dm-engine-hardening D9).
+process.env.BACKLOG_ALERTS_ENABLED = 'true';
+process.env.BILLING_PERIOD_COUNTERS_ENABLED = 'true';
+process.env.SEND_FENCE_ENABLED = 'true';
+process.env.RESUME_SWEEPS_ENABLED = 'true';
+process.env.SCALED_SWEEPS_ENABLED = 'true';
+process.env.FAIR_SENDING_ENABLED = 'true';
+process.env.META_CALLBACK_VERIFY_ENABLED = 'true';
+process.env.SENDING_ENVIRONMENT_ID = 'test';
 // Category-B security flags now default to their HARDENED value everywhere; the harness sets the
 // relaxed values explicitly (previously implied by the non-production runtime) so e2e behaves as
 // before: captcha bypass, Referer-fallback origin check, empty webhook allowlist, and unauthenticated
@@ -148,9 +163,13 @@ process.env.DATABASE_SSL_ENABLED = 'false';
  * several of these to `'false'` for local dev ergonomics, but the test harness needs the
  * corresponding routes/handlers wired so each suite can assert its real-world behavior.
  * Individual tests that exercise the disabled path flip the flag back inside `beforeAll`
- * (e.g. `mcp-disabled.security.test.ts`, `queue-dashboard-readonly.security.test.ts`).
+ * (e.g. `mcp-disabled.security.test.ts`, `queue-dashboard-readonly.security.test.ts`,
+ * `password-routes.integration.test.ts`).
  */
 process.env.ENABLE_MCP_SERVER = 'true';
+// PASSWORD-ROUTES-DISABLED: the four password routes stay catalogued in docs/routes.txt, so the
+// catalog-driven suites need them registered; `password-routes.integration.test.ts` flips it off.
+process.env.PASSWORD_ROUTES_ENABLED = 'true';
 process.env.ENABLE_QUEUE_DASHBOARD = 'true';
 process.env.ENABLE_QUEUE_DASHBOARD_MUTATIONS = 'true';
 /**
@@ -174,13 +193,22 @@ process.env.GLOBAL_ADMIN_EMAILS ??= 'ops@example.com';
 // have no sandbox apps configured. `??=` keeps real local sandbox values.
 process.env.OAUTH_GOOGLE_CLIENT_ID ??= 'test-google-client-id';
 process.env.OAUTH_GOOGLE_CLIENT_SECRET ??= 'test-google-client-secret';
-process.env.OAUTH_GITHUB_CLIENT_ID ??= 'test-github-client-id';
-process.env.OAUTH_GITHUB_CLIENT_SECRET ??= 'test-github-client-secret';
+// Sign in with Apple (AT11): all five or none. The private key is a fresh P-256 key per run, so the
+// ES256 client secret the code swap signs is real; Apple itself is only ever reached through nock.
+process.env.OAUTH_APPLE_CLIENT_ID ??= 'com.example.test.signin';
+process.env.OAUTH_APPLE_TEAM_ID ??= 'TESTTEAMID';
+process.env.OAUTH_APPLE_KEY_ID ??= 'TESTKEYID';
+process.env.OAUTH_APPLE_PRIVATE_KEY ??= generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  .privateKey.export({ type: 'pkcs8', format: 'pem' })
+  .toString();
 // The schema requires a redirect URI wherever a client ID is set — a client ID alone is an
 // invalid configuration that fails closed at boot rather than misdirecting the provider. The
 // fixture must therefore model a COMPLETE provider, not a half-configured one.
 process.env.OAUTH_GOOGLE_REDIRECT_URI ??= `${DEFAULT_FRONTEND_URL}/callback/google`;
-process.env.OAUTH_GITHUB_REDIRECT_URI ??= `${DEFAULT_FRONTEND_URL}/callback/github`;
+process.env.OAUTH_APPLE_REDIRECT_URI ??= 'http://localhost:3000/api/v1/auth/oauth/apple/callback';
+// The Instagram webhook's verify token (WH7) — Meta's subscription check compares hub.verify_token
+// with it; tests read the value back through getEnv(), never hard-code it.
+process.env.META_WEBHOOK_VERIFY_TOKEN ??= 'test-meta-webhook-verify-token-minimum-32-chars';
 // Isolate the test Redis keyspace from a running `pnpm dev` (both are NODE_ENV=development); a hard
 // set (not the developer's `.env.local` value) keeps the test prefix deterministic and isolated.
 process.env.REDIS_KEY_PREFIX = testRedisKeyPrefix(REDIS_KEY_PREFIX_STEM);
@@ -291,9 +319,11 @@ process.env.PORT ??= '3000';
 process.env.HTTP_BIND_HOST = '127.0.0.1';
 // Local fallback — tests run against the same Docker Postgres dev uses (see docker-compose.yml).
 // CI overrides DATABASE_URL to its ephemeral service-container Postgres.
-process.env.DATABASE_URL ??= LOCAL_TEST_DATABASE_URL;
-process.env.DATABASE_MAINTENANCE_URL ??= LOCAL_TEST_DATABASE_URL;
+process.env.DATABASE_URL ??= localTestDatabaseUrl();
+process.env.DATABASE_MAINTENANCE_URL ??= localTestDatabaseUrl();
 process.env.REDIS_URL ??= 'redis://localhost:6379';
+// A lane's own Redis database (TEST_REDIS_DATABASE), applied after every REDIS_URL source above.
+pointHarnessAtTestRedisDatabase();
 process.env.RUN_REDIS_TESTS ??= '1';
 process.env.SECRETS_ENCRYPTION_KEY ??= 'a'.repeat(64);
 process.env.METRICS_SCRAPE_TOKEN ??= 'test-metrics-bearer-token-min-32-chars';

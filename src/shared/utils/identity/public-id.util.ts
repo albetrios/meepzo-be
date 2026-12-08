@@ -21,6 +21,8 @@ export const PUBLIC_ID_PREFIXES = {
   authSession: 'ses',
   authMethod: 'am',
   webauthnCredential: 'wac',
+  /** A browser a person trusted for 30 days after a right 2FA code (`auth.trusted_devices`, AT17). */
+  trustedDevice: 'tdv',
   notification: 'ntf',
   webhook: 'whk',
   plan: 'pln',
@@ -32,6 +34,77 @@ export const PUBLIC_ID_PREFIXES = {
   /** The `id` of an outbound webhook event envelope, shared by every endpoint it is delivered to. */
   webhookEvent: 'evt',
   auditLog: 'aud',
+  /**
+   * One provider login of an organization for one business (`app.channel_connections`,
+   * feat-instagram-dm-sending MC1; prefix chosen at kickoff, P22).
+   */
+  channelConnection: 'chc',
+  /**
+   * One connected inbox of an organization, whatever its channel (`app.channel_accounts`,
+   * feat-instagram-dm-sending CA1; prefix chosen at kickoff, P22).
+   */
+  channelAccount: 'cha',
+  /** One Instagram user who interacted with one of the organization's Instagram accounts (`app.contacts`, CT1). */
+  contact: 'con',
+  /** One stored event of a Meta webhook delivery (`app.instagram_webhook_events`, WH1). */
+  instagramWebhookEvent: 'iwe',
+  /** One automation of one of the organization's Instagram accounts (`app.automations`, AU1). */
+  automation: 'aut',
+  /** One automation flow for one contact (`app.automation_runs`, AU1) — carried in DM button payloads. */
+  automationRun: 'run',
+  /** One comment × automation log (`app.automation_comment_logs`, AU1) — unused until a read route (D13). */
+  automationCommentLog: 'acl',
+  /** One conversation with one contact (`app.instagram_conversations`, feat-instagram-inbox CV1). */
+  instagramConversation: 'igcv',
+  /** One message of a conversation, either way (`app.instagram_conversation_messages`, feat-instagram-inbox CV1). */
+  instagramConversationMessage: 'igcm',
+  /** One team note on a conversation (`app.instagram_conversation_notes`, feat-instagram-inbox CV1). */
+  instagramConversationNote: 'igcn',
+  /** One comment on the account's posts and reels (`app.instagram_comments`, feat-instagram-engage IC1). */
+  instagramComment: 'igco',
+  /** One reusable reply text of the organization (`app.saved_replies`, feat-instagram-inbox SR1). */
+  savedReply: 'svr',
+  /** One @mention of a connected account (`app.instagram_mentions`, feat-instagram-engage IM1). */
+  instagramMention: 'igmn',
+  /**
+   * One day's Meta numbers of an account or one of its posts (`app.instagram_insight_snapshots`,
+   * feat-instagram-insights INC1).
+   */
+  instagramInsightSnapshot: 'igis',
+  /** One ended story's final Meta numbers (`app.instagram_story_insights`, feat-instagram-insights INC1). */
+  instagramStoryInsight: 'igsi',
+  /**
+   * One past-comments read of an automation (`app.automation_backfills`, feat-instagram-dm-sending
+   * AU1; prefix chosen at kickoff, P22).
+   */
+  automationBackfill: 'abf',
+  /**
+   * One Instagram account that had the 7-day trial, in any organization (`billing.trial_accounts`,
+   * feat-instagram-dm-sending BL7; prefix chosen at kickoff, P22).
+   */
+  trialAccount: 'tra',
+  /**
+   * One saved audience of one channel account (`app.segments`, feat-instagram-dm-sending BC1;
+   * prefix chosen at kickoff, P22).
+   */
+  segment: 'seg',
+  /**
+   * One message the sending engine sends or plans to send to a person (`app.instagram_outgoing_messages`,
+   * feat-instagram-dm-sending SN1; prefix chosen at kickoff, P22) — carried in fast tickets.
+   */
+  instagramMessage: 'igm',
+  /**
+   * One broadcast of one channel account (`app.broadcasts`, feat-instagram-dm-sending BC1; prefix
+   * chosen at kickoff, P22) — carried in its messages' button payloads.
+   */
+  broadcast: 'brc',
+  /**
+   * One organization's exception to its plan — a feature switch or a limit
+   * (`billing.organization_entitlement_overrides`, plan-gating close P270).
+   */
+  organizationEntitlementOverride: 'ovr',
+  /** One health problem episode (`app.health_problems`, feat-automation-health HP1). */
+  healthProblem: 'hlpr',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */
@@ -56,16 +129,23 @@ export function publicIdPatternFor(entity: PublicIdEntity): RegExp {
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 const ALPHABET_SIZE = ALPHABET.length; // 36
 
-function generatePublicIdCore(): string {
+/**
+ * Cryptographically random `[a-z0-9]` text of `length` characters — the public-id core, and a short
+ * unique-ish suffix (an organization slug made from a taken name, `acme-x7k2p9`).
+ *
+ * @remarks
+ * Rejection sampling removes modulo bias: floor(256 / 36) * 36 = 252, so bytes >= 252 are dropped.
+ */
+export function generateRandomLowercaseAlphanumeric(length: number): string {
   const maxByte = Math.floor(256 / ALPHABET_SIZE) * ALPHABET_SIZE; // 252
   const result: string[] = [];
 
-  while (result.length < PUBLIC_ID_LENGTH) {
-    const bytes = randomBytes(PUBLIC_ID_LENGTH - result.length + 4); // extra buffer
+  while (result.length < length) {
+    const bytes = randomBytes(length - result.length + 4); // extra buffer
     for (const byte of bytes) {
       if (byte >= maxByte) continue; // reject biased bytes
       result.push(ALPHABET[byte % ALPHABET_SIZE]!);
-      if (result.length === PUBLIC_ID_LENGTH) break;
+      if (result.length === length) break;
     }
   }
 
@@ -78,7 +158,7 @@ function generatePublicIdCore(): string {
  * floor(256 / 36) * 36 = 252, so bytes >= 252 are rejected.
  */
 export function generatePublicId(entity: PublicIdEntity): string {
-  return `${PUBLIC_ID_PREFIXES[entity]}_${generatePublicIdCore()}`;
+  return `${PUBLIC_ID_PREFIXES[entity]}_${generateRandomLowercaseAlphanumeric(PUBLIC_ID_LENGTH)}`;
 }
 
 /**
@@ -103,6 +183,19 @@ export const PARAM_NAME_TO_ENTITY = {
   upload_id: 'upload',
   data_export_id: 'userDataExport',
   auth_method_id: 'authMethod',
+  contact_id: 'contact',
+  automation_id: 'automation',
+  automation_backfill_id: 'automationBackfill',
+  channel_connection_id: 'channelConnection',
+  channel_account_id: 'channelAccount',
+  segment_id: 'segment',
+  saved_reply_id: 'savedReply',
+  broadcast_id: 'broadcast',
+  instagram_conversation_id: 'instagramConversation',
+  instagram_conversation_message_id: 'instagramConversationMessage',
+  instagram_conversation_note_id: 'instagramConversationNote',
+  instagram_comment_id: 'instagramComment',
+  entitlement_override_id: 'organizationEntitlementOverride',
 } as const satisfies Record<string, PublicIdEntity>;
 
 /** Deterministic placeholder id for an entity (valid shape, never a real row). */

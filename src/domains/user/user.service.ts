@@ -2,6 +2,8 @@ import {
   PRINCIPAL_SCOPE,
   MAINTENANCE_SCOPE,
   withMaintenanceDatabaseContext,
+  withAppDatabaseContext,
+  type UserPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
 import {
   ConflictError,
@@ -37,10 +39,6 @@ import type { UserDataExportService } from '@/domains/user/sub-domains/user-data
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
-import {
-  withAppDatabaseContext,
-  type UserPrincipalDatabaseScope,
-} from '@/infrastructure/database/contexts/database-context.js';
 
 const ALLOWED_AVATAR_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
@@ -296,7 +294,7 @@ export class UserService {
     //   (1) revoke sessions → kills any in-flight bearer immediately, so no concurrent request
     //       can race the purge steps below and create orphan PENDING rows (sec-U8).
     //   (2) revoke auth methods → no fresh login can re-mint a session.
-    //   (3) invalidate verification tokens → email-code / password-reset issued seconds before
+    //   (3) invalidate verification tokens → email-code / email-change issued seconds before
     //       deletion can no longer mint a session for the soon-to-be-deleted user (sec-U1).
     //   (4) purge data-exports + uploads → now that sessions/tokens are dead, no concurrent
     //       writer can re-introduce rows.
@@ -429,6 +427,10 @@ export class UserService {
     });
   }
 
+  /**
+   * PASSWORD-ROUTES-DISABLED: stores a new password hash for the user under the owner's database
+   * context (the password reset and change routes, registered only when `PASSWORD_ROUTES_ENABLED`).
+   */
   async updatePassword({
     public_id,
     password_hash,
@@ -443,21 +445,12 @@ export class UserService {
   }
 
   /**
-   * Clears `users.password_hash = NULL` for the given user (sec-r5-auth-session-info-1).
+   * PASSWORD-ROUTES-DISABLED: sets the password-login failure counter and lock window.
    *
    * @remarks
-   * Called by {@link AuthMethodService.delete} when the user revokes their
-   * PASSWORD auth_method row so the credential is no longer accepted by
-   * `POST /auth/login`. Without this, the auth-method list reports "no
-   * password" but the stale hash on `auth.users` continues to authenticate.
+   * Login is pre-session, but the TARGET public_id is known after the email resolver, so it pins
+   * the owner context — the owner WITH CHECK authorizes the lockout-counter write under FORCE RLS.
    */
-  async clearPasswordHash(public_id: string): Promise<UserAuthRecord | null> {
-    return withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
-      callback: () => this.repository.clearPasswordHash(public_id),
-    });
-  }
-
   async updateLoginAttempt({
     public_id,
     failed_login_count,
@@ -467,8 +460,6 @@ export class UserService {
     failed_login_count: number;
     account_locked_until: Date | null;
   }): Promise<UserAuthRecord | null> {
-    // Login is pre-session, but the TARGET public_id is known after the email resolver, so pin the
-    // owner context — the owner WITH CHECK authorizes the lockout-counter write under FORCE RLS.
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
       callback: () =>
@@ -477,10 +468,9 @@ export class UserService {
   }
 
   /**
-   * Atomically record one failed login attempt (SQL `count + 1` plus a
-   * conditional lockout once the threshold is reached), so concurrent failures
-   * cannot lose increments. Delegates the lockout policy from the caller and
-   * pins the owner database context like {@link UserService.updateLoginAttempt}.
+   * PASSWORD-ROUTES-DISABLED: atomically records one failed password login (SQL `count + 1` plus a
+   * conditional lockout once the threshold is reached), so concurrent failures cannot lose
+   * increments; pins the owner database context like {@link UserService.updateLoginAttempt}.
    */
   async registerFailedLoginAttempt({
     public_id,

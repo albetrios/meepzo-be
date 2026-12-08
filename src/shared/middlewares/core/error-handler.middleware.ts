@@ -9,6 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import {
   AppError,
+  APP_ERROR_FIELD_KINDS,
+  APP_ERROR_FIELD_NAMES,
+  type AppErrorFields,
   ConflictError,
   ERROR_CODE_TO_SNAKE,
   UnprocessableEntityError,
@@ -45,12 +48,14 @@ function buildErrorPayload({
   detail,
   errors,
   reason,
+  fields,
 }: {
   type: 'request_error' | 'validation_error';
   code: string;
   detail: string;
-  errors?: { field: string; message: string }[] | undefined;
+  errors?: { field: string; message: string; reason?: string }[] | undefined;
   reason?: string | undefined;
+  fields?: AppErrorFields | undefined;
 }) {
   const docsBaseUrl = getDocsBaseUrl();
   const payload: {
@@ -59,17 +64,85 @@ function buildErrorPayload({
     reason?: string;
     detail: string;
     documentation_url?: string;
-    errors?: { field: string; message: string }[];
-  } = {
+    errors?: { field: string; message: string; reason?: string }[];
+  } & AppErrorFields = {
     type,
     code,
     // Optional stable machine-readable sub-code (REQ-6) — additive; the FE can branch on it.
     ...(reason ? { reason } : {}),
     detail,
+    // AT3 / P269: only the names and kinds `APP_ERROR_FIELD_KINDS` allows.
+    ...pickAppErrorFields(fields),
     ...(docsBaseUrl ? { documentation_url: `${docsBaseUrl}/${code}` } : {}),
   };
   if (errors?.length) payload.errors = errors;
   return payload;
+}
+
+/** A calendar date, `YYYY-MM-DD` — the `date` kind of {@link APP_ERROR_FIELD_KINDS} (`resets_on`). */
+const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Whether `value` is of the JSON kind {@link APP_ERROR_FIELD_KINDS} names. */
+function isAppErrorFieldKind({
+  kind,
+  value,
+}: {
+  kind: (typeof APP_ERROR_FIELD_KINDS)[keyof typeof APP_ERROR_FIELD_KINDS];
+  value: unknown;
+}): boolean {
+  switch (kind) {
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'string':
+      return typeof value === 'string' && value.length > 0;
+    case 'timestamp_or_null':
+      return value === null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)));
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'date':
+      return typeof value === 'string' && CALENDAR_DATE_PATTERN.test(value);
+    case 'string_list':
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((item) => typeof item === 'string' && item.length > 0)
+      );
+    case 'plan_room':
+      return isPlanRoomField(value);
+  }
+}
+
+/** Whether `value` is a plan room: three non-negative integers (feat-meta-connect-flow CN6). */
+function isPlanRoomField(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const room = value as Record<string, unknown>;
+  return ['accounts_max', 'accounts_used', 'accounts_free'].every(
+    (name) => Number.isInteger(room[name]) && (room[name] as number) >= 0,
+  );
+}
+
+/** The three keys of a plan room checked by {@link isPlanRoomField}, nothing else. */
+function copyPlanRoom(value: unknown): Record<string, unknown> {
+  const room = value as Record<string, unknown>;
+  return {
+    accounts_max: room.accounts_max,
+    accounts_used: room.accounts_used,
+    accounts_free: room.accounts_free,
+  };
+}
+
+/** Copies only the allowed extra fields ({@link APP_ERROR_FIELD_KINDS}) whose value is of their kind. */
+function pickAppErrorFields(fields: AppErrorFields | undefined): AppErrorFields {
+  const picked: Record<string, unknown> = {};
+  if (!fields) return picked;
+  for (const name of APP_ERROR_FIELD_NAMES) {
+    if (!Object.hasOwn(fields, name)) continue;
+    const value = fields[name];
+    if (!isAppErrorFieldKind({ kind: APP_ERROR_FIELD_KINDS[name], value })) continue;
+    // A plan room is rebuilt from its three checked keys, so no other key ever reaches a client.
+    picked[name] = APP_ERROR_FIELD_KINDS[name] === 'plan_room' ? copyPlanRoom(value) : value;
+  }
+  return picked as AppErrorFields;
 }
 
 function translateDetail({
@@ -295,7 +368,10 @@ function handleAppErrorResponse({
   // shed), already signalled where it happens — the circuit opening alerts once. Capturing it per
   // request paged Sentry on every call during an outage, and masking its detail hid the message
   // the client needs ("the payment provider is temporarily unavailable"). Only a real server
-  // error stays masked and captured.
+  // error stays masked, captured and stripped of its reason. A 503 keeps its stable `reason`
+  // (launch D34): `instagram_unavailable` (retry later) and `instagram_not_configured` (an
+  // operator must set the app) need different client handling, and a reason slug names a cause,
+  // never an internal detail.
   const isServerError = error.statusCode >= 500 && error.statusCode !== SERVICE_UNAVAILABLE_STATUS;
   if (isServerError) {
     captureException({
@@ -308,7 +384,11 @@ function handleAppErrorResponse({
     });
   } else if (error.statusCode === SERVICE_UNAVAILABLE_STATUS) {
     logger.warn(
-      omitUndefined({ requestId, messageKey: error.messageKey, reason: error.reason }),
+      omitUndefined({
+        requestId,
+        messageKey: error.messageKey,
+        reason: error.logReason ?? error.reason,
+      }),
       'request.service_unavailable',
     );
   }
@@ -327,10 +407,13 @@ function handleAppErrorResponse({
         params: translateResourceNoun({ request, params: error.messageParams }),
         fallback: error.message,
       });
+  // A validation error's field list, or the problem list a 409 carries (`automation_not_ready`).
+  const items = isValidation ? error.errors : error.errorItems;
   const errors =
-    isValidation && error.errors
-      ? error.errors.map((item) => ({
+    items !== undefined && !isServerError
+      ? items.map((item) => ({
           field: item.field,
+          ...(item.reason === undefined ? {} : { reason: item.reason }),
           message: renderFieldMessage({ request, item }),
         }))
       : undefined;
@@ -340,7 +423,8 @@ function handleAppErrorResponse({
       code,
       detail,
       errors,
-      reason: error.statusCode >= 500 ? undefined : error.reason,
+      reason: isServerError ? undefined : error.reason,
+      fields: isServerError ? undefined : error.fields,
     }),
     meta: { request_id: requestId },
   };

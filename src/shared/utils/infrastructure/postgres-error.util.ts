@@ -6,6 +6,8 @@ import { DEFAULT_TRANSIENT_RETRY_ATTEMPTS } from '@/shared/constants/limits.cons
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const POSTGRES_EXCLUSION_VIOLATION = '23P01';
 const POSTGRES_LOCK_NOT_AVAILABLE = '55P03';
+const POSTGRES_DEADLOCK_DETECTED = '40P01';
+const POSTGRES_SERIALIZATION_FAILURE = '40001';
 const POSTGRES_FOREIGN_KEY_VIOLATION = '23503';
 const POSTGRES_CHECK_VIOLATION = '23514';
 const POSTGRES_NOT_NULL_VIOLATION = '23502';
@@ -123,6 +125,45 @@ export function isPostgresExclusionViolation(error: unknown): boolean {
  */
 export function isPostgresLockTimeout(error: unknown): boolean {
   return hasPostgresErrorCode({ error, code: POSTGRES_LOCK_NOT_AVAILABLE });
+}
+
+/**
+ * Returns true when `error` — or any error in its `cause` chain — is a lock conflict that running
+ * the whole transaction again can get past: `deadlock_detected` (SQLSTATE 40P01 — Postgres killed
+ * this transaction to break a lock cycle) or `serialization_failure` (40001).
+ *
+ * @remarks
+ * The killed transaction rolled back in full, so a caller whose transaction is idempotent may run
+ * it again (the webhook receiver once, intake three times). A lock or statement timeout (55P03,
+ * 57014) is not one: it already spent its time ({@link isPostgresLockTimeout}).
+ */
+export function isPostgresLockConflict(error: unknown): boolean {
+  return (
+    hasPostgresErrorCode({ error, code: POSTGRES_DEADLOCK_DETECTED }) ||
+    hasPostgresErrorCode({ error, code: POSTGRES_SERIALIZATION_FAILURE })
+  );
+}
+
+/**
+ * The SQLSTATE classes in which Postgres refuses the data itself: `22` (data exception — a value
+ * it cannot convert, store or fit) and `23` (integrity constraint violation — a check, not-null,
+ * unique, foreign key or exclusion constraint).
+ */
+const POSTGRES_DATA_REFUSAL_CLASSES: ReadonlySet<string> = new Set(['22', '23']);
+
+/**
+ * Returns true when `error` — or the first SQLSTATE on its `cause` chain — says Postgres refused
+ * the data itself: SQLSTATE class `22` (data exception) or `23` (integrity constraint violation).
+ *
+ * @remarks
+ * The same statement with the same values fails the same way every time, so running it again
+ * cannot help: the Instagram webhook receiver gives up an entry refused this way and answers `200`
+ * (fix-webhook-poison-entry P-D1, P-D9). A timeout, a lock conflict, a dropped connection, a SQL
+ * error of another class (a code bug) or an error with no SQLSTATE is not one.
+ */
+export function isPostgresDataRefusal(error: unknown): boolean {
+  const code = getPostgresErrorCode(error);
+  return code !== undefined && POSTGRES_DATA_REFUSAL_CLASSES.has(code.slice(0, 2));
 }
 
 /** Returns true when `error` is a Postgres `foreign_key_violation` (SQLSTATE 23503). */

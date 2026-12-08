@@ -80,7 +80,87 @@ const errorResponseSchema = {
         reason: {
           type: 'string',
           description:
-            'Stable snake_case sub-code on select 4xx errors — the field to branch on, never `detail`. Every 403 for a permission the caller lacks carries `missing_permission` (the route gate and the service checks alike); others: `field_permission_required`, `mfa_required`, `organization_read_only` (an organization whose grace without a paid plan has ended), … (docs/reference/api/response-codes.md). Absent on 5xx.',
+            'Stable snake_case sub-code on select 4xx errors — the field to branch on, never `detail`. Every 403 for a permission the caller lacks carries `missing_permission` (the route gate and the service checks alike); others: `field_permission_required`, `mfa_required`, `organization_read_only` (an organization whose paid plan has ended — its grace or its cancelled period is over; Free never ends), … (docs/reference/api/response-codes.md). Absent on 5xx.',
+        },
+        tries_left: {
+          type: 'integer',
+          description:
+            'Wrong-code tries left on this code — only on `code_wrong` (the email-code sign-in). Absent otherwise.',
+        },
+        retry_after_seconds: {
+          type: 'integer',
+          description:
+            'Seconds to wait before retrying — on the 429s that know the wait (`code_resend_too_soon`, `code_day_limit`), beside the `Retry-After` header. Absent otherwise.',
+        },
+        feature: {
+          type: 'string',
+          description:
+            "The plan feature key a feature refusal names (one of the plan `features.feature_switches` keys) — on `plan_lacks_feature` and the feature check's `channel_lacks_feature`, `permission_not_granted`, `feature_not_offered`. Absent otherwise.",
+        },
+        limit: {
+          type: 'integer',
+          description:
+            "The plan's limit a limit refusal hit — `plan_account_limit` (`channel_accounts_max`), `seat_limit_reached` (seats), `message_month_limit_reached` (`message_month_limit`). Absent otherwise.",
+        },
+        used: {
+          type: 'integer',
+          description:
+            'How much of `limit` the organization uses before this write — beside `limit` on `plan_account_limit`, `seat_limit_reached` and `message_month_limit_reached`. Absent otherwise.',
+        },
+        grace_ends_at: {
+          type: ['string', 'null'],
+          format: 'date-time',
+          description:
+            "When write access ended — on `organization_read_only` (the dunning grace end or the cancelled plan's period end). Absent otherwise.",
+        },
+        upgrade_required: {
+          type: 'boolean',
+          description:
+            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `plan_account_limit`, `seat_limit_reached`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature` / `limit`. Absent otherwise.',
+        },
+        resets_on: {
+          type: 'string',
+          format: 'date',
+          description:
+            "When the DM count starts again (`YYYY-MM-DD`) — the next 1st, or the billing period's end with billing-period counting — on `message_month_limit_reached`. Absent otherwise.",
+        },
+        missing_permissions: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'The Meta permissions a channel connection login did not grant — on `provider_permissions_missing` (feat-meta-connect-flow CN3). Absent otherwise.',
+        },
+        expected_client_business_id: {
+          type: 'string',
+          description:
+            'The business portfolio a reconnect expected — on `channel_connection_business_mismatch` (feat-meta-connect-flow CN3). Absent otherwise.',
+        },
+        plan_room: {
+          type: 'object',
+          properties: {
+            accounts_max: { type: 'integer' },
+            accounts_used: { type: 'integer' },
+            accounts_free: { type: 'integer' },
+          },
+          description:
+            "The plan's room for channel accounts — beside `limit` / `used` on `plan_account_limit` (feat-meta-connect-flow CN6). Absent otherwise.",
+        },
+        permission: {
+          type: 'string',
+          description:
+            'The Meta permission a feature needs and the connection lacks — beside `feature` on `permission_not_granted`, so the screen asks for exactly that one (feat-meta-connect-flow AC4). Absent otherwise.',
+        },
+        window_ends_at: {
+          type: 'string',
+          format: 'date-time',
+          nullable: true,
+          description:
+            "When the contact's 24-hour messaging window closed (`null` when she never wrote) — on `instagram_conversation_window_closed` (feat-instagram-inbox 2.A.9, 2.B.9). Absent otherwise.",
+        },
+        stop_reason: {
+          type: 'string',
+          description:
+            "The account's stop that refused a team reply — `login_expired`, `access_off` or `account_not_shared` — on `instagram_account_sending_stopped` (feat-instagram-inbox 2.B.9). Absent otherwise.",
         },
         documentation_url: {
           type: 'string',
@@ -154,6 +234,23 @@ function permissionDeniedExample(): Record<string, unknown> {
 }
 
 /**
+ * The GET routes that answer 409 (response-codes.md: 409 is for mutating routes) — a GET only by
+ * the provider's redirect, writing state all the same.
+ *
+ * @remarks
+ * `GET /auth/oauth/{provider}/callback` signs up, links and signs in; in link mode an account
+ * already linked to someone else is `409 provider_account_in_use` (feat-instagram-dm-sending
+ * § 10.B.9, AT12). `GET /app/social/channel-connections/{channel_connection_id}/shared-assets`
+ * re-reads Meta and a refused token moves the connection to error, so a connection that is not
+ * connected is `409 channel_connection_not_connected` (feat-meta-connect-flow route 151). Keyed by
+ * `"<METHOD> <openapi-path>"`.
+ */
+const GET_ROUTE_KEYS_ANSWERING_CONFLICT = new Set<string>([
+  'GET /api/v1/auth/oauth/{provider}/callback',
+  'GET /api/v1/app/social/channel-connections/{channel_connection_id}/shared-assets',
+]);
+
+/**
  * Derives this route's own per-field 400 `errors` array — body fields first
  * (from the request schema map), then path params (with their exact id
  * pattern), then query fields — so every fallback 400 example names fields the
@@ -213,7 +310,18 @@ export function buildResponses(
     const statusCode = declaredStatus ?? responseDefinition.statusCode;
     const { schema } = responseDefinition;
 
-    if (schema === null || statusCode === 204) {
+    if (statusCode === 303) {
+      // The one named method→status exception (P85): Apple's form callback redirects the browser.
+      responses['303'] = {
+        description: translate('seeOther', 'See Other — the browser is sent on to the app page'),
+        headers: {
+          Location: {
+            description: 'The app page the browser goes to next.',
+            schema: { type: 'string', format: 'uri' },
+          },
+        },
+      };
+    } else if (schema === null || statusCode === 204) {
       responses[String(statusCode)] = { description: translate('noContent', 'No Content') };
     } else {
       const description =
@@ -328,7 +436,7 @@ export function buildResponses(
     };
   }
   const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
-  if (isMutating) {
+  if (isMutating || GET_ROUTE_KEYS_ANSWERING_CONFLICT.has(routeKey)) {
     // 409 covers resource/state conflicts AND the idempotency middleware's
     // in-flight duplicate (same X-Idempotency-Key while the first request runs).
     responses['409'] = {
@@ -344,6 +452,8 @@ export function buildResponses(
         }),
       },
     };
+  }
+  if (isMutating) {
     // 422 covers business-rule rejections (UnprocessableEntityError) and the
     // idempotency middleware's key-reuse-with-different-payload fingerprint check,
     // which guards every mutating route accepting X-Idempotency-Key.

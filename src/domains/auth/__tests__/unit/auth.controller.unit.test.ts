@@ -2,14 +2,15 @@ import { describe, it, expect, vi } from 'vitest';
 import type { FastifyReply } from 'fastify';
 import { NotImplementedError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { createAuthController } from '@/domains/auth/auth.controller.js';
-import { createAuthLoginHandlers } from '@/domains/auth/handlers/auth-login.handlers.js';
 import { createAuthSessionHandlers } from '@/domains/auth/handlers/auth-session.handlers.js';
 import { createAuthEmailLoginHandlers } from '@/domains/auth/handlers/auth-email-login.handlers.js';
+import { createAuthEmailConfirmationHandlers } from '@/domains/auth/handlers/auth-email-confirmation.handlers.js';
 import { createAuthOauthHandlers } from '@/domains/auth/handlers/auth-oauth.handlers.js';
 import { createAuthAuthMethodHandlers } from '@/domains/auth/handlers/auth-auth-method.handlers.js';
 import { createAuthMfaHandlers } from '@/domains/auth/handlers/auth-mfa.handlers.js';
 import { createAuthWebauthnHandlers } from '@/domains/auth/handlers/auth-webauthn.handlers.js';
 import { createAuthMeContextHandlers } from '@/domains/auth/handlers/auth-me-context.handlers.js';
+import { createAuthPasswordHandlers } from '@/domains/auth/handlers/auth-password.handlers.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { attachPrincipalScope } from '@/tests/helpers/principal-scope.helper.js';
 
@@ -85,15 +86,20 @@ function mockReply(): FastifyReply {
 
 describe('createAuthController', () => {
   const authService = {
+    logout: vi.fn().mockResolvedValue(undefined),
+    refreshToken: vi
+      .fn()
+      .mockResolvedValue({ access_token: 'new-token', refresh_secret: 'new-refresh-secret' }),
+  };
+
+  // PASSWORD-ROUTES-DISABLED: the password handlers' service (restored, owner 2026-11-25, P251).
+  const passwordAuthService = {
     login: vi.fn().mockResolvedValue({
       access_token: 'token',
       session_public_id: 'session',
       session_refresh_secret: 'refresh-secret',
     }),
-    logout: vi.fn().mockResolvedValue(undefined),
-    refreshToken: vi
-      .fn()
-      .mockResolvedValue({ access_token: 'new-token', refresh_secret: 'new-refresh-secret' }),
+    forgotPassword: vi.fn().mockResolvedValue({ messageKey: 'success:passwordResetEmailSent' }),
     resetPassword: vi.fn().mockResolvedValue({
       userPublicId: 'usr_resetresetresetreset1',
       loginResult: {
@@ -102,22 +108,22 @@ describe('createAuthController', () => {
         session_refresh_secret: 'refresh-secret',
       },
     }),
+    changePassword: vi.fn().mockResolvedValue(undefined),
   };
 
   const authMethodService = {
     list: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({ id: 1 }),
     delete: vi.fn().mockResolvedValue(undefined),
-    forgotPassword: vi.fn().mockResolvedValue({ messageKey: 'success:forgotPassword' }),
-    resetPassword: vi.fn().mockResolvedValue(undefined),
-    changePassword: vi.fn().mockResolvedValue(undefined),
     sendAccountSecurityNotice: vi.fn().mockResolvedValue(undefined),
   };
 
   const emailLoginService = {
-    sendCode: vi
-      .fn()
-      .mockResolvedValue({ messageKey: 'success:verificationCodeSent', expires_in_minutes: 15 }),
+    sendCode: vi.fn().mockResolvedValue({
+      messageKey: 'success:verificationCodeSent',
+      resend_after_seconds: 60,
+      expires_in_seconds: 900,
+    }),
     login: vi.fn().mockResolvedValue({
       access_token: 'token',
       session_public_id: 'session',
@@ -126,7 +132,7 @@ describe('createAuthController', () => {
   };
 
   const oauthService = {
-    listProviders: vi.fn().mockReturnValue({ providers: ['google', 'github'] }),
+    listProviders: vi.fn().mockReturnValue({ providers: ['google', 'apple'] }),
     getRedirectUrl: vi
       .fn()
       .mockResolvedValue({ redirect_url: 'https://oauth.example/authorize', nonce: 'oauth-nonce' }),
@@ -153,14 +159,14 @@ describe('createAuthController', () => {
       session_refresh_secret: 'refresh-secret',
     }),
     listMfaMethods: vi.fn().mockResolvedValue([]),
-    deleteMfa: vi.fn().mockResolvedValue(undefined),
+    deleteMfa: vi.fn().mockResolvedValue({ revoked_trusted_device_ids: [] }),
   };
 
   const authSessionService = {
     list: vi.fn().mockResolvedValue([]),
     revoke: vi.fn().mockResolvedValue(undefined),
     revokeAllSessions: vi.fn().mockResolvedValue(undefined),
-    revokeAllSessionsExceptCurrent: vi.fn().mockResolvedValue(undefined),
+    revokeAllSessionsExceptCurrent: vi.fn().mockResolvedValue({ revoked_trusted_device_ids: [] }),
     markSessionMfaVerified: vi.fn().mockResolvedValue(true),
   };
 
@@ -175,6 +181,8 @@ describe('createAuthController', () => {
     authService: authService as never,
     authMethodService: authMethodService as never,
     emailLoginService: emailLoginService as never,
+    passwordAuthService: passwordAuthService as never,
+    emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
     oauthService: oauthService as never,
     mfaService: mfaService as never,
     webauthnService: webauthnService as never,
@@ -182,13 +190,23 @@ describe('createAuthController', () => {
     authMeContextService: { getContext: vi.fn() } as never,
   });
 
-  it('login sets session cookie and returns token', async () => {
+  it('logout requires bearer token and clears cookie', async () => {
+    const reply = mockReply();
+    await controller.logout(
+      mockRequest({ headers: { authorization: 'Bearer access-token', 'user-agent': 'vitest' } }),
+      reply,
+    );
+    expect(authService.logout).toHaveBeenCalledWith('access-token');
+    expect(reply.clearCookie).toHaveBeenCalled();
+  });
+
+  it('login sets session cookie and returns token (PASSWORD-ROUTES-DISABLED)', async () => {
     const reply = mockReply();
     const response = await controller.login(
       mockRequest({ body: { email: 'a@b.com', password: 'pass' } }),
       reply,
     );
-    expect(authService.login).toHaveBeenCalledWith({
+    expect(passwordAuthService.login).toHaveBeenCalledWith({
       body: { email: 'a@b.com', password: 'pass' },
       ipAddress: '127.0.0.1',
       userAgent: 'vitest',
@@ -204,20 +222,58 @@ describe('createAuthController', () => {
     );
   });
 
-  it('logout requires bearer token and clears cookie', async () => {
-    const reply = mockReply();
-    await controller.logout(
-      mockRequest({ headers: { authorization: 'Bearer access-token', 'user-agent': 'vitest' } }),
-      reply,
+  it('password handlers delegate to the password service and send the security notice (PASSWORD-ROUTES-DISABLED)', async () => {
+    const forgot = await controller.forgotPassword(
+      mockRequest({ body: { email: 'a@b.com' }, t: undefined }),
+      mockReply(),
     );
-    expect(authService.logout).toHaveBeenCalledWith('access-token');
-    expect(reply.clearCookie).toHaveBeenCalled();
+    expect(forgot.data).toHaveProperty('message');
+    const resetReply = mockReply();
+    await controller.resetPassword(
+      mockRequest({ body: { token: 't', password: 'p' } }),
+      resetReply,
+    );
+    expect(passwordAuthService.resetPassword).toHaveBeenCalled();
+    // Reset auto-logs-in: it sets the session cookie.
+    expect(resetReply.setCookie).toHaveBeenCalled();
+    const changeReply = mockReply();
+    await controller.changePassword(
+      mockRequest({
+        body: { current_password: 'a', new_password: 'b' },
+        headers: { authorization: 'Bearer current-token', 'user-agent': 'vitest' },
+      }),
+      changeReply,
+    );
+    expect(passwordAuthService.changePassword).toHaveBeenCalledWith(
+      expect.objectContaining({ currentAccessToken: 'current-token' }),
+    );
+    expect(changeReply.code).toHaveBeenCalledWith(204);
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ notice: 'password_changed' }),
+    );
   });
 
   it('logout rejects missing authorization header', async () => {
     await expect(controller.logout(mockRequest(), mockReply())).rejects.toBeInstanceOf(
       UnauthorizedError,
     );
+  });
+
+  it('email login uses secure session cookies when COOKIE_SECURE is enabled', async () => {
+    const { env } = await import('@/shared/config/env.config.js');
+    const previousCookieSecure = env.COOKIE_SECURE;
+    Object.assign(env, { COOKIE_SECURE: true });
+    const reply = mockReply();
+    await controller.emailLogin(
+      mockRequest({ body: { email: 'a@b.com', code: '482913' }, ip: undefined }),
+      reply,
+    );
+    expect(reply.setCookie).toHaveBeenCalledWith(
+      'session_id',
+      expect.any(String),
+      expect.objectContaining({ secure: true }),
+    );
+    Object.assign(env, { COOKIE_SECURE: previousCookieSecure });
   });
 
   it('email login handlers delegate to the email login service', async () => {
@@ -315,20 +371,6 @@ describe('createAuthController', () => {
     expect(authSessionService.revoke).toHaveBeenCalled();
   });
 
-  it('password and email verification handlers delegate to auth method service', async () => {
-    await controller.forgotPassword(mockRequest({ body: { email: 'a@b.com' } }), mockReply());
-    const resetReply = mockReply();
-    await controller.resetPassword(
-      mockRequest({ body: { token: 't', password: 'p' } }),
-      resetReply,
-    );
-    const changeReply = mockReply();
-    await controller.changePassword(mockRequest({ body: { password: 'new' } }), changeReply);
-    // Reset now auto-logs-in via authService: it sets the session cookie instead of returning 204.
-    expect(authService.resetPassword).toHaveBeenCalled();
-    expect(resetReply.setCookie).toHaveBeenCalled();
-  });
-
   it('refreshToken uses session cookie and revokeAllSessions does NOT clear the cookie', async () => {
     // sec-r4-A1: revokeAllSessions must NOT call clearSessionCookie — the caller's
     // own session is preserved (sec-new-A3) so the browser cookie must remain intact.
@@ -342,6 +384,8 @@ describe('createAuthController', () => {
     expect(authService.refreshToken).toHaveBeenCalledWith({
       sessionPublicId: 'session',
       refreshSecret: 'refresh-secret',
+      // The refreshing request's IP — a new one moves the session's place (§ 10.D AT18).
+      ipAddress: '127.0.0.1',
     });
     expect(refreshReply.setCookie).toHaveBeenCalledWith(
       'session_id',
@@ -393,14 +437,6 @@ describe('createAuthController', () => {
     await expect(
       controller.oauthRedirect(mockRequest({ params: { provider: 'google' } }), mockReply()),
     ).rejects.toThrow('upstream failure');
-  });
-
-  it('forgotPassword uses i18next when request.t is absent', async () => {
-    const responsePayload = await controller.forgotPassword(
-      mockRequest({ body: { email: 'a@b.com' }, t: undefined }),
-      mockReply(),
-    );
-    expect(responsePayload.data).toHaveProperty('message');
   });
 
   it('emailLogin skips session cookie when session_public_id is absent', async () => {
@@ -483,6 +519,7 @@ describe('createAuthController', () => {
     expect(authSessionService.revokeAllSessionsExceptCurrent).toHaveBeenCalledWith({
       userPublicId: expect.any(String),
       currentAccessToken: 'current-session-token',
+      keepTrustedDeviceToken: undefined,
     });
     expect(authSessionService.revokeAllSessions).not.toHaveBeenCalled();
     // Cookie must NOT be cleared — the preserved session still needs it.
@@ -496,6 +533,7 @@ describe('createAuthController', () => {
     expect(authSessionService.revokeAllSessionsExceptCurrent).toHaveBeenCalledWith({
       userPublicId: expect.any(String),
       currentAccessToken: '',
+      keepTrustedDeviceToken: undefined,
     });
     // Cookie must NOT be cleared — the caller's preserved session still needs it.
     expect(reply.clearCookie).not.toHaveBeenCalled();
@@ -507,23 +545,6 @@ describe('createAuthController', () => {
       mockReply(),
     );
     expect(responsePayload.data).toHaveProperty('message');
-  });
-
-  it('login uses secure session cookies when COOKIE_SECURE is enabled', async () => {
-    const { env } = await import('@/shared/config/env.config.js');
-    const previousCookieSecure = env.COOKIE_SECURE;
-    Object.assign(env, { COOKIE_SECURE: true });
-    const reply = mockReply();
-    await controller.login(
-      mockRequest({ body: { email: 'a@b.com', password: 'pass' }, ip: undefined }),
-      reply,
-    );
-    expect(reply.setCookie).toHaveBeenCalledWith(
-      'session_id',
-      expect.any(String),
-      expect.objectContaining({ secure: true }),
-    );
-    Object.assign(env, { COOKIE_SECURE: previousCookieSecure });
   });
 
   it('oauthRedirect uses i18next fallback when request.t is absent', async () => {
@@ -571,20 +592,9 @@ describe('createAuthController', () => {
     ).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('forgotPassword returns raw payload when messageKey is absent', async () => {
-    vi.mocked(authMethodService.forgotPassword).mockResolvedValueOnce({
-      message: 'raw-response',
-    } as never);
-    const responsePayload = await controller.forgotPassword(
-      mockRequest({ body: { email: 'a@b.com' } }),
-      mockReply(),
-    );
-    expect(responsePayload.data).toEqual({ message: 'raw-response' });
-  });
-
   /**
-   * The eight `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
-   * asserted the composition itself. `createAuthController` is a flat spread of eight factory
+   * The nine `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
+   * asserted the composition itself. `createAuthController` is a flat spread of nine factory
    * results — dropping one line silently removes a whole flow's handlers, and the failure only
    * surfaces at route-registration time as an `undefined` handler.
    */
@@ -593,6 +603,8 @@ describe('createAuthController', () => {
       authService: authService as never,
       authMethodService: authMethodService as never,
       emailLoginService: emailLoginService as never,
+      passwordAuthService: passwordAuthService as never,
+      emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
       oauthService: oauthService as never,
       mfaService: mfaService as never,
       webauthnService: webauthnService as never,
@@ -601,17 +613,18 @@ describe('createAuthController', () => {
     };
 
     const handlerFactories = [
-      createAuthLoginHandlers,
       createAuthSessionHandlers,
       createAuthEmailLoginHandlers,
+      createAuthEmailConfirmationHandlers,
       createAuthOauthHandlers,
       createAuthAuthMethodHandlers,
       createAuthMfaHandlers,
       createAuthWebauthnHandlers,
       createAuthMeContextHandlers,
+      createAuthPasswordHandlers,
     ];
 
-    it('exposes every handler contributed by all eight factories', () => {
+    it('exposes every handler contributed by all nine factories', () => {
       const composed = createAuthController(container);
       for (const factory of handlerFactories) {
         const contributed = Object.keys(factory(container));

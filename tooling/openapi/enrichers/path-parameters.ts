@@ -1,8 +1,10 @@
+import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import {
   PARAM_NAME_TO_ENTITY,
   PUBLIC_ID_PREFIXES,
   type PublicIdEntity,
 } from '@/shared/utils/identity/public-id.util.js';
+import { PAYMENT_METHOD_ID_PATTERN } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 
 const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   user: 'user',
@@ -15,6 +17,7 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   authSession: 'session',
   authMethod: 'auth method',
   webauthnCredential: 'passkey',
+  trustedDevice: 'trusted device',
   notification: 'notification',
   webhook: 'webhook',
   plan: 'plan',
@@ -25,6 +28,28 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   webhookDeliveryAttempt: 'webhook delivery attempt',
   webhookEvent: 'webhook event',
   auditLog: 'audit log entry',
+  channelConnection: 'channel connection',
+  channelAccount: 'channel account',
+  contact: 'contact',
+  instagramWebhookEvent: 'Instagram webhook event',
+  automation: 'automation',
+  automationRun: 'automation run',
+  automationCommentLog: 'automation comment log',
+  instagramConversation: 'Instagram conversation',
+  instagramConversationMessage: 'Instagram conversation message',
+  instagramMention: 'Instagram mention',
+  instagramInsightSnapshot: 'Instagram insight snapshot',
+  instagramStoryInsight: 'Instagram story insight',
+  instagramConversationNote: 'Instagram conversation note',
+  instagramComment: 'Instagram comment',
+  savedReply: 'saved reply',
+  segment: 'segment',
+  automationBackfill: 'past-comments read',
+  trialAccount: 'trial account',
+  instagramMessage: 'Instagram message',
+  broadcast: 'broadcast',
+  organizationEntitlementOverride: 'entitlement override',
+  healthProblem: 'health problem',
 };
 
 /** Stable, realistic 21-char example core (alphabet [a-z0-9]). */
@@ -64,6 +89,8 @@ export function getPathParameterExample(parameterName: string): string {
     provider: 'google',
     slug: 'acme-corporation',
     circuit_name: 'stripe',
+    payment_method_id: 'pm_1QExampleCardA1b2C3d4',
+    instagram_media_id: '17900000000000001',
   };
   return literals[parameterName] ?? `example-${parameterName}`;
 }
@@ -79,9 +106,12 @@ export function getPathParameterDescription(parameterName: string): string {
     return `Unique ID for this ${ENTITY_LABELS[entity]}, prefixed with \`${prefix}_\`. Pattern: \`^${prefix}_[a-z0-9]{21}$\``;
   }
   const literals: Record<string, string> = {
-    provider: 'OAuth provider name (`google` | `github`)',
+    provider: 'OAuth provider name (`google` | `apple`)',
     slug: 'Organization URL-friendly slug',
     circuit_name: 'Managed circuit breaker name (`stripe` | `s3` | `resend` | `turnstile`)',
+    payment_method_id:
+      "Stripe's card id (`pm_` and 1–250 letters or digits) — one of the organization's cards",
+    instagram_media_id: "Meta's media id of one of the account's posts or reels (digits)",
   };
   return literals[parameterName] ?? `The ${parameterName} parameter`;
 }
@@ -95,6 +125,12 @@ export function getPathParameterSchema(parameterName: string): Record<string, un
   if (entity) {
     const prefix = PUBLIC_ID_PREFIXES[entity];
     return { type: 'string', pattern: `^${prefix}_[a-z0-9]{21}$` };
+  }
+  if (parameterName === 'payment_method_id') {
+    return { type: 'string', pattern: PAYMENT_METHOD_ID_PATTERN.source };
+  }
+  if (parameterName === 'instagram_media_id') {
+    return { type: 'string', pattern: INSTAGRAM_ID_REGEX.source };
   }
   return { type: 'string' };
 }

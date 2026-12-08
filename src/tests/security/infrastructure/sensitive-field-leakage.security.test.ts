@@ -16,6 +16,11 @@ import { createTestWebhook } from '@/tests/factories/webhook.factory.js';
 import { database } from '@/infrastructure/database/connection.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import { instagram_accounts } from '@/domains/app/sub-domains/instagram-account/instagram-account.schema.js';
+import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
+import { channel_connections } from '@/domains/app/sub-domains/channel-connection/channel-connection.schema.js';
+import { channel_connection_tokens } from '@/domains/app/sub-domains/channel-connection/channel-connection-token.schema.js';
+import { instagram_account_settings } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.schema.js';
 
 /**
  * Sensitive-field leakage sweep.
@@ -32,6 +37,8 @@ const FORBIDDEN_FIELDS = [
   'refresh_token_hash',
   'key_hash',
   'encrypted_secret',
+  // Launch IA5: the Instagram token's ciphertext column — never on the wire, even encrypted.
+  'encrypted_access_token',
   'email_hash',
   'recovery_codes',
   'mfa_secret',
@@ -62,7 +69,13 @@ describe('Security: sensitive-field leakage sweep', () => {
 
   beforeEach(async () => {
     await cleanupDatabase();
-    await seedPermissions(['webhook:read', 'webhook:manage', 'api-key:read', 'api-key:manage']);
+    await seedPermissions([
+      'webhook:read',
+      'webhook:manage',
+      'api-key:read',
+      'api-key:manage',
+      'instagram-account:read',
+    ]);
   });
 
   async function userWithToken() {
@@ -147,6 +160,79 @@ describe('Security: sensitive-field leakage sweep', () => {
     });
     expect(response.statusCode).toBe(200);
     expectNoSensitiveFields(response.body);
+  });
+
+  it('GET the connected Instagram account and the channel connections do not leak the encrypted token (MC9)', async () => {
+    const { user } = await userWithToken();
+    const organization = await createTestOrganization({
+      ownerUserId: user.id,
+      type: 'TEAM',
+    });
+    const role = await createRoleWithPermissions({
+      organizationId: organization.id,
+      permissionCodes: ['instagram-account:read', 'channel-account:read'],
+    });
+    await createMembership({ userId: user.id, organizationId: organization.id, roleId: role.id });
+    const [connection] = await database
+      .insert(channel_connections)
+      .values({
+        public_id: generatePublicId('channelConnection'),
+        organization_id: organization.id,
+        client_business_id: '5550000000099',
+        config_id: '1234567890',
+      })
+      .returning({ id: channel_connections.id });
+    await database.insert(channel_connection_tokens).values({
+      organization_id: organization.id,
+      channel_connection_id: connection!.id,
+      encrypted_access_token: 'v1:leaked-instagram-token-ciphertext',
+    });
+    const [channelAccount] = await database
+      .insert(channel_accounts)
+      .values({
+        public_id: generatePublicId('channelAccount'),
+        organization_id: organization.id,
+        channel_connection_id: connection!.id,
+        provider_account_id: '17841400000000099',
+        display_name: '@leak_probe',
+      })
+      .returning({ id: channel_accounts.id, public_id: channel_accounts.public_id });
+    await database.insert(instagram_accounts).values({
+      organization_id: organization.id,
+      channel_account_id: channelAccount!.id,
+      instagram_user_id: '17841400000000099',
+      username: 'leak_probe',
+    });
+    await database.insert(instagram_account_settings).values({
+      organization_id: organization.id,
+      channel_account_id: channelAccount!.id,
+    });
+
+    const token = await generateTestToken({
+      userId: user.public_id,
+      organizationPublicId: organization.public_id,
+    });
+    const response = await injectAuthenticated(app, {
+      method: 'GET',
+      url: testApiPath(`/app/social/channel-accounts/${channelAccount!.public_id}`),
+      token,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expectNoSensitiveFields(response.body);
+    expect(response.body).not.toContain('leaked-instagram-token-ciphertext');
+    // Sanity: the account itself is returned (not an empty/over-stripped response).
+    expect(response.body).toContain('leak_probe');
+
+    const connections = await injectAuthenticated(app, {
+      method: 'GET',
+      url: testApiPath('/app/social/channel-connections'),
+      token,
+    });
+    expect(connections.statusCode).toBe(200);
+    expectNoSensitiveFields(connections.body);
+    expect(connections.body).not.toContain('leaked-instagram-token-ciphertext');
+    expect(connections.body).toContain('@leak_probe');
   });
 
   it('GET /uploads/:publicId does not leak the internal storage key or bucket', async () => {

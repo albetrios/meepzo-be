@@ -1,15 +1,24 @@
 import { z } from 'zod';
 import { trimmedEmail, trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import { AUTH_METHOD_TYPE } from '@/domains/auth/sub-domains/auth-method/auth-method.constants.js';
+import { OAUTH_FORM_CALLBACK_USER_MAX_LENGTH } from '@/shared/constants/limits.constants.js';
+import {
+  OAUTH_LINK_INTENT,
+  SUPPORTED_OAUTH_PROVIDERS,
+} from '@/domains/auth/sub-domains/auth-method/oauth/oauth.types.js';
 
-/** Zod schema for the `POST /api/v1/auth/login` request body (email + password). */
+/**
+ * PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/login` request body (email +
+ * password). The route is registered only when `PASSWORD_ROUTES_ENABLED` is true (owner
+ * 2026-11-25, P251).
+ */
 export const LoginDto = z
   .object({
     email: trimmedEmail(),
     password: trimmedStringMinMax({ min: 1, max: 128 }),
   })
   .strict();
-/** Inferred input type of {@link LoginDto}. */
+/** Inferred input type of {@link LoginDto} (PASSWORD-ROUTES-DISABLED). */
 export type LoginInput = z.infer<typeof LoginDto>;
 
 /** Zod schema for the `POST /api/v1/auth/email/send-code` request body. */
@@ -22,23 +31,43 @@ export const EmailSendCodeDto = z
 export type EmailSendCodeInput = z.infer<typeof EmailSendCodeDto>;
 
 /**
- * Zod schema for the `POST /api/v1/auth/email/login` request body (email + the 6-char alphanumeric
- * verification code emailed by `email/send-code`). The code is accepted case-insensitively and is
- * normalized server-side before matching; any well-formed-but-wrong code surfaces as a uniform
- * "invalid or expired" rejection rather than a validation error.
+ * The shape of an emailed sign-in code on every route that takes one (email login, step-up): six
+ * digits (AT6). A code that is not six digits is a `400` on `code`; a well-formed wrong code is a
+ * `401 code_wrong` from the service.
+ */
+export function emailVerificationCodeField() {
+  return z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/);
+}
+
+/**
+ * Zod schema for the `POST /api/v1/auth/email/login` request body (email + the 6-digit verification
+ * code emailed by `email/send-code`).
  */
 export const EmailLoginDto = z
   .object({
     email: trimmedEmail(),
-    code: z
-      .string()
-      .trim()
-      .length(6)
-      .regex(/^[A-Za-z0-9]+$/),
+    code: emailVerificationCodeField(),
   })
   .strict();
 /** Inferred input type of {@link EmailLoginDto}. */
 export type EmailLoginInput = z.infer<typeof EmailLoginDto>;
+
+/** Zod schema for the `POST /api/v1/auth/email/confirm` request body: the confirm link's token (feat-instagram-dm-sending UN7). */
+export const EmailConfirmDto = z
+  .object({
+    token: z.string().min(1).max(512),
+  })
+  .strict();
+/** Inferred input type of {@link EmailConfirmDto}. */
+export type EmailConfirmInput = z.infer<typeof EmailConfirmDto>;
+
+/** Zod schema for the `POST /api/v1/users/me/email-confirmation` request body — none: the signed-in person is the subject (UN6). */
+export const RequestEmailConfirmationDto = z.object({}).strict();
+/** Inferred input type of {@link RequestEmailConfirmationDto}. */
+export type RequestEmailConfirmationInput = z.infer<typeof RequestEmailConfirmationDto>;
 
 /** Zod schema for the `POST /api/v1/auth/me/mfa/verify` request body (6-digit TOTP code). */
 export const MfaVerifyDto = z
@@ -54,10 +83,9 @@ export type MfaVerifyInput = z.infer<typeof MfaVerifyDto>;
  * to the current user.
  *
  * route-#3: `method_type` is restricted to `EMAIL_CODE` — the only type this endpoint can create
- * as a functional credential-less row. `PASSWORD` needs a hash (set via the password flows),
- * `MFA_*` need an encrypted secret (set via the enroll ceremony), and `OAUTH` proves an external
+ * as a functional credential-less row. `MFA_*` need an encrypted secret (set via the enroll ceremony), and `OAUTH` proves an external
  * identity (written only by the verified callback). Previously the DTO accepted every auth-method
- * type, so a user could insert a non-functional `PASSWORD`/`MFA_*` row that the last-login-capable
+ * type, so a user could insert a non-functional `MFA_*` row that the last-login-capable
  * credential guard still counted — letting them delete their only real method and lock themselves
  * out. The provider identity fields are likewise never accepted here.
  */
@@ -70,7 +98,7 @@ export const CreateAuthMethodDto = z
 /** Inferred input type of {@link CreateAuthMethodDto}. */
 export type CreateAuthMethodInput = z.infer<typeof CreateAuthMethodDto>;
 
-// Password
+// Password (PASSWORD-ROUTES-DISABLED — only while PASSWORD_ROUTES_ENABLED is true)
 
 /** Minimum / maximum length and character-class requirements for a NEW password. */
 const PASSWORD_MIN_LENGTH = 12;
@@ -88,15 +116,14 @@ function countPasswordCharacterClasses(value: string): number {
 }
 
 /**
- * Shared strength policy for every password-set entry point (reset, change) so the rule cannot
- * drift between them: trimmed, 12–128 chars, and at least 3 of 4 character classes (lowercase,
- * uppercase, digit, symbol).
+ * PASSWORD-ROUTES-DISABLED — shared strength policy for every password-set entry point (reset,
+ * change) so the rule cannot drift between them: trimmed, 12–128 chars, and at least 3 of 4
+ * character classes (lowercase, uppercase, digit, symbol).
  *
  * @remarks
- * Login / step-up / `current_password` verify an EXISTING credential and intentionally keep
- * `trimmedStringMinMax({ min: 1, max: 128 })` — applying a strength policy there would lock out users whose
- * password predates the policy. Breach (HIBP k-anonymity) and strength-score (zxcvbn) checks are
- * deliberately left as optional future additions; this policy is the dependency-free baseline.
+ * Login and `current_password` verify an EXISTING credential and intentionally keep
+ * `trimmedStringMinMax({ min: 1, max: 128 })` — applying a strength policy there would lock out
+ * users whose password predates the policy.
  */
 export function passwordPolicy(): z.ZodType<string> {
   return trimmedStringMinMax({ min: PASSWORD_MIN_LENGTH, max: PASSWORD_MAX_LENGTH }).refine(
@@ -105,54 +132,45 @@ export function passwordPolicy(): z.ZodType<string> {
   );
 }
 
-/** Zod schema for the `POST /api/v1/auth/password/forgot` request body. */
+/** PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/password/forgot` request body. */
 export const ForgotPasswordDto = z
   .object({
     email: trimmedEmail(),
   })
   .strict();
-/** Inferred input type of {@link ForgotPasswordDto}. */
+/** Inferred input type of {@link ForgotPasswordDto} (PASSWORD-ROUTES-DISABLED). */
 export type ForgotPasswordInput = z.infer<typeof ForgotPasswordDto>;
 
-/** Zod schema for the `POST /api/v1/auth/password/reset` request body (reset token + a policy-compliant new password). */
+/** PASSWORD-ROUTES-DISABLED — Zod schema for the `POST /api/v1/auth/password/reset` request body (reset token + a policy-compliant new password). */
 export const ResetPasswordDto = z
   .object({
     token: trimmedStringMinMax({ min: 1, max: 512 }),
     password: passwordPolicy(),
   })
   .strict();
-/** Inferred input type of {@link ResetPasswordDto}. */
+/** Inferred input type of {@link ResetPasswordDto} (PASSWORD-ROUTES-DISABLED). */
 export type ResetPasswordInput = z.infer<typeof ResetPasswordDto>;
 
-/** Zod schema for the authenticated `POST /api/v1/auth/password/change` request body. */
+/** PASSWORD-ROUTES-DISABLED — Zod schema for the authenticated `POST /api/v1/auth/password/change` request body. */
 export const ChangePasswordDto = z
   .object({
     current_password: trimmedStringMinMax({ min: 1, max: 128 }),
     new_password: passwordPolicy(),
   })
   .strict();
-/** Inferred input type of {@link ChangePasswordDto}. */
+/** Inferred input type of {@link ChangePasswordDto} (PASSWORD-ROUTES-DISABLED). */
 export type ChangePasswordInput = z.infer<typeof ChangePasswordDto>;
 
 /**
- * Zod schema for the `POST /api/v1/auth/step-up` request body — re-authentication via exactly one
- * factor: a `password` (password accounts) OR a 6-char email verification `code`. The email-code
- * factor is bootstrap-only (a passwordless account with no MFA enrolling its first factor); it is
- * accepted by the service only when the account has no password and no MFA. `.strict()` on each
- * member rejects a body carrying both factors or unknown keys.
+ * Zod schema for the `POST /api/v1/auth/step-up` request body — re-authentication by the 6-digit
+ * email verification `code` (passwords are off, P84). An MFA account steps up through the MFA
+ * verify route instead; `.strict()` rejects unknown keys (a `password` field is a `400`).
  */
-export const StepUpVerifyDto = z.union([
-  z.object({ password: trimmedStringMinMax({ min: 1, max: 128 }) }).strict(),
-  z
-    .object({
-      code: z
-        .string()
-        .trim()
-        .length(6)
-        .regex(/^[A-Za-z0-9]+$/),
-    })
-    .strict(),
-]);
+export const StepUpVerifyDto = z
+  .object({
+    code: emailVerificationCodeField(),
+  })
+  .strict();
 /** Inferred input type of {@link StepUpVerifyDto}. */
 export type StepUpVerifyInput = z.infer<typeof StepUpVerifyDto>;
 
@@ -187,12 +205,14 @@ export const MfaEnrollConfirmDto = z
 /** Inferred input type of {@link MfaEnrollConfirmDto}. */
 export type MfaEnrollConfirmInput = z.infer<typeof MfaEnrollConfirmDto>;
 
-/** Public login MFA step after password verification (no JWT yet). */
+/** Public login MFA step after the first factor (email code, OAuth or passkey) — no JWT yet. */
 export const MfaLoginVerifyDto = z
   .object({
     mfa_session_token: trimmedStringMinMax({ min: 1, max: 128 }),
     totp_code: z.string().trim().length(6).regex(/^\d+$/).optional(),
     recovery_code: trimmedStringMinMax({ min: 8, max: 64 }).optional(),
+    /** "Trust this device for 30 days" (AT17) — a right code then sets the `trusted_device` cookie. */
+    trust_device: z.boolean().optional(),
   })
   .strict()
   .refine((value) => value.totp_code !== undefined || value.recovery_code !== undefined, {
@@ -223,7 +243,7 @@ export const OauthCallbackQueryDto = z.looseObject({
   state: trimmedStringMinMax({ min: 1, max: 512 }),
   /** Google: issuer identifier (`https://accounts.google.com`). */
   iss: z.string().optional(),
-  /** Google/GitHub: space-delimited scopes actually granted. */
+  /** Google: space-delimited scopes actually granted. */
   scope: z.string().optional(),
   /** Google: index of the signed-in account in a multi-account session. */
   authuser: z.string().optional(),
@@ -237,10 +257,14 @@ export const OauthCallbackQueryDto = z.looseObject({
 export type OauthCallbackQueryInput = z.infer<typeof OauthCallbackQueryDto>;
 
 // Path params
-/** Zod schema for the `:provider` path parameter on OAuth routes (`/api/v1/auth/oauth/:provider`). */
+/**
+ * Zod schema for the `:provider` path parameter on OAuth routes (`/api/v1/auth/oauth/:provider`):
+ * `google` or `apple` (AT5, AT10) — any other name is a `400` on `provider` (routes-final § 10.B.9);
+ * a supported provider whose env vars are unset answers `404` from the service (AT11).
+ */
 export const oauthProviderParamsDto = z
   .object({
-    provider: trimmedStringMinMax({ min: 1, max: 50 }),
+    provider: z.enum(SUPPORTED_OAUTH_PROVIDERS),
   })
   .strict();
 /** Inferred input type of {@link oauthProviderParamsDto}. */
@@ -284,3 +308,33 @@ export const sessionIdParamsDto = z
   .strict();
 /** Inferred input type of {@link sessionIdParamsDto}. */
 export type SessionIdParamsInput = z.infer<typeof sessionIdParamsDto>;
+
+/**
+ * Zod schema for the `GET /api/v1/auth/oauth/:provider` query string: `intent=link` starts link
+ * mode (AT12 — a bearer and a recent step-up required); without it the route is the public
+ * sign-in start. Any other `intent` or field is a `400`.
+ */
+export const OauthStartQueryDto = z
+  .object({
+    intent: z.literal(OAUTH_LINK_INTENT).optional(),
+  })
+  .strict();
+/** Inferred input type of {@link OauthStartQueryDto}. */
+export type OauthStartQueryInput = z.infer<typeof OauthStartQueryDto>;
+
+/**
+ * Zod schema for Apple's form post to `POST /api/v1/auth/oauth/apple/callback` (route 124, AT10):
+ * `state` (required), `code` or `error`, and on the first sign-in only `user` — a JSON text with
+ * the name, at most {@link OAUTH_FORM_CALLBACK_USER_MAX_LENGTH} characters. `id_token` is
+ * accepted and ignored (the code swap of route 143 reads Apple's own). Not `.strict()`: Apple
+ * authors this form, as Google authors its callback query.
+ */
+export const AppleFormCallbackDto = z.looseObject({
+  state: trimmedStringMinMax({ min: 1, max: 512 }),
+  code: trimmedStringMinMax({ min: 1, max: 2048 }).optional(),
+  error: trimmedStringMinMax({ min: 1, max: 200 }).optional(),
+  user: z.string().max(OAUTH_FORM_CALLBACK_USER_MAX_LENGTH).optional(),
+  id_token: z.string().optional(),
+});
+/** Inferred input type of {@link AppleFormCallbackDto}. */
+export type AppleFormCallbackInput = z.infer<typeof AppleFormCallbackDto>;

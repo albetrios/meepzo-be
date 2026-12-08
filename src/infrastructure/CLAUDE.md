@@ -10,7 +10,7 @@ src/infrastructure/
     connection.ts             # Exports: database, pool (node-postgres), closeDatabase
     transaction.ts            # withTransaction() helper
     resource-quota-lock.util.ts # Advisory-lock guard for resource caps (per-scope count+insert serialization)
-    pg-schemas.ts             # Shared pgSchema definitions (auth, tenancy, billing, notify, audit, upload)
+    pg-schemas.ts             # Shared pgSchema definitions (auth, tenancy, billing, notify, audit, upload, app)
     migration/migrate.ts      # Migration runner (+ migration-version.ts, migration-execution-mode.ts)
     contexts/                 # DB context wrappers (request / organization / tenant / user / retention / worker / system-audit-insert / global-admin / audit-outbox-drain) that set the RLS GUC
     pool/                     # Pool instrumentation (organization-rls-checkout-counter.ts)
@@ -23,6 +23,7 @@ src/infrastructure/
                               #   redis-lock.util.ts (withRedisLock compare-and-del lock), redis-url.parse.util.ts,
                               #   redis-scan.util.ts (SCAN under the client's key prefix — ioredis leaves it off patterns)
                               #   redis-close.util.ts (closeRedisClient: QUIT a ready client, disconnect one that is not, so no client holds the process open)
+                              #   redis-one-use-value.util.ts (one-use login state: SET … EX / GETDEL — OAuth sign-in, channel connection)
   queue/
     connection.ts             # Re-exports Redis for BullMQ + getBullMQConnectionOptions()
     health.ts                  # BullMQ readiness helper (notification queue client ping)
@@ -30,7 +31,7 @@ src/infrastructure/
     scheduler.ts              # Central BullMQ repeatable-job registry (cron index for retention workers)
     queue.constants.ts        # Shared queue names / constants
     queue-dashboard.ts        # Bull-Board dashboard wiring (/admin/queues)
-    worker-runtime/           # Worker tuning + lifecycle: worker-options.ts, worker-processor.util.ts, worker-close.util.ts (buildWorkerHandle), worker-failure-sanitizer.util.ts (a failed job's Redis record holds no bound value), worker-registration.registry.ts, worker-health.server.ts, scheduler-registry-audit.ts
+    worker-runtime/           # Worker tuning + lifecycle: worker-options.ts, worker-processor.util.ts, worker-organization-group.util.ts (a scan's rows grouped per organization), worker-close.util.ts (buildWorkerHandle), worker-failure-sanitizer.util.ts (a failed job's Redis record holds no bound value), worker-registration.registry.ts, worker-health.server.ts, scheduler-registry-audit.ts, leased-claim.util.ts (a claim's lease, checked before a provider call), worker-drain.util.ts (the deploy drain's started-work registry), due-date-queue.util.ts (a sweep's due rows, oldest first, organization by organization within a repair duty's budget)
     dlq/                      # Dead-letter subsystem: dead-letter.ts (per-source `<queue>-dlq` + final-retry Sentry), dead-letter.repository.ts/.schema.ts, dlq-auto-retry.*, dlq-replay.util.ts, poison-job.util.ts
     commit-dispatch/          # Post-commit dispatch recovery: commit-dispatch.executor.ts/.store.ts, commit-dispatch-recovery.worker.ts/.processor.ts
   mail/
@@ -49,7 +50,8 @@ src/infrastructure/
     object-storage.port.ts    # ObjectStoragePort — the one storage contract (services inject it; workers use the default adapter)
     s3-adapter.ts             # Its S3 implementation, getDefaultS3ObjectStorageAdapter() (+ s3-error.util.ts: not-found +
                               #   circuit classifier, stored-object-purge.util.ts)
-  outbound/                   # Hardened outbound HTTP for third-party calls: outbound-fetch.ts (timeouts, redaction),
+  outbound/                   # Hardened outbound HTTP for third-party calls: outbound-fetch.ts (timeouts, redaction;
+                              # outboundFetchJsonWithHeaders for a client that keeps response headers — Meta's usage),
                               # outbound-call.ts, outbound-defaults.ts, outbound-error.ts, outbound-redaction.ts, index.ts
   resilience/                 # Circuit breaker + retry-with-backoff for outbound/third-party calls (circuit-breaker.ts, retry-with-backoff.util.ts, lua/)
   api-reference/              # Scalar API-reference wiring (scalar-api-reference.ts)

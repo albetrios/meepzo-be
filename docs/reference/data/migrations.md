@@ -124,7 +124,9 @@ Production has held data since v9.4.1 (2026-10-25). A migration protects it:
 
 - **Never edit a merged migration** — development applies every merged file, and the runner records each
   applied file by name, so an edit reaches fresh databases only and the environments drift. Fix forward
-  with a new file (`be-db-migration-maintainer-sync.mdc`: "Applied migrations are immutable").
+  with a new file. **An unmerged migration** — added in the same pull request, never on `main`, never
+  deployed — may still change in place, with the decision recorded (the iteration's `plans/decisions.md`,
+  or the pull request description). This is the one definition; the skills and rules link here.
 - **A new column carries its data.** Add it nullable (or with a default), fill the existing rows in the
   same migration, then constrain it (`NOT VALID` + `VALIDATE`, then `SET NOT NULL`). A column that a
   read path depends on is filled before that read ships — `20261101090000_upload_record_binding.sql`
@@ -155,6 +157,19 @@ a long-running transaction on any of the 64 tables they validate, or a table the
 while it already holds `auth.users`, up to three attempts. Deploy these two files off-peak, with no long
 transaction open (`SELECT pid, now() - xact_start, state, query FROM pg_stat_activity WHERE xact_start <
 now() - interval '5 seconds'`), and expect sign-in to pause for a few seconds at worst.
+
+### Partitioned tables — `NOT VALID` CHECKs work, `NOT VALID` foreign keys do not
+
+A partitioned table (the month- and day-split tables under `app.`) takes the usual safe two-step CHECK:
+`ALTER TABLE … ADD CONSTRAINT … CHECK (…) NOT VALID`, then `ALTER TABLE … VALIDATE CONSTRAINT …` (checked on
+PostgreSQL 17.10: both statements succeed on the parent and reach every partition). Do not allow
+`add_check_without_not_valid` with the reason "a partitioned table takes no NOT VALID check" — that premise is
+false; older migration notes carry it as history only.
+
+The limit is on foreign keys: `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` on a partitioned table fails with
+`42809` ("cannot add NOT VALID foreign key on partitioned table"). There, add the key without `NOT VALID` — on a
+column the same migration adds, so every existing row is `NULL` and the check reads nothing — and allow
+`add_foreign_key_without_not_valid` with that reason.
 
 ### Expand / contract (keep deploys backward-compatible)
 

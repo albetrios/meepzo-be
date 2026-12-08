@@ -1,8 +1,9 @@
+import type { UserGoal } from './user.constants.js';
 import type { users } from './user.schema.js';
 
 /**
  * Drizzle-inferred select row from `auth.users` — the canonical record used by auth, billing,
- * and offboarding flows (includes `password_hash`, lockout fields, and `deleted_at`).
+ * and offboarding flows (includes the emptied `password_hash` (P84), lockout fields, and `deleted_at`).
  */
 export type UserAuthRecord = typeof users.$inferSelect;
 
@@ -31,6 +32,10 @@ export interface UserOutput {
   first_name: string | null;
   last_name: string | null;
   job_title: string | null;
+  /** Onboarding's Instagram handle — no `@`, lower case; `null` when skipped (UN3). */
+  instagram_handle: string | null;
+  /** Onboarding's goal — `capture_leads` · `drive_sales` · `grow_community`; `null` when skipped (UN3). */
+  goal: UserGoal | null;
   avatar_url: string | null;
   /** The status dot the team sees — `online`, `busy` or `away` (`PUT /users/me/presence`). */
   presence: string;

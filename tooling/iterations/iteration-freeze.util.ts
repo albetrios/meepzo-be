@@ -10,6 +10,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tryGit } from '@tooling/setup/common/git-environment.js';
 import {
+  TEST_REPORT_FILE,
+  TEST_REPORT_REQUIRED_FROM,
+  TEST_SELECTION_LOG,
+} from './iteration-test-report.util.js';
+import {
   INTAKE_DIRECTORY,
   ITERATIONS_DIRECTORY,
   parseIterationName,
@@ -111,12 +116,36 @@ export function judgeIteration(options: {
     ];
   }
   const status = fields.get('Status') ?? '—';
-  if (status === MERGE_STATUS) return [];
+  if (status === MERGE_STATUS) return testReportProblems({ repositoryRoot, iteration, fields });
   const freeze = `pnpm iteration:status ${iteration} ${MERGE_STATUS}`;
   const next = status === 'done' ? freeze : `finish it (Status done), then ${freeze}`;
   return [
     `${iteration}: Status ${status} — an iteration merges ${MERGE_STATUS}: ${next}, in the branch's last commit.`,
   ];
+}
+
+/**
+ * A frozen iteration opened on or after {@link TEST_REPORT_REQUIRED_FROM} carries its test report and
+ * its row in the running log (rule T-8, `fix-gate-test-reuse`).
+ */
+export function testReportProblems(options: {
+  readonly repositoryRoot: string;
+  readonly iteration: string;
+  readonly fields: ReadonlyMap<string, string>;
+}): string[] {
+  const { repositoryRoot, iteration } = options;
+  const opened = options.fields.get('Opened') ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(opened) || opened < TEST_REPORT_REQUIRED_FROM) return [];
+  const problems: string[] = [];
+  const fix = `pnpm iteration:test-report ${iteration} before the freeze (Close)`;
+  if (!existsSync(join(repositoryRoot, ITERATIONS_DIRECTORY, iteration, TEST_REPORT_FILE))) {
+    problems.push(`${iteration}: frozen without ${TEST_REPORT_FILE} — ${fix}.`);
+  }
+  const logPath = join(repositoryRoot, TEST_SELECTION_LOG);
+  const logged = existsSync(logPath) && readFileSync(logPath, 'utf-8').includes(`\`${iteration}\``);
+  if (!logged)
+    problems.push(`${iteration}: frozen without its row in ${TEST_SELECTION_LOG} — ${fix}.`);
+  return problems;
 }
 
 /** An iteration's Status on `revision`, undefined when it has no README there. */

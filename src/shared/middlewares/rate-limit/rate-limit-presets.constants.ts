@@ -167,7 +167,7 @@ export const STRICT_PUBLIC_RATE_LIMIT = {
 
 /**
  * Per-identity cap (5 requests / 15 min per normalized email in production) for unauthenticated
- * credential and outbound-email endpoints (login, email-code request, password-reset request).
+ * credential and outbound-email endpoints (email-code request, passkey options).
  * The IP-only {@link STRICT_PUBLIC_RATE_LIMIT} is spoofable, so this complements it by binding the
  * limit to the targeted account/email — blunting credential stuffing, account enumeration, and
  * mailbomb abuse on public auth routes. Lifted when RATE_LIMIT_RELAXED_CAPS is set (development/test)
@@ -199,7 +199,7 @@ const MODERATE_AUTHED_MAX_REQUESTS_PER_WINDOW = RATE_LIMIT_CAPS_RELAXED ? 5000 :
 /**
  * Authenticated credential / abuse-sensitive mutations (10 req / 60s in production), keyed by
  * user when possible. The cap is lifted when RATE_LIMIT_RELAXED_CAPS is set (development/test) so
- * suites that loop through password change / MFA flows from a single loopback IP do not produce flaky 429s.
+ * suites that loop through step-up / MFA flows from a single loopback IP do not produce flaky 429s.
  */
 export const STRICT_AUTHED_RATE_LIMIT = {
   config: {
@@ -243,6 +243,26 @@ export const REFRESH_RATE_LIMIT = {
   },
 } as const;
 
+/** Invitation page reads one IP may make a minute (feat-instagram-dm-sending TN11, route 118). */
+const INVITATION_PREVIEW_PER_MINUTE = 30;
+
+/**
+ * The invitation preview — `POST /tenancy/membership-invitations/{membership_invitation_id}/preview`
+ * (route 118): {@link INVITATION_PREVIEW_PER_MINUTE} req / 60s per IP, on the default hook
+ * (onRequest — the route is PUBLIC). No captcha: it answers nothing without the emailed token.
+ * Lifted when RATE_LIMIT_RELAXED_CAPS is set (development/test), like its siblings.
+ */
+export const INVITATION_PREVIEW_RATE_LIMIT = {
+  config: {
+    rateLimit: {
+      max: RATE_LIMIT_CAPS_RELAXED ? 5000 : INVITATION_PREVIEW_PER_MINUTE,
+      timeWindow: MILLISECONDS_PER_MINUTE,
+      keyGenerator: buildRateLimitKeyFromIpAddress,
+      onExceeded: recordRouteRateLimitExceeded,
+    },
+  },
+} as const;
+
 /** Stripe webhook ingress (60 req / 60s per IP) — signature verified but cap abuse. */
 export const WEBHOOK_RATE_LIMIT = {
   config: {
@@ -254,6 +274,51 @@ export const WEBHOOK_RATE_LIMIT = {
     },
   },
 } as const;
+
+/**
+ * Unsigned Instagram webhook deliveries a client address may send per minute — `POST
+ * /app/social/channel-connections/meta/webhooks/instagram` (route 61): 1,200 (5,000 when caps are
+ * relaxed, like the others) — feat-instagram-dm-sending WH4, S9 (P97).
+ */
+const INSTAGRAM_WEBHOOK_UNSIGNED_MAX_PER_WINDOW = RATE_LIMIT_CAPS_RELAXED ? 5000 : 1200;
+
+/**
+ * Instagram webhook deliveries (route 61): **no per-IP cap on the route** — the global limiter is
+ * opted out (`rateLimit: false`) — because the cap counts unsigned traffic only (S9, P97, AC-16.6):
+ * the ingress plugin counts each request without a signature header, or whose signature is wrong,
+ * against {@link INSTAGRAM_WEBHOOK_UNSIGNED_RATE_LIMIT_OPTIONS}.
+ *
+ * @remarks
+ * Meta sends from a small pool of addresses, and one viral "comment to get the link" post brings
+ * thousands of comments a minute: a per-IP cap on every request would throttle real events, and
+ * Meta answers repeated 429s by slowing, then disabling the subscription. A validly signed request
+ * is Meta's by proof, so it is never counted. Junk still meets the cap: a request without the
+ * signature header is counted and refused before its body is read, a wrongly signed one costs
+ * reading its body (5 MB at most) and one HMAC — its JSON is never parsed (D53) — and neither
+ * reaches the database. Meta's subscription check (route 60, once per subscription) keeps
+ * {@link WEBHOOK_RATE_LIMIT}.
+ */
+export const INSTAGRAM_WEBHOOK_RATE_LIMIT = {
+  config: {
+    rateLimit: false,
+  },
+} as const;
+
+/**
+ * The per-address limiter of unsigned Instagram webhook deliveries (S9, P97) — what
+ * `instagramWebhookIngressPlugin` builds with `app.createRateLimit(...)`: 1,200 a minute per IP
+ * (IPv6 /64), one bucket per address, shared with nothing else.
+ *
+ * @remarks
+ * Counted only on a refused signature (missing, malformed or wrong); the 1,201st such request in a
+ * window is a `429` instead of a `400`. Shares the rate-limit middleware's store (Redis, with its
+ * in-process fall-over).
+ */
+export const INSTAGRAM_WEBHOOK_UNSIGNED_RATE_LIMIT_OPTIONS: CreateRateLimitOptions = {
+  max: INSTAGRAM_WEBHOOK_UNSIGNED_MAX_PER_WINDOW,
+  timeWindow: MILLISECONDS_PER_MINUTE,
+  keyGenerator: (request) => `instagram-webhook-unsigned:${rateLimitIpKey(request.ip)}`,
+};
 
 /**
  * Unauthenticated read-only catalog endpoints (60 req / 60s per IP) — today the public plan

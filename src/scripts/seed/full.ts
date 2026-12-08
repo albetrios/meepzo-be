@@ -6,7 +6,7 @@
  * first and drains the pool after.
  */
 import { MEMBERSHIP_STATUS } from '@/domains/tenancy/sub-domains/membership/membership.constants.js';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   seedPermissions,
   SYSTEM_PERMISSIONS,
@@ -19,7 +19,10 @@ import {
   seedMembership,
   seedRolePermissions,
   seedMembershipInvitation,
+  findSeededSystemRoleId,
 } from '@/domains/tenancy/seed/tenancy.seed.js';
+import { reconcileTeamOrganizationDefaultRoles } from '@/domains/tenancy/sub-domains/organization/organization-provisioning.js';
+import { EDITOR_ROLE_NAME } from '@/domains/tenancy/sub-domains/member-roles/member-role.constants.js';
 import {
   initFakerSeed,
   generateUserPayload,
@@ -31,16 +34,6 @@ import { assertBulkSeedAllowed } from './production-guard.js';
 
 const DEMO_EMAIL = 'demo@example.com';
 
-function getDemoPassword(): string {
-  const fromEnv = process.env.DEMO_PASSWORD;
-  if (fromEnv && fromEnv.length >= 8) return fromEnv;
-  const random = randomBytes(16).toString('base64url');
-  const generated = `Demo${random}!`;
-  logger.info(
-    'seed.full: using generated demo password — set DEMO_PASSWORD in .env for a fixed password',
-  );
-  return generated;
-}
 const ADMIN_PERMISSION_CODES = SYSTEM_PERMISSIONS.map((permission) => permission.code);
 
 /**
@@ -52,7 +45,7 @@ const ADMIN_PERMISSION_CODES = SYSTEM_PERMISSIONS.map((permission) => permission
  * resolves, so a test may call it directly.
  */
 export async function runFullSeed(): Promise<void> {
-  // Demo users with known or logged passwords and faker organizations: local databases only, as
+  // Demo users and faker organizations: local databases only, as
   // the bulk seed (H-11). `pnpm db:seed` (the reference rows every deploy needs) never gets here.
   assertBulkSeedAllowed(process.env);
   logger.info('seed.full: starting');
@@ -64,8 +57,7 @@ export async function runFullSeed(): Promise<void> {
   await seedPlans();
   logger.info('seed.full: plans seeded');
 
-  const demoPassword = getDemoPassword();
-  const demoUser = await seedDemoUser({ email: DEMO_EMAIL, password: demoPassword });
+  const demoUser = await seedDemoUser({ email: DEMO_EMAIL });
   if (!demoUser) throw new Error('seed.full: failed to create demo user');
   logger.info({ userId: demoUser.public_id }, 'seed.full: demo user created');
 
@@ -113,17 +105,18 @@ export async function runFullSeed(): Promise<void> {
       owner_user_id: demoUser.id,
     });
     if (extraOrg) {
-      const memberRole = await seedRole({
+      // The default team roles (Admin, Editor, Viewer — feat-instagram-dm-sending TN1); custom roles
+      // are off (TN3), so the extra user joins as an Editor.
+      await reconcileTeamOrganizationDefaultRoles({ organizationPublicId: extraOrg.public_id });
+      const editorRoleId = await findSeededSystemRoleId({
         organization_id: extraOrg.id,
-        name: 'Member',
-        is_system: false,
-        created_by_user_id: demoUser.id,
+        name: EDITOR_ROLE_NAME,
       });
-      if (memberRole) {
+      if (editorRoleId !== null) {
         await seedMembership({
           user_id: extraUser.id,
           organization_id: extraOrg.id,
-          role_id: memberRole.id,
+          role_id: editorRoleId,
           status: MEMBERSHIP_STATUS.ACTIVE,
           created_by_user_id: demoUser.id,
         });
@@ -151,7 +144,7 @@ export async function runFullSeed(): Promise<void> {
         .update(`invite-${inviteeEmail}-${Date.now()}`)
         .digest('hex');
       const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + 7);
+      expiresAt.setUTCDate(expiresAt.getUTCDate() + 7);
       await seedMembershipInvitation({
         membership_id: invitedMembership.id,
         email: inviteeEmail,

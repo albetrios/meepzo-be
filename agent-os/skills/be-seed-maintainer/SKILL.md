@@ -64,19 +64,19 @@ Canonical examples to copy: `src/domains/user/seed/` and `src/domains/tenancy/se
 ## Orchestrator and config
 
 - **`src/scripts/seed/bulk.ts`** — `orderModules` (topological by `dependsOn`), `runBulkSeed` (guard → resolve → all `seedReference`, then all `seedBulk`), `closeDatabase()` in `finally`. Domain modules are registered in **`src/scripts/seed/modules.ts`** (`SEED_MODULES` — one `DomainSeedModule` per domain).
-- **`src/scripts/seed/bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`), `resolveCounts` (`BULK_PROFILE`, `SCALE`, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`), `HARD_CAP` (fatal if exceeded; COPY path out of scope).
+- **`src/scripts/seed/bulk-config.ts`** — `PROFILES` (`demo` / `edge` / `load`), `resolveCounts` (`BULK_PROFILE`, `SCALE`, per-knob `BULK_ORGS` / `BULK_USERS_PER_ORG` / `BULK_AUDIT_MONTHS` / `BULK_AUDIT_PER_ORG_PER_MONTH`, and `BULK_SWEEP_LOAD_ACCOUNTS` — 0 in every profile, never scaled, the sweep load proof's accounts for `pnpm load:sweeps`), `HARD_CAP` (fatal if exceeded; COPY path out of scope).
 - **`src/scripts/seed/production-guard.ts`** — `assertBulkSeedAllowed`: refuses on a non-local `DATABASE_URL` unless `ALLOW_BULK_SEED=1` (no `NODE_ENV` check).
 - **`src/scripts/seed/seed-registry.ts`** — in-memory `createSeedRegistry()`.
 - **`minimal.ts` / `full.ts`** — orchestration entry points for the reference-only and fixed-demo tiers; call domain seeds + cross-domain flows. No entity lists or insert helpers here.
 - **`helpers.ts`** — re-exports like `closeDatabase`. **`faker-data.ts`** — `initFakerSeed()` and shared faker helpers.
 
-Dependency order (declared via `dependsOn` at the domain level): `user` first; then `auth` and `tenancy` (both depend on `user`); then `billing` (on `tenancy`) and `notify` / `upload` / `audit` (on `tenancy` + `user`). `seedReference` (permissions, plans) runs for all domains before any `seedBulk`.
+Dependency order (declared via `dependsOn` at the domain level): `user` first; then `auth` and `tenancy` (both depend on `user`); then `billing` (on `tenancy`) and `notify` / `upload` / `audit` (on `tenancy` + `user`) and `app` (on `tenancy`). `seedReference` (permissions, plans) runs for all domains before any `seedBulk`.
 
 ## Idempotency and reproducibility (required)
 
 - Re-running any tier must not duplicate rows. Two conflict-handling patterns:
   - **`onConflictDoNothing()`** — default for bulk rows, reference codes, and join tables where existing data is the source of truth.
-  - **`onConflictDoUpdate({ target, set })`** — required for demo seed helpers where fields must stay current on re-run (e.g. `password_hash`, `first_name`, `last_name` in `seedUser`; `name` in `seedOrganization`). For unique indexes with a `WHERE` clause (partial indexes), also supply `targetWhere: sql\`${table.deleted_at} IS NULL\`` so Drizzle resolves the correct index.
+  - **`onConflictDoUpdate({ target, set })`** — required for demo seed helpers where fields must stay current on re-run (e.g. `first_name`, `last_name` in `seedUser`; `name` in `seedOrganization`). For unique indexes with a `WHERE` clause (partial indexes), also supply `targetWhere: sql\`${table.deleted_at} IS NULL\`` so Drizzle resolves the correct index.
 - Use count-and-resume as an alternative for ordered bulk rows. Use `generatePublicId()` for `public_id` fields.
 - High-count tables (`audit.logs`, notifications) use batched multi-row inserts with `ON CONFLICT DO NOTHING`.
 - Pin faker via `SEED` (`initFakerSeed()`) so a given seed reproduces the same data.

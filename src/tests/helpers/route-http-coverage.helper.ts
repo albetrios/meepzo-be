@@ -40,6 +40,10 @@ import {
 
 /** Entity-correct placeholder for a path param (valid prefixed shape, never a real row). */
 function placeholderForParamName(paramName: string): string {
+  // `{payment_method_id}` is Stripe's card id, a non-entity param (feat-instagram-dm-sending P78).
+  if (paramName === 'payment_method_id') return 'pm_placeholder';
+  // `{instagram_media_id}` is Meta's media id (digits), a non-entity param (feat-instagram-insights N-D12).
+  if (paramName === 'instagram_media_id') return '17900000000000001';
   const entity = PARAM_NAME_TO_ENTITY[paramName as keyof typeof PARAM_NAME_TO_ENTITY];
   return entity ? publicIdPlaceholderFor(entity) : 'placeholder';
 }

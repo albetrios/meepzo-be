@@ -57,6 +57,342 @@ const CONVERSIONS: readonly Conversion[] = [
     'cascade',
     'membership_additional_roles_role_fk',
   ),
+  // feat-instagram-dm-sending R5 (CA1, P116): a channel account names the connection it came
+  // through, and its Instagram extension names it (1:1), RESTRICT — neither is ever deleted.
+  link(
+    'app.channel_accounts',
+    'channel_connection_id',
+    'app.channel_connections',
+    'restrict',
+    'channel_accounts_channel_connection_fk',
+  ),
+  link(
+    'app.instagram_accounts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_accounts_channel_account_fk',
+  ),
+  // feat-instagram-dm-sending R10 (CT2, S5, S7): a contact names its channel account, RESTRICT; its
+  // activity row names the contact (CASCADE) and the account; a tag count names the account.
+  link(
+    'app.contacts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'contacts_channel_account_fk',
+  ),
+  link(
+    'app.contact_activities',
+    'contact_id',
+    'app.contacts',
+    'cascade',
+    'contact_activities_contact_fk',
+  ),
+  link(
+    'app.contact_activities',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'contact_activities_channel_account_fk',
+  ),
+  link(
+    'app.contact_tag_counts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'contact_tag_counts_channel_account_fk',
+  ),
+  // feat-instagram-dm-sending R21 (7.3): a segment names its account, CASCADE.
+  link(
+    'app.segments',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'segments_channel_account_fk',
+  ),
+  // feat-instagram-dm-sending R22 (7.3, 7.A.3): a broadcast names its account (CASCADE), its saved
+  // segment and its button's automation (SET NULL); a message names its broadcast (CASCADE, SN17).
+  link(
+    'app.broadcasts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'broadcasts_channel_account_fk',
+  ),
+  link('app.broadcasts', 'segment_id', 'app.segments', 'set null', 'broadcasts_segment_fk'),
+  link(
+    'app.broadcasts',
+    'start_automation_id',
+    'app.automations',
+    'set null',
+    'broadcasts_start_automation_fk',
+  ),
+  link(
+    'app.instagram_outgoing_messages',
+    'broadcast_id',
+    'app.broadcasts',
+    'cascade',
+    'instagram_outgoing_messages_broadcast_fk',
+  ),
+  // feat-instagram-dm-sending R23 (7.C.3): a recipient names its broadcast (CASCADE) and its
+  // contact (RESTRICT — contacts are erased in place).
+  link(
+    'app.broadcast_recipients',
+    'broadcast_id',
+    'app.broadcasts',
+    'cascade',
+    'broadcast_recipients_broadcast_fk',
+  ),
+  link(
+    'app.broadcast_recipients',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'broadcast_recipients_contact_fk',
+  ),
+  // feat-instagram-dm-sending R11 (CT16): a tag event names its contact (CASCADE) and, as a copy of
+  // the contact's, its account (RESTRICT).
+  link(
+    'app.contact_tag_events',
+    'contact_id',
+    'app.contacts',
+    'cascade',
+    'contact_tag_events_contact_fk',
+  ),
+  link(
+    'app.contact_tag_events',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'contact_tag_events_channel_account_fk',
+  ),
+  // launch R12 (WH16): an Instagram webhook event names its account through the composite key —
+  // the channel account since feat-instagram-dm-sending R16 (§ 5.B.3), as does its event key.
+  link(
+    'app.instagram_webhook_events',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'instagram_webhook_events_channel_account_fk',
+  ),
+  link(
+    'app.instagram_webhook_event_keys',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'instagram_webhook_event_keys_channel_account_fk',
+  ),
+  // feat-instagram-dm-sending R13 (AU34, P48): an automation names its channel account through the
+  // composite key, RESTRICT — an account is revoked, never deleted; its counts and reply state name
+  // it (CASCADE), the reply state its account too (RESTRICT); the two contact keys this migration
+  // adds clear only their own column when it is purged (R10, R11).
+  link(
+    'app.automations',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'automations_channel_account_fk',
+  ),
+  link(
+    'app.automation_counts',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_counts_automation_fk',
+  ),
+  link(
+    'app.automation_reply_states',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_reply_states_automation_fk',
+  ),
+  link(
+    'app.automation_reply_states',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'automation_reply_states_channel_account_fk',
+  ),
+  link(
+    'app.automation_backfills',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_backfills_automation_fk',
+  ),
+  link(
+    'app.automation_backfills',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'automation_backfills_channel_account_fk',
+  ),
+  link(
+    'app.contacts',
+    'first_automation_id',
+    'app.automations',
+    'set null',
+    'contacts_first_automation_fk',
+  ),
+  link(
+    'app.contact_tag_events',
+    'source_automation_id',
+    'app.automations',
+    'set null',
+    'contact_tag_events_source_automation_fk',
+  ),
+  // launch R10 (3.B.3): a run names its automation and contact, a run event its run, a comment log
+  // its automation, run and contact — each through the composite key.
+  link(
+    'app.automation_runs',
+    'automation_id',
+    'app.automations',
+    'restrict',
+    'automation_runs_automation_fk',
+  ),
+  link(
+    'app.automation_runs',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'automation_runs_contact_fk',
+  ),
+  link(
+    'app.automation_comment_logs',
+    'automation_id',
+    'app.automations',
+    'restrict',
+    'automation_comment_logs_automation_fk',
+  ),
+  // feat-instagram-dm-sending R14 (4.B.3, AU37): the open-run key names its automation and contact
+  // through the composite key; its run (and a run event's) through (organization_id, id, started_at)
+  // — checked below. A comment log's run is a copy with no key since the split (AU36).
+  link(
+    'app.automation_run_open_keys',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_run_open_keys_automation_fk',
+  ),
+  link(
+    'app.automation_run_open_keys',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'automation_run_open_keys_contact_fk',
+  ),
+  link(
+    'app.automation_comment_logs',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'automation_comment_logs_contact_fk',
+  ),
+  // feat-instagram-dm-sending R20 (6.C.3, SN20): a message file's Meta id names its channel account
+  // through the composite key, CASCADE.
+  link(
+    'app.instagram_attachments',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'instagram_attachments_channel_account_fk',
+  ),
+  // feat-instagram-engage R1, R2: a comment and a mention name their account and contact through the
+  // composite key; the account RESTRICT (revoked, never deleted), the contact RESTRICT (CT7).
+  link(
+    'app.instagram_comments',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_comments_channel_account_fk',
+  ),
+  link(
+    'app.instagram_comments',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'instagram_comments_contact_fk',
+  ),
+  link(
+    'app.instagram_mentions',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_mentions_channel_account_fk',
+  ),
+  link(
+    'app.instagram_mentions',
+    'contact_id',
+    'app.contacts',
+    'restrict',
+    'instagram_mentions_contact_fk',
+  ),
+  link(
+    'app.instagram_analytics_day_counts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_analytics_day_counts_channel_account_fk',
+  ),
+  // The automation outcome counts (feat-automation-health R1, AOC1): the account and the automation
+  // both CASCADE — the deleted-automation purge removes its counts with it.
+  link(
+    'app.automation_outcome_day_counts',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'automation_outcome_day_counts_channel_account_fk',
+  ),
+  link(
+    'app.automation_outcome_day_counts',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'automation_outcome_day_counts_automation_fk',
+  ),
+  // Health problems (feat-automation-health R2, HPC1): the automation, the account and the
+  // connection all CASCADE — a deleted subject takes its episodes with it (HP11).
+  link(
+    'app.health_problems',
+    'automation_id',
+    'app.automations',
+    'cascade',
+    'health_problems_automation_fk',
+  ),
+  link(
+    'app.health_problems',
+    'channel_account_id',
+    'app.channel_accounts',
+    'cascade',
+    'health_problems_channel_account_fk',
+  ),
+  link(
+    'app.health_problems',
+    'channel_connection_id',
+    'app.channel_connections',
+    'cascade',
+    'health_problems_channel_connection_fk',
+  ),
+  // Deliberately not keyed: the day counts' `automation_id`, `broadcast_id` and Meta media id are
+  // copied ids, so a day's history outlives a deleted automation or broadcast (feat-instagram-insights
+  // AS-BUILT R1, the RLS review). Every write takes them from the same organization's unit and every
+  // read filters `organization_id`.
+  link(
+    'app.instagram_insight_snapshots',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_insight_snapshots_channel_account_fk',
+  ),
+  link(
+    'app.instagram_story_insights',
+    'channel_account_id',
+    'app.channel_accounts',
+    'restrict',
+    'instagram_story_insights_channel_account_fk',
+  ),
 ];
 
 /** `pg_constraint.confdeltype` → the `ON DELETE` clause the migration writes. */
@@ -97,6 +433,282 @@ async function seedOrganizationWithLinks(): Promise<{ id: number }> {
     `INSERT INTO tenancy.membership_additional_roles (membership_id, role_id, organization_id, position)
      VALUES ($1, $2, $3, 1)`,
     [membership.id, additionalRole.id, organization.id],
+  );
+  // A connected Instagram account (ids derived from the organization, so two never clash) and one
+  // received event of it.
+  const instagramUserId = `9${String(organization.id).padStart(15, '0')}`;
+  const [connection] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.channel_connections (public_id, organization_id, client_business_id, config_id)
+       VALUES ($1, $2, $3, '1234567890') RETURNING id`,
+      [`chc_${String(organization.id).padStart(21, '0')}`, organization.id, instagramUserId],
+    ),
+  );
+  const [channelAccount] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.channel_accounts (public_id, organization_id, channel_connection_id, provider_account_id, display_name)
+       VALUES ($1, $2, $3, $4, '@acme_shop') RETURNING id`,
+      [
+        `cha_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        connection?.id,
+        instagramUserId,
+      ],
+    ),
+  );
+  const [_account] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.instagram_accounts (organization_id, channel_account_id, instagram_user_id, username)
+       VALUES ($1, $2, $3, 'acme_shop') RETURNING id`,
+      [organization.id, channelAccount?.id, instagramUserId],
+    ),
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_webhook_events (public_id, organization_id, channel_account_id, instagram_user_id, event_kind, event_key, payload)
+     VALUES ($1, $2, $3, $4, 'comment', 'comment:composite-key', '{"field":"comments"}'::jsonb)`,
+    [
+      `iwe_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      instagramUserId,
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_webhook_event_keys (organization_id, channel_account_id, event_key, event_day)
+     VALUES ($1, $2, 'comment:composite-key', (now() AT TIME ZONE 'UTC')::date)`,
+    [organization.id, Number(channelAccount?.id)],
+  );
+  // One message file's Meta id of the channel account (feat-instagram-dm-sending R20, § 6.C.3).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_attachments (organization_id, channel_account_id, upload_public_id, attachment_id)
+     VALUES ($1, $2, $3, '1857777774821032')`,
+    [
+      organization.id,
+      Number(channelAccount?.id),
+      `upl_${String(organization.id).padStart(21, '0')}`,
+    ],
+  );
+  // One draft automation of the channel account (R13), its count slot and its reply state.
+  const [automation] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.automations (public_id, organization_id, channel_account_id, name, trigger_type, keywords)
+     VALUES ($1, $2, $3, 'Price reply', 'dm_keyword', ARRAY['price'])
+     RETURNING id`,
+      [
+        `aut_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        Number(channelAccount?.id),
+      ],
+    ),
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_counts (organization_id, automation_id, slot) VALUES ($1, $2, 0)`,
+    [organization.id, Number(automation?.id)],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_reply_states (organization_id, automation_id, channel_account_id) VALUES ($1, $2, $3)`,
+    [organization.id, Number(automation?.id), Number(channelAccount?.id)],
+  );
+  // One done past-comments read of the automation (R15).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_backfills (public_id, organization_id, channel_account_id, automation_id, days, status)
+     VALUES ($1, $2, $3, $4, 3, 'done')`,
+    [
+      `abf_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      Number(automation?.id),
+    ],
+  );
+  // A contact of the account, a completed run of the automation for it, the run's event and a
+  // comment log (launch R10).
+  const [contact] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.contacts (public_id, organization_id, channel_account_id, instagram_user_id, first_seen_at, first_automation_id)
+       VALUES ($1, $2, $3, $4, now(), $5) RETURNING id`,
+      [
+        `con_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        Number(channelAccount?.id),
+        `7${String(organization.id).padStart(15, '0')}`,
+        Number(automation?.id),
+      ],
+    ),
+  );
+  // The contact's activity row and one tag count of the account (R10, S5, S7).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_activities (contact_id, organization_id, channel_account_id, last_message_received_at)
+     VALUES ($1, $2, $3, now())`,
+    [Number(contact?.id), organization.id, Number(channelAccount?.id)],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_tag_counts (organization_id, channel_account_id, tag, contact_count)
+     VALUES ($1, $2, 'vip', 1)`,
+    [organization.id, Number(channelAccount?.id)],
+  );
+  // One segment of the account (R21).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.segments (public_id, organization_id, channel_account_id, name, conditions)
+     VALUES ($1, $2, $3, 'VIP', '{"op":"and","items":[{"field":"details","has":"email"}]}'::jsonb)`,
+    [
+      `seg_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
+  );
+  // One sending broadcast of the account with its saved segment and its button's automation, and
+  // one of its messages to the contact (R22, SN17).
+  const [broadcast] = rowsOf<{ id: string }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.broadcasts (public_id, organization_id, channel_account_id, name, status, segment_id, conditions, messages, start_automation_id, started_at)
+       VALUES ($1, $2, $3, 'Drop', 'sending',
+               (SELECT id FROM app.segments WHERE organization_id = $2 LIMIT 1),
+               '{"op":"and","items":[{"field":"details","has":"email"}]}'::jsonb,
+               '[{"kind":"text","wait_minutes":0,"text":"Hi"}]'::jsonb, $4, now())
+       RETURNING id`,
+      [
+        `brc_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        Number(channelAccount?.id),
+        Number(automation?.id),
+      ],
+    ),
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_outgoing_messages (public_id, organization_id, channel_account_id, broadcast_id, automation_run_started_at, contact_id, message_type, message_number, message_kind, lane, channel, is_counted_as_direct_message)
+     VALUES ($1, $2, $3, $4, now(), $5, 'broadcast', 1, 'text', 'broadcast', 'direct', true)`,
+    [
+      `igm_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      Number(broadcast?.id),
+      Number(contact?.id),
+    ],
+  );
+  // The contact as the broadcast's recipient (R23).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.broadcast_recipients (organization_id, channel_account_id, broadcast_id, contact_id, broadcast_started_at)
+     VALUES ($1, $2, $3, $4, (SELECT COALESCE(started_at, created_at) FROM app.broadcasts WHERE id = $3))`,
+    [organization.id, Number(channelAccount?.id), Number(broadcast?.id), Number(contact?.id)],
+  );
+  // One tag event of the contact (R11, CT16).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.contact_tag_events (organization_id, channel_account_id, contact_id, tag, kind, source, source_automation_id)
+     VALUES ($1, $2, $3, 'vip', 'added', 'automation', $4)`,
+    [organization.id, Number(channelAccount?.id), Number(contact?.id), Number(automation?.id)],
+  );
+  const [run] = rowsOf<{ id: string; started_at: Date }>(
+    await operatorQuery.unsafe(
+      `INSERT INTO app.automation_runs (public_id, organization_id, automation_id, contact_id, trigger_type, trigger_occurred_at, once_key, status, current_step, waiting_for, waiting_since_at, last_instagram_event_key)
+       VALUES ($1, $2, $3, $4, 'dm_keyword', now(), 'dm:2026-11-24', 'waiting', 'email_collect', 'email', now(), 'message:composite-key') RETURNING id, started_at`,
+      [
+        `run_${String(organization.id).padStart(21, '0')}`,
+        organization.id,
+        Number(automation?.id),
+        Number(contact?.id),
+      ],
+    ),
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_run_events (organization_id, automation_run_id, automation_run_started_at, event_type, status)
+     VALUES ($1, $2, $3, 'status_changed', 'running')`,
+    [organization.id, Number(run?.id), run?.started_at],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_run_open_keys (organization_id, automation_id, contact_id, automation_run_id, automation_run_started_at)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
+      organization.id,
+      Number(automation?.id),
+      Number(contact?.id),
+      Number(run?.id),
+      run?.started_at,
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_comment_logs (public_id, organization_id, automation_id, automation_name, automation_run_id, automation_run_started_at, contact_id, instagram_media_id, instagram_comment_id, overall_status)
+     VALUES ($1, $2, $3, 'Price reply', $4, $5, $6, '18030000000000001', '17950000000000001', 'waiting')`,
+    [
+      `acl_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(automation?.id),
+      Number(run?.id),
+      run?.started_at,
+      Number(contact?.id),
+    ],
+  );
+  // One comment and one mention of the account by the contact (feat-instagram-engage R1, R2).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_comments (public_id, organization_id, channel_account_id, instagram_media_id, instagram_comment_id, contact_id, commented_at)
+     VALUES ($1, $2, $3, '18030000000000001', '17950000000000002', $4, now())`,
+    [
+      `igco_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      Number(contact?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_mentions (public_id, organization_id, channel_account_id, source, instagram_media_id, contact_id, mentioned_at)
+     VALUES ($1, $2, $3, 'caption', '18030000000000009', $4, now())`,
+    [
+      `igmn_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+      Number(contact?.id),
+    ],
+  );
+  // One day-count row of the account (feat-instagram-insights R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_analytics_day_counts (organization_id, channel_account_id, day_date, slot, dms_sent)
+     VALUES ($1, $2, current_date, 0, 1)`,
+    [organization.id, Number(channelAccount?.id)],
+  );
+  // One outcome count of the automation (feat-automation-health R1).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.automation_outcome_day_counts (organization_id, channel_account_id, automation_id, day_date, outcome, reason, slot, count)
+     VALUES ($1, $2, $3, current_date, 'triggered', '', 0, 1)`,
+    [organization.id, Number(channelAccount?.id), Number(automation?.id)],
+  );
+  // One problem of the automation (feat-automation-health R2).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.health_problems (public_id, organization_id, subject, kind, automation_id, channel_account_id)
+     VALUES ($1, $2, 'automation', 'delivery_failing', $3, $4)`,
+    [
+      `hlpr_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(automation?.id),
+      Number(channelAccount?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.health_problems (public_id, organization_id, subject, kind, channel_connection_id)
+     SELECT $1, $2, 'channel_connection', 'token_expiring', ca.channel_connection_id
+     FROM app.channel_accounts ca WHERE ca.id = $3 AND ca.channel_connection_id IS NOT NULL`,
+    [
+      `hlpr_c${String(organization.id).padStart(20, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
+  );
+  // One account snapshot and one ended story of the account (feat-instagram-insights R2, R3).
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_insight_snapshots (public_id, organization_id, channel_account_id, subject, snapshot_date)
+     VALUES ($1, $2, $3, 'account', current_date)`,
+    [
+      `igis_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
+  );
+  await operatorQuery.unsafe(
+    `INSERT INTO app.instagram_story_insights (public_id, organization_id, channel_account_id, instagram_story_id, received_at)
+     VALUES ($1, $2, $3, '18030000000000011', now())`,
+    [
+      `igsi_${String(organization.id).padStart(21, '0')}`,
+      organization.id,
+      Number(channelAccount?.id),
+    ],
   );
   return { id: organization.id };
 }
@@ -140,7 +752,9 @@ describe('Integration: tenant composite foreign keys (B2-5)', () => {
                c.confdeltype::text AS delete_action,
                c.convalidated AS is_validated
           FROM pg_constraint c
-         WHERE c.contype = 'f' AND c.conname = ANY($1)
+         -- A partitioned table's parts carry a copy of its foreign key under the same name; the
+         -- parent's (conparentid = 0) is the one declared.
+         WHERE c.contype = 'f' AND c.conname = ANY($1) AND c.conparentid = 0
         `,
         [CONVERSIONS.map((conversion) => conversion.constraint)],
       ),
@@ -179,6 +793,49 @@ describe('Integration: tenant composite foreign keys (B2-5)', () => {
       ),
     );
     expect(singleColumn.map((row) => row.constraint_name)).toEqual([]);
+  });
+
+  it('names a run by (organization_id, id, started_at) from its run events, open keys and messages (AU36, AU37, SN17)', async () => {
+    const rows = rowsOf<{ constraint_name: string; child_columns: string; parent_columns: string }>(
+      await operatorQuery.unsafe(
+        `
+        SELECT c.conname AS constraint_name,
+               (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                  FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS child_columns,
+               (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                  FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum) AS parent_columns
+          FROM pg_constraint c
+         WHERE c.contype = 'f' AND c.conparentid = 0 AND c.conname = ANY($1)
+         ORDER BY c.conname
+        `,
+        [
+          [
+            'automation_run_events_automation_run_fk',
+            'automation_run_open_keys_automation_run_fk',
+            'instagram_outgoing_messages_automation_run_fk',
+          ],
+        ],
+      ),
+    );
+    expect(rows).toEqual([
+      {
+        constraint_name: 'automation_run_events_automation_run_fk',
+        child_columns: 'organization_id,automation_run_id,automation_run_started_at',
+        parent_columns: 'organization_id,id,started_at',
+      },
+      {
+        constraint_name: 'automation_run_open_keys_automation_run_fk',
+        child_columns: 'organization_id,automation_run_id,automation_run_started_at',
+        parent_columns: 'organization_id,id,started_at',
+      },
+      {
+        constraint_name: 'instagram_outgoing_messages_automation_run_fk',
+        child_columns: 'organization_id,automation_run_id,automation_run_started_at',
+        parent_columns: 'organization_id,id,started_at',
+      },
+    ]);
   });
 
   it.each(

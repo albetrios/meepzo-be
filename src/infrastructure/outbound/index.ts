@@ -6,7 +6,10 @@ export {
 } from '@/infrastructure/outbound/outbound-call.js';
 export {
   outboundFetch,
+  outboundFetchBytes,
   outboundFetchJson,
+  outboundFetchJsonWithHeaders,
+  type OutboundJsonAnswer,
   buildOutboundFetchOptions,
   type OutboundFetchOptions,
   type OutboundFetchImplementation,

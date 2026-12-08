@@ -1,23 +1,50 @@
 import type Stripe from 'stripe';
 import { retrieveStripeSubscriptionSnapshot } from '@/infrastructure/payment/stripe.client.js';
-import type { StripeSubscriptionOrderingState } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 import type { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import {
   createWorkerSubscriptionRepository,
   INACTIVE_SUBSCRIPTION_STATUSES,
 } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
 import type { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
+import type { EntitlementService } from '@/domains/billing/sub-domains/entitlement/entitlement.service.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
+import { env } from '@/shared/config/env.config.js';
+import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
+import { notifyOrganizationKind } from '@/domains/notify/sub-domains/notification/notification-notice.service.js';
+import { BILLING_FRONTEND_PATH } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.constants.js';
 import type { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.repository.js';
 import type {
   StripeWebhookIngressResult,
   StripeWebhookEventRepository,
 } from './stripe-webhook-event.repository.js';
 import { enqueueStripeWebhook } from './queues/stripe-webhook.queue.js';
-import { runStripeWebhookHandlerWithOrganizationContext } from './stripe-webhook-organization.util.js';
-import { SUBSCRIPTION_EVENT } from '@/domains/billing/sub-domains/subscription/events/subscription.events.js';
+import {
+  runStripeWebhookHandlerWithOrganizationContext,
+  stripeWebhookOrganizationScope,
+} from './stripe-webhook-organization.util.js';
+import {
+  PLAN_STATE_CHANGE,
+  SUBSCRIPTION_EVENT,
+} from '@/domains/billing/sub-domains/subscription/events/subscription.events.js';
+import type {
+  PlanAccess,
+  StripeSubscriptionOrderingState,
+  StripeSubscriptionPriorState,
+} from '@/domains/billing/sub-domains/subscription/subscription.types.js';
+import {
+  CLEARED_SCHEDULED_CHANGE,
+  decideChangePlanDirection,
+} from '@/domains/billing/sub-domains/subscription/subscription-plan-change.util.js';
+import { isPaidPlan } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  DUNNING_STATUSES,
+  decideEndedPlanChange,
+  decideSyncedPlanChange,
+  isLiveSubscriptionStatus,
+  isScheduledMoveApplied,
+} from './stripe-webhook-plan-state.util.js';
 import {
   StripeWebhookEventAbandonedError,
   StripeWebhookPermanentError,
@@ -31,6 +58,15 @@ import {
 
 /** Result row type from PlanRepository.findByStripePriceId; threaded through the sec-B9 fallback. */
 type MatchedPlanForCreate = Awaited<ReturnType<PlanRepository['findByStripePriceId']>>;
+
+/** What a plan-state case (routes-final § 8.D BL22) starts from: the live row and the entitlement before. */
+interface PlanStateBefore {
+  previous: StripeSubscriptionPriorState;
+  access: PlanAccess;
+  organizationPublicId: string;
+  /** The Stripe event being applied — the plan-state audit row names it (plan-gating item 12). */
+  stripeEventId: string;
+}
 
 /**
  * Resolves the local `billing_cycle` ('monthly' | 'yearly') for a Stripe price
@@ -88,6 +124,16 @@ function resolveStripeSubscriptionPeriod(subscription: Stripe.Subscription): {
 }
 
 /**
+ * The entitlement read the Stripe webhook uses (change-plan-gates EN7, K3): one `resolve` per
+ * plan-state case, inside the event's organization unit.
+ *
+ * @remarks
+ * Notes: structural, so a test can stub it; billing's `EntitlementService` satisfies it. The webhook
+ * passes its worker-scoped repository as `repositoryOverride`, so the read joins its transaction.
+ */
+export type StripeWebhookEntitlementService = Pick<EntitlementService, 'resolve'>;
+
+/**
  * Processes Stripe webhook events and syncs subscription state.
  * Plans are managed offline via admin panel — subscription lifecycle events only.
  *
@@ -129,6 +175,11 @@ export class StripeWebhookService {
      * — most visible after a customer-service-initiated downgrade.
      */
     private readonly planRepository: PlanRepository,
+    /**
+     * The entitlement module (change-plan-gates EN7, K3): the plan-state cases' "before" read, in the
+     * event's organization unit through `repositoryOverride`.
+     */
+    private readonly entitlementService: StripeWebhookEntitlementService,
   ) {}
 
   /**
@@ -390,6 +441,7 @@ export class StripeWebhookService {
       case 'customer.subscription.updated':
         await this.handleSubscriptionUpdated({
           stripeSubscription: event.data.object,
+          stripeEventId: event.id,
           stripeEventCreatedAt,
           subscriptionRepository,
           eventType: event.type,
@@ -400,6 +452,7 @@ export class StripeWebhookService {
       case 'customer.subscription.deleted':
         await this.handleSubscriptionDeleted({
           stripeSubscription: event.data.object,
+          stripeEventId: event.id,
           stripeEventCreatedAt,
           subscriptionRepository,
         });
@@ -410,14 +463,45 @@ export class StripeWebhookService {
     }
   }
 
+  /**
+   * sec-B7: resolves a Stripe price id to the local plan. When Stripe is the source of truth (an
+   * admin swapped the plan in the Dashboard, or a schedule flipped it), the webhook is the only
+   * signal — so the sync carries `plan_id`. No match leaves the row's plan in place (never nulled —
+   * that would serve "no plan" to every entitlement read) and raises audit-#13's catalog-drift
+   * alert with the offending ids.
+   */
+  private async resolvePlanForStripePrice({
+    stripePriceId,
+    providerSubscriptionId,
+  }: {
+    stripePriceId: string | undefined;
+    providerSubscriptionId: string;
+  }): Promise<MatchedPlanForCreate> {
+    if (!stripePriceId) return null;
+    const matchedPlan = await this.planRepository.findByStripePriceId(stripePriceId);
+    if (!matchedPlan) {
+      logger.warn(
+        { providerSubscriptionId, stripePriceId },
+        'stripe.webhook.plan_id_resolution_miss',
+      );
+      captureMessage({
+        message: 'stripe.webhook.plan_id_resolution_miss',
+        options: { level: 'warning', extra: { providerSubscriptionId, stripePriceId } },
+      });
+    }
+    return matchedPlan;
+  }
+
   private async handleSubscriptionUpdated({
     stripeSubscription,
+    stripeEventId,
     stripeEventCreatedAt,
     subscriptionRepository,
     eventType,
     reconciliation,
   }: {
     stripeSubscription: Stripe.Subscription;
+    stripeEventId: string;
     stripeEventCreatedAt: Date;
     subscriptionRepository: SubscriptionRepository;
     eventType: 'customer.subscription.created' | 'customer.subscription.updated';
@@ -449,54 +533,30 @@ export class StripeWebhookService {
         ? firstItem.quantity
         : undefined;
 
-    /**
-     * sec-B7: resolve the Stripe price id → local plan id. When Stripe is the
-     * source of truth (an admin used the Dashboard to swap the plan), the
-     * webhook is the only signal we receive — so the sync MUST include
-     * `plan_id`. Omit it (rather than setting it to `null`) when the lookup
-     * returns no match: a dropped row could mean an unsynced catalog entry,
-     * but silently nulling the column would null every cached entitlement and
-     * effectively downgrade the customer to "no plan". Better to leave the
-     * existing plan_id in place and log the drift — alert tooling already
-     * watches webhook-handler logs.
-     */
+    // sec-B7: the price's plan flows into `plan_id` (see resolvePlanForStripePrice).
     const stripePriceId = firstItem?.price?.id;
-    let resolvedPlanId: number | undefined;
-    // Track the matched plan so the sec-B9 fallback INSERT path can derive
-    // `billing_cycle` from whether the Stripe price id is the monthly or
-    // yearly column on the plan row.
-    let matchedPlanForCreate: MatchedPlanForCreate = null;
-    if (stripePriceId) {
-      const matchedPlan = await this.planRepository.findByStripePriceId(stripePriceId);
-      if (matchedPlan) {
-        resolvedPlanId = matchedPlan.id;
-        matchedPlanForCreate = matchedPlan;
-      } else {
-        // audit-#13: a Stripe price id with no matching local plan means the
-        // plan↔Stripe catalog has drifted (Dashboard price created/changed
-        // without syncing `billing.plans`). The row keeps its existing plan_id
-        // (never nulled), but the drift must be visible — promote it from a bare
-        // log line to a Sentry alert with the offending ids so operators can
-        // reconcile the catalog instead of relying on log scraping.
-        logger.warn(
-          { providerSubscriptionId, stripePriceId },
-          'stripe.webhook.plan_id_resolution_miss',
-        );
-        captureMessage({
-          message: 'stripe.webhook.plan_id_resolution_miss',
-          options: {
-            level: 'warning',
-            extra: { providerSubscriptionId, stripePriceId },
-          },
-        });
-      }
-    }
+    // Track the matched plan so the sec-B9 fallback INSERT path can derive `billing_cycle` from
+    // whether the Stripe price id is the monthly or yearly column on the plan row.
+    const matchedPlanForCreate = await this.resolvePlanForStripePrice({
+      stripePriceId,
+      providerSubscriptionId,
+    });
+    const resolvedPlanId = matchedPlanForCreate?.id;
 
     // The customer-visible state before the sync: the same-second reconciliation can re-apply what
     // an HTTP mutation already wrote (and announced), and that must not emit a second event.
     const previous = await this.subscriptionService.findStripeSubscriptionPublicState({
       providerSubscriptionId,
       repositoryOverride: subscriptionRepository,
+    });
+    // § 8.D BL22 case 3: Stripe's schedule flipped the price to the scheduled plan — the three
+    // schedule columns clear in the same write.
+    const isScheduledMove =
+      previous !== null && isScheduledMoveApplied({ before: previous, resolvedPlanId });
+    const planStateBefore = await this.readPlanStateBefore({
+      stripeEventId,
+      previous,
+      subscriptionRepository,
     });
     const row = await this.subscriptionService.syncFromStripeProviderSubscription({
       provider_subscription_id: providerSubscriptionId,
@@ -514,6 +574,7 @@ export class StripeWebhookService {
         // REQ-4: sync the seat quantity from Stripe so local `subscriptions.seats` (and thus
         // seats_total) stays in lockstep with the provider.
         seats,
+        ...(isScheduledMove ? CLEARED_SCHEDULED_CHANGE : {}),
       }),
       stripe_event_created_at: stripeEventCreatedAt,
       repositoryOverride: subscriptionRepository,
@@ -534,6 +595,15 @@ export class StripeWebhookService {
         status: row.status,
         repositoryOverride: subscriptionRepository,
       });
+      if (planStateBefore) {
+        await this.applySyncedPlanState({
+          planStateBefore,
+          row,
+          isScheduledMove,
+          matchedPlan: matchedPlanForCreate,
+          subscriptionRepository,
+        });
+      }
       logger.info(
         { providerSubscriptionId, status: mappedStatus },
         'stripe.webhook.subscription_synced',
@@ -769,15 +839,25 @@ export class StripeWebhookService {
 
   private async handleSubscriptionDeleted({
     stripeSubscription,
+    stripeEventId,
     stripeEventCreatedAt,
     subscriptionRepository,
   }: {
     stripeSubscription: Stripe.Subscription;
+    stripeEventId: string;
     stripeEventCreatedAt: Date;
     subscriptionRepository: SubscriptionRepository;
   }): Promise<void> {
     const providerSubscriptionId = stripeSubscription.id;
 
+    const planStateBefore = await this.readPlanStateBefore({
+      stripeEventId,
+      previous: await this.subscriptionService.findStripeSubscriptionPublicState({
+        providerSubscriptionId,
+        repositoryOverride: subscriptionRepository,
+      }),
+      subscriptionRepository,
+    });
     const row = await this.subscriptionService.markCanceledByStripeProviderSubscriptionId({
       provider_subscription_id: providerSubscriptionId,
       stripe_event_created_at: stripeEventCreatedAt,
@@ -796,6 +876,9 @@ export class StripeWebhookService {
         status: row.status,
         repositoryOverride: subscriptionRepository,
       });
+      if (planStateBefore) {
+        await this.applyEndedPlanState({ planStateBefore, subscriptionRepository });
+      }
       logger.info({ providerSubscriptionId }, 'stripe.webhook.subscription_canceled');
       return;
     }
@@ -879,6 +962,223 @@ export class StripeWebhookService {
     );
     throw new Error(
       `stripe.webhook.subscription_cancel_local_row_missing:${providerSubscriptionId}`,
+    );
+  }
+
+  /**
+   * What a plan-state case starts from (routes-final § 8.D BL22): the live row before this event's
+   * write and the organization's entitlement then, read in the event's organization unit. `null` —
+   * no case applies — when the row is absent or already terminal.
+   */
+  private async readPlanStateBefore({
+    stripeEventId,
+    previous,
+    subscriptionRepository,
+  }: {
+    stripeEventId: string;
+    previous: StripeSubscriptionPriorState | null;
+    subscriptionRepository: SubscriptionRepository;
+  }): Promise<PlanStateBefore | null> {
+    if (!(previous && isLiveSubscriptionStatus(previous.status))) return null;
+    const organization = await subscriptionRepository.findOrganizationFromCurrentContext();
+    if (!organization) return null;
+    // The entitlement module's one read (K3), inside this event's organization unit (EN7).
+    const { planAccess: access } = await this.entitlementService.resolve({
+      organizationPublicId: organization.public_id,
+      repositoryOverride: subscriptionRepository,
+    });
+    return { previous, access, organizationPublicId: organization.public_id, stripeEventId };
+  }
+
+  /**
+   * § 8.D BL22 cases 1, 2 and 4 — a live row that Stripe ended (`.deleted`, or `.updated` with
+   * status `canceled`).
+   *
+   * @remarks
+   * - **Algorithm:** {@link decideEndedPlanChange}. An unpaid trial end (`trial_ended`) or a scheduled
+   *   move to Free (`moved_down`) inserts the local `ACTIVE` Free row in this commit (the scheduled
+   *   plan, or the catalog's Free plan for a trial) and announces it; a cancelled paid plan
+   *   (`plan_ended`) inserts nothing. After the commit, `PLAN_STATE_CHANGED` with the row's kept
+   *   accounts (`downgrade_keep`) on a move to Free.
+   * - **Failure modes:** a catalog with no Free plan skips the insert with an alert (the trial then
+   *   ends as a cancelled plan would); a live row the organization already holds keeps it (no insert).
+   * - **Side effects:** at most one subscription row, `subscription.created` for it, one
+   *   `subscription.plan_state_changed` after commit (only when the entitlement moved).
+   */
+  private async applyEndedPlanState({
+    planStateBefore,
+    subscriptionRepository,
+  }: {
+    planStateBefore: PlanStateBefore;
+    subscriptionRepository: SubscriptionRepository;
+  }): Promise<void> {
+    const { previous } = planStateBefore;
+    const scheduledPlan =
+      previous.scheduled_plan_id === null
+        ? null
+        : await this.planRepository.findById(previous.scheduled_plan_id);
+    const isScheduledPlanFree = scheduledPlan !== null && !isPaidPlan({ plan: scheduledPlan });
+    const change = decideEndedPlanChange({ before: previous, isScheduledPlanFree });
+    if (change !== PLAN_STATE_CHANGE.PLAN_ENDED) {
+      const freePlan =
+        isScheduledPlanFree && change === PLAN_STATE_CHANGE.MOVED_DOWN
+          ? scheduledPlan
+          : await this.planRepository.findFreePlan();
+      await this.insertLocalFreeRow({ freePlanId: freePlan?.id, subscriptionRepository });
+    }
+    await this.subscriptionService.emitPlanStateChangedAfterCommit({
+      organizationPublicId: planStateBefore.organizationPublicId,
+      change,
+      previous: planStateBefore.access,
+      systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
+      keptChannelAccountPublicIds:
+        change === PLAN_STATE_CHANGE.PLAN_ENDED ? null : previous.downgrade_keep,
+    });
+  }
+
+  /** The local Free row of an unpaid trial end or a move to Free, announced in the same commit. */
+  private async insertLocalFreeRow({
+    freePlanId,
+    subscriptionRepository,
+  }: {
+    freePlanId: number | undefined;
+    subscriptionRepository: SubscriptionRepository;
+  }): Promise<void> {
+    if (freePlanId === undefined) {
+      logger.warn({}, 'stripe.webhook.free_plan_missing');
+      captureMessage({
+        message: 'stripe.webhook.free_plan_missing',
+        options: { level: 'warning' },
+      });
+      return;
+    }
+    const freeRow = await this.subscriptionService.insertLocalFreeRowFromStripeWebhookEvent({
+      freePlanId,
+      repositoryOverride: subscriptionRepository,
+    });
+    if (!freeRow) return;
+    await this.subscriptionService.emitSubscriptionEvent({
+      type: SUBSCRIPTION_EVENT.CREATED,
+      subscription: freeRow,
+      repositoryOverride: subscriptionRepository,
+      propagateFailure: true,
+    });
+  }
+
+  /**
+   * § 8.D BL22 cases 3 and 5 — a `.created` / `.updated` sync of a live row: the scheduled move
+   * applied, paid again, paid for the first time, or another plan; a row that the sync ended goes to
+   * {@link applyEndedPlanState}.
+   *
+   * @remarks
+   * - **Algorithm:** {@link decideSyncedPlanChange}; a plan changed outside a schedule is compared on
+   *   the row's cycle with route 103's own rule ({@link decideChangePlanDirection}). After the commit,
+   *   `PLAN_STATE_CHANGED` — with the kept accounts when the scheduled move was applied.
+   * - **Side effects:** one `subscription.plan_state_changed` after commit (only when the entitlement
+   *   moved); a row that just entered dunning tells the billing managers once
+   *   ({@link tellPaymentFailed}, WC-57).
+   */
+  private async applySyncedPlanState({
+    planStateBefore,
+    row,
+    isScheduledMove,
+    matchedPlan,
+    subscriptionRepository,
+  }: {
+    planStateBefore: PlanStateBefore;
+    row: {
+      public_id: string;
+      status: string;
+      plan_id: number;
+      billing_cycle: string;
+      current_period_end: Date;
+    };
+    isScheduledMove: boolean;
+    matchedPlan: MatchedPlanForCreate;
+    subscriptionRepository: SubscriptionRepository;
+  }): Promise<void> {
+    if (!isLiveSubscriptionStatus(row.status)) {
+      await this.applyEndedPlanState({ planStateBefore, subscriptionRepository });
+      return;
+    }
+    const { previous } = planStateBefore;
+    if (!DUNNING_STATUSES.has(previous.status) && DUNNING_STATUSES.has(row.status)) {
+      await this.tellPaymentFailed({
+        organizationPublicId: planStateBefore.organizationPublicId,
+        row,
+      });
+    }
+    const change = decideSyncedPlanChange({
+      before: previous,
+      after: row,
+      isScheduledMove,
+      isCheaperPlan:
+        !isScheduledMove &&
+        row.plan_id !== previous.plan_id &&
+        (await this.isCheaperPlan({ previousPlanId: previous.plan_id, matchedPlan, row })),
+    });
+    if (change === null) return;
+    await this.subscriptionService.emitPlanStateChangedAfterCommit({
+      organizationPublicId: planStateBefore.organizationPublicId,
+      change,
+      previous: planStateBefore.access,
+      systemActor: { source: 'stripe', stripeEventId: planStateBefore.stripeEventId },
+      keptChannelAccountPublicIds: isScheduledMove ? previous.downgrade_keep : null,
+    });
+  }
+
+  /**
+   * "Payment failed" (feat-instagram-dm-sending WC-57, UN2; P318): a paid row that just entered
+   * dunning tells the billing managers in-app and by email (the `billing` kind, email locked on),
+   * with the grace's last day.
+   *
+   * @remarks
+   * - **Algorithm:** `notifyOrganizationKind` (`billing.payment_failed`) in the event's organization
+   *   unit, keyed `payment-failed:<sub_…>:<period end>` — once per failed period.
+   * - **Failure modes:** propagates (the event's unit rolls back and the job retries; the key keeps
+   *   the retry once).
+   * - **Side effects:** notification and outbox rows.
+   */
+  private async tellPaymentFailed({
+    organizationPublicId,
+    row,
+  }: {
+    organizationPublicId: string;
+    row: { public_id: string; current_period_end: Date };
+  }): Promise<void> {
+    const graceEndsOn = new Date(
+      row.current_period_end.getTime() + env.BILLING_DUNNING_GRACE_DAYS * MILLISECONDS_PER_DAY,
+    )
+      .toISOString()
+      .slice(0, 10);
+    await notifyOrganizationKind({
+      scope: stripeWebhookOrganizationScope(organizationPublicId),
+      type: 'billing.payment_failed',
+      copy: { key: 'billingPaymentFailed', values: { graceEndsOn } },
+      dedupeKey: `payment-failed:${row.public_id}:${String(row.current_period_end.getTime())}`,
+      actionPath: BILLING_FRONTEND_PATH,
+      data: { grace_ends_on: graceEndsOn },
+    });
+  }
+
+  /** Whether Stripe moved the row to a plan cheaper on its own cycle (a Dashboard change). */
+  private async isCheaperPlan({
+    previousPlanId,
+    matchedPlan,
+    row,
+  }: {
+    previousPlanId: number;
+    matchedPlan: MatchedPlanForCreate;
+    row: { billing_cycle: string };
+  }): Promise<boolean> {
+    const previousPlan = await this.planRepository.findById(previousPlanId);
+    if (!(previousPlan && matchedPlan)) return false;
+    return (
+      decideChangePlanDirection({
+        currentPlan: previousPlan,
+        targetPlan: matchedPlan,
+        billingCycle: row.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
+      }) === 'down'
     );
   }
 

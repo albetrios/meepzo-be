@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql as drizzleSql } from 'drizzle-orm';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { sql as drizzleSql } from 'drizzle-orm';
 import {
   EXPECTED_FORCE_RLS_TABLES,
   USER_SCOPED_FORCE_RLS_TABLES,
@@ -53,6 +52,7 @@ const TENANT_CRUD_EXCLUDED_POLICY_SHAPES = new Set([
   'auth.mfa_methods',
   'auth.mfa_recovery_codes',
   'auth.sessions',
+  'auth.trusted_devices',
   'auth.user_bug_reports',
   'auth.user_data_exports',
   'auth.user_notification_preferences',
@@ -60,6 +60,24 @@ const TENANT_CRUD_EXCLUDED_POLICY_SHAPES = new Set([
   'auth.users',
   'auth.verification_tokens',
   'auth.webauthn_credentials',
+  // No `id` column and insert-only (a day-split key table, R16): its isolation is proven in
+  // `instagram-webhook-events-rls.security.test.ts`.
+  'app.instagram_webhook_event_keys',
+  // No `id` column — the open-run key table (feat-instagram-dm-sending § 4.B.3, AU37, R14): its
+  // isolation is proven in `automation-run-rls.security.test.ts`.
+  'app.automation_run_open_keys',
+  // No `id` column — keyed counter rows (feat-instagram-dm-sending § 6.A.3, R18) — and the one
+  // tenantless sending row (P16): their isolation is proven in `instagram-sending-rls.security.test.ts`.
+  'app.instagram_send_day_counts',
+  'app.instagram_send_minute_counts',
+  // No `id` column — keyed counter rows (feat-instagram-insights § 1.3, R1): their isolation is
+  // proven in `instagram-sending-rls.security.test.ts`.
+  'app.instagram_analytics_day_counts',
+  // No `id` column — keyed counter rows (feat-automation-health § 1.3, R1): their isolation is
+  // proven in `instagram-sending-rls.security.test.ts`.
+  'app.automation_outcome_day_counts',
+  'app.message_month_counts',
+  'app.sending_states',
   'billing.plans',
   'billing.stripe_subscription_tombstones',
   'billing.stripe_webhook_events',

@@ -26,6 +26,18 @@ const TENANT_SCOPING_EXEMPT_QUEUE_NAME_PATTERNS = [
   // global-retention context, then ends each in that organization's own context — no per-job
   // tenant payload.
   /membership-invitation-expiry/i,
+  // Launch D8 (routes-final § 3.B AU25): the 7-day wait check reads every organization's long
+  // waiting runs in the global-retention context, then cancels each organization's in its own job
+  // scope — a cron with no per-job tenant payload.
+  /automation-run-wait-expiry/i,
+  // feat-instagram-dm-sending WC-55 (R49): the partition upkeep makes and drops the time parts of
+  // every organization's rows in the maintenance scope `APP_PARTITION_UPKEEP` — a cron over whole
+  // tables, no per-job tenant payload.
+  /app-partition-upkeep/i,
+  // feat-instagram-dm-sending SN6 (R47, R48, R52): the sending repair duties and watches are
+  // repeat jobs named by their duty, with no payload — each reads across organizations in the
+  // global-retention context, then works each organization in its own job scope.
+  /instagram-sending-repair/i,
 ] as const;
 
 function collectWorkerFiles(directory: string, collected: string[] = []): string[] {

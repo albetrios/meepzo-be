@@ -100,7 +100,30 @@ export const GATE_STEPS: readonly GateStep[] = [
   },
 ];
 
-/** The steps `gate` runs, in order. */
-export function stepsFor(gate: GateName): readonly GateStep[] {
-  return GATE_STEPS.filter((step) => step.gates.includes(gate));
+/** `ci:local --selected`'s test step: the tests the change can reach (rules T-1–T-4). */
+export const SELECTED_TESTS_STEP: GateStep = {
+  label: 'Tests by selection',
+  command: ['pnpm', 'test:select', '--run'],
+  gates: ['local'],
+};
+
+/**
+ * The steps `gate` runs, in order. With `selection` (`pnpm ci:local --selected`, the iteration
+ * Close — rules T-2, T-6 of `fix-gate-test-reuse`), the local gate runs {@link SELECTED_TESTS_STEP}
+ * instead of the full suite, and the route success coverage — which reads a full run's
+ * observations — only when the selection is everything.
+ */
+export function stepsFor(
+  gate: GateName,
+  options: { selection?: 'all' | 'selected' | 'none' } = {},
+): readonly GateStep[] {
+  const steps = GATE_STEPS.filter((step) => step.gates.includes(gate));
+  if (gate !== 'local' || options.selection === undefined) return steps;
+  return steps.flatMap((step) => {
+    if (step.command.join(' ') === 'pnpm test') return [SELECTED_TESTS_STEP];
+    if (step.command.join(' ') === 'pnpm validate:route-success-coverage') {
+      return options.selection === 'all' ? [step] : [];
+    }
+    return [step];
+  });
 }

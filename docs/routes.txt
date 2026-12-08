@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 137
+  Total routes: 253
 ================================================================================
 
 Legend:
@@ -9,7 +9,120 @@ Legend:
   ROLE    = Global role required (super_admin, user)
   PERM    = Organization-scoped permission required
   TOKEN   = Credential enforced in-handler (non-JWT bearer token or session cookie)
-  Columns after the path: S = success status · I = idempotency (req | -) · O = organization scope (both | team-only, 422 on personal)
+  Columns after the path: S = success status · I = idempotency (req | -) · O = organization scope (both | team-only: on a personal organization a write answers 422, a read 404 team_organization_required)
+
+================================================================================
+  DOMAIN: APP (/api/v1/app)
+  Routes: 106
+================================================================================
+
+  — Sub Domains —
+  GET    /api/v1/app/analytics/automations/:automation_id         200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/analytics/broadcasts/:broadcast_id           200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/analytics/channel-accounts/:channel_account_id  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/automations                                  200  -    team  PERM: automation:read
+  POST   /api/v1/app/automations                                  200  req  team  PERM: automation:create
+  GET    /api/v1/app/automations/:automation_id                   200  -    team  PERM: automation:read
+  PATCH  /api/v1/app/automations/:automation_id                   200  -    team  PERM: automation:update
+  DELETE /api/v1/app/automations/:automation_id                   204  -    team  PERM: automation:delete
+  POST   /api/v1/app/automations/:automation_id/backfills         200  req  team  PERM: automation:update
+  GET    /api/v1/app/automations/:automation_id/backfills/:automation_backfill_id  200  -    team  PERM: automation:read
+  POST   /api/v1/app/automations/:automation_id/duplicate         200  req  team  PERM: automation:create
+  POST   /api/v1/app/automations/:automation_id/failed-messages/retry  200  req  team  PERM: automation:update
+  GET    /api/v1/app/automations/:automation_id/failed-messages/summary  200  -    team  PERM: automation:read
+  POST   /api/v1/app/automations/:automation_id/go-live           200  -    team  PERM: automation:update
+  GET    /api/v1/app/automations/:automation_id/health            200  -    team  PERM: automation:read
+  POST   /api/v1/app/automations/:automation_id/keyword-test      200  -    team  PERM: automation:read
+  POST   /api/v1/app/automations/:automation_id/pause             200  -    team  PERM: automation:update
+  GET    /api/v1/app/broadcasts                                   200  -    team  PERM: automation:read
+  POST   /api/v1/app/broadcasts                                   200  req  team  PERM: automation:create
+  GET    /api/v1/app/broadcasts/:broadcast_id                     200  -    team  PERM: automation:read
+  PATCH  /api/v1/app/broadcasts/:broadcast_id                     200  -    team  PERM: automation:update
+  DELETE /api/v1/app/broadcasts/:broadcast_id                     204  -    team  PERM: automation:delete
+  POST   /api/v1/app/broadcasts/:broadcast_id/cancel              200  req  team  PERM: automation:update
+  POST   /api/v1/app/broadcasts/:broadcast_id/send                200  req  team  PERM: automation:update
+  GET    /api/v1/app/contact-tags                                 200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts                                     200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:update
+  DELETE /api/v1/app/contacts/:contact_id                         204  -    team  PERM: contact:delete
+  GET    /api/v1/app/contacts/:contact_id/activity                200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts/:contact_id/automation-outcomes     200  -    team  PERM: contact:read
+  POST   /api/v1/app/contacts/:contact_id/failed-messages/retry   200  req  team  PERM: contact:update
+  GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
+  GET    /api/v1/app/contacts/:contact_id/trace                   200  -    team  PERM: contact:read
+  POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
+  GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
+  GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
+  POST   /api/v1/app/saved-replies                                200  req  team  PERM: contact:update
+  GET    /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:update
+  DELETE /api/v1/app/saved-replies/:saved_reply_id                204  -    team  PERM: contact:update
+  GET    /api/v1/app/segments                                     200  -    team  PERM: automation:read
+  POST   /api/v1/app/segments                                     200  req  team  PERM: automation:create
+  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:read
+  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:update
+  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: automation:delete
+  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: automation:read
+  GET    /api/v1/app/social/channel-accounts                      200  -    team  PERM: channel-account:read
+  GET    /api/v1/app/social/channel-accounts/:channel_account_id  200  -    team  PERM: channel-account:read
+  DELETE /api/v1/app/social/channel-accounts/:channel_account_id  204  -    team  PERM: channel-account:manage
+  POST   /api/v1/app/social/channel-accounts/:channel_account_id/activate  200  req  team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-accounts/:channel_account_id/capabilities  200  -    team  PERM: channel-account:read
+  POST   /api/v1/app/social/channel-accounts/:channel_account_id/pause  200  -    team  PERM: channel-account:manage
+  POST   /api/v1/app/social/channel-accounts/:channel_account_id/resume  200  -    team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-connections                   200  -    team  PERM: channel-account:read
+  GET    /api/v1/app/social/channel-connections/:channel_connection_id  200  -    team  PERM: channel-account:read
+  DELETE /api/v1/app/social/channel-connections/:channel_connection_id  204  -    team  PERM: channel-account:manage
+  POST   /api/v1/app/social/channel-connections/:channel_connection_id/accounts  200  req  team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-connections/:channel_connection_id/ad-accounts  200  -    team  PERM: channel-account:read
+  GET    /api/v1/app/social/channel-connections/:channel_connection_id/ads  200  -    team  PERM: channel-account:read
+  POST   /api/v1/app/social/channel-connections/:channel_connection_id/reconnect  200  -    team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-connections/:channel_connection_id/shared-assets  200  -    team  PERM: channel-account:read
+  POST   /api/v1/app/social/channel-connections/:provider/callback  200  req  team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-connections/:provider/connect-options  200  -    team  PERM: channel-account:read
+  POST   /api/v1/app/social/channel-connections/:provider/data-deletion  200  -    both  PUBLIC
+  POST   /api/v1/app/social/channel-connections/:provider/deauthorize  200  -    both  PUBLIC
+  POST   /api/v1/app/social/channel-connections/:provider/start   200  -    team  PERM: channel-account:manage
+  GET    /api/v1/app/social/channel-connections/meta/webhooks/instagram  200  -    both  PUBLIC
+  POST   /api/v1/app/social/channel-connections/meta/webhooks/instagram  200  -    both  PUBLIC
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments  200  -    team  PERM: instagram-account:read
+  DELETE /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id  204  -    team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/automation-outcomes  200  -    team  PERM: instagram-account:read
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/hide  200  -    team  PERM: instagram-comment:manage
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies  200  req  team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/trace  200  -    team  PERM: instagram-account:read
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/unhide  200  -    team  PERM: instagram-comment:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/diagnostics  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/health  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/media/:instagram_media_id  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/insights/stories  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/media  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/mentions  200  -    team  PERM: instagram-account:read
+  POST   /api/v1/app/social/instagram/accounts/:channel_account_id/message-access-checks  200  -    team  PERM: instagram-account:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/sending-status  200  -    team  PERM: instagram-account:read
+  PATCH  /api/v1/app/social/instagram/accounts/:channel_account_id/settings  200  -    team  PERM: instagram-account:manage
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/stories  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/accounts/:channel_account_id/tagged-media  200  -    team  PERM: instagram-account:read
+  GET    /api/v1/app/social/instagram/conversations               200  -    team  PERM: contact:read
+  GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/social/instagram/conversations/:instagram_conversation_id  200  -    team  PERM: contact:update
+  GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  -    team  PERM: contact:read
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages  200  req  team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages/:instagram_conversation_message_id/reactions  200  -    team  PERM: contact:update
+  GET    /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  -    team  PERM: contact:read
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes  200  req  team  PERM: contact:update
+  DELETE /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes/:instagram_conversation_note_id  204  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/read  200  -    team  PERM: contact:read
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/release  200  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/take  200  -    team  PERM: contact:update
+  POST   /api/v1/app/social/instagram/conversations/:instagram_conversation_id/typing  200  -    team  PERM: contact:update
+  GET    /api/v1/app/social/instagram/conversations/changes       200  -    team  PERM: contact:read
+  GET    /api/v1/app/social/instagram/conversations/counts        200  -    team  PERM: contact:read
+  GET    /api/v1/app/social/instagram/webhook-events              200  -    team  PERM: instagram-webhook-event:read
+  GET    /api/v1/app/usage                                        200  -    team  PERM: organization:read
 
 ================================================================================
   DOMAIN: AUDIT (/api/v1/audit)
@@ -20,9 +133,10 @@ Legend:
 
 ================================================================================
   DOMAIN: AUTH (/api/v1/auth)
-  Routes: 33
+  Routes: 35
 ================================================================================
 
+  POST   /api/v1/auth/email/confirm                               200  -    both  PUBLIC
   POST   /api/v1/auth/email/login                                 200  -    both  PUBLIC
   POST   /api/v1/auth/email/send-code                             200  -    both  PUBLIC
   POST   /api/v1/auth/login                                       200  -    both  PUBLIC
@@ -46,6 +160,7 @@ Legend:
   POST   /api/v1/auth/mfa/login                                   200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider                             200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider/callback                    200  -    both  PUBLIC
+  POST   /api/v1/auth/oauth/apple/callback                        303  -    both  PUBLIC
   GET    /api/v1/auth/oauth/providers                             200  -    both  PUBLIC
   POST   /api/v1/auth/password/change                             200  -    both  AUTH
   POST   /api/v1/auth/password/forgot                             200  -    both  PUBLIC
@@ -59,12 +174,18 @@ Legend:
 
 ================================================================================
   DOMAIN: BILLING (/api/v1/billing)
-  Routes: 13
+  Routes: 19
 ================================================================================
 
   — Sub Domains —
+  GET    /api/v1/billing/entitlement-overrides                    200  -    both  ROLE: super_admin
+  POST   /api/v1/billing/entitlement-overrides                    200  -    both  ROLE: super_admin
+  DELETE /api/v1/billing/entitlement-overrides/:entitlement_override_id  204  -    both  ROLE: super_admin
+  GET    /api/v1/billing/entitlements                             200  -    both  PERM: subscription:read
   GET    /api/v1/billing/invoices                                 200  -    both  PERM: subscription:read
   GET    /api/v1/billing/payment-methods                          200  -    both  PERM: subscription:read
+  DELETE /api/v1/billing/payment-methods/:payment_method_id       204  -    team  PERM: subscription:manage
+  POST   /api/v1/billing/payment-methods/:payment_method_id/default  200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/payment-methods/setup                    200  req  team  PERM: subscription:manage
   GET    /api/v1/billing/plans                                    200  -    both  PUBLIC
   GET    /api/v1/billing/plans/:plan_id                           200  -    both  PUBLIC
@@ -108,12 +229,13 @@ Legend:
 
 ================================================================================
   DOMAIN: TENANCY (/api/v1/tenancy)
-  Routes: 43
+  Routes: 44
 ================================================================================
 
   — Sub Domains —
   POST   /api/v1/tenancy/membership-invitations/:membership_invitation_id/accept  200  req  both  AUTH
   POST   /api/v1/tenancy/membership-invitations/:membership_invitation_id/decline  200  req  both  AUTH
+  POST   /api/v1/tenancy/membership-invitations/:membership_invitation_id/preview  200  -    both  PUBLIC
   GET    /api/v1/tenancy/organization                             200  -    both  AUTH
   PATCH  /api/v1/tenancy/organization                             200  -    both  PERM: organization:update
   DELETE /api/v1/tenancy/organization                             204  -    team  PERM: organization:delete
@@ -168,7 +290,7 @@ Legend:
 
 ================================================================================
   DOMAIN: USER (/api/v1/users)
-  Routes: 22
+  Routes: 23
 ================================================================================
 
   GET    /api/v1/users                                            200  -    both  ROLE: super_admin
@@ -185,6 +307,7 @@ Legend:
   POST   /api/v1/users/me/bug-reports                             200  -    both  AUTH
   POST   /api/v1/users/me/data-export                             200  -    both  AUTH
   GET    /api/v1/users/me/data-export/:data_export_id             200  -    both  AUTH
+  POST   /api/v1/users/me/email-confirmation                      200  -    both  AUTH
   GET    /api/v1/users/me/membership-invitations                  200  -    both  AUTH
   GET    /api/v1/users/me/notification-preferences                200  -    both  AUTH
   PUT    /api/v1/users/me/notification-preferences                200  -    both  AUTH
@@ -221,21 +344,40 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 137
-  Public          : 16
-  Authenticated   : 54
-  Role-guarded    : 9
-  Perm-guarded    : 53
+  Total routes    : 253
+  Public          : 23
+  Authenticated   : 55
+  Role-guarded    : 12
+  Perm-guarded    : 158
   Token-guarded   : 5
-  Team-only (O)   : 10
+  Team-only (O)   : 114
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (18) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
   accepts an optional key (24h Redis cache).
 
+    POST /api/v1/app/automations
+    POST /api/v1/app/automations/:automation_id/backfills
+    POST /api/v1/app/automations/:automation_id/duplicate
+    POST /api/v1/app/automations/:automation_id/failed-messages/retry
+    POST /api/v1/app/broadcasts
+    POST /api/v1/app/broadcasts/:broadcast_id/cancel
+    POST /api/v1/app/broadcasts/:broadcast_id/send
+    POST /api/v1/app/contacts/:contact_id/failed-messages/retry
+    POST /api/v1/app/contacts/bulk-actions
+    POST /api/v1/app/saved-replies
+    POST /api/v1/app/segments
+    POST /api/v1/app/segments/audience-count
+    POST /api/v1/app/social/channel-accounts/:channel_account_id/activate
+    POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts
+    POST /api/v1/app/social/channel-connections/:provider/callback
+    POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies
+    POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/messages
+    POST /api/v1/app/social/instagram/conversations/:instagram_conversation_id/notes
+    POST /api/v1/billing/payment-methods/:payment_method_id/default
     POST /api/v1/billing/payment-methods/setup
     POST /api/v1/billing/subscriptions
     POST /api/v1/billing/subscriptions/:subscription_id/cancel
@@ -279,6 +421,13 @@ Legend:
 
   Upload:
     upload:manage
+
+  App:
+    automation:create             automation:delete             automation:read
+    automation:update             channel-account:manage        channel-account:read
+    contact:delete                contact:read                  contact:update
+    instagram-account:manage      instagram-account:read        instagram-comment:manage
+    instagram-webhook-event:read
 
   Global Roles:
     super_admin                   user

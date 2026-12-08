@@ -5,6 +5,9 @@ import {
   CircuitBreaker,
   CircuitBreakerOpenError,
 } from '@/infrastructure/resilience/circuit-breaker.js';
+import { captureMessage } from '@/infrastructure/observability/sentry/sentry.js';
+
+vi.mock('@/infrastructure/observability/sentry/sentry.js', () => ({ captureMessage: vi.fn() }));
 
 describe('CircuitBreaker', () => {
   it('should open after failure threshold and fail fast (in-memory fallback)', async () => {
@@ -117,5 +120,43 @@ describe('CircuitBreaker', () => {
     await expect(circuit.execute(async () => Promise.resolve('ok'))).rejects.toBeInstanceOf(
       CircuitBreakerOpenError,
     );
+  });
+  it('reports a local fallback at most once a minute per circuit, with the count since (F34)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-28T10:00:00.000Z'));
+      vi.mocked(captureMessage).mockClear();
+      const redis = {
+        defineCommand: vi.fn(),
+        get: vi.fn(async () => null),
+        circuitMutate: vi.fn(async () => {
+          throw new Error('redis_unavailable');
+        }),
+      } as unknown as Redis;
+      const circuit = new CircuitBreaker({
+        name: `fallback-report-${randomUUID()}`,
+        redis,
+        failureThreshold: 1_000,
+        resetTimeoutMs: 60_000,
+      });
+      const failOnce = () =>
+        expect(circuit.execute(async () => Promise.reject(new Error('upstream')))).rejects.toThrow(
+          'upstream',
+        );
+      const fallbackReports = () =>
+        vi
+          .mocked(captureMessage)
+          .mock.calls.filter(([report]) => report.message.includes('fell back to local state'));
+
+      for (let call = 0; call < 50; call += 1) await failOnce();
+      expect(fallbackReports()).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-11-28T10:01:00.001Z'));
+      await failOnce();
+      expect(fallbackReports()).toHaveLength(2);
+      expect(fallbackReports()[1]?.[0].options?.extra).toMatchObject({ fallbackCount: 50 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

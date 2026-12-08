@@ -11,6 +11,1113 @@ src/
     │   └── register-event-handlers.ts
     └── core.overview.md
 ├── domains/
+    ├── app/
+    │   ├── __tests__/
+    │   │   ├── e2e/
+    │   │   │   ├── automation-health-flow.e2e.test.ts
+    │   │   │   ├── instagram-acceptance-gaps.e2e.test.ts
+    │   │   │   ├── instagram-acceptance-gaps.helper.ts
+    │   │   │   ├── instagram-broadcast-flow.e2e.test.ts
+    │   │   │   ├── instagram-broadcast-flow.helper.ts
+    │   │   │   ├── instagram-broadcast-quick-reply.e2e.test.ts
+    │   │   │   ├── instagram-comment-flow.helper.ts
+    │   │   │   ├── instagram-comment-to-dm.e2e.test.ts
+    │   │   │   ├── instagram-data-deletion-erase-flow.e2e.test.ts
+    │   │   │   ├── instagram-ignored-reason.e2e.test.ts
+    │   │   │   ├── instagram-intake-run.helper.ts
+    │   │   │   ├── instagram-mark-read-reactions.e2e.test.ts
+    │   │   │   ├── instagram-next-post-flow.e2e.test.ts
+    │   │   │   ├── instagram-next-post-flow.helper.ts
+    │   │   │   ├── instagram-other-starts.e2e.test.ts
+    │   │   │   ├── instagram-outage-recovery-flow.e2e.test.ts
+    │   │   │   ├── instagram-retention-erasure.e2e.test.ts
+    │   │   │   ├── instagram-retention-erasure.helper.ts
+    │   │   │   ├── instagram-send-flow.helper.ts
+    │   │   │   ├── instagram-webhook-refused-entry.e2e.test.ts
+    │   │   │   └── never-silent-flow.e2e.test.ts
+    │   │   ├── factories/
+    │   │   │   └── entitlement.factory.ts
+    │   │   ├── integration/
+    │   │   │   └── app-route-smoke.integration.test.ts
+    │   │   └── unit/
+    │   │   │   ├── events/
+    │   │   │       └── worker/
+    │   │   │       │   └── app-partition-upkeep.worker.unit.test.ts
+    │   │   │   ├── app-partition-upkeep.db.unit.test.ts
+    │   │   │   ├── app-partition-upkeep.processor.unit.test.ts
+    │   │   │   ├── app-query-plans.db.unit.test.ts
+    │   │   │   ├── app-sweep-load-seed.db.unit.test.ts
+    │   │   │   ├── app-table-clean-up.db.unit.test.ts
+    │   │   │   ├── app-updated-at.db.unit.test.ts
+    │   │   │   └── app.domain-wiring.unit.test.ts
+    │   ├── seed/
+    │   │   └── index.ts
+    │   ├── sub-domains/
+    │   │   ├── automation/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── automation.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── automation.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── events/
+    │   │   │   │   │       └── worker/
+    │   │   │   │   │       │   └── automation-tombstone-retention.worker.unit.test.ts
+    │   │   │   │   │   ├── automation-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── automation-test.service.unit.test.ts
+    │   │   │   │   │   ├── automation-tombstone-retention.processor.db.unit.test.ts
+    │   │   │   │   │   ├── automation.repository.db.unit.test.ts
+    │   │   │   │   │   ├── automation.serializer.unit.test.ts
+    │   │   │   │   │   ├── automation.service.unit.test.ts
+    │   │   │   │   │   └── automation.validator.unit.test.ts
+    │   │   │   ├── automation-backfill/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── automation-backfill.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── automation-backfill.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── automation-backfill-read.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-backfill.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── automation-backfill.service.unit.test.ts
+    │   │   │   │   │   │   └── automation-backfill.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── automation-backfill.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── automation-backfill-watch.constants.ts
+    │   │   │   │   │   └── automation-backfill-watch.processor.ts
+    │   │   │   │   ├── automation-backfill.constants.ts
+    │   │   │   │   ├── automation-backfill.controller.ts
+    │   │   │   │   ├── automation-backfill.dto.ts
+    │   │   │   │   ├── automation-backfill.overview.md
+    │   │   │   │   ├── automation-backfill.repository.ts
+    │   │   │   │   ├── automation-backfill.routes.ts
+    │   │   │   │   ├── automation-backfill.schema.ts
+    │   │   │   │   ├── automation-backfill.serializer.ts
+    │   │   │   │   ├── automation-backfill.service.ts
+    │   │   │   │   ├── automation-backfill.types.ts
+    │   │   │   │   └── automation-backfill.validator.ts
+    │   │   │   ├── automation-run/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   ├── automation-run.factory.ts
+    │   │   │   │   │   │   └── recording-sending-port.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── automation-run.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── events/
+    │   │   │   │   │   │       └── worker/
+    │   │   │   │   │   │       │   └── automation-run-wait-expiry.worker.unit.test.ts
+    │   │   │   │   │   │   ├── automation-comment-log.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-button-payload.util.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-matching.util.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-seed.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-step.util.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-wait-expiry-duty.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-wait-expiry.processor.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run-wait-expiry.processor.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── automation-run.service.db.unit.test.ts
+    │   │   │   │   │   │   └── automation-run.service.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── automation-run.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── automation-run-open-key-repair.processor.ts
+    │   │   │   │   │   ├── automation-run-wait-expiry.constants.ts
+    │   │   │   │   │   ├── automation-run-wait-expiry.processor.ts
+    │   │   │   │   │   └── automation-run-wait-expiry.worker.ts
+    │   │   │   │   ├── automation-comment-log.repository.ts
+    │   │   │   │   ├── automation-comment-log.schema.ts
+    │   │   │   │   ├── automation-run-button-payload.util.ts
+    │   │   │   │   ├── automation-run-event.repository.ts
+    │   │   │   │   ├── automation-run-event.schema.ts
+    │   │   │   │   ├── automation-run-matching.util.ts
+    │   │   │   │   ├── automation-run-open-key.repository.ts
+    │   │   │   │   ├── automation-run-open-key.schema.ts
+    │   │   │   │   ├── automation-run-step.util.ts
+    │   │   │   │   ├── automation-run.constants.ts
+    │   │   │   │   ├── automation-run.overview.md
+    │   │   │   │   ├── automation-run.repository.ts
+    │   │   │   │   ├── automation-run.schema.ts
+    │   │   │   │   ├── automation-run.service.ts
+    │   │   │   │   └── automation-run.types.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── automation.bulk.seed.ts
+    │   │   │   │   ├── automation.faker.ts
+    │   │   │   │   └── index.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── automation-next-post-linking.constants.ts
+    │   │   │   │   ├── automation-next-post-linking.processor.ts
+    │   │   │   │   ├── automation-tombstone-retention.constants.ts
+    │   │   │   │   ├── automation-tombstone-retention.processor.ts
+    │   │   │   │   └── automation-tombstone-retention.worker.ts
+    │   │   │   ├── automation-count.repository.ts
+    │   │   │   ├── automation-count.schema.ts
+    │   │   │   ├── automation-count.service.ts
+    │   │   │   ├── automation-reply-state.repository.ts
+    │   │   │   ├── automation-reply-state.schema.ts
+    │   │   │   ├── automation-reply-state.service.ts
+    │   │   │   ├── automation-steps.dto.ts
+    │   │   │   ├── automation-test.service.ts
+    │   │   │   ├── automation-test.util.ts
+    │   │   │   ├── automation.constants.ts
+    │   │   │   ├── automation.controller.ts
+    │   │   │   ├── automation.dto.ts
+    │   │   │   ├── automation.overview.md
+    │   │   │   ├── automation.repository.ts
+    │   │   │   ├── automation.routes.ts
+    │   │   │   ├── automation.schema.ts
+    │   │   │   ├── automation.serializer.ts
+    │   │   │   ├── automation.service.ts
+    │   │   │   ├── automation.types.ts
+    │   │   │   └── automation.validator.ts
+    │   │   ├── automation-outcome/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── automation-outcome.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── automation-outcome-reasons.policy.unit.test.ts
+    │   │   │   │   │   ├── automation-outcome.repository.db.unit.test.ts
+    │   │   │   │   │   ├── automation-outcome.service.unit.test.ts
+    │   │   │   │   │   └── automation-trace.util.unit.test.ts
+    │   │   │   ├── automation-outcome.constants.ts
+    │   │   │   ├── automation-outcome.overview.md
+    │   │   │   ├── automation-outcome.repository.ts
+    │   │   │   ├── automation-outcome.schema.ts
+    │   │   │   ├── automation-outcome.serializer.ts
+    │   │   │   ├── automation-outcome.service.ts
+    │   │   │   ├── automation-outcome.types.ts
+    │   │   │   ├── automation-trace.service.ts
+    │   │   │   ├── automation-trace.types.ts
+    │   │   │   └── automation-trace.util.ts
+    │   │   ├── broadcast/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── broadcast.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── broadcast-audience-resume.db.unit.test.ts
+    │   │   │   │   │   ├── broadcast-channel-seam.policy.unit.test.ts
+    │   │   │   │   │   ├── broadcast-duties.db.unit.test.ts
+    │   │   │   │   │   ├── broadcast.repository.db.unit.test.ts
+    │   │   │   │   │   ├── broadcast.serializer.unit.test.ts
+    │   │   │   │   │   ├── broadcast.service.unit.test.ts
+    │   │   │   │   │   └── broadcast.validator.unit.test.ts
+    │   │   │   ├── broadcast-recipient/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-audience.processor.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-missing-automation.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-recipient-split.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-recipient.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-recipient.service.db.unit.test.ts
+    │   │   │   │   │   │   └── broadcast-recipient.service.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── broadcast-audience.job.schema.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── broadcast-audience.processor.ts
+    │   │   │   │   ├── broadcast-recipient-button-payload.util.ts
+    │   │   │   │   ├── broadcast-recipient.constants.ts
+    │   │   │   │   ├── broadcast-recipient.overview.md
+    │   │   │   │   ├── broadcast-recipient.repository.ts
+    │   │   │   │   ├── broadcast-recipient.schema.ts
+    │   │   │   │   ├── broadcast-recipient.service.ts
+    │   │   │   │   └── broadcast-recipient.types.ts
+    │   │   │   ├── broadcast-segment/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── broadcast-segment-count-cache.integration.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
+    │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-segment.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment.service.unit.test.ts
+    │   │   │   │   │   │   └── broadcast-segment.validator.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── broadcast-segment-count.job.schema.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── broadcast-segment.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── broadcast-segment-count.processor.ts
+    │   │   │   │   ├── broadcast-segment-count.cache.ts
+    │   │   │   │   ├── broadcast-segment.constants.ts
+    │   │   │   │   ├── broadcast-segment.controller.ts
+    │   │   │   │   ├── broadcast-segment.dto.ts
+    │   │   │   │   ├── broadcast-segment.overview.md
+    │   │   │   │   ├── broadcast-segment.repository.ts
+    │   │   │   │   ├── broadcast-segment.routes.ts
+    │   │   │   │   ├── broadcast-segment.schema.ts
+    │   │   │   │   ├── broadcast-segment.serializer.ts
+    │   │   │   │   ├── broadcast-segment.service.ts
+    │   │   │   │   ├── broadcast-segment.types.ts
+    │   │   │   │   └── broadcast-segment.validator.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── broadcast.bulk.seed.ts
+    │   │   │   │   └── index.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── broadcast-audience-resume.processor.ts
+    │   │   │   │   ├── broadcast-end.processor.ts
+    │   │   │   │   └── broadcast-start.processor.ts
+    │   │   │   ├── broadcast-automation-check.service.ts
+    │   │   │   ├── broadcast.constants.ts
+    │   │   │   ├── broadcast.controller.ts
+    │   │   │   ├── broadcast.dto.ts
+    │   │   │   ├── broadcast.overview.md
+    │   │   │   ├── broadcast.repository.ts
+    │   │   │   ├── broadcast.routes.ts
+    │   │   │   ├── broadcast.schema.ts
+    │   │   │   ├── broadcast.serializer.ts
+    │   │   │   ├── broadcast.service.ts
+    │   │   │   ├── broadcast.types.ts
+    │   │   │   └── broadcast.validator.ts
+    │   │   ├── channel-account/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── channel-account.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── channel-account-capabilities.integration.test.ts
+    │   │   │   │   │   └── channel-account.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── channel-account-capabilities.constants.unit.test.ts
+    │   │   │   │   │   ├── channel-account-feature-check.service.unit.test.ts
+    │   │   │   │   │   ├── channel-account-plan-stop.util.unit.test.ts
+    │   │   │   │   │   ├── channel-account.serializer.unit.test.ts
+    │   │   │   │   │   ├── channel-account.service.unit.test.ts
+    │   │   │   │   │   └── channel-account.validator.unit.test.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── channel-account.bulk.seed.ts
+    │   │   │   │   └── index.ts
+    │   │   │   ├── channel-account-capabilities.constants.ts
+    │   │   │   ├── channel-account-entitlement.util.ts
+    │   │   │   ├── channel-account-error.util.ts
+    │   │   │   ├── channel-account-plan-stop.service.ts
+    │   │   │   ├── channel-account-plan-stop.util.ts
+    │   │   │   ├── channel-account.constants.ts
+    │   │   │   ├── channel-account.controller.ts
+    │   │   │   ├── channel-account.dto.ts
+    │   │   │   ├── channel-account.overview.md
+    │   │   │   ├── channel-account.repository.ts
+    │   │   │   ├── channel-account.routes.ts
+    │   │   │   ├── channel-account.schema.ts
+    │   │   │   ├── channel-account.serializer.ts
+    │   │   │   ├── channel-account.service.ts
+    │   │   │   ├── channel-account.types.ts
+    │   │   │   └── channel-account.validator.ts
+    │   │   ├── channel-connection/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   ├── channel-connection-meta-callback.factory.ts
+    │   │   │   │   │   └── channel-connection.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── channel-connection-ad-picker.integration.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback-verify.integration.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback.integration.test.ts
+    │   │   │   │   │   ├── channel-connection-token-check.integration.test.ts
+    │   │   │   │   │   └── channel-connection.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── channel-connection-error.util.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback-ingress.plugin.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback.serializer.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-meta-callback.service.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-state.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-token-check.processor.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-token-isolation.policy.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-token.service.db.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage-meter.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage.repository.db.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage.service.metered.unit.test.ts
+    │   │   │   │   │   ├── channel-connection-usage.service.unit.test.ts
+    │   │   │   │   │   ├── channel-connection.serializer.unit.test.ts
+    │   │   │   │   │   ├── channel-connection.service.unit.test.ts
+    │   │   │   │   │   └── channel-connection.validator.unit.test.ts
+    │   │   │   ├── channel-connection-meta/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── meta-graph-error.util.unit.test.ts
+    │   │   │   │   │   │   ├── meta-graph-usage.util.unit.test.ts
+    │   │   │   │   │   │   ├── meta-graph.client.unit.test.ts
+    │   │   │   │   │   │   ├── meta-login.unit.test.ts
+    │   │   │   │   │   │   └── meta-signature.unit.test.ts
+    │   │   │   │   ├── channel-connection-meta.overview.md
+    │   │   │   │   ├── meta-graph-error.util.ts
+    │   │   │   │   ├── meta-graph-usage.util.ts
+    │   │   │   │   ├── meta-graph.client.ts
+    │   │   │   │   ├── meta-login.ts
+    │   │   │   │   └── meta-signature.ts
+    │   │   │   ├── queues/
+    │   │   │   │   ├── channel-connection-token-check.job.schema.ts
+    │   │   │   │   └── channel-connection-token-check.queue.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── channel-connection.bulk.seed.ts
+    │   │   │   │   └── index.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── channel-connection-token-check.constants.ts
+    │   │   │   │   ├── channel-connection-token-check.processor.ts
+    │   │   │   │   └── channel-connection-token-check.worker.ts
+    │   │   │   ├── channel-connection-check.constants.ts
+    │   │   │   ├── channel-connection-check.repository.ts
+    │   │   │   ├── channel-connection-check.schema.ts
+    │   │   │   ├── channel-connection-error.util.ts
+    │   │   │   ├── channel-connection-meta-callback-confirmation-code.util.ts
+    │   │   │   ├── channel-connection-meta-callback-ingress.plugin.ts
+    │   │   │   ├── channel-connection-meta-callback.constants.ts
+    │   │   │   ├── channel-connection-meta-callback.controller.ts
+    │   │   │   ├── channel-connection-meta-callback.dto.ts
+    │   │   │   ├── channel-connection-meta-callback.routes.ts
+    │   │   │   ├── channel-connection-meta-callback.serializer.ts
+    │   │   │   ├── channel-connection-meta-callback.service.ts
+    │   │   │   ├── channel-connection-meta-callback.types.ts
+    │   │   │   ├── channel-connection-state.ts
+    │   │   │   ├── channel-connection-token.repository.ts
+    │   │   │   ├── channel-connection-token.schema.ts
+    │   │   │   ├── channel-connection-token.service.ts
+    │   │   │   ├── channel-connection-usage-meter.ts
+    │   │   │   ├── channel-connection-usage.cache.ts
+    │   │   │   ├── channel-connection-usage.repository.ts
+    │   │   │   ├── channel-connection-usage.schema.ts
+    │   │   │   ├── channel-connection-usage.service.ts
+    │   │   │   ├── channel-connection-usage.types.ts
+    │   │   │   ├── channel-connection.constants.ts
+    │   │   │   ├── channel-connection.controller.ts
+    │   │   │   ├── channel-connection.dto.ts
+    │   │   │   ├── channel-connection.overview.md
+    │   │   │   ├── channel-connection.repository.ts
+    │   │   │   ├── channel-connection.routes.ts
+    │   │   │   ├── channel-connection.schema.ts
+    │   │   │   ├── channel-connection.serializer.ts
+    │   │   │   ├── channel-connection.service.ts
+    │   │   │   ├── channel-connection.types.ts
+    │   │   │   └── channel-connection.validator.ts
+    │   │   ├── contact/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── contact.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── contact.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── contact-bulk-action.processor.db.unit.test.ts
+    │   │   │   │   │   ├── contact-channel-neutral.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-chat-window.policy.unit.test.ts
+    │   │   │   │   │   ├── contact-chat-window.util.unit.test.ts
+    │   │   │   │   │   ├── contact-tag-count-fold.db.unit.test.ts
+    │   │   │   │   │   ├── contact.repository.db.unit.test.ts
+    │   │   │   │   │   ├── contact.serializer.unit.test.ts
+    │   │   │   │   │   ├── contact.service.db.unit.test.ts
+    │   │   │   │   │   ├── contact.service.unit.test.ts
+    │   │   │   │   │   └── contact.validator.unit.test.ts
+    │   │   │   ├── contact-bulk-action/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── contact-bulk-action-resume.db.unit.test.ts
+    │   │   │   │   ├── contact-bulk-action.overview.md
+    │   │   │   │   ├── contact-bulk-action.repository.ts
+    │   │   │   │   ├── contact-bulk-action.schema.ts
+    │   │   │   │   └── contact-bulk-action.types.ts
+    │   │   │   ├── contact-tag-event/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-tag-event-pickup.processor.db.unit.test.ts
+    │   │   │   │   │   │   ├── contact-tag-event.service.db.unit.test.ts
+    │   │   │   │   │   │   └── contact-tag-event.service.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── contact-tag-event.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── contact-tag-event-pickup.processor.ts
+    │   │   │   │   ├── contact-tag-event.constants.ts
+    │   │   │   │   ├── contact-tag-event.overview.md
+    │   │   │   │   ├── contact-tag-event.repository.ts
+    │   │   │   │   ├── contact-tag-event.schema.ts
+    │   │   │   │   ├── contact-tag-event.service.ts
+    │   │   │   │   └── contact-tag-event.types.ts
+    │   │   │   ├── queues/
+    │   │   │   │   └── contact-bulk-action.job.schema.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── contact.bulk.seed.ts
+    │   │   │   │   ├── contact.faker.ts
+    │   │   │   │   └── index.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── contact-bulk-action-resume.processor.ts
+    │   │   │   │   ├── contact-bulk-action.processor.ts
+    │   │   │   │   └── contact-tag-count-fold.processor.ts
+    │   │   │   ├── contact-activity.schema.ts
+    │   │   │   ├── contact-chat-window.repository.ts
+    │   │   │   ├── contact-chat-window.util.ts
+    │   │   │   ├── contact-tag-count-delta.schema.ts
+    │   │   │   ├── contact-tag-count.schema.ts
+    │   │   │   ├── contact.constants.ts
+    │   │   │   ├── contact.controller.ts
+    │   │   │   ├── contact.dto.ts
+    │   │   │   ├── contact.overview.md
+    │   │   │   ├── contact.repository.ts
+    │   │   │   ├── contact.routes.ts
+    │   │   │   ├── contact.schema.ts
+    │   │   │   ├── contact.serializer.ts
+    │   │   │   ├── contact.service.ts
+    │   │   │   ├── contact.types.ts
+    │   │   │   └── contact.validator.ts
+    │   │   ├── health-problem/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── health-problem.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── health-evaluation.processor.db.unit.test.ts
+    │   │   │   │   │   ├── health-problem-evaluation.util.unit.test.ts
+    │   │   │   │   │   ├── health-problem.repository.db.unit.test.ts
+    │   │   │   │   │   ├── health-problem.service.db.unit.test.ts
+    │   │   │   │   │   └── health-problem.service.unit.test.ts
+    │   │   │   ├── queues/
+    │   │   │   │   └── health-evaluation.job.schema.ts
+    │   │   │   ├── workers/
+    │   │   │   │   └── health-evaluation.processor.ts
+    │   │   │   ├── health-problem-evaluation.util.ts
+    │   │   │   ├── health-problem.constants.ts
+    │   │   │   ├── health-problem.controller.ts
+    │   │   │   ├── health-problem.dto.ts
+    │   │   │   ├── health-problem.overview.md
+    │   │   │   ├── health-problem.repository.ts
+    │   │   │   ├── health-problem.routes.ts
+    │   │   │   ├── health-problem.schema.ts
+    │   │   │   ├── health-problem.serializer.ts
+    │   │   │   ├── health-problem.service.ts
+    │   │   │   ├── health-problem.types.ts
+    │   │   │   └── health-problem.validator.ts
+    │   │   ├── instagram-account/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── e2e/
+    │   │   │   │   │   ├── instagram-account-connection.e2e.test.ts
+    │   │   │   │   │   └── instagram-messages-webhook-watch.e2e.test.ts
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── instagram-account.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── instagram-account-message-access.integration.test.ts
+    │   │   │   │   │   ├── instagram-account-organization-delete.integration.test.ts
+    │   │   │   │   │   ├── instagram-account.integration.test.ts
+    │   │   │   │   │   └── instagram-reconnect-notice.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── instagram-account-erasure.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-event-health.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-queues.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-routing.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-seed.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-tasks.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-account-webhook-processing.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-account.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-account.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-account.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-messages-webhook-watch.util.unit.test.ts
+    │   │   │   │   │   └── instagram-reconnect-notice.processor.unit.test.ts
+    │   │   │   ├── instagram-account-health/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── instagram-account-diagnostics.integration.test.ts
+    │   │   │   │   │   │   └── instagram-account-health.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   └── instagram-account-health.service.unit.test.ts
+    │   │   │   │   ├── instagram-account-diagnostics.service.ts
+    │   │   │   │   ├── instagram-account-health.controller.ts
+    │   │   │   │   ├── instagram-account-health.dto.ts
+    │   │   │   │   ├── instagram-account-health.overview.md
+    │   │   │   │   ├── instagram-account-health.routes.ts
+    │   │   │   │   ├── instagram-account-health.serializer.ts
+    │   │   │   │   ├── instagram-account-health.service.ts
+    │   │   │   │   ├── instagram-account-health.types.ts
+    │   │   │   │   └── instagram-account-health.validator.ts
+    │   │   │   ├── instagram-account-settings/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── instagram-account-settings.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-account-settings.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-account-settings.controller.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-account-settings.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-account-settings.repository.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-account-settings.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-account-settings.service.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-account-settings.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-account-settings.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── index.ts
+    │   │   │   │   │   └── instagram-account-settings.bulk.seed.ts
+    │   │   │   │   ├── instagram-account-settings.controller.ts
+    │   │   │   │   ├── instagram-account-settings.dto.ts
+    │   │   │   │   ├── instagram-account-settings.overview.md
+    │   │   │   │   ├── instagram-account-settings.repository.ts
+    │   │   │   │   ├── instagram-account-settings.routes.ts
+    │   │   │   │   ├── instagram-account-settings.schema.ts
+    │   │   │   │   ├── instagram-account-settings.serializer.ts
+    │   │   │   │   ├── instagram-account-settings.service.ts
+    │   │   │   │   ├── instagram-account-settings.types.ts
+    │   │   │   │   └── instagram-account-settings.validator.ts
+    │   │   │   ├── instagram-comment/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-comment.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-comment-reply-settle.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-comment.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-comment.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-comment.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-comment.validator.unit.test.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-comment-reply-settle.constants.ts
+    │   │   │   │   │   └── instagram-comment-reply-settle.processor.ts
+    │   │   │   │   ├── instagram-comment.constants.ts
+    │   │   │   │   ├── instagram-comment.controller.ts
+    │   │   │   │   ├── instagram-comment.dto.ts
+    │   │   │   │   ├── instagram-comment.overview.md
+    │   │   │   │   ├── instagram-comment.repository.ts
+    │   │   │   │   ├── instagram-comment.routes.ts
+    │   │   │   │   ├── instagram-comment.schema.ts
+    │   │   │   │   ├── instagram-comment.serializer.ts
+    │   │   │   │   ├── instagram-comment.service.ts
+    │   │   │   │   ├── instagram-comment.types.ts
+    │   │   │   │   └── instagram-comment.validator.ts
+    │   │   │   ├── instagram-insight/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── instagram-insight-snapshot.integration.test.ts
+    │   │   │   │   │   │   └── instagram-insight.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-insight-metrics.policy.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight-range.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight-ranking.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight-snapshot.processor.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-insight.schema.db.unit.test.ts
+    │   │   │   │   │   │   └── instagram-insight.service.unit.test.ts
+    │   │   │   │   ├── instagram-story-insight/
+    │   │   │   │   │   ├── __tests__/
+    │   │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   │   └── instagram-story-insight.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-story-insight.constants.ts
+    │   │   │   │   │   ├── instagram-story-insight.controller.ts
+    │   │   │   │   │   ├── instagram-story-insight.dto.ts
+    │   │   │   │   │   ├── instagram-story-insight.overview.md
+    │   │   │   │   │   ├── instagram-story-insight.repository.ts
+    │   │   │   │   │   ├── instagram-story-insight.routes.ts
+    │   │   │   │   │   ├── instagram-story-insight.schema.ts
+    │   │   │   │   │   ├── instagram-story-insight.serializer.ts
+    │   │   │   │   │   ├── instagram-story-insight.service.ts
+    │   │   │   │   │   ├── instagram-story-insight.types.ts
+    │   │   │   │   │   └── instagram-story-insight.validator.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-insight-snapshot.constants.ts
+    │   │   │   │   │   └── instagram-insight-snapshot.processor.ts
+    │   │   │   │   ├── instagram-insight-range.util.ts
+    │   │   │   │   ├── instagram-insight-ranking.util.ts
+    │   │   │   │   ├── instagram-insight.constants.ts
+    │   │   │   │   ├── instagram-insight.controller.ts
+    │   │   │   │   ├── instagram-insight.dto.ts
+    │   │   │   │   ├── instagram-insight.overview.md
+    │   │   │   │   ├── instagram-insight.repository.ts
+    │   │   │   │   ├── instagram-insight.routes.ts
+    │   │   │   │   ├── instagram-insight.schema.ts
+    │   │   │   │   ├── instagram-insight.serializer.ts
+    │   │   │   │   ├── instagram-insight.service.ts
+    │   │   │   │   ├── instagram-insight.types.ts
+    │   │   │   │   └── instagram-insight.validator.ts
+    │   │   │   ├── instagram-media/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-media.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-media-seed.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-media.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-media.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-media.service.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-media.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-media.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── index.ts
+    │   │   │   │   │   ├── instagram-media.bulk.seed.ts
+    │   │   │   │   │   └── instagram-media.faker.ts
+    │   │   │   │   ├── instagram-media.constants.ts
+    │   │   │   │   ├── instagram-media.controller.ts
+    │   │   │   │   ├── instagram-media.dto.ts
+    │   │   │   │   ├── instagram-media.overview.md
+    │   │   │   │   ├── instagram-media.repository.ts
+    │   │   │   │   ├── instagram-media.routes.ts
+    │   │   │   │   ├── instagram-media.schema.ts
+    │   │   │   │   ├── instagram-media.serializer.ts
+    │   │   │   │   ├── instagram-media.service.ts
+    │   │   │   │   ├── instagram-media.types.ts
+    │   │   │   │   └── instagram-media.validator.ts
+    │   │   │   ├── instagram-mention/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-mention.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-mention-text-reread.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-mention.schema.db.unit.test.ts
+    │   │   │   │   │   │   └── instagram-mention.service.unit.test.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   ├── instagram-mention-text-reread.constants.ts
+    │   │   │   │   │   └── instagram-mention-text-reread.processor.ts
+    │   │   │   │   ├── instagram-mention.constants.ts
+    │   │   │   │   ├── instagram-mention.controller.ts
+    │   │   │   │   ├── instagram-mention.dto.ts
+    │   │   │   │   ├── instagram-mention.overview.md
+    │   │   │   │   ├── instagram-mention.repository.ts
+    │   │   │   │   ├── instagram-mention.routes.ts
+    │   │   │   │   ├── instagram-mention.schema.ts
+    │   │   │   │   ├── instagram-mention.serializer.ts
+    │   │   │   │   ├── instagram-mention.service.ts
+    │   │   │   │   ├── instagram-mention.types.ts
+    │   │   │   │   └── instagram-mention.validator.ts
+    │   │   │   ├── queues/
+    │   │   │   │   ├── instagram-account-tasks.queue.ts
+    │   │   │   │   ├── instagram-reconnect-notice.job.schema.ts
+    │   │   │   │   └── instagram-reconnect-notice.queue.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── index.ts
+    │   │   │   │   ├── instagram-account.bulk.seed.ts
+    │   │   │   │   └── instagram-account.faker.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-account-tasks.processor.ts
+    │   │   │   │   ├── instagram-reconnect-notice.processor.ts
+    │   │   │   │   └── instagram-reconnect-notice.worker.ts
+    │   │   │   ├── instagram-account-erasure.service.ts
+    │   │   │   ├── instagram-account-error.util.ts
+    │   │   │   ├── instagram-account-extension.service.ts
+    │   │   │   ├── instagram-account-message-access.service.ts
+    │   │   │   ├── instagram-account.constants.ts
+    │   │   │   ├── instagram-account.controller.ts
+    │   │   │   ├── instagram-account.overview.md
+    │   │   │   ├── instagram-account.repository.ts
+    │   │   │   ├── instagram-account.routes.ts
+    │   │   │   ├── instagram-account.schema.ts
+    │   │   │   ├── instagram-account.serializer.ts
+    │   │   │   ├── instagram-account.service.ts
+    │   │   │   ├── instagram-account.types.ts
+    │   │   │   └── instagram-messages-webhook-watch.util.ts
+    │   │   ├── instagram-analytics/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── instagram-analytics.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── instagram-analytics-fill.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-analytics.service.unit.test.ts
+    │   │   │   │   │   └── instagram-analytics.validator.unit.test.ts
+    │   │   │   ├── queues/
+    │   │   │   │   └── instagram-analytics-fill.job.schema.ts
+    │   │   │   ├── workers/
+    │   │   │   │   └── instagram-analytics-fill.processor.ts
+    │   │   │   ├── instagram-analytics.constants.ts
+    │   │   │   ├── instagram-analytics.controller.ts
+    │   │   │   ├── instagram-analytics.dto.ts
+    │   │   │   ├── instagram-analytics.overview.md
+    │   │   │   ├── instagram-analytics.repository.ts
+    │   │   │   ├── instagram-analytics.routes.ts
+    │   │   │   ├── instagram-analytics.schema.ts
+    │   │   │   ├── instagram-analytics.serializer.ts
+    │   │   │   ├── instagram-analytics.service.ts
+    │   │   │   ├── instagram-analytics.types.ts
+    │   │   │   └── instagram-analytics.validator.ts
+    │   │   ├── instagram-conversation/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   └── instagram-conversation.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── instagram-conversation.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── instagram-conversation-erasure.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-erasure.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-log-redaction.policy.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-notice.repository.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-notice.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation-upkeep.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.schema.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-conversation.service.unit.test.ts
+    │   │   │   │   │   └── instagram-conversation.validator.unit.test.ts
+    │   │   │   ├── instagram-conversation-message/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-conversation-message.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-conversation-message-change.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message-file-copy.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.service.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-message.validator.unit.test.ts
+    │   │   │   │   │   │   └── instagram-inbound-file.util.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── instagram-inbound-file-copy.job.schema.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── instagram-inbound-file-copy.processor.ts
+    │   │   │   │   ├── instagram-conversation-message.constants.ts
+    │   │   │   │   ├── instagram-conversation-message.controller.ts
+    │   │   │   │   ├── instagram-conversation-message.dto.ts
+    │   │   │   │   ├── instagram-conversation-message.overview.md
+    │   │   │   │   ├── instagram-conversation-message.repository.ts
+    │   │   │   │   ├── instagram-conversation-message.routes.ts
+    │   │   │   │   ├── instagram-conversation-message.schema.ts
+    │   │   │   │   ├── instagram-conversation-message.serializer.ts
+    │   │   │   │   ├── instagram-conversation-message.service.ts
+    │   │   │   │   ├── instagram-conversation-message.types.ts
+    │   │   │   │   ├── instagram-conversation-message.util.ts
+    │   │   │   │   ├── instagram-conversation-message.validator.ts
+    │   │   │   │   └── instagram-inbound-file.util.ts
+    │   │   │   ├── instagram-conversation-note/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-conversation-note.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-conversation-note.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-note.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-conversation-note.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-conversation-note.validator.unit.test.ts
+    │   │   │   │   ├── instagram-conversation-note.constants.ts
+    │   │   │   │   ├── instagram-conversation-note.controller.ts
+    │   │   │   │   ├── instagram-conversation-note.dto.ts
+    │   │   │   │   ├── instagram-conversation-note.overview.md
+    │   │   │   │   ├── instagram-conversation-note.repository.ts
+    │   │   │   │   ├── instagram-conversation-note.routes.ts
+    │   │   │   │   ├── instagram-conversation-note.schema.ts
+    │   │   │   │   ├── instagram-conversation-note.serializer.ts
+    │   │   │   │   ├── instagram-conversation-note.service.ts
+    │   │   │   │   ├── instagram-conversation-note.types.ts
+    │   │   │   │   └── instagram-conversation-note.validator.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-conversation-upkeep.processor.ts
+    │   │   │   │   ├── instagram-conversation-window-check.constants.ts
+    │   │   │   │   └── instagram-conversation-window-check.processor.ts
+    │   │   │   ├── instagram-conversation-erasure.repository.ts
+    │   │   │   ├── instagram-conversation-erasure.service.ts
+    │   │   │   ├── instagram-conversation-notice.constants.ts
+    │   │   │   ├── instagram-conversation-notice.repository.ts
+    │   │   │   ├── instagram-conversation-notice.service.ts
+    │   │   │   ├── instagram-conversation-upkeep.repository.ts
+    │   │   │   ├── instagram-conversation.constants.ts
+    │   │   │   ├── instagram-conversation.controller.ts
+    │   │   │   ├── instagram-conversation.dto.ts
+    │   │   │   ├── instagram-conversation.overview.md
+    │   │   │   ├── instagram-conversation.repository.ts
+    │   │   │   ├── instagram-conversation.routes.ts
+    │   │   │   ├── instagram-conversation.schema.ts
+    │   │   │   ├── instagram-conversation.serializer.ts
+    │   │   │   ├── instagram-conversation.service.ts
+    │   │   │   ├── instagram-conversation.types.ts
+    │   │   │   └── instagram-conversation.validator.ts
+    │   │   ├── instagram-sending/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── e2e/
+    │   │   │   │   │   ├── instagram-month-limit.e2e.test.ts
+    │   │   │   │   │   └── instagram-reconnect-flow.e2e.test.ts
+    │   │   │   │   ├── factories/
+    │   │   │   │   │   ├── instagram-lane-harness.factory.ts
+    │   │   │   │   │   └── instagram-sending.factory.ts
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── instagram-plan-change.integration.test.ts
+    │   │   │   │   │   ├── instagram-send-gate-one.integration.test.ts
+    │   │   │   │   │   ├── instagram-sending-notices.integration.test.ts
+    │   │   │   │   │   └── instagram-sending.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── events/
+    │   │   │   │   │       ├── worker/
+    │   │   │   │   │       │   ├── instagram-database-tasks.worker.unit.test.ts
+    │   │   │   │   │       │   └── instagram-sending-repair.worker.unit.test.ts
+    │   │   │   │   │       └── instagram-plan-change.event-handlers.unit.test.ts
+    │   │   │   │   │   ├── instagram-attachment-upload.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-broadcast-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-canary.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-follow-ask-profile-link.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
+    │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-access.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-core.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-error.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-estimate.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-fast.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.held-wake.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.idle-wake.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-lane.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-pace.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-slow.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-send-ticket.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending-repair.month-wake-period.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending-repair.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending-watch.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending.constants.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending.serializer.unit.test.ts
+    │   │   │   │   │   ├── instagram-sending.service.unit.test.ts
+    │   │   │   │   │   ├── instagram-slow-lane.service.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-tasks.processor.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.cache.settle.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.month-edge.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.period.db.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.service.period.unit.test.ts
+    │   │   │   │   │   ├── message-month-count.trial-conversion.db.unit.test.ts
+    │   │   │   │   │   ├── sending-state.all-accounts-test.db.unit.test.ts
+    │   │   │   │   │   ├── sending-state.clock.unit.test.ts
+    │   │   │   │   │   ├── sending-state.decide.unit.test.ts
+    │   │   │   │   │   └── sending-state.service.db.unit.test.ts
+    │   │   │   ├── events/
+    │   │   │   │   └── instagram-plan-change.event-handlers.ts
+    │   │   │   ├── instagram-attachment/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-attachment.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-attachment.service.db.unit.test.ts
+    │   │   │   │   │   │   └── instagram-attachment.service.unit.test.ts
+    │   │   │   │   ├── instagram-attachment.overview.md
+    │   │   │   │   ├── instagram-attachment.repository.ts
+    │   │   │   │   ├── instagram-attachment.schema.ts
+    │   │   │   │   ├── instagram-attachment.service.ts
+    │   │   │   │   └── instagram-attachment.types.ts
+    │   │   │   ├── instagram-outgoing-message/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── instagram-outgoing-message.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── instagram-outgoing-message.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-outgoing-message-compose.util.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.port-contract.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.proved-sent.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.service.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.service.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-outgoing-message.util.unit.test.ts
+    │   │   │   │   │   │   └── instagram-send-facts.schema.db.unit.test.ts
+    │   │   │   │   ├── instagram-outgoing-message-compose.util.ts
+    │   │   │   │   ├── instagram-outgoing-message.constants.ts
+    │   │   │   │   ├── instagram-outgoing-message.overview.md
+    │   │   │   │   ├── instagram-outgoing-message.repository.ts
+    │   │   │   │   ├── instagram-outgoing-message.schema.ts
+    │   │   │   │   ├── instagram-outgoing-message.service.ts
+    │   │   │   │   ├── instagram-outgoing-message.types.ts
+    │   │   │   │   ├── instagram-outgoing-message.util.ts
+    │   │   │   │   ├── instagram-send-attempt.repository.ts
+    │   │   │   │   ├── instagram-send-attempt.schema.ts
+    │   │   │   │   ├── instagram-unmatched-echo.repository.ts
+    │   │   │   │   └── instagram-unmatched-echo.schema.ts
+    │   │   │   ├── queues/
+    │   │   │   │   ├── instagram-attachment-upload.job.schema.ts
+    │   │   │   │   ├── instagram-database-tasks.job.schema.ts
+    │   │   │   │   ├── instagram-database-tasks.queue.ts
+    │   │   │   │   ├── instagram-plan-change.job.schema.ts
+    │   │   │   │   ├── instagram-retry-failed.job.schema.ts
+    │   │   │   │   ├── instagram-send-fast.job.schema.ts
+    │   │   │   │   ├── instagram-send-fast.queue.ts
+    │   │   │   │   ├── instagram-send-slow.job.schema.ts
+    │   │   │   │   ├── instagram-send-slow.queue.ts
+    │   │   │   │   ├── instagram-tasks.job.schema.ts
+    │   │   │   │   └── instagram-tasks.queue.ts
+    │   │   │   ├── seed/
+    │   │   │   │   ├── index.ts
+    │   │   │   │   └── instagram-sending.bulk.seed.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-attachment-upload.processor.ts
+    │   │   │   │   ├── instagram-database-tasks.worker.ts
+    │   │   │   │   ├── instagram-owner-problem-email.constants.ts
+    │   │   │   │   ├── instagram-owner-problem-email.processor.ts
+    │   │   │   │   ├── instagram-plan-change.processor.ts
+    │   │   │   │   ├── instagram-retry-failed.processor.ts
+    │   │   │   │   ├── instagram-send-fast.processor.ts
+    │   │   │   │   ├── instagram-send-fast.worker.ts
+    │   │   │   │   ├── instagram-send-repair-duties.processor.ts
+    │   │   │   │   ├── instagram-send-slow.processor.ts
+    │   │   │   │   ├── instagram-send-slow.worker.ts
+    │   │   │   │   ├── instagram-send-ticket.processor.ts
+    │   │   │   │   ├── instagram-sending-repair.constants.ts
+    │   │   │   │   ├── instagram-sending-repair.processor.ts
+    │   │   │   │   ├── instagram-sending-repair.worker.ts
+    │   │   │   │   ├── instagram-sending-watch.constants.ts
+    │   │   │   │   ├── instagram-sending-watch.processor.ts
+    │   │   │   │   ├── instagram-tasks.processor.ts
+    │   │   │   │   ├── instagram-tasks.worker.ts
+    │   │   │   │   ├── message-month-notice-check.constants.ts
+    │   │   │   │   └── message-month-notice-check.processor.ts
+    │   │   │   ├── instagram-broadcast-lane.service.ts
+    │   │   │   ├── instagram-canary.repository.ts
+    │   │   │   ├── instagram-canary.service.ts
+    │   │   │   ├── instagram-canary.util.ts
+    │   │   │   ├── instagram-fast-lane.service.ts
+    │   │   │   ├── instagram-reply-lane.service.ts
+    │   │   │   ├── instagram-send-access.service.ts
+    │   │   │   ├── instagram-send-compose.service.ts
+    │   │   │   ├── instagram-send-core.service.ts
+    │   │   │   ├── instagram-send-day-count.repository.ts
+    │   │   │   ├── instagram-send-day-count.schema.ts
+    │   │   │   ├── instagram-send-error.util.ts
+    │   │   │   ├── instagram-send-estimate.util.ts
+    │   │   │   ├── instagram-send-gate.service.ts
+    │   │   │   ├── instagram-send-lane.repository.ts
+    │   │   │   ├── instagram-send-lane.schema.ts
+    │   │   │   ├── instagram-send-lane.service.ts
+    │   │   │   ├── instagram-send-lane.util.ts
+    │   │   │   ├── instagram-send-minute-count.repository.ts
+    │   │   │   ├── instagram-send-minute-count.schema.ts
+    │   │   │   ├── instagram-send-pace.util.ts
+    │   │   │   ├── instagram-send-stop.repository.ts
+    │   │   │   ├── instagram-send-stop.schema.ts
+    │   │   │   ├── instagram-sending-repair.repository.ts
+    │   │   │   ├── instagram-sending-repair.service.ts
+    │   │   │   ├── instagram-sending-watch.repository.ts
+    │   │   │   ├── instagram-sending-watch.service.ts
+    │   │   │   ├── instagram-sending.constants.ts
+    │   │   │   ├── instagram-sending.controller.ts
+    │   │   │   ├── instagram-sending.dto.ts
+    │   │   │   ├── instagram-sending.overview.md
+    │   │   │   ├── instagram-sending.routes.ts
+    │   │   │   ├── instagram-sending.serializer.ts
+    │   │   │   ├── instagram-sending.service.ts
+    │   │   │   ├── instagram-sending.types.ts
+    │   │   │   ├── instagram-slow-lane.service.ts
+    │   │   │   ├── message-month-count.cache.ts
+    │   │   │   ├── message-month-count.repository.ts
+    │   │   │   ├── message-month-count.schema.ts
+    │   │   │   ├── message-month-count.service.ts
+    │   │   │   ├── message-month-notice.service.ts
+    │   │   │   ├── sending-state.repository.ts
+    │   │   │   ├── sending-state.schema.ts
+    │   │   │   └── sending-state.service.ts
+    │   │   ├── instagram-webhook/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── instagram-comment-intake-ageing.integration.test.ts
+    │   │   │   │   │   ├── instagram-webhook-events.integration.test.ts
+    │   │   │   │   │   └── instagram-webhook.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── events/
+    │   │   │   │   │       └── worker/
+    │   │   │   │   │       │   └── instagram-webhook.worker.unit.test.ts
+    │   │   │   │   │   ├── instagram-comment-intake-raise.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-missed-comment-check.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-missed-comment-sweep-duty.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-next-post-linking.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-past-comment-read.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-tag-event-intake.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-conversation-message-change.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-conversation-message.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-event-classifier.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-event-dispatch.util.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-hygiene.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-inbound-seam.policy.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-ingress.plugin.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-intake.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-intake.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-reclaim.processor.db.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook-reclaim.processor.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook.dto.unit.test.ts
+    │   │   │   │   │   ├── instagram-webhook.queue.unit.test.ts
+    │   │   │   │   │   └── instagram-webhook.service.unit.test.ts
+    │   │   │   ├── instagram-webhook-event/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── instagram-webhook-event.factory.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── instagram-webhook-event-payload-masking.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event-seed.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event-store.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.controller.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.schema.db.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.serializer.unit.test.ts
+    │   │   │   │   │   │   ├── instagram-webhook-event.service.unit.test.ts
+    │   │   │   │   │   │   └── instagram-webhook-event.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── index.ts
+    │   │   │   │   │   ├── instagram-webhook-event.bulk.seed.ts
+    │   │   │   │   │   └── instagram-webhook-event.faker.ts
+    │   │   │   │   ├── instagram-webhook-event-key.repository.ts
+    │   │   │   │   ├── instagram-webhook-event-key.schema.ts
+    │   │   │   │   ├── instagram-webhook-event-payload-masking.util.ts
+    │   │   │   │   ├── instagram-webhook-event.constants.ts
+    │   │   │   │   ├── instagram-webhook-event.controller.ts
+    │   │   │   │   ├── instagram-webhook-event.dto.ts
+    │   │   │   │   ├── instagram-webhook-event.overview.md
+    │   │   │   │   ├── instagram-webhook-event.repository.ts
+    │   │   │   │   ├── instagram-webhook-event.routes.ts
+    │   │   │   │   ├── instagram-webhook-event.schema.ts
+    │   │   │   │   ├── instagram-webhook-event.serializer.ts
+    │   │   │   │   ├── instagram-webhook-event.service.ts
+    │   │   │   │   ├── instagram-webhook-event.types.ts
+    │   │   │   │   └── instagram-webhook-event.validator.ts
+    │   │   │   ├── queues/
+    │   │   │   │   ├── instagram-webhook.job.schema.ts
+    │   │   │   │   └── instagram-webhook.queue.ts
+    │   │   │   ├── workers/
+    │   │   │   │   ├── instagram-contact-profile-read.processor.ts
+    │   │   │   │   ├── instagram-missed-comment-check.constants.ts
+    │   │   │   │   ├── instagram-missed-comment-check.processor.ts
+    │   │   │   │   ├── instagram-next-post-linking.processor.ts
+    │   │   │   │   ├── instagram-past-comment-read.processor.ts
+    │   │   │   │   ├── instagram-tag-event-intake.processor.ts
+    │   │   │   │   ├── instagram-webhook-event-replay.processor.ts
+    │   │   │   │   ├── instagram-webhook-intake.processor.ts
+    │   │   │   │   ├── instagram-webhook-payload-clean-up.processor.ts
+    │   │   │   │   ├── instagram-webhook-reclaim.constants.ts
+    │   │   │   │   ├── instagram-webhook-reclaim.processor.ts
+    │   │   │   │   └── instagram-webhook.worker.ts
+    │   │   │   ├── instagram-webhook-conversation-message.util.ts
+    │   │   │   ├── instagram-webhook-error.util.ts
+    │   │   │   ├── instagram-webhook-event-classifier.util.ts
+    │   │   │   ├── instagram-webhook-event-dispatch.util.ts
+    │   │   │   ├── instagram-webhook-ingress.plugin.ts
+    │   │   │   ├── instagram-webhook.constants.ts
+    │   │   │   ├── instagram-webhook.controller.ts
+    │   │   │   ├── instagram-webhook.dto.ts
+    │   │   │   ├── instagram-webhook.overview.md
+    │   │   │   ├── instagram-webhook.routes.ts
+    │   │   │   ├── instagram-webhook.service.ts
+    │   │   │   └── instagram-webhook.types.ts
+    │   │   └── saved-reply/
+    │   │   │   ├── __tests__/
+    │   │   │       ├── factories/
+    │   │   │       │   └── saved-reply.factory.ts
+    │   │   │       ├── integration/
+    │   │   │       │   └── saved-reply.integration.test.ts
+    │   │   │       └── unit/
+    │   │   │       │   ├── saved-reply-placeholder.util.unit.test.ts
+    │   │   │       │   ├── saved-reply.schema.db.unit.test.ts
+    │   │   │       │   ├── saved-reply.serializer.unit.test.ts
+    │   │   │       │   ├── saved-reply.service.unit.test.ts
+    │   │   │       │   └── saved-reply.validator.unit.test.ts
+    │   │   │   ├── seed/
+    │   │   │       ├── index.ts
+    │   │   │       └── saved-reply.bulk.seed.ts
+    │   │   │   ├── saved-reply-placeholder.util.ts
+    │   │   │   ├── saved-reply.constants.ts
+    │   │   │   ├── saved-reply.controller.ts
+    │   │   │   ├── saved-reply.dto.ts
+    │   │   │   ├── saved-reply.overview.md
+    │   │   │   ├── saved-reply.repository.ts
+    │   │   │   ├── saved-reply.routes.ts
+    │   │   │   ├── saved-reply.schema.ts
+    │   │   │   ├── saved-reply.serializer.ts
+    │   │   │   ├── saved-reply.service.ts
+    │   │   │   ├── saved-reply.types.ts
+    │   │   │   └── saved-reply.validator.ts
+    │   ├── workers/
+    │   │   ├── app-partition-upkeep.constants.ts
+    │   │   ├── app-partition-upkeep.processor.ts
+    │   │   ├── app-partition-upkeep.repository.ts
+    │   │   ├── app-partition-upkeep.worker.ts
+    │   │   ├── app-table-clean-up.constants.ts
+    │   │   └── app-table-clean-up.processor.ts
+    │   ├── app-organization-active.repository.ts
+    │   ├── app.channel-ports.ts
+    │   ├── app.container.ts
+    │   ├── app.failed-messages.serializer.ts
+    │   ├── app.overview.md
+    │   ├── app.permissions.ts
+    │   ├── app.routes.ts
+    │   └── app.tasks.ts
     ├── audit/
     │   ├── __tests__/
     │   │   ├── integration/
@@ -83,16 +1190,17 @@ src/
     │   │   │   ├── auth-audit-trail.integration.test.ts
     │   │   │   ├── auth-cached-payload.integration.test.ts
     │   │   │   ├── auth-me-context.integration.test.ts
-    │   │   │   ├── auth-recovery-atomicity.integration.test.ts
     │   │   │   ├── auth-route-smoke.integration.test.ts
     │   │   │   ├── auth.integration.test.ts
     │   │   │   ├── login-restores-last-organization.integration.test.ts
     │   │   │   ├── logout-revokes-token.integration.test.ts
     │   │   │   ├── organization-mfa-enforcement.integration.test.ts
+    │   │   │   ├── password-routes.integration.test.ts
     │   │   │   ├── refresh-preserves-active-organization.integration.test.ts
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
-    │   │   │   └── refresh-session-lifetime.integration.test.ts
+    │   │   │   ├── refresh-session-lifetime.integration.test.ts
+    │   │   │   └── step-up-email-code.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── auth-me-context.serializer.unit.test.ts
     │   │   │   ├── auth-me-context.service.unit.test.ts
@@ -113,11 +1221,12 @@ src/
     │   │   └── index.ts
     │   ├── handlers/
     │   │   ├── auth-auth-method.handlers.ts
+    │   │   ├── auth-email-confirmation.handlers.ts
     │   │   ├── auth-email-login.handlers.ts
-    │   │   ├── auth-login.handlers.ts
     │   │   ├── auth-me-context.handlers.ts
     │   │   ├── auth-mfa.handlers.ts
     │   │   ├── auth-oauth.handlers.ts
+    │   │   ├── auth-password.handlers.ts
     │   │   ├── auth-session.handlers.ts
     │   │   └── auth-webauthn.handlers.ts
     │   ├── seed/
@@ -133,17 +1242,17 @@ src/
     │   │   ├── auth-method/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
-    │   │   │   │   │   └── auth-method.integration.test.ts
+    │   │   │   │   │   ├── auth-method.integration.test.ts
+    │   │   │   │   │   └── email-confirmation.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── events/
     │   │   │   │   │       └── auth-method.event-handlers.unit.test.ts
-    │   │   │   │   │   ├── auth-method.change-password.db.unit.test.ts
     │   │   │   │   │   ├── auth-method.repository.db.unit.test.ts
     │   │   │   │   │   ├── auth-method.repository.unit.test.ts
     │   │   │   │   │   ├── auth-method.service.last-method-guard.unit.test.ts
-    │   │   │   │   │   ├── auth-method.service.step-up-mfa.unit.test.ts
     │   │   │   │   │   ├── auth-method.service.unit.test.ts
     │   │   │   │   │   ├── auth-method.validator.unit.test.ts
+    │   │   │   │   │   ├── email-confirmation.service.unit.test.ts
     │   │   │   │   │   ├── email-login.service.unit.test.ts
     │   │   │   │   │   ├── email-login.verify-atomicity.db.unit.test.ts
     │   │   │   │   │   └── verification-code.unit.test.ts
@@ -153,6 +1262,7 @@ src/
     │   │   │   ├── oauth/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   ├── oauth-apple-and-link.integration.test.ts
     │   │   │   │   │   │   └── oauth-callback.integration.test.ts
     │   │   │   │   │   └── unit/
     │   │   │   │   │   │   ├── oauth-pkce.unit.test.ts
@@ -163,9 +1273,8 @@ src/
     │   │   │   │   ├── providers/
     │   │   │   │   │   ├── __tests__/
     │   │   │   │   │   │   └── unit/
-    │   │   │   │   │   │   │   ├── github-oauth.provider.unit.test.ts
     │   │   │   │   │   │   │   └── google-oauth.provider.unit.test.ts
-    │   │   │   │   │   ├── github-oauth.provider.ts
+    │   │   │   │   │   ├── apple-oauth.provider.ts
     │   │   │   │   │   ├── google-oauth.provider.ts
     │   │   │   │   │   └── oauth-provider-failure.util.ts
     │   │   │   │   ├── oauth-pkce.ts
@@ -195,7 +1304,9 @@ src/
     │   │   │   ├── auth-method.schema.ts
     │   │   │   ├── auth-method.service.ts
     │   │   │   ├── auth-method.types.ts
+    │   │   │   ├── email-confirmation.service.ts
     │   │   │   ├── email-login.service.ts
+    │   │   │   ├── password-auth.service.ts
     │   │   │   └── verification-code.ts
     │   │   ├── auth-mfa/
     │   │   │   ├── __tests__/
@@ -234,6 +1345,7 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── auth-session.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── auth-session.place.db.unit.test.ts
     │   │   │   │   │   ├── auth-session.refresh-concurrency.db.unit.test.ts
     │   │   │   │   │   ├── auth-session.repository.db.unit.test.ts
     │   │   │   │   │   ├── auth-session.repository.expired.db.unit.test.ts
@@ -241,8 +1353,10 @@ src/
     │   │   │   │   │   ├── auth-session.serializer.no-secret.unit.test.ts
     │   │   │   │   │   ├── auth-session.service.unit.test.ts
     │   │   │   │   │   ├── session-cleanup.constants.unit.test.ts
+    │   │   │   │   │   ├── session-cleanup.processor.db.unit.test.ts
     │   │   │   │   │   ├── session-cleanup.worker.unit.test.ts
     │   │   │   │   │   ├── session-lifetime.unit.test.ts
+    │   │   │   │   │   ├── session-place.unit.test.ts
     │   │   │   │   │   └── session-token-cache.service.unit.test.ts
     │   │   │   ├── seed/
     │   │   │   │   ├── auth-session.bulk.seed.ts
@@ -250,6 +1364,7 @@ src/
     │   │   │   │   └── index.ts
     │   │   │   ├── workers/
     │   │   │   │   ├── session-cleanup.constants.ts
+    │   │   │   │   ├── session-cleanup.processor.ts
     │   │   │   │   └── session-cleanup.worker.ts
     │   │   │   ├── auth-session.overview.md
     │   │   │   ├── auth-session.repository.ts
@@ -258,7 +1373,20 @@ src/
     │   │   │   ├── auth-session.service.ts
     │   │   │   ├── auth-session.types.ts
     │   │   │   ├── session-lifetime.ts
+    │   │   │   ├── session-place.ts
     │   │   │   └── session-token-cache.service.ts
+    │   │   ├── auth-trusted-device/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   └── auth-trusted-device.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   └── auth-trusted-device.service.unit.test.ts
+    │   │   │   ├── auth-trusted-device.constants.ts
+    │   │   │   ├── auth-trusted-device.overview.md
+    │   │   │   ├── auth-trusted-device.repository.ts
+    │   │   │   ├── auth-trusted-device.schema.ts
+    │   │   │   ├── auth-trusted-device.service.ts
+    │   │   │   └── auth-trusted-device.types.ts
     │   │   └── auth-webauthn/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
@@ -323,11 +1451,43 @@ src/
     │   ├── seed/
     │   │   └── index.ts
     │   ├── sub-domains/
+    │   │   ├── entitlement/
+    │   │   │   ├── __tests__/
+    │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── entitlement-override.integration.test.ts
+    │   │   │   │   │   └── entitlements.integration.test.ts
+    │   │   │   │   └── unit/
+    │   │   │   │   │   ├── entitlement-override.util.unit.test.ts
+    │   │   │   │   │   ├── entitlement-plan-guard.util.unit.test.ts
+    │   │   │   │   │   ├── entitlement-refusal.util.unit.test.ts
+    │   │   │   │   │   ├── entitlement-snapshot.util.unit.test.ts
+    │   │   │   │   │   ├── entitlement.constants.unit.test.ts
+    │   │   │   │   │   ├── entitlement.controller.unit.test.ts
+    │   │   │   │   │   ├── entitlement.serializer.unit.test.ts
+    │   │   │   │   │   └── entitlement.service.unit.test.ts
+    │   │   │   ├── entitlement-override.repository.ts
+    │   │   │   ├── entitlement-override.schema.ts
+    │   │   │   ├── entitlement-override.util.ts
+    │   │   │   ├── entitlement-plan-guard.util.ts
+    │   │   │   ├── entitlement-refusal.util.ts
+    │   │   │   ├── entitlement-snapshot.util.ts
+    │   │   │   ├── entitlement.constants.ts
+    │   │   │   ├── entitlement.controller.ts
+    │   │   │   ├── entitlement.dto.ts
+    │   │   │   ├── entitlement.overview.md
+    │   │   │   ├── entitlement.routes.ts
+    │   │   │   ├── entitlement.serializer.ts
+    │   │   │   ├── entitlement.service.ts
+    │   │   │   ├── entitlement.types.ts
+    │   │   │   └── entitlement.validator.ts
     │   │   ├── plan/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── plan.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── plan-catalog-migration.unit.test.ts
+    │   │   │   │   │   ├── plan-features.unit.test.ts
+    │   │   │   │   │   ├── plan-features.util.unit.test.ts
     │   │   │   │   │   ├── plan-routes-rate-limit.policy.unit.test.ts
     │   │   │   │   │   ├── plan.controller.unit.test.ts
     │   │   │   │   │   ├── plan.repository.db.unit.test.ts
@@ -339,6 +1499,8 @@ src/
     │   │   │   │   ├── index.ts
     │   │   │   │   └── plan.reference.seed.ts
     │   │   │   ├── plan-catalog-memo.ts
+    │   │   │   ├── plan-features.util.ts
+    │   │   │   ├── plan.constants.ts
     │   │   │   ├── plan.controller.ts
     │   │   │   ├── plan.dto.ts
     │   │   │   ├── plan.overview.md
@@ -355,6 +1517,7 @@ src/
     │   │   │   │   │   ├── stripe-webhook-correlation.integration.test.ts
     │   │   │   │   │   ├── stripe-webhook-out-of-order-cancellation.integration.test.ts
     │   │   │   │   │   ├── stripe-webhook-payload-shrink.integration.test.ts
+    │   │   │   │   │   ├── stripe-webhook-plan-state.integration.test.ts
     │   │   │   │   │   ├── stripe-webhook-reclaim.integration.test.ts
     │   │   │   │   │   ├── stripe-webhook-replay.integration.test.ts
     │   │   │   │   │   ├── stripe-webhook-worker-claim-race.integration.test.ts
@@ -375,7 +1538,7 @@ src/
     │   │   │   │   │   ├── stripe-webhook-event.repository.ledger-immutability.db.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook-ingress.plugin.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook-organization.util.unit.test.ts
-    │   │   │   │   │   ├── stripe-webhook-raw-body.registry.unit.test.ts
+    │   │   │   │   │   ├── stripe-webhook-plan-state.util.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.controller.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.job.schema.unit.test.ts
     │   │   │   │   │   ├── stripe-webhook.processor-race.unit.test.ts
@@ -401,7 +1564,7 @@ src/
     │   │   │   ├── stripe-webhook-event.repository.ts
     │   │   │   ├── stripe-webhook-ingress.plugin.ts
     │   │   │   ├── stripe-webhook-organization.util.ts
-    │   │   │   ├── stripe-webhook-raw-body.registry.ts
+    │   │   │   ├── stripe-webhook-plan-state.util.ts
     │   │   │   ├── stripe-webhook.controller.ts
     │   │   │   ├── stripe-webhook.overview.md
     │   │   │   ├── stripe-webhook.routes.ts
@@ -414,9 +1577,12 @@ src/
     │   │   │       ├── integration/
     │   │   │       │   ├── subscription-happy.integration.test.ts
     │   │   │       │   ├── subscription-lifecycle.integration.test.ts
+    │   │   │       │   ├── subscription-payment-method.integration.test.ts
+    │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
     │   │   │       │   ├── subscription-refusals.integration.test.ts
     │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
     │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
+    │   │   │       │   ├── subscription-trial-move-down.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
     │   │   │       └── unit/
     │   │   │       │   ├── billing-account.serializer.unit.test.ts
@@ -424,11 +1590,15 @@ src/
     │   │   │       │   ├── stripe-payment-provider.email.unit.test.ts
     │   │   │       │   ├── subscription-entitlement.util.unit.test.ts
     │   │   │       │   ├── subscription-period.util.unit.test.ts
+    │   │   │       │   ├── subscription-plan-change.util.unit.test.ts
+    │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
+    │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.processor.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.queue.unit.test.ts
     │   │   │       │   ├── subscription-seat-sync.worker.unit.test.ts
+    │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
     │   │   │       │   ├── subscription.repository.db.unit.test.ts
@@ -448,12 +1618,17 @@ src/
     │   │   │   ├── events/
     │   │   │       └── subscription.events.ts
     │   │   │   ├── queues/
+    │   │   │       ├── subscription-plan-state-check.job.schema.ts
+    │   │   │       ├── subscription-plan-state-check.queue.ts
     │   │   │       ├── subscription-seat-sync.job.schema.ts
     │   │   │       └── subscription-seat-sync.queue.ts
     │   │   │   ├── seed/
     │   │   │       ├── subscription.bulk.seed.ts
     │   │   │       └── subscription.faker.ts
     │   │   │   ├── workers/
+    │   │   │       ├── subscription-plan-state-check.constants.ts
+    │   │   │       ├── subscription-plan-state-check.processor.ts
+    │   │   │       ├── subscription-plan-state-check.worker.ts
     │   │   │       ├── subscription-seat-reconcile.constants.ts
     │   │   │       ├── subscription-seat-reconcile.processor.ts
     │   │   │       ├── subscription-seat-sync.processor.ts
@@ -463,6 +1638,10 @@ src/
     │   │   │   ├── stripe-payment-provider.ts
     │   │   │   ├── subscription-entitlement.util.ts
     │   │   │   ├── subscription-period.util.ts
+    │   │   │   ├── subscription-plan-change.util.ts
+    │   │   │   ├── subscription-plan-state-audit.util.ts
+    │   │   │   ├── subscription-plan-state.util.ts
+    │   │   │   ├── subscription-trial.service.ts
     │   │   │   ├── subscription.constants.ts
     │   │   │   ├── subscription.controller.ts
     │   │   │   ├── subscription.dto.ts
@@ -473,7 +1652,9 @@ src/
     │   │   │   ├── subscription.serializer.ts
     │   │   │   ├── subscription.service.ts
     │   │   │   ├── subscription.types.ts
-    │   │   │   └── subscription.validator.ts
+    │   │   │   ├── subscription.validator.ts
+    │   │   │   ├── trial-account.repository.ts
+    │   │   │   └── trial-account.schema.ts
     │   ├── billing.container.ts
     │   ├── billing.overview.md
     │   ├── billing.permissions.ts
@@ -497,17 +1678,22 @@ src/
     │   │   ├── notification/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── notification-check-before-send.integration.test.ts
     │   │   │   │   │   ├── notification-detail.integration.test.ts
+    │   │   │   │   │   ├── notification-notices.integration.test.ts
     │   │   │   │   │   ├── notification-unread-count-cache.integration.test.ts
     │   │   │   │   │   └── notification.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── events/
     │   │   │   │   │       ├── worker/
     │   │   │   │   │       │   └── notification-retention.worker.unit.test.ts
-    │   │   │   │   │       └── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       ├── membership-invitation.event-handlers.unit.test.ts
+    │   │   │   │   │       └── membership-notice.event-handlers.unit.test.ts
     │   │   │   │   │   ├── notification-dispatch.service.unit.test.ts
     │   │   │   │   │   ├── notification-email-content.unit.test.ts
     │   │   │   │   │   ├── notification-email-idempotency.unit.test.ts
+    │   │   │   │   │   ├── notification-notice-routing.unit.test.ts
+    │   │   │   │   │   ├── notification-recipients.unit.test.ts
     │   │   │   │   │   ├── notification-retention.processor.db.unit.test.ts
     │   │   │   │   │   ├── notification-unread-count.cache.unit.test.ts
     │   │   │   │   │   ├── notification.controller.unit.test.ts
@@ -517,12 +1703,18 @@ src/
     │   │   │   │   │   ├── notification.repository.worker-context.unit.test.ts
     │   │   │   │   │   ├── notification.serializer.shape.unit.test.ts
     │   │   │   │   │   ├── notification.serializer.unit.test.ts
+    │   │   │   │   │   ├── notification.service.organization-notifications.unit.test.ts
     │   │   │   │   │   ├── notification.service.unit.test.ts
     │   │   │   │   │   ├── notification.validator.unit.test.ts
     │   │   │   │   │   └── notification.worker.unit.test.ts
     │   │   │   ├── events/
-    │   │   │   │   └── membership-invitation.event-handlers.ts
+    │   │   │   │   ├── membership-invitation.event-handlers.ts
+    │   │   │   │   └── membership-notice.event-handlers.ts
     │   │   │   ├── queues/
+    │   │   │   │   ├── notification-contact-details.job.schema.ts
+    │   │   │   │   ├── notification-contact-details.queue.ts
+    │   │   │   │   ├── notification-weekly-summary.job.schema.ts
+    │   │   │   │   ├── notification-weekly-summary.queue.ts
     │   │   │   │   ├── notification.job.schema.ts
     │   │   │   │   └── notification.queue.ts
     │   │   │   ├── seed/
@@ -530,14 +1722,20 @@ src/
     │   │   │   │   ├── notification.bulk.seed.ts
     │   │   │   │   └── notification.faker.ts
     │   │   │   ├── workers/
+    │   │   │   │   ├── notification-contact-details.constants.ts
+    │   │   │   │   ├── notification-contact-details.processor.ts
     │   │   │   │   ├── notification-email-content.ts
     │   │   │   │   ├── notification-email-idempotency.ts
     │   │   │   │   ├── notification-retention.constants.ts
     │   │   │   │   ├── notification-retention.processor.ts
     │   │   │   │   ├── notification-retention.worker.ts
+    │   │   │   │   ├── notification-weekly-summary.constants.ts
+    │   │   │   │   ├── notification-weekly-summary.processor.ts
     │   │   │   │   └── notification.worker.ts
     │   │   │   ├── notification-dispatch.service.ts
+    │   │   │   ├── notification-notice.service.ts
     │   │   │   ├── notification-unread-count.cache.ts
+    │   │   │   ├── notification-weekly-summary.repository.ts
     │   │   │   ├── notification.controller.ts
     │   │   │   ├── notification.dto.ts
     │   │   │   ├── notification.overview.md
@@ -687,8 +1885,11 @@ src/
     │   │   ├── member-roles/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── custom-roles-off.integration.test.ts
     │   │   │   │   │   └── member-roles.integration.test.ts
     │   │   │   │   └── unit/
+    │   │   │   │   │   ├── custom-roles-off.unit.test.ts
+    │   │   │   │   │   ├── default-team-role-locks.unit.test.ts
     │   │   │   │   │   ├── member-role-tombstone-retention.processor.boundary.unit.test.ts
     │   │   │   │   │   ├── member-role-tombstone-retention.worker.unit.test.ts
     │   │   │   │   │   ├── member-role.controller.unit.test.ts
@@ -727,6 +1928,7 @@ src/
     │   │   │   │   ├── member-role-tombstone-retention.constants.ts
     │   │   │   │   ├── member-role-tombstone-retention.processor.ts
     │   │   │   │   └── member-role-tombstone-retention.worker.ts
+    │   │   │   ├── member-role-capability.ts
     │   │   │   ├── member-role.constants.ts
     │   │   │   ├── member-role.controller.ts
     │   │   │   ├── member-role.dto.ts
@@ -741,6 +1943,7 @@ src/
     │   │   ├── membership/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── integration/
+    │   │   │   │   │   ├── membership-invite-preview.integration.test.ts
     │   │   │   │   │   ├── membership-lifecycle-guards.integration.test.ts
     │   │   │   │   │   ├── membership-ownership-transfer.integration.test.ts
     │   │   │   │   │   └── membership.integration.test.ts
@@ -757,10 +1960,10 @@ src/
     │   │   │   │   │   ├── membership.service.directory-and-lifecycle.unit.test.ts
     │   │   │   │   │   ├── membership.service.grantable-permissions.unit.test.ts
     │   │   │   │   │   ├── membership.service.invitation-endings.unit.test.ts
-    │   │   │   │   │   ├── membership.service.seat-downgrade.unit.test.ts
     │   │   │   │   │   ├── membership.service.unit.test.ts
     │   │   │   │   │   └── membership.validator.unit.test.ts
     │   │   │   ├── events/
+    │   │   │   │   ├── membership-notice.events.ts
     │   │   │   │   └── membership.events.ts
     │   │   │   ├── membership-additional-roles/
     │   │   │   │   ├── membership-additional-roles.overview.md
@@ -823,11 +2026,13 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   ├── organization-audit-logs.integration.test.ts
     │   │   │   │   │   ├── organization-profile-fields.integration.test.ts
+    │   │   │   │   │   ├── organization-slug-logo-color.integration.test.ts
     │   │   │   │   │   ├── organization-status.integration.test.ts
     │   │   │   │   │   └── organization.integration.test.ts
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── default-active-organization.db.unit.test.ts
     │   │   │   │   │   ├── organization-capability.unit.test.ts
+    │   │   │   │   │   ├── organization-logo-color.db.unit.test.ts
     │   │   │   │   │   ├── organization-membership-lookups.db.unit.test.ts
     │   │   │   │   │   ├── organization-offboarding-reconcile.processor.unit.test.ts
     │   │   │   │   │   ├── organization-routes-rate-limit.policy.unit.test.ts
@@ -841,6 +2046,7 @@ src/
     │   │   │   │   │   ├── organization.validator.unit.test.ts
     │   │   │   │   │   ├── owner-permission-codes.unit.test.ts
     │   │   │   │   │   ├── personal-organization-provisioning.db.unit.test.ts
+    │   │   │   │   │   ├── team-organization-default-roles-reconcile.db.unit.test.ts
     │   │   │   │   │   └── team-organization-provisioning.db.unit.test.ts
     │   │   │   ├── events/
     │   │   │   │   └── organization.events.ts
@@ -987,6 +2193,7 @@ src/
     ├── upload/
     │   ├── __tests__/
     │   │   ├── integration/
+    │   │   │   ├── upload-message-media.integration.test.ts
     │   │   │   ├── upload-route-smoke.integration.test.ts
     │   │   │   └── upload.integration.test.ts
     │   │   ├── unit/
@@ -994,6 +2201,7 @@ src/
     │   │   │   ├── upload-content-type.util.unit.test.ts
     │   │   │   ├── upload-key-builders.unit.test.ts
     │   │   │   ├── upload-key-rules.property.unit.test.ts
+    │   │   │   ├── upload-message-media.unit.test.ts
     │   │   │   ├── upload-pending-sweep.processor.unit.test.ts
     │   │   │   ├── upload-routes-rate-limit.policy.unit.test.ts
     │   │   │   ├── upload-svg.util.unit.test.ts
@@ -1007,6 +2215,7 @@ src/
     │   │   │   ├── upload.repository.user-isolation.db.unit.test.ts
     │   │   │   ├── upload.serializer.unit.test.ts
     │   │   │   ├── upload.service.assert-key-confirmed.unit.test.ts
+    │   │   │   ├── upload.service.find-usable-message-file.db.unit.test.ts
     │   │   │   ├── upload.service.organization-quota-concurrency.db.unit.test.ts
     │   │   │   ├── upload.service.quota-concurrency.db.unit.test.ts
     │   │   │   ├── upload.service.remove-image-location.unit.test.ts
@@ -1049,6 +2258,7 @@ src/
     │   │   ├── integration/
     │   │   │   ├── consent-receipt-survives-logout.integration.test.ts
     │   │   │   ├── user-admin.integration.test.ts
+    │   │   │   ├── user-profile-organization-chooser.integration.test.ts
     │   │   │   ├── user-route-smoke.integration.test.ts
     │   │   │   ├── user-settings-default-organization.integration.test.ts
     │   │   │   └── user.integration.test.ts
@@ -1226,11 +2436,13 @@ src/
     ├── cache/
     │   ├── __tests__/
     │   │   ├── integration/
-    │   │   │   └── redis-semaphore.integration.test.ts
+    │   │   │   ├── redis-semaphore.integration.test.ts
+    │   │   │   └── redis-versioned-write-through.integration.test.ts
     │   │   └── unit/
     │   │   │   ├── assert-redis-eviction-policy.unit.test.ts
     │   │   │   ├── assert-redis-tls-safety.unit.test.ts
     │   │   │   ├── redis-lock.util.unit.test.ts
+    │   │   │   ├── redis-one-use-value.util.unit.test.ts
     │   │   │   ├── redis-scan.util.unit.test.ts
     │   │   │   ├── redis-url.util.unit.test.ts
     │   │   │   └── resolve-bullmq-redis-url.util.unit.test.ts
@@ -1240,6 +2452,7 @@ src/
     │   ├── cache.overview.md
     │   ├── redis-close.util.ts
     │   ├── redis-lock.util.ts
+    │   ├── redis-one-use-value.util.ts
     │   ├── redis-prefix.util.ts
     │   ├── redis-scan.util.ts
     │   ├── redis-semaphore.util.ts
@@ -1310,10 +2523,12 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── base.template.unit.test.ts
+    │   │   │   │   ├── email-confirm-link.template.unit.test.ts
     │   │   │   │   ├── escape-html.util.unit.test.ts
     │   │   │   │   ├── invitation.template.unit.test.ts
     │   │   │   │   └── verification-code.template.unit.test.ts
     │   │   ├── base.template.ts
+    │   │   ├── email-confirm-link.template.ts
     │   │   ├── escape-html.util.ts
     │   │   ├── invitation.template.ts
     │   │   └── verification-code.template.ts
@@ -1344,8 +2559,11 @@ src/
     ├── observability/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── bullmq-queue-gauges-refresh.unit.test.ts
+    │   │   │   ├── bullmq-queue-oldest-waiting.db.unit.test.ts
     │   │   │   ├── bullmq-trace-propagation.unit.test.ts
     │   │   │   ├── posthog.unit.test.ts
+    │   │   │   ├── repair-duty-seconds-behind.unit.test.ts
     │   │   │   ├── sentry-integrations.unit.test.ts
     │   │   │   ├── sentry.unit.test.ts
     │   │   │   ├── trace-context.util.unit.test.ts
@@ -1385,6 +2603,7 @@ src/
     │   │   └── unit/
     │   │   │   ├── outbound-call.unit.test.ts
     │   │   │   ├── outbound-error.unit.test.ts
+    │   │   │   ├── outbound-fetch-bytes.unit.test.ts
     │   │   │   └── outbound-fetch.unit.test.ts
     │   ├── index.ts
     │   ├── outbound-call.ts
@@ -1438,27 +2657,45 @@ src/
     │   ├── worker-runtime/
     │   │   ├── __tests__/
     │   │   │   └── unit/
+    │   │   │   │   ├── due-date-queue.util.unit.test.ts
+    │   │   │   │   ├── leased-claim.util.unit.test.ts
     │   │   │   │   ├── provider-outage-pause.util.unit.test.ts
     │   │   │   │   ├── registry-scheduler-consistency.unit.test.ts
+    │   │   │   │   ├── repair-duty.util.unit.test.ts
     │   │   │   │   ├── scheduler-registry-audit.unit.test.ts
+    │   │   │   │   ├── time-budgeted-clean-up.util.unit.test.ts
     │   │   │   │   ├── worker-connection-budget.unit.test.ts
+    │   │   │   │   ├── worker-database-slot-limiter.unit.test.ts
+    │   │   │   │   ├── worker-database-slot-metrics.unit.test.ts
+    │   │   │   │   ├── worker-drain.util.unit.test.ts
     │   │   │   │   ├── worker-failure-sanitizer.util.unit.test.ts
+    │   │   │   │   ├── worker-organization-group.util.unit.test.ts
     │   │   │   │   ├── worker-queue-family.util.unit.test.ts
+    │   │   │   │   ├── worker-redis-watch.unit.test.ts
     │   │   │   │   └── worker-registration.registry.unit.test.ts
+    │   │   ├── due-date-queue.util.ts
+    │   │   ├── leased-claim.util.ts
     │   │   ├── provider-outage-pause.util.ts
     │   │   ├── provider-pause.util.ts
+    │   │   ├── repair-duty.util.ts
     │   │   ├── scheduler-registry-audit.ts
     │   │   ├── shutdown-timing.util.ts
+    │   │   ├── time-budgeted-clean-up.util.ts
+    │   │   ├── worker-clock-watch.ts
     │   │   ├── worker-close.util.ts
     │   │   ├── worker-connection-budget.ts
+    │   │   ├── worker-database-slot-limiter.ts
+    │   │   ├── worker-drain.util.ts
     │   │   ├── worker-failure-sanitizer.util.ts
     │   │   ├── worker-health.server.ts
     │   │   ├── worker-options.ts
+    │   │   ├── worker-organization-group.util.ts
     │   │   ├── worker-pool-demand-context.ts
     │   │   ├── worker-processor.util.ts
     │   │   ├── worker-queue-family.constants.ts
     │   │   ├── worker-queue-family.util.ts
     │   │   ├── worker-queue-heartbeat.ts
+    │   │   ├── worker-redis-watch.ts
     │   │   └── worker-registration.registry.ts
     │   ├── bootstrap.ts
     │   ├── connection.ts
@@ -1524,12 +2761,15 @@ src/
     │   ├── db-prepare.ts
     │   ├── db-restore-smoke.ts
     │   ├── db-sequences-advance.ts
+    │   ├── instagram-analytics-fill.ts
+    │   ├── instagram-webhook-replay.ts
     │   ├── memory-soak.ts
     │   ├── next-migration-prefix.ts
     │   ├── probe-live-api.ts
     │   ├── process-tree.util.ts
     │   ├── route-coverage-audit.ts
     │   ├── secrets-key-rotate.ts
+    │   ├── sending-state.ts
     │   ├── settle-check.config.ts
     │   ├── settle-check.evaluate.ts
     │   ├── settle-check.ts
@@ -1615,6 +2855,7 @@ src/
     │   ├── billing.constants.ts
     │   ├── i18n.constants.ts
     │   ├── index.ts
+    │   ├── instagram.constants.ts
     │   ├── limits.constants.ts
     │   ├── notification.constants.ts
     │   ├── pagination.constants.ts
@@ -1700,13 +2941,15 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── http-cache.util.unit.test.ts
-    │   │   │   │   └── rate-limit-ip-key.util.unit.test.ts
+    │   │   │   │   ├── rate-limit-ip-key.util.unit.test.ts
+    │   │   │   │   └── raw-body-route.registry.unit.test.ts
     │   │   ├── api-versioning.util.ts
     │   │   ├── fastify-server.util.ts
     │   │   ├── http-cache.util.ts
     │   │   ├── list-query.util.ts
     │   │   ├── pagination.util.ts
     │   │   ├── rate-limit-ip-key.util.ts
+    │   │   ├── raw-body-route.registry.ts
     │   │   ├── request.util.ts
     │   │   ├── response.util.ts
     │   │   ├── trust-proxy.util.ts
@@ -1765,7 +3008,9 @@ src/
     │   ├── text/
     │   │   ├── csv.util.ts
     │   │   ├── email.util.ts
-    │   │   └── html-escape.util.ts
+    │   │   ├── html-escape.util.ts
+    │   │   ├── storable-text.util.ts
+    │   │   └── trailing-slash.util.ts
     │   └── validation/
     │   │   ├── bullmq-job-validation.util.ts
     │   │   ├── file-magic.util.ts
@@ -1784,6 +3029,7 @@ src/
     ├── chaos/
     │   ├── helpers/
     │   │   ├── chaos-app.ts
+    │   │   ├── instagram-send-chaos.ts
     │   │   └── toxiproxy.client.ts
     │   ├── bootstrap-env.ts
     │   ├── chaos.constants.ts
@@ -1792,6 +3038,9 @@ src/
     │   ├── combined-postgres-redis-degradation.chaos.test.ts
     │   ├── database-pool-exhaustion.chaos.test.ts
     │   ├── global-setup.ts
+    │   ├── instagram-send-deploy-drain.chaos.test.ts
+    │   ├── instagram-send-postgres-failover.chaos.test.ts
+    │   ├── instagram-send-redis-loss.chaos.test.ts
     │   ├── mail-outbox-sweeper-recovery.chaos.test.ts
     │   ├── postgres-cold-pool-acquire-deadline.chaos.test.ts
     │   ├── postgres-health.chaos.test.ts
@@ -1810,10 +3059,50 @@ src/
     │   └── webhook-delivery.chaos.test.ts
     ├── contract/
     │   ├── fixtures/
+    │   │   ├── meta-graph/
+    │   │   │   ├── account-insights.success.response.json
+    │   │   │   ├── ad-accounts.success.response.json
+    │   │   │   ├── ad-creative.success.response.json
+    │   │   │   ├── ads.success.response.json
+    │   │   │   ├── assigned-instagram-accounts.first-page.response.json
+    │   │   │   ├── assigned-instagram-accounts.success.response.json
+    │   │   │   ├── comment-replies.success.response.json
+    │   │   │   ├── comment.success.response.json
+    │   │   │   ├── conversations.success.response.json
+    │   │   │   ├── debug-token.success.response.json
+    │   │   │   ├── follower-demographics.success.response.json
+    │   │   │   ├── graph-error.application-throttled.response.json
+    │   │   │   ├── graph-error.business-throttled.response.json
+    │   │   │   ├── graph-error.message-access-disabled.response.json
+    │   │   │   ├── graph-error.messaging-unavailable.response.json
+    │   │   │   ├── graph-error.outside-messaging-window.response.json
+    │   │   │   ├── graph-error.quick-reply-refused.response.json
+    │   │   │   ├── graph-error.recipient-not-found.response.json
+    │   │   │   ├── graph-error.token-expired.response.json
+    │   │   │   ├── graph-error.token-invalidated.response.json
+    │   │   │   ├── graph-error.unexpected.response.json
+    │   │   │   ├── instagram-account.success.response.json
+    │   │   │   ├── instagram-account.wrapped.success.response.json
+    │   │   │   ├── live-media.success.response.json
+    │   │   │   ├── me-client-business.success.response.json
+    │   │   │   ├── media-comments.success.response.json
+    │   │   │   ├── media-insights.success.response.json
+    │   │   │   ├── media-item.success.response.json
+    │   │   │   ├── media.first-page.response.json
+    │   │   │   ├── media.last-page.response.json
+    │   │   │   ├── mentioned-comment.success.response.json
+    │   │   │   ├── mentioned-media.success.response.json
+    │   │   │   ├── message-attachments.success.response.json
+    │   │   │   ├── messages.success.response.json
+    │   │   │   ├── oauth-access-token.error.response.json
+    │   │   │   ├── permissions.success.response.json
+    │   │   │   ├── stories.success.response.json
+    │   │   │   ├── subscribed-apps.read.response.json
+    │   │   │   ├── subscribed-apps.success.response.json
+    │   │   │   ├── unified-login-access-token.success.response.json
+    │   │   │   └── user-profile.success.response.json
     │   │   ├── oauth/
-    │   │   │   ├── github.emails.success.response.json
-    │   │   │   ├── github.token.success.response.json
-    │   │   │   ├── github.user.success.response.json
+    │   │   │   ├── apple.token.success.response.json
     │   │   │   ├── google.token.success.response.json
     │   │   │   └── google.userinfo.success.response.json
     │   │   ├── resend/
@@ -1830,7 +3119,10 @@ src/
     │   │   │   ├── customer.create.request.fields.json
     │   │   │   ├── customer.create.response.json
     │   │   │   ├── customer.retrieve.default-pm.response.json
+    │   │   │   ├── customer.update.default-pm.response.json
     │   │   │   ├── invoices.list.response.json
+    │   │   │   ├── payment-method.detach.response.json
+    │   │   │   ├── payment-method.retrieve.response.json
     │   │   │   ├── payment-methods.list.response.json
     │   │   │   ├── setup-intent.create.response.json
     │   │   │   ├── subscription.cancel.response.json
@@ -1853,10 +3145,11 @@ src/
     │   │   ├── s3.schemas.ts
     │   │   └── stripe.schemas.ts
     │   ├── README.md
+    │   ├── apple-oauth.contract.test.ts
     │   ├── contract-vitest-setup.ts
     │   ├── contract.overview.md
-    │   ├── github-oauth.contract.test.ts
     │   ├── google-oauth.contract.test.ts
+    │   ├── meta-graph.contract.test.ts
     │   ├── request-id-eventbus.contract.test.ts
     │   ├── resend.contract.test.ts
     │   ├── resend.live.contract.test.ts
@@ -1874,8 +3167,10 @@ src/
     │   ├── billing-onboarding.e2e.test.ts
     │   ├── data-export-deletion.e2e.test.ts
     │   ├── e2e.overview.md
+    │   ├── plan-move-down.e2e.test.ts
     │   ├── signup-flow.e2e.test.ts
-    │   └── tenancy-billing-organization.e2e.test.ts
+    │   ├── tenancy-billing-organization.e2e.test.ts
+    │   └── trial.e2e.test.ts
     ├── factories/
     │   ├── mfa-method.factory.ts
     │   ├── notification.factory.ts
@@ -1908,8 +3203,10 @@ src/
     │   ├── audit-surface-pinning.global.test.ts
     │   ├── authz-model-coverage.global.test.ts
     │   ├── authz-runtime-coverage.global.test.ts
+    │   ├── automation-run-end-path.global.test.ts
     │   ├── bullmq-key-prefix.global.test.ts
     │   ├── domain-consistency.global.test.ts
+    │   ├── enqueue-recovery.global.test.ts
     │   ├── ensure-openapi-spec.global-setup.ts
     │   ├── event-wiring-parity.global.test.ts
     │   ├── external-sdk-coverage.global.test.ts
@@ -1921,12 +3218,14 @@ src/
     │   ├── no-direct-db-in-services.global.test.ts
     │   ├── no-global-admin-in-tenancy.global.test.ts
     │   ├── no-nodeenv-branching.global.test.ts
+    │   ├── no-plan-access-outside-entitlement.global.test.ts
     │   ├── no-stripe-shaped-literals.global.test.ts
     │   ├── object-params.global.test.ts
     │   ├── openapi-completeness.global.test.ts
     │   ├── openapi-cursor-pagination.global.test.ts
     │   ├── openapi-mcp.global.test.ts
     │   ├── outbound-bypass-guard.global.test.ts
+    │   ├── plan-gate-coverage.global.test.ts
     │   ├── public-route-allowlist.global.test.ts
     │   ├── rls-context-network-isolation.global.test.ts
     │   ├── route-completeness.global.test.ts
@@ -1940,22 +3239,26 @@ src/
     │   ├── test-hygiene.global.test.ts
     │   ├── test-suite-duplication.global.test.ts
     │   ├── user-identity-policy-organization-filter.global.test.ts
+    │   ├── utc-date-methods.global.test.ts
     │   ├── vitest-project-grouping.global.test.ts
     │   └── worker-readiness.global.test.ts
     ├── helpers/
     │   ├── __tests__/
     │   │   └── unit/
+    │   │   │   ├── hardening-flags.helper.unit.test.ts
     │   │   │   ├── test-api-prefix.helper.unit.test.ts
     │   │   │   └── test-http-inject.helper.unit.test.ts
     │   ├── audit-log-partition.helper.ts
     │   ├── database-context-mock.helper.ts
     │   ├── fast-check-property.util.ts
     │   ├── git-repository.helper.ts
+    │   ├── hardening-flags.helper.ts
     │   ├── harness-provider-env.ts
     │   ├── idempotency-entry.helper.ts
     │   ├── iteration-repository.helper.ts
     │   ├── json-query.helper.ts
     │   ├── local-test-database.ts
+    │   ├── membership-invite.helper.ts
     │   ├── object-storage-mock.helper.ts
     │   ├── operator-database.ts
     │   ├── organization-filter-audit.allowlist.ts
@@ -1974,6 +3277,8 @@ src/
     │   ├── route-organization-scope.helper.ts
     │   ├── route-status-observer.ts
     │   ├── route-success-status.helper.ts
+    │   ├── session-place-mmdb.helper.ts
+    │   ├── stripe-subscription-event.helper.ts
     │   ├── test-api-prefix.helper.ts
     │   ├── test-app.ts
     │   ├── test-auth.ts
@@ -1984,6 +3289,7 @@ src/
     │   ├── test-step-up.helper.ts
     │   ├── verification-code.helper.ts
     │   ├── webauthn-authenticator.helper.ts
+    │   ├── worker-job-names.ts
     │   └── workflow-jobs.helper.ts
     ├── integration/
     │   ├── api/
@@ -2023,6 +3329,7 @@ src/
     │   │   ├── bullmq-noop-smoke.integration.test.ts
     │   │   ├── commit-dispatch-cleanup.integration.test.ts
     │   │   ├── dlq-auto-retry.integration.test.ts
+    │   │   ├── instagram-webhook-account-serialization.integration.test.ts
     │   │   ├── mail-delivery-lanes.integration.test.ts
     │   │   ├── mail-enqueue-dedupe.integration.test.ts
     │   │   ├── provider-outage-pause.integration.test.ts
@@ -2030,6 +3337,7 @@ src/
     │   │   ├── stripe-webhook-enqueue-dedupe.integration.test.ts
     │   │   ├── subscription-seat-sync-serialization.integration.test.ts
     │   │   ├── transactional-outbox.integration.test.ts
+    │   │   ├── worker-database-slot-limiter.integration.test.ts
     │   │   ├── worker-failure-redaction.integration.test.ts
     │   │   └── worker-shutdown.integration.test.ts
     │   ├── runtime/
@@ -2084,6 +3392,7 @@ src/
     │   │   │   ├── health-stress.js
     │   │   │   ├── health.js
     │   │   │   ├── idempotency-storm.js
+    │   │   │   ├── instagram-reads.js
     │   │   │   ├── login-burst-rate-limit.js
     │   │   │   ├── login-smoke.js
     │   │   │   ├── member-role-permission-list.js
@@ -2100,16 +3409,22 @@ src/
     │   │   │   ├── rls-concurrency-beyond-pool.js
     │   │   │   ├── session-refresh-journey.js
     │   │   │   ├── stripe-webhook-ingest.js
+    │   │   │   ├── sweep-load.js
     │   │   │   ├── tenancy-role-write.js
     │   │   │   ├── upload-list.js
     │   │   │   ├── user-data-export.js
     │   │   │   ├── user-journey.js
     │   │   │   └── webhooks.js
+    │   │   ├── sweep-load/
+    │   │   │   ├── meta-graph-fake.preload.ts
+    │   │   │   ├── sweep-load-local-guard.ts
+    │   │   │   └── sweep-load-probe.ts
     │   │   ├── COMPREHENSIVE-JOURNEY.md
     │   │   ├── README.md
     │   │   ├── check-prereqs.mjs
     │   │   ├── export-load-test-credentials.sh
     │   │   ├── run-journey.sh
+    │   │   ├── run-sweep-load.sh
     │   │   └── setup-loadtest.sh
     │   └── load.overview.md
     ├── performance/
@@ -2190,6 +3505,7 @@ src/
     │   │   ├── billing-mutation-rate-limit.security.test.ts
     │   │   ├── cross-tenant-rate-limit.security.test.ts
     │   │   ├── failed-authentication-rate-limit.security.test.ts
+    │   │   ├── invitation-preview-rate-limit.security.test.ts
     │   │   ├── notify-mutation-rate-limit.security.test.ts
     │   │   ├── preset-authed-burst.security.test.ts
     │   │   ├── rate-limit-burst.security.test.ts
@@ -2199,10 +3515,16 @@ src/
     │   │   ├── audit-insert-rls-privilege-bypass.security.test.ts
     │   │   ├── audit-outbox-insert-rls.security.test.ts
     │   │   ├── audit-system-audit-insert-arm.security.test.ts
+    │   │   ├── automation-rls.security.test.ts
+    │   │   ├── automation-run-rls.security.test.ts
     │   │   ├── billing-subscriptions-with-check.security.test.ts
     │   │   ├── bola-cross-tenant.security.test.ts
     │   │   ├── bypass-arm-role-binding.security.test.ts
+    │   │   ├── contact-rls.security.test.ts
     │   │   ├── force-rls-policies-restrict.security.test.ts
+    │   │   ├── instagram-account-resolvers.security.test.ts
+    │   │   ├── instagram-sending-rls.security.test.ts
+    │   │   ├── instagram-webhook-events-rls.security.test.ts
     │   │   ├── meepzo-be-app-role-privileges.security.test.ts
     │   │   ├── membership-name-sort.security.test.ts
     │   │   ├── membership-search-resolver.security.test.ts
@@ -2247,7 +3569,7 @@ src/
     │   │   ├── permission-cache-post-commit.policy.unit.test.ts
     │   │   ├── route-dto-presence.policy.unit.test.ts
     │   │   ├── snake-case-body-keys.policy.unit.test.ts
-    │   │   ├── stripe-webhook-ingress.policy.unit.test.ts
+    │   │   ├── webhook-ingress.policy.unit.test.ts
     │   │   └── zod-route-body-boundary.policy.unit.test.ts
     │   ├── bench/
     │   │   └── bench-runner.unit.test.ts
@@ -2441,8 +3763,11 @@ src/
     │   │   ├── event-loop-metrics.unit.test.ts
     │   │   ├── http-metrics.plugin.unit.test.ts
     │   │   ├── idempotency-cardinality.service.unit.test.ts
+    │   │   ├── instagram-webhook-metrics.unit.test.ts
     │   │   ├── observability-workers.unit.test.ts
+    │   │   ├── pipeline-wait-metrics.unit.test.ts
     │   │   ├── redis-saturation.service.unit.test.ts
+    │   │   ├── repair-duty-seconds-behind-metrics.unit.test.ts
     │   │   ├── sentry-capture-policy.unit.test.ts
     │   │   └── sentry-redaction.unit.test.ts
     │   ├── property-based/
@@ -2485,6 +3810,7 @@ src/
     │   │   ├── route-success-coverage.unit.test.ts
     │   │   ├── route-success-status.unit.test.ts
     │   │   ├── run-pre-commit-guard.unit.test.ts
+    │   │   ├── secrets-key-rotate.db.unit.test.ts
     │   │   ├── settle-check.config.unit.test.ts
     │   │   ├── settle-check.evaluate.unit.test.ts
     │   │   ├── validate-domain.unit.test.ts
@@ -2543,13 +3869,16 @@ src/
     │   │   ├── iteration-freeze.unit.test.ts
     │   │   ├── iteration-frontend-map.unit.test.ts
     │   │   ├── iteration-intake.unit.test.ts
+    │   │   ├── iteration-test-report.unit.test.ts
     │   │   ├── iteration.unit.test.ts
+    │   │   ├── lane-runs.unit.test.ts
     │   │   ├── load-test-monitor.unit.test.ts
     │   │   ├── local-captcha.unit.test.ts
     │   │   ├── local-database-logins.unit.test.ts
     │   │   ├── local-switches.unit.test.ts
     │   │   ├── mcp-previous-server-keys.unit.test.ts
     │   │   ├── merge-coverage-summary.unit.test.ts
+    │   │   ├── migration-selection.unit.test.ts
     │   │   ├── pre-push-steps.unit.test.ts
     │   │   ├── pre-push-tests.unit.test.ts
     │   │   ├── railway-deploy-image.unit.test.ts
@@ -2557,12 +3886,15 @@ src/
     │   │   ├── rotate-live-image-tags.unit.test.ts
     │   │   ├── route-catalog-auth.unit.test.ts
     │   │   ├── route-catalog-reader.unit.test.ts
+    │   │   ├── run-in-lane.unit.test.ts
     │   │   ├── run-parallel.unit.test.ts
     │   │   ├── script.unit.test.ts
     │   │   ├── selector-misses.unit.test.ts
     │   │   ├── sonar-gate.unit.test.ts
+    │   │   ├── sweep-load-local-guard.unit.test.ts
     │   │   ├── terminal-output.policy.unit.test.ts
     │   │   ├── test-selection.unit.test.ts
+    │   │   ├── test-stamp.unit.test.ts
     │   │   └── validate-environment-runtime.unit.test.ts
     │   ├── utils/
     │   │   ├── auth/
@@ -2615,11 +3947,15 @@ src/
     │   │   │   ├── webhook-outbound-fetch.util.unit.test.ts
     │   │   │   └── webhook-url.util.unit.test.ts
     │   │   ├── text/
-    │   │   │   └── email.util.unit.test.ts
+    │   │   │   ├── email.util.unit.test.ts
+    │   │   │   ├── storable-text.util.unit.test.ts
+    │   │   │   └── trailing-slash.util.unit.test.ts
     │   │   └── validation/
     │   │   │   ├── bullmq-job-validation.unit.test.ts
+    │   │   │   ├── file-magic.util.property.unit.test.ts
     │   │   │   ├── file-magic.util.unit.test.ts
     │   │   │   ├── parse-with-schema.util.unit.test.ts
+    │   │   │   ├── record-fields.delete-query.unit.test.ts
     │   │   │   ├── record-fields.known-time-zone.unit.test.ts
     │   │   │   ├── record-fields.query-instant-range.unit.test.ts
     │   │   │   ├── record-fields.to-text.unit.test.ts

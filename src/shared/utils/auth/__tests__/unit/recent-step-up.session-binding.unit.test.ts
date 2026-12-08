@@ -11,7 +11,7 @@ import {
  * `(userPublicId, sessionPublicId)` — not on `userPublicId` alone. With user-only keying,
  * a holder of a stolen session who waits for the legitimate user's next routine step-up
  * (opening "Account → Add passkey", verifying MFA, etc.) gets a 10-minute window to delete
- * MFA / register a passkey / change the password through their stolen bearer, because
+ * MFA / register a passkey / remove a sign-in method through their stolen bearer, because
  * `requireRecentStepUpPreHandler` would see the legitimate user's sentinel and let the
  * attacker's request through.
  */
@@ -35,7 +35,7 @@ describe('recent-step-up util — session binding (sec-A2)', () => {
       redis: mockRedis,
       userPublicId: 'user_pub',
       sessionPublicId: 'session_A',
-      factor: 'password',
+      factor: 'mfa',
     });
 
     await expect(
@@ -51,7 +51,7 @@ describe('recent-step-up util — session binding (sec-A2)', () => {
       redis: mockRedis,
       userPublicId: 'user_a',
       sessionPublicId: 'session_X',
-      factor: 'password',
+      factor: 'mfa',
     });
 
     await expect(
@@ -67,7 +67,7 @@ describe('recent-step-up util — session binding (sec-A2)', () => {
       redis: mockRedis,
       userPublicId: 'user_pub',
       sessionPublicId: 'session_A',
-      factor: 'password',
+      factor: 'mfa',
     });
 
     // Defense in depth: a future caller that forgets to pass session id must fail closed.
@@ -81,7 +81,7 @@ describe('recent-step-up util — session binding (sec-A2)', () => {
       redis: mockRedis,
       userPublicId: 'user_pub',
       sessionPublicId: 'session_A',
-      factor: 'password',
+      factor: 'mfa',
     });
 
     // ioredis signature: set(key, value, 'EX', seconds, ...) — the TTL must appear in the args.

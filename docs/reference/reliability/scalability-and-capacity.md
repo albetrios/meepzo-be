@@ -82,9 +82,10 @@ connections that open stay, a warning names the rest, and only a database that a
 the boot), so a freshly started process does not pay
 every connection handshake under its first burst.
 
-The structured `request.service_unavailable` log identifies the triggering signal
-as `event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
-in its `reason` field. When several cross their thresholds, they take precedence in
+Each shed request logs one structured warning, the error handler's
+`request.service_unavailable`, whose `reason` field names the triggering signal:
+`event_loop_overload`, `database_pool_overload` or `database_pool_wait_overload`
+(any other `reason` there is another cause of a 503). When several cross their thresholds, they take precedence in
 that order. Internal
 reasons remain absent from the HTTP error body. A calm event loop therefore does
 not rule out deliberate database-pressure shedding. Compare checkout pressure,
@@ -140,7 +141,7 @@ and concurrent-create paths race their unique indexes (Postgres `23505`):
 | Index the remaining FKs (organization purge scanned `auth.sessions`; user purge scanned `webauthn_credentials`) | **Done** — `migrations/20260923152433_index_uncovered_foreign_keys.sql` |
 | Retire redundant prefix indexes (four on `audit.logs` alone, maintained on every audit write) | **Done** — `migrations/20260923130000_drop_redundant_prefix_indexes.sql` |
 | Keep both true | **Gated** — `src/tests/integration/database/index-hygiene.integration.test.ts` fails on an FK without a usable index, or a B-tree index that leads another |
-| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — 45 workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
+| Centralize the per-worker `stalled` listener into `attachDeadLetterAndAlerting` | Proposed — the 46 registered workers each attach identical boilerplate; centralizing makes it structural but changes log-event tags (`*.stalled` → `queue.job.stalled`), so it wants owner review |
 | Partition `audit.logs` + `webhook_delivery_attempts` by time | Proposed — high-volume append tables; range partitioning keeps retention deletes and recent-window reads cheap at scale (owner decision: ops project) |
 
 See also: [load-testing](../testing/load-testing.md) ·

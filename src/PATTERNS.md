@@ -44,7 +44,7 @@ The same context is reused if a worker is already running inside one (no nested 
 ### How to apply
 
 - New tenant-scoped repository: scope every query by `organization_id`; a list builds its page with `finishKeysetPage`. Any RLS-eligible table also needs an RLS policy in its migration.
-- New tenant-scoped service method: wrap database I/O in `withAppDatabaseContext({ scope, callback })` — the scope is attached by the auth middleware, narrowed at the controller (`requireOrganizationScope(request)`), and relayed through the service. **Network I/O (Stripe, S3, Resend) MUST stay outside** the wrapper to avoid holding a pool checkout across remote round trips — enforced by `pnpm test:global` (`rls-context-network-isolation.global.test.ts`).
+- New tenant-scoped service method: wrap database I/O in `withAppDatabaseContext({ scope, callback })` — the scope is attached by the auth middleware, narrowed at the controller (`requireOrganizationScope(request)`), and relayed through the service. **Network I/O (Stripe, S3, Resend, Instagram) MUST stay outside** the wrapper to avoid holding a pool checkout across remote round trips — enforced by `pnpm test:global` (`rls-context-network-isolation.global.test.ts`).
 - New worker job: use `runOrganizationScopedWorkerJob`; never call `getRequestDatabase()` from a `*.worker.ts` / `*.processor.ts` (enforced by global tests).
 - Outside a context, `getRequestDatabase()` counts the access (`database_unscoped_query_total`; the first sighting of each call site is also logged and raised to Sentry as a `database.query.unscoped` warning) — a FORCE RLS query with no GUC silently returns zero rows. A query that **cannot** depend on a context — a `SECURITY DEFINER` resolver (`<schema>.resolve_*`) or the `tenancy.permissions` catalog read — uses `getContextFreeDatabase()` instead, so a non-zero counter always means a real missing context. Confined per call site by `context-free-database-usage.policy.unit.test.ts`.
 - New tenant-scoped endpoint: the active organization comes from the `org` JWT claim (no `{organization_id}` path segment); narrow `request.principalScope` with `requireOrganizationScope(request)` at the controller and pass it into `withAppDatabaseContext`.
@@ -108,6 +108,47 @@ Scope key includes `userId` / `organizationId` / `apiKeyPublicId` so two clients
 - Make a route required-idempotent: add `config: { idempotencyRequired: true }` to the route options. The middleware will throw `400` if the header is missing.
 - Forward to Stripe: pass the same `Idempotency-Key` to Stripe's API; Stripe honors it for 24 h, matching our TTL.
 - Bodies above 100 KiB cannot be replayed; the middleware logs a warning and skips caching. Design endpoints with retry replay in mind to stay under the cap.
+
+## plan-gates
+
+### Purpose
+
+Every write route says, where it is registered, which plan gate it meets or why it meets none — and the entitlement module is the one place that answers a plan question (change-plan-gates RG1–RG6, K2, K3, P29). A new write cannot ship without a declaration, a read-only organization is refused by one guard instead of hand-placed copies, and each feature or limit is checked where its work happens.
+
+### Where it lives
+
+- Declaration type: `config.planGate` on the route config ([src/fastify.d.ts](src/fastify.d.ts)) — `PlanGate` / `PlanGateDeclaration` in [entitlement.types.ts](src/domains/billing/sub-domains/entitlement/entitlement.types.ts), typed from the key registry; the shared open reasons (`PLAN_GATE_OPEN_REASON`) beside the registry in [entitlement.constants.ts](src/domains/billing/sub-domains/entitlement/entitlement.constants.ts).
+- The one guard and its route hook: [entitlement-plan-guard.util.ts](src/domains/billing/sub-domains/entitlement/entitlement-plan-guard.util.ts), registered once in [src/routes.ts](src/routes.ts) after the domain containers and before the domain route plugins.
+- The plan reader: `EntitlementService.resolve` (one plan read → the snapshot), `can` / `limit` in [entitlement-snapshot.util.ts](src/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.ts), the one refusal builder `buildPlanRefusal` in [entitlement-refusal.util.ts](src/domains/billing/sub-domains/entitlement/entitlement-refusal.util.ts).
+- Job declarations: `jobPlanGates` on each queue's entry in [worker-registration.registry.ts](src/infrastructure/queue/worker-runtime/worker-registration.registry.ts) — one `PlanGateDeclaration` per job name the queue runs (JG1, P33); the shared job reasons (`JOB_PLAN_GATE_OPEN_REASON`) beside `PLAN_GATE_OPEN_REASON`.
+- Coverage gate: [src/tests/global/plan-gate-coverage.global.test.ts](src/tests/global/plan-gate-coverage.global.test.ts) — reads the live routes of the built app, and walks the worker registry against the job names the code puts on each queue ([worker-job-names.ts](src/tests/helpers/worker-job-names.ts)).
+
+### Implementation
+
+```mermaid
+flowchart TD
+    R[Write route registered] --> D{config.planGate}
+    D -- open: one-line reason --> O[No plan gate — a decision, not a gap]
+    D -- gates --> G{declares read_only?}
+    G -- yes --> H[src/routes.ts onRoute hook puts the plan guard FIRST in preHandler]
+    H --> Q[authenticate → plan guard → permission → idempotency claim]
+    Q --> S[resolve once → read_only? 403 organization_read_only : request.entitlementSnapshot]
+    G -- feature: / limit: --> U[Enforced at point of use: the service's can / limit, the counter's lock]
+```
+
+- **Declaration on every write.** `{ gates: [...] }` with `read_only`, `feature:<switch key>` or `limit:<limit key>` — an unknown key fails to compile — or `{ open: '<one line>' }`. The coverage test fails on a write with no declaration, an empty or multi-line reason, a gate not in the registry, and a `read_only` set that differs from the routes the guard was attached to.
+- **One guard for read-only.** The guard enforces `read_only` only (P29): it resolves the organization's entitlement once, refuses with `buildPlanRefusal`, and otherwise leaves the snapshot on `request.entitlementSnapshot` (P24). Prepended by the route hook, it runs before the permission check and before the idempotency claim the idempotency plugin appends, so a refused write holds no key (P4).
+- **Enforcement at point of use.** `feature:` and `limit:` gates need the request body or a transaction, so the service checks them with `can()` / `limit()` on one snapshot and counters keep their locks (K4); moving them ahead of validation would change which error a caller sees (K1).
+- **Declaration on every job.** Each job a registered queue runs declares the same shape (JG1–JG3): a send meets the claim's `limit:message_month_limit` + `limit:channel_accounts_max`, a job that reads a switch when it starts declares `feature:<key>`, every other job is `open` with a reason ("enforces a plan, does no paid work" for the plan-change follow-up, the month wake-up, the plan-stop repair and the plan-state check). A declaration only — no job reads it (P12). The coverage test fails on a job with no declaration, an invalid one, or one for a job the queue never runs.
+- **The module is the one plan reader** (K3): no other domain reads plan access; it asks the entitlement module for a snapshot, a switch, a limit or a refusal.
+
+### How to apply
+
+- Add a write route: put `planGate` in its `config` beside `idempotencyRequired` (merge with a rate-limit preset as `config: { ...PRESET.config, planGate }`). Cite a `PLAN_GATE_OPEN_REASON` when one fits; otherwise write the one-line reason inline.
+- Add a queue job: declare it in its queue's `jobPlanGates` in the worker registry — its gates, or a `JOB_PLAN_GATE_OPEN_REASON` / inline one-line reason.
+- Gate a route on a read-only plan: add `read_only` to its gates — never attach a guard by hand.
+- Gate work on a feature or a limit: declare it on the route, then check it in the service from one snapshot (`can` / `limit`) and refuse with `buildPlanRefusal`.
+- Reuse the guard's snapshot: on a `read_only` route the controller passes `request.entitlementSnapshot` to its service, which hands it to every plan check of the request (go-live's month and feature checks, the broadcast send's), so the request reads the plan once (RG5). The app's services take the module through `ChannelAccountEntitlementService` and `readEntitlementSnapshot` ([channel-account-entitlement.util.ts](src/domains/app/sub-domains/channel-account/channel-account-entitlement.util.ts)) — the caller's snapshot, else one resolve.
 
 ## soft-delete
 
@@ -347,3 +388,26 @@ Keep imports stable when files move. Path aliases (`@/`, `@tooling/`) make cross
 
 - New file under `src/` or `tooling/`: import siblings with `./`; import anything outside the folder with the appropriate alias. Never `../`.
 - IDE: `.vscode/settings.json` sets `typescript.preferences.importModuleSpecifier: "non-relative"` to match this policy.
+
+## due-date-queue
+
+### Purpose
+
+Work every row whose stored due time has passed — across every organization, oldest first, with no fixed cap — inside one repair duty's time budget, without two workers taking the same row and without one tenant's failure stopping the rest (fix-dm-engine-hardening K11, F4, F13). Four duties use it today: the 7-day run expiry (`repair-run-wait-expiry`), the missed-comment sweep (`repair-missed-comment-sweep`), the mention text re-read (`repair-mention-text-reread`) and the unconfirmed public reply's settle (`repair-comment-reply-settle`, change-instagram-ux-polish R3, R4).
+
+### Where it lives
+
+- Helper: [`infrastructure/queue/worker-runtime/due-date-queue.util.ts`](infrastructure/queue/worker-runtime/due-date-queue.util.ts) (`runDueDateQueue`) over [`repair-duty.util.ts`](infrastructure/queue/worker-runtime/repair-duty.util.ts) (`runRepairDutyPieces`, the 40 s budget)
+- Callers: [`automation-run-wait-expiry.processor.ts`](domains/app/sub-domains/automation/automation-run/workers/automation-run-wait-expiry.processor.ts), [`instagram-missed-comment-check.processor.ts`](domains/app/sub-domains/instagram-webhook/workers/instagram-missed-comment-check.processor.ts), [`instagram-mention-text-reread.processor.ts`](domains/app/sub-domains/instagram-account/instagram-mention/workers/instagram-mention-text-reread.processor.ts), [`instagram-comment-reply-settle.processor.ts`](domains/app/sub-domains/instagram-account/instagram-comment/workers/instagram-comment-reply-settle.processor.ts)
+- Schedule: one every-minute scheduler per duty on `instagram-sending-repair` ([`docs/reference/runtime/workers-and-events.md`](../docs/reference/runtime/workers-and-events.md))
+
+### Implementation
+
+- Each piece lists at most `REPAIR_DUTY_PIECE_SIZE` due rows after a `(dueAt, id)` keyset cursor — the caller's cross-organization read, due by the database clock — groups them by organization, and hands each group to the caller, which re-checks and takes each row `FOR UPDATE SKIP LOCKED` in that organization's own context.
+- A claim moves the row's due time on by a hold (the mention re-read 15 min, the reply settle 5 min) and adds one task per row; the task carries the hold's end, so only the latest claim's task writes. A lost task add leaves the row due again when the hold ends — the row's due column is the outbox (`enqueue-recovery.global.test.ts`).
+- One organization's error is logged and skipped (its rows stay due); a short listing ends the round; the next round starts from the oldest again.
+
+### How to apply
+
+- A new "do this later, at a time stored on the row" job: store the due time on the row with a partial index on it, write the duty's `listDue` / claim SQL in its repository, run it through `runDueDateQueue` from a repair duty, and list the duty in `INSTAGRAM_SEND_REPAIR_DUTY_JOB_NAMES` (its scheduler, its job place — `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` — and `enqueue-recovery.global.test.ts` follow).
+- Never cap the listing at a fixed count: the budget bounds a round, the cursor keeps it moving.

@@ -38,8 +38,9 @@ options, caps `removeOnComplete` / `removeOnFail`, and adds retry jitter
 
 | Queue | Attempts | Backoff |
 | ----- | -------- | ------- |
-| `notification`, `user-data-export` | 3 | exponential from 5 s |
-| `subscription-seat-sync` | 5 | exponential from 5 s |
+| `notification`, `user-data-export`, `instagram-reconnect-notice` | 3 | exponential from 5 s |
+| `channel-connection-token-check` | 3 | exponential from 1 min |
+| `subscription-seat-sync`, `instagram-webhook` | 5 | exponential from 5 s |
 | `stripe-webhook` | 5 | custom, doubling from 10 s (`stripe-webhook-backoff.util.ts`) |
 | `mail` | 8 | custom, doubling from 5 s (`mail-backoff.util.ts`) |
 | `webhook-delivery` | 8 | custom schedule, 1 min → 10 h (`WEBHOOK_DELIVERY_RETRY_DELAYS_MS`) |
@@ -119,7 +120,7 @@ tenancy/sub-domains/membership/membership-invitation/events/*.ts  →  recordOut
 tenancy/events/index.ts  →  registerTenancyEventHandlers()
 ```
 
-**Auth — transactional email** (email verification-code, password reset)
+**Auth — transactional email** (email verification-code, account-security notices)
 
 ```text
 email-login.service.ts / auth-method.service.ts  →  eventBus.emit(auth.*.requested)
@@ -179,7 +180,7 @@ invite-accepted notification and the organization resource fan-out above.
      - switch on `job.name`
      - log structured metadata (job id, organization id, etc.)
      - be idempotent when possible
-   - **Database access in workers/processors** (never `getRequestDatabase()` or `database-context-runtime` imports):
+   - **Database access in workers/processors** (never `getRequestDatabase()`; importing DB-handle types or `setLocalDatabaseConfig` from `database-context-runtime` is allowed, as in `audit-outbox-drain.processor.ts`):
      - Type handles via `PostgresDatabaseHandle` / `WorkerDatabaseHandle` in `src/infrastructure/database/utils/database-handle.types.ts` and `src/infrastructure/queue/worker-runtime/worker-processor.util.ts`
      - **Runtime guard:** `src/worker.ts` sets `MEEPZO_BE_RUNTIME=worker`. Unpinned `getRequestDatabase()` throws `WorkerDatabaseContextError`. Context kind is tracked in `database-context-runtime.ts` (ALS).
      - Use `runOrganizationScopedWorkerJob`, `runGlobalRetentionWorkerJob`, or `runUserScopedWorkerJob` from `worker-processor.util.ts`, or `createTenantScopedBullMQWorker` for tenant-scoped queues, or call the context wrappers directly
@@ -196,9 +197,10 @@ invite-accepted notification and the organization resource fan-out above.
 
 5. **Shutdown**
    - On SIGTERM/SIGINT:
-     - close BullMQ workers (drain)
+     - drain BullMQ workers (`drainWorkerHandles`: no new job, active jobs and the started work of
+       `startWorkUnlessDraining` awaited within the one budget; work that cannot start puts its claim back)
      - close dead-letter `Queue` clients (`closeDeadLetterQueues`)
-     - close Redis connection
+     - close Redis connection and the Postgres pools last
      - exit with code 0
 
 ## Worker registration registry (Postgres pool budget)
@@ -214,7 +216,8 @@ Every BullMQ worker is registered exactly once in [`worker-registration.registry
 ```typescript
 {
   queueName: '<unique BullMQ queue>',
-  family: 'mail' | 'notify' | 'webhook' | 'stripe' | 'retention' | 'observability',
+  jobPlanGates: { '<job name>': { gates: ['limit:<key>'] } | { open: '<one-line reason>' } },
+  family: 'mail' | 'notify' | 'webhook' | 'stripe' | 'instagram' | 'retention' | 'observability',
   logLabel: 'human-readable worker name',
   usesPostgres: true | false,
   scheduled: true | false,
@@ -238,6 +241,7 @@ Every BullMQ worker is registered exactly once in [`worker-registration.registry
 | `criticality`                     | `throughput` for workers that drive user-visible latency (event-driven mail/notify/webhook/stripe). `maintenance` for retention/cron/sweeper/reclaim. `observability` for metrics-only workers (`dlq-depth`, `idempotency-cardinality`). Surfaced in `worker.queue_families.selected` and pool alerts.                                                                                                                   |
 | `holdsConnectionDuringExternalIo` | `true` when the Postgres checkout is held during an outbound HTTP / S3 / Resend / Stripe call. No worker sets it today. Omit / `false` when the DB context closes before any external IO — e.g. `audit-export`, which reads each batch in its own short retention context and uploads it to S3 outside, `webhook-delivery`, which claims and records the attempt in separate short transactions around (not across) the outbound POST, and the upload sweep / S3 retention purges (`purgeRowsAfterTheirObjects`), which open a short context per page with the S3 calls outside. Prefer that shape to a new `true`. Only meaningful when `usesPostgres: true`. |
 | `resolvePostgresConcurrency`      | Throughput: `() => getWorkerConcurrencyMail()` / `_Notify()` / `_Webhook()` / `_Stripe()` from `@/shared/config/worker-concurrency.util.js`. Cron / retention / sweeper: use the `retentionDefinition()` helper (concurrency `RETENTION_WORKER_CONCURRENCY = 1`). Required when `usesPostgres: true`.                                                                                                                    |
+| `databaseSlotLimiterName`         | Only for workers whose job places wait on an outside call and reach Postgres through an in-process database limiter (`worker-database-slot-limiter.ts` — the Instagram send, intake and task workers, `instagram-database`). Their `resolvePostgresConcurrency` returns the limiter's size; the budget counts each named limiter once per process. With `FAIR_SENDING_ENABLED` a unit names its `priority` (`result` › `repair` › `claim` › `intake`) and `organizationKey`; claims and intake never take the last slot. |
 | `isEnabled`                       | Only when the worker is conditional on env config (e.g. mail disabled in CI, Stripe disabled when keys absent). Omit when always enabled.                                                                                                                                                                                                                                                                                |
 | `create`                          | Factory that returns a `WorkerHandle`. May accept `workerContainers` for cross-domain service deps (e.g. user-data-export needs `userDomain.userDataExportService`).                                                                                                                                                                                                                                                     |
 
@@ -245,12 +249,12 @@ Every BullMQ worker is registered exactly once in [`worker-registration.registry
 
 1. Implement the worker file under `src/domains/<domain>/<sub-domain>/workers/*.worker.ts` and export a `createXxxWorker()` factory that returns `WorkerHandle`.
 2. Add a constants file (`<queue>.constants.ts`) exporting the queue name string.
-3. **Add a single entry to `worker-registration.registry.ts`** — pick `family`, `usesPostgres`, `resolvePostgresConcurrency`, `scheduled`, `criticality`, and (when relevant) `holdsConnectionDuringExternalIo`. Use `retentionDefinition({ ... })` for single-concurrency cron workers (it defaults `scheduled: true` + `criticality: 'maintenance'`).
+3. **Add a single entry to `worker-registration.registry.ts`** — pick `family`, `usesPostgres`, `resolvePostgresConcurrency`, `scheduled`, `criticality`, and (when relevant) `holdsConnectionDuringExternalIo`. Declare **every job name** the queue runs in `jobPlanGates` (change-plan-gates P33): the plan gates its paid work meets (a send meets the claim's `limit:message_month_limit` + `limit:channel_accounts_max`; a switch read at the start is `feature:<key>`), or `open` with a one-line reason (`JOB_PLAN_GATE_OPEN_REASON` in the entitlement constants). `plan-gate-coverage.global.test.ts` fails on a job the code puts on the queue without a declaration, an unknown gate, or a declaration for a job the queue never runs. Use `retentionDefinition({ ... })` for single-concurrency cron workers (it defaults `scheduled: true` + `criticality: 'maintenance'`).
 4. If it is a repeatable / cron job, add an `upsertJobScheduler` entry in `scheduler.ts` using the same `queueName` constant — and set `scheduled: true` in the registration. The startup audit will warn if these disagree.
 5. **Add the queue constant to `WORKER_QUEUE_NAMES` in `src/infrastructure/queue/queue-catalog.ts`** (and to `WORKER_THROUGHPUT_QUEUE_NAMES` for `criticality: 'throughput'`). That one list gives the queue its depth gauge, a sampled and age-trimmed DLQ, its heartbeat read-out and a Bull Board entry; `queue-catalog.coverage.unit.test.ts` fails until it matches the registry. Bootstrap attaches the dead-letter, job-duration and heartbeat hooks to every registered worker — nothing to wire per worker.
-6. If every job calls one third-party provider (Resend, Stripe, S3), build the worker with `createProviderPausableWorker` so the queue pauses through a provider outage instead of spending attempts.
+6. If every job calls one third-party provider (Resend, Stripe, S3), build the worker with `createProviderPausableWorker` so the queue pauses through a provider outage instead of spending attempts. A queue whose jobs mostly need no provider call (Instagram intake, which only makes fail-open reads) stays a plain worker — an outage must never pause it (feat-instagram-dm-sending WH25).
 7. Run targeted tests: `pnpm test:unit src/infrastructure/queue/worker-runtime/__tests__/unit/` and `pnpm test:unit src/infrastructure/database/__tests__/unit/assert-connection-budget.unit.test.ts` (asserts new demand is bounded).
-8. Update the worker count and family breakdown in [`docs/deployment/runbooks/resource-limits.md`](../../../docs/deployment/runbooks/resource-limits.md#per-family-registry-breakdown-32-workers-29-use-postgres) when the totals change, including the **External-IO holding** column when `holdsConnectionDuringExternalIo: true`.
+8. Update the worker count and family breakdown in [`docs/deployment/runbooks/resource-limits.md`](../../../docs/deployment/runbooks/resource-limits.md#per-family-registry-breakdown-43-workers-40-use-postgres) when the totals change, including the **External-IO holding** column when `holdsConnectionDuringExternalIo: true`.
 
 ### Anti-patterns
 
@@ -279,5 +283,5 @@ The strict ratchet at pre-commit and CI ensures none of the four `MISSING_*` tok
 - Don't call integrations directly from services (emit events instead).
 - Don't push jobs from HTTP controllers; keep it in services/events so behavior stays consistent across entrypoints.
 - Don't place **processor** implementations in `src/infrastructure/queue/` — they belong in `src/domains/<domain>/<sub-domain>/workers/*`. Event-driven **queue + enqueue** helpers belong in `src/domains/<domain>/<sub-domain>/queues/*`. Exception: `scheduler.ts` registers repeatable **`upsertJobScheduler`** entries only (no processors).
-- Don't call `getRequestDatabase()` from workers, processors, or `batch-delete.util.ts` — the guard tests block `database-context-runtime` and global `database` pool imports there; use explicit handles from context wrappers and `createWorker*Repository` factories.
+- Don't call `getRequestDatabase()` from workers, processors, or `batch-delete.util.ts` — the guard tests block `getRequestDatabase` and the global `database` / `pool` imports there (DB-handle types and `setLocalDatabaseConfig` from `database-context-runtime` are allowed); use explicit handles from context wrappers and `createWorker*Repository` factories.
 - Don't register a worker outside the registry (`worker-registration.registry.ts`). Budget drift is the most common production-incident class this registry prevents.

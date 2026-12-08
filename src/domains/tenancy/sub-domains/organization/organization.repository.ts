@@ -5,6 +5,7 @@ import {
   asc,
   desc,
   eq,
+  ilike,
   inArray,
   isNotNull,
   isNull,
@@ -15,7 +16,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
-import { finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
+import { buildContainsLikePattern, finishKeysetPage } from '@/shared/utils/http/list-query.util.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import {
   getContextFreeDatabase,
@@ -37,6 +38,7 @@ import {
   parseListCursor,
 } from '@/shared/utils/http/pagination.util.js';
 import type { Organization } from './organization.types.js';
+import type { OrganizationLogoColor } from './organization.constants.js';
 import { ACTIVE_ORGANIZATION_STATUS } from './organization-capability.js';
 
 /**
@@ -45,6 +47,17 @@ import { ACTIVE_ORGANIZATION_STATUS } from './organization-capability.js';
  */
 function extractResolverRows<T>(result: unknown): T[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as T[];
+}
+
+/**
+ * The tile colour a name gets (TN8), as the SQL an insert writes:
+ * `tenancy.fn_organization_logo_color(name)` — the one definition of the rule (the first 32 bits of
+ * the SHA-256 of the lower-cased name, mod 5, over `ORGANIZATION_LOGO_COLORS`), shared with the
+ * migration's backfill and the `trg_organizations_logo_color` fill, so one name always gets one
+ * colour whoever writes the row.
+ */
+export function organizationLogoColorFromName(name: string): SQL<OrganizationLogoColor> {
+  return sql<OrganizationLogoColor>`tenancy.fn_organization_logo_color(${name})`;
 }
 
 /**
@@ -63,6 +76,15 @@ function usableOrganizationFor(user_id: number): SQL | undefined {
 interface OrganizationListPagination {
   after?: string;
   limit: number;
+  /** The chooser's name search (route 132, UN5). */
+  q?: string;
+}
+
+/** The caller's main role in one organization — {@link OrganizationRepository.resolveMainRolesForUser}. */
+export interface OrganizationMainRoleRow {
+  organization_id: number;
+  role_public_id: string;
+  role_name: string;
 }
 
 /**
@@ -143,6 +165,35 @@ export class OrganizationRepository {
     return new Map(rows.map((row) => [Number(row.id), row.public_id]));
   }
 
+  /**
+   * The display names of a batch of users by internal id, through the `auth.resolve_user_summaries_by_ids`
+   * SECURITY DEFINER resolver — `auth.users` is FORCE RLS (each person sees only their own row), so a
+   * plain join under an organization context answers NULL for every other member. The same resolver
+   * `MembershipRepository.resolveUserSummariesByInternalIds` reads; an id with no active user is
+   * absent from the map. Empty input returns an empty map without a round trip.
+   */
+  async resolveUserNamesByInternalIds(
+    user_ids: readonly number[],
+  ): Promise<Map<number, { first_name: string | null; last_name: string | null }>> {
+    const uniqueIds = [...new Set(user_ids)];
+    if (uniqueIds.length === 0) return new Map();
+    const userIdValues = sql.join(
+      uniqueIds.map((user_id) => sql`${user_id}`),
+      sql`, `,
+    );
+    const result = await getContextFreeDatabase().execute(
+      sql`SELECT id, first_name, last_name FROM auth.resolve_user_summaries_by_ids(ARRAY[${userIdValues}]::bigint[])`,
+    );
+    const rows = extractResolverRows<{
+      id: number | string;
+      first_name: string | null;
+      last_name: string | null;
+    }>(result);
+    return new Map(
+      rows.map((row) => [Number(row.id), { first_name: row.first_name, last_name: row.last_name }]),
+    );
+  }
+
   async findById(identifier: number): Promise<Organization | null> {
     const rows = await getRequestDatabase()
       .select()
@@ -171,7 +222,7 @@ export class OrganizationRepository {
   }
 
   async findAllForUser(user_public_id: string, pagination: OrganizationListPagination) {
-    const { after, limit } = pagination;
+    const { after, limit, q } = pagination;
     // The caller's internal id, resolved INSIDE this query rather than by a preceding round trip.
     // `auth.resolve_user_id_by_public_id` is STABLE, so Postgres evaluates it once per statement;
     // an unknown or soft-deleted user resolves to NULL, both comparisons below fail, and the page
@@ -206,8 +257,11 @@ export class OrganizationRepository {
           .from(ownedOrganizations)
           .where(eq(ownedOrganizations.owner_user_id, userId)),
       );
+    // The chooser (route 132, UN5): the personal organization is never listed; `q` matches the name.
     const accessWhere = and(
       isNull(organizations.deleted_at),
+      eq(organizations.type, 'TEAM'),
+      q === undefined ? undefined : ilike(organizations.name, buildContainsLikePattern(q)),
       cursorCondition,
       inArray(organizations.id, accessibleOrganizationIds),
     );
@@ -221,6 +275,36 @@ export class OrganizationRepository {
       .orderBy(asc(organizations.created_at), asc(organizations.id))
       .limit(limit + 1);
     return finishKeysetPage({ rows, args: { limit } });
+  }
+
+  /**
+   * The caller's MAIN role in each of the given organizations where they hold an active membership
+   * (the chooser's `role`, route 132, UN5). `tenancy.roles` is behind the organization-only policy, so
+   * the user-context read goes through the SECURITY DEFINER `tenancy.resolve_main_roles_for_user`,
+   * which answers only the caller's own active memberships.
+   */
+  async resolveMainRolesForUser(
+    user_public_id: string,
+    organization_ids: readonly number[],
+  ): Promise<OrganizationMainRoleRow[]> {
+    if (organization_ids.length === 0) return [];
+    const organizationIdValues = sql.join(
+      organization_ids.map((organization_id) => sql`${organization_id}`),
+      sql`, `,
+    );
+    const result = await getRequestDatabase().execute(
+      sql`SELECT organization_id, role_public_id, role_name FROM tenancy.resolve_main_roles_for_user(${user_public_id}, ARRAY[${organizationIdValues}]::bigint[])`,
+    );
+    const rows = extractResolverRows<{
+      organization_id: number | string;
+      role_public_id: string;
+      role_name: string;
+    }>(result);
+    return rows.map((row) => ({
+      organization_id: Number(row.organization_id),
+      role_public_id: row.role_public_id,
+      role_name: row.role_name,
+    }));
   }
 
   /**
@@ -485,7 +569,7 @@ export class OrganizationRepository {
     public_id: string,
     data: {
       name?: string;
-      slug?: string;
+      logo_color?: OrganizationLogoColor;
       status?: string;
       logo_url?: string | null;
       timezone?: string;
@@ -646,4 +730,21 @@ export async function findOrganizationsStuckInOffboarding(
       ),
     )
     .limit(options.limit);
+}
+
+/**
+ * The public ids of every live TEAM organization, oldest first — the default-team-roles
+ * reconcile's read (`reconcileDefaultTeamRoles`, launch IA2), across tenants under the retention
+ * maintenance context (read only; each organization is then written in its own scope).
+ */
+export async function listLiveTeamOrganizationPublicIds(
+  databaseHandle: WorkerDatabaseHandle,
+): Promise<string[]> {
+  assertWorkerDatabaseContext(['global_retention_cleanup']);
+  const rows = await databaseHandle
+    .select({ public_id: organizations.public_id })
+    .from(organizations)
+    .where(and(eq(organizations.type, 'TEAM'), isNull(organizations.deleted_at)))
+    .orderBy(asc(organizations.id));
+  return rows.map((row) => row.public_id);
 }

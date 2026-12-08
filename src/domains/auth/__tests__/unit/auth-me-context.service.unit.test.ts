@@ -145,7 +145,7 @@ describe('AuthMeContextService.getContext', () => {
     };
     const roles = [
       { id: 'rol_front', name: 'Front desk', tone: 'sky', is_system: true },
-      { id: 'rol_extra', name: 'Billing help', tone: 'lav', is_system: false },
+      { id: 'rol_extra', name: 'Billing help', tone: 'lavender', is_system: false },
     ];
     const membershipService = {
       getCallerMembershipContext: vi.fn().mockResolvedValue({ membership_id: 'mem_1', roles }),
@@ -242,7 +242,16 @@ describe('AuthMeContextService.getActiveOrganizationContext', () => {
       // No plan access service in this harness: the organization reads `active` (owner decision D3).
       active_organization: {
         ...activeOrganization,
-        plan_access: { state: 'active', grace_ends_at: null },
+        plan_access: {
+          state: 'active',
+          grace_ends_at: null,
+          trial_ends_at: null,
+          plan: null,
+          features: null,
+          is_plan_choice_required: false,
+        },
+        // No billing in this harness: no accounts port, so no accounts (BL16).
+        channel_accounts_count: 0,
       },
       my_permissions: ['organization:read', 'membership:manage'],
       global_role: null,
@@ -262,8 +271,21 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
       getByPublicId: vi.fn().mockResolvedValue({ id: 'org_active', type: 'TEAM' }),
     },
     authorizationService: { resolveUserOrganizationPermissions: vi.fn().mockResolvedValue([]) },
-    planAccessService: {
-      getPlanAccess: vi.fn().mockResolvedValue({ state: 'read_only', graceEndsAt }),
+    // The entitlement module's snapshot carries the one plan read unchanged (EN7).
+    entitlementService: {
+      resolve: vi.fn().mockResolvedValue({
+        planAccess: {
+          state: 'read_only',
+          graceEndsAt,
+          trialEndsAt: null,
+          plan: null,
+          features: null,
+          isPlanChoiceRequired: false,
+        },
+      }),
+    },
+    channelAccountCountService: {
+      countConnectedChannelAccounts: vi.fn().mockResolvedValue(3),
     },
   });
 
@@ -274,15 +296,17 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
       wired.organizationService as never,
       wired.authorizationService as never,
       undefined,
-      wired.planAccessService as never,
+      wired.entitlementService as never,
+      wired.channelAccountCountService as never,
     );
 
     const data = await service.getContext({ scope: meScope, globalRole: undefined });
 
-    expect(wired.planAccessService.getPlanAccess).toHaveBeenCalledExactlyOnceWith({
+    expect(wired.entitlementService.resolve).toHaveBeenCalledExactlyOnceWith({
       organizationPublicId: 'org_active',
     });
-    expect(data.planAccess).toEqual({ state: 'read_only', graceEndsAt });
+    expect(data.planAccess).toMatchObject({ state: 'read_only', graceEndsAt });
+    expect(data.channelAccountsCount).toBe(3);
   });
 
   it('getContext reads none without an active organization', async () => {
@@ -292,7 +316,8 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
       wired.organizationService as never,
       wired.authorizationService as never,
       undefined,
-      wired.planAccessService as never,
+      wired.entitlementService as never,
+      wired.channelAccountCountService as never,
     );
 
     const data = await service.getContext({
@@ -301,7 +326,7 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
     });
 
     expect(data.planAccess).toBeNull();
-    expect(wired.planAccessService.getPlanAccess).not.toHaveBeenCalled();
+    expect(wired.entitlementService.resolve).not.toHaveBeenCalled();
   });
 
   it('getActiveOrganizationContext puts plan_access on the switched-to organization', async () => {
@@ -311,7 +336,8 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
       wired.organizationService as never,
       wired.authorizationService as never,
       undefined,
-      wired.planAccessService as never,
+      wired.entitlementService as never,
+      wired.channelAccountCountService as never,
     );
 
     const data = await service.getActiveOrganizationContext({
@@ -323,6 +349,11 @@ describe('AuthMeContextService plan access (owner decision D3)', () => {
     expect(data.active_organization.plan_access).toEqual({
       state: 'read_only',
       grace_ends_at: '2026-10-31T09:30:00.000Z',
+      trial_ends_at: null,
+      plan: null,
+      features: null,
+      is_plan_choice_required: false,
     });
+    expect(data.active_organization.channel_accounts_count).toBe(3);
   });
 });

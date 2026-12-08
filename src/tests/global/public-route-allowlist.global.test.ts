@@ -26,20 +26,39 @@ const EXPECTED_PUBLIC_ROUTES: readonly string[] = [
   'GET /api/v1/auth/oauth/:provider',
   'GET /api/v1/auth/oauth/:provider/callback',
   'GET /api/v1/auth/oauth/providers',
+  'POST /api/v1/auth/email/confirm',
   'POST /api/v1/auth/email/login',
   'POST /api/v1/auth/email/send-code',
+  // PASSWORD-ROUTES-DISABLED: registered only when PASSWORD_ROUTES_ENABLED=true (on in the harness).
   'POST /api/v1/auth/login',
   'POST /api/v1/auth/mfa/login',
   'POST /api/v1/auth/password/forgot',
   'POST /api/v1/auth/password/reset',
+  // Apple's form callback (feat-instagram-dm-sending route 124, AT10): Apple posts it; it never signs
+  // anyone in — it only checks the state is live (without using it) and answers 303 to the app page.
+  'POST /api/v1/auth/oauth/apple/callback',
   'POST /api/v1/auth/webauthn/authenticate/options',
   'POST /api/v1/auth/webauthn/authenticate/verify',
   // Billing — public plan catalog + Stripe-signature-verified webhook ingress
-  // (`/billing/webhook` sits behind the raw-body HMAC verification preHandler;
-  // see stripe-webhook.routes.ts).
+  // (`/billing/webhook` sits behind the raw-body HMAC verification preHandler, and a request without
+  // its signature header is refused before the body is read; see stripe-webhook.routes.ts).
   'GET /api/v1/billing/plans',
   'GET /api/v1/billing/plans/:plan_id',
   'POST /api/v1/billing/webhook',
+  // App — Meta's Instagram deauthorize and data-deletion callbacks (launch routes 7–8): no JWT,
+  // Meta's form-encoded `signed_request` is HMAC-verified with the Instagram app secret before the
+  // handler (channel-connection-meta-callback-ingress.plugin.ts).
+  'POST /api/v1/app/social/channel-connections/:provider/data-deletion',
+  'POST /api/v1/app/social/channel-connections/:provider/deauthorize',
+  // App — Meta's Instagram webhook (routes-final § 4.A): the subscription check is proved by the
+  // verify token (constant time), the delivery by `X-Hub-Signature-256` over the raw body
+  // (instagramWebhookIngressPlugin, before anything is parsed); see instagram-webhook.routes.ts.
+  'GET /api/v1/app/social/channel-connections/meta/webhooks/instagram',
+  'POST /api/v1/app/social/channel-connections/meta/webhooks/instagram',
+  // Tenancy — the invitation page (feat-instagram-dm-sending route 118, TN11): answers only for the
+  // emailed token (SHA-256 matched in a SECURITY DEFINER resolver; a wrong token or id is one 404),
+  // 30 a minute per IP; an optional bearer only tells whether the signed-in email is the invited one.
+  'POST /api/v1/tenancy/membership-invitations/:membership_invitation_id/preview',
 ];
 
 describe('Security: public route allowlist', () => {

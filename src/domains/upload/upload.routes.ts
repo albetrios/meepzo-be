@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { MODERATE_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { createUploadController } from './upload.controller.js';
 import { createUploadDto, uploadPublicIdParamDto } from './upload.dto.js';
+import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
 /**
  * Fastify plugin mounting upload routes under the upload prefix: presigned URL
@@ -17,11 +18,15 @@ export const uploadRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/',
     {
       onRequest: [app.authenticate],
-      config: { idempotencyRequired: true, ...MODERATE_AUTHED_RATE_LIMIT.config },
+      config: {
+        idempotencyRequired: true,
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'a file upload with its own per-type caps — no plan switch (UP1–UP5)' },
+      },
       schema: {
         summary: 'Request pre-signed upload URL',
         description:
-          'Returns a pre-signed S3 URL for direct file upload. Specify the file purpose, content type, and size. An organization upload must target the active organization and needs UPLOAD_MANAGE there (with its MFA requirement). upload_method POST: submit a multipart form to upload_url with every entry of fields, then the file. upload_method PUT: send the file as the body with every entry of headers (the URL signs them). The browser sends the bytes straight to storage, so the bucket CORS must admit the web app origin.',
+          'Returns a pre-signed S3 URL for direct file upload. Specify the file purpose, content type, and size (at most 25 MB; each purpose and type has its own cap). The message-media purpose holds the files an Instagram message carries: png or jpeg up to 8 MB, a voice note (aac, m4a, wav) up to 25 MB, a pdf up to 25 MB; it targets the organization and never takes webp or SVG. An organization upload must target the active organization and needs UPLOAD_MANAGE there (with its MFA requirement). upload_method POST: submit a multipart form to upload_url with every entry of fields, then the file. upload_method PUT: send the file as the body with every entry of headers (the URL signs them). The browser sends the bytes straight to storage, so the bucket CORS must admit the web app origin.',
         tags: ['Upload'],
         body: createUploadDto,
       },
@@ -47,11 +52,14 @@ export const uploadRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/:upload_id/confirm',
     {
       onRequest: [app.authenticate],
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: 'a file upload with its own per-type caps — no plan switch (UP1–UP5)' },
+      },
       schema: {
         summary: 'Confirm uploaded object',
         description:
-          'Confirms a previously requested upload after the client has PUT the file to the pre-signed URL. Verifies the object exists in storage and marks the upload record complete.',
+          'Confirms a previously requested upload after the client has PUT the file to the pre-signed URL. Verifies the object exists in storage, checks its leading bytes against the declared type (images, PDF and audio), and marks the upload record complete. No malware scan runs.',
         tags: ['Upload'],
         params: uploadPublicIdParamDto,
       },
@@ -62,7 +70,10 @@ export const uploadRoutesPlugin: FastifyPluginAsync = async (app) => {
     '/:upload_id',
     {
       onRequest: [app.authenticate],
-      ...MODERATE_AUTHED_RATE_LIMIT,
+      config: {
+        ...MODERATE_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.REMOVING },
+      },
       schema: {
         summary: 'Delete upload',
         description:

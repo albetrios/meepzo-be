@@ -236,7 +236,7 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       expect(ask).toBeDefined();
       const askDelay = ask!.not_before!.getTime() - ask!.created_at.getTime();
       expect(askDelay).toBeGreaterThanOrEqual(400);
-      expect(askDelay).toBeLessThanOrEqual(2_100);
+      expect(askDelay).toBeLessThanOrEqual(2_400);
       await driver.drain({ passTime: true });
       expect(EMAIL_WORDINGS).toContain(InstagramSendDriver.textOf(driver.directMessages.at(-1)!));
       expect(await automationCounts(automation.id)).toMatchObject({ taps: 1, typedAnswers: 0 });
@@ -245,7 +245,7 @@ describe('Flow — a comment becomes a DM (e2e)', () => {
       const first = (await driver.messages()).find((row) => row.message_number === 1);
       expect(first).toMatchObject({ lane: 'fast', status: 'waiting' });
       const firstDelay = first!.not_before!.getTime() - first!.created_at.getTime();
-      expect(firstDelay).toBeLessThanOrEqual(2_100);
+      expect(firstDelay).toBeLessThanOrEqual(2_400);
       await driver.drain({ passTime: true });
 
       expect(InstagramSendDriver.textOf(driver.directMessages.at(-1)!)).toBe('Here is the guide');

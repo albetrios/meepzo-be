@@ -96,6 +96,7 @@ function setup({
     ),
     findWebhookAccountState: vi.fn(async () => account),
     recordMessagesWebhookSeen: vi.fn(async () => true),
+    recordRoutingOwnedElsewhere: vi.fn(async () => undefined),
   };
   const recordReceivedEvents = vi.fn(
     async ({ events }: { events: readonly NewInstagramWebhookEvent[] }) =>
@@ -611,6 +612,90 @@ describe('receiveDelivery — the store (WH3, WH9, WH10)', () => {
       });
 
       expect(accountService.recordMessagesWebhookSeen).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('one lock order — the event keys, then the account row (fix-store-lock-order)', () => {
+    const message = { sender: { id: CONTACT_ID }, message: { mid: 'm_order' } };
+    const handoffNotice = {
+      sender: { id: CONTACT_ID },
+      message: { mid: 'm_order_handoff', admin_text: 'Handed off', handoff_reason: 'other' },
+    };
+
+    /** Whether `later` was first called after `earlier` (vi's global invocation order). */
+    function isCalledAfter({
+      later,
+      earlier,
+    }: {
+      later: ReturnType<typeof vi.fn>;
+      earlier: ReturnType<typeof vi.fn>;
+    }) {
+      const laterOrder = later.mock.invocationCallOrder[0];
+      const earlierOrder = earlier.mock.invocationCallOrder[0];
+      return laterOrder !== undefined && earlierOrder !== undefined && laterOrder > earlierOrder;
+    }
+
+    it('the seen mark is written after the store function (keys → account row)', async () => {
+      const { service, accountService, eventService } = setup({
+        account: accountState({ messagesWebhookSeenAt: null }),
+      });
+
+      await service.receiveDelivery({
+        body: delivery([{ id: INSTAGRAM_USER_ID, messaging: [message] }]),
+        requestId: REQUEST_ID,
+      });
+
+      expect(accountService.recordMessagesWebhookSeen).toHaveBeenCalledTimes(1);
+      expect(
+        isCalledAfter({
+          later: accountService.recordMessagesWebhookSeen,
+          earlier: eventService.recordReceivedEvents,
+        }),
+      ).toBe(true);
+    });
+
+    it('the hand-off routing fact is written after the store function (keys → account row)', async () => {
+      const { service, accountService, eventService } = setup();
+
+      await service.receiveDelivery({
+        body: delivery([{ id: INSTAGRAM_USER_ID, messaging: [handoffNotice] }]),
+        requestId: REQUEST_ID,
+      });
+
+      expect(accountService.recordRoutingOwnedElsewhere).toHaveBeenCalledTimes(1);
+      expect(
+        isCalledAfter({
+          later: accountService.recordRoutingOwnedElsewhere,
+          earlier: eventService.recordReceivedEvents,
+        }),
+      ).toBe(true);
+    });
+
+    it('an entry that stores nothing new still writes both, after the store function', async () => {
+      const { service, accountService, eventService } = setup({
+        account: accountState({ messagesWebhookSeenAt: null }),
+      });
+      eventService.recordReceivedEvents.mockResolvedValueOnce([]);
+
+      await service.receiveDelivery({
+        body: delivery([{ id: INSTAGRAM_USER_ID, messaging: [message, handoffNotice] }]),
+        requestId: REQUEST_ID,
+      });
+
+      expect(accountService.recordMessagesWebhookSeen).toHaveBeenCalledTimes(1);
+      expect(accountService.recordRoutingOwnedElsewhere).toHaveBeenCalledTimes(1);
+      expect(
+        isCalledAfter({
+          later: accountService.recordMessagesWebhookSeen,
+          earlier: eventService.recordReceivedEvents,
+        }),
+      ).toBe(true);
+      expect(
+        isCalledAfter({
+          later: accountService.recordRoutingOwnedElsewhere,
+          earlier: eventService.recordReceivedEvents,
+        }),
+      ).toBe(true);
     });
   });
 

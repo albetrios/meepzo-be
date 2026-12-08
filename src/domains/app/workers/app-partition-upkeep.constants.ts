@@ -44,7 +44,7 @@ export const APP_PARTITION_SCALED_MAKE_AHEAD_DAYS = 60;
 /**
  * Parts one call of the database function may make or drop with `SCALED_SWEEPS_ENABLED` on
  * (fix-dm-engine-hardening AW2, F32): one — each call is its own short transaction, so a webhook
- * insert waits for at most one part's DDL (its 2 s lock timeout, then the next call or round).
+ * insert waits for at most one part's DDL (its short lock timeout, then the next call or round).
  */
 export const APP_PARTITION_PART_CHANGES_PER_COMMIT = 1;
 

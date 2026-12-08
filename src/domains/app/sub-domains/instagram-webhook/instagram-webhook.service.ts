@@ -486,7 +486,9 @@ function addEntryOutcomes({
  *   own sent messages dropped through the {@link InstagramOwnSentMessageLookup} (step 3, WHQ1), the
  *   rest born `received` or `skipped` with its reason and handed to 5.B's store function
  *   (`recordReceivedEvents`: the 8-day replay guard, the keys first, then the events of only the new
- *   keys — steps 5–6), then the commit (step 7).
+ *   keys — steps 5–6), then the account's own writes (the messaging seen mark, a hand-off notice's
+ *   routing fact) — after the store, so every unit locks the event keys before the account row
+ *   (fix-store-lock-order) — then the commit (step 7).
  * - After each batch's commit (step 8), through the wired {@link InstagramWebhookIntakeEnqueue} (the app
  *   container's `enqueueInstagramWebhookIntake`): one intake job per kind group that got `received`
  *   events (`intake-messages`, `intake-live`, `intake-comments`, WH5); the rows stay `received`
@@ -871,7 +873,9 @@ export class InstagramWebhookService {
   /**
    * One unit of work in the organization's verified scope (WH9 steps 2–7): the statement cap first
    * (WH2), the account's state, every item classified, read receipts and our own echoes dropped,
-   * the rest handed to the store function. `null` when the organization holds no live account with
+   * the rest handed to the store function, then the account's own writes — the messaging seen mark
+   * (P358) and a hand-off notice's routing fact (RG3). One lock order: the event keys, then the
+   * account row (fix-store-lock-order). `null` when the organization holds no live account with
    * this Instagram user id any more.
    */
   private async storeEntryEvents({
@@ -917,8 +921,6 @@ export class InstagramWebhookService {
           }),
         );
         const itemCount = entries.reduce((total, entry) => total + entry.items.length, 0);
-        await this.recordMessagesWebhookSeen({ scope, account, events: classified, requestId });
-        await this.recordHandoffNotices({ scope, channelAccount, events: classified });
         const ownSentMessageIds = await this.readOwnSentMessageIds({
           scope,
           channelAccount,
@@ -943,6 +945,11 @@ export class InstagramWebhookService {
             occurredAt: event.occurredAt,
           })),
         });
+        // One lock order (fix-store-lock-order): the store function took the event keys, then the
+        // account row (its last-event stamp); the account's other writes come after it, never
+        // before — written first, two deliveries of one account deadlocked (account row ↔ key).
+        await this.recordMessagesWebhookSeen({ scope, account, events: classified, requestId });
+        await this.recordHandoffNotices({ scope, channelAccount, events: classified });
         return {
           account,
           eventCount: events.length,

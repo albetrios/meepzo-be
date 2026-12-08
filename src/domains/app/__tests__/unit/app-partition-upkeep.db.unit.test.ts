@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import type pg from 'pg';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAINTENANCE_SCOPE,
@@ -75,6 +76,14 @@ async function weekPart(table: string, day: string): Promise<string> {
       || to_char(date_trunc('week', ${day}::date), 'IW') AS name
   `;
   return row?.name ?? '';
+}
+
+/** The server's `deadlock_timeout` in milliseconds — every lock wait of an upkeep try stays below it. */
+async function deadlockTimeoutMs(): Promise<number> {
+  const [row] = await operatorQuery<{ milliseconds: number }[]>`
+    SELECT (extract(epoch FROM current_setting('deadlock_timeout')::interval) * 1000)::int AS milliseconds
+  `;
+  return row?.milliseconds as number;
 }
 
 /** One call of the upkeep function as the maintenance role, as the worker makes it. */
@@ -317,7 +326,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     ).toMatch(/part_change_limit 0 refused/);
   });
 
-  it('a busy part costs inserts at most one detach: the drop waits its 2 s once, the round stops there and the busy part and the next one wait for the next round (AW2, AWC4)', async () => {
+  it('a busy part costs inserts at most one short lock wait: the call waits its lock timeout once, the round stops there and the busy part and the next one wait for the next round (AW2, AWC4, fix-lock-order-upkeep-keys)', async () => {
     await runAppPartitionUpkeepJob({ mode: 'make' });
     const fixture = await createFixture();
     const busyDay = utcDay(-27);
@@ -354,15 +363,16 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       const attempts = reportOf(reports, 'instagram_send_attempts');
       expect(attempts?.failed_drops).toEqual([busyPart]);
       expect(attempts?.lock_timeouts).toBe(1);
-      // The call ends at its first lock timeout: the next part is not tried (a second 2 s wait on
-      // the parent), it is reported for later and the job calls no more this round.
+      // The call ends at its first lock timeout: the next part is not tried (a second wait on the
+      // parent), it is reported for later and the job calls no more this round.
       expect(attempts?.dropped_parts).toBe(0);
       expect(attempts?.remaining_parts).toBe(1);
       expect(await partExists(busyPart)).toBe(true);
       expect(await partExists(freePart)).toBe(true);
       expect(insertWaits.length).toBeGreaterThan(0);
-      // One 2 s lock wait at most — never the three tries and pauses of the one-transaction loop.
-      expect(Math.max(...insertWaits)).toBeLessThan(3_500);
+      // One lock budget (250 ms with the default 1 s deadlock_timeout) at most — never the three tries and pauses of the
+      // one-transaction loop.
+      expect(Math.max(...insertWaits)).toBeLessThan(1_500);
     } finally {
       isUpkeepRunning = false;
       await reader.query('ROLLBACK');
@@ -374,7 +384,7 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
     expect(await partExists(freePart)).toBe(false);
   });
 
-  it('a limited call stops at its first lock timeout: one 2 s wait on a busy parent, never one per missing part (AW2)', async () => {
+  it('a limited call stops at its first lock timeout: one short wait on a busy parent, never one per missing part (AW2, fix-lock-order-upkeep-keys)', async () => {
     await runAppPartitionUpkeepJob({ mode: 'make' });
     // Ten days past the 60 the job makes, so ten parts are missing.
     const missingDays = Array.from({ length: 10 }, (_, index) => utcDay(61 + index));
@@ -404,8 +414,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
       expect(busy).toMatchObject({ created_parts: 0, dropped_parts: 0, lock_timeouts: 1 });
       // The part that timed out is in `lock_timeouts`; the ones after it were not reached.
       expect(busy.remaining_parts).toBe(missingParts.length - 1);
-      // One 2 s wait — the old loop waited 2 s for each missing part.
-      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      // One lock budget, below deadlock_timeout — the oldest loop waited 2 s for each missing part.
+      expect(Date.now() - startedAt).toBeLessThan(await deadlockTimeoutMs());
       for (const part of missingParts) expect(await partExists(part), part).toBe(false);
     } finally {
       await reader.query('ROLLBACK');
@@ -630,8 +640,8 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
 
       expect(busy.failed_drops).toEqual([part]);
       expect(busy.lock_timeouts).toBe(3);
-      // Three 2 s waits and two short pauses — never longer.
-      expect(Date.now() - startedAt).toBeLessThan(15_000);
+      // Three lock budgets (250 ms each with the default 1 s) and two short pauses, holding nothing.
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
       expect(await partExists(part)).toBe(true);
     } finally {
       await reader.query('ROLLBACK');
@@ -724,5 +734,447 @@ describe('app.fn_manage_time_partitions — the shared partition upkeep (WC-55)'
         }),
       ),
     ).toMatch(/make_ahead_days 13 refused/);
+  });
+
+  describe('never waits while it holds a lock — no deadlock with a unit in either lock order (fix-lock-order-upkeep-keys)', () => {
+    type UpkeepOutcome = { report?: AppPartitionUpkeepTableReport; error?: unknown };
+
+    /** The upkeep call, settled to its report or its error, so a test can run beside it. */
+    function runBeside(call: Promise<AppPartitionUpkeepTableReport>): {
+      outcome: Promise<UpkeepOutcome>;
+      isSettled: () => boolean;
+    } {
+      let settled = false;
+      const outcome = call.then(
+        (report) => {
+          settled = true;
+          return { report };
+        },
+        (error: unknown) => {
+          settled = true;
+          return { error };
+        },
+      );
+      return { outcome, isSettled: () => settled };
+    }
+
+    /**
+     * Waits until a session other than the given ones waits on a relation lock (the upkeep queued
+     * behind a unit) — at most 5 s. Returns whether it saw the wait, so a race that never happened
+     * fails the test instead of passing it.
+     */
+    async function untilUpkeepWaits({
+      unitPid,
+      isSettled,
+      otherPids = [],
+    }: {
+      unitPid: number;
+      isSettled: () => boolean;
+      otherPids?: number[];
+    }): Promise<boolean> {
+      const deadline = Date.now() + 5_000;
+      const ignoredPids = [unitPid, ...otherPids];
+      while (Date.now() < deadline && !isSettled()) {
+        const [row] = await operatorQuery<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE NOT granted AND locktype = 'relation' AND NOT (pid = ANY(${ignoredPids}::int[]))
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        `;
+        if ((row?.waiting ?? 0) > 0) return true;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return false;
+    }
+
+    /**
+     * No error and exactly the expected report: a `40P01` the function catches would show as a
+     * failed drop or a missing part, never as this outcome.
+     */
+    function expectOutcome(
+      outcome: UpkeepOutcome,
+      expected: Partial<AppPartitionUpkeepTableReport>,
+    ): void {
+      expect(outcome.error, String(outcome.error)).toBeUndefined();
+      expect(outcome.report, JSON.stringify(outcome.report)).toMatchObject(expected);
+    }
+
+    async function backendPid(client: pg.PoolClient): Promise<number> {
+      return (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]
+        ?.pid as number;
+    }
+
+    /** A session that reads `relation` in an open transaction (ACCESS SHARE) until it commits. */
+    async function holdRead({
+      relation,
+    }: {
+      relation: string;
+    }): Promise<{ client: pg.PoolClient; pid: number }> {
+      const client = await getOperatorPool().connect();
+      await client.query('BEGIN');
+      await client.query(`SELECT 1 FROM ${relation} LIMIT 1`);
+      return { client, pid: await backendPid(client) };
+    }
+
+    async function releaseHold(hold: { client: pg.PoolClient }): Promise<void> {
+      await hold.client.query('ROLLBACK').catch(() => undefined);
+      hold.client.release();
+    }
+
+    function sleep(milliseconds: number): Promise<void> {
+      return new Promise((resolve) => setTimeout(resolve, milliseconds));
+    }
+
+    /**
+     * Commits `client` `afterMs` after the upkeep started waiting (on `relation`, or on anything),
+     * timed by the server's own `pg_locks.waitstart` — so a slow test machine only makes the wait
+     * longer, never shorter. Commits at once if no wait shows within 5 s; returns whether one did.
+     */
+    async function commitAfterUpkeepWaits({
+      client,
+      ignoredPids,
+      relation = null,
+      afterMs,
+    }: {
+      client: pg.PoolClient;
+      ignoredPids: number[];
+      relation?: string | null;
+      afterMs: number;
+    }): Promise<boolean> {
+      const deadline = Date.now() + 5_000;
+      let millisecondsLeft: number | null = null;
+      while (millisecondsLeft === null && Date.now() < deadline) {
+        const [row] = await operatorQuery<{ milliseconds_left: number | null }[]>`
+          SELECT ceil(${afterMs} - extract(epoch FROM clock_timestamp() - min(waitstart)) * 1000)::int
+                 AS milliseconds_left
+          FROM pg_locks
+          WHERE NOT granted AND locktype = 'relation' AND NOT (pid = ANY(${ignoredPids}::int[]))
+            AND (${relation}::text IS NULL OR relation = to_regclass(${relation}::text))
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        `;
+        millisecondsLeft = row?.milliseconds_left ?? null;
+        if (millisecondsLeft === null) await sleep(5);
+      }
+      if (millisecondsLeft !== null && millisecondsLeft > 0) await sleep(millisecondsLeft);
+      await client.query('COMMIT');
+      return millisecondsLeft !== null;
+    }
+
+    /** Waits until no session but `ignoredPids` waits on a relation lock — at most 5 s. */
+    async function untilUpkeepStopsWaiting({
+      ignoredPids,
+      isSettled,
+    }: {
+      ignoredPids: number[];
+      isSettled: () => boolean;
+    }): Promise<boolean> {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !isSettled()) {
+        const [row] = await operatorQuery<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE NOT granted AND locktype = 'relation' AND NOT (pid = ANY(${ignoredPids}::int[]))
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        `;
+        if ((row?.waiting ?? 0) === 0) return true;
+        await sleep(5);
+      }
+      return false;
+    }
+
+    /** One key row of the account, as the store function writes it. */
+    function keyInsert(fixture: Fixture, eventKey: string): string {
+      return `INSERT INTO app.instagram_webhook_event_keys (organization_id, channel_account_id, event_key, event_day)
+        VALUES (${fixture.organizationId}, ${fixture.channelAccountId}, '${eventKey}', (now() AT TIME ZONE 'UTC')::date)`;
+    }
+
+    async function makeOldKeysPart(): Promise<string> {
+      const oldDay = utcDay(-25);
+      await operatorQuery`SELECT app.fn_create_daily_partitions('app.instagram_webhook_event_keys'::regclass, ${oldDay}::date, ${oldDay}::date)`;
+      return `instagram_webhook_event_keys_p${oldDay.replaceAll('-', '')}`;
+    }
+
+    it('a drop beside a unit that read its organization first, then inserts (referenced → parent): no deadlock', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const fixture = await createFixture();
+      const oldPart = await makeOldKeysPart();
+      const unit = await getOperatorPool().connect();
+      try {
+        await unit.query('BEGIN');
+        // The RLS read every tenant unit starts with.
+        await unit.query('SELECT id FROM tenancy.organizations WHERE id = $1', [
+          fixture.organizationId,
+        ]);
+        const unitPid = await backendPid(unit);
+        const upkeep = runBeside(
+          manage({ table: 'app.instagram_webhook_event_keys', keepDays: 8, drop: true }),
+        );
+        expect(await untilUpkeepWaits({ unitPid, isSettled: upkeep.isSettled })).toBe(true);
+        // Its foreign-key check now waits on the channel account the upkeep's try holds: the try
+        // runs out of its budget, gives everything back, and the unit commits.
+        await unit.query(keyInsert(fixture, 'comment:lock_order_x'));
+        await unit.query('COMMIT');
+
+        // The first try timed out; the next one, after the unit, dropped the part.
+        expectOutcome(await upkeep.outcome, {
+          dropped_parts: 1,
+          failed_drops: [],
+          lock_timeouts: 1,
+        });
+      } finally {
+        await unit.query('ROLLBACK').catch(() => undefined);
+        unit.release();
+      }
+      expect(await partExists(oldPart)).toBe(false);
+    });
+
+    it('a drop beside a unit whose first statement inserts (parent → referenced): no deadlock', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const fixture = await createFixture();
+      const oldPart = await makeOldKeysPart();
+      const unit = await getOperatorPool().connect();
+      try {
+        await unit.query('BEGIN');
+        // An insert's first lock: the parent; its foreign-key checks come after.
+        await unit.query('LOCK TABLE app.instagram_webhook_event_keys IN ROW EXCLUSIVE MODE');
+        const unitPid = await backendPid(unit);
+        const upkeep = runBeside(
+          manage({ table: 'app.instagram_webhook_event_keys', keepDays: 8, drop: true }),
+        );
+        expect(await untilUpkeepWaits({ unitPid, isSettled: upkeep.isSettled })).toBe(true);
+        await unit.query(keyInsert(fixture, 'comment:lock_order_y'));
+        await unit.query('COMMIT');
+
+        expectOutcome(await upkeep.outcome, {
+          dropped_parts: 1,
+          failed_drops: [],
+          lock_timeouts: 1,
+        });
+      } finally {
+        await unit.query('ROLLBACK').catch(() => undefined);
+        unit.release();
+      }
+      expect(await partExists(oldPart)).toBe(false);
+    });
+
+    it('a make beside a unit that changed its channel account first, then inserts: no deadlock (case 3)', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const fixture = await createFixture();
+      const unit = await getOperatorPool().connect();
+      try {
+        await unit.query('BEGIN');
+        await unit.query('UPDATE app.channel_accounts SET updated_at = updated_at WHERE id = $1', [
+          fixture.channelAccountId,
+        ]);
+        const unitPid = await backendPid(unit);
+        // Ten days past the 60 the job made: parts to make.
+        const upkeep = runBeside(
+          manage({
+            table: 'app.instagram_webhook_event_keys',
+            keepDays: 8,
+            makeAheadDays: 70,
+            drop: false,
+          }),
+        );
+        expect(await untilUpkeepWaits({ unitPid, isSettled: upkeep.isSettled })).toBe(true);
+        await unit.query(keyInsert(fixture, 'comment:lock_order_make'));
+        await unit.query('COMMIT');
+
+        const outcome = await upkeep.outcome;
+        expectOutcome(outcome, { failed_drops: [], remaining_parts: 0, blocked_parts: [] });
+        // A make raises a deadlock rather than catching it: no error and the parts made prove none.
+        expect(outcome.report?.created_parts).toBeGreaterThan(0);
+        expect(outcome.report?.lock_timeouts).toBeLessThanOrEqual(1);
+      } finally {
+        await unit.query('ROLLBACK').catch(() => undefined);
+        unit.release();
+      }
+    });
+
+    it('with nothing in its way it drops as before, and behind a short unit it waits, then drops (AC-1b)', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const fixture = await createFixture();
+      const idlePart = await makeOldKeysPart();
+      const idle = await manage({
+        table: 'app.instagram_webhook_event_keys',
+        keepDays: 8,
+        drop: true,
+      });
+      expect(idle).toMatchObject({ dropped_parts: 1, lock_timeouts: 0, failed_drops: [] });
+      expect(await partExists(idlePart)).toBe(false);
+
+      const shortPart = await makeOldKeysPart();
+      const unit = await getOperatorPool().connect();
+      try {
+        await unit.query('BEGIN');
+        await unit.query(keyInsert(fixture, 'comment:lock_order_short'));
+        const unitPid = await backendPid(unit);
+        const upkeep = runBeside(
+          manage({ table: 'app.instagram_webhook_event_keys', keepDays: 8, drop: true }),
+        );
+        // Ends 60 ms into the upkeep's wait, by the server's clock — well inside its budget.
+        expect(
+          await commitAfterUpkeepWaits({ client: unit, ignoredPids: [unitPid], afterMs: 60 }),
+        ).toBe(true);
+
+        // It waited and dropped in its first try — no timeout, no second try.
+        expectOutcome(await upkeep.outcome, {
+          dropped_parts: 1,
+          failed_drops: [],
+          lock_timeouts: 0,
+        });
+        expect(await partExists(shortPart)).toBe(false);
+      } finally {
+        await unit.query('ROLLBACK').catch(() => undefined);
+        unit.release();
+      }
+    });
+
+    it('one deadline for all of a try’s waits: short waits one after another still end the try within the budget', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const oldPart = await makeOldKeysPart();
+      const first = await holdRead({ relation: 'app.channel_accounts' });
+      const second = await holdRead({ relation: 'tenancy.organizations' });
+      const ignoredPids = [first.pid, second.pid];
+      try {
+        const startedAt = Date.now();
+        const upkeep = runBeside(
+          manage({
+            table: 'app.instagram_webhook_event_keys',
+            keepDays: 8,
+            drop: true,
+            partChangeLimit: 1,
+          }),
+        );
+        // Each read is let go 175 ms into the upkeep's wait on it (by the server's clock): each
+        // wait alone is under the 250 ms one lock wait may take; one after another they are not.
+        expect(
+          await commitAfterUpkeepWaits({
+            client: first.client,
+            ignoredPids,
+            relation: 'app.channel_accounts',
+            afterMs: 175,
+          }),
+        ).toBe(true);
+        expect(
+          await commitAfterUpkeepWaits({
+            client: second.client,
+            ignoredPids,
+            relation: 'tenancy.organizations',
+            afterMs: 175,
+          }),
+        ).toBe(true);
+        const outcome = await upkeep.outcome;
+        const elapsed = Date.now() - startedAt;
+
+        // A per-lock timeout would wait twice, each under its limit, and drop; one deadline gives up.
+        expectOutcome(outcome, { dropped_parts: 0, failed_drops: [oldPart], lock_timeouts: 1 });
+        expect(elapsed).toBeLessThan(await deadlockTimeoutMs());
+        expect(await partExists(oldPart)).toBe(true);
+      } finally {
+        await releaseHold(first);
+        await releaseHold(second);
+      }
+    });
+
+    it('a drop takes the DEFAULT part with its other locks, so its DDL never waits holding the parent', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const oldPart = await makeOldKeysPart();
+      // DETACH takes the DEFAULT part too (measured): a reader of it is in the drop's way.
+      const reader = await holdRead({ relation: 'app.instagram_webhook_event_keys_default' });
+      try {
+        const upkeep = runBeside(
+          manage({
+            table: 'app.instagram_webhook_event_keys',
+            keepDays: 8,
+            drop: true,
+            partChangeLimit: 1,
+          }),
+        );
+        expect(await untilUpkeepWaits({ unitPid: reader.pid, isSettled: upkeep.isSettled })).toBe(
+          true,
+        );
+        // While it waits on the DEFAULT part, the upkeep does not hold the parent.
+        const [held] = await operatorQuery<{ holding_parent: number }[]>`
+          SELECT count(*)::int AS holding_parent FROM pg_locks AS lock_row
+          WHERE lock_row.granted AND lock_row.relation = 'app.instagram_webhook_event_keys'::regclass
+            AND lock_row.pid IN (SELECT pid FROM pg_locks WHERE NOT granted AND pid <> ${reader.pid})
+        `;
+        expect(held?.holding_parent).toBe(0);
+
+        expectOutcome(await upkeep.outcome, {
+          dropped_parts: 0,
+          failed_drops: [oldPart],
+          lock_timeouts: 1,
+        });
+      } finally {
+        await releaseHold(reader);
+      }
+    });
+
+    it('a part another call dropped between its tries is not an error', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const oldPart = await makeOldKeysPart();
+      const reader = await holdRead({ relation: 'tenancy.organizations' });
+      try {
+        const upkeep = runBeside(
+          manage({ table: 'app.instagram_webhook_event_keys', keepDays: 8, drop: true }),
+        );
+        expect(await untilUpkeepWaits({ unitPid: reader.pid, isSettled: upkeep.isSettled })).toBe(
+          true,
+        );
+        // The first try runs out of its budget on the read, gives everything back and pauses …
+        expect(
+          await untilUpkeepStopsWaiting({ ignoredPids: [reader.pid], isSettled: upkeep.isSettled }),
+        ).toBe(true);
+        await reader.client.query('COMMIT');
+        // … and during the pause another call drops the part it planned.
+        await operatorQuery.unsafe(
+          `ALTER TABLE app.instagram_webhook_event_keys DETACH PARTITION app.${oldPart}`,
+        );
+        await operatorQuery.unsafe(`DROP TABLE app.${oldPart}`);
+
+        // Nothing left to do: no error, nothing reported failed.
+        expectOutcome(await upkeep.outcome, {
+          dropped_parts: 0,
+          failed_drops: [],
+          lock_timeouts: 1,
+        });
+      } finally {
+        await releaseHold(reader);
+      }
+    });
+
+    it('a make with no DEFAULT rows to move takes the referenced tables SHARE ROW EXCLUSIVE: a foreign-key check in flight does not stop it', async () => {
+      await runAppPartitionUpkeepJob({ mode: 'make' });
+      const fixture = await createFixture();
+      // A far part to make, whatever earlier cases made.
+      const farPart = `instagram_webhook_event_keys_p${utcDay(85).replaceAll('-', '')}`;
+      if (await partExists(farPart)) {
+        await operatorQuery.unsafe(
+          `ALTER TABLE app.instagram_webhook_event_keys DETACH PARTITION app.${farPart}`,
+        );
+        await operatorQuery.unsafe(`DROP TABLE app.${farPart}`);
+      }
+      const unit = await getOperatorPool().connect();
+      try {
+        await unit.query('BEGIN');
+        // What every insert's foreign-key check holds on the row it points at.
+        await unit.query('SELECT 1 FROM tenancy.organizations WHERE id = $1 FOR KEY SHARE', [
+          fixture.organizationId,
+        ]);
+        const report = await manage({
+          table: 'app.instagram_webhook_event_keys',
+          keepDays: 8,
+          makeAheadDays: 90,
+          drop: false,
+        });
+
+        expect(report).toMatchObject({ lock_timeouts: 0, moved_rows: 0, blocked_parts: [] });
+        expect(report.created_parts).toBeGreaterThan(0);
+        expect(await partExists(farPart)).toBe(true);
+      } finally {
+        await unit.query('ROLLBACK').catch(() => undefined);
+        unit.release();
+      }
+    });
   });
 });

@@ -246,9 +246,14 @@ function reportTable(report: AppPartitionUpkeepTableReport): void {
  *   `app.fn_manage_time_partitions(table, makeAheadDays, keepDays, mode = 'drop', partChangeLimit)`:
  *   the missing parts up to `makeAheadDays` ahead are made (the DEFAULT part's rows of a new part's
  *   range moved into it, for a table nothing points into); in `drop` mode every part whose range
- *   ended more than `keepDays` ago is detached and dropped under a 2 s lock timeout, a runs or
- *   run-events part still holding an open run kept. With `SCALED_SWEEPS_ENABLED` off: 14 days ahead,
- *   one call per table (every part in its one transaction, up to 3 tries a drop), and the recipients'
+ *   ended more than `keepDays` ago is detached and dropped, a runs or run-events part still holding
+ *   an open run kept. Each call first takes every lock its makes and drops need, one at a time
+ *   against one deadline per try (a quarter of `deadlock_timeout`, at most 300 ms — 250 ms with
+ *   the default 1 s), gives them all back past it and changes nothing; once it holds them its DDL
+ *   waits for nothing, so no tenant unit waits on it long enough to hit its deadlock check
+ *   (fix-lock-order-upkeep-keys). With no part limit, those locks (ACCESS EXCLUSIVE on the related
+ *   tables when it drops) are held for the whole call. With `SCALED_SWEEPS_ENABLED` off: 14 days ahead, one call
+ *   per table (every part in its one transaction, up to 3 tries of the locks), and the recipients'
  *   parts are made but never dropped (their batch clean-up stays). With it on: 60 days ahead and one
  *   part per call — each its own commit, a busy part left for the next round — repeated while parts
  *   remain (AW2). Then the table's gauges are set and the alerts sent.

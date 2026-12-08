@@ -20,6 +20,17 @@ export interface InstagramWebhookEventKeyDay {
 }
 
 /**
+ * The one order every unit takes an account's event keys in — the WH7 key locks and the key insert
+ * (fix-lock-order-upkeep-keys): by key. Two units taking the same keys in one order never wait on each
+ * other in a circle.
+ */
+function compareEventKeys(left: string, right: string): number {
+  // By code unit, never the runtime's locale: the API and the worker must sort alike.
+  if (left < right) return -1;
+  return left > right ? 1 : 0;
+}
+
+/**
  * Drizzle access to `app.instagram_webhook_event_keys` (routes-final § 5.B.3, WH20, WHC12): the
  * write — claim a delivery's keys, so only the new ones get an event row — the read of the same keys
  * on nearby days (a repeat whose day moved), and (fix-dm-engine-hardening) the per-key advisory
@@ -98,9 +109,7 @@ export class InstagramWebhookEventKeyRepository {
     channelAccountId: number;
     eventKeys: readonly string[];
   }): Promise<void> {
-    const sortedEventKeys = [...new Set(eventKeys)].sort((left, right) =>
-      left.localeCompare(right),
-    );
+    const sortedEventKeys = [...new Set(eventKeys)].sort(compareEventKeys);
     for (const eventKey of sortedEventKeys) {
       await acquireResourceQuotaLock({
         namespace: RESOURCE_QUOTA_LOCK_NAMESPACE.INSTAGRAM_WEBHOOK_EVENT_KEY,
@@ -179,7 +188,11 @@ export class InstagramWebhookEventKeyRepository {
 
   /**
    * Inserts the keys of one account `ON CONFLICT DO NOTHING` and returns the ones this statement
-   * inserted — the keys never seen before on their Meta day (WH9 step 6).
+   * inserted — the keys never seen before on their Meta day (WH9 step 6). The rows go in sorted (by
+   * key, then day), the order of {@link InstagramWebhookEventKeyRepository.lockEventKeys}: one
+   * statement inserts its rows in order and waits on a key another unit inserted but has not
+   * committed, so with `SCALED_SWEEPS_ENABLED` off (no key locks first) two units listing the same
+   * keys in opposite orders would deadlock (fix-lock-order-upkeep-keys).
    */
   async insertNewKeys({
     organizationId,
@@ -196,12 +209,18 @@ export class InstagramWebhookEventKeyRepository {
     const rows = await this.db()
       .insert(instagram_webhook_event_keys)
       .values(
-        keys.map((key) => ({
-          organization_id: organizationId,
-          channel_account_id: channelAccountId,
-          event_key: key.eventKey,
-          event_day: key.eventDay,
-        })),
+        [...keys]
+          .sort(
+            (left, right) =>
+              compareEventKeys(left.eventKey, right.eventKey) ||
+              compareEventKeys(left.eventDay, right.eventDay),
+          )
+          .map((key) => ({
+            organization_id: organizationId,
+            channel_account_id: channelAccountId,
+            event_key: key.eventKey,
+            event_day: key.eventDay,
+          })),
       )
       .onConflictDoNothing()
       .returning({

@@ -161,6 +161,19 @@ service.
 - **A hand-off notice marks the account** (feat-never-silent RG3): a Meta Business Agent notice (`admin_text`,
   `handoff_reason`) is still saved skipped `unsupported`, and in the same unit moves the account's
   `routing_owned_elsewhere_at` to its time and keeps its `last_handoff_reason` (an unknown value is `other`).
+- **One lock order: the event keys, then the account row** (fix-store-lock-order): both marks above are written
+  after the store function — its key locks (the key inserts' waits without `SCALED_SWEEPS_ENABLED`) and, when it
+  stored a row, the account's last-event stamp — never before. Written
+  first, a delivery holding the account row waited for a key another delivery of the same account held, while
+  that one waited for the row at its last-event stamp: a deadlock (`40P01`) the in-request retry only hid.
+- **One key order in every unit** (fix-lock-order-upkeep-keys): `insertNewKeys` inserts its rows sorted by key,
+  then day (the comparator `lockEventKeys` sorts with), so with `SCALED_SWEEPS_ENABLED` off too, two units with
+  the same keys — two deliveries, or a delivery and the missed-comment look — never insert them in opposite
+  orders. One multi-row insert takes its rows in order and waits on another unit's uncommitted key.
+- **The partition upkeep never holds a store unit up to its deadlock check** (fix-lock-order-upkeep-keys): it takes
+  every lock up front against one deadline per try (a quarter of `deadlock_timeout`, 250 ms by default) and gives
+  them all back past it, so a store unit that has read `tenancy.organizations` and then inserts into a time-split
+  parent waits for it at most that long, and is never the one a deadlock check cancels.
 - **A slow or absent Postgres is a failure Meta retries** (WH2, AC-16.5): a statement or lock wait
   cancelled by the unit's time is a `503` (`toInstagramWebhookStoreFailure`), a lost or refused
   connection the error handler's `503`, any other failure a `500` — never a `200`, so Meta delivers

@@ -7,11 +7,15 @@ import {
 } from '@/infrastructure/queue/connection.js';
 import { INSTAGRAM_WEBHOOK_QUEUE_NAME } from '@/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
+import { env, getEnv, resetEnvCacheForTests } from '@/shared/config/env.config.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
-import { operatorQuery, withOperatorTransaction } from '@/tests/helpers/operator-database.js';
+import {
+  getOperatorPool,
+  operatorQuery,
+  withOperatorTransaction,
+} from '@/tests/helpers/operator-database.js';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { type InjectHttpResult, injectRoute } from '@/tests/helpers/test-http-inject.helper.js';
 import { buildStripeWebhookTestSignatureHeader } from '@/tests/contract/helpers/stripe-signature.js';
@@ -25,6 +29,7 @@ import {
   insertTestInstagramAccount,
   insertTestInstagramAccountWithUserId,
 } from '@/domains/app/sub-domains/instagram-webhook/instagram-webhook-event/__tests__/factories/instagram-webhook-event.factory.js';
+import { InstagramAccountRepository } from '@/domains/app/sub-domains/instagram-account/instagram-account.repository.js';
 import { insertContact } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
@@ -1062,6 +1067,186 @@ describe('Instagram webhook — routes 16–17', () => {
           store.mockRestore();
         }
       });
+    });
+
+    describe('two deliveries of one account take one lock order — keys, then the account row (fix-store-lock-order)', () => {
+      /** A promise with its resolve handed out — the race's two signals. */
+      function signal(): { promise: Promise<void>; resolve: () => void } {
+        let resolve = () => {};
+        const promise = new Promise<void>((resolvePromise) => {
+          resolve = resolvePromise;
+        });
+        return { promise, resolve };
+      }
+
+      it('a delivery whose seen mark is due and one already holding the shared key never deadlock: both 200, no lock retry, each event stored once', async () => {
+        // Both account writes due: the seen mark (never written) and the last-event stamp (never).
+        await operatorQuery`
+          UPDATE app.instagram_accounts
+          SET messages_webhook_seen_at = NULL, last_event_received_at = NULL
+          WHERE id = ${account.id}`;
+        const sharedComment = {
+          field: 'comments',
+          value: {
+            id: '18000000000000777',
+            from: { id: TEST_CONTACT_INSTAGRAM_USER_ID, username: 'acme_customer' },
+            text: 'Price please?',
+          },
+        };
+        // A: a messaging item (its seen mark due) and the shared comment; B: the shared comment alone.
+        const bodyOfA = deliveryBody({
+          changes: [sharedComment],
+          messaging: [
+            {
+              sender: { id: TEST_CONTACT_INSTAGRAM_USER_ID },
+              recipient: { id: account.instagramUserId },
+              timestamp: ITEM_TIME_MILLISECONDS,
+              message: { mid: 'm_lock_order', text: 'hi' },
+            },
+          ],
+        });
+        const bodyOfB = deliveryBody({ changes: [sharedComment] });
+
+        const eventService = app.appDomain.instagramWebhookEventService;
+        const originalStore = eventService.recordReceivedEvents.bind(eventService);
+        const aAtItsKeys = signal();
+        const bHoldsItsKeys = signal();
+        // Counted here: mockRestore() below clears the spy's own record.
+        let storeCallCount = 0;
+        // A waits just before its key locks until B holds the shared key. Whatever A locked
+        // before that point (on the old order: its account row) is what B then queues on.
+        const store = vi
+          .spyOn(eventService, 'recordReceivedEvents')
+          .mockImplementation(async (input) => {
+            storeCallCount += 1;
+            const isDeliveryA = input.events.some((event) => event.eventKind !== 'comment');
+            if (isDeliveryA) {
+              aAtItsKeys.resolve();
+              await bHoldsItsKeys.promise;
+            }
+            return originalStore(input);
+          });
+        // B reaches its last-event stamp holding its key locks (WH7) and the shared key's row.
+        const originalStamp = InstagramAccountRepository.prototype.recordEventReceived;
+        const stamp = vi
+          .spyOn(InstagramAccountRepository.prototype, 'recordEventReceived')
+          .mockImplementation(function (this: InstagramAccountRepository, input) {
+            bHoldsItsKeys.resolve();
+            return originalStamp.call(this, input);
+          });
+        let responses: InjectHttpResult[];
+        try {
+          const deliveryA = deliver({ rawBody: bodyOfA });
+          await aAtItsKeys.promise;
+          const deliveryB = deliver({ rawBody: bodyOfB });
+          responses = await Promise.all([deliveryA, deliveryB]);
+        } finally {
+          store.mockRestore();
+          stamp.mockRestore();
+        }
+
+        expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+        // One store call per delivery: a 40P01 would have made the receiver run one again.
+        expect(storeCallCount).toBe(2);
+        const events = await storedEvents(team.organization.id);
+        expect(events.map((event) => event.event_key).sort()).toEqual(
+          ['comment:18000000000000777', 'message:m_lock_order'].sort(),
+        );
+        const [row] = await operatorQuery<
+          Array<{ messages_webhook_seen_at: Date | null; last_event_received_at: Date | null }>
+        >`
+          SELECT messages_webhook_seen_at, last_event_received_at
+          FROM app.instagram_accounts WHERE id = ${account.id}`;
+        expect(row?.messages_webhook_seen_at).not.toBeNull();
+        expect(row?.last_event_received_at).not.toBeNull();
+      }, 20_000);
+    });
+
+    describe('every unit inserts its event keys in one sorted order (fix-lock-order-upkeep-keys)', () => {
+      const savedScaledSweeps = env.SCALED_SWEEPS_ENABLED;
+
+      it('with SCALED_SWEEPS_ENABLED off, a delivery listing its keys in the opposite order to another unit never deadlocks: 200, no lock retry, each key once', async () => {
+        // Off: no sorted key locks before the insert — the insert's own order is the lock order.
+        env.SCALED_SWEEPS_ENABLED = false;
+        const [accountRow] = await operatorQuery<Array<{ channel_account_id: number }>>`
+          SELECT channel_account_id FROM app.instagram_accounts WHERE id = ${account.id}`;
+        const channelAccountId = accountRow?.channel_account_id as number;
+        const eventDay = new Date(ENTRY_TIME_SECONDS * 1000).toISOString().slice(0, 10);
+        const firstKey = 'comment:18000000000000881';
+        const secondKey = 'comment:18000000000000882';
+        const comment = (id: string) => ({
+          field: 'comments',
+          value: {
+            id,
+            from: { id: TEST_CONTACT_INSTAGRAM_USER_ID, username: 'acme_customer' },
+            text: 'Price please?',
+          },
+        });
+        const eventService = app.appDomain.instagramWebhookEventService;
+        const originalStore = eventService.recordReceivedEvents.bind(eventService);
+        // Counted here: mockRestore() below clears the spy's own record.
+        let storeCallCount = 0;
+        const store = vi
+          .spyOn(eventService, 'recordReceivedEvents')
+          .mockImplementation(async (input) => {
+            storeCallCount += 1;
+            return originalStore(input);
+          });
+        // The other unit inserts in the sorted order: the first key, then (below) the second.
+        const otherUnit = await getOperatorPool().connect();
+        let response: InjectHttpResult;
+        try {
+          await otherUnit.query('BEGIN');
+          const keyInsert = (eventKey: string) =>
+            otherUnit.query(
+              `INSERT INTO app.instagram_webhook_event_keys (organization_id, channel_account_id, event_key, event_day)
+               VALUES ($1, $2, $3, $4::date)`,
+              [team.organization.id, channelAccountId, eventKey, eventDay],
+            );
+          await keyInsert(firstKey);
+          const otherPid = (
+            await otherUnit.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+          ).rows[0]?.pid as number;
+          // The delivery lists the second key first.
+          const delivery = deliver({
+            rawBody: deliveryBody({
+              changes: [comment('18000000000000882'), comment('18000000000000881')],
+            }),
+          });
+          // Until the delivery's insert waits on the other unit's first key.
+          const deadline = Date.now() + 5_000;
+          let sawWait = false;
+          while (Date.now() < deadline && !sawWait) {
+            const [row] = await operatorQuery<Array<{ waiting: number }>>`
+              SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND pid <> ${otherPid} AND datname = current_database()`;
+            sawWait = (row?.waiting ?? 0) > 0;
+            if (!sawWait) await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          // The race happened: the delivery waited on the other unit's key.
+          expect(sawWait).toBe(true);
+          await keyInsert(secondKey);
+          await otherUnit.query('COMMIT');
+          response = await delivery;
+        } finally {
+          await otherUnit.query('ROLLBACK').catch(() => undefined);
+          otherUnit.release();
+          store.mockRestore();
+          env.SCALED_SWEEPS_ENABLED = savedScaledSweeps;
+        }
+
+        expect(response.statusCode).toBe(200);
+        // One store call: a 40P01 would have made the receiver run it again.
+        expect(storeCallCount).toBe(1);
+        const keys = await operatorQuery<Array<{ event_key: string; count: number }>>`
+          SELECT event_key, count(*)::int AS count FROM app.instagram_webhook_event_keys
+          WHERE organization_id = ${team.organization.id} AND event_key IN (${firstKey}, ${secondKey})
+          GROUP BY event_key ORDER BY event_key`;
+        expect(keys).toEqual([
+          { event_key: firstKey, count: 1 },
+          { event_key: secondKey, count: 1 },
+        ]);
+      }, 20_000);
     });
 
     it('with the automation switch off, a comment is still saved received for the comment inbox (IC1)', async () => {

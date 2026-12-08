@@ -395,6 +395,7 @@
   "automationWarnings": {
     "keywordShared": "\"{{keyword}}\" también lo usa \"{{name}}\". Responde \"{{winner}}\": gana la automatización que se activó la última.",
     "keywordSharedWithoutKeyword": "\"{{name}}\" puede responder a los mismos mensajes, porque una de las dos no tiene palabras clave. Responde \"{{winner}}\": gana la automatización que se activó la última.",
+    "refCodeChanged": "\"{{previous}}\" ahora es de \"{{name}}\", así que el nombre del enlace de esta automatización es \"{{ref_code}}\".",
     "accountPrivate": "@{{username}} es privada. Las automatizaciones de comentarios no funcionan hasta que sea pública."
   },
   "broadcastTransitionNotAllowed": "Esta difusión no puede hacer eso ahora.",

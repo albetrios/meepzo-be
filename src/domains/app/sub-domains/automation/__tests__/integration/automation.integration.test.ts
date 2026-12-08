@@ -130,7 +130,7 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
     idempotencyKey,
   }: {
     automationPublicId: string;
-    name: 'go-live' | 'pause' | 'duplicate' | 'keyword-test';
+    name: 'go-live' | 'pause' | 'duplicate' | 'keyword-test' | 'restore';
     body?: unknown;
     token?: string;
     idempotencyKey?: string;
@@ -1063,6 +1063,77 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       expect((await remove(automationId)).statusCode).toBe(204);
       expect((await read(automationId)).statusCode).toBe(404);
       expect(dataOf<unknown[]>(await list(`channel_account_id=${account.public_id}`))).toEqual([]);
+    });
+  });
+
+  describe('POST …/restore — bring a deleted automation back (AL3, AC-1, AC-2, AC-3)', () => {
+    function restore(automationPublicId: string, { isKeyed = true }: { isKeyed?: boolean } = {}) {
+      return action({
+        automationPublicId,
+        name: 'restore',
+        ...(isKeyed ? { idempotencyKey: randomUUID() } : {}),
+      });
+    }
+
+    it('a draft comes back a draft, a live one paused with its go-live time; reason cleared; audited', async () => {
+      const draft = await createDraft({ name: 'Draft one' });
+      expect((await remove(draft, 'reason=mistake')).statusCode).toBe(204);
+      const restoredDraft = await restore(draft);
+      expect(restoredDraft.statusCode).toBe(200);
+      expect(dataOf(restoredDraft)).toMatchObject({ id: draft, status: 'draft' });
+      const draftRow = await readAutomationRow(draft);
+      expect(draftRow).toMatchObject({ deleted_at: null, delete_reason: null, delete_note: null });
+      expect((await read(draft)).statusCode).toBe(200);
+
+      const live = await createDraft({ name: 'Live one' });
+      expect((await goLive(live)).statusCode).toBe(200);
+      const publishedAt = (await readAutomationRow(live))?.published_at;
+      expect((await remove(live)).statusCode).toBe(204);
+      const restoredLive = await restore(live);
+      expect(dataOf(restoredLive)).toMatchObject({ status: 'paused', health: { status: null } });
+      expect((await readAutomationRow(live))?.published_at).toEqual(publishedAt);
+      // Not the 10-second lock (L-D16): it may go live at once.
+      expect((await goLive(live)).statusCode).toBe(200);
+
+      const audits = await readStagedAuditRows({
+        organizationPublicId: team.organization.public_id,
+        action: 'app.automation.restore',
+      });
+      expect(audits).toHaveLength(2);
+    });
+
+    it('a link name taken meanwhile gets a free one and warns ref_code_changed', async () => {
+      const source = await createDraft({
+        trigger_type: 'ref_link',
+        ref_code: 'spring',
+        name: 'Spring',
+      });
+      expect((await remove(source)).statusCode).toBe(204);
+      await createDraft({ trigger_type: 'ref_link', ref_code: 'spring', name: 'Spring again' });
+      const restored = await restore(source);
+      expect(restored.statusCode).toBe(200);
+      expect(dataOf(restored)).toMatchObject({
+        ref_code: expect.stringMatching(/^spring-[A-Za-z0-9]{4}$/),
+      });
+      const warnings = (
+        restored.json() as {
+          meta: { warnings: Array<{ reason: string; field: string; detail: string }> };
+        }
+      ).meta.warnings;
+      expect(warnings).toEqual([
+        expect.objectContaining({ reason: 'ref_code_changed', field: 'ref_code' }),
+      ]);
+      expect(warnings[0]?.detail).toContain('Spring again');
+    });
+
+    it('404 when not deleted or unknown; 422 without an idempotency key', async () => {
+      const kept = await createDraft();
+      const notDeleted = await restore(kept);
+      expect(notDeleted.statusCode).toBe(404);
+      expect(errorOf(notDeleted).reason).toBe('automation_not_found');
+      expect((await restore(generatePublicId('automation'))).statusCode).toBe(404);
+      expect((await remove(kept)).statusCode).toBe(204);
+      expect((await restore(kept, { isKeyed: false })).statusCode).toBe(422);
     });
   });
 

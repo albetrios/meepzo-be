@@ -30,7 +30,7 @@ export function automationActionPath({
   action,
 }: {
   automationPublicId: string;
-  action: 'go-live' | 'pause' | 'duplicate' | 'keyword-test';
+  action: 'go-live' | 'pause' | 'duplicate' | 'keyword-test' | 'restore';
 }): string {
   return `${automationPath(automationPublicId)}/${action}`;
 }

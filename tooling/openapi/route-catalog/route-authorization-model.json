@@ -33,6 +33,10 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "POST /api/v1/app/automations/:automation_id/restore": {
+    "model": "organization",
+    "verifyNoMutation": true
+  },
   "POST /api/v1/app/automations/:automation_id/keyword-test": {
     "model": "organization"
   },

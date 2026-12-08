@@ -253,6 +253,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/automations/:automation_id/go-live`,
       `POST ${APP_PREFIX}/automations/:automation_id/keyword-test`,
       `POST ${APP_PREFIX}/automations/:automation_id/pause`,
+      `POST ${APP_PREFIX}/automations/:automation_id/restore`,
       `POST ${APP_PREFIX}/broadcasts`,
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/cancel`,
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/send`,

@@ -73,7 +73,7 @@ export interface AutomationProblem {
 
 /** One warning of routes 30 and 32 (`meta.warnings`, AU13): never a refusal. */
 export interface AutomationWarning {
-  reason: 'keyword_shared' | 'account_private';
+  reason: 'keyword_shared' | 'account_private' | 'ref_code_changed';
   field: string;
   /** The `warnings:` key and its parameters, translated by the controller. */
   messageKey: string;

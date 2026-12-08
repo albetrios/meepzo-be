@@ -636,6 +636,82 @@ export class AutomationRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * The organization's **deleted** automation with this public id, locked `FOR UPDATE` for a restore
+   * (route 4 of change-automation-lifecycle, AL3) — `null` when absent, not deleted, purged or
+   * another organization's.
+   */
+  async lockDeletedByPublicId({
+    organizationId,
+    automationPublicId,
+  }: {
+    organizationId: number;
+    automationPublicId: string;
+  }): Promise<AutomationWithAccountRow | null> {
+    // A scalar subquery, not a join: the lock is a plain `FOR UPDATE` on the one table in FROM.
+    const rows = await this.db()
+      .select({
+        ...getTableColumns(automations),
+        channel_account_public_id: sql<string>`(${this.db()
+          .select({ public_id: channel_accounts.public_id })
+          .from(channel_accounts)
+          .where(OWN_CHANNEL_ACCOUNT)})`,
+      })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.organization_id, organizationId),
+          eq(automations.public_id, automationPublicId),
+          isNotNull(automations.deleted_at),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Restores a deleted automation (AL3): clears `deleted_at` and the delete reason and note; a draft
+   * stays a draft, a live or paused one comes back paused (its health cleared, as a pause clears it);
+   * the given `ref_code`; `published_at` and `state_changed_at` untouched. `null` when it is no
+   * longer deleted.
+   */
+  async restore({
+    organizationId,
+    automationId,
+    refCode,
+    updatedByUserId,
+  }: AutomationKey & {
+    refCode: string | null;
+    updatedByUserId: number | null;
+  }): Promise<AutomationRow | null> {
+    const rows = await this.db()
+      .update(automations)
+      .set({
+        deleted_at: null,
+        delete_reason: null,
+        delete_note: null,
+        status: sql`CASE WHEN ${automations.status} = 'draft' THEN 'draft' ELSE 'paused' END`,
+        health_status: null,
+        health_reason: null,
+        health_since: null,
+        // Restore never starts nor inherits the 10-second lock: "undo, then go live" (L-D16).
+        state_changed_at: null,
+        ref_code: refCode,
+        updated_by_user_id: updatedByUserId,
+        updated_at: automationUpdatedAtTimestamp,
+      })
+      .where(
+        and(
+          eq(automations.organization_id, organizationId),
+          eq(automations.id, automationId),
+          isNotNull(automations.deleted_at),
+        ),
+      )
+      .returning();
+    return rows[0] ?? null;
+  }
+
   /** The account's other live automation of one catch-all way to start (go-live check 10), oldest first. */
   async findOtherLiveOfTriggerType({
     organizationId,

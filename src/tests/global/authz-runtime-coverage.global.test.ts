@@ -109,6 +109,8 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: automation pause',
   'POST /api/v1/app/automations/:automation_id/duplicate':
     'cross-organization-mutation: automation duplicate',
+  'POST /api/v1/app/automations/:automation_id/restore':
+    'cross-organization-mutation: automation restore',
   'POST /api/v1/app/automations/:automation_id/keyword-test':
     'cross-organization-resource: automation keyword test',
   // feat-instagram-dm-sending R15: automation-backfill.integration.test.ts starts a read on another

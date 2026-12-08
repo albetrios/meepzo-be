@@ -1225,6 +1225,86 @@ export class AutomationService {
   }
 
   /**
+   * Restores a deleted automation (change-automation-lifecycle route 4, AL3): a draft stays a draft,
+   * a live or paused one comes back paused; the delete reason and note cleared; a link name another
+   * automation took meanwhile is replaced by a free one with warning `ref_code_changed`.
+   *
+   * @remarks
+   * Algorithm: one unit — the team check, the deleted row locked `FOR UPDATE`, its link name checked
+   * (a free one from the old name when taken, under the link-name race guard), the restore.
+   * Failure modes: `404 automation_not_found` when it is missing, not deleted, purged (after
+   * `AUTOMATION_TOMBSTONE_RETENTION_DAYS`) or another organization's. Side effects: the row only —
+   * the runs its delete cancelled stay cancelled; the 10-second lock is not started (L-D16).
+   */
+  async restoreAutomation({
+    scope,
+    automationPublicId,
+    actingUserPublicId,
+  }: AutomationActionInput): Promise<{
+    automation: AutomationOutput;
+    warnings: AutomationWarning[];
+  }> {
+    return withAppDatabaseContext({
+      scope,
+      callback: async () => {
+        const organization = await this.organizationService.requireOrganizationByPublicId(
+          scope.organizationPublicId,
+        );
+        assertTeamOrganization({ organization, capability: 'INSTAGRAM' });
+        const stored = await this.automationRepository.lockDeletedByPublicId({
+          organizationId: organization.id,
+          automationPublicId,
+        });
+        if (stored === null) throw automationNotFoundError();
+        const warnings: AutomationWarning[] = [];
+        let refCode = stored.ref_code;
+        if (refCode !== null) {
+          const holder = await this.automationRepository.findOtherWithRefCode({
+            organizationId: organization.id,
+            channelAccountId: stored.channel_account_id,
+            excludedAutomationId: stored.id,
+            refCode,
+          });
+          if (holder !== null) {
+            refCode = await this.freeRefCode({
+              organizationId: organization.id,
+              channelAccountId: stored.channel_account_id,
+              base: stored.ref_code,
+            });
+            warnings.push({
+              reason: 'ref_code_changed',
+              field: 'ref_code',
+              messageKey: 'errors:automationWarnings.refCodeChanged',
+              messageParams: {
+                previous: stored.ref_code ?? '',
+                name: holder.name,
+                ref_code: refCode,
+              },
+            });
+          }
+        }
+        const updatedByUserId =
+          await this.organizationService.resolveUserInternalIdByPublicId(actingUserPublicId);
+        const row = await withRefCodeRace(() =>
+          this.automationRepository.restore({
+            organizationId: organization.id,
+            automationId: stored.id,
+            refCode,
+            updatedByUserId,
+          }),
+        );
+        if (row === null) throw automationNotFoundError();
+        const automation = await this.serialize({
+          scope,
+          organizationId: organization.id,
+          row: { ...row, channel_account_public_id: stored.channel_account_public_id },
+        });
+        return { automation, warnings };
+      },
+    });
+  }
+
+  /**
    * The account's live, not-stopped comment and ad-comment automations — what the missed-comment
    * look (WC-26, sub-domain 5) asks whether a watched post is still watched.
    *

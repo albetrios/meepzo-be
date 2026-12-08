@@ -143,7 +143,7 @@ export function automationRoutes({
         schema: {
           summary: 'Delete an automation',
           description:
-            "Deletes an automation from any status, at once: an optional reason (mistake, duplicate, not_needed, other — other needs a note); its open runs are cancelled (automation_deleted) in the same step; the contacts it collected stay. It is never listed or read again and cannot be restored. 404 automation_not_found when it is missing, already deleted or another organization's. Team organizations only. Requires AUTOMATION_DELETE permission.",
+            "Deletes an automation from any status, at once: an optional reason (mistake, duplicate, not_needed, other — other needs a note); its open runs are cancelled (automation_deleted) in the same step; the contacts it collected stay. It is no longer listed or read; POST …/restore brings it back (a draft as a draft, else paused) until the purge removes it for good 180 days after the delete. 404 automation_not_found when it is missing, already deleted or another organization's. Team organizations only. Requires AUTOMATION_DELETE permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
           querystring: deleteAutomationQueryDto,
@@ -218,6 +218,29 @@ export function automationRoutes({
         },
       },
       controller.duplicateAutomation,
+    );
+    zodApplication.post<{ Params: { automation_id: string } }>(
+      '/automations/:automation_id/restore',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.AUTOMATION_DELETE)],
+        config: {
+          idempotencyRequired: true,
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: {
+            open: 'brings a deleted automation back as a draft or paused — the plan is checked when it goes live',
+          },
+        },
+        schema: {
+          summary: 'Restore a deleted automation',
+          description:
+            "Brings a deleted automation back until the purge removes it for good (180 days after the delete): a draft stays a draft, a live or paused one comes back paused — go live again to start it. The delete reason and note are cleared; the runs the delete cancelled stay cancelled. When another automation of the account took its link name meanwhile, it gets a free one and meta.warnings carries ref_code_changed. 404 automation_not_found when it is missing, not deleted, already purged or another organization's. Strictly empty body. Team organizations only. Requires X-Idempotency-Key and AUTOMATION_DELETE permission.",
+          tags: ['Automation'],
+          params: automationIdParamsDto,
+          body: emptyAutomationActionDto,
+        },
+      },
+      controller.restoreAutomation,
     );
     zodApplication.get<{ Params: { automation_id: string } }>(
       '/automations/:automation_id/failed-messages/summary',

@@ -2067,39 +2067,65 @@ export class AutomationRunService {
       steps: ['email_collect', 'phone_collect'],
     });
     for (const run of held) {
-      const automation = await unit.automations.findByIdIncludingDeleted({
-        organizationId: unit.organizationId,
-        automationId: run.automation_id,
-      });
-      if (automation === null || automation.deleted_at !== null) continue;
-      if (automation.channel_account_id !== unit.channelAccountId) continue;
-      const part = run.current_step === 'email_collect' ? 'email' : 'phone';
-      if (isQuestionAnswerKept({ versions: run.version_numbers, part })) continue;
-      if (
-        questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement }) === null
-      ) {
-        continue;
-      }
+      const part = await this.earlyAnswerPartOf({ unit, run });
+      if (part === null) continue;
       const { answer, saved } = await this.saveQuestionAnswer({ unit, part, input });
       if (saved === null) return ignoredResult('contact_deleted');
       if (saved.outcome === 'invalid') continue;
-      const marked = await this.markMovedByEvent({ unit, run });
-      const versions = marked.version_numbers;
-      const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
-      const kept =
-        (await unit.runs.update({
-          ...runKeyOf({ organizationId: unit.organizationId, run }),
-          changes: {
-            version_numbers: {
-              ...versions,
-              [part === 'email' ? 'email_answered_ask' : 'phone_answered_ask']: asks,
-            },
-          },
-        })) ?? marked;
+      const kept = await this.keepAnsweredAsk({ unit, run, part });
       await this.recordAcceptedAnswer({ unit, run: kept, part, answer: answer ?? '' });
       return handlingResult({ outcome: 'answer_kept', runPublicIds: [run.public_id] });
     }
     return null;
+  }
+
+  /**
+   * The question a run held at `email_collect` / `phone_collect` may take an early answer for
+   * ({@link keepEarlyQuestionAnswer}): `email` or `phone`; `null` when its automation is gone or on
+   * another account, that ask is already answered (P-D3) or the question step no longer runs.
+   */
+  private async earlyAnswerPartOf({
+    unit,
+    run,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+  }): Promise<'email' | 'phone' | null> {
+    const automation = await unit.automations.findByIdIncludingDeleted({
+      organizationId: unit.organizationId,
+      automationId: run.automation_id,
+    });
+    if (automation === null || automation.deleted_at !== null) return null;
+    if (automation.channel_account_id !== unit.channelAccountId) return null;
+    const part = run.current_step === 'email_collect' ? 'email' : 'phone';
+    if (isQuestionAnswerKept({ versions: run.version_numbers, part })) return null;
+    const step = questionStepOf({ steps: automation.steps, part, entitlement: unit.entitlement });
+    return step === null ? null : part;
+  }
+
+  /**
+   * Stamps the event on the run and keeps the ask its early answer answers
+   * (`email_answered_ask` / `phone_answered_ask`), so the question's result goes on from it once.
+   */
+  private async keepAnsweredAsk({
+    unit,
+    run,
+    part,
+  }: {
+    unit: AutomationRunEventUnit;
+    run: AutomationRunRow;
+    part: 'email' | 'phone';
+  }): Promise<AutomationRunRow> {
+    const marked = await this.markMovedByEvent({ unit, run });
+    const versions = marked.version_numbers;
+    const asks = (part === 'email' ? versions.email_asks : versions.phone_asks) ?? 0;
+    const answeredAsk = part === 'email' ? 'email_answered_ask' : 'phone_answered_ask';
+    return (
+      (await unit.runs.update({
+        ...runKeyOf({ organizationId: unit.organizationId, run }),
+        changes: { version_numbers: { ...versions, [answeredAsk]: asks } },
+      })) ?? marked
+    );
   }
 
   /** Stamps the event on a run it moves — a retried event finds its work done. */

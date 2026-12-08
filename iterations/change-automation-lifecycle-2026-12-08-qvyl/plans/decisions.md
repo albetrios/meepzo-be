@@ -31,3 +31,4 @@ opening question on 2026-12-08, before the iteration was opened.
 | L-D21 | The keyword test's match order | newest first · oldest first | **newest first**, the same order as the real matcher, so the test answers what a live event would do | 2026-12-08 | Claude (code fact) | AMBER |
 | L-D22 | Route review, sub-domain 1 (Automations, rev 1) | confirm · change | **final (rev 1)** — and continue straight to the build under `/goal` (approval given with it) | 2026-12-08 | user | RED |
 | L-D23 | Approve the plan | approve · send back | **approved** — given with the route review's OK (L-D22: "confirm, continue to build") | 2026-12-08 | user | RED |
+| L-D24 | Branch after the push refusal (the pre-push policy has no `change/` type) | feat/ · refactor/ · claude/ | **`feat/automation-lifecycle`** (supersedes L-D3) | 2026-12-08 | user | RED |

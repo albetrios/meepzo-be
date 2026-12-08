@@ -14,9 +14,6 @@ import {
   readInstagramSendAttempts,
 } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import { InstagramSendGateService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-gate.service.js';
-import { InstagramSendLaneRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.repository.js';
-import { InstagramSendLaneService } from '@/domains/app/sub-domains/instagram-sending/instagram-send-lane.service.js';
-import { InstagramSendStopRepository } from '@/domains/app/sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { InstagramSendingRepairService } from '@/domains/app/sub-domains/instagram-sending/instagram-sending-repair.service.js';
 import type { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { CHAOS_POSTGRES_PROXY_NAME } from '@/tests/chaos/chaos.constants.js';
@@ -112,12 +109,7 @@ describe('Chaos resilience: a Postgres failover between the Meta call and the re
       laneRules: () => ({ slow: chaosSlowLaneRules({ organization }) }),
       coreDependencies: {
         // Gate 1 on the real Redis (the cache connection), as a worker runs it.
-        gateService: new InstagramSendGateService({
-          laneService: new InstagramSendLaneService(
-            new InstagramSendLaneRepository(),
-            new InstagramSendStopRepository(),
-          ),
-        }),
+        gateService: new InstagramSendGateService({}),
         sleep,
       },
     });

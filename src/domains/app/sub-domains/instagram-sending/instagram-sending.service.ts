@@ -10,7 +10,6 @@ import {
   readChannelAccountsMax,
   readEntitlementSnapshot,
 } from '@/domains/app/sub-domains/channel-account/channel-account-entitlement.util.js';
-import { limit } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import { instagramNotConnectedError } from '@/domains/app/sub-domains/instagram-account/instagram-account-error.util.js';
 import type { InstagramSendDayCountRepository } from './instagram-send-day-count.repository.js';
 import type { InstagramSendLaneService } from './instagram-send-lane.service.js';
@@ -29,7 +28,7 @@ import type {
 /**
  * The two reads of the sending sub-domain (feat-instagram-dm-sending routes-final § 6.A — SN14,
  * SN15, SNC11): route 63, an Instagram account's sending status (the banners), and route 64, the
- * organization's DM meter, accounts used and notices.
+ * organization's DMs used this month, accounts used and notices.
  *
  * @remarks
  * Algorithm:
@@ -37,9 +36,10 @@ import type {
  *   instagram_not_connected` when it is not this organization's, revoked or not Instagram), its four
  *   lanes and today's counter row (S8); the all-accounts stop from the global row (outside the unit,
  *   maintenance scope); the later rows' parts through {@link InstagramSendingStatusSources}.
- * - Route 64: the team check; the month through its 10-second Redis copy (SN11); the active accounts;
- *   one entitlement resolve (change-plan-gates AP5) — the month limit and `channel_accounts_max`
- *   through `limit()` (Free's 1 when it reads `null`, P39), the plan state and the trial end.
+ * - Route 64: the team check; the month through its 10-second Redis copy (SN11) — its count only, no
+ *   limit (change-flowdm-no-limits IS5); the active accounts; one entitlement resolve
+ *   (change-plan-gates AP5) — `channel_accounts_max` (Free's 1 when it reads `null`, P39), the plan
+ *   state and the trial end.
  *
  * Failure modes: as above; a Redis failure falls through to Postgres.
  *
@@ -139,7 +139,8 @@ export class InstagramSendingService {
   }
 
   /**
-   * Route 64 (SN15, RC-56, P14): the organization's DM meter, accounts used and notices.
+   * Route 64 (SN15, RC-56, P14; change-flowdm-no-limits RC-30): the organization's DMs used this
+   * month, accounts used and notices.
    *
    * @remarks
    * Algorithm: as the class says. Failure modes: `404 team_organization_required`; a plan read
@@ -173,7 +174,6 @@ export class InstagramSendingService {
     });
     return serializeAppUsage({
       month,
-      limit: limit({ snapshot: entitlement, key: 'message_month_limit' }),
       accounts: { used: accountsUsed, maximum: readChannelAccountsMax(entitlement) },
       planAccess: entitlement,
       hasLiveAccount: liveAccounts > 0,

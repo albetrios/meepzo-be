@@ -99,29 +99,20 @@ export interface InstagramSendingStatusOutput {
   as_of: string;
 }
 
-/** The month meter's state (SN15): `nearly` from 80 %, `reached` at 100 %. */
-export type DirectMessageMeterState = 'ok' | 'nearly' | 'reached';
-
-/** One notice route 64 lists (6.A.6). */
+/** One notice route 64 lists (6.A.6; change-flowdm-no-limits IS5 — no month-limit notice). */
 export interface AppUsageNoticeOutput {
-  kind:
-    | 'direct_message_limit_nearly'
-    | 'direct_message_limit_reached'
-    | 'payment_failed'
-    | 'plan_ended'
-    | 'trial_ending'
-    | 'being_set_up'
-    | 'paused';
+  kind: 'payment_failed' | 'plan_ended' | 'trial_ending' | 'being_set_up' | 'paused';
   ends_on: string | null;
 }
 
-/** Route 64's object — App usage (routes-final § 6.A.6). */
+/**
+ * Route 64's object — App usage (routes-final § 6.A.6): the month's DMs used and the day it starts
+ * again — no limit and no state (change-flowdm-no-limits IS5, D9).
+ */
 export interface AppUsageOutput {
   direct_messages: {
     used: number;
-    limit: number | null;
     resets_on: string;
-    state: DirectMessageMeterState;
   };
   channel_accounts: { used: number; maximum: number };
   notices: AppUsageNoticeOutput[];
@@ -380,7 +371,6 @@ export type InstagramSendResult =
         | 'gone'
         | 'hour_limit'
         | 'person_limit'
-        | 'month_limit'
         | 'not_sendable'
         | 'usage_wait'
         | 'gate_one'
@@ -388,11 +378,6 @@ export type InstagramSendResult =
         | 'person_busy'
         /** A fast message: the account's 20, its 5 audio or the organization's places are taken. */
         | 'fast_busy'
-        /**
-         * A counted DM: the month moved near its limit between the claim's free read and its check —
-         * the next try takes the month lock (the hard cap, SN8).
-         */
-        | 'month_busy'
         /**
          * Her conversation is taken in the team inbox (feat-instagram-inbox CV4, WC-14): every DM to
          * her waits until it is released.

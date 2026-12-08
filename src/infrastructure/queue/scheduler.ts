@@ -17,7 +17,6 @@ import {
 import { NOTIFICATION_WEEKLY_SUMMARY_SWEEP_JOB_NAME } from '@/domains/notify/sub-domains/notification/workers/notification-weekly-summary.constants.js';
 import { NOTIFICATION_QUEUE_NAME } from '@/domains/notify/sub-domains/notification/queues/notification.queue.js';
 import { INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-owner-problem-email.constants.js';
-import { MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-sending/workers/message-month-notice-check.constants.js';
 import { INSTAGRAM_CONVERSATION_WINDOW_CHECK_JOB_NAME } from '@/domains/app/sub-domains/instagram-conversation/workers/instagram-conversation-window-check.constants.js';
 import {
   HEALTH_EVALUATION_SWEEP_CRON,
@@ -243,9 +242,8 @@ const DEFAULT_AUTOMATION_BACKFILL_WATCH_CRON = '*/10 * * * *';
  * task per account with a live waiting "my next post" automation — Meta sends no new-post event.
  */
 const DEFAULT_AUTOMATION_NEXT_POST_LINKING_CRON = '*/15 * * * *';
-/** Every minute (WC-56, WC-57, P94): the owners' problem emails and the month notices' backup check. */
+/** Every minute (WC-57, P94): the owners' problem emails. */
 const DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON = '* * * * *';
-const DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON = '* * * * *';
 /** The team inbox's window-closing check (feat-instagram-inbox WC-9): every five minutes. */
 const DEFAULT_INSTAGRAM_CONVERSATION_WINDOW_CHECK_CRON = '*/5 * * * *';
 /** Hourly (UN12): the weekly summary's sweep finds the organizations whose Monday 09:00 it is. */
@@ -658,15 +656,16 @@ function getInstagramIntakeSweepScheduledJobs(timezone: string | undefined): Sch
 }
 
 /**
- * The notices' scheduled runs (feat-instagram-dm-sending WC-56–WC-58, ROUTE row R53): the owners'
- * problem emails and the month notices' backup check every minute on the intake queue, and the
+ * The notices' scheduled runs (feat-instagram-dm-sending WC-57, WC-58, ROUTE row R53): the owners'
+ * problem emails every minute on the intake queue, and the
  * weekly summary's hourly sweep on the notification queue — in the order {@link getScheduledJobs} registers
  * them.
  */
 function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
   return [
-    // The owners' problem emails and the month notices' backup check ride the same queue (R53),
-    // each its own every-minute run (WC-57, WC-56).
+    // The owners' problem emails ride the intake queue (R53), every minute (WC-57). The month
+    // notices' backup check is gone (change-flowdm-no-limits IS4); its scheduler is removed from
+    // Redis at boot by `reconcileOrphanSchedulers`.
     withSchedulerTimezone({
       timezone,
       job: {
@@ -674,15 +673,6 @@ function getNoticeScheduledJobs(timezone: string | undefined): ScheduledJob[] {
         schedulerId: 'instagram-owner-problem-email',
         jobName: INSTAGRAM_OWNER_PROBLEM_EMAIL_JOB_NAME,
         cronPattern: DEFAULT_INSTAGRAM_OWNER_PROBLEM_EMAIL_CRON,
-      },
-    }),
-    withSchedulerTimezone({
-      timezone,
-      job: {
-        queueName: INSTAGRAM_WEBHOOK_QUEUE_NAME,
-        schedulerId: 'message-month-notice-check',
-        jobName: MESSAGE_MONTH_NOTICE_CHECK_JOB_NAME,
-        cronPattern: DEFAULT_MESSAGE_MONTH_NOTICE_CHECK_CRON,
       },
     }),
     // The health evaluation's sweep rides the intake queue too (feat-automation-health HPC3): every

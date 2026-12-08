@@ -1,5 +1,4 @@
 import { UnrecoverableError } from 'bullmq';
-import { env } from '@/shared/config/env.config.js';
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { CHANNEL_ACCOUNT_PLAN_STOP_REASON } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
@@ -52,7 +51,9 @@ type RepairTarget = { organizationPublicId: string; month: string };
  *   works tickets, the 40 s budget, every database unit through `runInDatabaseSlot`). R52's: pages of {@link INSTAGRAM_REPAIR_PAGE_SIZE} organizations by id, each one short
  *   read across organizations under the retention maintenance context (the account policy's sweep
  *   arm, `USING` only): for the month wake, the organizations with a live account holding
- *   `plan_limit` since before their month turned (their time zone); for the backup, those with one
+ *   `plan_limit` — any of them, whatever the day of the month (`isMonthTurned: false`: release 1
+ *   drains the stops nothing writes any more, change-flowdm-no-limits IS6, D27; the task no longer
+ *   meets a full month, so it ends each stop and wakes the lanes); for the backup, those with one
  *   holding `plan_ended`. Each gets one task on `instagram-database-tasks` — `month-wake` keyed by
  *   the organization's month and the hour (once an hour while still due), or `plan-change` (`backup`) keyed by the 15-minute
  *   slot; the task changes each organization in its own scope. Works until
@@ -110,9 +111,9 @@ export async function runInstagramSendingRepairDuty({
           reason: isMonthWake
             ? CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT
             : CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_ENDED,
-          // Period mode (fix-dm-engine-hardening R4): every holder is handed to the wake task,
-          // which reads its own quota period's count and lifts the stop only when the period turned.
-          isMonthTurned: isMonthWake && !env.BILLING_PERIOD_COUNTERS_ENABLED,
+          // Release 1 only (change-flowdm-no-limits IS6, D27): every `plan_limit` holder is handed
+          // to the wake task at once — nothing writes the stop any more, and the task ends it.
+          isMonthTurned: false,
           afterOrganizationId,
           limit: INSTAGRAM_REPAIR_PAGE_SIZE,
         }),

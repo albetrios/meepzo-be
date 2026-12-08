@@ -53,9 +53,10 @@ type TestAccount = Awaited<ReturnType<typeof insertInstagramAccount>>;
  * BL6, BL8, § 1B CA3, § 6 SN8, SNC7; WC-37, WC-38): the accounts' plan stops against real Postgres
  * and the app's real services, in the organization's job scope — a move down stops the accounts
  * over the new limit (the kept, else the oldest, stay) and turns off exactly the switches it lacks
- * (AC-9.11, AC-8.7); a move up clears `plan_downgrade` and re-derives `plan_limit` (AC-11.6); a plan
- * that ended stops every account (AC-11.8, AC-11.9) and picking a plan wakes them (AC-11.10); the
- * new month ends `plan_limit` (AC-10.9).
+ * (AC-9.11, AC-8.7); a move up clears `plan_downgrade` (AC-11.6) and no `plan_limit` is ever
+ * re-derived — the month is counted, never limited (change-flowdm-no-limits IS6); a plan that ended
+ * stops every account (AC-11.8, AC-11.9) and picking a plan wakes them (AC-11.10); the month wake
+ * drains a held `plan_limit` any day of the month (release 1, change-flowdm-no-limits IS6).
  */
 describe('Instagram plan change (R52, WC-37, WC-38)', () => {
   let containers: DomainContainers;
@@ -191,24 +192,21 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     expect(history[0]?.ended_at).not.toBeNull();
   });
 
-  it('a move up keeps plan_limit while the month is still over the new limit, and ends it when it is under (AC-11.6)', async () => {
-    // 20 000 this month: over Creator's 10 000, under Studio's 50 000.
+  it('a move up ends a held plan_limit whatever the month count — no plan_limit is re-derived (change-flowdm-no-limits IS6)', async () => {
+    // 20 000 this month: far over every old month limit — the month stops nothing now (K6).
     await setMonthCount({ organizationId: team.organization.id, count: 20_000 });
     await setStop(accounts[0] as TestAccount, 'plan_limit');
-    const row = await subscribe(creator.id);
+    await subscribe(creator.id);
 
-    await run({ change: 'upgraded' });
-    expect(await stops()).toEqual(['plan_limit', 'plan_limit', 'plan_limit']);
-
-    await getOperatorDatabase()
-      .update(subscriptions)
-      .set({ plan_id: studio.id })
-      .where(eq(subscriptions.id, row.id));
-    await expect(run({ change: 'upgraded' })).resolves.toMatchObject({ wokenCount: 3 });
+    await expect(run({ change: 'upgraded' })).resolves.toMatchObject({
+      movedCount: 1,
+      wokenCount: 1,
+    });
     expect(await stops()).toEqual([null, null, null]);
+    await expect(run({ change: 'upgraded' })).resolves.toMatchObject({ movedCount: 0 });
   });
 
-  it('a plan that ended stops every account with plan_ended; picking a plan ends it and re-derives plan_limit (AC-11.8–AC-11.10)', async () => {
+  it('a plan that ended stops every account with plan_ended; picking a plan ends it and no plan_limit comes back, whatever the month count (AC-11.8–AC-11.10, change-flowdm-no-limits IS6)', async () => {
     const row = await subscribe(creator.id, {
       status: 'PAST_DUE',
       periodEnd: new Date(Date.now() - (env.BILLING_DUNNING_GRACE_DAYS + 1) * DAY),
@@ -231,8 +229,8 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
       WHERE id = ${row.id}`;
     const resumed = await run({ change: 'resumed' });
 
-    // The month is still full: the weaker stop comes back on every account — never forgotten (CA3).
-    expect(await stops()).toEqual(['plan_limit', 'plan_limit', 'plan_limit']);
+    // The month count stops nothing (change-flowdm-no-limits CA1): every account goes back to no stop.
+    expect(await stops()).toEqual([null, null, null]);
     expect(resumed).toMatchObject({ movedCount: 3, wokenCount: 3 });
     const history = await readStopRows(accounts[1]?.channel_account_id ?? 0);
     expect(history.find((stop) => stop.reason === 'plan_ended')?.ended_at).not.toBeNull();
@@ -255,31 +253,32 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     expect(await stops()).toEqual([null, 'plan_downgrade', 'plan_downgrade']);
   });
 
-  it('the new month in the organization time zone ends plan_limit and wakes the lanes (AC-10.9)', async () => {
+  it('a held `plan_limit` ends at the next wake run, any day of the month, and the lanes wake (change-flowdm-no-limits IS6)', async () => {
     await subscribe(studio.id);
-    const lastMonth = new Date(Date.now() - 40 * DAY);
-    for (const account of accounts) await setStop(account, 'plan_limit', lastMonth);
-    // Another organization stopped this month is not due.
-    const other = await createInstagramTeam();
-    const otherAccount = await insertInstagramAccount({ organizationId: other.organization.id });
+    // Stopped this month: release 1's wake run drains it whatever the day (isMonthTurned false).
+    for (const account of accounts) await setStop(account, 'plan_limit');
     await operatorQuery`
-      UPDATE app.channel_accounts SET plan_stop_reason = 'plan_limit', plan_stopped_at = now()
-      WHERE id = ${otherAccount.channel_account_id}`;
+      UPDATE app.instagram_send_lanes SET state = 'stopped', wait_reason = 'stop', next_run_at = NULL
+      WHERE organization_id = ${team.organization.id} AND lane IN ('slow', 'fast', 'broadcast')`;
 
     const due = await runGlobalRetentionWorkerJob((databaseHandle) =>
       createRetentionChannelAccountRepository(databaseHandle).listOrganizationsHoldingPlanStop({
         reason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT,
-        isMonthTurned: true,
+        isMonthTurned: false,
         afterOrganizationId: 0,
         limit: 500,
       }),
     );
     expect(due.map((row) => row.organizationPublicId)).toEqual([team.organization.public_id]);
-    expect(due[0]?.month).toMatch(/^\d{4}-\d{2}$/);
 
     const woken = await run({ change: 'month_wake' });
     expect(woken).toMatchObject({ movedCount: 3, wokenCount: 3 });
     expect(await stops()).toEqual([null, null, null]);
+    const lanes = await operatorQuery<Array<{ state: string }>>`
+      SELECT state FROM app.instagram_send_lanes WHERE organization_id = ${team.organization.id}`;
+    expect(lanes).toHaveLength(12);
+    expect(lanes.every((lane) => lane.state !== 'stopped')).toBe(true);
+    await expect(run({ change: 'month_wake' })).resolves.toMatchObject({ movedCount: 0 });
   });
 
   /** A scheduled broadcast, a draft and an unfinished past-comments read on the first account. */
@@ -344,12 +343,12 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
       SELECT id, status, cancel_reason FROM app.broadcasts WHERE organization_id = ${team.organization.id} ORDER BY id`;
   }
 
-  it('a move down turns off exactly the lost switches: on Free broadcasts stay (change-plan-gates P13), unfinished reads failed (AC-9.11, AC-8.7)', async () => {
+  it('a move down turns off exactly the lost switches: on Free broadcasts and past-comments reads stay (change-plan-gates P13, change-flowdm-no-limits PL1)', async () => {
     const { scheduledId, draftId, automationId, backfillId } = await insertBroadcastsAndRead();
 
     const result = await run({ change: 'moved_down' });
 
-    expect(result).toMatchObject({ cancelledBroadcastCount: 0, failedBackfillCount: 1 });
+    expect(result).toMatchObject({ cancelledBroadcastCount: 0, failedBackfillCount: 0 });
     const broadcasts = await readBroadcasts();
     expect(broadcasts.find((row) => Number(row.id) === scheduledId)).toMatchObject({
       status: 'scheduled',
@@ -357,11 +356,7 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     });
     expect(broadcasts.find((row) => Number(row.id) === draftId)?.status).toBe('draft');
     const [read] = await readAutomationBackfillRows(automationId);
-    expect(read).toMatchObject({
-      id: backfillId,
-      status: 'failed',
-      fail_reason: 'plan_feature_off',
-    });
+    expect(read).toMatchObject({ id: backfillId, status: 'queued', fail_reason: null });
   });
 
   it('a move down with the broadcasts switch off (an override, P19) cancels the scheduled broadcasts and keeps drafts (AC-9.11)', async () => {

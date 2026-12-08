@@ -125,7 +125,7 @@ describe('createPlanGuardRouteHook (change-plan-gates RG3, P4)', () => {
 
   it('puts the guard first on a route declaring read_only — before the permission and the claim', () => {
     const route = routeWith({
-      planGate: { gates: ['read_only', 'feature:broadcasts', 'limit:message_month_limit'] },
+      planGate: { gates: ['read_only', 'feature:broadcasts'] },
       preHandler: [permission, idempotencyClaim],
     });
 

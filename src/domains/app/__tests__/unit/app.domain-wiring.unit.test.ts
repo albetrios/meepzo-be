@@ -98,7 +98,6 @@ describe('app domain wiring', () => {
       'instagramWebhookEventService',
       'instagramWebhookService',
       'messageMonthCountService',
-      'messageMonthNoticeService',
       'savedReplyService',
       'sendingStateService',
     ]);

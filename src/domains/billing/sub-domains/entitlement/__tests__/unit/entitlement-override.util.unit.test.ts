@@ -12,24 +12,7 @@ import {
 import { resolvePlanAccess } from '@/domains/billing/sub-domains/subscription/subscription-entitlement.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
-/**
- * The retired override keys, empty in this release (change-flowdm-no-limits EN4): a test that needs a
- * retired key adds it here, so the parse reads it as the release that drops a limit would.
- */
-const retiredOverrideKeys = vi.hoisted(() => new Set<string>());
-
-vi.mock(
-  '@/domains/billing/sub-domains/entitlement/entitlement.constants.js',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('@/domains/billing/sub-domains/entitlement/entitlement.constants.js')
-    >()),
-    ENTITLEMENT_OVERRIDE_RETIRED_KEYS: retiredOverrideKeys,
-  }),
-);
-
 afterEach(() => {
-  retiredOverrideKeys.clear();
   vi.restoreAllMocks();
 });
 
@@ -51,7 +34,8 @@ describe('entitlement overrides (P270)', () => {
     });
     expect(features?.feature_switches.email_ask).toBe(true);
     expect(features?.channel_accounts_max).toBe(4);
-    expect(features?.message_month_limit).toBe(FREE_PLAN_FEATURES.message_month_limit);
+    // The merge is parsed by the plan read, which drops the retired limit (change-flowdm-no-limits PL3).
+    expect(features).not.toHaveProperty('message_month_limit');
     expect(features?.feature_switches.segments).toBe(FREE_PLAN_FEATURES.feature_switches.segments);
     expect(active.map((override) => override.key)).toEqual(['email_ask', 'channel_accounts_max']);
     // The plan's own object is never changed.
@@ -73,12 +57,12 @@ describe('entitlement overrides (P270)', () => {
       features: CREATOR_PLAN_FEATURES,
       overrides: [
         { key: 'broadcasts', value: false, expiresAt: null },
-        { key: 'message_month_limit', value: 10, expiresAt: null },
+        { key: 'channel_accounts_max', value: 1, expiresAt: null },
       ],
       now: NOW,
     });
     expect(features?.feature_switches.broadcasts).toBe(false);
-    expect(features?.message_month_limit).toBe(10);
+    expect(features?.channel_accounts_max).toBe(1);
   });
 
   it('skips an expired override (an end at or before now)', () => {
@@ -134,8 +118,7 @@ describe('entitlement overrides (P270)', () => {
     ).toThrow();
   });
 
-  it('skips a row with a retired key and logs its key, keeping the rest (change-flowdm-no-limits EN4)', () => {
-    retiredOverrideKeys.add('message_month_limit');
+  it('skips a row with the retired key message_month_limit and logs its key, keeping the rest (change-flowdm-no-limits EN1, EN4)', () => {
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     expect(
       parseEntitlementOverrides([
@@ -151,7 +134,6 @@ describe('entitlement overrides (P270)', () => {
   });
 
   it('still throws on an unknown key that is not retired (change-flowdm-no-limits EN4)', () => {
-    retiredOverrideKeys.add('message_month_limit');
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     expect(() =>
       parseEntitlementOverrides([{ key: 'seats', value: 3, expires_at: null }]),

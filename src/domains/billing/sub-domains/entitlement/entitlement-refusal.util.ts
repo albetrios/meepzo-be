@@ -6,30 +6,17 @@ export type PlanRefusalReason =
   | 'organization_read_only'
   | 'plan_lacks_feature'
   | 'plan_account_limit'
-  | 'seat_limit_reached'
-  | 'message_month_limit_reached';
+  | 'seat_limit_reached';
 
 /**
  * What {@link buildPlanRefusal} needs for each reason (EN5): the read-only refusal its grace end, a
- * feature refusal the switch it reads, a limit refusal the ceiling and how much is used — and the
- * month refusal the day its count starts again (P6).
+ * feature refusal the switch it reads, a limit refusal the ceiling and how much is used.
  */
 export type PlanRefusalInput =
   | { reason: 'organization_read_only'; graceEndsAt: Date | null }
   | { reason: 'plan_lacks_feature'; feature: EntitlementSwitchKey }
   | { reason: 'plan_account_limit'; limit: number; used: number }
-  | { reason: 'seat_limit_reached'; limit: number; used: number }
-  | {
-      reason: 'message_month_limit_reached';
-      limit: number;
-      used: number;
-      /**
-       * The day the count starts again, `YYYY-MM-DD` (the spelling of `limits.direct_messages.resets_on`)
-       * — the next 1st in calendar counting, the billing period's end with
-       * `BILLING_PERIOD_COUNTERS_ENABLED`.
-       */
-      resetsOn: string;
-    };
+  | { reason: 'seat_limit_reached'; limit: number; used: number };
 
 /**
  * Builds the one plan refusal for a reason (change-plan-gates EN5, P6, P7) — the only producer of
@@ -45,10 +32,9 @@ export type PlanRefusalInput =
  *     `upgrade_required: true` and `plan_room` (`accounts_max`, `accounts_used`, `accounts_free` —
  *     feat-meta-connect-flow CN6) (as the channel connection's pick and the account activate);
  *   - `seat_limit_reached` → `409` `errors:seatLimitReached` (interpolating `used`, `limit`) +
- *     `limit`, `used`, `upgrade_required: true` (as the membership seat check);
- *   - `message_month_limit_reached` → `409` `errors:messageMonthLimitReached` (interpolating
- *     `resets_on`, so the copy names the day sending resumes — change-instagram-ux-polish ML2) +
- *     `limit`, `used`, `resets_on` — the numbers P6 adds to today's reason-only body.
+ *     `limit`, `used`, `upgrade_required: true` (as the membership seat check).
+ *   Sending has no month refusal (change-flowdm-no-limits EN6): `message_month_limit_reached` left
+ *   with the DM month limit.
  * - **Failure modes:** none — it builds the error; the caller throws it.
  * - **Side effects:** none — pure.
  * - **Notes:** no plan id anywhere (P7): the client picks the plan from `GET /billing/plans` by
@@ -84,9 +70,5 @@ export function buildPlanRefusal(input: PlanRefusalInput): ForbiddenError | Conf
       })
         .withReason(input.reason)
         .withFields({ limit: input.limit, used: input.used, upgrade_required: true });
-    case 'message_month_limit_reached':
-      return new ConflictError('errors:messageMonthLimitReached', { resets_on: input.resetsOn })
-        .withReason(input.reason)
-        .withFields({ limit: input.limit, used: input.used, resets_on: input.resetsOn });
   }
 }

@@ -237,9 +237,7 @@ describe('Billing entitlement overrides (P270)', () => {
   });
 
   it('audits each set and remove in the organization log, naming the admin, key and values', async () => {
-    const created = dataOf<OverrideBody>(
-      await setOverride({ key: 'message_month_limit', value: 50_000 }),
-    );
+    const created = dataOf<OverrideBody>(await setOverride({ key: 'email_ask', value: true }));
     await removeOverride(created.id);
     const [set] = await auditRows('billing.entitlement_override.set');
     expect(set).toMatchObject({
@@ -248,8 +246,8 @@ describe('Billing entitlement overrides (P270)', () => {
       organization_public_id: team.organization.public_id,
       metadata: {
         entitlement_override_public_id: created.id,
-        key: 'message_month_limit',
-        value: 50_000,
+        key: 'email_ask',
+        value: true,
         previous_value: null,
         reason: 'Support deal',
       },
@@ -257,7 +255,7 @@ describe('Billing entitlement overrides (P270)', () => {
     const [remove] = await auditRows('billing.entitlement_override.remove');
     expect(remove).toMatchObject({
       organization_public_id: team.organization.public_id,
-      metadata: { key: 'message_month_limit', value: null, previous_value: 50_000 },
+      metadata: { key: 'email_ask', value: null, previous_value: true },
     });
   });
 
@@ -267,7 +265,6 @@ describe('Billing entitlement overrides (P270)', () => {
       { key: 'channel_accounts_max', value: true },
       { key: 'channel_accounts_max', value: 0 },
       { key: 'channel_accounts_max', value: 101 },
-      { key: 'message_month_limit', value: -1 },
     ]) {
       const response = await setOverride(body);
       expect(response.statusCode, JSON.stringify(body)).toBe(400);
@@ -280,6 +277,14 @@ describe('Billing entitlement overrides (P270)', () => {
     expect(past.statusCode).toBe(400);
     const unknownKey = await setOverride({ key: 'has_priority_support', value: true });
     expect(unknownKey.statusCode).toBe(400);
+    expect(dataOf<OverrideBody[]>(await listOverrides())).toEqual([]);
+  });
+
+  it('refuses the retired key message_month_limit with 400 on key, like any unknown key (change-flowdm-no-limits EN1, EN3)', async () => {
+    const response = await setOverride({ key: 'message_month_limit', value: 50_000 });
+    expect(response.statusCode, response.body).toBe(400);
+    const { error } = response.json() as { error: { errors?: { field: string }[] } };
+    expect(error.errors?.map((item) => item.field)).toContain('body.key');
     expect(dataOf<OverrideBody[]>(await listOverrides())).toEqual([]);
   });
 

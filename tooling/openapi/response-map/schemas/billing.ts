@@ -19,9 +19,8 @@ export const planSchema = {
     features: {
       type: 'object',
       description:
-        'The typed plan features: priority support, one on / off switch per plan switch (the channel features, then `audit_log`), and the two old limits while a plan row still carries them.',
+        'The typed plan features: priority support, one on / off switch per plan switch (the channel features, then `audit_log`), and the old `channel_accounts_max` while a plan row still carries it.',
       properties: {
-        message_month_limit: { type: 'integer', minimum: 0 },
         channel_accounts_max: { type: 'integer', minimum: 1, maximum: 100 },
         has_priority_support: { type: 'boolean' },
         feature_switches: {
@@ -48,7 +47,6 @@ export const planExample = {
   currency: 'USD',
   is_active: true,
   features: {
-    message_month_limit: 10000,
     channel_accounts_max: 3,
     has_priority_support: false,
     feature_switches: {
@@ -237,7 +235,7 @@ export const entitlementOverrideSchema = {
     key: {
       type: 'string',
       description:
-        'A plan switch (a channel feature key or `audit_log`), `message_month_limit` or `channel_accounts_max`.',
+        'A plan switch (a channel feature key or `audit_log`) or `channel_accounts_max`.',
     },
     value: { oneOf: [{ type: 'boolean' }, { type: 'integer' }] },
     expires_at: { type: 'string', format: 'date-time', nullable: true },
@@ -297,9 +295,10 @@ export const entitlementsSchema = {
       type: 'object',
       properties: {
         direct_messages: {
-          ...entitlementLimitSchema,
+          type: 'object',
+          description: "This period's DMs — the count only; sending has no month limit.",
           properties: {
-            ...entitlementLimitSchema.properties,
+            used: { type: 'integer' },
             resets_on: {
               type: 'string',
               format: 'date',
@@ -307,7 +306,7 @@ export const entitlementsSchema = {
                 "When the DM count starts again — the next 1st, or the billing period's end with billing-period counting.",
             },
           },
-          required: ['used', 'limit', 'resets_on'],
+          required: ['used', 'resets_on'],
         },
         channel_accounts: entitlementLimitSchema,
         seats: entitlementLimitSchema,
@@ -331,7 +330,7 @@ export const entitlementsSchema = {
     sources: {
       type: 'object',
       description:
-        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `audit_log`, `message_month_limit`, `channel_accounts_max` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
+        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `audit_log`, `channel_accounts_max` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
       additionalProperties: { type: 'string', enum: ['override', 'plan', 'default'] },
     },
   },
@@ -353,7 +352,7 @@ export const entitlementsExample = {
   plan: { id: 'pln_j5h8t3rwy6m1k9n2a1b2c', name: 'Creator' },
   features: planExample.features,
   limits: {
-    direct_messages: { used: 1240, limit: 25000, resets_on: '2026-12-01' },
+    direct_messages: { used: 1240, resets_on: '2026-12-01' },
     channel_accounts: { used: 2, limit: 3 },
     seats: { used: 4, limit: null },
   },
@@ -374,7 +373,6 @@ export const entitlementsExample = {
     starter_questions: 'plan',
     mark_seen: 'plan',
     audit_log: 'default',
-    message_month_limit: 'plan',
     channel_accounts_max: 'override',
     seats: 'plan',
   },

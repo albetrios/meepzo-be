@@ -73,10 +73,7 @@ function setup({
   organizationType = 'TEAM',
   account = ACCOUNT as typeof ACCOUNT | null,
   sources,
-  features = { message_month_limit: 1000, channel_accounts_max: 3 } as Record<
-    string,
-    unknown
-  > | null,
+  features = { channel_accounts_max: 3 } as Record<string, unknown> | null,
 }: {
   organizationType?: 'TEAM' | 'PERSONAL';
   account?: typeof ACCOUNT | null;
@@ -241,7 +238,7 @@ describe('InstagramSendingService.getSendingStatus (route 63)', () => {
 });
 
 describe('InstagramSendingService.getUsage (route 64)', () => {
-  it("hands the month, the plan's limits and the active-account count to the serializer", async () => {
+  it("hands the month, the plan's account maximum and the active-account count to the serializer — no month limit (change-flowdm-no-limits IS5)", async () => {
     const { service, monthCountService, entitlementService, entitlement } = setup();
 
     await service.getUsage({ scope });
@@ -252,7 +249,6 @@ describe('InstagramSendingService.getUsage (route 64)', () => {
     });
     expect(serializeAppUsage).toHaveBeenCalledWith({
       month: MONTH,
-      limit: 1000,
       accounts: { used: 2, maximum: 3 },
       planAccess: entitlement,
       hasLiveAccount: true,
@@ -260,14 +256,13 @@ describe('InstagramSendingService.getUsage (route 64)', () => {
     });
   });
 
-  it('falls back to no limit and the no-plan account maximum when the plan has no features', async () => {
+  it('falls back to the no-plan account maximum when the plan has no features', async () => {
     const { service } = setup({ features: null });
 
     await service.getUsage({ scope });
 
     expect(serializeAppUsage).toHaveBeenCalledWith(
       expect.objectContaining({
-        limit: null,
         accounts: { used: 2, maximum: CHANNEL_ACCOUNTS_MAX_WITHOUT_PLAN },
       }),
     );

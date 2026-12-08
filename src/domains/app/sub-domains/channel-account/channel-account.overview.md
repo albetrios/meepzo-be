@@ -40,7 +40,8 @@ organization's or a revoked account is `404 channel_account_not_found`. Routes 7
   `canChannelAccountUseFeature` / `listChannelAccountFeatureProblems` (CA11); and `ChannelConnectionAccountPort`
   (the connection's pick, reconnect, revoke and webhook steps). The lane steps of routes 8–11 and of the break go
   through `ChannelAccountLanePort` (sub-domain 6's `InstagramSendLaneService`, R18) and the stop an activated account
-  takes through `ChannelAccountPlanStopPort` (`plan_limit` from sub-domain 6's month count, R18; `plan_ended`, R24);
+  takes through `ChannelAccountPlanStopPort` (`plan_ended`, R24, else none — the month's DM count stops no account,
+  change-flowdm-no-limits CA1);
   `countActiveAccounts` and `findLiveInstagramAccount` serve sub-domain 6's routes 64 and 63.
   `applyOrganizationPlanStops` (R52, WC-37, WC-38) puts every account's plan stop in line with the plan under the
   account-limit lock — the pick of who stays is `channel-account-plan-stop.util.ts` (`pickChannelAccountsInPlan`:

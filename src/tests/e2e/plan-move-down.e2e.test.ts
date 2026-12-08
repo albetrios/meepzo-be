@@ -313,7 +313,7 @@ describe('Flow: a move down at the period end (R58)', () => {
     expect(await planStops()).toEqual([null, null, null, 'plan_downgrade', 'plan_downgrade']);
   });
 
-  it('Creator → Free: one account kept, broadcasts kept (change-plan-gates P13), the read failed, nothing deleted, one notice — and the month over Free starts plan_limit (AC-23.5–AC-23.9)', async () => {
+  it('Creator → Free: one account kept, broadcasts kept (change-plan-gates P13), the read failed, nothing deleted, one notice — and the month over the old Free 1,000 stops nothing (AC-23.5–AC-23.8, change-flowdm-no-limits IS1)', async () => {
     const { subscriptionId, accounts } = await subscribeWithAccounts(catalog.creator.public_id, 2);
     const [older, kept] = accounts as [TestAccount, TestAccount];
     const steps = (extra: object) => ({
@@ -395,7 +395,7 @@ describe('Flow: a move down at the period end (R58)', () => {
         });
       },
     });
-    // 1,500 DMs this month: within Creator's 10,000, over Free's 1,000.
+    // 1,500 DMs this month: over Free's old 1,000 — no plan limit reads it any more (IS1).
     await setMonthCount({ organizationId: team.organization.id, count: 1500 });
 
     const moved = await post(`/billing/subscriptions/${subscriptionId}/change-plan`, {
@@ -412,8 +412,8 @@ describe('Flow: a move down at the period end (R58)', () => {
     });
     const result = await runHandedPlanChange('moved_down');
 
-    // One account kept; the month over Free's limit starts plan_limit on it at once (AC-23.9).
-    expect(await planStops()).toEqual(['plan_downgrade', 'plan_limit']);
+    // One account kept; the month count holds nothing on it (IS1).
+    expect(await planStops()).toEqual(['plan_downgrade', null]);
     expect(older.public_id).not.toBe(kept.public_id);
     expect(result).toMatchObject({
       cancelledBroadcastCount: 0,

@@ -12,6 +12,7 @@ import { initializeI18nextForBackgroundWork } from '@/shared/middlewares/core/i1
 import { env } from '@/shared/config/env.config.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
 import {
   CREATOR_PLAN_FEATURES,
   FREE_PLAN_FEATURES,
@@ -300,7 +301,7 @@ describe('Subscription plan-state check (R52, WC-59)', () => {
         change: 'moved_down',
         previous: { state: 'active', plan_public_id: growth.public_id },
         current: { state: 'active', plan_public_id: growth.public_id },
-        features: FREE_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES).features,
         kept_channel_account_public_ids: null,
         change_key: row.public_id,
       }),

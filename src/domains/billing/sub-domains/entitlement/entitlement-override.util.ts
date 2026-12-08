@@ -31,8 +31,7 @@ export const entitlementOverrideKeySchema = z.enum(ENTITLEMENT_OVERRIDE_KEYS);
 /**
  * The value schema of one override key (P270): a boolean for a plan switch (`audit_log` included),
  * else the limit's own bounds from the plan's write shape (BL12, change-flowdm-no-limits PL3, where
- * both limits are still required) — `message_month_limit` ≥ 0, `channel_accounts_max`
- * 1–`PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT`.
+ * both limits are still required) — `channel_accounts_max` 1–`PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT`.
  */
 export function entitlementOverrideValueSchema(
   key: EntitlementOverrideKey,

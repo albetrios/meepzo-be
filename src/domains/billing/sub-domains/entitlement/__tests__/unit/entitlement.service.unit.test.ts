@@ -216,11 +216,7 @@ describe('EntitlementService', () => {
         state: 'grace',
         plan: { id: 'pln_creator', name: 'Creator' },
         limits: {
-          direct_messages: {
-            used: 120,
-            limit: CREATOR_PLAN_FEATURES.message_month_limit,
-            resets_on: '2026-12-01',
-          },
+          direct_messages: { used: 120, resets_on: '2026-12-01' },
           channel_accounts: { used: 2, limit: CREATOR_PLAN_FEATURES.channel_accounts_max },
           seats: { used: 4, limit: 5 },
         },
@@ -228,6 +224,8 @@ describe('EntitlementService', () => {
         overrides: [{ key: 'broadcasts', expires_at: null }],
         sources: { broadcasts: 'override', segments: 'plan', seats: 'plan' },
       });
+      // Sending has no month limit: the DMs answer their count only (change-flowdm-no-limits EN7).
+      expect(entitlements.limits.direct_messages).not.toHaveProperty('limit');
     });
 
     it('reads nothing used while the usage port is unwired, and logs it', async () => {

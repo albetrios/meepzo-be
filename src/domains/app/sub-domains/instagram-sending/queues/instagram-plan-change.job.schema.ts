@@ -14,9 +14,10 @@ import { INSTAGRAM_PLAN_STOP_BACKUP_MINUTES } from '@/domains/app/sub-domains/in
 export const INSTAGRAM_PLAN_CHANGE_JOB_NAME = 'plan-change';
 
 /**
- * Job name of the month wake (SN8 — WC-37, ROUTE row R52) on the same queue: at the organization's
- * new month its `plan_limit` stops end and its lanes wake. The same task as the plan change, with
- * change `month_wake`.
+ * Job name of the month wake (SN8 — WC-37, ROUTE row R52) on the same queue: the organization's
+ * `plan_limit` stops end and its lanes wake — in release 1 at once, any day of the month, since
+ * nothing writes the stop any more (change-flowdm-no-limits IS6). The same task as the plan change,
+ * with change `month_wake`.
  */
 export const INSTAGRAM_MONTH_WAKE_JOB_NAME = 'month-wake';
 

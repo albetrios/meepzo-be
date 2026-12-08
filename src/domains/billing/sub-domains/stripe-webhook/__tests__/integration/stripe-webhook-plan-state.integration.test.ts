@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eventBus, type DomainEvent } from '@/core/events/event-bus.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
 import {
   CREATOR_PLAN_FEATURES,
   FREE_PLAN_FEATURES,
@@ -221,7 +222,7 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
         change: 'trial_ended',
         previous: { state: 'active', plan_public_id: creator.public_id },
         current: { state: 'active', plan_public_id: free.public_id },
-        features: FREE_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES).features,
         kept_channel_account_public_ids: null,
         change_key: null,
       },
@@ -308,7 +309,7 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
         change: 'moved_down',
         previous: { state: 'active', plan_public_id: studio.public_id },
         current: { state: 'active', plan_public_id: creator.public_id },
-        features: CREATOR_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
         kept_channel_account_public_ids: ['cha_firstkept000000000000', 'cha_secondkept00000000000'],
       }),
     ]);

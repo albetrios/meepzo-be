@@ -8,7 +8,8 @@ Parent: [App](../../app.overview.md)
 
 The paced sender of Instagram messages (routes-final § 6 of `iterations/feat-instagram-dm-sending-2026-11-23-oxak/`,
 SN1–SN24). Intake saves `waiting` messages; this sub-domain sends them through four lanes per account (slow, reply,
-fast, broadcast), two gates and the month count in the claim's commit, one shared result save, the Instagram error
+fast, broadcast), two gates and the month's add in the claim's commit (counted, never limited — change-flowdm-no-limits
+K6), one shared result save, the Instagram error
 groups and stops, and repair duties that never send. ROUTE row R18 built the **folder root** (§ 6.A): the lane, stop,
 minute, month and day count tables, the global sending row, routes 63–64, the sending switch and environment id, the
 month meter's Redis copy and the lane steps of the connection, the channel account and route 12. ROUTE row R19 built
@@ -57,7 +58,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and
   message kinds (P36), the lanes, wait reasons and stop groups with their strength, the count groups, the plan stops'
-  held lanes (`plan_limit` lets the reply lane go on, D62), `SENDING_SETTINGS_VERSION` and
+  held lanes (`plan_limit` lets the reply lane go on, D62 — kept for release 1 only, nothing writes it any more,
+  change-flowdm-no-limits IS8), `SENDING_SETTINGS_VERSION` and
   `SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION` (P95).
 - `instagram-send-lane.schema.ts` / `.repository.ts` / `.service.ts` / `.util.ts` — `app.instagram_send_lanes`: four
   rows per account made at the pick; the turn, lease, box, the slow lane's day count and test claim and stored
@@ -111,15 +113,13 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
     takes nothing (D68): cancelled at period end it starts at 0, cancelled at once it keeps the Free rows it had before
     subscribing, never the paid count.
 
-  A plain roll-forward never carries; a give-back still lands in its claim's period (D42). The service is the channel account's plan-stop
-  port (`plan_limit`), the month add (tombstones the copy after commit; TTL-only with `BILLING_PERIOD_COUNTERS_ENABLED`, R6) and route 64's read through the 10-second
+  A plain roll-forward never carries; a give-back still lands in its claim's period (D42). The service is the month's
+  period read, the month add (tombstones the copy after commit; TTL-only with `BILLING_PERIOD_COUNTERS_ENABLED`, R6) and route 64's read through the 10-second
   Redis copy `app:message_month_count:<organization>`.
-  The month is a hard cap (owner 2026-11-26, P368/P369): the claim's `guardMonth` takes the organization's
-  `pg_advisory_xact_lock` (`MESSAGE_MONTH_LIMIT`) and every send lane row only when the month is within the
-  organization's send lanes of the limit (lock-free otherwise); a far claim that finds the month near answers `month_busy`.
-- `message-month-notice.service.ts` — the month at 80 % and 100 % (WC-56, R53): one `billing.usage_threshold`
-  notice and email per organization, month and line (`month-limit:<month>:<line>`), told after the claim that crossed
-  a line; `workers/message-month-notice-check.*` is its every-minute backup check on the intake queue.
+  The month is counted, never limited (change-flowdm-no-limits K6, IS1–IS4): no plan limit is read, the claim takes no
+  month lock and answers no `month_limit` / `month_busy`, nothing starts `plan_limit` and there are no 80 % / 100 %
+  notices. `workers/message-month-notice-check.constants.ts` keeps only the old backup check's job name, so the intake
+  worker answers a job left from the removed scheduler `{ skipped: true }` (release 1 only, NT3, D34).
 - `workers/instagram-owner-problem-email.*` — the owners' problem emails (WC-57, R53): every minute on the intake
   queue, the stops that came due (a block, a connection, message access, plan ended or switched off at once; any
   other stop after an hour) told once per account and kind in 6 hours (`automation.stopped`, `data.problem`), and
@@ -203,7 +203,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `FAIR_SENDING_ENABLED`, read at call time; numbers in `FAIR_SENDING_SETTINGS`): **admission before enqueue** — a fast
   ticket refused for want of a place (`fast_busy`) finishes and leaves its message `waiting` (parked, no 500 ms loop);
   each fast send that settles wakes the organization's 2 oldest parked messages (`listParkedFastMessages`,
-  `addMissingInstagramSendFastMessages`); her other message or the month lock (`person_busy`, `month_busy`) waits a
+  `addMissingInstagramSendFastMessages`); her other message (`person_busy`) waits a
   full-jitter ≤ 2 s. **Gate 1** is the atomic semaphore: its refusal is a hint, so the claim goes on and Postgres's
   gate 2 decides; a refused claim or a give-back removes its place. **A sure "not sent"** (`never_connected`) adds to
   `connection_failures` and waits `computeBackoffDelayMilliseconds` (5 s doubling, full jitter, ≤ 10 min), never past her
@@ -256,7 +256,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   again before each send: the broadcast no longer active → message `cancelled`, recipient `skipped`, both
   `broadcast_cancelled`; gone / opted out / excluded / window closed → `skipped`; message 1 within 24 h of her last
   broadcast → `recent_broadcast`; her hour full → `not_before` + 5 min. The claim takes her contact skip locked; gate 2
-  counts the `broadcast` group, the month counts it as a DM (P3: the month's `plan_limit` holds this lane). The result
+  counts the `broadcast` group, the month counts it as a DM (P3; counted, never limited — change-flowdm-no-limits). The result
   save moves her `last_broadcast_at` (`sent` or `unknown`), the recipient and message N + 1. Too fast here stops only
   this lane for twice the time (Meta's too); the slow or fast lane's too fast holds it too. Buttons carry
   `<brc_…>::<igm_…>` (`broadcast-recipient-button-payload.util.ts`, read by intake R38).
@@ -272,8 +272,8 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   30 s after 3 timeouts; with `FAIR_SENDING_ENABLED` an atomic semaphore on its own key `app:instagram_send_gate_slot:…`
   through `redis-semaphore.util.ts` — `claimGateOne` / `giveBackGateOne`, fix-dm-engine-hardening SN7) and the claim's
   **one commit**: the lane row locked, gate 2 over the 61 minute rows, her hour,
-  the month's 16 slots against the plan's limit, the adds, `sending`, the attempt; the DM that fills the month starts
-  `plan_limit` on every account of the organization (the reply lane goes on).
+  the adds (the month's one of 16 slots — counted only, never checked against a limit, change-flowdm-no-limits IS1),
+  `sending`, the attempt.
 - `instagram-send-error.util.ts` — Meta's answer → its one group (the code table `INSTAGRAM_SEND_ERROR_CODE_GROUPS` in
   the settings file) → the message's outcome and the stop it starts. Meta's 100 / 2534037 (another app or its
   Business Agent owns her chat) is its own group and skipped reason `conversation_owned_elsewhere` (feat-never-silent
@@ -284,13 +284,14 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   `workers/instagram-plan-change.processor.ts` (also the `month-wake` job) puts the accounts' plan stops in line with
   the plan through `ChannelAccountService.applyOrganizationPlanStops` (over the limit → `plan_downgrade`, the kept and
   then the oldest stay; a move up lets `plan_downgrade` back; every account in the plan takes the organization's own
-  stop — `plan_ended`, else `plan_limit`, else none), on a move down or a trial end cancels the scheduled and waiting
+  stop — `plan_ended`, else none; no `plan_limit` is derived, change-flowdm-no-limits IS3), on a move down or a trial end cancels the scheduled and waiting
   broadcasts and fails the unfinished past-comment reads (`plan_feature_off`) when the new plan lacks the switch, tells
   the billing people once "Moved to Free: email and phone steps are off in N automations" when the new plan lacks
   either ask (`subscription.updated`, key `plan-moved-down:<plan>:<day>`; R58, AC-23.8), then
-  wakes the accounts whose stop got weaker, spread over 5 minutes. `workers/instagram-sending-repair.*` — the repair
+  wakes the accounts whose stop ended (a stop holds, none does not — change-flowdm-no-limits IS7), spread over 5 minutes. `workers/instagram-sending-repair.*` — the repair
   queue `instagram-sending-repair` (SN6, one repeat job per duty; the nineteen every-minute repairs — R47's twelve with feat-instagram-inbox R11's inbox upkeep, fix-dm-engine-hardening's five and change-instagram-ux-polish R3's mention text repair and R4's reply settle, spread over seconds 0–54 at 3 s apart (fix-instagram-pipeline-tuning T2) — and R48's watches beside them): `repair-month-wake` every minute
-  (organizations holding `plan_limit` since before their month turned, their time zone) and `repair-plan-stops` every
+  (release 1 only: every organization still holding `plan_limit`, any day of the month — it drains the stops nothing
+  writes any more, change-flowdm-no-limits IS6) and `repair-plan-stops` every
   15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
   `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (25 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no

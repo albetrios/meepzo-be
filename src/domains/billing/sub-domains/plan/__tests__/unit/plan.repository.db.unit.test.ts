@@ -112,9 +112,11 @@ describe('PlanRepository (database)', () => {
 
     const activePlans = await repository.findAllActive();
     expect(activePlans.map((row) => row.name)).toEqual(['Zero', 'Middle', 'Dear']);
-    // Read as stored, plus the core switch the row lacks filled off (change-flowdm-no-limits PL4).
+    // Read as stored without the month limit (PL3), plus the core switch the row lacks filled off
+    // (change-flowdm-no-limits PL4).
+    const { message_month_limit: _storedMonthLimit, ...freeFeaturesAsRead } = FREE_PLAN_FEATURES;
     expect(activePlans[0]?.features).toEqual({
-      ...FREE_PLAN_FEATURES,
+      ...freeFeaturesAsRead,
       feature_switches: { ...FREE_PLAN_FEATURES.feature_switches, audit_log: false },
     });
   });

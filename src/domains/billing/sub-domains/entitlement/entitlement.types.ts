@@ -116,10 +116,11 @@ export interface EntitlementsOutput {
   features: PlanFeatures | null;
   limits: {
     /**
-     * This period's DMs; `resets_on` (`YYYY-MM-DD`) is the next 1st of the organization's month, or
-     * the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
+     * This period's DMs — the count only, sending has no month limit (change-flowdm-no-limits EN7,
+     * D9); `resets_on` (`YYYY-MM-DD`) is the next 1st of the organization's month, or the billing
+     * period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
      */
-    direct_messages: EntitlementLimitOutput & { resets_on: string };
+    direct_messages: { used: number; resets_on: string };
     /** Channel accounts in the plan against `channel_accounts_max`. */
     channel_accounts: EntitlementLimitOutput;
     /** Members (active + invited) against the plan's seats (`null` = unlimited, D55). */
@@ -134,7 +135,7 @@ export interface EntitlementsOutput {
   overrides: { key: EntitlementOverrideKey; expires_at: string | null }[];
   /**
    * Where each registry key's value came from (change-plan-gates EN6): `override`, `plan` or
-   * `default` — the 11 switches, `message_month_limit`, `channel_accounts_max` and `seats`.
+   * `default` — the 12 switches (`audit_log` among them), `channel_accounts_max` and `seats`.
    */
   sources: EntitlementSourcesOutput;
 }

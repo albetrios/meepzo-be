@@ -70,12 +70,15 @@ describe('pickChannelAccountsInPlan (WC-38, BL6)', () => {
 });
 
 describe('isWeakerPlanStop (WC-37)', () => {
-  it('wakes when the stop got weaker, never when it got stronger or moved sideways', () => {
+  it('wakes only when a stop ended — a stop holds, none does not (change-flowdm-no-limits IS7)', () => {
     expect(isWeakerPlanStop({ from: 'plan_ended', to: null })).toBe(true);
-    expect(isWeakerPlanStop({ from: 'plan_ended', to: 'plan_limit' })).toBe(true);
     expect(isWeakerPlanStop({ from: 'plan_downgrade', to: null })).toBe(true);
+    // A held `plan_limit` drained by the month wake (release 1, IS6).
     expect(isWeakerPlanStop({ from: 'plan_limit', to: null })).toBe(true);
     expect(isWeakerPlanStop({ from: null, to: 'plan_ended' })).toBe(false);
+    // One stop for another holds the lanes alike: no month stop ranks below the others any more.
+    expect(isWeakerPlanStop({ from: 'plan_ended', to: 'plan_limit' })).toBe(false);
     expect(isWeakerPlanStop({ from: 'plan_limit', to: 'plan_ended' })).toBe(false);
+    expect(isWeakerPlanStop({ from: 'plan_ended', to: 'plan_downgrade' })).toBe(false);
   });
 });

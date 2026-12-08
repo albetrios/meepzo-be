@@ -380,7 +380,6 @@
     "comment_needs_hello": "Turn on \"Say hello first\". Instagram allows one message until they answer.",
     "reply_lines_too_few": "Add at least {{min}} reply lines, so replies don't repeat.",
     "account_not_connected": "Reconnect the account first.",
-    "month_limit_reached": "You used all your DMs for this period. Upgrade, or wait until {{resets_on}}.",
     "channel_lacks_feature": "This channel cannot do \"{{part}}\".",
     "permission_not_granted": "Reconnect the account to allow \"{{part}}\".",
     "plan_lacks_feature": "\"{{part}}\" needs a higher plan.",
@@ -399,7 +398,6 @@
   "broadcastNotDraft": "Only a draft broadcast can be edited.",
   "broadcastActive": "This broadcast is still active. Cancel it first.",
   "broadcastIncomplete": "This broadcast is not ready to send.",
-  "messageMonthLimitReached": "You used all your DMs for this period. Upgrade, or wait until {{resets_on}}.",
   "broadcastProblems": {
     "messages_missing": "Add at least one message.",
     "audience_missing": "Choose who gets it: a segment or conditions.",

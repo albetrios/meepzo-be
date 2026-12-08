@@ -80,11 +80,13 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
   it('names the plan as the source of every key the plan row carries', () => {
     const snapshot = buildEntitlementSnapshot({ planAccess: planAccess() });
     expect(snapshot.values.broadcasts).toEqual({ value: true, source: 'plan' });
-    expect(snapshot.values.message_month_limit).toEqual({
-      value: CREATOR_PLAN_FEATURES.message_month_limit,
+    expect(snapshot.values.channel_accounts_max).toEqual({
+      value: CREATOR_PLAN_FEATURES.channel_accounts_max,
       source: 'plan',
     });
     expect(snapshot.values.seats).toEqual({ value: 5, source: 'plan' });
+    // No month limit is read, though the stored row still carries one (change-flowdm-no-limits EN1).
+    expect(snapshot.values).not.toHaveProperty('message_month_limit');
     expect(snapshot).toMatchObject({
       state: 'active',
       graceEndsAt: null,
@@ -107,10 +109,6 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
     expect(snapshot.values.audit_log).toEqual({ value: true, source: 'override' });
     expect(snapshot.values.channel_accounts_max).toEqual({ value: 4, source: 'override' });
     expect(snapshot.values.phone_ask).toEqual({ value: false, source: 'plan' });
-    expect(snapshot.values.message_month_limit).toEqual({
-      value: FREE_PLAN_FEATURES.message_month_limit,
-      source: 'plan',
-    });
   });
 
   it('a switch the plan row lacks reads off with source default (the registry default)', () => {
@@ -156,9 +154,8 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
       }),
     });
     expect(snapshot.values.audit_log.value).toBe(false);
-    expect(snapshot.values.message_month_limit.value).toBeNull();
     expect(snapshot.values.channel_accounts_max.value).toBeNull();
-    expect(limit({ snapshot, key: 'message_month_limit' })).toBeNull();
+    expect(limit({ snapshot, key: 'channel_accounts_max' })).toBeNull();
     expect(can({ snapshot, key: 'audit_log' })).toBe(false);
   });
 
@@ -169,14 +166,14 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
         { key: 'email_ask', value: true, expiresAt: expired },
         { key: 'mark_seen', value: true, expiresAt: expired },
         { key: 'audit_log', value: true, expiresAt: expired },
-        { key: 'message_month_limit', value: 99_999, expiresAt: expired },
+        { key: 'channel_accounts_max', value: 9, expiresAt: expired },
       ]),
     });
     expect(snapshot.values.email_ask).toEqual({ value: false, source: 'plan' });
     expect(snapshot.values.mark_seen).toEqual({ value: false, source: 'default' });
     expect(snapshot.values.audit_log).toEqual({ value: false, source: 'default' });
-    expect(snapshot.values.message_month_limit).toEqual({
-      value: FREE_PLAN_FEATURES.message_month_limit,
+    expect(snapshot.values.channel_accounts_max).toEqual({
+      value: FREE_PLAN_FEATURES.channel_accounts_max,
       source: 'plan',
     });
   });
@@ -193,7 +190,6 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
     for (const key of PLAN_SWITCH_KEYS) {
       expect(snapshot.values[key]).toEqual({ value: false, source: 'default' });
     }
-    expect(snapshot.values.message_month_limit).toEqual({ value: null, source: 'default' });
     expect(snapshot.values.channel_accounts_max).toEqual({ value: null, source: 'default' });
     expect(snapshot.values.seats).toEqual({ value: null, source: 'default' });
   });
@@ -208,7 +204,6 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
     expect(Object.keys(sources)).toEqual([
       ...PLAN_FEATURE_KEYS,
       'audit_log',
-      'message_month_limit',
       'channel_accounts_max',
       'seats',
     ]);
@@ -236,9 +231,6 @@ describe('can and limit (EN3)', () => {
 
   it('limit answers the ceiling, null for unlimited', () => {
     const snapshot = buildEntitlementSnapshot({ planAccess: planAccess({ seatLimit: null }) });
-    expect(limit({ snapshot, key: 'message_month_limit' })).toBe(
-      CREATOR_PLAN_FEATURES.message_month_limit,
-    );
     expect(limit({ snapshot, key: 'channel_accounts_max' })).toBe(
       CREATOR_PLAN_FEATURES.channel_accounts_max,
     );

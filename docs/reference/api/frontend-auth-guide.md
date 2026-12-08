@@ -568,10 +568,9 @@ export interface Organization {
 }
 // source: src/domains/billing/sub-domains/plan/plan.types.ts → PlanFeatures
 export interface PlanFeatures {
-  message_month_limit: number;
-  channel_accounts_max: number;
+  channel_accounts_max?: number; // going away with the account cap; ignore it
   has_priority_support: boolean;
-  feature_switches: Record<string, boolean>; // one switch per feature key
+  feature_switches: Record<string, boolean>; // one switch per plan switch, `audit_log` included
 }
 // source: src/domains/billing/sub-domains/subscription/subscription.types.ts → PlanAccessOutput
 export interface PlanAccess {

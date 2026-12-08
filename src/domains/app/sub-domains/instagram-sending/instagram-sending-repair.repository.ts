@@ -67,7 +67,7 @@ export interface InstagramRepairMessageRow {
   /** The reopen counter (fix-dm-engine-hardening SNM9: the fast ticket's job id). */
   asks: number;
   instagram_message_id: string | null;
-  /** The account's plan stop, when the read asks for it (the 7-day expiry's `plan_limit`). */
+  /** The account's plan stop, when the read asks for it (the 7-day expiry's `plan_downgrade`). */
   plan_stop_reason: string | null;
   /** The fast lane's stop end, when the read asks for it (the spread after a stop, WC-13). */
   stop_until: Date | null;
@@ -211,7 +211,7 @@ export class InstagramSendingRepairRepository {
       WHERE l.lane <> 'fast' AND l.id > ${afterLaneId} AND ${accountFree()}
         AND l.state = 'stopped' AND l.stop_reason = ANY(${TESTABLE_STOP_REASONS_ARRAY})
         AND l.stop_until <= ${at}
-        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND a.plan_stop_reason IS NULL
         AND (t.testing_until IS NULL OR t.testing_until <= ${at})
         AND EXISTS (
           SELECT 1 FROM app.instagram_outgoing_messages m
@@ -250,7 +250,7 @@ export class InstagramSendingRepairRepository {
         AND l.state IN ('ready', 'sleeping') AND l.stop_reason IS NULL
         AND (l.next_run_at IS NULL
           OR (l.state = 'sleeping' AND l.wait_reason = 'not_before' AND l.next_run_at > ${at}))
-        AND (a.plan_stop_reason IS NULL OR (a.plan_stop_reason = 'plan_limit' AND l.lane = 'reply'))
+        AND a.plan_stop_reason IS NULL
         AND EXISTS (
           SELECT 1 FROM app.instagram_outgoing_messages m
           WHERE m.channel_account_id = l.channel_account_id AND m.lane = l.lane

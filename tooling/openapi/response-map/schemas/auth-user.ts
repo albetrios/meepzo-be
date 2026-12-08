@@ -124,7 +124,6 @@ export const notificationPreferencesSchema = {
             type: 'string',
             enum: [
               'automation_problem',
-              'direct_message_limit',
               'contact_details_left',
               'team_change',
               'billing',

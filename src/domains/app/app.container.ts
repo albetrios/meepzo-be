@@ -141,7 +141,6 @@ import { InstagramSendLaneService } from './sub-domains/instagram-sending/instag
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
 import { InstagramSendDayCountRepository } from './sub-domains/instagram-sending/instagram-send-day-count.repository.js';
 import { MessageMonthCountRepository } from './sub-domains/instagram-sending/message-month-count.repository.js';
-import { MessageMonthNoticeService } from './sub-domains/instagram-sending/message-month-notice.service.js';
 import {
   MessageMonthCountService,
   type MessageQuotaPeriodReader,
@@ -200,8 +199,8 @@ import { InstagramAccountMessageAccessService } from '@/domains/app/sub-domains/
  * event processing calls per comment, DM, story reply and button click), and the segment service
  * (routes 77–82 of feat-instagram-dm-sending § 7.B, ROUTE row R21), and the sending
  * sub-domain's root (feat-instagram-dm-sending § 6.A, ROUTE row R18) — the lane service (the lane
- * port of the connection, the channel account and route 12), the month count (the plan-stop port,
- * route 64's meter), the global sending state (`SENDING_ENABLED` and the environment id, the app-level
+ * port of the connection, the channel account and route 12), the month count (route 64's count and
+ * the claim's quota period — no limit, change-flowdm-no-limits IS3), the global sending state (`SENDING_ENABLED` and the environment id, the app-level
  * Meta usage) and the read service of routes 63–64.
  *
  * @remarks
@@ -279,8 +278,6 @@ export type AppContainer = {
   channelSendingPorts: ChannelSendingPorts;
   instagramSendLaneService: InstagramSendLaneService;
   messageMonthCountService: MessageMonthCountService;
-  /** The month at 80 % and 100 % (WC-56, ROUTE row R53): the claim's after-commit notice and the backup check. */
-  messageMonthNoticeService: MessageMonthNoticeService;
   sendingStateService: SendingStateService;
   instagramSendingService: InstagramSendingService;
   /**
@@ -414,8 +411,8 @@ const NO_INSTAGRAM_SEND_WORK: InstagramSendWork = {
 /**
  * The broadcast sub-domain's services (feat-instagram-dm-sending routes-final § 7): segments
  * (7.B, ROUTE row R21 — the `segments` switch through the channel account's one feature check, BC19)
- * and broadcasts (7.A, ROUTE row R22 — the `broadcasts` switch, the account read, the month count
- * and the usable-file read). The segment delete runs the broadcasts' draft step (BC17).
+ * and broadcasts (7.A, ROUTE row R22 — the `broadcasts` switch, the account read and the
+ * usable-file read). The segment delete runs the broadcasts' draft step (BC17).
  *
  * @remarks
  * Notes: the segments' background count and the broadcasts' send queue are ROUTE row R46's
@@ -424,12 +421,10 @@ const NO_INSTAGRAM_SEND_WORK: InstagramSendWork = {
 function createBroadcastServices({
   organizationService,
   channelAccountService,
-  messageMonthCountService,
   messageFilePort,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
-  messageMonthCountService: MessageMonthCountService;
   messageFilePort: AutomationMessageFilePort | undefined;
 }): { broadcastSegmentService: BroadcastSegmentService; broadcastService: BroadcastService } {
   const segmentRepository = new BroadcastSegmentRepository();
@@ -442,7 +437,7 @@ function createBroadcastServices({
     (input) => channelAccountService.readAutomationAccount(input),
     featureCheck,
     // Route 75's background work — the audience build and the matched count (R46).
-    { monthLimit: messageMonthCountService, messageFilePort, sendQueue: broadcastSendQueue },
+    { messageFilePort, sendQueue: broadcastSendQueue },
   );
   const broadcastSegmentService = new BroadcastSegmentService(
     segmentRepository,
@@ -460,7 +455,7 @@ function createBroadcastServices({
 /**
  * The sending sub-domain's root services (routes-final § 6.A, ROUTE row R18): the lanes and their
  * stops, the global sending row (registered as the readiness body's sending check, SNC9), the
- * month count (the channel account's plan-stop port, route 64's meter) — and the connection's usage
+ * month count (route 64's count, the claim's quota period) — and the connection's usage
  * service, whose app-level usage that row holds (S13, P107).
  *
  * @remarks
@@ -468,12 +463,8 @@ function createBroadcastServices({
  * probe's registration.
  */
 function createInstagramSendingServices({
-  entitlementService,
-  organizationService,
   quotaPeriodReader,
 }: {
-  entitlementService: ChannelAccountEntitlementService;
-  organizationService: OrganizationService;
   quotaPeriodReader?: MessageQuotaPeriodReader | undefined;
 }) {
   const instagramSendLaneService = new InstagramSendLaneService(
@@ -501,16 +492,10 @@ function createInstagramSendingServices({
       late_lane_count: lateLanes?.count ?? null,
     };
   });
+  // The month's count only — no limit, no notice (change-flowdm-no-limits IS3, IS4).
   const messageMonthCountService = new MessageMonthCountService(
     new MessageMonthCountRepository(),
-    entitlementService,
     quotaPeriodReader,
-  );
-  // The month at 80 % and 100 % (WC-56, R53): told after the claim that crossed a line.
-  const messageMonthNoticeService = new MessageMonthNoticeService(
-    new MessageMonthCountRepository(),
-    messageMonthCountService,
-    organizationService,
   );
   // Meta's usage per connection (MC19, S13): the Postgres store; the app-level usage once, on the
   // global sending row (P107).
@@ -522,7 +507,6 @@ function createInstagramSendingServices({
     instagramSendLaneService,
     sendingStateService,
     messageMonthCountService,
-    messageMonthNoticeService,
     channelConnectionUsageService,
     // The tickets' work (SN2, SN24, R37): the account jobs' task handlers (R40) are added and the
     // send core (R42) replaces the lane turn and the fast send in `createAppContainer`; R41 / R46
@@ -821,15 +805,14 @@ function createContactServices({
  *
  * @remarks
  * Notes: split out of {@link createAppContainer} to keep it short; wiring only. The automations read
- * accounts and the one feature check through the channel account (AU34), the month limit through
- * 6's month count, files through the upload domain's usable-file read (R12); the starter-question
- * sync (R40) enqueues the account's starter-question task; the channels' sending ports (R19–R20).
+ * accounts and the one feature check through the channel account (AU34), files through the upload
+ * domain's usable-file read (R12); the starter-question sync (R40) enqueues the account's
+ * starter-question task; the channels' sending ports (R19–R20).
  */
 function createAutomationServices({
   organizationService,
   channelAccountService,
   entitlementService,
-  messageMonthCountService,
   messageFilePort,
   channelSendingPorts,
   broadcastRecipientService,
@@ -842,7 +825,6 @@ function createAutomationServices({
   /** The team inbox's erase (feat-instagram-inbox CV11, R13) — the contact erase's step. */
   conversationErasureService: InstagramConversationErasureService;
   entitlementService: ChannelAccountEntitlementService;
-  messageMonthCountService: MessageMonthCountService;
   messageFilePort: AutomationMessageFilePort | undefined;
   /** The message files' upload ahead of their sends (WC-32, R46). */
   attachmentUploads: AutomationAttachmentUploadPort;
@@ -880,7 +862,6 @@ function createAutomationServices({
     organizationService,
     automationOpenRunCancelSteps,
     {
-      monthLimit: messageMonthCountService,
       messageFiles: messageFilePort,
       openBackfills: automationBackfillService,
       sendingPorts: channelSendingPorts,
@@ -980,11 +961,7 @@ function createSendAccessServices({
     instagramSendAccessService,
     instagramAttachmentService,
     // Gate 1 and the claim (R42), shared by the send core and the Redis rebuild (R48).
-    instagramSendGateService: new InstagramSendGateService({
-      laneService: sending.instagramSendLaneService,
-      // The month at 80 % and 100 % told after the claim that crossed a line (WC-56, R53).
-      monthNotice: sending.messageMonthNoticeService,
-    }),
+    instagramSendGateService: new InstagramSendGateService({}),
   };
 }
 
@@ -1062,7 +1039,6 @@ function createInstagramSendWork(
     accessService: container.instagramSendAccessService,
     attachmentService: container.instagramAttachmentService,
     sendingStateService: container.sendingStateService,
-    readMonthLimit: (scope) => container.messageMonthCountService.readMonthLimit(scope),
     readMonthPeriod: (scope) => container.messageMonthCountService.readMonthPeriod(scope),
     breakPort: {
       markConnectionBroken: (input) =>
@@ -1451,7 +1427,8 @@ function createAccountAndConnectionServices({
     settingsLanePort: sending.instagramSendLaneService,
   });
   // The channel account (1B, R5): routes 6–11, the feature check, the connection's account port —
-  // lanes through 6 (R18), plan stops `plan_ended` (R24) then the month's `plan_limit` (R18).
+  // lanes through 6 (R18), the plan stop `plan_ended` (R24) — the month stops no account
+  // (change-flowdm-no-limits CA1).
   const channelAccountService = new ChannelAccountService(
     channelAccountRepository,
     instagramAccountExtensionService,
@@ -1462,7 +1439,7 @@ function createAccountAndConnectionServices({
     organizationService,
     entitlementService,
     sending.instagramSendLaneService,
-    new ChannelAccountPlanStopService(entitlementService, sending.messageMonthCountService),
+    new ChannelAccountPlanStopService(entitlementService),
   );
   // The connection: accounts via 1B (R5), lanes via 6 (R18), a trial pick via billing (R24).
   const channelConnectionService = createChannelConnectionService({
@@ -1628,9 +1605,9 @@ function createInboxServices({
  *
  * @remarks
  * The channel account (1B, R5) is also billing's accounts port (R24); its plan-stop port answers
- * `plan_ended` (R24), then the month count's `plan_limit` (R18). The connection reaches accounts
- * through the channel account (P111 → R5), records a trial pick through billing's trial port (R24),
- * and both reach lanes through sub-domain 6's lane service (R18).
+ * `plan_ended` (R24) or none — the month count is no plan stop (change-flowdm-no-limits CA1). The
+ * connection reaches accounts through the channel account (P111 → R5), records a trial pick through
+ * billing's trial port (R24), and both reach lanes through sub-domain 6's lane service (R18).
  */
 export function createAppContainer({
   organizationService,
@@ -1648,11 +1625,7 @@ export function createAppContainer({
       lanes: () => sending.instagramSendLaneService,
     });
   const { channelConnectionRepository, channelConnectionTokenService } = createConnectionToken();
-  const sending = createInstagramSendingServices({
-    entitlementService,
-    organizationService,
-    quotaPeriodReader,
-  });
+  const sending = createInstagramSendingServices({ quotaPeriodReader });
   const {
     instagramAccountSettingsService,
     instagramAccountService,
@@ -1702,7 +1675,6 @@ export function createAppContainer({
     organizationService,
     channelAccountService,
     entitlementService,
-    messageMonthCountService: sending.messageMonthCountService,
     messageFilePort,
     channelSendingPorts,
     broadcastRecipientService,
@@ -1736,7 +1708,6 @@ export function createAppContainer({
     ...createBroadcastServices({
       organizationService,
       channelAccountService,
-      messageMonthCountService: sending.messageMonthCountService,
       messageFilePort,
     }),
     broadcastRecipientService,

@@ -360,7 +360,7 @@ sequenceDiagram
     Guard-->>Client: 403 error.reason organization_read_only (buildPlanRefusal)
   else active or grace
     Guard->>Guard: request.entitlementSnapshot → route permission gate → idempotency claim → handler
-    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's month and feature checks read it, no second plan read (change-plan-gates RG5)
+    Note over Guard: the controller passes the snapshot to its service — go-live's and the send's feature checks read it, no second plan read (change-plan-gates RG5; no month check since change-flowdm-no-limits)
   end
 ```
 
@@ -1101,17 +1101,17 @@ sequenceDiagram
 
 ## notification-notices-flow
 
-Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-56–WC-58, WC-63; ROUTE row R53). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
+Notices and emails of the Instagram app (feat-instagram-dm-sending § 11.D, WC-57, WC-58, WC-63; ROUTE row R53; the month's 80 % / 100 % notices and their backup check, WC-56, are gone — change-flowdm-no-limits IS4). Domains: app (the facts and its two read ports, UN1), notify (recipients, choices, the inbox, the outbox, the weekly and grouped jobs), tenancy (memberships by permission code, the organization's language and time zone).
 
 ### Trigger
 
-The send's claim moving the month over 80 % or 100 %; every minute, the owners' problem check and the month backup check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
+Every minute, the owners' problem check (intake queue); every hour, the weekly summary's sweep (notification queue); an email or phone answer saved; a past-comments read ending `done`; a missed-comment look finding comments; an unmatched Meta callback.
 
 ### Sequence
 
 ```mermaid
 sequenceDiagram
-  participant App as app (claim / sweeps / run engine)
+  participant App as app (sweeps / run engine)
   participant Notice as notify notifyOrganizationKind
   participant Members as tenancy MembershipService
   participant DB as Postgres
@@ -1130,7 +1130,6 @@ sequenceDiagram
 
 ### Failure modes
 
-- **A lost after-commit month notice** → the every-minute backup check tells the line (`month-limit:<month>:<line>` keeps it once).
-- **Two servers crossing one line** → the key's transaction lock: one notice, one email.
+- **Two servers telling one notice** → the key's transaction lock: one notice, one email.
 - **A replayed or restarted job** → the once keys and job ids keep every notice once; a quiet week sends nothing.
 - **A stop that ended before its email was due** → nothing; one email of a kind per account in 6 hours.

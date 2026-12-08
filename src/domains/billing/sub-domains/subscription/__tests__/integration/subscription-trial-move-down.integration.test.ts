@@ -13,6 +13,7 @@ import {
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { organization_entitlement_overrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.schema.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/plan/plan-features.util.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { trial_accounts } from '@/domains/billing/sub-domains/subscription/trial-account.schema.js';
 import {
@@ -236,7 +237,7 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
         state: 'active',
         trial_ends_at: subscription.trial_end,
         plan: { id: creator.public_id },
-        features: CREATOR_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
         is_plan_choice_required: false,
       });
       expect(planStateEvents).toEqual([
@@ -244,7 +245,7 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
           organizationPublicId: organization.public_id,
           change: 'trial_started',
           current: { state: 'active', plan_public_id: creator.public_id },
-          features: CREATOR_PLAN_FEATURES,
+          features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
         }),
       ]);
     });
@@ -599,7 +600,7 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       expect(before.plan_access).toMatchObject({
         state: 'active',
         plan: { id: growth.public_id },
-        features: FREE_PLAN_FEATURES,
+        features: parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES).features,
         is_plan_choice_required: true,
       });
 

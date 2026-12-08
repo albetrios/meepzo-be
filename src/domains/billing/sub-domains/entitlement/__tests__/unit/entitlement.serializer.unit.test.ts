@@ -100,7 +100,7 @@ describe('serializeEntitlements', () => {
     isPlanChoiceRequired: false,
   };
 
-  it('answers the limits from the merged features, the usage, the dates and the overrides', () => {
+  it('answers the limits from the merged features, the usage, the dates and the overrides — the DMs as a count, no limit (change-flowdm-no-limits EN7, D9)', () => {
     expect(
       serializeEntitlements({
         snapshot: buildEntitlementSnapshot({ planAccess }),
@@ -116,11 +116,7 @@ describe('serializeEntitlements', () => {
       plan: { id: 'pln_creator', name: 'Creator' },
       features: planAccess.features,
       limits: {
-        direct_messages: {
-          used: 120,
-          limit: CREATOR_PLAN_FEATURES.message_month_limit,
-          resets_on: '2026-12-01',
-        },
+        direct_messages: { used: 120, resets_on: '2026-12-01' },
         channel_accounts: { used: 2, limit: 7 },
         seats: { used: 4, limit: null },
       },
@@ -131,11 +127,13 @@ describe('serializeEntitlements', () => {
       sources: {
         ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
         audit_log: 'default',
-        message_month_limit: 'plan',
         channel_accounts_max: 'override',
         seats: 'plan',
       },
     });
+    // The stored Creator row still carries message_month_limit; the plan read drops it (PL3).
+    expect(CREATOR_PLAN_FEATURES).toHaveProperty('message_month_limit');
+    expect(planAccess.features).not.toHaveProperty('message_month_limit');
   });
 
   it('reports audit_log off from its default, in registry order after the channel switches (change-flowdm-no-limits EN2)', () => {
@@ -153,7 +151,6 @@ describe('serializeEntitlements', () => {
     expect(Object.keys(output.sources)).toEqual([
       ...PLAN_FEATURE_KEYS,
       'audit_log',
-      'message_month_limit',
       'channel_accounts_max',
       'seats',
     ]);
@@ -201,11 +198,7 @@ describe('serializeEntitlements', () => {
   });
 
   it('reports no limit for a limit the plan row no longer carries (change-flowdm-no-limits PL3)', () => {
-    const {
-      message_month_limit: _messageMonthLimit,
-      channel_accounts_max: _channelAccountsMax,
-      ...withoutLimits
-    } = CREATOR_READ.features;
+    const { channel_accounts_max: _channelAccountsMax, ...withoutLimits } = CREATOR_READ.features;
     const output = serializeEntitlements({
       snapshot: buildEntitlementSnapshot({
         planAccess: { ...planAccess, features: withoutLimits, overrides: [] },
@@ -217,11 +210,7 @@ describe('serializeEntitlements', () => {
       },
       seats_used: 1,
     });
-    expect(output.limits.direct_messages).toEqual({
-      used: 5,
-      limit: null,
-      resets_on: '2026-12-01',
-    });
+    expect(output.limits.direct_messages).toEqual({ used: 5, resets_on: '2026-12-01' });
     expect(output.limits.channel_accounts).toEqual({ used: 2, limit: null });
   });
 
@@ -238,7 +227,7 @@ describe('serializeEntitlements', () => {
       seats_used: 1,
     });
     expect(output.plan).toBeNull();
-    expect(output.limits.direct_messages.limit).toBeNull();
+    expect(output.limits.direct_messages).toEqual({ used: 0, resets_on: '2026-12-01' });
     expect(output.limits.channel_accounts.limit).toBeNull();
     expect(new Set(Object.values(output.sources))).toEqual(new Set(['default']));
   });

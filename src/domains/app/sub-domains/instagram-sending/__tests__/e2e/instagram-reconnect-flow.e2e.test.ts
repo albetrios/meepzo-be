@@ -218,7 +218,6 @@ describe('Flow: a token error, the reconnect, the lanes waking (R60)', () => {
         forgetAttachment: async () => true,
       },
       sendingStateService: domain.sendingStateService,
-      readMonthLimit: (target) => domain.messageMonthCountService.readMonthLimit(target),
       // The real break port, as the app container wires it (MC11, CA4).
       breakPort: {
         markConnectionBroken: (input) =>

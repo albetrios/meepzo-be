@@ -1786,9 +1786,7 @@ export const appUsageSchema = {
       type: 'object',
       properties: {
         used: { type: 'integer', minimum: 0 },
-        limit: { type: 'integer', nullable: true },
         resets_on: { type: 'string', format: 'date' },
-        state: { type: 'string', enum: ['ok', 'nearly', 'reached'] },
       },
     },
     channel_accounts: {
@@ -1802,15 +1800,7 @@ export const appUsageSchema = {
         properties: {
           kind: {
             type: 'string',
-            enum: [
-              'direct_message_limit_nearly',
-              'direct_message_limit_reached',
-              'payment_failed',
-              'plan_ended',
-              'trial_ending',
-              'being_set_up',
-              'paused',
-            ],
+            enum: ['payment_failed', 'plan_ended', 'trial_ending', 'being_set_up', 'paused'],
           },
           ends_on: { type: 'string', format: 'date', nullable: true },
         },
@@ -1820,9 +1810,9 @@ export const appUsageSchema = {
 };
 
 export const appUsageExample = {
-  direct_messages: { used: 820, limit: 1000, resets_on: '2026-12-01', state: 'nearly' },
+  direct_messages: { used: 820, resets_on: '2026-12-01' },
   channel_accounts: { used: 1, maximum: 1 },
-  notices: [{ kind: 'direct_message_limit_nearly', ends_on: '2026-12-01' }],
+  notices: [],
 };
 
 // ── Segment (feat-instagram-dm-sending routes-final § 7.B.6) ──

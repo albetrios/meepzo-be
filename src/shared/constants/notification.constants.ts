@@ -113,10 +113,13 @@ export interface NotificationKindDefinition {
 }
 
 /**
- * The nine notification kinds a person switches per channel, in the settings screen's order
+ * The eight notification kinds a person switches per channel, in the settings screen's order
  * (feat-instagram-dm-sending UN9, D54, P87; the inbox's two last, feat-instagram-inbox CV10). Each type belongs to at most one kind; a type in no
  * kind (`system.*`, `security.alert`, `webhook.delivery_failed`) is not in the grid and always sent.
- * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`).
+ * Preferences are stored one row per type of the kind (`auth.user_notification_preferences`). The
+ * kind `direct_message_limit` left with the month limit (change-flowdm-no-limits NT1): its type
+ * `billing.usage_threshold` stays in {@link NOTIFICATION_TYPES} in no kind, nothing sends it, and its
+ * stored preference rows are no longer read.
  */
 export const NOTIFICATION_KINDS = [
   {
@@ -135,13 +138,6 @@ export const NOTIFICATION_KINDS = [
       // A broadcast stopped because an automation in its conditions is gone (B-08).
       'broadcast.stopped',
     ],
-    recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
-    defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
-    lockedChannels: [],
-  },
-  {
-    kind: 'direct_message_limit',
-    types: ['billing.usage_threshold'],
     recipientsRule: NOTIFICATION_RECIPIENTS_RULE.AUTOMATION_EDITORS,
     defaults: { EMAIL: true, IN_APP: true, WEB_PUSH: false },
     lockedChannels: [],
@@ -217,6 +213,17 @@ export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]['kind'];
 export const NOTIFICATION_KIND_NAMES = NOTIFICATION_KINDS.map(
   (definition) => definition.kind,
 ) as unknown as readonly [NotificationKind, ...NotificationKind[]];
+
+/**
+ * Kind names that left {@link NOTIFICATION_KINDS} but a preferences save still accepts and ignores
+ * for one release (change-flowdm-no-limits D32, NT1): an older settings screen may still send
+ * `direct_message_limit`, so the entry is dropped before the save instead of answering `400`.
+ * Release 2 removes this list, and the unknown-kind `400` refuses the name again.
+ */
+export const RETIRED_NOTIFICATION_KIND_NAMES = ['direct_message_limit'] as const;
+
+/** A kind name of {@link RETIRED_NOTIFICATION_KIND_NAMES}. */
+export type RetiredNotificationKind = (typeof RETIRED_NOTIFICATION_KIND_NAMES)[number];
 
 /** The kind a notification type belongs to, or `undefined` for a type outside the grid. */
 export function findNotificationKindForType(type: string): NotificationKindDefinition | undefined {

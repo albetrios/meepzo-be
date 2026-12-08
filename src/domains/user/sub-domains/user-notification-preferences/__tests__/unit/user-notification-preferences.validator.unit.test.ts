@@ -14,7 +14,7 @@ describe('user-notification-preferences.validator (route 136, UN10)', () => {
     expect(validatePutUserNotificationPreferences(input)).toEqual(input);
   });
 
-  it('accepts all 27 items (9 kinds × 3 channels)', () => {
+  it('accepts all 24 items (8 kinds × 3 channels)', () => {
     const kinds = NOTIFICATION_KINDS.flatMap((definition) =>
       (['EMAIL', 'IN_APP', 'WEB_PUSH'] as const).map((channel) => ({
         kind: definition.kind,
@@ -22,14 +22,21 @@ describe('user-notification-preferences.validator (route 136, UN10)', () => {
         is_enabled: true,
       })),
     );
-    expect(kinds).toHaveLength(27);
-    expect(validatePutUserNotificationPreferences({ kinds }).kinds).toHaveLength(27);
+    expect(kinds).toHaveLength(24);
+    expect(validatePutUserNotificationPreferences({ kinds }).kinds).toHaveLength(24);
+  });
+
+  it('accepts the retired direct_message_limit for one release — the service drops it (change-flowdm-no-limits D32)', () => {
+    const input = {
+      kinds: [{ kind: 'direct_message_limit', channel: 'IN_APP', is_enabled: false }],
+    };
+    expect(validatePutUserNotificationPreferences(input)).toEqual(input);
   });
 
   it.each([
     ['an empty list', { kinds: [] }],
     [
-      'over 27 items',
+      'over 24 items',
       {
         kinds: Array.from({ length: 28 }, () => ({
           kind: 'billing',

@@ -231,15 +231,14 @@ export const INSTAGRAM_SEND_STOP_KEEP_DAYS = 90;
  */
 export const INSTAGRAM_SEND_DAY_COUNT_KEEP_DAYS = 7;
 
-/** The month meter's `nearly` share (SN15, D34): 80 % of the limit. */
-export const MESSAGE_MONTH_NEARLY_SHARE = 0.8;
-
 /** At most this many fast messages of one account are `sending` at once (plan §30). */
 export const INSTAGRAM_SEND_FAST_SENDING_MAX = 20;
 
 /**
  * The lanes each plan stop of the channel account holds (CA3, D62, P99): `plan_limit` lets the reply
- * lane go on; `plan_ended` and `plan_downgrade` hold all four.
+ * lane go on; `plan_ended` and `plan_downgrade` hold all four. Nothing writes `plan_limit` any more
+ * (change-flowdm-no-limits IS6, IS8); it stays while a stored row still carries it — the month wake
+ * drains them in release 1, release 2 removes the entry.
  */
 export const PLAN_STOP_HELD_LANES: Readonly<
   Record<ChannelAccountPlanStopReason, readonly InstagramSendLane[]>

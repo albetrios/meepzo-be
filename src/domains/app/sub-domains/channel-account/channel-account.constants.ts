@@ -26,7 +26,9 @@ export type ChannelAccountStatus =
 /**
  * The plan stop's reasons (CA3, P99): `plan_limit` holds the slow, fast and broadcast lanes (the
  * reply lane goes on, D62); `plan_ended` and `plan_downgrade` hold all four. One at a time:
- * `plan_downgrade` is never replaced by the other two, `plan_ended` replaces `plan_limit`.
+ * `plan_downgrade` is never replaced by the other two, `plan_ended` replaces `plan_limit`. Nothing
+ * writes `plan_limit` any more (change-flowdm-no-limits CA1, CA8): it stays an allowed stored value
+ * until release 2, and an account still holding it is released.
  */
 export const CHANNEL_ACCOUNT_PLAN_STOP_REASON = {
   PLAN_LIMIT: 'plan_limit',

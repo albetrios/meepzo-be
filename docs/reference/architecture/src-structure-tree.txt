@@ -809,7 +809,6 @@ src/
     │   │   ├── instagram-sending/
     │   │   │   ├── __tests__/
     │   │   │   │   ├── e2e/
-    │   │   │   │   │   ├── instagram-month-limit.e2e.test.ts
     │   │   │   │   │   └── instagram-reconnect-flow.e2e.test.ts
     │   │   │   │   ├── factories/
     │   │   │   │   │   ├── instagram-lane-harness.factory.ts
@@ -840,7 +839,6 @@ src/
     │   │   │   │   │   ├── instagram-send-fast.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fast.queue.job-id.unit.test.ts
     │   │   │   │   │   ├── instagram-send-fence.db.unit.test.ts
-    │   │   │   │   │   ├── instagram-send-gate.month-cap.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.held-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.idle-wake.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-lane.service.db.unit.test.ts
@@ -940,8 +938,7 @@ src/
     │   │   │   │   ├── instagram-sending-watch.processor.ts
     │   │   │   │   ├── instagram-tasks.processor.ts
     │   │   │   │   ├── instagram-tasks.worker.ts
-    │   │   │   │   ├── message-month-notice-check.constants.ts
-    │   │   │   │   └── message-month-notice-check.processor.ts
+    │   │   │   │   └── message-month-notice-check.constants.ts
     │   │   │   ├── instagram-broadcast-lane.service.ts
     │   │   │   ├── instagram-canary.repository.ts
     │   │   │   ├── instagram-canary.service.ts
@@ -982,7 +979,6 @@ src/
     │   │   │   ├── message-month-count.repository.ts
     │   │   │   ├── message-month-count.schema.ts
     │   │   │   ├── message-month-count.service.ts
-    │   │   │   ├── message-month-notice.service.ts
     │   │   │   ├── sending-state.repository.ts
     │   │   │   ├── sending-state.schema.ts
     │   │   │   └── sending-state.service.ts

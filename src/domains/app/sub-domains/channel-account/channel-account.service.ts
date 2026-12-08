@@ -8,7 +8,7 @@ import {
   startInstagramAccountChainBestEffort,
 } from '@/domains/app/sub-domains/instagram-account/queues/instagram-account-tasks.queue.js';
 import { MessageMonthCountRepository } from '@/domains/app/sub-domains/instagram-sending/message-month-count.repository.js';
-import { can, limit } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
+import { can } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
 import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
@@ -118,7 +118,6 @@ export interface ChannelAccountWeeklySummary {
     topAutomationName: string | null;
   }[];
   monthUsed: number;
-  monthLimit: number | null;
 }
 
 /**
@@ -273,8 +272,8 @@ function toBlocker({
  * Notes:
  * - The lane steps of routes 8–11 and of the break go through {@link ChannelAccountLanePort}
  *   (sub-domain 6's lane service, ROUTE row R18) and the plan stop an activated account takes
- *   through {@link ChannelAccountPlanStopPort} (`plan_limit` from sub-domain 6's month count, R18;
- *   `plan_ended`, R24). Both are optional constructor arguments so a unit test can leave them out.
+ *   through {@link ChannelAccountPlanStopPort} (`plan_ended`, R24). Both are optional constructor
+ *   arguments so a unit test can leave them out.
  * - The audit entries are the controller's, after commit (D36).
  */
 export class ChannelAccountService
@@ -625,7 +624,7 @@ export class ChannelAccountService
    *    stop_channel_account_id`); count the active accounts — at the limit with none named →
    *    `409 plan_account_limit` (the module's `buildPlanRefusal`); the named account takes `plan_downgrade` and its lanes stop; the
    *    activated account's `plan_downgrade` gives way to the organization's own plan stop
-   *    (`plan_ended` / `plan_limit` through {@link ChannelAccountPlanStopPort}, or none).
+   *    (`plan_ended` through {@link ChannelAccountPlanStopPort}, or none).
    * 3. After commit: the activated account's lanes wake.
    *
    * Failure modes: as above. Side effects: two row updates; the lane steps. Replayed by its
@@ -732,20 +731,20 @@ export class ChannelAccountService
   /**
    * Puts the organization's accounts' plan stops in line with its plan now (CA3, CA9 — WC-37, WC-38,
    * ROUTE row R52): the accounts over the plan's limit take `plan_downgrade`, every account in the
-   * plan takes the organization's own stop (`plan_ended`, else `plan_limit`, else none).
+   * plan takes the organization's own stop (`plan_ended`, else none).
    *
    * @remarks
    * Algorithm: outside any unit, the organization's entitlement resolved once (change-plan-gates
    * AP1, P24 — the limit through `limit()`, Free's 1 when it reads `null`, P39); then one
    * unit under the organization's account-limit lock (the pick's and route 11's, MC7): the live
    * accounts (oldest connected first); the organization's stop through
-   * {@link ChannelAccountPlanStopPort} (read in this unit — the month count against the plan's
-   * limit now); the accounts in the plan by {@link pickChannelAccountsInPlan} (while the plan has
-   * ended every account stays — nothing is trimmed or let back); each account whose
+   * {@link ChannelAccountPlanStopPort} (read in this unit); the accounts in the plan by
+   * {@link pickChannelAccountsInPlan} (while the plan has ended every account stays — nothing is
+   * trimmed or let back); each account whose
    * stop differs is changed — a new `plan_ended` or `plan_downgrade` stops its lanes with its history
-   * row, a new `plan_limit` writes its history row only (the reply lane goes on, D62). One reason at
-   * a time (CA3): `plan_downgrade` is never replaced by the other two, `plan_ended` replaces
-   * `plan_limit`, and ending `plan_ended` re-derives `plan_limit`. Failure modes: none of its own —
+   * row; nothing takes `plan_limit` any more (change-flowdm-no-limits CA1), so an account still
+   * holding one from before takes the organization's stop. One reason at a time (CA3):
+   * `plan_downgrade` is never replaced by `plan_ended`. Failure modes: none of its own —
    * a read failure rolls the unit back. Side effects: the account rows; the lanes' stops and history.
    * Notes: returns the organization's id, the entitlement snapshot (the plan-change job reads its
    * switches with `can()`) and the moves; the caller wakes the
@@ -799,9 +798,7 @@ export class ChannelAccountService
           });
           if (changed === null) continue;
           const key = { scope, organizationId, channelAccountId: account.id };
-          if (to === CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_LIMIT) {
-            await this.lanePort?.recordPlanStop?.({ ...key, planStopReason: to });
-          } else if (to !== null) {
+          if (to !== null) {
             await this.lanePort?.stopLanes({ ...key, planStopReason: to });
           }
           moves.push({
@@ -1469,13 +1466,12 @@ export class ChannelAccountService
    * The weekly summary's read (feat-instagram-dm-sending UN1, UN12, WC-58) — the app's side of
    * notify's `NotificationWeeklySummaryPort`: per live account of the organization its last days'
    * runs, DMs sent, % tapped, new contacts, emails and phones and top automation, plus this month's
-   * DM count and the plan's limit.
+   * DM count — no limit (change-flowdm-no-limits CA2).
    *
    * @remarks
    * - **Algorithm:** in the given organization scope (joining the job's unit): the organization,
-   *   one statement for every account (`ChannelAccountRepository.readWeeklySummary`), the month's
-   *   slots (`MessageMonthCountRepository.readMonth`) and the plan's `message_month_limit` (one
-   *   entitlement resolve, `limit()` — change-plan-gates AP1).
+   *   one statement for every account (`ChannelAccountRepository.readWeeklySummary`) and the
+   *   month's slots (`MessageMonthCountRepository.readMonth`).
    *   `tappedPercent` = runs with a tap ÷ runs started, rounded; the username is the display name
    *   without its `@`.
    * - **Failure modes:** a missing organization reads an empty week; read errors propagate.
@@ -1508,11 +1504,7 @@ export class ChannelAccountService
         return { accounts, monthUsed: month?.used ?? 0 };
       },
     });
-    if (read === null) return { accounts: [], monthUsed: 0, monthLimit: null };
-    const entitlement = await readEntitlementSnapshot({
-      entitlementService: this.entitlementService,
-      scope,
-    });
+    if (read === null) return { accounts: [], monthUsed: 0 };
     return {
       accounts: read.accounts.map((account) => ({
         channelAccountPublicId: account.channelAccountPublicId,
@@ -1529,7 +1521,6 @@ export class ChannelAccountService
         topAutomationName: account.topAutomationName,
       })),
       monthUsed: read.monthUsed,
-      monthLimit: limit({ snapshot: entitlement, key: 'message_month_limit' }),
     };
   }
 

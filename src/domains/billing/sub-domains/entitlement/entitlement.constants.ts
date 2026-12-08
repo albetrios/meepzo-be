@@ -11,7 +11,8 @@ import {
 /**
  * How a registry key is read (change-plan-gates EN1): `switch` a plan feature on or off, `cap` a
  * ceiling on things the organization holds (accounts, seats), `metered` a ceiling on a count that
- * starts again each period (this month's DMs).
+ * starts again each period — no registry key is metered since the DM month limit left it
+ * (change-flowdm-no-limits EN1); the kind goes with the last limit key.
  */
 export type EntitlementKind = 'switch' | 'cap' | 'metered';
 
@@ -66,18 +67,12 @@ const ENTITLEMENT_CORE_SWITCH_ENTRIES: ReadonlyArray<EntitlementRegistryEntry<Pl
   }));
 
 /**
- * The plan limits an organization override may raise or lower (plan-gating close, P270) — the two
- * number keys of `billing.plans.features` (BL12), in their registry order. Seats are a limit too but
- * never overridable (P18), so they are not here.
+ * The plan limits an organization override may raise or lower (plan-gating close, P270) — the
+ * number keys of `billing.plans.features` (BL12) the plan read still answers: `channel_accounts_max`
+ * (`message_month_limit` left in change-flowdm-no-limits EN1). Seats are a limit too but never
+ * overridable (P18), so they are not here.
  */
 const ENTITLEMENT_OVERRIDABLE_LIMIT_ENTRIES = [
-  {
-    key: 'message_month_limit',
-    kind: 'metered',
-    product: 'instagram',
-    default: undefined,
-    overridable: true,
-  },
   {
     key: 'channel_accounts_max',
     kind: 'cap',
@@ -103,7 +98,7 @@ export type EntitlementOverrideLimitKey =
 /** A switch key of the registry — any plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`). */
 export type EntitlementSwitchKey = PlanSwitchKey;
 
-/** A limit key of the registry: the two plan limits and `seats` (`null` = unlimited). */
+/** A limit key of the registry: `channel_accounts_max` and `seats` (`null` = unlimited). */
 export type EntitlementLimitKey = EntitlementOverrideLimitKey | typeof ENTITLEMENT_SEATS_ENTRY.key;
 
 /** Any key of {@link ENTITLEMENT_REGISTRY}. */
@@ -113,9 +108,9 @@ export type EntitlementKey = EntitlementSwitchKey | EntitlementLimitKey;
  * The entitlement key registry (change-plan-gates EN1, P17–P19, P21, P36): every key the code
  * gates, one entry each, in this order — the 11 plan feature switches (`instagram`, off by default,
  * overridable), the core switch `audit_log` (`core`, off by default, overridable —
- * change-flowdm-no-limits EN2), `message_month_limit` (`metered`, `instagram`, no default, overridable),
- * `channel_accounts_max` (`cap`, `instagram`, no default, overridable) and `seats` (`cap`, `core`,
- * unlimited by default, not overridable).
+ * change-flowdm-no-limits EN2), `channel_accounts_max` (`cap`, `instagram`, no default, overridable)
+ * and `seats` (`cap`, `core`, unlimited by default, not overridable). `message_month_limit` left it
+ * (change-flowdm-no-limits EN1): sending has no month limit.
  *
  * @remarks
  * The one list the module answers plan questions from: `resolve` names a source per key from it,
@@ -135,14 +130,14 @@ export const ENTITLEMENT_SWITCH_KEYS: readonly EntitlementSwitchKey[] = ENTITLEM
   (entry) => entry.kind === 'switch',
 ).map((entry) => entry.key as EntitlementSwitchKey);
 
-/** The registry's limit keys, in registry order: `message_month_limit`, `channel_accounts_max`, `seats`. */
+/** The registry's limit keys, in registry order: `channel_accounts_max`, `seats`. */
 export const ENTITLEMENT_LIMIT_KEYS: readonly EntitlementLimitKey[] = ENTITLEMENT_REGISTRY.filter(
   (entry) => entry.kind !== 'switch',
 ).map((entry) => entry.key as EntitlementLimitKey);
 
 /**
  * The plan limits an organization override may raise or lower (plan-gating close, P270) — derived
- * from the registry's overridable limit entries (EN1): `message_month_limit`, `channel_accounts_max`.
+ * from the registry's overridable limit entries (EN1): `channel_accounts_max`.
  * `has_priority_support` is not in the registry and seats are not overridable (P18).
  */
 export const ENTITLEMENT_OVERRIDE_LIMIT_KEYS = ENTITLEMENT_REGISTRY.filter(
@@ -158,8 +153,8 @@ export type EntitlementOverrideKey = EntitlementSwitchKey | EntitlementOverrideL
 /**
  * Every key an organization entitlement override may be set to (P270) — derived from the registry's
  * `overridable` entries (EN1): the plan switches (`PLAN_SWITCH_KEYS`, a boolean), then the plan
- * limits ({@link ENTITLEMENT_OVERRIDE_LIMIT_KEYS}, an integer) — 14 keys since `audit_log`
- * (change-flowdm-no-limits EN2).
+ * limits ({@link ENTITLEMENT_OVERRIDE_LIMIT_KEYS}, an integer) — 13 keys (change-flowdm-no-limits
+ * EN2 added `audit_log`, EN1 took `message_month_limit` out).
  *
  * @remarks
  * The keys an admin may **set** follow the registry, so the list shrinks as the limit keys leave it
@@ -200,10 +195,10 @@ export type EntitlementOverrideStoredKey = (typeof ENTITLEMENT_OVERRIDE_STORED_K
  * {@link ENTITLEMENT_OVERRIDE_STORED_KEYS} minus {@link ENTITLEMENT_OVERRIDE_KEYS}.
  *
  * @remarks
- * Empty while the registry still holds both limit keys; `message_month_limit` joins it when the
- * registry drops that key, `channel_accounts_max` likewise. The plan read skips a live row with a
- * retired key (with a warning) instead of throwing, because the old code can still write one during
- * the rollout after the migration soft-deleted them.
+ * `message_month_limit` since the registry dropped it (change-flowdm-no-limits EN1);
+ * `channel_accounts_max` joins it when the registry drops that key. The plan read skips a live row
+ * with a retired key (with a warning) instead of throwing, because the old code can still write one
+ * during the rollout after the migration soft-deleted them.
  */
 export const ENTITLEMENT_OVERRIDE_RETIRED_KEYS: ReadonlySet<string> = new Set(
   ENTITLEMENT_OVERRIDE_STORED_KEYS.filter(
@@ -232,10 +227,12 @@ export const PLAN_GATE_OPEN_REASON = {
   REMOVING: 'stopping or removing work never needs a plan (D27)',
   DRAFT: 'saves a draft only; the plan is checked when it goes live or is sent',
   META_CALLBACK:
-    "Meta's own callback — signed by Meta, no organization plan to check; intake checks none either (plan:L4831), the send claim does (month_limit)",
+    "Meta's own callback — signed by Meta, no organization plan to check; intake checks none either (plan:L4831), the send claim holds a read-only organization's lanes",
   CONTACT: "a contact's data — no paid work; erasure must always go through (D27, D54)",
   ACCOUNT:
     'disconnects, pauses or re-logs an account already in the plan — no new plan room is used',
+  SENDING:
+    "sends or re-sends messages — sending has no plan limit; a read-only organization's plan stop holds its lanes",
 } as const;
 
 /**

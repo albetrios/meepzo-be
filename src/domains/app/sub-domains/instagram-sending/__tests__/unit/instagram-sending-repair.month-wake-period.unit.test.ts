@@ -31,7 +31,12 @@ const { INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME } = await import(
   '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.constants.js'
 );
 
-describe('the month-wake duty in period mode (fix-dm-engine-hardening R4)', () => {
+/**
+ * The month-wake duty in release 1 (change-flowdm-no-limits IS6, ISC6; D14, D27): it drains every
+ * held `plan_limit` — nothing writes one any more — so it lists every holder whatever the counting
+ * mode (`isMonthTurned: false`), any day of the month.
+ */
+describe('the month-wake duty drains plan_limit in release 1 (change-flowdm-no-limits IS6)', () => {
   const enabled = env.BILLING_PERIOD_COUNTERS_ENABLED;
   beforeEach(() => {
     listCalls.length = 0;
@@ -40,15 +45,15 @@ describe('the month-wake duty in period mode (fix-dm-engine-hardening R4)', () =
     env.BILLING_PERIOD_COUNTERS_ENABLED = enabled;
   });
 
-  it('lists only holders whose calendar month turned while the billing-period count is off', async () => {
-    env.BILLING_PERIOD_COUNTERS_ENABLED = false;
-    await runInstagramSendingRepairDuty({ duty: INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME });
-    expect(listCalls[0]).toMatchObject({ reason: 'plan_limit', isMonthTurned: true });
-  });
-
-  it('hands every plan_limit holder to the wake task while it is on (the task reads its period)', async () => {
-    env.BILLING_PERIOD_COUNTERS_ENABLED = true;
-    await runInstagramSendingRepairDuty({ duty: INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME });
-    expect(listCalls[0]).toMatchObject({ reason: 'plan_limit', isMonthTurned: false });
-  });
+  it.each([
+    ['off', false],
+    ['on', true],
+  ])(
+    'hands every plan_limit holder to the wake task with the billing-period count %s',
+    async (_mode, isBillingPeriodCounting) => {
+      env.BILLING_PERIOD_COUNTERS_ENABLED = isBillingPeriodCounting;
+      await runInstagramSendingRepairDuty({ duty: INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME });
+      expect(listCalls[0]).toMatchObject({ reason: 'plan_limit', isMonthTurned: false });
+    },
+  );
 });

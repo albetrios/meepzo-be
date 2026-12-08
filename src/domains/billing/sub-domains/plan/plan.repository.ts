@@ -14,7 +14,8 @@ import { parsePlanFeaturesWithDefaults } from '@/domains/billing/sub-domains/pla
  * A switch the row lacks — a channel switch or the core `audit_log` — reads the plan's switch
  * default, off (`parsePlanFeaturesWithDefaults`, change-plan-gates P19) — the one default; nothing
  * else is filled. The two old limit keys are accepted but no longer required (change-flowdm-no-limits
- * PL3), so a row release 2 strips still reads.
+ * PL3), so a row release 2 strips still reads; `message_month_limit` is dropped from the parsed
+ * features.
  */
 export function parsePlanRow<Row extends { features: unknown }>(
   row: Row,

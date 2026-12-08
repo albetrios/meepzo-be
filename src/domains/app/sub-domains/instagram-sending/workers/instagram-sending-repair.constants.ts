@@ -11,8 +11,10 @@ import { INSTAGRAM_CANARY_SETTINGS } from '@/domains/app/sub-domains/instagram-s
 export const INSTAGRAM_SENDING_REPAIR_QUEUE_NAME = 'instagram-sending-repair';
 
 /**
- * Every minute (WC-37's check): the organizations whose month turned (their time zone) while their
- * accounts hold `plan_limit` get one `month-wake` task each.
+ * Every minute (WC-37's check): the organizations whose accounts hold `plan_limit` get one
+ * `month-wake` task each — drains `plan_limit`, release 1 only (change-flowdm-no-limits IS6, D27):
+ * nothing writes the stop any more, so every holder is handed its task whatever the day of the
+ * month. Release 2 removes the duty.
  */
 export const INSTAGRAM_REPAIR_MONTH_WAKE_JOB_NAME = 'repair-month-wake';
 

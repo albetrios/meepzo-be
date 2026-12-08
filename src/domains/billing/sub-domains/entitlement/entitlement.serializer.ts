@@ -42,9 +42,10 @@ export function serializeEntitlementOverride({
  * plan read, overrides already laid over its features), the app's usage and the member count.
  *
  * @remarks
- * Each limit is the snapshot's `limit()` — the merged `message_month_limit` / `channel_accounts_max`
- * or the plan's seats — `null` when there is no plan in the catalog (or the plan has no seat limit,
- * D55); `sources` names where every registry key's value came from (change-plan-gates EN6), so every
+ * Each limit is the snapshot's `limit()` — the merged `channel_accounts_max` or the plan's seats —
+ * `null` when there is no plan in the catalog (or the plan has no seat limit, D55). This period's DMs
+ * answer their count and `resets_on` only: sending has no month limit (change-flowdm-no-limits EN7,
+ * D9). `sources` names where every registry key's value came from (change-plan-gates EN6), so every
  * value reported is the one the gates read.
  */
 export function serializeEntitlements({
@@ -64,7 +65,6 @@ export function serializeEntitlements({
     limits: {
       direct_messages: {
         used: usage.directMessagesUsed,
-        limit: limit({ snapshot, key: 'message_month_limit' }),
         resets_on: usage.directMessagesResetsOn,
       },
       channel_accounts: {

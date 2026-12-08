@@ -4,16 +4,7 @@ import {
   withAppDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { runEnqueueAfterCommit } from '@/core/events/event-bus.js';
-import { limit } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
-import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlement/entitlement.types.js';
-import {
-  type ChannelAccountEntitlementService,
-  readEntitlementSnapshot,
-} from '@/domains/app/sub-domains/channel-account/channel-account-entitlement.util.js';
-import type {
-  ChannelAccountPlanStopPort,
-  ChannelAccountPortScope,
-} from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
+import type { ChannelAccountPortScope } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import { env } from '@/shared/config/env.config.js';
 import type { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
 import type {
@@ -61,24 +52,25 @@ function utcDate(instant: Date): string {
 /**
  * The organization's month count of messages sent into people's chats (feat-instagram-dm-sending
  * routes-final § 6 SN8, SN11, D34): the meter's read through its 10-second Redis copy, the add the
- * send's claim makes, and the `plan_limit` answer of the channel account's plan-stop port (CA9).
+ * send's claim makes and the quota period both follow — a count only, never a limit
+ * (change-flowdm-no-limits IS3, K6, D9).
  *
  * @remarks
  * Algorithm:
  * - The month is the organization's (its time zone); `used` is the sum of its 16 slots.
  * - The meter (route 64) reads the copy first and falls through to Postgres on a miss or a Redis
- *   failure (fail open); the add tombstones the copy after its commit. The plan stop and the claim
- *   read Postgres, never the copy.
+ *   failure (fail open); the add tombstones the copy after its commit. The claim reads Postgres,
+ *   never the copy.
  *
  * Failure modes: none of its own; Redis failures are misses.
  *
  * Side effects: the add writes one slot row and, after commit, one Redis tombstone (none with BILLING_PERIOD_COUNTERS_ENABLED — the 10 s TTL, R6).
  *
- * Notes: implements {@link ChannelAccountPlanStopPort} for `plan_limit` (ROUTE row R18); `plan_ended`
- * is ROUTE row R24's. The 80 % / 100 % notices and the plan stop at the crossing are the claim's
- * (ROUTE row R42, WC-56).
+ * Notes: no plan is read — the channel account's plan stop (`plan_ended`) is the plan-stop service's,
+ * and nothing stops, refuses or tells a notice on the month any more (change-flowdm-no-limits IS1,
+ * IS3, IS4).
  */
-export class MessageMonthCountService implements ChannelAccountPlanStopPort {
+export class MessageMonthCountService {
   private readonly periodCache = new Map<
     string,
     { period: MessageQuotaPeriodKey; expiresAt: number }
@@ -86,7 +78,6 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
 
   constructor(
     private readonly repository: MessageMonthCountRepository,
-    private readonly entitlementService: ChannelAccountEntitlementService,
     private readonly quotaPeriodReader?: MessageQuotaPeriodReader | undefined,
   ) {}
 
@@ -154,7 +145,7 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
   }
 
   /**
-   * This month's count from Postgres (the plan stop, the claim's re-check), in the caller's unit.
+   * This month's count from Postgres, in the caller's unit.
    *
    * @remarks
    * Algorithm: one read. Failure modes: as {@link readMonth}. Side effects: none.
@@ -196,70 +187,5 @@ export class MessageMonthCountService implements ChannelAccountPlanStopPort {
         );
       },
     });
-  }
-
-  /**
-   * The organization's plan stop from its month count (CA9's port, D34): `plan_limit` when this
-   * month's count has reached the plan's `message_month_limit`, else `null`.
-   *
-   * @remarks
-   * Algorithm: {@link readMonthLimitReached} over the caller's entitlement snapshot (else one
-   * resolve). Failure modes: a plan read failure propagates. Side effects: none. Notes: an
-   * organization with no plan in the catalog has no limit to reach.
-   */
-  async readOrganizationPlanStop(
-    options: ChannelAccountPortScope & { entitlement?: EntitlementSnapshot | undefined },
-  ): Promise<'plan_limit' | null> {
-    return (await this.readMonthLimitReached(options)) === null ? null : 'plan_limit';
-  }
-
-  /**
-   * This month's count when it has reached the plan's `message_month_limit` — the numbers the month
-   * refusal carries (change-plan-gates AP4, P6) — else `null`.
-   *
-   * @remarks
-   * Algorithm: the ceiling with `limit('message_month_limit')` from the caller's entitlement snapshot
-   * (else one resolve, P24); then the month from Postgres in the caller's unit; reached when `used`
-   * is at or over the ceiling. Failure modes: a plan read failure propagates. Side effects: none.
-   * Notes: no plan in the catalog (`null`) has no limit to reach. The send claim's own month guard
-   * (`InstagramSendGateService`) keeps its locks and only reads the ceiling (P8, K4).
-   */
-  async readMonthLimitReached({
-    scope,
-    organizationId,
-    entitlement,
-  }: ChannelAccountPortScope & { entitlement?: EntitlementSnapshot | undefined }): Promise<{
-    limit: number;
-    used: number;
-    resetsOn: string;
-  } | null> {
-    const monthLimit = limit({
-      snapshot: await readEntitlementSnapshot({
-        entitlementService: this.entitlementService,
-        scope,
-        entitlement,
-      }),
-      key: 'message_month_limit',
-    });
-    if (monthLimit === null) return null;
-    const month = await this.readMonthFromDatabase({ scope, organizationId });
-    return month.used >= monthLimit
-      ? { limit: monthLimit, used: month.used, resetsOn: month.resetsOn }
-      : null;
-  }
-
-  /**
-   * The plan's `message_month_limit` (P37), or `null` when the catalog has no plan.
-   *
-   * @remarks
-   * Algorithm: one entitlement resolve, then `limit('message_month_limit')` (change-plan-gates AP1,
-   * AP4) — once per send job, before the claim. Failure modes: propagates. Side effects: none.
-   */
-  async readMonthLimit(scope: OrganizationPrincipalDatabaseScope): Promise<number | null> {
-    const entitlement = await readEntitlementSnapshot({
-      entitlementService: this.entitlementService,
-      scope,
-    });
-    return limit({ snapshot: entitlement, key: 'message_month_limit' });
   }
 }

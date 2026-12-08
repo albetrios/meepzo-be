@@ -60,11 +60,13 @@ describe('GET /billing/entitlements (P271)', () => {
   it('answers a Free team: active, Free limits, nothing used, no overrides', async () => {
     const { response, data } = await readEntitlements(team.ownerToken);
     expect(response.statusCode, response.body).toBe(200);
+    // The stored row still carries the month limit; the plan read drops it (change-flowdm-no-limits PL3).
+    const { message_month_limit: _storedMonthLimit, ...freeFeaturesAsRead } = FREE_PLAN_FEATURES;
     expect(data).toMatchObject({
       state: 'active',
-      features: FREE_PLAN_FEATURES,
+      features: freeFeaturesAsRead,
       limits: {
-        direct_messages: { used: 0, limit: FREE_PLAN_FEATURES.message_month_limit },
+        direct_messages: { used: 0 },
         channel_accounts: { used: 0, limit: FREE_PLAN_FEATURES.channel_accounts_max },
         seats: { limit: null },
       },
@@ -73,6 +75,9 @@ describe('GET /billing/entitlements (P271)', () => {
       is_plan_choice_required: false,
       overrides: [],
     });
+    // Sending has no month limit: the DMs answer their count and resets_on only (EN7, D9).
+    expect(data.features).not.toHaveProperty('message_month_limit');
+    expect(Object.keys(data.limits.direct_messages).sort()).toEqual(['resets_on', 'used']);
     expect(data.plan?.id).toMatch(/^pln_/);
     // The billing-period count (fix-dm-engine-hardening R4, RC-1 / RC-2): a new organization's period
     // is monthly from its creation, so it resets a month from today (UTC date).
@@ -81,10 +86,11 @@ describe('GET /billing/entitlements (P271)', () => {
     );
     // The four members of the fixture (owner, admin, editor, viewer).
     expect(data.limits.seats.used).toBeGreaterThanOrEqual(1);
-    // change-plan-gates EN6: the Free row carries every key, so each value's source is the plan.
+    // change-plan-gates EN6: the Free row carries every key but audit_log, so each value's source is
+    // the plan and audit_log reads its default (change-flowdm-no-limits EN2); no month limit (EN7).
     expect(data.sources).toEqual({
       ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
-      message_month_limit: 'plan',
+      audit_log: 'default',
       channel_accounts_max: 'plan',
       seats: 'plan',
     });
@@ -159,9 +165,9 @@ describe('GET /billing/entitlements (P271)', () => {
     expect(data.sources).toMatchObject({
       channel_accounts_max: 'override',
       broadcasts: 'plan',
-      message_month_limit: 'plan',
       seats: 'plan',
     });
+    expect(data.sources).not.toHaveProperty('message_month_limit');
   });
 
   it('refuses a member without subscription:read with 403', async () => {

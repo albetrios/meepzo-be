@@ -200,12 +200,12 @@ export type WorkerQueueRegistrationDefinition = {
 };
 
 /**
- * The send claim's two plan checks (change-plan-gates JG2, P12): every message a job sends or starts
- * meets the month's `message_month_limit` and the account's plan stop (`channel_accounts_max`) at the
- * claim — the job itself reads no plan.
+ * The send claim's plan check (change-plan-gates JG2, P12): every message a job sends or starts
+ * meets the account's plan stop (`channel_accounts_max`) at the claim — the job itself reads no plan.
+ * The month is counted, never limited (change-flowdm-no-limits IS11).
  */
 const SEND_CLAIM_PLAN_GATE: PlanGateDeclaration = {
-  gates: ['limit:message_month_limit', 'limit:channel_accounts_max'],
+  gates: ['limit:channel_accounts_max'],
 };
 
 /**
@@ -524,6 +524,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
       'watch-automation-backfill-reads': { open: JOB_PLAN_GATE_OPEN_REASON.RECOVERY },
       'sweep-next-post-linking': { open: JOB_PLAN_GATE_OPEN_REASON.FAN_OUT },
       'check-owner-problem-emails': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
+      // Release 1 only (change-flowdm-no-limits NT3, D34): a job left from the removed scheduler is
+      // answered `{ skipped: true }`; release 2 removes the name.
       'check-month-limit-notices': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       'check-conversation-window-closing': { open: JOB_PLAN_GATE_OPEN_REASON.NOTICE },
       // feat-automation-health HPC3: one evaluation task per organization — each declares its gate.
@@ -576,8 +578,6 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
           readLateCommentTime: createInstagramLateCommentTimeReader({
             instagramSendAccessService: appDomain.instagramSendAccessService,
           }),
-          // The month notices' backup check (WC-56, R53) rides this queue.
-          monthNotice: appDomain.messageMonthNoticeService,
         },
       });
     },

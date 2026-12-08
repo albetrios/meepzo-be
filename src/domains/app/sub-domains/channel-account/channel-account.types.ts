@@ -137,18 +137,6 @@ export interface ChannelAccountLanePort {
    * the history.
    */
   wakeLanes(options: ChannelAccountPortScope & { channelAccountId: number }): Promise<void>;
-  /**
-   * Records a plan stop the account just took in the stop history (lane `all`, SN13) without
-   * touching its lanes, in the caller's unit — `plan_limit`, which holds the slow, fast and broadcast
-   * lanes through the account's column while the reply lane goes on (D62). Optional: a unit test's
-   * port may leave it out.
-   */
-  recordPlanStop?(
-    options: ChannelAccountPortScope & {
-      channelAccountId: number;
-      planStopReason: ChannelAccountPlanStopReason;
-    },
-  ): Promise<void>;
   /** The stop holding most of the account's lanes, or `null`, in the caller's unit (1B.6). */
   readActiveStop(
     options: ChannelAccountPortScope & { channelAccountId: number },
@@ -169,9 +157,9 @@ export interface ChannelAccountLanePort {
 
 /**
  * Which organization-wide plan stop an activated account takes instead of `plan_downgrade` (CA9):
- * `plan_ended` while the organization's plan ended (sub-domain 8, ROUTE row R24), `plan_limit` while
- * it is at its month limit (sub-domain 6's month count — `MessageMonthCountService`, ROUTE row R18),
- * else `null` — `ChannelAccountPlanStopService` answers both, `plan_ended` first.
+ * `plan_ended` while the organization's plan ended (sub-domain 8, ROUTE row R24), else `null` —
+ * `ChannelAccountPlanStopService` answers it; the month's DM count stops no account
+ * (change-flowdm-no-limits CA1).
  */
 export interface ChannelAccountPlanStopPort {
   /**
@@ -183,7 +171,9 @@ export interface ChannelAccountPlanStopPort {
   ): Promise<Exclude<ChannelAccountPlanStopReason, 'plan_downgrade'> | null>;
   /**
    * The quota period the month count uses now (fix-dm-engine-hardening R4), read before a unit;
-   * `undefined` = the calendar month. Optional: a port without it reads the calendar month.
+   * `undefined` = the calendar month. Optional: a port without it reads the calendar month — no port
+   * implements it since the month count left this port (change-flowdm-no-limits IS3), so the weekly
+   * summary reads the calendar month (D25, a separate task).
    */
   readMonthPeriod?(
     scope: OrganizationPrincipalDatabaseScope,

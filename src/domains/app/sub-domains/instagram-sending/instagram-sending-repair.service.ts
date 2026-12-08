@@ -124,19 +124,17 @@ function groupByOrganization<Row extends { organization_public_id: string }>(
 
 /** The reasons the 7-day expiry (WC-15) ends a waiting message with, one settle each. */
 const EXPIRY_REASONS = [
-  'plan_limit',
   'plan_downgrade',
   'expired',
 ] as const satisfies readonly InstagramOutgoingMessageReason[];
 
 /**
- * A waiting message's expiry reason by its account's plan stop (WC-15, P265): behind the month
- * limit `plan_limit`, behind a move down's stop `plan_downgrade`, else (no stop, or the plan
- * ended) `expired`.
+ * A waiting message's expiry reason by its account's plan stop (WC-15, P265): behind a move down's
+ * stop `plan_downgrade`, else (no stop, a stored `plan_limit`, or the plan ended) `expired` — the
+ * month limit is gone, so `plan_limit` is never written as a reason (change-flowdm-no-limits IS7).
  */
 function expiryReasonOf(planStopReason: string | null): (typeof EXPIRY_REASONS)[number] {
-  if (planStopReason === 'plan_limit' || planStopReason === 'plan_downgrade') return planStopReason;
-  return 'expired';
+  return planStopReason === 'plan_downgrade' ? planStopReason : 'expired';
 }
 
 /** The key the result save and the guarded ends take. */
@@ -687,9 +685,9 @@ export class InstagramSendingRepairService {
 
   /**
    * WC-15 — expires waiting opening DMs, public replies and hides whose comment time + 7 days − 30
-   * minutes is over: `expired`, with `plan_limit` when it waited behind the month limit (its
-   * account's plan stop), `plan_downgrade` when it waited behind a move down's stop (P265), else
-   * `expired` — never sent.
+   * minutes is over: `expired`, with `plan_downgrade` when it waited behind a move down's stop
+   * (its account's plan stop, P265), else `expired` — never sent (no `plan_limit`:
+   * change-flowdm-no-limits IS7).
    *
    * @remarks
    * Algorithm: keyset pieces over `idx_instagram_outgoing_messages_expiry`; per organization one settle

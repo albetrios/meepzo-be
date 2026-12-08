@@ -24,7 +24,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * - **Failure modes:** throws a `ZodError` as before for anything the default does not cover — an
  *   unknown key, a wrongly typed value or a missing top-level key. The two old limits
  *   (`message_month_limit`, `channel_accounts_max`) are optional and never filled
- *   (change-flowdm-no-limits PL3).
+ *   (change-flowdm-no-limits PL3); `message_month_limit` is dropped from the result.
  * - **Side effects:** none — pure; the input is never mutated.
  * - **Notes:** a row that carries every switch parses exactly as before with `defaultedKeys` empty,
  *   so the default only changes a row that used to throw. Read by both plan reads

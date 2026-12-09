@@ -562,6 +562,18 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
 
+  // ── Contact exports (feat-audience routes-final § 1.D, RC-7 and RC-8) ──
+  'POST /api/v1/app/contact-exports': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactExportSchema, schemas.contactExportPendingExample),
+    example: null,
+  },
+  'GET /api/v1/app/contact-exports/{contact_export_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactExportSchema, schemas.contactExportCompletedExample),
+    example: null,
+  },
+
   // ── Instagram conversations (feat-instagram-inbox routes-final § 2.A, routes 155–162) ──
   'GET /api/v1/app/social/instagram/conversations': {
     statusCode: 200,

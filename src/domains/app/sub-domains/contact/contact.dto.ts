@@ -31,8 +31,8 @@ import { CONTACT_PROPERTY_VALUES_MAX_PER_UPDATE } from './contact-property/conta
 /** A yes/no query flag, as every list reads one (`true` / `false`). */
 const queryFlagSchema = z.enum(['true', 'false']);
 
-/** A well-formed `cha_…` id (the channel account, CT2). */
-const channelAccountIdSchema = z
+/** A well-formed `cha_…` id (the channel account, CT2; the contact export's too — feat-audience CE1). */
+export const channelAccountIdSchema = z
   .string()
   .regex(publicIdPatternFor('channelAccount'), 'errors:validation.invalidPublicId');
 
@@ -368,8 +368,11 @@ export const contactBulkFilterSchema = z
 /** Route 21's `filter` as sent and stored — the wire shape, snake_case (feat-audience CTC2). */
 export type ContactFilterBody = z.infer<typeof contactBulkFilterSchema>;
 
-/** A bulk selection's `contact_ids` (CT7, feat-audience CB4): 1–500 distinct `con_…`. */
-const contactBulkIdsSchema = z
+/**
+ * A bulk selection's `contact_ids` (CT7, feat-audience CB4): 1–500 distinct `con_…` — the contact
+ * export's too (feat-audience CEQ1: the selection type is shared).
+ */
+export const contactBulkIdsSchema = z
   .array(z.string().regex(publicIdPatternFor('contact'), 'errors:validation.invalidPublicId'))
   .min(1)
   .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)

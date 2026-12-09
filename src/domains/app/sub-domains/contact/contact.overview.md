@@ -26,7 +26,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
 [contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11). Her custom property
 values (`properties`) are the nested [contact properties](contact-property/contact-property.overview.md)'
 (feat-audience § 1.B, ROUTE row R7): shown on the list and the detail, set and cleared by route 20, deleted by her
-erase.
+erase. An Owner or Admin exports one account's contacts as CSV through the nested
+[contact exports](contact-export/contact-export.overview.md) (feat-audience § 1.D, ROUTE row R11), which read them
+in pages through `ContactService.readExportPage` (`ContactRepository.listExportPage`, CTC18).
 
 ## Layout
 
@@ -78,6 +80,10 @@ erase.
   (feat-audience § 1.B, R7); the contact service reads and writes her values through
   `ContactServicePorts.propertyValues` (`ContactPropertyValuesPort`, the property service — CT15, CT16), and the
   erase deletes them
+- `contact-export/` — nested: `app.contact_exports`, routes RC-7 and RC-8 (feat-audience § 1.D, R11), the
+  `contact-export` build on `instagram-database-tasks` and its purge in the hourly app table clean-up; reads the
+  contacts through `ContactService.checkExportFilter` / `readExportPage` and the values through the property
+  service
 - `contact-bulk-action/` — nested persistence part (fix-dm-engine-hardening R11, CT1–CT2, D16):
   `app.contact_bulk_actions` (schema, repository, types), the row a bulk action resumes from; no
   routes and no service — the contact service writes it, the resume duty reads it

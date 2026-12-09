@@ -7,6 +7,7 @@ import { appSeedModule } from '@/domains/app/seed/index.js';
 import { AutomationService } from '@/domains/app/sub-domains/automation/automation.service.js';
 import { AutomationRunService } from '@/domains/app/sub-domains/automation/automation-run/automation-run.service.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { ContactExportService } from '@/domains/app/sub-domains/contact/contact-export/contact-export.service.js';
 import { InstagramAccountErasureService } from '@/domains/app/sub-domains/instagram-account/instagram-account-erasure.service.js';
 import { InstagramAccountService } from '@/domains/app/sub-domains/instagram-account/instagram-account.service.js';
 import { InstagramAccountSettingsService } from '@/domains/app/sub-domains/instagram-account/instagram-account-settings/instagram-account-settings.service.js';
@@ -68,6 +69,7 @@ describe('app domain wiring', () => {
       'channelConnectionTokenService',
       'channelConnectionUsageService',
       'channelSendingPorts',
+      'contactExportService',
       'contactPropertyService',
       'contactService',
       'contactTagEventService',
@@ -131,6 +133,11 @@ describe('app domain wiring', () => {
     expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
       'instagram-analytics-fill',
     );
+    // The contact CSV export's build is a database task (feat-audience WC-5, ROUTE row R11).
+    expect(Object.keys(application.appDomain.instagramSendWork.taskHandlers)).toContain(
+      'contact-export',
+    );
+    expect(application.appDomain.contactExportService).toBeInstanceOf(ContactExportService);
     // Instagram's sending port is its message service (AU35, ROUTE row R19).
     expect(application.appDomain.channelSendingPorts.instagram).toBe(
       application.appDomain.instagramOutgoingMessageService,
@@ -197,6 +204,7 @@ describe('app domain wiring', () => {
       `GET ${APP_PREFIX}/automations/:automation_id/health`,
       `GET ${APP_PREFIX}/broadcasts`,
       `GET ${APP_PREFIX}/broadcasts/:broadcast_id`,
+      `GET ${APP_PREFIX}/contact-exports/:contact_export_id`,
       `GET ${APP_PREFIX}/contact-properties`,
       `GET ${APP_PREFIX}/contact-properties/:contact_property_id`,
       `GET ${APP_PREFIX}/contact-tags`,
@@ -261,6 +269,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/broadcasts`,
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/cancel`,
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/send`,
+      `POST ${APP_PREFIX}/contact-exports`,
       `POST ${APP_PREFIX}/contact-properties`,
       `POST ${APP_PREFIX}/contacts/:contact_id/failed-messages/retry`,
       `POST ${APP_PREFIX}/contacts/bulk-actions`,

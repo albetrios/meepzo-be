@@ -100,6 +100,10 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: contact property PATCH',
   'DELETE /api/v1/app/contact-properties/:contact_property_id':
     'cross-organization-mutation: contact property DELETE',
+  // feat-audience R11: contact-export.integration.test.ts reads another organization's export, and
+  // another member's export of the same organization → 404 contact_export_not_found (CE2).
+  'GET /api/v1/app/contact-exports/:contact_export_id':
+    'cross-organization-resource: contact export',
   // feat-instagram-dm-sending R22: broadcast.integration.test.ts reads, edits, sends, cancels and
   // deletes another organization's broadcast → 404 broadcast_not_found, and reads the row back
   // unchanged.

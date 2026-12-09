@@ -193,7 +193,7 @@ type AppGrantedDefaultTeamRole = 'EDITOR' | 'VIEWER';
  * (the `channel-account:*` pair of TN12 among them) reaches Editor and Viewer through provisioning
  * and {@link reconcileDefaultTeamRoles} — the reconcile, run on every deploy after the migrations,
  * adds each missing grant to every existing team. Connecting and managing Instagram, the Instagram
- * webhook-event list and erasing a contact stay with Owner and Admin.
+ * webhook-event list, erasing a contact and exporting contacts stay with Owner and Admin.
  */
 const APP_PERMISSION_DEFAULT_TEAM_GRANTS = {
   [APP_PERMISSIONS.CHANNEL_ACCOUNT_READ]: ['EDITOR', 'VIEWER'],
@@ -209,6 +209,8 @@ const APP_PERMISSION_DEFAULT_TEAM_GRANTS = {
   [APP_PERMISSIONS.CONTACT_READ]: ['EDITOR', 'VIEWER'],
   [APP_PERMISSIONS.CONTACT_UPDATE]: ['EDITOR'],
   [APP_PERMISSIONS.CONTACT_DELETE]: [],
+  // feat-audience CE2 (AU-D18): the contact CSV export — Owner and Admin only.
+  [APP_PERMISSIONS.CONTACT_EXPORT]: [],
 } as const satisfies Record<AppPermissionCode, readonly AppGrantedDefaultTeamRole[]>;
 
 /** The app codes {@link APP_PERMISSION_DEFAULT_TEAM_GRANTS} gives `role`. */

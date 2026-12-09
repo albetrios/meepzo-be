@@ -151,6 +151,9 @@ const RLS_TABLE_SCOPE_MAP: Record<string, readonly string[]> = {
     'app.current_organization_public_id',
     'app.global_retention_cleanup',
   ],
+  // Contact exports (feat-audience R11): the organization arm, plus the sweep arm in USING (the
+  // hourly clean-up deletes expired exports across organizations, CE7).
+  'app.contact_exports': ['app.current_organization_public_id', 'app.global_retention_cleanup'],
   // The channel connection: organization-scoped, plus the token check's sweep (MC10). Its token and
   // usage: the organization arm only — no sweep arm reads a token (MC9).
   'app.channel_accounts': ['app.current_organization_public_id', 'app.global_retention_cleanup'],

@@ -34,6 +34,16 @@ export interface ContactPropertyUpdateInput {
   expectedUpdatedAt: string | undefined;
 }
 
+/**
+ * One property as the contact CSV export writes it (feat-audience CE5, AU-A14): its key (the column
+ * header), its type and, for `one_of`, its options (a cell shows the option's label).
+ */
+export interface ContactPropertyColumn {
+  key: string;
+  type: ContactPropertyType;
+  options: readonly ContactPropertyOption[] | null;
+}
+
 /** The Contact property object (routes-final § 1.B.6). */
 export interface ContactPropertyOutput {
   /** `cprop_…`. */

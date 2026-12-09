@@ -110,6 +110,11 @@ export const PUBLIC_ID_PREFIXES = {
    * feat-audience CP1, AU-D22).
    */
   contactProperty: 'cprop',
+  /**
+   * One contact CSV export a member asked for (`app.contact_exports`, feat-audience CE1–CE7,
+   * AU-D22).
+   */
+  contactExport: 'cexp',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */
@@ -196,6 +201,7 @@ export const PARAM_NAME_TO_ENTITY = {
   segment_id: 'segment',
   saved_reply_id: 'savedReply',
   contact_property_id: 'contactProperty',
+  contact_export_id: 'contactExport',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

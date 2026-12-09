@@ -219,6 +219,27 @@ export interface ContactBulkPieceSelection {
 }
 
 /**
+ * One contact as the CSV export reads her (feat-audience CE5, CTC18): her internal id (the page's
+ * cursor) and the fixed columns' sources — her row's identity fields, tags and arrival, her activity
+ * row's last message and comment count. Never the note, the Instagram user id or the picture link.
+ */
+export interface ContactExportRecord {
+  id: number;
+  username: string | null;
+  full_name: string | null;
+  email: string | null;
+  phone: string | null;
+  followers_count: number | null;
+  is_following_account: boolean | null;
+  is_followed_by_account: boolean | null;
+  tags: string[];
+  came_in_via: string | null;
+  first_seen_at: Date;
+  last_message_received_at: Date;
+  comment_count: number;
+}
+
+/**
  * Drizzle access to `app.contacts`, its 1:1 `app.contact_activities` and the per-account
  * `app.contact_tag_counts` (routes-final § 3, 3.A.3; scale review S5–S7): the list (route 18), the
  * detail (19), the owner's changes (20), the bulk selection count (21), the tag list (22), the erase
@@ -540,6 +561,55 @@ export class ContactRepository {
           selectedAt === undefined
             ? undefined
             : lte(contacts.created_at, sql`${selectedAt}::timestamptz`),
+          filter?.where,
+          this.searchCondition(filter?.q),
+        ),
+      )
+      .orderBy(asc(contacts.id))
+      .limit(limit);
+  }
+
+  /**
+   * One page of the CSV export (feat-audience CE4, CTC18): up to `limit` live contacts of the account
+   * after the cursor's id, in internal-key order, selected by the named ids or the filter and `q` as
+   * a bulk piece picks them (the list's set — her activity row joined, which a condition may read),
+   * with the columns the export writes. A read, no lock.
+   */
+  async listExportPage({
+    organizationId,
+    channelAccountId,
+    contactPublicIds,
+    filter,
+    afterContactId,
+    limit,
+  }: ContactBulkPieceSelection): Promise<ContactExportRecord[]> {
+    return this.db()
+      .select({
+        id: contacts.id,
+        username: contacts.username,
+        full_name: contacts.full_name,
+        email: contacts.email,
+        phone: contacts.phone,
+        followers_count: contacts.followers_count,
+        is_following_account: contacts.is_following_account,
+        is_followed_by_account: contacts.is_followed_by_account,
+        tags: contacts.tags,
+        came_in_via: contacts.came_in_via,
+        first_seen_at: contacts.first_seen_at,
+        last_message_received_at: contact_activities.last_message_received_at,
+        comment_count: contact_activities.comment_count,
+      })
+      .from(contacts)
+      .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
+      .where(
+        and(
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.channel_account_id, channelAccountId),
+          LIVE_CONTACT,
+          gt(contacts.id, afterContactId),
+          contactPublicIds === null
+            ? undefined
+            : inArray(contacts.public_id, [...contactPublicIds]),
           filter?.where,
           this.searchCondition(filter?.q),
         ),

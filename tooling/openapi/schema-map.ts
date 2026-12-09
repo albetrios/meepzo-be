@@ -31,6 +31,7 @@ import {
   createContactPropertyBodyDto,
   updateContactPropertyBodyDto,
 } from '@/domains/app/sub-domains/contact/contact-property/contact-property.dto.js';
+import { createContactExportBodyDto } from '@/domains/app/sub-domains/contact/contact-export/contact-export.dto.js';
 import {
   emptyInstagramConversationActionBodyDto,
   markInstagramConversationReadBodyDto,
@@ -300,6 +301,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'PATCH /api/v1/app/saved-replies/{saved_reply_id}': updateSavedReplyBodyDto,
   'POST /api/v1/app/contact-properties': createContactPropertyBodyDto,
   'PATCH /api/v1/app/contact-properties/{contact_property_id}': updateContactPropertyBodyDto,
+  // App: contact exports (feat-audience routes-final § 1.D.8, RC-7).
+  'POST /api/v1/app/contact-exports': createContactExportBodyDto,
   // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
   'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
     updateInstagramConversationBodyDto,

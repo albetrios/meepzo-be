@@ -377,6 +377,9 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "GET /api/v1/app/contact-exports/:contact_export_id": {
+    "model": "organization"
+  },
   "GET /api/v1/app/contacts/:contact_id/activity": {
     "model": "organization"
   },

@@ -41,7 +41,19 @@ export const APP_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN = {
   channelConnectionChecks: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
   /** Resolved health problems 90 days on (feat-automation-health HP11) — a few per account a month. */
   healthProblems: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
+  /**
+   * Contact exports past `expires_at`, their file first (feat-audience CE7, WC-7) — one row per
+   * export an Owner or Admin asks for, a few a day per organization → the small-table cap.
+   */
+  contactExports: SMALL_TABLE_CLEAN_UP_MAX_ROWS_PER_RUN,
 } as const;
+
+/**
+ * Expired contact exports one page of the purge reads (feat-audience WC-7): each row's file is
+ * deleted from storage one call at a time before the page's rows go — the GDPR export purge's page
+ * (`user-data-export-retention.processor.ts`), so one unit's storage calls stay short.
+ */
+export const APP_TABLE_CLEAN_UP_CONTACT_EXPORT_PAGE_SIZE = 500;
 
 /**
  * Days before an automation's purge is due (180 days after its delete) that the clean-up deletes the

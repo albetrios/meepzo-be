@@ -425,6 +425,28 @@ src/
     │   │   │   │   ├── contact-bulk-action.repository.ts
     │   │   │   │   ├── contact-bulk-action.schema.ts
     │   │   │   │   └── contact-bulk-action.types.ts
+    │   │   │   ├── contact-export/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-export.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-export.processor.db.unit.test.ts
+    │   │   │   │   │   │   └── contact-export.service.db.unit.test.ts
+    │   │   │   │   ├── queues/
+    │   │   │   │   │   └── contact-export.job.schema.ts
+    │   │   │   │   ├── workers/
+    │   │   │   │   │   └── contact-export.processor.ts
+    │   │   │   │   ├── contact-export.constants.ts
+    │   │   │   │   ├── contact-export.controller.ts
+    │   │   │   │   ├── contact-export.dto.ts
+    │   │   │   │   ├── contact-export.overview.md
+    │   │   │   │   ├── contact-export.repository.ts
+    │   │   │   │   ├── contact-export.routes.ts
+    │   │   │   │   ├── contact-export.schema.ts
+    │   │   │   │   ├── contact-export.serializer.ts
+    │   │   │   │   ├── contact-export.service.ts
+    │   │   │   │   ├── contact-export.types.ts
+    │   │   │   │   └── contact-export.validator.ts
     │   │   │   ├── contact-property/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   ├── factories/

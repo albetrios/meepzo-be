@@ -84,6 +84,7 @@ import type {
   ContactDeleteInput,
   ContactDetailOutput,
   ContactEngagementCounts,
+  ContactExportPage,
   ContactFilter,
   ContactFilterSql,
   ContactErasureStep,
@@ -97,6 +98,7 @@ import type {
   ContactPropertyValuesPort,
   ContactConversationSummaryReader,
   ContactRunEventReader,
+  ContactSelection,
   ContactSendState,
   ContactTagChangeEvent,
   ContactTagCountOutput,
@@ -1568,6 +1570,99 @@ export class ContactService {
         },
       ]),
     );
+  }
+
+  /**
+   * RC-7's filter check, inside the caller's unit (feat-audience CE1): the export's `filter` read as
+   * the bulk routes read theirs — the flat filters and the `conditions` tree built by the audience
+   * filter port with `assignee=me` for the caller.
+   *
+   * @remarks
+   * Failure modes: `400` at `body.filter…` on a tree error or a reference that is not the account's
+   * (another account's automation or property); a missing filter port is a wiring error. Side
+   * effects: none — the SQL is built, never run.
+   */
+  async checkExportFilter({
+    organizationId,
+    channelAccountId,
+    filter,
+    userPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    filter: NonNullable<ContactSelection['filter']>;
+    /** `usr_…` of the requester. */
+    userPublicId: string;
+  }): Promise<void> {
+    await this.buildRequestFilterWhere({
+      organizationId,
+      channelAccountId,
+      filter: readContactFilter(filter),
+      field: 'body.filter',
+      userPublicId,
+    });
+  }
+
+  /**
+   * One page of the CSV export's build (feat-audience CE4, CE5, WC-5), inside the caller's unit: up
+   * to `limit` live contacts of the account after `afterContactId`, in internal-key order, with her
+   * engagement counts — or `unreadable` when the stored filter no longer reads.
+   *
+   * @remarks
+   * - **Algorithm:** the stored filter re-read strictly and built by the audience filter port in
+   *   stored mode, `assignee=me` for the requester on every page (as a bulk piece, CB1, CB2 — a
+   *   requester gone selects nobody); the page through `ContactRepository.listExportPage` (the
+   *   named ids, the filter and `q`, or the whole account — the list's set); then
+   *   {@link readEngagementCounts} for the page's contacts (`comments` is her `comment_count`).
+   * - **Failure modes:** `unreadable` for a filter that no longer parses or names a reference that
+   *   is gone — never a wider set; a database error propagates to the caller's unit.
+   * - **Side effects:** none — read only.
+   * - **Notes:** `messages_sent` reads every stored message of the page's contacts' conversations
+   *   (12 months) — the page size bounds that read.
+   */
+  async readExportPage({
+    organizationId,
+    channelAccountId,
+    selection,
+    requesterUserPublicId,
+    afterContactId,
+    limit,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    selection: ContactSelection;
+    /** `usr_…` of the requester; empty when that user is gone. */
+    requesterUserPublicId: string;
+    afterContactId: number;
+    limit: number;
+  }): Promise<ContactExportPage | 'unreadable'> {
+    const filter = await this.readStoredBulkFilter({
+      organizationId,
+      channelAccountId,
+      filter: selection.filter,
+      actorUserPublicId: requesterUserPublicId,
+    });
+    if (filter === 'unreadable') return 'unreadable';
+    const records = await this.contactRepository.listExportPage({
+      organizationId,
+      channelAccountId,
+      contactPublicIds: selection.contactPublicIds,
+      filter,
+      afterContactId,
+      limit,
+    });
+    const counts = await this.readEngagementCounts({
+      organizationId,
+      contactIds: records.map((record) => record.id),
+    });
+    return {
+      contacts: records.map((record) => ({
+        ...record,
+        messagesSent: counts.get(record.id)?.messagesSent ?? 0,
+        automationsTriggered: counts.get(record.id)?.automationsTriggered ?? 0,
+      })),
+      lastContactId: records.at(-1)?.id ?? null,
+    };
   }
 
   /** The Contact detail of a live contact, inside the caller's unit (`404 contact_not_found`). */

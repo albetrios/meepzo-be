@@ -1980,6 +1980,62 @@ export const contactPropertyExample = {
   updated_at: '2026-12-09T10:00:00.000Z',
 };
 
+// ── Contact export (feat-audience routes-final § 1.D.6) ──
+// Mirrors serializeContactExport key for key.
+export const contactExportSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    channel_account_id: { type: 'string' },
+    status: { type: 'string', enum: ['pending', 'processing', 'completed', 'failed'] },
+    row_count: { type: 'integer', minimum: 0, nullable: true },
+    is_truncated: { type: 'boolean' },
+    file_name: { type: 'string', nullable: true },
+    byte_size: { type: 'integer', minimum: 0, nullable: true },
+    download_url: { type: 'string', format: 'uri', nullable: true },
+    download_url_expires_at: { type: 'string', format: 'date-time', nullable: true },
+    expires_at: { type: 'string', format: 'date-time' },
+    error_code: {
+      type: 'string',
+      enum: ['export_stuck', 'selection_invalid', 'storage_failed', 'build_failed'],
+      nullable: true,
+    },
+    created_at: { type: 'string', format: 'date-time' },
+    completed_at: { type: 'string', format: 'date-time', nullable: true },
+    failed_at: { type: 'string', format: 'date-time', nullable: true },
+  },
+};
+
+export const contactExportPendingExample = {
+  id: 'cexp_m4q8t2w6y1r5u9i3o7p0a',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  status: 'pending',
+  row_count: null,
+  is_truncated: false,
+  file_name: null,
+  byte_size: null,
+  download_url: null,
+  download_url_expires_at: null,
+  expires_at: '2026-12-10T10:00:00.000Z',
+  error_code: null,
+  created_at: '2026-12-09T10:00:00.000Z',
+  completed_at: null,
+  failed_at: null,
+};
+
+export const contactExportCompletedExample = {
+  ...contactExportPendingExample,
+  status: 'completed',
+  row_count: 1240,
+  file_name: 'contacts-studio.lumen-2026-12-09.csv',
+  byte_size: 186_512,
+  download_url:
+    'https://storage.example.com/contact-export/org_example/cexp_example.csv?X-Amz-Signature=…',
+  download_url_expires_at: '2026-12-09T10:16:30.000Z',
+  expires_at: '2026-12-10T10:01:30.000Z',
+  completed_at: '2026-12-09T10:01:30.000Z',
+};
+
 // Mirrors serializeSegmentAudienceCount (route 82, BC14; feat-audience BS5 — skipped_in_automation,
 // the part of can_receive_now holding an open automation run): null numbers while counting.
 export const segmentAudienceCountSchema = {

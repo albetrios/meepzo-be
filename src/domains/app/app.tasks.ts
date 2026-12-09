@@ -15,6 +15,15 @@ import {
   contactBulkActionTaskInputSchema,
 } from './sub-domains/contact/queues/contact-bulk-action.job.schema.js';
 import { runContactBulkActionPiece } from './sub-domains/contact/workers/contact-bulk-action.processor.js';
+import type { ContactExportService } from './sub-domains/contact/contact-export/contact-export.service.js';
+import type { ContactExportQueuePort } from './sub-domains/contact/contact-export/contact-export.types.js';
+import {
+  CONTACT_EXPORT_JOB_NAME,
+  type ContactExportTaskInput,
+  contactExportJobId,
+  contactExportTaskInputSchema,
+} from './sub-domains/contact/contact-export/queues/contact-export.job.schema.js';
+import { runContactExportBuild } from './sub-domains/contact/contact-export/workers/contact-export.processor.js';
 import type {
   BroadcastAudienceResumeQueuePort,
   BroadcastSendQueuePort,
@@ -204,6 +213,25 @@ export const contactBulkActionQueue: ContactBulkActionQueue = {
       }),
     });
   },
+};
+
+/**
+ * The contact export's queue port (feat-audience WC-5, CE9 — ROUTE row R11): one `contact-export`
+ * build per queued attempt on the database-heavy task queue (AU-A20), job id
+ * `contact-export-<cexp_…>-<attempt>`.
+ *
+ * @remarks
+ * Notes: an add error propagates to the export service, which logs it after its commit (the row
+ * stays `pending`; the requester's status read re-queues it after 2 minutes, CE9).
+ */
+export const contactExportQueue: ContactExportQueuePort = {
+  enqueueContactExport: ({ organizationPublicId, contactExportPublicId, attemptNumber }) =>
+    enqueueInstagramDatabaseTask({
+      jobName: CONTACT_EXPORT_JOB_NAME,
+      jobId: contactExportJobId({ contactExportPublicId, attemptNumber }),
+      organizationPublicId,
+      taskInput: { contactExportPublicId } satisfies ContactExportTaskInput,
+    }),
 };
 
 /**
@@ -427,6 +455,26 @@ export interface AppTaskServices {
   instagramAnalyticsService: Pick<InstagramAnalyticsService, 'fillOrganizationPastDays'>;
   /** One organization's health evaluation (feat-automation-health HPC3); absent → no handler. */
   healthProblemService?: Pick<HealthProblemService, 'evaluateOrganization'>;
+  /** The contact export build (feat-audience WC-5); absent → no handler. */
+  contactExportService?: Pick<ContactExportService, 'buildExport'>;
+}
+
+/** The contact export build (feat-audience WC-5): its processor in the ticket's database slot. */
+function createContactExportTaskHandler(
+  contactExportService: Pick<ContactExportService, 'buildExport'>,
+): InstagramTaskHandler {
+  return {
+    callsMeta: false,
+    inputSchema: contactExportTaskInputSchema,
+    run: async ({ organizationPublicId, taskInput, context }) => {
+      await runContactExportBuild({
+        contactExportService,
+        organizationPublicId,
+        taskInput: taskInput as ContactExportTaskInput,
+        runInDatabaseSlot: (callback) => context.runInDatabaseSlot(callback),
+      });
+    },
+  };
 }
 
 /** The plan change and the month wake (WC-37, WC-38 — ROUTE row R52): one handler, two job names. */
@@ -455,7 +503,8 @@ function createInstagramPlanChangeTaskHandler(services: AppTaskServices): Instag
  * The task handlers of ROUTE rows R46 and R52, by job name (`instagramSendWork.taskHandlers`, S19):
  * the Meta-calling `attachment-upload` (on `instagram-tasks`) and the database-heavy
  * `contact-bulk-action`, `segment-count`, `broadcast-audience`, `retry-failed`, `plan-change` and
- * `month-wake` (on `instagram-database-tasks`).
+ * `month-wake` (on `instagram-database-tasks`) — plus, when wired, the database-heavy
+ * `contact-export` (feat-audience WC-5).
  *
  * @remarks
  * - **Algorithm:** each handler validates its input with its schema and runs its owner's processor,
@@ -535,6 +584,12 @@ export function createAppTaskHandlers(
           [INSTAGRAM_INBOUND_FILE_COPY_JOB_NAME]: createInstagramInboundFileCopyTaskHandler({
             messageService: services.instagramConversationMessageService,
           }),
+        }),
+    // One contact export build (feat-audience WC-5).
+    ...(services.contactExportService === undefined
+      ? {}
+      : {
+          [CONTACT_EXPORT_JOB_NAME]: createContactExportTaskHandler(services.contactExportService),
         }),
   };
 }

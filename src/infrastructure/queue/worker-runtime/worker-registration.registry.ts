@@ -670,6 +670,8 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     queueName: INSTAGRAM_DATABASE_TASKS_QUEUE_NAME,
     jobPlanGates: {
       'contact-bulk-action': { open: PLAN_GATE_OPEN_REASON.CONTACT },
+      // A contact CSV export build (feat-audience WC-5, CE11) — the team's own data, every plan.
+      'contact-export': { open: PLAN_GATE_OPEN_REASON.CONTACT },
       'segment-count': { gates: ['feature:segments'] },
       'broadcast-audience': SEND_CLAIM_PLAN_GATE,
       'retry-failed': SEND_CLAIM_PLAN_GATE,

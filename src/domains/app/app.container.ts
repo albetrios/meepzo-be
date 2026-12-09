@@ -99,6 +99,10 @@ import { ContactTagEventRepository } from './sub-domains/contact/contact-tag-eve
 import { ContactTagEventService } from './sub-domains/contact/contact-tag-event/contact-tag-event.service.js';
 import { ContactPropertyRepository } from './sub-domains/contact/contact-property/contact-property.repository.js';
 import { ContactPropertyService } from './sub-domains/contact/contact-property/contact-property.service.js';
+import { ContactExportRepository } from './sub-domains/contact/contact-export/contact-export.repository.js';
+import { ContactExportService } from './sub-domains/contact/contact-export/contact-export.service.js';
+import type { ObjectStoragePort } from '@/infrastructure/storage/object-storage.port.js';
+import { getDefaultS3ObjectStorageAdapter } from '@/infrastructure/storage/s3-adapter.js';
 import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
 import type {
@@ -172,6 +176,7 @@ import { InstagramSendGateService } from './sub-domains/instagram-sending/instag
 import {
   broadcastSendQueue,
   contactBulkActionQueue,
+  contactExportQueue,
   createAppTaskHandlers,
   instagramAttachmentUploadQueue,
   instagramOutgoingMessageRetryQueue,
@@ -255,6 +260,11 @@ export type AppContainer = {
    * contact's `properties` (list, detail, PATCH).
    */
   contactPropertyService: ContactPropertyService;
+  /**
+   * The contact CSV export (feat-audience § 1.D, ROUTE row R11): routes RC-7 and RC-8 and the
+   * `contact-export` build.
+   */
+  contactExportService: ContactExportService;
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
@@ -1380,6 +1390,40 @@ export interface AppContainerDependencies {
    * a unit test (files stay on Meta's link).
    */
   inboundFilePort?: InstagramInboundFilePort | undefined;
+  /**
+   * The file store of the contact exports (feat-audience CE7 — ROUTE row R11); absent: the default
+   * S3 adapter.
+   */
+  objectStorage?: ObjectStoragePort | undefined;
+}
+
+/**
+ * The contact CSV export (feat-audience § 1.D, ROUTE row R11): its rows, the contacts' pages and
+ * property values, the file store and the `contact-export` build on the shared database-task queue
+ * (AU-A20).
+ *
+ * @remarks
+ * Notes: wiring only, no side effects.
+ */
+function createContactExportServices({
+  organizationService,
+  automation,
+  objectStorage,
+}: {
+  organizationService: OrganizationService;
+  automation: Pick<AppContainer, 'contactService' | 'contactPropertyService'>;
+  objectStorage: ObjectStoragePort | undefined;
+}): Pick<AppContainer, 'contactExportService'> {
+  return {
+    contactExportService: new ContactExportService({
+      contactExportRepository: new ContactExportRepository(),
+      organizationService,
+      contactService: automation.contactService,
+      contactPropertyService: automation.contactPropertyService,
+      objectStorage: objectStorage ?? getDefaultS3ObjectStorageAdapter(),
+      exportQueue: contactExportQueue,
+    }),
+  };
 }
 
 /**
@@ -1684,6 +1728,7 @@ export function createAppContainer({
   messageFilePort,
   inboundFilePort,
   quotaPeriodReader,
+  objectStorage,
 }: AppContainerDependencies): AppContainer {
   const conversationErasureService = createConversationErasureService(messageFilePort);
   const { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService } =
@@ -1774,6 +1819,7 @@ export function createAppContainer({
     ...mediaAndErasure,
     instagramAccountMessageAccessService,
     ...automation,
+    ...createContactExportServices({ organizationService, automation, objectStorage }),
     instagramWebhookEventService,
     instagramWebhookService,
     channelSendingPorts,
@@ -1817,6 +1863,7 @@ export function registerAppContainer(application: FastifyInstance): void {
       trialPort: application.billingDomain.subscriptionTrialService,
       messageFilePort: application.uploadDomain.uploadService,
       inboundFilePort: application.uploadDomain.uploadService,
+      objectStorage: getDefaultS3ObjectStorageAdapter(),
     }),
   );
 }

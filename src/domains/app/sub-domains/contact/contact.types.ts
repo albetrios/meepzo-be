@@ -14,7 +14,7 @@ import type {
   ContactPauseReason,
   ContactSortField,
 } from './contact.constants.js';
-import type { ContactFilterWhere, ContactRow } from './contact.repository.js';
+import type { ContactExportRecord, ContactFilterWhere, ContactRow } from './contact.repository.js';
 import type { ContactFilterBody } from './contact.dto.js';
 
 /**
@@ -372,6 +372,16 @@ export interface ContactSelection {
    * created by then are erased; absent for the tag and pause actions.
    */
   selectedAt?: string;
+}
+
+/**
+ * One page of the CSV export's build (feat-audience CE4, CE5, CTC18): the page's contacts in
+ * internal-key order, each with her engagement counts (`messages_sent`, `automations_triggered`).
+ */
+export interface ContactExportPage {
+  contacts: Array<ContactExportRecord & ContactEngagementCounts>;
+  /** The last contact's internal id — the next page's cursor; `null` on an empty page. */
+  lastContactId: number | null;
 }
 
 /** One page of contacts as the service returns it to the controller. */

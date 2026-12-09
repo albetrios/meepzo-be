@@ -31,6 +31,7 @@ import {
 import { serializeContactProperty } from './contact-property.serializer.js';
 import type {
   ContactPropertyCaller,
+  ContactPropertyColumn,
   ContactPropertyCreateInput,
   ContactPropertyOption,
   ContactPropertyOutput,
@@ -453,6 +454,32 @@ export class ContactPropertyService {
         if (!deleted) throw contactPropertyNotFoundError();
       },
     });
+  }
+
+  /**
+   * The account's properties as the contact CSV export writes them (feat-audience CE5, AU-A14):
+   * key, type and options, in the property list's order (`created_at, id`) — one column each.
+   *
+   * @remarks
+   * Algorithm: one read of at most 20 rows, in the caller's unit (the export's build). Failure modes:
+   * a database error propagates. Side effects: none.
+   */
+  async listPropertyColumns({
+    organizationId,
+    channelAccountId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+  }): Promise<ContactPropertyColumn[]> {
+    const rows = await this.contactPropertyRepository.listForAccount({
+      organizationId,
+      channelAccountId,
+    });
+    return rows.map((row) => ({
+      key: row.property_key,
+      type: row.property_type,
+      options: row.options,
+    }));
   }
 
   /**

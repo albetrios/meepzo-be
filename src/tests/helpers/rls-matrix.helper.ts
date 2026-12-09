@@ -57,6 +57,7 @@ import {
   contact_properties,
   contact_property_values,
 } from '@/domains/app/sub-domains/contact/contact-property/contact-property.schema.js';
+import { contact_exports } from '@/domains/app/sub-domains/contact/contact-export/contact-export.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { automation_counts } from '@/domains/app/sub-domains/automation/automation-count.schema.js';
 import { automation_reply_states } from '@/domains/app/sub-domains/automation/automation-reply-state.schema.js';
@@ -1008,6 +1009,32 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_properties' }),
     contactPropertyIds,
+  );
+
+  // Contact exports (feat-audience R11): one pending export of each organization's account, asked
+  // for by its owner.
+  const contactExportIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization, owner] of [
+    ['organizationA', organizationA, ownerA],
+    ['organizationB', organizationB, ownerB],
+  ] as const) {
+    const [contactExport] = await database
+      .insert(contact_exports)
+      .values({
+        public_id: generatePublicId('contactExport'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        requested_by_user_id: owner.id,
+        selection: { contactPublicIds: null, filter: null },
+        attempt_count: 1,
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      })
+      .returning();
+    contactExportIds[side] = contactExport!.id;
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_exports' }),
+    contactExportIds,
   );
 
   // The team inbox (feat-instagram-inbox R2): one conversation per organization's contact.

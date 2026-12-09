@@ -157,6 +157,8 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     type: 'number',
   },
   'PATCH /contact-properties/:contact_property_id': { label: 'Matrix property renamed' },
+  // The contact export (feat-audience RC-7): the whole account, so the body passes validation.
+  'POST /contact-exports': { channel_account_id: publicIdPlaceholderFor('channelAccount') },
   // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
   'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
   'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },

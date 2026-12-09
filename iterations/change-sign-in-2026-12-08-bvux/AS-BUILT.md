@@ -23,9 +23,22 @@ Baseline: none · KICKOFF.md approved 2026-12-08 · build started 2026-12-08 (R1
 ## Summary
 
 - Planned, not built (deferred — user OK): —
-- Built, not planned: —
+- Built, not planned: the lockfile re-resolve that cleared the dependency audit (dompurify 3.5.1,
+  minimatch 11.0.11 — R2, the owner's OK); the OpenAPI API-key create / rotate answer corrected to
+  `{ api_key, raw_key }` (R7); the Spanish passkey term aligned to "llave de acceso" in 9 older texts (R8);
+  the route-examples generator redacts the WebAuthn proof fields (R8); three admin route descriptions no
+  longer ask for a password step-up (R8).
 - Follow-ups for the next iteration: drop the four password columns once this is live (D-B8); delete
-  `PASSWORD_ROUTES_ENABLED` from each GitHub Environment after merge (R2).
+  `PASSWORD_ROUTES_ENABLED` from each GitHub Environment after merge, and from each developer's local env
+  file (R2); load tests (k6) for the new routes — load coverage is report-only, 39% (R3, R8); a full
+  route-examples recapture (R8 recaptured only the 13 routes this iteration added or changed); the `401` on
+  an unknown 2FA method id, pinned as anti-enumeration before this iteration (R8 (6)); and the smaller pre-merge findings the owner did not pick at Close (D-CL4): audit-row tests for the
+  passkey rename and the failed passkey re-sign-in, a `404` test for the four removed password routes, the
+  no-session cases of the passkey re-sign-in, the strong re-sign-in TSDoc in `recent-step-up.middleware.ts`
+  (it names neither `passkey` nor the new routes), one database transaction per request on the new paths
+  (the trusted-device list opens two), passing the request's scope instead of a new `VERIFIED` one, marking
+  passkeys added in the 72 hours before the deploy as not settled, one bearer-token helper (three copies of
+  the regular expression), and an API-key test that proves the `403` comes before the missing-key `422`.
 
 ## Standing deviations
 

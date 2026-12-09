@@ -1,6 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServiceUnavailableError, ValidationError } from '@/shared/errors/index.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 const constructStripeWebhookEventMock = vi.fn();
 const isStripeWebhookIngressConfiguredMock = vi.fn();
@@ -112,6 +113,29 @@ describe('stripeWebhookIngressPlugin', () => {
 
     await expect(preHandlerHooks[0]?.(request)).rejects.toBeInstanceOf(ValidationError);
     expect(request.stripeWebhookEvent).toBeUndefined();
+  });
+
+  it('preHandler logs the error name, never its message (a mismatched-secret message names the secret)', async () => {
+    const secretNamingError = new Error(
+      'The signing secret you provided is 38 characters long and ends in `wxyz`.',
+    );
+    secretNamingError.name = 'StripeSignatureVerificationError';
+    constructStripeWebhookEventMock.mockImplementation(() => {
+      throw secretNamingError;
+    });
+    const preHandlerHooks = await loadPreHandlerHooks();
+
+    const request = {
+      headers: { 'stripe-signature': 'sig_bad' },
+      rawBody: Buffer.from('{"id":"evt_1"}'),
+    } as unknown as FastifyRequest;
+
+    await expect(preHandlerHooks[0]?.(request)).rejects.toBeInstanceOf(ValidationError);
+    expect(vi.mocked(logger.error)).toHaveBeenLastCalledWith(
+      { errorName: 'StripeSignatureVerificationError' },
+      'stripe.webhook.verification_failed',
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.lastCall)).not.toContain('wxyz');
   });
 
   it('preHandler logs non-Error verification failures', async () => {

@@ -46,8 +46,8 @@ K6_SHA256_LINUX_ARM64=5ca3433e8201da72a284aaa241a1bb5fb47f4abb4e384d39410ddd8062
 # (H-12). NODE_VERSION is .nvmrc's exact version (agent-tool-versions.policy.unit.test.ts holds
 # them equal); the checksums are from https://nodejs.org/dist/v<version>/SHASUMS256.txt.
 NODE_VERSION=24.23.0
-NODE_SHA256_LINUX_X64=fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6
-NODE_SHA256_LINUX_ARM64=6ad1325edbdb5649c379b75a237147a666c95d4f9ae8d340fef2d1575d289ad2
+NODE_SHA256_LINUX_X64=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
+NODE_SHA256_LINUX_ARM64=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b
 
 # gh (github.com/cli/cli release tarball) — install-gh.sh, when the image has no gh. Checksums from
 # the release's gh_<version>_checksums.txt.

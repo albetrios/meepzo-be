@@ -6,6 +6,7 @@ import { createAuthSessionHandlers } from '@/domains/auth/handlers/auth-session.
 import { createAuthTrustedDeviceHandlers } from '@/domains/auth/handlers/auth-trusted-device.handlers.js';
 import { createAuthEmailLoginHandlers } from '@/domains/auth/handlers/auth-email-login.handlers.js';
 import { createAuthEmailConfirmationHandlers } from '@/domains/auth/handlers/auth-email-confirmation.handlers.js';
+import { createAuthEmailChangeHandlers } from '@/domains/auth/handlers/auth-email-change.handlers.js';
 import { createAuthOauthHandlers } from '@/domains/auth/handlers/auth-oauth.handlers.js';
 import { createAuthAuthMethodHandlers } from '@/domains/auth/handlers/auth-auth-method.handlers.js';
 import { createAuthMfaHandlers } from '@/domains/auth/handlers/auth-mfa.handlers.js';
@@ -167,11 +168,28 @@ describe('createAuthController', () => {
     revokeOne: vi.fn().mockResolvedValue({ was_current: false }),
   };
 
+  const emailChangeExpiresAt = new Date('2026-12-08T10:15:00.000Z');
+  const emailChangeService = {
+    request: vi.fn().mockResolvedValue({
+      email_change_requested: true,
+      new_email: 'new@example.com',
+      expires_at: emailChangeExpiresAt,
+      resend_after_seconds: 60,
+    }),
+    confirm: vi.fn().mockResolvedValue({
+      email: 'new@example.com',
+      is_email_verified: true,
+      previous_email: 'old@example.com',
+    }),
+    cancel: vi.fn().mockResolvedValue({ ended: true }),
+  };
+
   const controller = createAuthController({
     authService: authService as never,
     authMethodService: authMethodService as never,
     emailLoginService: emailLoginService as never,
     emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
+    emailChangeService: emailChangeService as never,
     oauthService: oauthService as never,
     mfaService: mfaService as never,
     webauthnService: webauthnService as never,
@@ -305,6 +323,101 @@ describe('createAuthController', () => {
       }),
     );
   });
+
+  it('requestEmailChange (change-sign-in route 13) answers the request and audits it without an address', async () => {
+    const request = mockRequest({ body: { email: 'new@example.com' } }) as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.requestEmailChange(request as never, mockReply());
+
+    expect(emailChangeService.request).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { email: 'new@example.com' } }),
+    );
+    expect(response.data).toEqual({
+      email_change_requested: true,
+      new_email: 'new@example.com',
+      expires_at: '2026-12-08T10:15:00.000Z',
+      resend_after_seconds: 60,
+    });
+    const auditRow = request.server.auditDomain.auditService.record.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(auditRow).toMatchObject({ action: 'user.email.change_request', resource_type: 'user' });
+    expect(JSON.stringify(auditRow)).not.toContain('new@example.com');
+  });
+
+  it("confirmEmailChange (route 14) audits WARNING, mails the OLD address, keeps this session and this browser's device", async () => {
+    vi.mocked(authSessionService.revokeAllSessionsExceptCurrent).mockClear();
+    vi.mocked(authMethodService.sendAccountSecurityNotice).mockClear();
+    vi.mocked(authSessionService.revokeAllSessionsExceptCurrent).mockResolvedValueOnce({
+      revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
+    });
+    const request = mockRequest({
+      body: { code: '123456' },
+      headers: { authorization: 'Bearer access-token', 'user-agent': 'vitest' },
+      cookies: { trusted_device: 'this-browser' },
+    }) as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.confirmEmailChange(request as never, mockReply());
+
+    expect(response.data).toEqual({ email: 'new@example.com', is_email_verified: true });
+    expect(JSON.stringify(response)).not.toContain('old@example.com');
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userPublicId: request.auth.userId,
+        notice: 'email_changed',
+        recipientEmail: 'old@example.com',
+      }),
+    );
+    // One notice only: no second "sessions signed out" mail (EM8).
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledOnce();
+    expect(authSessionService.revokeAllSessionsExceptCurrent).toHaveBeenCalledWith({
+      userPublicId: request.auth.userId,
+      currentAccessToken: 'access-token',
+      keepTrustedDeviceToken: 'this-browser',
+    });
+    const auditRows = request.server.auditDomain.auditService.record.mock.calls.map(
+      (call) => call[0] as Record<string, unknown>,
+    );
+    expect(auditRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'user.email.change',
+          resource_type: 'user',
+          severity: 'WARNING',
+        }),
+        expect.objectContaining({
+          action: 'auth.trusted_device.revoke',
+          metadata: { trusted_device_ids: ['td_otherbrowser00000000000'], reason: 'email_changed' },
+        }),
+      ]),
+    );
+    expect(JSON.stringify(auditRows)).not.toContain('new@example.com');
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])(
+    'cancelEmailChange (route 15) answers 204; a pending change ended: %s → %i audit rows',
+    async (ended, auditCount) => {
+      vi.mocked(emailChangeService.cancel).mockResolvedValueOnce({ ended });
+      const request = mockRequest() as unknown as {
+        server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+      };
+      const reply = mockReply();
+      await controller.cancelEmailChange(request as never, reply);
+      expect(reply.code).toHaveBeenCalledWith(204);
+      const cancelRows = request.server.auditDomain.auditService.record.mock.calls.filter(
+        (call) => (call[0] as { action?: string }).action === 'user.email.change_cancel',
+      );
+      expect(cancelRows).toHaveLength(auditCount);
+    },
+  );
 
   it('regenerateRecoveryCodes refuses any body field with 400 before the service runs', async () => {
     vi.mocked(mfaService.regenerateRecoveryCodes).mockClear();
@@ -643,8 +756,8 @@ describe('createAuthController', () => {
   });
 
   /**
-   * The nine `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
-   * asserted the composition itself. `createAuthController` is a flat spread of nine factory
+   * The ten `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
+   * asserted the composition itself. `createAuthController` is a flat spread of ten factory
    * results — dropping one line silently removes a whole flow's handlers, and the failure only
    * surfaces at route-registration time as an `undefined` handler.
    */
@@ -654,6 +767,7 @@ describe('createAuthController', () => {
       authMethodService: authMethodService as never,
       emailLoginService: emailLoginService as never,
       emailConfirmationService: { requestLink: vi.fn(), confirm: vi.fn() } as never,
+      emailChangeService: emailChangeService as never,
       oauthService: oauthService as never,
       mfaService: mfaService as never,
       webauthnService: webauthnService as never,
@@ -667,6 +781,7 @@ describe('createAuthController', () => {
       createAuthTrustedDeviceHandlers,
       createAuthEmailLoginHandlers,
       createAuthEmailConfirmationHandlers,
+      createAuthEmailChangeHandlers,
       createAuthOauthHandlers,
       createAuthAuthMethodHandlers,
       createAuthMfaHandlers,
@@ -674,7 +789,7 @@ describe('createAuthController', () => {
       createAuthMeContextHandlers,
     ];
 
-    it('exposes every handler contributed by all nine factories', () => {
+    it('exposes every handler contributed by all ten factories', () => {
       const composed = createAuthController(container);
       for (const factory of handlerFactories) {
         const contributed = Object.keys(factory(container));

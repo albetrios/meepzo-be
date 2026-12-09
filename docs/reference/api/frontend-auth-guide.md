@@ -421,6 +421,31 @@ server knows which row is this browser.
 - There is no "revoke all": "sign out everywhere else" (`DELETE /auth/me/sessions`) already ends
   every trusted device but this browser's, and removing the last 2FA factor ends all of them.
 
+### Change the sign-in email
+
+The signed-in person moves their sign-in address in two calls. Send them with
+`credentials: 'include'`: the paths sit under `/auth/me` so the httpOnly `trusted_device` cookie (path
+`/api/v1/auth`) arrives, and the confirm keeps this browser's trusted device.
+
+- **Ask** — `POST /auth/me/email-change { email }` after a **strong** step-up on this session
+  (`403 errors:strongStepUpRequired` otherwise: run the step-up wrapper above, then retry) →
+  `200 { email_change_requested: true, new_email, expires_at, resend_after_seconds: 60 }`. A 6-digit
+  code goes to the new address (15 minutes). The answer is the same whether the address is free or
+  already has an account — then that mailbox gets "this address already has an account" and no code,
+  and the confirm answers `code_wrong`. A new ask replaces the earlier one. Refusals: `400` with reason
+  `email_unchanged` (the current address) or `disposable_email`, `403 email_change_not_allowed`
+  (this account's address cannot be changed), `429 email_change_resend_too_soon` +
+  `retry_after_seconds` (under 60 s since the last ask), `503` (mail is off).
+- **Confirm** — `POST /auth/me/email-change/confirm { code }` from any of the person's sessions →
+  `200 { email, is_email_verified: true }`. The old address gets a "your email was changed" notice;
+  every other session and trusted device ends; this session and this browser's device stay. Wrong
+  codes answer as the email-code step-up does: `401 code_wrong` + `tries_left`, `401 code_expired`,
+  `401 code_used_up` (5 wrong tries — ask again). `409 email_change_address_taken` — the address got
+  an account since the ask; the change ended. A `401` without a `reason` is a missing or ended session.
+- **Cancel** — `DELETE /auth/me/email-change` → `204`, whether or not a change was pending. There is no
+  read of a pending change: keep the ask's answer on the code screen.
+- `GET /users/me` shows the new address at once; the access token carries no email.
+
 ## Entry flows → how many calls to the dashboard
 
 Every way into the app converges on the same tail: **obtain an access token, then make one call — `GET /auth/me/context` ([above](#active-organization--switching)) — to paint the dashboard.** So "land on the dashboard" costs *(calls to obtain a token)* **+ 1**. The only exception is an organization **switch**, which returns the active-organization delta inline and needs no `/auth/me/context` follow-up.

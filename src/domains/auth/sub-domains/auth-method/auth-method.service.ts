@@ -276,33 +276,40 @@ export class AuthMethodService {
 
   /**
    * Emails the account owner that their account changed — a new second factor or passkey, the
-   * 2FA recovery codes replaced, every other session signed out — with a "this wasn't me" line.
+   * 2FA recovery codes replaced, the sign-in address changed, every other session signed out — with
+   * a "this wasn't me" line.
    *
    * @remarks
-   * - **Algorithm:** resolves the owner's address, then emits
-   *   `AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED`; the auth-method event handler records the
-   *   outbox email in `locale`.
+   * - **Algorithm:** resolves the owner's current address — or takes `recipientEmail` when given —
+   *   then emits `AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED`; the auth-method event handler
+   *   records the outbox email in `locale`.
    * - **Failure modes:** none surfaced — best-effort: the change has already happened, so a missing
    *   user or a failed enqueue is logged, never thrown.
    * - **Side effects:** a `mail_outbox` row and its post-commit dispatch.
    * - **Notes:** A-1 — brief access to the mailbox of a passwordless account could enroll a factor
-   *   or sign the owner out everywhere unseen; the notice tells the owner at once.
+   *   or sign the owner out everywhere unseen; the notice tells the owner at once. The email-change
+   *   notice passes the OLD address as `recipientEmail` (change-sign-in EM8): by then the current
+   *   address is the new one.
    */
   async sendAccountSecurityNotice({
     userPublicId,
     notice,
     locale,
+    recipientEmail,
   }: {
     userPublicId: string;
     notice: AccountSecurityNotice;
     locale: SupportedLanguage;
+    /** Send to this address instead of the account's current one. */
+    recipientEmail?: string | undefined;
   }): Promise<void> {
     try {
-      const user = await this.userService.findUserRecordByPublicId(userPublicId);
-      if (!user) return;
+      const email =
+        recipientEmail ?? (await this.userService.findUserRecordByPublicId(userPublicId))?.email;
+      if (!email) return;
       await eventBus.emit({
         type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
-        payload: { email: user.email, notice, locale } satisfies AccountSecurityNoticePayload,
+        payload: { email, notice, locale } satisfies AccountSecurityNoticePayload,
         timestamp: new Date(),
       });
     } catch (error) {

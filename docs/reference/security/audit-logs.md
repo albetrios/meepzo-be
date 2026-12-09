@@ -42,7 +42,7 @@ Rows written before the password routes were removed may also carry `auth.passwo
 | `auth.auth_method.delete` | `auth_method` | Sign-in method removed |
 | `auth.oauth.link` | `auth_method` | A Google or Apple account linked to the signed-in person by the OAuth link mode (`WARNING`, `metadata.provider`, `metadata.auth_method_id`) |
 | `auth.trusted_device.create` | `trusted_device` | "Trust this device for 30 days" ticked on a right 2FA code (`POST /auth/mfa/login`, `metadata.trusted_device_ids`) |
-| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`, `revoked_by_user` — the person revoked one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`) |
+| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`, `revoked_by_user` — the person revoked one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`, `email_changed` — the person moved their sign-in address and every other device ended, change-sign-in EM11) |
 | `auth.mfa.enroll_init` | `mfa_method` | MFA enrollment started |
 | `auth.mfa.enroll_confirm` | `mfa_method` | MFA enrollment confirmed — recovery codes issued |
 | `auth.mfa.recovery_codes_regenerate` | `mfa_method` | MFA recovery codes replaced (`POST /auth/me/mfa/recovery-codes`, change-sign-in MF5): every earlier unused code stopped working and 10 new ones were issued (`WARNING`, like `auth.mfa.recovery_code_used`; `metadata.mfa_method_id`; never a code) |
@@ -174,6 +174,9 @@ No Instagram account row ever holds the Instagram token or the authorization cod
 | `user.settings.analytics_consent.update` | `user_settings` | The person gave an analytics answer while signed in (a receipt — the browser's cookie decides what runs); `metadata` holds the decision, its policy version and when — the proof of consent (launch D85, change-cookie-consent CC2) |
 | `user.self.delete` | `user` | Account deleted by its owner (`WARNING`) |
 | `user.email.confirm` | `user` | The person confirmed their email with the emailed link (`POST /auth/email/confirm`, feat-instagram-dm-sending UN7); the actor is the person the token belonged to |
+| `user.email.change_request` | `user` | The person asked to move their sign-in address (`POST /auth/me/email-change`, change-sign-in EM11); metadata holds no address and never whether the address was taken |
+| `user.email.change` | `user` | The person confirmed the move with the code sent to the new address (`POST /auth/me/email-change/confirm`; `WARNING` — the sign-in address moved); no address in metadata |
+| `user.email.change_cancel` | `user` | The person cancelled a pending move (`DELETE /auth/me/email-change`); written only when a pending change was ended — a cancel with nothing pending writes nothing |
 | `user.data_export.request` | `user_data_export` | Personal-data export requested |
 | `user.data_export.url_minted` | `user_data_export` | Export download link issued |
 | `user.admin.update` | `user` | A super admin changed a user |

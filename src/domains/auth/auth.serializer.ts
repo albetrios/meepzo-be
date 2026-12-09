@@ -69,6 +69,27 @@ export const AuthSerializer = {
   emailConfirmed() {
     return { is_email_verified: true as const };
   },
+  /**
+   * `POST /auth/me/email-change` (change-sign-in route 13, § 5.6): the same body for a free, a taken
+   * and a global-admin address.
+   */
+  emailChangeRequested(data: {
+    email_change_requested: true;
+    new_email: string;
+    expires_at: Date;
+    resend_after_seconds: number;
+  }) {
+    return {
+      email_change_requested: data.email_change_requested,
+      new_email: data.new_email,
+      expires_at: data.expires_at.toISOString(),
+      resend_after_seconds: data.resend_after_seconds,
+    };
+  },
+  /** `POST /auth/me/email-change/confirm` (route 14): the new address, verified — never the old one. */
+  emailChanged(data: { email: string; is_email_verified: true }) {
+    return { email: data.email, is_email_verified: data.is_email_verified };
+  },
 
   verificationCodeSent(data: {
     message: string;

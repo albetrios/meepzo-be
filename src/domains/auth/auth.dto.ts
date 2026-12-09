@@ -50,6 +50,31 @@ export const EmailConfirmDto = z
 /** Inferred input type of {@link EmailConfirmDto}. */
 export type EmailConfirmInput = z.infer<typeof EmailConfirmDto>;
 
+/**
+ * Zod schema for the `POST /api/v1/auth/me/email-change` request body (change-sign-in route 13,
+ * EM2): the new sign-in address — trimmed, lower-cased, at most 255 characters, no `+` in a Gmail
+ * address (`trimmedEmail`).
+ */
+export const EmailChangeRequestDto = z
+  .object({
+    email: trimmedEmail(),
+  })
+  .strict();
+/** Inferred input type of {@link EmailChangeRequestDto}. */
+export type EmailChangeRequestInput = z.infer<typeof EmailChangeRequestDto>;
+
+/**
+ * Zod schema for the `POST /api/v1/auth/me/email-change/confirm` request body (change-sign-in
+ * route 14, EM6): the six-digit code emailed to the new address — the same field as the step-up.
+ */
+export const EmailChangeConfirmDto = z
+  .object({
+    code: emailVerificationCodeField(),
+  })
+  .strict();
+/** Inferred input type of {@link EmailChangeConfirmDto}. */
+export type EmailChangeConfirmInput = z.infer<typeof EmailChangeConfirmDto>;
+
 /** Zod schema for the `POST /api/v1/users/me/email-confirmation` request body — none: the signed-in person is the subject (UN6). */
 export const RequestEmailConfirmationDto = z.object({}).strict();
 /** Inferred input type of {@link RequestEmailConfirmationDto}. */

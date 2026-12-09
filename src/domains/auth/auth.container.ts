@@ -15,6 +15,7 @@ import { AuthService } from './auth.service.js';
 import { AuthMethodService } from './sub-domains/auth-method/auth-method.service.js';
 import { EmailLoginService } from './sub-domains/auth-method/email-login.service.js';
 import { EmailConfirmationService } from './sub-domains/auth-method/email-confirmation.service.js';
+import { EmailChangeService } from './sub-domains/auth-method/email-change.service.js';
 import { OAuthService } from './sub-domains/auth-method/oauth/oauth.service.js';
 import { MfaService } from './sub-domains/auth-mfa/auth-mfa.service.js';
 import { WebauthnService } from './sub-domains/auth-webauthn/webauthn.service.js';
@@ -32,6 +33,8 @@ export type AuthContainer = {
   emailLoginService: EmailLoginService;
   /** Confirm your email (feat-instagram-dm-sending § 11.B): route 133 in the user routes, route 134 here. */
   emailConfirmationService: EmailConfirmationService;
+  /** Email change (change-sign-in § 5): routes 13–15 at `/auth/me/email-change`. */
+  emailChangeService: EmailChangeService;
   oauthService: OAuthService;
   mfaService: MfaService;
   webauthnService: WebauthnService;
@@ -41,7 +44,7 @@ export type AuthContainer = {
   authMeContextService: AuthMeContextService;
 };
 
-/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, confirm-email, OAuth, MFA, WebAuthn, session and trusted-device services with their repositories and Redis. */
+/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, confirm-email, email-change, OAuth, MFA, WebAuthn, session and trusted-device services with their repositories and Redis. */
 export function createAuthContainer({
   userService,
   organizationSettingsService,
@@ -103,6 +106,11 @@ export function createAuthContainer({
     userService,
     verificationTokenRepository,
   );
+  const emailChangeService = new EmailChangeService(
+    userService,
+    verificationTokenRepository,
+    redisConnection,
+  );
   const webauthnCredentialRepository = new WebauthnCredentialRepository();
   const webauthnService = new WebauthnService(
     userService,
@@ -136,6 +144,7 @@ export function createAuthContainer({
     authMethodService,
     emailLoginService,
     emailConfirmationService,
+    emailChangeService,
     oauthService,
     mfaService,
     webauthnService,

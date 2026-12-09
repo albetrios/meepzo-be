@@ -1192,6 +1192,7 @@ src/
     │   │   │   ├── auth-me-context.integration.test.ts
     │   │   │   ├── auth-route-smoke.integration.test.ts
     │   │   │   ├── auth.integration.test.ts
+    │   │   │   ├── email-change.integration.test.ts
     │   │   │   ├── login-restores-last-organization.integration.test.ts
     │   │   │   ├── logout-revokes-token.integration.test.ts
     │   │   │   ├── organization-mfa-enforcement.integration.test.ts
@@ -1221,6 +1222,7 @@ src/
     │   │   └── index.ts
     │   ├── handlers/
     │   │   ├── auth-auth-method.handlers.ts
+    │   │   ├── auth-email-change.handlers.ts
     │   │   ├── auth-email-confirmation.handlers.ts
     │   │   ├── auth-email-login.handlers.ts
     │   │   ├── auth-me-context.handlers.ts
@@ -1254,6 +1256,7 @@ src/
     │   │   │   │   │   ├── auth-method.service.last-method-guard.unit.test.ts
     │   │   │   │   │   ├── auth-method.service.unit.test.ts
     │   │   │   │   │   ├── auth-method.validator.unit.test.ts
+    │   │   │   │   │   ├── email-change.service.unit.test.ts
     │   │   │   │   │   ├── email-confirmation.service.unit.test.ts
     │   │   │   │   │   ├── email-login.service.unit.test.ts
     │   │   │   │   │   ├── email-login.verify-atomicity.db.unit.test.ts
@@ -1306,6 +1309,7 @@ src/
     │   │   │   ├── auth-method.schema.ts
     │   │   │   ├── auth-method.service.ts
     │   │   │   ├── auth-method.types.ts
+    │   │   │   ├── email-change.service.ts
     │   │   │   ├── email-confirmation.service.ts
     │   │   │   ├── email-login.service.ts
     │   │   │   └── verification-code.ts

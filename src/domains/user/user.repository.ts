@@ -41,6 +41,14 @@ function mapResolverRowToUserRow(row: Record<string, unknown>): UserRow {
   return { ...(row as UserRow), id: Number((row as { id: unknown }).id) };
 }
 
+/**
+ * `auth.users.email_hash` of an address: the SHA-256 hex of its lower-cased form — one helper for
+ * every write of the address (the OAuth / email-code insert and the email change).
+ */
+function hashUserEmail(email: string): string {
+  return createHash('sha256').update(email.toLowerCase()).digest('hex');
+}
+
 function extractResolverRows(result: unknown): Record<string, unknown>[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Record<
     string,
@@ -145,6 +153,25 @@ export class UserRepository {
   }
 
   /**
+   * Moves the person's sign-in address (change-sign-in EM7): `email`, its `email_hash` and
+   * `is_email_verified = true` — the code at the new address proved it. Returns `null` when the row
+   * is gone; a live account already on `email` fails the UPDATE on `idx_users_email_unique`.
+   */
+  async updateEmail(publicId: string, email: string) {
+    const rows = await getRequestDatabase()
+      .update(users)
+      .set({
+        email,
+        email_hash: hashUserEmail(email),
+        is_email_verified: true,
+        updated_at: databaseNowTimestamp,
+      })
+      .where(and(eq(users.public_id, publicId), isNull(users.deleted_at)))
+      .returning();
+    return rows[0] ?? null;
+  }
+
+  /**
    * Stamps `onboarding_completed_at` on first completion. Idempotent: the
    * `IS NULL` guard means a repeat call (double-submit, retry) is a no-op that
    * preserves the original timestamp rather than moving it forward.
@@ -215,13 +242,12 @@ export class UserRepository {
       is_email_verified: boolean;
     },
   ) {
-    const emailHash = createHash('sha256').update(data.email.toLowerCase()).digest('hex');
     const rows = await getRequestDatabase()
       .insert(users)
       .values({
         public_id: publicId,
         email: data.email,
-        email_hash: emailHash,
+        email_hash: hashUserEmail(data.email),
         first_name: data.first_name ?? null,
         last_name: data.last_name ?? null,
         avatar_url: data.avatar_url ?? null,

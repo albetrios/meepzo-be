@@ -235,6 +235,48 @@ export const emailConfirmedExample = {
   is_email_verified: true,
 };
 
+// ── Email change (change-sign-in § 5.6) ──
+export const emailChangeRequestedSchema = {
+  type: 'object',
+  properties: {
+    email_change_requested: { type: 'boolean', enum: [true] },
+    new_email: {
+      type: 'string',
+      format: 'email',
+      description: 'The new address as normalized (trimmed, lower-cased).',
+    },
+    expires_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the code sent to the new address stops working (15 minutes).',
+    },
+    resend_after_seconds: {
+      type: 'integer',
+      description: 'Seconds before a new request is accepted (60).',
+    },
+  },
+};
+
+export const emailChangeRequestedExample = {
+  email_change_requested: true,
+  new_email: 'new.address@example.com',
+  expires_at: '2026-12-08T10:15:00.000Z',
+  resend_after_seconds: 60,
+};
+
+export const emailChangedSchema = {
+  type: 'object',
+  properties: {
+    email: { type: 'string', format: 'email', description: 'The new sign-in address.' },
+    is_email_verified: { type: 'boolean', enum: [true] },
+  },
+};
+
+export const emailChangedExample = {
+  email: 'new.address@example.com',
+  is_email_verified: true,
+};
+
 // ── Message ──
 export const messageSchema = {
   type: 'object',

@@ -55,4 +55,27 @@ describe('auth.routes — DELETE /me/sessions requires recent step-up (sec-A7)',
     expect(match).not.toBeNull();
     expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
   });
+
+  // change-sign-in K3, D-B4: asking to move the sign-in address takes a strong re-sign-in; the
+  // confirm (the code is the proof) and the cancel do not.
+  it('POST /me/email-change registration includes requireStrongRecentStepUpPreHandler', () => {
+    const blockPattern =
+      /zodApplication\.post\(\s*'\/me\/email-change'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.requestEmailChange/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
+  });
+
+  it.each([
+    ['post', '/me/email-change/confirm', 'confirmEmailChange'],
+    ['delete', '/me/email-change', 'cancelEmailChange'],
+  ])('%s %s carries no step-up preHandler', (method, url, handlerName) => {
+    const escapedUrl = url.replace(/[/-]/g, (character) => `\\${character}`);
+    const blockPattern = new RegExp(
+      `zodApplication\\.${method}\\(\\s*'${escapedUrl}'\\s*,\\s*\\{[\\s\\S]*?\\}\\s*,\\s*controller\\.${handlerName}`,
+    );
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).not.toContain('StepUp');
+  });
 });

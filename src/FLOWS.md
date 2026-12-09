@@ -139,6 +139,24 @@ by a code) confirms the address with an emailed link (feat-instagram-dm-sending 
 - **Unknown, spent or expired token**, or one sent to an address the person no longer has → 400 `email_confirm_token_invalid`.
 - **Mail not configured** → 503 `errors:mailNotConfigured`; the new link rolls back.
 
+## email-change-flow
+
+A signed-in person moves their sign-in address (change-sign-in § 5). The routes live under `/auth/me` because the
+`trusted_device` cookie is path-scoped to `/api/v1/auth`: the confirm must see this browser's device to keep it.
+
+### Sequence
+
+1. `POST /auth/me/email-change { email }` (AUTH + strong step-up within 10 minutes) → `EmailChangeService.request`: `400 email_unchanged` for the current address, `400 disposable_email`, `403 email_change_not_allowed` when the current address is a global-admin one; then, in one transaction, `429 email_change_resend_too_soon` when the person's newest change is under 60 s old (before any lookup), the earlier change ends, one `EMAIL_CHANGE` token stores the new address and the HMAC of the code (15 minutes) — or, for an address held by a live account or on the global-admin list, of a random value no code matches — and one `mail_outbox` row is recorded: the code (`EMAIL_VERIFICATION_CODE_REQUESTED`, `purpose: email_change`) or "this address already has an account" (`EMAIL_CHANGE_ADDRESS_TAKEN`; none for an admin address without an account). The same `200 { email_change_requested, new_email, expires_at, resend_after_seconds }` after a 300 ms floor; audit `user.email.change_request`.
+2. `POST /auth/me/email-change/confirm { code }` (AUTH, any of the person's sessions) → `EmailChangeService.confirm`: count a try (5 per person, 15 minutes); one transaction consumes the code (`consumeOtpForUser(user, EMAIL_CHANGE, hash)`), re-checks the new address against the global-admin list and live accounts, sets `email`, `email_hash` and `is_email_verified` (`UserService.updateEmail`) and ends every open token of the person. Audit `user.email.change` (`WARNING`).
+3. After the commit (best effort): `ACCOUNT_SECURITY_NOTICE.EMAIL_CHANGED` to the **old** address (never naming the new one), and `revokeAllSessionsExceptCurrent` with this bearer token and this browser's `trusted_device` cookie — every other session and trusted device ends (audit `auth.trusted_device.revoke`, reason `email_changed`). `200 { email, is_email_verified: true }`.
+4. `DELETE /auth/me/email-change` → `EmailChangeService.cancel` ends a pending change and clears the try counter; `204` always (audit `user.email.change_cancel` only when one ended).
+
+### Failure modes
+
+- **Wrong code, no pending change, or a taken or admin new address** → 401 `code_wrong` + `tries_left`; **the pending change over 15 minutes old** → 401 `code_expired`; **the 5th wrong try and after** → 401 `code_used_up`.
+- **The right code, but the address got an account since the request** (or a same-instant unique-index race) → 409 `email_change_address_taken`; the change ends.
+- **Mail not configured** → 503 `errors:mailNotConfigured` on the request, free or taken alike; nothing is kept.
+
 ## organization-switch-and-capability-discovery-flow
 
 ### Trigger

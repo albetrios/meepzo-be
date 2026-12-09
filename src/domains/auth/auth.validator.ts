@@ -13,6 +13,8 @@ import type {
   MfaLoginVerifyInput,
   OauthCallbackQueryInput,
   EmailConfirmInput,
+  EmailChangeRequestInput,
+  EmailChangeConfirmInput,
   RequestEmailConfirmationInput,
 } from './auth.dto.js';
 import {
@@ -27,6 +29,8 @@ import {
   MfaLoginVerifyDto,
   OauthCallbackQueryDto,
   EmailConfirmDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   RequestEmailConfirmationDto,
 } from './auth.dto.js';
 
@@ -38,6 +42,16 @@ export function validateEmailSendCode(body: unknown): EmailSendCodeInput {
 /** Validates the `POST /api/v1/auth/email/confirm` request body against {@link EmailConfirmDto}. */
 export function validateEmailConfirm(body: unknown): EmailConfirmInput {
   return parseWithSchema({ schema: EmailConfirmDto, data: body });
+}
+
+/** Validates the `POST /api/v1/auth/me/email-change` request body against {@link EmailChangeRequestDto} (change-sign-in route 13). */
+export function validateEmailChangeRequest(body: unknown): EmailChangeRequestInput {
+  return parseWithSchema({ schema: EmailChangeRequestDto, data: body });
+}
+
+/** Validates the `POST /api/v1/auth/me/email-change/confirm` request body against {@link EmailChangeConfirmDto} (change-sign-in route 14). */
+export function validateEmailChangeConfirm(body: unknown): EmailChangeConfirmInput {
+  return parseWithSchema({ schema: EmailChangeConfirmDto, data: body });
 }
 
 /** Validates the `POST /api/v1/users/me/email-confirmation` body against {@link RequestEmailConfirmationDto}; a request without a body is an empty one. */

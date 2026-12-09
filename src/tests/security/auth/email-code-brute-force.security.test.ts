@@ -2,10 +2,16 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
-import { injectUnauthenticated } from '@/tests/helpers/test-http-inject.helper.js';
+import {
+  injectAuthenticated,
+  injectUnauthenticated,
+} from '@/tests/helpers/test-http-inject.helper.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS } from '@/domains/auth/sub-domains/auth-method/verification-code.js';
+import { generateTestTokenAndSession } from '@/tests/helpers/test-auth.js';
+import { seedRecentStepUpForTestUser } from '@/tests/helpers/test-step-up.helper.js';
+import { captureNextVerificationCode } from '@/tests/helpers/verification-code.helper.js';
 
 /**
  * Online brute-force resistance for the passwordless email-code login.
@@ -110,5 +116,51 @@ describe('Security: email-code login online brute-force cap', () => {
     expect((bystanderResponse.json() as { error?: { reason?: string } }).error?.reason).toBe(
       'code_wrong',
     );
+  });
+
+  it('the email-change confirm allows 5 tries per person; after them even the right code is refused (change-sign-in EM5, EM6)', async () => {
+    const person = await createTestUser({ isEmailVerified: true });
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
+      userId: person.public_id,
+    });
+    await seedRecentStepUpForTestUser(person.public_id, sessionPublicId, 'email_code');
+    const newEmail = 'brute-change-target@example.com';
+    const codePromise = captureNextVerificationCode(newEmail);
+    const asked = await injectAuthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/me/email-change'),
+      token,
+      payload: { email: newEmail },
+    });
+    expect(asked.statusCode, asked.body).toBe(200);
+    const liveCode = await codePromise;
+    const wrongCode = liveCode === '000000' ? '111111' : '000000';
+
+    function confirm(code: string) {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change/confirm'),
+        token,
+        payload: { code },
+      });
+    }
+
+    const answers: Array<{ status: number; reason: unknown; tries_left: unknown }> = [];
+    for (let attempt = 0; attempt < VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS; attempt += 1) {
+      const response = await confirm(wrongCode);
+      const error = (response.json() as { error?: Record<string, unknown> }).error ?? {};
+      answers.push({
+        status: response.statusCode,
+        reason: error.reason,
+        tries_left: error.tries_left,
+      });
+    }
+    expect(answers.every((answer) => answer.status === 401)).toBe(true);
+    expect(answers.slice(0, -1).map((answer) => answer.tries_left)).toEqual([4, 3, 2, 1]);
+    expect(answers.at(-1)?.reason).toBe('code_used_up');
+    // The budget is spent: the right code no longer moves the address.
+    const right = await confirm(liveCode);
+    expect(right.statusCode).toBe(401);
+    expect((right.json() as { error?: { reason?: string } }).error?.reason).toBe('code_used_up');
   });
 });

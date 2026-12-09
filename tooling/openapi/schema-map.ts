@@ -48,6 +48,8 @@ import {
   AppleFormCallbackDto,
   EmailSendCodeDto,
   EmailConfirmDto,
+  EmailChangeRequestDto,
+  EmailChangeConfirmDto,
   EmailLoginDto,
   RequestEmailConfirmationDto,
   MfaVerifyDto,
@@ -168,6 +170,9 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/auth/email/send-code': EmailSendCodeDto,
   'POST /api/v1/auth/email/login': EmailLoginDto,
   'POST /api/v1/auth/email/confirm': EmailConfirmDto,
+  // change-sign-in routes 13–14: ask for and confirm an email change.
+  'POST /api/v1/auth/me/email-change': EmailChangeRequestDto,
+  'POST /api/v1/auth/me/email-change/confirm': EmailChangeConfirmDto,
   // Apple's form post (route 124) — application/x-www-form-urlencoded, not JSON.
   'POST /api/v1/auth/oauth/apple/callback': AppleFormCallbackDto,
   'POST /api/v1/auth/me/mfa/verify': MfaVerifyDto,

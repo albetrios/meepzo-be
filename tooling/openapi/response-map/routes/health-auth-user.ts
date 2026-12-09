@@ -134,6 +134,18 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     schema: wrapSuccess(schemas.emailConfirmedSchema, schemas.emailConfirmedExample),
     example: null,
   },
+  // ── Auth: Email change (change-sign-in routes 13–15) ──
+  'POST /api/v1/auth/me/email-change': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailChangeRequestedSchema, schemas.emailChangeRequestedExample),
+    example: null,
+  },
+  'POST /api/v1/auth/me/email-change/confirm': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.emailChangedSchema, schemas.emailChangedExample),
+    example: null,
+  },
+  'DELETE /api/v1/auth/me/email-change': { statusCode: 204, schema: null, example: null },
   'GET /api/v1/auth/oauth/providers': {
     statusCode: 200,
     schema: wrapSuccess(schemas.oauthProvidersSchema, { providers: ['google', 'apple'] }),

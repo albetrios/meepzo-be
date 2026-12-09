@@ -80,6 +80,10 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
       url: '/me/trusted-devices/:trusted_device_id',
       description: 'trusted-device revoke',
     },
+    // change-sign-in routes 13–15: ask, confirm and cancel an email change.
+    { method: 'post', url: '/me/email-change', description: 'email change request' },
+    { method: 'post', url: '/me/email-change/confirm', description: 'email change confirm' },
+    { method: 'delete', url: '/me/email-change', description: 'email change cancel' },
   ];
 
   for (const route of STRICT_AUTHED_ROUTES) {

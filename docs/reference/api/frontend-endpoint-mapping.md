@@ -159,6 +159,14 @@ The browsers that skip the 2FA code at sign-in for 30 days ("Trust this device" 
 - **Revoke one:** `DELETE /auth/me/trusted-devices/:trusted_device_id` (the `tdv_…` id) → `204` after a **strong** step-up; revoking this browser's own device is allowed and clears its cookie; the browser's sessions stay signed in
 - No "revoke all": `DELETE /auth/me/sessions` already ends every trusted device but this browser's — see [frontend-auth-guide.md](frontend-auth-guide.md) › Trusted devices: list, revoke one
 
+### Email change — ask, confirm, cancel
+
+Under `/auth/me` (not `/users/me`), so the httpOnly `trusted_device` cookie arrives — send `credentials: 'include'`:
+
+- **Ask:** `POST /auth/me/email-change { email }` after a **strong** step-up → `{ email_change_requested, new_email, expires_at, resend_after_seconds }` — the same answer for a free or a taken address; a code goes to the new address
+- **Confirm:** `POST /auth/me/email-change/confirm { code }` → `{ email, is_email_verified }`; every other session and trusted device ends, the old address gets a notice; `401 code_wrong` / `code_expired` / `code_used_up`, `409 email_change_address_taken`
+- **Cancel:** `DELETE /auth/me/email-change` → `204` always — see [frontend-auth-guide.md](frontend-auth-guide.md) › Change the sign-in email
+
 ---
 
 ## 🟡 Field / model clarifications

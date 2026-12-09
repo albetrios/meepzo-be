@@ -29,6 +29,31 @@ describe('AuthSerializer', () => {
     expect(stray).not.toHaveProperty('code');
   });
 
+  it('emailChangeRequested shapes the route 13 answer with an ISO expiry (change-sign-in § 5.6)', () => {
+    expect(
+      AuthSerializer.emailChangeRequested({
+        email_change_requested: true,
+        new_email: 'new@example.com',
+        expires_at: new Date('2026-12-08T10:15:00.000Z'),
+        resend_after_seconds: 60,
+      }),
+    ).toStrictEqual({
+      email_change_requested: true,
+      new_email: 'new@example.com',
+      expires_at: '2026-12-08T10:15:00.000Z',
+      resend_after_seconds: 60,
+    });
+  });
+
+  it('emailChanged answers the new address and never the old one', () => {
+    const changed = AuthSerializer.emailChanged({
+      email: 'new@example.com',
+      is_email_verified: true,
+      ...({ previous_email: 'old@example.com' } as Record<string, unknown>),
+    });
+    expect(changed).toStrictEqual({ email: 'new@example.com', is_email_verified: true });
+  });
+
   it('mfaVerified returns verified flag', () => {
     expect(AuthSerializer.mfaVerified({ verified: true })).toEqual({ verified: true });
   });

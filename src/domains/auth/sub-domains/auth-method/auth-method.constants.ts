@@ -35,16 +35,19 @@ export type AuthMethodType = (typeof AUTH_METHOD_TYPE)[keyof typeof AUTH_METHOD_
 export const AUTH_METHOD_TYPES = Object.values(AUTH_METHOD_TYPE) as AuthMethodType[];
 
 /**
- * Canonical `auth.verification_tokens.token_type` values — one list for both flows that mint
- * tokens (feat-instagram-dm-sending UNC5): the six-digit sign-in code and the confirm-email link.
+ * Canonical `auth.verification_tokens.token_type` values — one list for every flow that mints
+ * tokens (feat-instagram-dm-sending UNC5): the six-digit sign-in code, the confirm-email link and
+ * the six-digit email-change code (change-sign-in EM5).
  *
  * @remarks
  * - **Notes:** the column is a `varchar(30)` without a CHECK; this constant is the allowed list,
- *   and `VerificationTokenType` is derived from it.
+ *   and `VerificationTokenType` is derived from it. An `EMAIL_CHANGE` row holds the NEW address in
+ *   its `email` column — the pending change lives only there (no table of its own).
  */
 export const VERIFICATION_TOKEN_TYPE = {
   EMAIL_CODE: 'EMAIL_CODE',
   EMAIL_CONFIRM: 'EMAIL_CONFIRM',
+  EMAIL_CHANGE: 'EMAIL_CHANGE',
 } as const;
 
 /** Hours a confirm-email link stays usable (feat-instagram-dm-sending UN6). */
@@ -61,6 +64,21 @@ export const EMAIL_CONFIRMATION_FAILURE_REASON = {
   EMAIL_ALREADY_CONFIRMED: 'email_already_confirmed',
   EMAIL_CONFIRMATION_RESEND_TOO_SOON: 'email_confirmation_resend_too_soon',
   EMAIL_CONFIRM_TOKEN_INVALID: 'email_confirm_token_invalid',
+} as const;
+
+/**
+ * The stable `error.reason` values of the email-change routes (change-sign-in § 5.9, EMC2).
+ *
+ * @remarks
+ * - **Notes:** `email_change_resend_too_soon` carries `retry_after_seconds` (`AppError.withFields`).
+ *   A wrong confirm code reuses the sign-in code's reasons (`code_wrong`, `code_expired`,
+ *   `code_used_up`). Listed in `docs/reference/api/response-codes.md`.
+ */
+export const EMAIL_CHANGE_FAILURE_REASON = {
+  EMAIL_UNCHANGED: 'email_unchanged',
+  EMAIL_CHANGE_NOT_ALLOWED: 'email_change_not_allowed',
+  EMAIL_CHANGE_RESEND_TOO_SOON: 'email_change_resend_too_soon',
+  EMAIL_CHANGE_ADDRESS_TAKEN: 'email_change_address_taken',
 } as const;
 
 /**

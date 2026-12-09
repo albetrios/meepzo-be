@@ -36,6 +36,8 @@ import { redisConnection } from '@/infrastructure/cache/redis.client.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { auth_methods } from '@/domains/auth/sub-domains/auth-method/auth-method.schema.js';
 import { emailCodeSendCooldownKey } from '@/domains/auth/sub-domains/auth-method/email-login.service.js';
+import { verification_tokens } from '@/domains/auth/sub-domains/auth-method/verification-token/verification-token.schema.js';
+import { captureNextVerificationCode } from '@/tests/helpers/verification-code.helper.js';
 
 /**
  * The security events an investigator reads from `audit.logs` must actually get there. Each event
@@ -266,6 +268,68 @@ describe('auth audit trail — security events reach audit.logs', () => {
     });
     const serializedRow = JSON.stringify(rows[0]);
     for (const code of newCodes) expect(serializedRow).not.toContain(code);
+  });
+
+  it('an email change is recorded as user.email.change_request, user.email.change (WARNING) and user.email.change_cancel, with no address', async () => {
+    const user = await createTestUser({ isEmailVerified: true });
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
+      userId: user.public_id,
+    });
+    await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, 'email_code');
+    const askFor = (email: string) =>
+      injectAuthenticated(application, {
+        method: 'POST',
+        url: testApiPath('/auth/me/email-change'),
+        token,
+        payload: { email },
+      });
+
+    const cancelledEmail = 'audit-change-cancelled@example.com';
+    const cancelledCode = captureNextVerificationCode(cancelledEmail);
+    expect((await askFor(cancelledEmail)).statusCode).toBe(200);
+    await cancelledCode;
+    const cancelled = await injectAuthenticated(application, {
+      method: 'DELETE',
+      url: testApiPath('/auth/me/email-change'),
+      token,
+    });
+    expect(cancelled.statusCode).toBe(204);
+    // Past the 60 s wait between asks.
+    await getOperatorDatabase()
+      .update(verification_tokens)
+      .set({ created_at: new Date(Date.now() - 61_000) })
+      .where(eq(verification_tokens.user_id, user.id));
+
+    const newEmail = 'audit-change-moved@example.com';
+    const codePromise = captureNextVerificationCode(newEmail);
+    expect((await askFor(newEmail)).statusCode).toBe(200);
+    const confirmed = await injectAuthenticated(application, {
+      method: 'POST',
+      url: testApiPath('/auth/me/email-change/confirm'),
+      token,
+      payload: { code: await codePromise },
+    });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+
+    expect((await drainAuditOutbox()).permanentlyFailed).toBe(0);
+
+    expect(await auditLogRows('user.email.change_request')).toHaveLength(2);
+    const changed = await auditLogRows('user.email.change');
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toMatchObject({
+      actor_user_id: user.id,
+      resource_type: 'user',
+      severity: 'WARNING',
+    });
+    expect(await auditLogRows('user.email.change_cancel')).toHaveLength(1);
+    const serializedRows = JSON.stringify([
+      ...(await auditLogRows('user.email.change_request')),
+      ...changed,
+      ...(await auditLogRows('user.email.change_cancel')),
+    ]);
+    for (const address of [user.email, cancelledEmail, newEmail]) {
+      expect(serializedRows).not.toContain(address);
+    }
   });
 
   it('an API key denied a scope is recorded as auth.permission.denied, attributed to the key', async () => {

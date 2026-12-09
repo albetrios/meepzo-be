@@ -33,7 +33,10 @@ import type { AuthMethodService } from '@/domains/auth/sub-domains/auth-method/a
 import type { OrganizationSettingsService } from '@/domains/tenancy/sub-domains/organization/organization-settings/organization-settings.service.js';
 import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import type { MfaService } from '@/domains/auth/sub-domains/auth-mfa/auth-mfa.service.js';
-import type { VerificationTokenRepository } from './verification-token/verification-token.repository.js';
+import type {
+  VerificationTokenRepository,
+  VerificationTokenType,
+} from './verification-token/verification-token.repository.js';
 import {
   AUTH_METHOD_TYPE,
   VERIFICATION_TOKEN_TYPE,
@@ -136,11 +139,54 @@ async function remainingSeconds(options: {
 /** Thrown inside the sign-in transaction when no live code matched; classified after the rollback. */
 class EmailCodeNotRedeemed extends Error {}
 
-/** `401 code_used_up` — this code had its {@link VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS} tries (AT8). */
-function codeUsedUpError(): UnauthorizedError {
+/**
+ * `401 code_used_up` — this code had its {@link VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS} tries (AT8).
+ *
+ * @remarks
+ * - **Notes:** exported for the email-change confirm (change-sign-in EM6), which refuses a 6th try
+ *   exactly like the step-up does, before any database work.
+ */
+export function codeUsedUpError(): UnauthorizedError {
   return new UnauthorizedError('errors:emailCodeUsedUp').withReason(
     EMAIL_CODE_FAILURE_REASON.CODE_USED_UP,
   );
+}
+
+/**
+ * The refusal for a six-digit code a signed-in person sent that the consume did not redeem — one
+ * helper for the step-up (`POST /auth/step-up`) and the email-change confirm (change-sign-in EM6).
+ *
+ * @remarks
+ * - **Algorithm:** reads the person's newest token of `tokenType`: unused and past `expires_at` →
+ *   `401 code_expired`; else `401 code_used_up` on the budget's last try; else `401 code_wrong`
+ *   with `tries_left` (the budget minus `attempts`, the tries already counted).
+ * - **Failure modes:** returns the error, never throws it; a database error on the read propagates.
+ * - **Side effects:** one read of `auth.verification_tokens` (the caller's database context).
+ * - **Notes:** no day counter — that limit is the public sign-in's. "Nothing pending" (never asked,
+ *   cancelled, or an email-change token no code can match) answers `code_wrong` like a wrong code.
+ */
+export async function classifySignedInCodeNotRedeemed({
+  verificationTokenRepository,
+  userId,
+  tokenType,
+  attempts,
+}: {
+  verificationTokenRepository: Pick<VerificationTokenRepository, 'findNewestForUser'>;
+  userId: number;
+  tokenType: VerificationTokenType;
+  attempts: number;
+}): Promise<Error> {
+  const newest = await verificationTokenRepository.findNewestForUser(userId, tokenType);
+  if (newest && newest.used_at === null && newest.expires_at.getTime() <= Date.now()) {
+    return new UnauthorizedError('errors:emailCodeExpired').withReason(
+      EMAIL_CODE_FAILURE_REASON.CODE_EXPIRED,
+    );
+  }
+  const triesLeft = VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS - attempts;
+  if (triesLeft <= 0) return codeUsedUpError();
+  return new UnauthorizedError('errors:emailCodeWrong')
+    .withReason(EMAIL_CODE_FAILURE_REASON.CODE_WRONG)
+    .withFields({ tries_left: triesLeft });
 }
 
 /**
@@ -732,35 +778,15 @@ export class EmailLoginService {
       }),
     );
     if (!record) {
-      throw await this.classifyStepUpNotRedeemed({ userId: user.id, attempts });
+      throw await classifySignedInCodeNotRedeemed({
+        verificationTokenRepository: this.verificationTokenRepository,
+        userId: user.id,
+        tokenType: EMAIL_CODE_TOKEN_TYPE,
+        attempts,
+      });
     }
     await this.verificationTokenRepository.invalidateAllForUser(user.id, EMAIL_CODE_TOKEN_TYPE);
     // Clear the step-up attempt counter so a later legitimate step-up is not pre-throttled.
     await this.clearRedisKeys([attemptKey]);
-  }
-
-  /**
-   * The step-up's refusal for a code the consume did not redeem: `code_expired` when this user's
-   * newest code is unused and past `expires_at`, else `code_used_up` on the budget's last try, else
-   * `code_wrong` with the tries left (no day counter — that limit is the public sign-in's).
-   */
-  private async classifyStepUpNotRedeemed(options: {
-    userId: number;
-    attempts: number;
-  }): Promise<Error> {
-    const newest = await this.verificationTokenRepository.findNewestForUser(
-      options.userId,
-      EMAIL_CODE_TOKEN_TYPE,
-    );
-    if (newest && newest.used_at === null && newest.expires_at.getTime() <= Date.now()) {
-      return new UnauthorizedError('errors:emailCodeExpired').withReason(
-        EMAIL_CODE_FAILURE_REASON.CODE_EXPIRED,
-      );
-    }
-    const triesLeft = VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS - options.attempts;
-    if (triesLeft <= 0) return codeUsedUpError();
-    return new UnauthorizedError('errors:emailCodeWrong')
-      .withReason(EMAIL_CODE_FAILURE_REASON.CODE_WRONG)
-      .withFields({ tries_left: triesLeft });
   }
 }

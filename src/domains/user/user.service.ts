@@ -475,6 +475,36 @@ export class UserService {
   }
 
   /**
+   * Moves the person's sign-in address and marks it verified (change-sign-in EM7).
+   *
+   * @remarks
+   * - **Algorithm:** one owner-scoped UPDATE of `email`, `email_hash` and `is_email_verified`. Called
+   *   inside the email-change confirm's unit of work, the context joins that transaction (the user
+   *   scope reuses a pinned handle), so the write commits or rolls back with the consumed code.
+   * - **Failure modes:** `NotFoundError('User')` when the row is gone; a live account already on
+   *   `email` raises the Postgres unique violation of `idx_users_email_unique` (the caller maps it
+   *   to `409`).
+   * - **Side effects:** writes the person's own `auth.users` row (the `users_self_or_admin_access`
+   *   WITH CHECK); the row's trigger refreshes the person's member display names.
+   * - **Notes:** the caller proved the new address (the emailed code) and checked it is free and
+   *   off the global-admin list; this method only writes.
+   */
+  async updateEmail({
+    public_id,
+    email,
+  }: {
+    public_id: string;
+    email: string;
+  }): Promise<UserAuthRecord> {
+    const user = await withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId: public_id }),
+      callback: () => this.repository.updateEmail(public_id, email),
+    });
+    if (!user) throw new NotFoundError('User');
+    return user;
+  }
+
+  /**
    * Resolves a user's public id to the internal id, joining the caller's database context.
    *
    * @remarks

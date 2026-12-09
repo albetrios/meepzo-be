@@ -22,6 +22,8 @@ import {
   AppleFormCallbackDto,
   authMethodPublicIdParamsDto,
   CreateAuthMethodDto,
+  EmailChangeConfirmDto,
+  EmailChangeRequestDto,
   EmailConfirmDto,
   EmailLoginDto,
   EmailSendCodeDto,
@@ -48,7 +50,7 @@ import {
 import { trustedDeviceIdParamsDto } from './sub-domains/auth-trusted-device/auth-trusted-device.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
-/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, OAuth, MFA, WebAuthn, sessions, trusted devices, and auth-method management. */
+/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, email change, OAuth, MFA, WebAuthn, sessions, trusted devices, and auth-method management. */
 export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   const controller = createAuthController(app.authDomain);
   const zodApplication = app.withTypeProvider<ZodTypeProvider>();
@@ -571,6 +573,63 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       },
     },
     controller.revokeAllSessions,
+  );
+  // change-sign-in routes 13–15 (§ 5, EM1): under /auth/me, not /users/me — the trusted_device
+  // cookie reaches only /api/v1/auth, and the confirm must keep this browser's device (D-F2, D-B6).
+  zodApplication.post(
+    '/me/email-change',
+    {
+      onRequest: [app.authenticate],
+      // Moving the sign-in address hands the account to a mailbox: a strong re-sign-in (K3, D-B4).
+      preHandler: [requireStrongRecentStepUpPreHandler],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Ask to change my email',
+        description:
+          'Starts moving the signed-in person’s sign-in address to email (trimmed and lower-cased): a 6-digit code goes to the new address, valid for 15 minutes; confirm it with POST /auth/me/email-change/confirm. A new request ends the earlier one. Answers { email_change_requested, new_email, expires_at, resend_after_seconds } — the same answer whether or not the address already has an account (that address then gets an "already has an account" email instead of a code, and no code can confirm the change). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. Refusals carry a reason: 400 email_unchanged (the current address), 400 disposable_email, 403 email_change_not_allowed (a platform admin address cannot change), 429 email_change_resend_too_soon (+ retry_after_seconds; under 60 seconds since the last request). 503 when email delivery is not configured.',
+        tags: ['Auth'],
+        body: EmailChangeRequestDto,
+      },
+    },
+    controller.requestEmailChange,
+  );
+  zodApplication.post(
+    '/me/email-change/confirm',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Confirm my email change',
+        description:
+          'Confirms the pending email change with the 6-digit code sent to the new address: the sign-in address becomes the new one, marked verified, and every open sign-in code, confirm link and change of the person ends. Answers { email, is_email_verified }. Then the old address gets a security notice, and every other session and trusted device of the person ends — this session and this browser’s trusted device (its trusted_device cookie) stay. Any of the person’s sessions can confirm; no re-sign-in is needed. A wrong code answers like POST /auth/step-up: 401 code_wrong (+ tries_left; also when nothing is pending), 401 code_expired, 401 code_used_up (5 wrong tries — ask again). 403 email_change_not_allowed when either address is a platform admin address; 409 email_change_address_taken when the address got an account since the request (the change ends).',
+        tags: ['Auth'],
+        body: EmailChangeConfirmDto,
+      },
+    },
+    controller.confirmEmailChange,
+  );
+  zodApplication.delete(
+    '/me/email-change',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Cancel my email change',
+        description:
+          'Ends the signed-in person’s pending email change: its code stops working. Answers 204 whether or not a change was pending.',
+        tags: ['Auth'],
+      },
+    },
+    controller.cancelEmailChange,
   );
   zodApplication.post(
     '/me/mfa/verify',

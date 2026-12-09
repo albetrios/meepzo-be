@@ -30,7 +30,11 @@ answer is unchanged, D29); its random `token` is the handle its jobs carry.
   taken in the same `INSERT` from the contact repository's `ARRAY(SELECT …)`), `lockByToken` (`FOR
   UPDATE`, the piece's first statement — whether a snapshot is held, never the array),
   `pickSelectedContacts` (a delete piece's next snapshot ids after the cursor's id, with their public
-  ids), `commitPiece`, `markFailed`, `listStalled` (retention handle, the database clock);
+  ids — it unnests the whole snapshot per piece, O(N²/100) over a full chain, bounded by the cap; by
+  array position or a child table if the cap grows), `commitPiece` (the last piece's `done` clears
+  the snapshot), `markFailed` (clears the snapshot; `requireNeverStarted` guards the duty's
+  never-started fail on no cursor and nothing done), `listStalled` (retention handle, the database
+  clock; flags a delete past its start deadline);
   `createWorkerContactBulkActionRepository` / `createRetentionContactBulkActionRepository`
 - `contact-bulk-action.types.ts` — the statuses, the 2-minute resume cutoff, the selection's shape
   (`ContactSelection`: the named ids, or the request's `filter` as sent — the wire shape, snake_case,
@@ -69,6 +73,16 @@ answer is unchanged, D29); its random `token` is the handle its jobs carry.
   repeats an id, and the chain ends at the snapshot's end — never past it or the cap. A delete without
   its row or its snapshot (one in flight before the migration) erases nobody and fails (fail closed;
   the owner deletes again). The tag and pause actions keep their pieces of 500 and today's rules.
+- The snapshot lives only while the row runs: the statement that ends it `done` (the last piece) or
+  `failed` sets `selected_contact_ids` to `NULL`. A stray piece of a finished row stops on the status
+  check before it would read the snapshot.
+- A delete that never started — no cursor, nothing done — and began more than
+  `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` (15 minutes) ago is failed by the resume duty, never
+  re-queued: its owner either got the error (flag off — and the route's own `failed` write failed
+  too) or the queue was down that long; starting it then could erase up to 100,000 contacts the
+  owner was told were not erased. The fail is guarded on no cursor and nothing done, so a piece
+  that commits first keeps the row running. 15 minutes is well past the 2-minute resume cutoff, so a
+  lost first add with the flag on is still re-added on the next round.
 
 ## Lifecycle
 
@@ -78,6 +92,7 @@ stateDiagram-v2
   running --> running: a piece commits (cursor, done_count, last_piece_at)
   running --> done: the last piece
   running --> failed: resume duty, organization no longer active (K12)
+  running --> failed: resume duty, a delete not started within 15 minutes (AU-D34)
   running --> failed: a piece, the stored filter no longer reads (feat-audience CBC3) or a delete has no snapshot (AU-D34)
   running --> failed: the bulk-deletions route, its first piece not queued with the flag off (AU-D34)
   done --> [*]: clean-up 90 days after finished_at (WC-23, R16)
@@ -90,8 +105,11 @@ None. Audit: route 21's `app.contact.bulk_action`, the bulk erase's one `app.con
 (WARNING — the account, `matched_count`, `selection`; CB8), both the parent controller's. Log lines:
 `app.contact.bulk_action.enqueue_failed` (the route's first add refused with `RESUME_SWEEPS_ENABLED`
 — the row waits for the resume duty; with the flag off a delete's row ends `failed` and the route
-answers the error), `app.contact.bulk_action.resume_failed`,
-`app.contact.bulk_action.failed_organization_inactive`, `app.contact.bulk_action.filter_unreadable`
+answers the error, and the line is written only when that `failed` write fails too — with both error
+names, the row left `running`), `app.contact.bulk_action.resume_failed`,
+`app.contact.bulk_action.failed_organization_inactive`, `app.contact.bulk_action.failed_never_started`
+(warn — a delete past its start deadline ended `failed`, nobody erased),
+`app.contact.bulk_action.filter_unreadable`
 (a piece found its stored filter unreadable — the row ended `failed`),
 `app.contact.bulk_action.snapshot_missing` (a delete piece found no snapshot — the row ended
 `failed`, nobody erased).
@@ -103,11 +121,16 @@ answers the error), `app.contact.bulk_action.resume_failed`,
   `RESUME_SWEEPS_ENABLED`; with it off the dead letter keeps the chain's place).
 - A soft-deleted organization's rows are never listed (its scope can no longer see them); they go
   with its hard delete.
+- A queue outage or backlog longer than 15 minutes before a delete's first piece runs ends that
+  delete `failed` (the start deadline — fail closed): nobody is erased and the owner deletes again.
 
 ## Policy constants
 
 - `CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS` (120) — how old a running action's last piece may be.
+- `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` (900, `contact.constants.ts`) — how long a delete may
+  wait for its first piece before the resume duty fails it instead of starting it.
 - `CONTACT_BULK_DELETE_PIECE_SIZE` (100, `contact.constants.ts`) — a delete's piece;
   `CONTACT_BULK_ACTION_PIECE_SIZE` (500) — a tag or pause piece.
 - `CONTACT_BULK_ACTION_MATCH_MAX_COUNT` (100,000, `contact.constants.ts`) — the most a selection may
-  match, and the most ids a delete's snapshot holds (`chk_contact_bulk_actions_selected_contact_ids`).
+  match, and the most ids a delete's snapshot holds (`chk_contact_bulk_actions_selected_contact_ids`;
+  raising it needs a migration that replaces that CHECK).

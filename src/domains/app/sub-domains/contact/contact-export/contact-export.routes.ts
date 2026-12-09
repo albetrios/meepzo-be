@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
-  EXPENSIVE_AUTHED_RATE_LIMIT,
+  EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
   MODERATE_AUTHED_RATE_LIMIT,
 } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
@@ -28,8 +28,11 @@ const CONTACT_EXPORT_OBJECT = `id (cexp_…), channel_account_id, status (pendin
  * @remarks
  * Gates (1.D.4): `contact:export` on both (Owner and Admin), and the requester only — another
  * member's export answers `404`. RC-7 needs `X-Idempotency-Key` (`idempotencyRequired`). Both are
- * plan-open as `CONTACT` (CE11) and carry the GDPR export's presets: `EXPENSIVE_AUTHED_RATE_LIMIT`
- * on RC-7, `MODERATE_AUTHED_RATE_LIMIT` on RC-8 (it mints links).
+ * plan-open as `CONTACT` (CE11). RC-7 carries the GDPR export's expensive budget keyed per
+ * organization + actor (`EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT`: its rate limit runs
+ * before the controller's `401`, so an API key keyed by IP would share one bucket with every other
+ * tenant's integration behind that address — audit #14); RC-8 `MODERATE_AUTHED_RATE_LIMIT` (it
+ * mints links).
  */
 export function contactExportRoutes(service: ContactExportService): FastifyPluginAsync {
   const controller = createContactExportController(service);
@@ -43,7 +46,7 @@ export function contactExportRoutes(service: ContactExportService): FastifyPlugi
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_EXPORT)],
         config: {
           idempotencyRequired: true,
-          ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+          ...EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
         },
         schema: {

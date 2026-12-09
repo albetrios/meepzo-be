@@ -129,7 +129,7 @@
     "conditionsPropertyOperator": "This operator, or the values sent with it, do not fit the property's type",
     "contactPropertyKey": "Use a lowercase letter, then up to 39 lowercase letters, digits or underscores",
     "contactPropertyKeyReserved": "This key is a fixed column of the contacts export. Choose another one.",
-    "contactPropertyKeySecret": "This key reads like a secret, such as a password, a token or an API key. Choose another one.",
+    "contactPropertyKeySecret": "This key reads like a secret, such as a password, a token or an API key, or is one of download_url, upload_url, file_url, thumbnail_url and recovery_codes. Choose another one.",
     "contactPropertyOptions": "Send 1 to 50 options for a one-of property, and none for the other types",
     "contactPropertyOptionValue": "Use 1 to 40 lowercase letters, digits or underscores",
     "contactPropertyOptionLabelOnce": "Give each option a different name",

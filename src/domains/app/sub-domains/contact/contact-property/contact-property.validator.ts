@@ -143,9 +143,10 @@ export function validateListContactPropertiesQuery(data: unknown): {
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on a key outside its pattern, a reserved one or one that
- * reads as a secret (`api_key`, `session_id`, … — AU-D36), a label empty or over 50 characters after
- * trim, an unknown type, options missing for `one_of` or sent for another type, outside 1–50, a
- * value outside its pattern, a repeated value or label, or an unknown field.
+ * reads as a secret — an exact name the idempotency cache refuses (`file_url`, `download_url`, …) or
+ * one holding a secret fragment (`api_key`, `session_id`, …; AU-D36), a label empty or over 50
+ * characters after trim, an unknown type, options missing for `one_of` or sent for another type,
+ * outside 1–50, a value outside its pattern, a repeated value or label, or an unknown field.
  */
 export function validateCreateContactPropertyBody(data: unknown): ContactPropertyCreateInput {
   const parsed = parseWithSchema({ schema: createContactPropertyBodyDto, data });

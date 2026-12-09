@@ -580,11 +580,17 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
       }
       expect(await readContactRow(outsider.id)).toMatchObject({ deleted_at: null });
       expect(await readContactRow(newcomer.id)).toMatchObject({ deleted_at: null });
+      // The last piece ends the row done and clears its snapshot in the same statement.
       expect(await readDeletionRow()).toMatchObject({
         status: 'done',
         done_count: 4,
         cursor: matched[3]!.public_id,
+        selected_contact_ids: null,
       });
+      // A stray piece of the finished chain stops on the status check: nobody erased again.
+      const erasedBeforeStray = erasedContactIds.length;
+      expect(await runPiece(first)).toBeNull();
+      expect(erasedContactIds).toHaveLength(erasedBeforeStray);
     });
 
     it('skips a snapshot contact someone else erased mid-chain, without error, and erases the rest (AU-D34)', async () => {
@@ -613,6 +619,7 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
         status: 'done',
         done_count: 3,
         cursor: named[3]!.public_id,
+        selected_contact_ids: null,
       });
     });
 

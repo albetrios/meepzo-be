@@ -1,5 +1,5 @@
 import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -48,7 +48,8 @@ export interface ContactBulkActionSelectedContact {
  *   `FOR UPDATE` first, so two jobs of one action (a stalled one and its resume) take turns and the
  *   second reads the first's committed cursor. The scan is one keyset read by id across
  *   organizations, the cutoff from the database clock (K13). A delete's piece reads the next ids of
- *   its row's sorted snapshot after the cursor's id — never the whole array into the process.
+ *   its row's sorted snapshot after the cursor's id — never the whole array into the process; the
+ *   snapshot is cleared (`NULL`) in the statement that ends the row `done` or `failed`.
  * - **Failure modes:** none of its own; a CHECK violation would be a caller's bug.
  * - **Side effects:** writes `app.contact_bulk_actions` only; the scan joins
  *   `tenancy.organizations` and `app.channel_accounts` for their public ids and state, the
@@ -154,6 +155,15 @@ export class ContactBulkActionRepository {
    * id, so an id whose row is gone answers `null`. Only ids: the caller locks the live ones. The
    * snapshot is sorted and the cursor moves past every picked id, so a retried or resumed piece
    * neither skips nor repeats one, and an empty answer is the snapshot's end.
+   *
+   * @remarks
+   * Notes (cost): each call unnests the row's whole snapshot — up to
+   * `CONTACT_BULK_ACTION_MATCH_MAX_COUNT` (100,000) ids, about 800 KB of `bigint` detoasted — to
+   * keep the next `limit` (100) after the cursor, so a full chain of 1,000 pieces reads the array
+   * 1,000 times: O(N²/100) ids over the chain. Bounded by the cap and accepted at it (one piece's
+   * unnest is far cheaper than its 100 erasures). If the cap grows, read by array position instead
+   * (`array_position` of the cursor's id, then a slice of the next `limit`), or move the snapshot to
+   * a child table keyed `(bulk_action_id, contact_id)` and keyset it.
    */
   async pickSelectedContacts({
     organizationId,
@@ -187,7 +197,9 @@ export class ContactBulkActionRepository {
 
   /**
    * A piece's cursor, in the commit of its contacts (CT1): the new cursor, the changed count added,
-   * `last_piece_at` now — and on the last piece `done` with `finished_at`. Guarded on `running`.
+   * `last_piece_at` now — and on the last piece `done` with `finished_at` and a delete's snapshot
+   * cleared (`selected_contact_ids` `NULL` — nothing reads it once the row is not `running`: a stray
+   * piece stops on the status check before it would). Guarded on `running`.
    */
   async commitPiece({
     organizationId,
@@ -208,7 +220,9 @@ export class ContactBulkActionRepository {
         cursor,
         done_count: sql`${contact_bulk_actions.done_count} + ${changedCount}`,
         last_piece_at: sql`now()`,
-        ...(isLastPiece ? { status: 'done' as const, finished_at: sql`now()` } : {}),
+        ...(isLastPiece
+          ? { status: 'done' as const, finished_at: sql`now()`, selected_contact_ids: null }
+          : {}),
       })
       .where(
         and(
@@ -220,27 +234,37 @@ export class ContactBulkActionRepository {
   }
 
   /**
-   * Ends a running action `failed`: the resume duty's, for an organization that is no longer active
-   * (K12); a piece's, for a stored filter that no longer reads or names a gone reference
-   * (feat-audience CBC3) or a delete without its snapshot (AU-D34); and the bulk-deletions route's,
-   * when its first piece could not be queued with `RESUME_SWEEPS_ENABLED` off. Answers whether this
-   * call moved it.
+   * Ends a running action `failed`, a delete's snapshot cleared in the same statement
+   * (`selected_contact_ids` `NULL` — a failed row erases nobody, and a stray piece stops on the
+   * status check before it would read it): the resume duty's, for an organization that is no longer
+   * active (K12) or a delete that never started within `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`
+   * (`requireNeverStarted` — guarded on no cursor and nothing done, so a piece that commits first
+   * keeps the row running); a piece's, for a stored filter that no longer reads or names a gone
+   * reference (feat-audience CBC3) or a delete without its snapshot (AU-D34); and the bulk-deletions
+   * route's, when its first piece could not be queued with `RESUME_SWEEPS_ENABLED` off. Answers
+   * whether this call moved it.
    */
   async markFailed({
     organizationId,
     bulkActionId,
+    requireNeverStarted = false,
   }: {
     organizationId: number;
     bulkActionId: number;
+    /** Fail it only while no piece has committed (no cursor, `done_count` 0). */
+    requireNeverStarted?: boolean;
   }): Promise<boolean> {
     const rows = await this.db()
       .update(contact_bulk_actions)
-      .set({ status: 'failed', finished_at: sql`now()` })
+      .set({ status: 'failed', finished_at: sql`now()`, selected_contact_ids: null })
       .where(
         and(
           eq(contact_bulk_actions.organization_id, organizationId),
           eq(contact_bulk_actions.id, bulkActionId),
           eq(contact_bulk_actions.status, 'running'),
+          ...(requireNeverStarted
+            ? [isNull(contact_bulk_actions.cursor), eq(contact_bulk_actions.done_count, 0)]
+            : []),
         ),
       )
       .returning({ id: contact_bulk_actions.id });
@@ -250,7 +274,9 @@ export class ContactBulkActionRepository {
   /**
    * Running actions whose last piece is older than `resumeAfterSeconds` (CT2,
    * `idx_contact_bulk_actions_running`), of an organization not soft-deleted, keyset by id — read
-   * across organizations on a retention handle, the cutoff on the database clock (K13).
+   * across organizations on a retention handle, the cutoffs on the database clock (K13) — each with
+   * whether it is a delete that never started (no cursor, nothing done) and began more than
+   * `deleteStartDeadlineSeconds` ago: the duty fails that one instead of re-queuing it.
    *
    * @remarks
    * Notes: a soft-deleted organization's rows are left out — its own scope can no longer see them,
@@ -258,10 +284,13 @@ export class ContactBulkActionRepository {
    */
   async listStalled({
     resumeAfterSeconds,
+    deleteStartDeadlineSeconds,
     afterBulkActionId,
     limit,
   }: {
     resumeAfterSeconds: number;
+    /** `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`: how long a delete may wait for its first piece. */
+    deleteStartDeadlineSeconds: number;
     afterBulkActionId: number;
     limit: number;
   }): Promise<ContactBulkActionStalledRow[]> {
@@ -270,7 +299,10 @@ export class ContactBulkActionRepository {
         SELECT b.id, b.organization_id, o.public_id AS organization_public_id,
           ${ORGANIZATION_ACTIVE_CONDITION} AS organization_is_active,
           a.public_id AS channel_account_public_id, b.token, b.action, b.tag, b.selection,
-          b.actor_user_public_id, b.cursor
+          b.actor_user_public_id, b.cursor,
+          (b.action = 'delete' AND b.cursor IS NULL AND b.done_count = 0
+            AND b.started_at < now() - make_interval(secs => ${deleteStartDeadlineSeconds}))
+            AS is_delete_past_start_deadline
         FROM app.contact_bulk_actions b
         JOIN tenancy.organizations o ON o.id = b.organization_id
         JOIN app.channel_accounts a ON a.organization_id = b.organization_id

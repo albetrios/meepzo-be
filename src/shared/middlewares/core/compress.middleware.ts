@@ -62,13 +62,17 @@ const compressMiddlewareInner: FastifyPluginAsync = async (app) => {
   // Cache-control is hardened too: even if a proxy strips the suppression encoding, no
   // cache should retain a secret-bearing body. The detection reuses the same
   // {@link responseBodyContainsSecretFields} matcher that gates idempotency caching
-  // (sec-C/M #12) — one source of truth.
+  // (sec-C/M #12) — one source of truth: a field counts when `isSecretResponseFieldName`
+  // answers true for its name (an exact name or a secret fragment) and it holds a value; a
+  // secret-named field holding `null` does not count (feat-audience AU-D35), so such a body takes
+  // neither the secret `Cache-Control` nor `identity-no-compress`, as the idempotency cache keeps it.
   // Fast-path: a cheap substring pre-scan lets the 95%+ of secret-free responses skip the
   // expensive JSON.parse + recursive walk inside {@link responseBodyContainsSecretFields}.
   //
   // INVARIANT — this list MUST remain a *superset* of every fragment the canonical matcher
   // catches; otherwise a secret-bearing body would skip the no-store/no-compress hardening
-  // (a BREACH / cache-leak regression). It mirrors, as bare (un-quoted) lowercase substrings:
+  // (a BREACH / cache-leak regression). It mirrors, as bare (un-quoted) lowercase substrings, the
+  // two halves of `isSecretResponseFieldName` (idempotency-fingerprint.util.ts):
   //   • SECRET_KEY_FRAGMENTS                  (sensitive-redaction.util.ts — `isSecretKey`; the
   //     personal-data fragments the logs also hide — an email included — are not secrets here,
   //     launch D38, D40)

@@ -125,7 +125,7 @@
       "source": "local",
       "sourceType": "local",
       "skillPath": "agent-os/skills/be-idempotency-guard/SKILL.md",
-      "computedHash": "b14e67824d5bbc0fbdc2102b1433209730e8b789de1f6df9ab1522c2d8e1ce97"
+      "computedHash": "7d8edb41c313443b86f23750c563ebee21ce40d463c90cdd8fb8e044ebe775f4"
     },
     "be-iteration-planning": {
       "source": "local",

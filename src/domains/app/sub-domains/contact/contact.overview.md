@@ -149,7 +149,10 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
 - **The bulk erase (`POST /contacts/bulk-deletions`, feat-audience RC-6, CB3–CB9, AU-D15, AU-D34):**
   the same selection and machinery as route 21 — ids (1–500) or a filter, at most 100,000 matches,
   the same row (action `delete`), job and resume duty — gated `contact:delete` (Owner, Admin) and
-  rate-limited by the expensive preset (`EXPENSIVE_AUTHED_RATE_LIMIT`, as the export, AU-D36). The
+  rate-limited by the expensive budget keyed per organization + actor
+  (`EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT`, 5 per 5 minutes, as the export, AU-D36 — an API
+  key never shares an IP bucket with another tenant's, audit #14; pinned by
+  `contact-routes-rate-limit.policy.unit.test.ts`). The
   request counts the selection and, in the same commit, writes the row — whatever
   `RESUME_SWEEPS_ENABLED` — with its snapshot `selected_contact_ids`: the matched contacts' ids,
   ascending, taken by one `INSERT … ARRAY(SELECT …)` (`bulkSelectionIdArray`). The pieces never read
@@ -159,9 +162,13 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
   and lowers the tag counts once by the summed held tags (`applyTagCountDeltas`, flag on or off).
   So exactly the contacts matched at the click are erased (one who stops matching meanwhile still
   is, one who starts matching or arrives later never is), one erased meanwhile is skipped, a retried
-  or resumed piece erases nobody twice, and the chain ends at the snapshot's end. A row without a
-  snapshot (in flight before migration `20261209170000`) erases nobody and ends `failed`; a first
-  piece that cannot be queued with the flag off ends the row `failed` and answers the error.
+  or resumed piece erases nobody twice, and the chain ends at the snapshot's end; the statement that
+  ends the row `done` or `failed` clears the snapshot. A row without a snapshot (in flight before
+  migration `20261209170000`) erases nobody and ends `failed`; a first piece that cannot be queued
+  with the flag off ends the row `failed` and answers the add's error (should that `failed` write
+  fail too, it is logged `app.contact.bulk_action.enqueue_failed` and the row is left `running`
+  with no cursor); the resume duty fails — never starts — a delete that has not started within
+  `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` (15 minutes).
   Answers `{ action: 'delete', matched_count, is_queued: true }`; one audit entry.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
   (`404 channel_account_not_found`), then one statement: each tag's `app.contact_tag_counts` row plus

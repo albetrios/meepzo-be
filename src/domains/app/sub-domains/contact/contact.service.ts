@@ -1091,8 +1091,12 @@ export class ContactService {
    * A row-backed action's first piece, queued under its row's token after the row's commit (CT1):
    * with `RESUME_SWEEPS_ENABLED` an add error is logged — the row is the outbox and the resume duty
    * adds the piece within about 2 minutes (CT2); with the flag off (a delete — feat-audience AU-D34)
-   * no duty would, so the row ends `failed` in a unit of its own — nobody was erased — and the error
-   * propagates: the owner presses again, and the row never starts later.
+   * no duty would, so the row ends `failed` in a unit of its own — nobody was erased — and the add's
+   * error propagates: the owner presses again, and the row never starts later. Should that `failed`
+   * write fail too, it is logged (`app.contact.bulk_action.enqueue_failed`, both error names) and
+   * the add's error still propagates; the row stays `running` with no cursor, and the resume duty —
+   * once the flag is on — fails it past `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` instead of
+   * starting it.
    */
   private async enqueueFirstRowBackedPiece({
     queue,
@@ -1111,10 +1115,24 @@ export class ContactService {
       await queue.enqueueContactBulkAction(jobInput);
     } catch (error) {
       if (!env.RESUME_SWEEPS_ENABLED) {
-        await withAppDatabaseContext({
-          scope,
-          callback: () => this.bulkActionRepository.markFailed({ organizationId, bulkActionId }),
-        });
+        try {
+          await withAppDatabaseContext({
+            scope,
+            callback: () => this.bulkActionRepository.markFailed({ organizationId, bulkActionId }),
+          });
+        } catch (markFailedError) {
+          // The row stays `running` with no cursor: the resume duty fails it once it is past
+          // CONTACT_BULK_DELETE_START_DEADLINE_SECONDS, never starts it. The owner gets the add's
+          // error, not this one.
+          logger.warn(
+            {
+              organizationPublicId: scope.organizationPublicId,
+              error_name: (error as Error | null)?.name,
+              mark_failed_error_name: (markFailedError as Error | null)?.name,
+            },
+            'app.contact.bulk_action.enqueue_failed',
+          );
+        }
         throw error;
       }
       logger.warn(

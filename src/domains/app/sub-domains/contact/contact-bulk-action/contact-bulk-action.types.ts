@@ -8,7 +8,8 @@ export type ContactBulkActionStatus = (typeof CONTACT_BULK_ACTION_STATUSES)[numb
 
 /**
  * How long a running action's last piece may be old before the resume duty re-enqueues it (CT2):
- * 2 minutes.
+ * 2 minutes — except a delete that never started past `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS`
+ * (15 minutes, `contact.constants.ts`), which the duty fails instead (feat-audience AU-D34).
  */
 export const CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS = 120;
 
@@ -39,4 +40,10 @@ export interface ContactBulkActionStalledRow {
   selection: ContactBulkActionSelection;
   actor_user_public_id: string | null;
   cursor: string | null;
+  /**
+   * True for a `delete` that never started — no cursor, nothing done — and began more than
+   * `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` ago: the duty fails it instead of re-queuing it
+   * (feat-audience AU-D34), on the database clock.
+   */
+  is_delete_past_start_deadline: boolean;
 }

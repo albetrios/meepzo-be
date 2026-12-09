@@ -25,7 +25,9 @@ shared `instagram-database-tasks` queue (AU-A20); the hourly app table clean-up 
   the object key prefix, the content type and byte-order mark, and the fixed CSV columns (the contact property
   module's reserved keys, CP2)
 - `contact-export.routes.ts` / `.controller.ts` — RC-7 and RC-8: `contact:export` (Owner, Admin), a signed-in user
-  (an API key answers `401`), plan-open as `CONTACT`, the GDPR export's rate-limit presets; audit
+  (an API key answers `401`), plan-open as `CONTACT`, the GDPR export's expensive budget on RC-7 keyed per
+  organization + actor (`EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT` — it counts before the `401`, so an
+  API key never shares an IP bucket with another tenant's, audit #14) and `MODERATE_AUTHED_RATE_LIMIT` on RC-8; audit
   `app.contact_export.create` (a new export) and `app.contact_export.url_minted` (every minted link)
 - `contact-export.service.ts` — `requestExport`, `getExport` (the re-queue, the link) and `buildExport` (claim →
   pages → CSV → one upload → complete)

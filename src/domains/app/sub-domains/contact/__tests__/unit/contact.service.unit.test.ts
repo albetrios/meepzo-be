@@ -16,6 +16,7 @@ import type {
   ContactRow,
 } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { ContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
 import type {
   ContactAudienceFilterPort,
   ContactAutomationFilterResolver,
@@ -167,6 +168,7 @@ describe('ContactService', () => {
     updateOwnerFields: ReturnType<typeof vi.fn>;
     applyTagCountDeltas: ReturnType<typeof vi.fn>;
     countBulkSelection: ReturnType<typeof vi.fn>;
+    bulkSelectionIdArray: ReturnType<typeof vi.fn>;
     readDatabaseNow: ReturnType<typeof vi.fn>;
     listTagCounts: ReturnType<typeof vi.fn>;
   };
@@ -204,6 +206,8 @@ describe('ContactService', () => {
       updateOwnerFields: vi.fn(),
       applyTagCountDeltas: vi.fn(),
       countBulkSelection: vi.fn(async () => 12),
+      // A delete's snapshot expression (an opaque marker — the bulk action repository is spied).
+      bulkSelectionIdArray: vi.fn(() => ({ snapshot: 'from the repository' })),
       readDatabaseNow: vi.fn(async () => '2026-12-09T08:00:00.000000+00:00'),
       listTagCounts: vi.fn(async () => [{ tag: 'vip', contact_count: 2 }]),
     };
@@ -628,6 +632,65 @@ describe('ContactService', () => {
       const error = await service.startBulkAction({ caller, input }).catch((caught) => caught);
 
       expect((error as NotFoundError).reason).toBe('channel_account_not_found');
+    });
+
+    describe('a bulk delete whose first piece cannot be queued (flag off, feat-audience AU-D34)', () => {
+      let insertSpy: ReturnType<typeof vi.spyOn>;
+      let markFailedSpy: ReturnType<typeof vi.spyOn>;
+      const deleteInput = { ...input, action: 'delete' as const, tag: null };
+
+      beforeEach(() => {
+        insertSpy = vi
+          .spyOn(ContactBulkActionRepository.prototype, 'insert')
+          .mockResolvedValue({ id: 9, selectedContactCount: 12 });
+        markFailedSpy = vi.spyOn(ContactBulkActionRepository.prototype, 'markFailed');
+      });
+      afterEach(() => {
+        insertSpy.mockRestore();
+        markFailedSpy.mockRestore();
+      });
+
+      it('rethrows the add error and logs app.contact.bulk_action.enqueue_failed with both error names when the failed write throws too', async () => {
+        const enqueueError = new Error('redis down');
+        enqueueError.name = 'QueueAddError';
+        const markFailedError = new Error('connection terminated');
+        markFailedError.name = 'DatabaseWriteError';
+        bulkActionQueue?.enqueueContactBulkAction.mockRejectedValue(enqueueError);
+        markFailedSpy.mockRejectedValue(markFailedError);
+
+        const error = await service
+          .startBulkAction({ caller, input: deleteInput })
+          .catch((caught) => caught);
+
+        // The owner gets the add's error — never the failed write's.
+        expect(error).toBe(enqueueError);
+        expect(markFailedSpy).toHaveBeenCalledWith({ organizationId: 7, bulkActionId: 9 });
+        expect(loggerWarn).toHaveBeenCalledWith(
+          {
+            organizationPublicId: ORGANIZATION_PUBLIC_ID,
+            error_name: 'QueueAddError',
+            mark_failed_error_name: 'DatabaseWriteError',
+          },
+          'app.contact.bulk_action.enqueue_failed',
+        );
+      });
+
+      it('rethrows the add error without a log line when the row ends failed', async () => {
+        const enqueueError = new Error('redis down');
+        bulkActionQueue?.enqueueContactBulkAction.mockRejectedValue(enqueueError);
+        markFailedSpy.mockResolvedValue(true);
+
+        const error = await service
+          .startBulkAction({ caller, input: deleteInput })
+          .catch((caught) => caught);
+
+        expect(error).toBe(enqueueError);
+        expect(markFailedSpy).toHaveBeenCalledWith({ organizationId: 7, bulkActionId: 9 });
+        expect(loggerWarn).not.toHaveBeenCalledWith(
+          expect.anything(),
+          'app.contact.bulk_action.enqueue_failed',
+        );
+      });
     });
   });
 

@@ -40,7 +40,9 @@ import {
  *   piece moves `cursor`, `done_count` and `last_piece_at` in the commit of its contacts, the last
  *   piece sets `done` with `finished_at`; the resume duty re-enqueues a `running` row whose last
  *   piece is older than 2 minutes, and marks the row `failed` when its organization is suspended
- *   or being erased (K12).
+ *   or being erased (K12), or when it is a delete that never started (no cursor, nothing done)
+ *   within `CONTACT_BULK_DELETE_START_DEADLINE_SECONDS` (15 minutes). Ending a row `done` or
+ *   `failed` clears its snapshot (`selected_contact_ids` `NULL`) in the same statement.
  * - **Keys:** `token` (the random handle its jobs carry — no bigserial in a job) is unique; the
  *   account is `(organization_id, channel_account_id)` `CASCADE`, as is the organization. No
  *   public id: never returned (D29 kept the route's answer).
@@ -69,8 +71,9 @@ export const contact_bulk_actions = appSchema
       /**
        * A delete's snapshot (feat-audience AU-D34): the internal ids of the live contacts the
        * selection matched at the click, ascending, at most {@link CONTACT_BULK_ACTION_MATCH_MAX_COUNT}
-       * — the only contacts its pieces erase. `null` for the tag and pause actions, and for a delete
-       * written before migration `20261209170000` (its pieces then fail it, erasing nobody).
+       * — the only contacts its pieces erase. `null` for the tag and pause actions, for a delete
+       * written before migration `20261209170000` (its pieces then fail it, erasing nobody), and once
+       * a delete ends `done` or `failed` (cleared by the statement that ends it).
        */
       selected_contact_ids: bigint('selected_contact_ids', { mode: 'number' }).array(),
       /** The acting user (the pause names her); `null` when none. */

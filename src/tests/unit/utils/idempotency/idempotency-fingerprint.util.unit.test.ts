@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildIdempotencyRequestFingerprint,
+  IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES,
   isIdempotencyRouteExcluded,
+  isSecretResponseFieldName,
   responseBodyContainsSecretFields,
 } from '@/shared/utils/idempotency/idempotency-fingerprint.util.js';
 
@@ -101,6 +103,51 @@ describe('isIdempotencyRouteExcluded', () => {
     expect(isIdempotencyRouteExcluded('/api/v1/tenancy/organizations')).toBe(false);
     expect(isIdempotencyRouteExcluded('/api/v1/tenancy/organization/memberships')).toBe(false);
     expect(isIdempotencyRouteExcluded('/api/v1/billing/subscriptions')).toBe(false);
+  });
+});
+
+// feat-audience AU-D36: the one name rule the response cache and the contact property key share.
+describe('isSecretResponseFieldName', () => {
+  it('answers true for every exact name, including those that hold no secret fragment', () => {
+    for (const name of IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+    for (const name of [
+      'download_url',
+      'upload_url',
+      'file_url',
+      'thumbnail_url',
+      'recovery_codes',
+    ]) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+  });
+
+  it('answers true for a name holding a secret fragment, in any case', () => {
+    for (const name of [
+      'api_key',
+      'session_id',
+      'coupon_secret',
+      'discount_token',
+      'Client_Secret',
+    ]) {
+      expect(isSecretResponseFieldName(name)).toBe(true);
+    }
+  });
+
+  it('matches the exact names exactly: a near miss without a fragment is not a secret', () => {
+    for (const name of ['file_urls', 'download', 'upload', 'thumbnail', 'recovery_code']) {
+      expect(isSecretResponseFieldName(name)).toBe(false);
+    }
+    expect(isSecretResponseFieldName('discount_code')).toBe(false);
+  });
+
+  it('is the rule the body walk applies to every key, nested ones included', () => {
+    const body = (name: string): string =>
+      JSON.stringify({ data: { id: 'con_1', properties: { [name]: 'value' } } });
+    for (const name of ['file_url', 'download_url', 'api_key', 'file_urls', 'download']) {
+      expect(responseBodyContainsSecretFields(body(name))).toBe(isSecretResponseFieldName(name));
+    }
   });
 });
 

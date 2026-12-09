@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ValidationError } from '@/shared/errors/index.js';
+import englishErrors from '@/shared/locales/en/errors.json' with { type: 'json' };
+import spanishErrors from '@/shared/locales/es/errors.json' with { type: 'json' };
+import { IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES } from '@/shared/utils/idempotency/idempotency-fingerprint.util.js';
+import { isSecretKey } from '@/shared/utils/security/sensitive-redaction.util.js';
 import {
   CONTACT_PROPERTY_OPTIONS_MAX_COUNT,
   CONTACT_PROPERTY_RESERVED_KEYS,
@@ -46,7 +50,8 @@ function createBody(overrides: Record<string, unknown> = {}): Record<string, unk
 
 /**
  * The contact property's parsing and value check (feat-audience routes-final § 1.B, CP2–CP6, CP9,
- * CPC2): the key's pattern, the reserved export columns and no key that reads as a secret (AU-D36),
+ * CPC2): the key's pattern, the reserved export columns and no key that reads as a secret — an
+ * exact name the idempotency cache refuses or one holding a secret fragment (AU-D36),
  * the label trimmed to 1–50, the five types, the options exactly for `one_of` (1–50, each value and each label once), the strict change
  * body (`key` and `type` fixed), and each type's value rule — the one check the contact `PATCH` and
  * the `property` condition share.
@@ -214,9 +219,18 @@ describe('contact-property validator', () => {
     });
 
     // The key is a JSON key of the contact PATCH answer, which the idempotency cache will not keep
-    // when a key reads as a secret (AU-D36).
+    // when a key reads as a secret — an exact name it refuses (file_url, download_url) or one holding
+    // a secret fragment (AU-D36).
     it('refuses a key that reads as a secret at key with its own message, and takes a near miss (CP2)', () => {
-      for (const key of ['api_key', 'session_id', 'coupon_secret', 'discount_token', 'jwt']) {
+      for (const key of [
+        'api_key',
+        'session_id',
+        'coupon_secret',
+        'discount_token',
+        'jwt',
+        'file_url',
+        'download_url',
+      ]) {
         expect(fieldsOf(() => validateCreateContactPropertyBody(createBody({ key })))).toEqual([
           'key',
         ]);
@@ -229,9 +243,24 @@ describe('contact-property validator', () => {
             })),
         ).toEqual([{ path: 'key', message: 'errors:validation.contactPropertyKeySecret' }]);
       }
-      expect(validateCreateContactPropertyBody(createBody({ key: 'discount_code' })).key).toBe(
-        'discount_code',
+      for (const key of ['discount_code', 'file_urls', 'download']) {
+        expect(validateCreateContactPropertyBody(createBody({ key })).key).toBe(key);
+      }
+    });
+
+    // The message names the exact field names the cache refuses that hold no secret fragment, so a
+    // person told "reads like a secret" for file_url sees why (AU-D36).
+    it('names in its message every exact name the cache refuses that holds no secret fragment (CP2)', () => {
+      const exactNamesOnly = [...IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES].filter(
+        (name) => !isSecretKey(name),
       );
+      expect(exactNamesOnly).toEqual(
+        expect.arrayContaining(['download_url', 'upload_url', 'file_url', 'recovery_codes']),
+      );
+      for (const name of exactNamesOnly) {
+        expect(englishErrors.validation.contactPropertyKeySecret).toContain(name);
+        expect(spanishErrors.validation.contactPropertyKeySecret).toContain(name);
+      }
     });
 
     it('refuses an empty or too-long label and an unknown type (CP3, CP4)', () => {

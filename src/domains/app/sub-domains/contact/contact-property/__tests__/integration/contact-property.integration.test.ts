@@ -47,8 +47,9 @@ interface ContactPropertyAnswer {
 /**
  * RC-1 … RC-5 of the contact properties (feat-audience routes-final § 1.B, ROUTE row R7) over HTTP:
  * add, list (one account, by `created_at, id`), open, change, delete; the key and label (any case)
- * taken in the account, the per-account cap, the reserved keys and no key that reads as a secret
- * (AU-D36), options exactly for `one_of`, the fixed key and type, a stale `expected_updated_at`; an
+ * taken in the account, the per-account cap, the reserved keys and no key that reads as a secret —
+ * an exact name the idempotency cache refuses or one holding a secret fragment (AU-D36), options
+ * exactly for `one_of`, the fixed key and type, a stale `expected_updated_at`; an
  * option removal deleting its values, and a delete taking every value; both refused while a saved segment or a broadcast that is not done or
  * cancelled names the property (or the option); the Viewer's reads and refused writes, idempotency,
  * team-only, and another organization's property or account (404, unchanged). The database, auth,
@@ -290,9 +291,17 @@ describe('Contact property routes (list, add, open, change, delete)', () => {
   });
 
   // A key is a JSON key of the contact PATCH answer, which the idempotency cache will not keep when
-  // a key reads as a secret (AU-D36).
+  // a key reads as a secret — an exact name it refuses (file_url, download_url) or one holding a
+  // secret fragment (AU-D36).
   it('refuses a key that reads as a secret at key, with its own message, and adds nothing (CP2)', async () => {
-    for (const key of ['api_key', 'session_id', 'coupon_secret', 'discount_token']) {
+    for (const key of [
+      'api_key',
+      'session_id',
+      'coupon_secret',
+      'discount_token',
+      'file_url',
+      'download_url',
+    ]) {
       const refused = await create({ payload: { key, label: key, type: 'text' } });
       expect(refused.statusCode, refused.body).toBe(400);
       expect(

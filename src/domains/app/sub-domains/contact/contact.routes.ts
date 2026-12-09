@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
-  EXPENSIVE_AUTHED_RATE_LIMIT,
+  EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
   ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
 } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
@@ -34,7 +34,9 @@ import { CONDITIONS_DESCRIPTION } from '@/domains/app/sub-domains/broadcast/broa
  * Editor — P20); `contact:delete` on 23 and the bulk erase (Owner, Admin — feat-audience AU-D15).
  * Routes 21, 26 and the bulk erase start work, so they need `X-Idempotency-Key`
  * (`idempotencyRequired`); route 20 takes an optional `expected_updated_at`. The writes carry the
- * organization-scoped rate limit; the reads ride the global limiter.
+ * organization-scoped rate limit — the bulk erase its expensive budget, 5 per 5 minutes per
+ * organization + actor (`EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT`); the reads ride the
+ * global limiter.
  */
 export function contactRoutes(service: ContactService): FastifyPluginAsync {
   const controller = createContactController(service);
@@ -117,8 +119,9 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_DELETE)],
         config: {
           idempotencyRequired: true,
-          // Up to 100,000 erasures: the expensive preset, as the export (feat-audience AU-D36).
-          ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
+          // Up to 100,000 erasures: the expensive budget, as the export (feat-audience AU-D36),
+          // keyed per organization + actor so an API key never shares an IP bucket (audit #14).
+          ...EXPENSIVE_ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
         },
         schema: {

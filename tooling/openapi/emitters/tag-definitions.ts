@@ -12,6 +12,8 @@ export function buildTagDefinitions(
     MFA: 'Multi-factor authentication enrollment and verification',
     Token: 'Token refresh and management',
     Session: 'Session management — list and revoke active sessions',
+    'Trusted Device':
+      'Trusted devices — the browsers that skip the 2FA code at sign-in for 30 days: list them and revoke one',
     'Auth Method': 'Manage linked authentication methods (email code, OAuth, MFA)',
     User: 'Current user profile management',
     'User Settings': 'User personal settings (dark mode, language, etc.)',
@@ -69,6 +71,7 @@ export function buildTagDefinitions(
     'MFA',
     'Token',
     'Session',
+    'Trusted Device',
     'Auth Method',
     'User',
     'User Settings',

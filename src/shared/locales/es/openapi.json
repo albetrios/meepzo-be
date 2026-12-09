@@ -17,6 +17,7 @@
     "WebAuthn": "Registro, inicio de sesión y confirmación de identidad con passkey (WebAuthn) — lista, renombra y quita tus passkeys",
     "Token": "Renovación y gestión de tokens",
     "Session": "Gestión de sesiones — listar y revocar sesiones activas",
+    "Trusted Device": "Dispositivos de confianza — los navegadores que omiten el código 2FA al iniciar sesión durante 30 días: listarlos y revocar uno",
     "Auth Method": "Gestionar métodos de autenticación vinculados (código por correo, OAuth, MFA)",
     "User": "Gestión del perfil del usuario actual",
     "User Settings": "Configuración personal del usuario (modo oscuro, idioma, etc.)",

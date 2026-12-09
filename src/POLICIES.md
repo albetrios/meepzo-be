@@ -100,11 +100,11 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 10 live trusted devices per person
 - **Source**: [src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts](src/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.constants.ts)
-- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock.
+- **Rationale**: Bounds the rows and the trusted surface per person (AT17); an 11th revokes the oldest under a per-user advisory lock. Also the `LIMIT` of `GET /auth/me/trusted-devices`, which is not paginated (change-sign-in TD2).
 - **Consequences of change**:
   - Decreasing → people with many browsers lose trust on the oldest sooner.
-  - Increasing → more live trusted cookies per account.
-- **Last reviewed**: 2026-11-24
+  - Increasing → more live trusted cookies per account, and a longer unpaginated list.
+- **Last reviewed**: 2026-12-09
 
 ## WEBAUTHN_CHALLENGE_TTL_SECONDS
 

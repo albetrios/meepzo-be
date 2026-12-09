@@ -17,6 +17,7 @@
     "WebAuthn": "Passkey (WebAuthn) registration, sign-in and re-sign-in — list, rename and remove your passkeys",
     "Token": "Token refresh and management",
     "Session": "Session management — list and revoke active sessions",
+    "Trusted Device": "Trusted devices — the browsers that skip the 2FA code at sign-in for 30 days: list them and revoke one",
     "Auth Method": "Manage linked authentication methods (email code, OAuth, MFA)",
     "User": "Current user profile management",
     "User Settings": "User personal settings (dark mode, language, etc.)",

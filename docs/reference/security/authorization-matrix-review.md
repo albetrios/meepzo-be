@@ -23,13 +23,14 @@ Every protected by-id route (plus the two owner-tier routes) and the authorizati
 
 ---
 
-## `user` — Cross-user (intra-tenant) BOLA (12) → expect 404
+## `user` — Cross-user (intra-tenant) BOLA (13) → expect 404
 
 | Method | Path | verifyNoMutation |
 | --- | --- | --- |
 | DELETE | `/api/v1/auth/me/auth-methods/:auth_method_id` | yes |
 | DELETE | `/api/v1/auth/me/mfa/:mfa_method_id` | yes |
 | DELETE | `/api/v1/auth/me/sessions/:session_id` | yes |
+| DELETE | `/api/v1/auth/me/trusted-devices/:trusted_device_id` | yes |
 | DELETE | `/api/v1/auth/me/webauthn/credentials/:credential_id` | yes |
 | DELETE | `/api/v1/notify/notifications/:notification_id` | yes |
 | DELETE | `/api/v1/uploads/:upload_id` | yes |
@@ -120,7 +121,7 @@ Every modelled route now has a dedicated attacker test, across **7 files** under
 
 | Suite | Models | Coverage |
 | --- | --- | --- |
-| `object-ownership.security.test.ts` | `user` (12) + `organization`/subscription read | cross-user 404 + baselines + `verifyNoMutation`; step-up-gated session/MFA/webauthn/auth-method |
+| `object-ownership.security.test.ts` | `user` (13) + `organization`/subscription read | cross-user 404 + baselines + `verifyNoMutation`; step-up-gated session/trusted-device/MFA/webauthn/auth-method |
 | `cross-organization-resource.security.test.ts` | `organization` reads (11) | cross-organization GET → 404 + same-organization 200 baseline; by-slug scoped separately |
 | `cross-organization-mutation.security.test.ts` | `organization` writes (16) | cross-organization PATCH/DELETE/POST/rotate → 404 (valid bodies + Idempotency-Key); subscriptions via two-organization fixture |
 | `tier-and-grant.security.test.ts` | `tier:owner` (4) + `grant` (1) | non-owner/owner-membership protection; grant-grantability + cross-organization PUT |

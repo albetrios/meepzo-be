@@ -58,8 +58,8 @@ single POST — the browser must run `navigator.credentials.create()` between th
 > without settled 2FA; MFA users step up via an **MFA verification** instead. Anyone with a passkey
 > can step up with it (above).
 >
-> **Enroll vs destructive:** revoking sessions or deleting a passkey / MFA method / auth-method
-> require a **strong** step-up — the 2FA code, a settled passkey, or the email code for a person
+> **Enroll vs destructive:** revoking sessions or a trusted device, or deleting a passkey / MFA
+> method / auth-method, require a **strong** step-up — the 2FA code, a settled passkey, or the email code for a person
 > without settled 2FA (a person with 2FA gets `403 mfa_step_up_required` from `POST /auth/step-up`
 > and confirms with the 2FA code or a passkey instead) — returning `403` `strongStepUpRequired`
 > otherwise. A provisional window (a 2FA factor or a passkey added in the last 72 hours under an
@@ -150,6 +150,14 @@ raw source fields:
   geolocation by DB-IP" (linking to <https://db-ip.com>) on the sessions screen or the legal page.
 - Use `is_current` to badge the active session and to avoid offering "revoke" on it
   (`DELETE /auth/me/sessions/:session_id` refuses the current session with `409` — use logout instead).
+
+### Trusted devices — list and revoke one
+
+The browsers that skip the 2FA code at sign-in for 30 days ("Trust this device" on `POST /auth/mfa/login`):
+
+- **List:** `GET /auth/me/trusted-devices` → `[{ id, browser, device, user_agent, is_current, created_at, last_used_at, expires_at }]`, newest first, live only, at most 10 — `is_current` by this browser's httpOnly `trusted_device` cookie (send `credentials: 'include'`); no IP or place
+- **Revoke one:** `DELETE /auth/me/trusted-devices/:trusted_device_id` (the `tdv_…` id) → `204` after a **strong** step-up; revoking this browser's own device is allowed and clears its cookie; the browser's sessions stay signed in
+- No "revoke all": `DELETE /auth/me/sessions` already ends every trusted device but this browser's — see [frontend-auth-guide.md](frontend-auth-guide.md) › Trusted devices: list, revoke one
 
 ---
 

@@ -42,7 +42,7 @@ Rows written before the password routes were removed may also carry `auth.passwo
 | `auth.auth_method.delete` | `auth_method` | Sign-in method removed |
 | `auth.oauth.link` | `auth_method` | A Google or Apple account linked to the signed-in person by the OAuth link mode (`WARNING`, `metadata.provider`, `metadata.auth_method_id`) |
 | `auth.trusted_device.create` | `trusted_device` | "Trust this device for 30 days" ticked on a right 2FA code (`POST /auth/mfa/login`, `metadata.trusted_device_ids`) |
-| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`) |
+| `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`, `revoked_by_user` — the person revoked one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`) |
 | `auth.mfa.enroll_init` | `mfa_method` | MFA enrollment started |
 | `auth.mfa.enroll_confirm` | `mfa_method` | MFA enrollment confirmed — recovery codes issued |
 | `auth.mfa.recovery_codes_regenerate` | `mfa_method` | MFA recovery codes replaced (`POST /auth/me/mfa/recovery-codes`, change-sign-in MF5): every earlier unused code stopped working and 10 new ones were issued (`WARNING`, like `auth.mfa.recovery_code_used`; `metadata.mfa_method_id`; never a code) |

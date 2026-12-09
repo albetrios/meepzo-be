@@ -36,10 +36,12 @@ export type AuthContainer = {
   mfaService: MfaService;
   webauthnService: WebauthnService;
   authSessionService: AuthSessionService;
+  /** The 30-day trusted devices: list and revoke one (change-sign-in TD1, routes 10–11). */
+  trustedDeviceService: TrustedDeviceService;
   authMeContextService: AuthMeContextService;
 };
 
-/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, confirm-email, OAuth, MFA, WebAuthn, and session services with their repositories and Redis. */
+/** Builds the auth-domain {@link AuthContainer}: instantiates auth-method, email verification-code, confirm-email, OAuth, MFA, WebAuthn, session and trusted-device services with their repositories and Redis. */
 export function createAuthContainer({
   userService,
   organizationSettingsService,
@@ -67,7 +69,7 @@ export function createAuthContainer({
   const verificationTokenRepository = new VerificationTokenRepository();
   const authSessionRepository = new AuthSessionRepository();
 
-  const trustedDeviceService = new TrustedDeviceService(new TrustedDeviceRepository());
+  const trustedDeviceService = new TrustedDeviceService(new TrustedDeviceRepository(), userService);
   const authSessionService = new AuthSessionService(
     userService,
     authSessionRepository,
@@ -138,6 +140,7 @@ export function createAuthContainer({
     mfaService,
     webauthnService,
     authSessionService,
+    trustedDeviceService,
     authMeContextService,
   };
 }

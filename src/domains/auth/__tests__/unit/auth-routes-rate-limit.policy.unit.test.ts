@@ -73,6 +73,13 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
       url: '/me/webauthn/step-up/verify',
       description: 'passkey re-sign-in verify',
     },
+    // change-sign-in routes 10–11: the trusted-device list and the revoke of one.
+    { method: 'get', url: '/me/trusted-devices', description: 'trusted-device list' },
+    {
+      method: 'delete',
+      url: '/me/trusted-devices/:trusted_device_id',
+      description: 'trusted-device revoke',
+    },
   ];
 
   for (const route of STRICT_AUTHED_ROUTES) {

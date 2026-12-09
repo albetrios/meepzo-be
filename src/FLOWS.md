@@ -93,7 +93,11 @@ no email), then by email. A signed-in person with a recent step-up links Google 
 The 2FA step (feat-instagram-dm-sending § 10.C): `POST /auth/mfa/login` with the TOTP or recovery
 code; `trust_device: true` on a right code also stores an `auth.trusted_devices` row (SHA-256 of the
 cookie, 30 days, at most 10 live) and sets the `trusted_device` cookie, so the next first factor on
-this browser skips the step. Step-up before a sensitive action: `POST /auth/step-up` with an email
+this browser skips the step. The person sees their live devices with `GET /auth/me/trusted-devices`
+(newest first, this browser's `is_current` by its cookie's hash) and ends one with
+`DELETE /auth/me/trusted-devices/{trusted_device_id}` behind a strong step-up (change-sign-in § 3):
+`revoked_at` is set, the cookie is cleared when it was this browser's, the sessions stay, and that
+browser's next sign-in asks for the code again. Step-up before a sensitive action: `POST /auth/step-up` with an email
 code (strong for a person without settled 2FA — AT15), or `POST /auth/me/mfa/verify` with the 2FA
 code, or — for anyone with a live passkey, 2FA or not (change-sign-in § 2) — a passkey:
 `POST /auth/me/webauthn/step-up/options` (a `step_up` challenge bound to this session, 300 seconds,

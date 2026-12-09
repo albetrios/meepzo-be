@@ -45,4 +45,14 @@ describe('auth.routes — DELETE /me/sessions requires recent step-up (sec-A7)',
     expect(match).not.toBeNull();
     expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
   });
+
+  // change-sign-in TD4, K3: a borrowed session must not quietly clear the owner's trusted devices
+  // either, so revoking one takes the same strong gate.
+  it('DELETE /me/trusted-devices/:trusted_device_id registration includes requireStrongRecentStepUpPreHandler', () => {
+    const blockPattern =
+      /zodApplication\.delete[^(]*\(\s*'\/me\/trusted-devices\/:trusted_device_id'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.revokeTrustedDevice/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
+  });
 });

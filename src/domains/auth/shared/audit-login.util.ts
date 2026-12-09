@@ -176,8 +176,16 @@ export async function recordLoginFailureAuditEvent({
   }
 }
 
-/** Why trusted devices ended (`metadata.reason` of `auth.trusted_device.revoke`, AT4, AT17). */
-export type TrustedDeviceRevokeReason = 'over_limit' | 'mfa_off' | 'sign_out_everywhere_else';
+/**
+ * Why trusted devices ended (`metadata.reason` of `auth.trusted_device.revoke`, AT4, AT17;
+ * `revoked_by_user` — the person ended one on `DELETE /auth/me/trusted-devices/{trusted_device_id}`,
+ * change-sign-in TD4).
+ */
+export type TrustedDeviceRevokeReason =
+  | 'over_limit'
+  | 'mfa_off'
+  | 'sign_out_everywhere_else'
+  | 'revoked_by_user';
 
 /**
  * Records one `auth.trusted_device.create` or `auth.trusted_device.revoke` audit row (INFO, AT4)

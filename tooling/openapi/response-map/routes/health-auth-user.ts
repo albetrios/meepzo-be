@@ -313,6 +313,20 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
   'DELETE /api/v1/auth/me/sessions': { statusCode: 204, schema: null, example: null },
   'DELETE /api/v1/auth/me/sessions/{session_id}': { statusCode: 204, schema: null, example: null },
 
+  // ── Auth: Trusted Devices ──
+  'GET /api/v1/auth/me/trusted-devices': {
+    statusCode: 200,
+    schema: wrapSuccess({ type: 'array', items: schemas.trustedDeviceSchema }, [
+      schemas.trustedDeviceExample,
+    ]),
+    example: null,
+  },
+  'DELETE /api/v1/auth/me/trusted-devices/{trusted_device_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
+
   // ── Auth: Auth Methods ──
   'GET /api/v1/auth/me/auth-methods': {
     statusCode: 200,

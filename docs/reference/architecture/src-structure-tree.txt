@@ -1227,6 +1227,7 @@ src/
     │   │   ├── auth-mfa.handlers.ts
     │   │   ├── auth-oauth.handlers.ts
     │   │   ├── auth-session.handlers.ts
+    │   │   ├── auth-trusted-device.handlers.ts
     │   │   └── auth-webauthn.handlers.ts
     │   ├── seed/
     │   │   └── index.ts
@@ -1380,13 +1381,18 @@ src/
     │   │   │   │   ├── integration/
     │   │   │   │   │   └── auth-trusted-device.integration.test.ts
     │   │   │   │   └── unit/
-    │   │   │   │   │   └── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.serializer.unit.test.ts
+    │   │   │   │   │   ├── auth-trusted-device.service.unit.test.ts
+    │   │   │   │   │   └── auth-trusted-device.validator.unit.test.ts
     │   │   │   ├── auth-trusted-device.constants.ts
+    │   │   │   ├── auth-trusted-device.dto.ts
     │   │   │   ├── auth-trusted-device.overview.md
     │   │   │   ├── auth-trusted-device.repository.ts
     │   │   │   ├── auth-trusted-device.schema.ts
+    │   │   │   ├── auth-trusted-device.serializer.ts
     │   │   │   ├── auth-trusted-device.service.ts
-    │   │   │   └── auth-trusted-device.types.ts
+    │   │   │   ├── auth-trusted-device.types.ts
+    │   │   │   └── auth-trusted-device.validator.ts
     │   │   └── auth-webauthn/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/

@@ -154,6 +154,10 @@
     "model": "user",
     "verifyNoMutation": true
   },
+  "DELETE /api/v1/auth/me/trusted-devices/:trusted_device_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
   "DELETE /api/v1/auth/me/mfa/:mfa_method_id": {
     "model": "user",
     "verifyNoMutation": true

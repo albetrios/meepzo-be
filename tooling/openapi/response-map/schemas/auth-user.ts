@@ -361,6 +361,64 @@ export const sessionExample = {
   created_at: '2026-02-10T10:00:00.000Z',
 };
 
+// ── Trusted Device ──
+/**
+ * One live trusted device (`GET /auth/me/trusted-devices`, change-sign-in § 3.6): the session
+ * object's shape without `ip_address`, `place` and `last_active_at` — none is stored. Never the
+ * cookie's hash.
+ */
+export const trustedDeviceSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', pattern: '^tdv_[a-z0-9]{21}$' },
+    browser: {
+      type: 'string',
+      nullable: true,
+      description:
+        'Browser family parsed from user_agent (e.g. "Chrome", "Safari"); null if unknown.',
+    },
+    device: {
+      type: 'string',
+      nullable: true,
+      description:
+        'Device/OS family parsed from user_agent (e.g. "Mac", "iPhone"); null if unknown.',
+    },
+    user_agent: { type: 'string', nullable: true },
+    is_current: {
+      type: 'boolean',
+      description:
+        "True for this browser's device — the request's trusted_device cookie; false for every row without one.",
+    },
+    created_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the device was trusted.',
+    },
+    last_used_at: {
+      type: 'string',
+      format: 'date-time',
+      nullable: true,
+      description: 'The last sign-in that skipped the 2FA code on this device; null if none yet.',
+    },
+    expires_at: {
+      type: 'string',
+      format: 'date-time',
+      description: 'When the trust ends — 30 days after created_at; using it never extends it.',
+    },
+  },
+};
+
+export const trustedDeviceExample = {
+  id: 'tdv_q4w8e2r6t1y5u9i3o7p0a',
+  browser: 'Chrome',
+  device: 'Mac',
+  user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+  is_current: true,
+  created_at: '2026-02-10T10:00:00.000Z',
+  last_used_at: '2026-02-14T08:30:00.000Z',
+  expires_at: '2026-03-12T10:00:00.000Z',
+};
+
 // ── MFA Method ──
 export const mfaMethodSchema = {
   type: 'object',

@@ -276,8 +276,9 @@ user to confirm who they are, then retry. A stolen access token alone can theref
 account or an organization.
 
 The same step-up guards the security settings: revoking one session or every other one
-(`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), removing a passkey, a sign-in
-way or the 2FA factor, and replacing the 2FA recovery codes. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
+(`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), revoking a trusted device
+(`DELETE /auth/me/trusted-devices/{trusted_device_id}`), removing a passkey, a sign-in way or the 2FA
+factor, and replacing the 2FA recovery codes. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
 otherwise): the email code is strong for a person without settled 2FA — their mailbox can already
 sign them in, so it gives no new power — and the 2FA code is strong for everyone. A TOTP factor
 enrolled in the last 72 hours under an email-code step-up, or under a weak one (a 2FA code or a
@@ -397,6 +398,29 @@ person who lost them, or used some, replaces them without removing their authent
 - The answer is never replayed: a retry, even with the same `X-Idempotency-Key`, makes a new set —
   show the last answer received. The person gets a "your recovery codes were replaced" email.
 
+### Trusted devices: list, revoke one
+
+The browsers that skip the 2FA code at sign-in (the "Trust this device for 30 days" box of
+`POST /auth/mfa/login`), for the signed-in person only. Send both calls with
+`credentials: 'include'`: the httpOnly `trusted_device` cookie (path `/api/v1/auth`) is how the
+server knows which row is this browser.
+
+- **List** — `GET /auth/me/trusted-devices` →
+  `[{ id, browser, device, user_agent, is_current, created_at, last_used_at, expires_at }]`,
+  **newest first**, not paginated (at most 10), only live devices (not revoked, not expired).
+  `browser` / `device` are parsed from the stored user agent (`null` when unknown); `is_current` marks
+  this browser's device (every row is `false` when the browser sends no cookie); `last_used_at` is the
+  last sign-in that skipped the code there (`null` until one). No IP address or place — none is
+  stored. Empty for a person without 2FA.
+- **Revoke one** — `DELETE /auth/me/trusted-devices/{trusted_device_id}` → `204`, after a **strong**
+  step-up (`403 errors:strongStepUpRequired` otherwise). That browser's next sign-in asks for the 2FA
+  code again; its sessions stay signed in — offer "sign out" from the sessions list
+  (`DELETE /auth/me/sessions/{session_id}`) for that. Revoking this browser's own device is allowed:
+  the answer clears its `trusted_device` cookie. `404` when the id is not one of the person's live
+  devices (another person's, unknown, already revoked or expired), so a repeat answers `404`.
+- There is no "revoke all": "sign out everywhere else" (`DELETE /auth/me/sessions`) already ends
+  every trusted device but this browser's, and removing the last 2FA factor ends all of them.
+
 ## Entry flows → how many calls to the dashboard
 
 Every way into the app converges on the same tail: **obtain an access token, then make one call — `GET /auth/me/context` ([above](#active-organization--switching)) — to paint the dashboard.** So "land on the dashboard" costs *(calls to obtain a token)* **+ 1**. The only exception is an organization **switch**, which returns the active-organization delta inline and needs no `/auth/me/context` follow-up.
@@ -429,7 +453,7 @@ The first-factor entry points (`email/login`, `oauth/.../callback`, `webauthn/au
 sign-in on this browser skips the 2FA code — never when one of the person's organizations requires
 2FA, never for a super_admin, and never for a step-up. A person keeps at most 10 trusted browsers (an
 11th ends the oldest); turning 2FA off, removing the last factor, or "sign out everywhere else" (all
-but this browser) ends them. Its answers, by `error.reason`:
+but this browser) ends them, and the person can list them and revoke one (› Trusted devices: list, revoke one). Its answers, by `error.reason`:
 
 | Status · reason | When | What the app shows |
 | --- | --- | --- |

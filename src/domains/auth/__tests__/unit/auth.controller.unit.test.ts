@@ -3,6 +3,7 @@ import type { FastifyReply } from 'fastify';
 import { NotImplementedError, UnauthorizedError, ValidationError } from '@/shared/errors/index.js';
 import { createAuthController } from '@/domains/auth/auth.controller.js';
 import { createAuthSessionHandlers } from '@/domains/auth/handlers/auth-session.handlers.js';
+import { createAuthTrustedDeviceHandlers } from '@/domains/auth/handlers/auth-trusted-device.handlers.js';
 import { createAuthEmailLoginHandlers } from '@/domains/auth/handlers/auth-email-login.handlers.js';
 import { createAuthEmailConfirmationHandlers } from '@/domains/auth/handlers/auth-email-confirmation.handlers.js';
 import { createAuthOauthHandlers } from '@/domains/auth/handlers/auth-oauth.handlers.js';
@@ -161,6 +162,11 @@ describe('createAuthController', () => {
     verifyAuthentication: vi.fn(),
   };
 
+  const trustedDeviceService = {
+    listForUser: vi.fn().mockResolvedValue([]),
+    revokeOne: vi.fn().mockResolvedValue({ was_current: false }),
+  };
+
   const controller = createAuthController({
     authService: authService as never,
     authMethodService: authMethodService as never,
@@ -170,6 +176,7 @@ describe('createAuthController', () => {
     mfaService: mfaService as never,
     webauthnService: webauthnService as never,
     authSessionService: authSessionService as never,
+    trustedDeviceService: trustedDeviceService as never,
     authMeContextService: { getContext: vi.fn() } as never,
   });
 
@@ -364,6 +371,79 @@ describe('createAuthController', () => {
     );
     // The cookie must NOT be cleared — the caller's preserved session still needs it.
     expect(revokeAllReply.clearCookie).not.toHaveBeenCalled();
+  });
+
+  // change-sign-in TD2–TD4: the trusted-device handlers pass this browser's cookie to the service,
+  // and the revoke clears the cookie only when the revoked device was this browser's.
+  it("listTrustedDevices passes this browser's trusted_device cookie and answers the list", async () => {
+    const request = mockRequest({ cookies: { trusted_device: 'this-browser' } });
+    trustedDeviceService.listForUser.mockResolvedValueOnce([
+      {
+        public_id: 'tdv_q4w8e2r6t1y5u9i3o7p0a',
+        user_agent: null,
+        created_at: new Date('2026-11-20T09:00:00.000Z'),
+        last_used_at: null,
+        expires_at: new Date('2026-12-20T09:00:00.000Z'),
+        is_current: true,
+      },
+    ]);
+
+    const response = (await controller.listTrustedDevices(request, mockReply())) as {
+      data: { id: string; is_current: boolean }[];
+    };
+
+    expect(trustedDeviceService.listForUser).toHaveBeenCalledWith({
+      userPublicId: (request as { auth: { userId: string } }).auth.userId,
+      currentToken: 'this-browser',
+    });
+    expect(response.data).toEqual([
+      expect.objectContaining({ id: 'tdv_q4w8e2r6t1y5u9i3o7p0a', is_current: true }),
+    ]);
+  });
+
+  it.each([
+    [true, 'clears'],
+    [false, 'keeps'],
+  ])(
+    'revokeTrustedDevice answers 204; was_current %s → %s the trusted_device cookie',
+    async (wasCurrent) => {
+      const trustedDeviceId = generatePublicId('trustedDevice');
+      trustedDeviceService.revokeOne.mockResolvedValueOnce({ was_current: wasCurrent });
+      const reply = mockReply();
+
+      await controller.revokeTrustedDevice(
+        mockRequest({
+          params: { trusted_device_id: trustedDeviceId },
+          cookies: { trusted_device: 'this-browser' },
+        }),
+        reply,
+      );
+
+      expect(trustedDeviceService.revokeOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          trustedDevicePublicId: trustedDeviceId,
+          currentToken: 'this-browser',
+        }),
+      );
+      expect(reply.code).toHaveBeenCalledWith(204);
+      if (wasCurrent) {
+        expect(reply.clearCookie).toHaveBeenCalledWith('trusted_device', expect.any(Object));
+      } else {
+        expect(reply.clearCookie).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('revokeTrustedDevice refuses a path id that is not a tdv_ id before the service', async () => {
+    trustedDeviceService.revokeOne.mockClear();
+
+    await expect(
+      controller.revokeTrustedDevice(
+        mockRequest({ params: { trusted_device_id: generatePublicId('authSession') } }),
+        mockReply(),
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(trustedDeviceService.revokeOne).not.toHaveBeenCalled();
   });
 
   it('refreshToken rejects missing session cookie', async () => {
@@ -563,8 +643,8 @@ describe('createAuthController', () => {
   });
 
   /**
-   * The eight `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
-   * asserted the composition itself. `createAuthController` is a flat spread of eight factory
+   * The nine `handlers/*.ts` factories are exercised transitively by the cases above, but nothing
+   * asserted the composition itself. `createAuthController` is a flat spread of nine factory
    * results — dropping one line silently removes a whole flow's handlers, and the failure only
    * surfaces at route-registration time as an `undefined` handler.
    */
@@ -578,11 +658,13 @@ describe('createAuthController', () => {
       mfaService: mfaService as never,
       webauthnService: webauthnService as never,
       authSessionService: authSessionService as never,
+      trustedDeviceService: trustedDeviceService as never,
       authMeContextService: { getContext: vi.fn() } as never,
     };
 
     const handlerFactories = [
       createAuthSessionHandlers,
+      createAuthTrustedDeviceHandlers,
       createAuthEmailLoginHandlers,
       createAuthEmailConfirmationHandlers,
       createAuthOauthHandlers,
@@ -592,7 +674,7 @@ describe('createAuthController', () => {
       createAuthMeContextHandlers,
     ];
 
-    it('exposes every handler contributed by all eight factories', () => {
+    it('exposes every handler contributed by all nine factories', () => {
       const composed = createAuthController(container);
       for (const factory of handlerFactories) {
         const contributed = Object.keys(factory(container));

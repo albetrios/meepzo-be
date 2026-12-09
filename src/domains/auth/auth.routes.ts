@@ -45,9 +45,10 @@ import {
   webauthnRegisterVerifyDto,
   webauthnStepUpOptionsDto,
 } from './sub-domains/auth-webauthn/webauthn.dto.js';
+import { trustedDeviceIdParamsDto } from './sub-domains/auth-trusted-device/auth-trusted-device.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
-/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, OAuth, MFA, WebAuthn, sessions, and auth-method management. */
+/** Fastify plugin that registers all `/api/v1/auth/*` routes — logout, refresh, email verification-code login, the confirm-email link, OAuth, MFA, WebAuthn, sessions, trusted devices, and auth-method management. */
 export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   const controller = createAuthController(app.authDomain);
   const zodApplication = app.withTypeProvider<ZodTypeProvider>();
@@ -689,5 +690,40 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       },
     },
     controller.revokeSession,
+  );
+  zodApplication.get(
+    '/me/trusted-devices',
+    {
+      onRequest: [app.authenticate],
+      // A read: the rate limit and no plan gate, like GET /me/sessions (change-sign-in K5).
+      ...STRICT_AUTHED_RATE_LIMIT,
+      schema: {
+        summary: 'List my trusted devices',
+        description:
+          "Returns the authenticated user's live trusted devices — the browsers that skip the 2FA code at sign-in for 30 days after a right code with trust_device — newest first, at most 10, no pagination: id, browser and device (parsed from the stored user agent, or null), user_agent, is_current (true for this browser's trusted_device cookie; false for every row without one), created_at (when trusted), last_used_at (the last sign-in that skipped the code there) and expires_at. Revoked and expired devices are not listed. No IP address or place is stored. A person without 2FA has none.",
+        tags: ['Trusted Device'],
+      },
+    },
+    controller.listTrustedDevices,
+  );
+  zodApplication.delete<{ Params: { trusted_device_id: string } }>(
+    '/me/trusted-devices/:trusted_device_id',
+    {
+      onRequest: [app.authenticate],
+      // Destructive: a strong step-up, like revoking a session (change-sign-in TD4, K3).
+      preHandler: [requireStrongRecentStepUpPreHandler],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Revoke a trusted device',
+        description:
+          "Ends one of the authenticated user's live trusted devices by its id: that browser's next sign-in asks for the 2FA code again. Its sessions stay signed in — revoke them with DELETE /auth/me/sessions/{session_id}. Revoking this browser's own device is allowed and clears its trusted_device cookie. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Another person's, an unknown, a revoked or an expired device is a 404 — so repeating the call answers 404.",
+        tags: ['Trusted Device'],
+        params: trustedDeviceIdParamsDto,
+      },
+    },
+    controller.revokeTrustedDevice,
   );
 };

@@ -6,6 +6,7 @@ import {
   boolean,
   check,
   decimal,
+  index,
   timestamp,
   uniqueIndex,
   varchar,
@@ -25,8 +26,11 @@ import {
  * payment provider's price for it (change-billing-and-team routes-final § 1, D1).
  *
  * @remarks
- * - **Keys:** unique per plan × currency × interval (`idx_plan_prices_plan_currency_billing_cycle`,
- *   which also serves the plan key's RESTRICT check); the provider price is unique when set
+ * - **Keys:** one ACTIVE price per plan × currency × interval
+ *   (`idx_plan_prices_plan_currency_billing_cycle`, partial on `is_active`): a price change switches
+ *   the old row off and adds the new one, and the old row keeps its provider price so the webhook
+ *   still maps a subscription billed on it (pre-merge review RV-8). `idx_plan_prices_plan_id` serves
+ *   the plan key's RESTRICT check; the provider price is unique when set
  *   (`idx_plan_prices_stripe_price_id`).
  * - **Amount:** the whole interval's price in the currency's major unit — a yearly row holds the
  *   whole year, as `plans.price_yearly` did. Never negative.
@@ -59,12 +63,13 @@ export const plan_prices = billingSchema
     },
     (table) => [
       uniqueIndex('idx_plan_prices_public_id').on(table.public_id),
-      // One price per plan × currency × interval; leads with plan_id, so it serves the plan key too.
-      uniqueIndex('idx_plan_prices_plan_currency_billing_cycle').on(
-        table.plan_id,
-        table.currency,
-        table.billing_cycle,
-      ),
+      // One ACTIVE price per plan × currency × interval: a price change adds a row and switches the
+      // old one off, which keeps its provider price for the webhook's lookup (review RV-8).
+      uniqueIndex('idx_plan_prices_plan_currency_billing_cycle')
+        .on(table.plan_id, table.currency, table.billing_cycle)
+        .where(sql`${table.is_active}`),
+      // The foreign key to plans (the plan-delete check): the unique index covers active rows only.
+      index('idx_plan_prices_plan_id').on(table.plan_id),
       // The Stripe webhook's price → plan lookup; a provider price names one row at most.
       uniqueIndex('idx_plan_prices_stripe_price_id')
         .on(table.stripe_price_id)

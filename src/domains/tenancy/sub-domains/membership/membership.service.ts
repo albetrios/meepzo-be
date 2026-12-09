@@ -669,7 +669,7 @@ export class MembershipService {
       });
     }
     return rows.map((row) => {
-      const user: MembershipUserSummary = userSummaries.get(row.user_id) ?? {
+      const summary: MembershipUserSummary = userSummaries.get(row.user_id) ?? {
         id: String(row.user_id),
         email: '',
         first_name: null,
@@ -677,6 +677,12 @@ export class MembershipService {
         avatar_url: null,
         last_active_at: null,
       };
+      // The activity time is the user's across every organization (D12): only a current
+      // member's is shown here — never an invitee's or an ended member's.
+      const isCurrentMember = row.status !== MEMBERSHIP_STATUS.INVITED && row.deleted_at === null;
+      const user: MembershipUserSummary = isCurrentMember
+        ? summary
+        : { ...summary, last_active_at: null };
       const mainRolePublicId = roleSummaryRows.get(row.role_id)?.public_id ?? String(row.role_id);
       const access: MembershipAccessRefs = {
         role_ids: [mainRolePublicId, ...(additionalRoleIds.get(row.id) ?? [])],

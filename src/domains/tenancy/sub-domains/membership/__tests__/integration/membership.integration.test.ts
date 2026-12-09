@@ -203,6 +203,53 @@ describe('Membership Sub-Domain — Integration', () => {
       ).toBe(lastActiveAt.toISOString());
     });
 
+    it("shows no last activity for an invitee or an ended member: the time is the user's across organizations (D12)", async () => {
+      const { token, organization } = await createAuthorizedContext();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const invitee = await createTestUser();
+      const ended = await createTestUser();
+      await createMembership({
+        userId: invitee.id,
+        organizationId: organization.id,
+        roleId: role.id,
+        status: 'invited',
+      });
+      const endedMembership = await createMembership({
+        userId: ended.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      await getOperatorDatabase()
+        .update(memberships)
+        .set({ deleted_at: new Date() })
+        .where(eq(memberships.id, endedMembership.id));
+      const activeElsewhere = new Date('2026-12-09T09:30:00.000Z');
+      for (const person of [invitee, ended]) {
+        await getOperatorDatabase()
+          .update(users)
+          .set({ last_active_at: activeElsewhere })
+          .where(eq(users.id, person.id));
+      }
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships?include_ended=true'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const byUser = Object.fromEntries(
+        (
+          response.json() as {
+            data: { user_id: string; user: { last_active_at: string | null } }[];
+          }
+        ).data.map((item) => [item.user_id, item.user.last_active_at]),
+      );
+      expect(byUser).toMatchObject({ [invitee.public_id]: null, [ended.public_id]: null });
+    });
+
     it('answers a bad status filter as invalid input on the field, not as paging (USERS-M5)', async () => {
       const { token } = await createAuthorizedContext();
       const response = await injectAuthenticated(app, {

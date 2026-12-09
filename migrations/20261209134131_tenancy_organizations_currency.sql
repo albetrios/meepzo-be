@@ -51,6 +51,7 @@ SET currency = CASE
     FROM (
       SELECT DISTINCT ON (user_id) user_id, place_country
       FROM auth.sessions
+      WHERE user_id IN (SELECT owner_user_id FROM tenancy.organizations WHERE type <> 'PERSONAL')
       ORDER BY user_id, created_at DESC, id DESC
     ) AS newest_sessions
     WHERE place_country = 'IN'

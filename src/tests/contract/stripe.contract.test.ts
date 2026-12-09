@@ -298,7 +298,10 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
         (encodedOutboundBodyUnknown) => {
           assertStripeEncodedFormContainsExpectedFields({
             stripeOutboundRequestBody: encodedOutboundBodyUnknown,
-            expectedStripeFields: subscriptionUpdateFixtureRequestSubset as Record<string, string>,
+            expectedStripeFields: {
+              ...(subscriptionUpdateFixtureRequestSubset as Record<string, string>),
+              payment_behavior: 'error_if_incomplete',
+            },
           });
           return true;
         },
@@ -313,6 +316,7 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
         metadata: {
           next_sync: subscriptionUpdateFixtureRequestSubset['metadata[next_sync]'],
         },
+        paymentBehavior: 'error_if_incomplete',
       },
     });
 

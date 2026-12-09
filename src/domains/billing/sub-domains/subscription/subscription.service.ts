@@ -1439,7 +1439,9 @@ export class SubscriptionService {
   /**
    * Route 103 up (BL15, as built): the Stripe price swaps at once with proration, any scheduled move
    * down is released first, the row takes the new plan and interval and drops the scheduled change;
-   * `PLAN_STATE_CHANGED` (`upgraded`) after commit. A failed write swaps the Stripe price back.
+   * `PLAN_STATE_CHANGED` (`upgraded`) after commit. A failed write swaps the Stripe price back, except
+   * after a change of interval: Stripe has already billed the new period, a swap back would bill again,
+   * and the webhook brings the row to Stripe's plan and interval (review RV-6).
    */
   private async changePlanNow({
     scope,
@@ -1514,7 +1516,13 @@ export class SubscriptionService {
       });
       return updated;
     } catch (error) {
-      if (providerPlanUpdated && subscription.provider_subscription_id) {
+      const changedInterval = subject.targetBillingCycle !== subject.billingCycle;
+      if (providerPlanUpdated && subscription.provider_subscription_id && changedInterval) {
+        logger.warn(
+          { providerSubscriptionId: subscription.provider_subscription_id },
+          'billing.subscription.change_plan.write_failed_after_interval_change',
+        );
+      } else if (providerPlanUpdated && subscription.provider_subscription_id) {
         const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
           plan: previousPlan,
           currency,

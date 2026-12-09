@@ -442,9 +442,10 @@ export function buildResponses(
     };
   }
   if (isMutating || GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE.has(routeKey)) {
-    // 422 covers business-rule rejections (UnprocessableEntityError) and the
-    // idempotency middleware's key-reuse-with-different-payload fingerprint check,
-    // which guards every mutating route accepting X-Idempotency-Key.
+    // 422 covers business-rule rejections (UnprocessableEntityError) and, on a mutating
+    // route, the idempotency middleware's key-reuse-with-different-payload fingerprint check
+    // (X-Idempotency-Key). A GET in GET_ROUTE_KEYS_ANSWERING_UNPROCESSABLE takes no key: its
+    // 422 is the business rule alone.
     responses['422'] = {
       description: translate('unprocessableEntity', 'Unprocessable Entity'),
       content: {
@@ -453,7 +454,9 @@ export function buildResponses(
           example: errorExample(
             'request_error',
             'unprocessable_entity',
-            'Business rule violation or X-Idempotency-Key reused with a different payload',
+            isMutating
+              ? 'Business rule violation or X-Idempotency-Key reused with a different payload'
+              : 'Business rule violation',
           ),
         }),
       },

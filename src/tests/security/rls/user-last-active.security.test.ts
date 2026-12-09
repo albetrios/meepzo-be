@@ -7,13 +7,7 @@ import {
   grantMeepzoBeAppRoleForTests,
   executeAsMeepzoBeAppUser,
 } from '@/tests/helpers/rls-matrix.helper.js';
-import {
-  runWithPinnedDatabaseHandle,
-  type RequestScopedPostgresDatabase,
-} from '@/infrastructure/database/contexts/database-context-runtime.js';
-import { UserRepository } from '@/domains/user/user.repository.js';
 import { users } from '@/domains/user/user.schema.js';
-import { LAST_ACTIVE_WRITE_INTERVAL_SECONDS } from '@/domains/user/user.service.js';
 
 /**
  * change-billing-and-team D12 — a member's "last seen" under FORCE RLS, as the non-superuser
@@ -24,7 +18,9 @@ import { LAST_ACTIVE_WRITE_INTERVAL_SECONDS } from '@/domains/user/user.service.
  *   `last_active_at` there (migration 20261209163445). It fails if the column is dropped from the
  *   resolver or the list reverts to a plain join.
  * - **Write:** `POST /auth/refresh` writes the time in the user's own context; the owner policy's
- *   WITH CHECK keeps any other context from touching the row.
+ *   WITH CHECK keeps any other context from touching the row. The write here is the bare UPDATE
+ *   (`UserRepository` stays inside the user domain — `user-container-trim.policy`); its 5-minute
+ *   guard is `user.repository.db.unit.test.ts`'s.
  */
 function rowsFromResult(result: unknown): Record<string, unknown>[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Record<
@@ -34,8 +30,6 @@ function rowsFromResult(result: unknown): Record<string, unknown>[] {
 }
 
 describe("Security: a user's last activity under FORCE RLS (D12)", () => {
-  const repository = new UserRepository();
-
   beforeAll(async () => {
     await grantMeepzoBeAppRoleForTests();
   });
@@ -73,13 +67,14 @@ describe("Security: a user's last activity under FORCE RLS (D12)", () => {
     const intruder = await createTestUser();
 
     const writeAs = (contextUserPublicId: string) =>
-      executeAsMeepzoBeAppUser(contextUserPublicId, async (transaction) =>
-        runWithPinnedDatabaseHandle({
-          databaseHandle: transaction as unknown as RequestScopedPostgresDatabase,
-          callback: () =>
-            repository.recordLastActive(owner.public_id, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
-        }),
-      );
+      executeAsMeepzoBeAppUser(contextUserPublicId, async (transaction) => {
+        const updated = rowsFromResult(
+          await transaction.execute(
+            drizzleSql`UPDATE auth.users SET last_active_at = now() WHERE public_id = ${owner.public_id} RETURNING id`,
+          ),
+        );
+        return updated.length > 0;
+      });
 
     expect(await writeAs(intruder.public_id)).toBe(false);
     const [untouched] = await getOperatorDatabase()

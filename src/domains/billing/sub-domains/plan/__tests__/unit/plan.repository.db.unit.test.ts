@@ -4,6 +4,8 @@ import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { PlanRepository } from '@/domains/billing/sub-domains/plan/plan.repository.js';
 import { database } from '@/infrastructure/database/connection.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { plan_prices } from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
+import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { eq } from 'drizzle-orm';
 import { FREE_PLAN_FEATURES } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -93,6 +95,42 @@ describe('PlanRepository (database)', () => {
 
     // An unknown price id resolves to null.
     expect(await repository.findByStripePriceId('price_unknown')).toBeNull();
+  });
+
+  it('keeps a retired price beside its replacement and still maps a subscription on it (review RV-8)', async () => {
+    const plan = await createTestPlan({
+      name: 'Repriced Plan',
+      stripePriceMonthlyId: 'price_monthly_old',
+    });
+    const newMonthlyPrice = (stripe_price_id: string) => ({
+      public_id: generatePublicId('planPrice'),
+      plan_id: plan.id,
+      currency: 'USD' as const,
+      billing_cycle: 'MONTHLY' as const,
+      amount: '39.00',
+      stripe_price_id,
+      is_active: true,
+    });
+
+    // A second active price for the same plan, currency and interval is refused…
+    await expect(
+      getOperatorDatabase().insert(plan_prices).values(newMonthlyPrice('price_monthly_clash')),
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({ constraint: 'idx_plan_prices_plan_currency_billing_cycle' }),
+    });
+    // …but a price change switches the old row off and adds the new one beside it.
+    await getOperatorDatabase()
+      .update(plan_prices)
+      .set({ is_active: false })
+      .where(eq(plan_prices.stripe_price_id, 'price_monthly_old'));
+    await getOperatorDatabase().insert(plan_prices).values(newMonthlyPrice('price_monthly_new'));
+
+    // A subscription still billed on the retired price maps to its plan and interval.
+    const byOld = await repository.findByStripePriceId('price_monthly_old');
+    expect(byOld?.public_id).toBe(plan.public_id);
+    expect(byOld?.matchedPrice).toMatchObject({ billing_cycle: 'MONTHLY', is_active: false });
+    const byNew = await repository.findByStripePriceId('price_monthly_new');
+    expect(byNew?.matchedPrice).toMatchObject({ amount: '39.00', is_active: true });
   });
 
   it('reads each plan with its prices, and a plan without a price above zero as Free', async () => {

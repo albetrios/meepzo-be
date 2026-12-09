@@ -29,6 +29,7 @@ function contactFilter(overrides: Partial<ContactFilter> = {}): ContactFilter {
   return {
     q: undefined,
     tags: [],
+    tagsMatch: undefined,
     hasEmail: undefined,
     hasPhone: undefined,
     isFollowingAccount: undefined,
@@ -43,6 +44,8 @@ function contactFilter(overrides: Partial<ContactFilter> = {}): ContactFilter {
     isUnread: undefined,
     assignee: undefined,
     isWindowOpen: undefined,
+    followersMin: undefined,
+    followersMax: undefined,
     conditionsText: undefined,
     ...overrides,
   };

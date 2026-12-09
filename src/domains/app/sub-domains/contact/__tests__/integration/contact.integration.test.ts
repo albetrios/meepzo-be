@@ -346,6 +346,107 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         expect(await listedIds('tags=vip')).toHaveLength(2);
       });
 
+      it('tags_match: all (the default — today), any or none of the tags (feat-audience CT5, AC-9)', async () => {
+        const both = await contactOfTeam({ tags: ['vip', 'giveaway'] });
+        const vipOnly = await contactOfTeam({ tags: ['vip'] });
+        const other = await contactOfTeam({ tags: ['catalog'] });
+        const untagged = await contactOfTeam({ tags: [] });
+        const sorted = (...rows: ContactFixtureRow[]) => rows.map((row) => row.public_id).sort();
+
+        expect(await listedIds('tags=vip,giveaway')).toEqual([both.public_id]);
+        expect(await listedIds('tags=vip,giveaway&tags_match=all')).toEqual([both.public_id]);
+        expect((await listedIds('tags=vip,giveaway&tags_match=any')).sort()).toEqual(
+          sorted(both, vipOnly),
+        );
+        expect((await listedIds('tags=vip,giveaway&tags_match=none')).sort()).toEqual(
+          sorted(other, untagged),
+        );
+        // The flat mode and the `tags` condition are one builder: the same set, AND-ed.
+        const anyCondition = `conditions=${encodeURIComponent(
+          JSON.stringify({
+            op: 'and',
+            items: [{ field: 'tags', match: 'any', values: ['vip', 'giveaway'] }],
+          }),
+        )}`;
+        expect((await listedIds(anyCondition)).sort()).toEqual(sorted(both, vipOnly));
+        expect(await listedIds(`tags=giveaway&tags_match=none&${anyCondition}`)).toEqual([
+          vipOnly.public_id,
+        ]);
+      });
+
+      it('followers_min / followers_max: inclusive; an unknown follower count never matches (feat-audience CT6, AC-8)', async () => {
+        const few = await contactOfTeam({ followers_count: 50 });
+        const edge = await contactOfTeam({ followers_count: 100 });
+        const many = await contactOfTeam({ followers_count: 5000 });
+        const unknown = await contactOfTeam({ followers_count: null });
+        const sorted = (...rows: ContactFixtureRow[]) => rows.map((row) => row.public_id).sort();
+
+        expect((await listedIds('followers_min=100')).sort()).toEqual(sorted(edge, many));
+        expect((await listedIds('followers_max=100')).sort()).toEqual(sorted(few, edge));
+        expect(await listedIds('followers_min=100&followers_max=100')).toEqual([edge.public_id]);
+        expect((await listedIds('followers_min=0')).sort()).toEqual(sorted(few, edge, many));
+        expect((await listedIds('followers_max=2147483647')).sort()).toEqual(
+          sorted(few, edge, many),
+        );
+        expect(await listedIds()).toContain(unknown.public_id);
+        // The flat range and the `followers` condition are one builder: the same set, AND-ed.
+        const followersCondition = (range: Record<string, number>) =>
+          `conditions=${encodeURIComponent(
+            JSON.stringify({ op: 'and', items: [{ field: 'followers', ...range }] }),
+          )}`;
+        expect((await listedIds(followersCondition({ min: 100 }))).sort()).toEqual(
+          sorted(edge, many),
+        );
+        expect(await listedIds(`followers_max=100&${followersCondition({ min: 100 })}`)).toEqual([
+          edge.public_id,
+        ]);
+      });
+
+      it('starts again at the first page when a cursor is reused under another tag mode or follower range (CT14)', async () => {
+        await contactOfTeam({
+          tags: ['vip'],
+          followers_count: 10,
+          last_message_received_at: day(1),
+        });
+        const second = await contactOfTeam({
+          tags: ['vip'],
+          followers_count: 20,
+          last_message_received_at: day(2),
+        });
+        const first = bodyOf(await list({ query: 'tags=vip&limit=1' }));
+        const after = encodeURIComponent(first.meta.pagination.next as string);
+        expect(bodyOf(await list({ query: `tags=vip&limit=1&after=${after}` })).data[0]?.id).toBe(
+          second.public_id,
+        );
+        expect(
+          bodyOf(await list({ query: `tags=vip&tags_match=any&limit=1&after=${after}` })).data[0]
+            ?.id,
+        ).toBe(first.data[0]?.id);
+        expect(
+          bodyOf(await list({ query: `tags=vip&followers_min=0&limit=1&after=${after}` })).data[0]
+            ?.id,
+        ).toBe(first.data[0]?.id);
+      });
+
+      it('refuses tags_match without tags in a bulk filter too — one filter schema (feat-audience CT5)', async () => {
+        const response = await injectAuthenticated(app, {
+          method: 'POST',
+          url: CONTACT_BULK_ACTIONS_PATH,
+          token: team.ownerToken,
+          payload: {
+            channel_account_id: account.public_id,
+            action: 'add_tag',
+            tag: 'vip',
+            filter: { tags_match: 'any', followers_min: 10 },
+          },
+          headers: { 'x-idempotency-key': `bulk-${randomUUID()}` },
+        });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(errorOf(response).errors?.some((item) => item.field.startsWith('body.filter'))).toBe(
+          true,
+        );
+      });
+
       it('has_email and has_phone, both ways', async () => {
         const withEmail = await contactOfTeam({
           email: 'has.email@example.com',
@@ -1060,6 +1161,16 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           only({ field: 'first_seen', from: '2026-11-12T00:00:00Z', to: '2026-11-10T00:00:00Z' }),
           'querystring.conditions.items.0.from',
         ],
+        [
+          'followers without min or max',
+          only({ field: 'followers' }),
+          'querystring.conditions.items.0',
+        ],
+        [
+          'followers min above max',
+          only({ field: 'followers', min: 101, max: 100 }),
+          'querystring.conditions.items.0.min',
+        ],
       ])('refuses %s with 400 naming %s', async (_label, tree, field) => {
         const response = await list({ query: conditionsQuery(tree) });
         expect(response.statusCode, response.body).toBe(400);
@@ -1156,6 +1267,16 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           'first_seen_from=2026-11-12T00:00:00Z&first_seen_to=2026-11-10T00:00:00Z',
           'first_seen_from',
         ],
+        // feat-audience CT5, CT6: a mode without tags, an unknown mode, a range out of 0–2,147,483,647
+        // or not a whole number, and a minimum above the maximum.
+        ['tags_match=any', 'tags_match'],
+        ['tags=vip&tags_match=some', 'tags_match'],
+        ['followers_min=-1', 'followers_min'],
+        ['followers_min=', 'followers_min'],
+        ['followers_min=many', 'followers_min'],
+        ['followers_max=1.5', 'followers_max'],
+        ['followers_max=2147483648', 'followers_max'],
+        ['followers_min=101&followers_max=100', 'followers_min'],
       ])('refuses %s naming querystring.%s', async (query, field) => {
         const response = await list({ query });
         expect(response.statusCode).toBe(400);

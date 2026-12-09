@@ -1,5 +1,6 @@
 import type { AutomationOutcomesOutput } from '@/domains/app/sub-domains/automation-outcome/automation-outcome.serializer.js';
 import type { AutomationContactTraceOutput } from '@/domains/app/sub-domains/automation-outcome/automation-trace.types.js';
+import type { SegmentTagMatch } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
 import type {
   ChannelActivityCursor,
   ChannelInboundEventKind,
@@ -122,8 +123,13 @@ export interface ContactBulkActionOutput {
  */
 export interface ContactFilter {
   q: string | undefined;
-  /** Every one must be held (`tags @> …`); empty = no tag filter. */
+  /** The tags `tagsMatch` reads; empty = no tag filter. */
   tags: readonly string[];
+  /**
+   * How `tags` match (feat-audience CT5): `all` — every one held (`tags @> …`), `any` — at least
+   * one, `none` — none of them; `undefined` reads as `all` (today's rule). Only with `tags`.
+   */
+  tagsMatch: SegmentTagMatch | undefined;
   hasEmail: boolean | undefined;
   hasPhone: boolean | undefined;
   /** `true` = following, `false` = checked and not following; never-checked matches neither. */
@@ -159,6 +165,16 @@ export interface ContactFilter {
    * (feat-audience CT9).
    */
   isWindowOpen: boolean | undefined;
+  /**
+   * Her follower count at least this (feat-audience CT6), inclusive; an unknown count never
+   * matches.
+   */
+  followersMin: number | undefined;
+  /**
+   * Her follower count at most this (feat-audience CT6), inclusive; an unknown count never
+   * matches.
+   */
+  followersMax: number | undefined;
   /**
    * The `conditions` query text as sent (feat-audience CT1): URL-decoded JSON, 2–4,000 characters,
    * parsed in the service; `undefined` = no tree. The cursor fingerprint folds it raw (CT14).

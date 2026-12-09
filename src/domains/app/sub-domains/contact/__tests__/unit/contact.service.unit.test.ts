@@ -129,6 +129,7 @@ const emptyListQuery: ContactListQuery = {
   sort: undefined,
   order: undefined,
   tags: [],
+  tagsMatch: undefined,
   hasEmail: undefined,
   hasPhone: undefined,
   isFollowingAccount: undefined,
@@ -144,6 +145,8 @@ const emptyListQuery: ContactListQuery = {
   isUnread: undefined,
   assignee: undefined,
   isWindowOpen: undefined,
+  followersMin: undefined,
+  followersMax: undefined,
   conditionsText: undefined,
 };
 

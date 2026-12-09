@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { publicIdPlaceholderFor } from '@/shared/utils/identity/public-id.util.js';
-import { CONTACT_TAG_MAX_LENGTH } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_FOLLOWERS_COUNT_MAX,
+  CONTACT_TAG_MAX_LENGTH,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   CONDITIONS_MAX_CHARACTERS,
   SEGMENT_CAME_IN_VIA_VALUES,
@@ -16,9 +19,10 @@ const AUTOMATION_ID = publicIdPlaceholderFor('automation');
 const CAME_IN_VIA = SEGMENT_CAME_IN_VIA_VALUES[0] ?? 'comment';
 
 /**
- * One valid condition of every field R1, R2 and R3 build (feat-audience § 2.B.3, BS3): the eight
- * segment fields, the seven twins of the contact list's flat filters, the automation state `ran`,
- * `in_automation` (R2), and `has_unread` and `window_open` (R3).
+ * One valid condition of every field R1, R2, R3 and R5 build (feat-audience § 2.B.3, BS3): the
+ * eight segment fields, the seven twins of the contact list's flat filters, the automation state
+ * `ran`, `in_automation` (R2), `has_unread` and `window_open` (R3), and `followers` (R5) — a range,
+ * either end alone, and the two ends equal.
  */
 const EVERY_FIELD = [
   { field: 'tags', match: 'any', values: ['vip'] },
@@ -48,6 +52,12 @@ const EVERY_FIELD = [
   { field: 'has_unread', value: false },
   { field: 'window_open', value: true },
   { field: 'window_open', value: false },
+  { field: 'followers', min: 100, max: 5000 },
+  { field: 'followers', min: 0 },
+  { field: 'followers', max: CONTACT_FOLLOWERS_COUNT_MAX },
+  { field: 'followers', min: 250, max: 250 },
+  { field: 'tags', match: 'all', values: ['vip', 'giveaway'] },
+  { field: 'tags', match: 'none', values: ['vip'] },
 ] as const;
 
 /** A one-level `and` tree of these conditions. */
@@ -95,13 +105,13 @@ function treeWithJsonLength(length: number): unknown {
 
 /**
  * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2, BSC6;
- * AU-A9–AU-A12): every R1, R2 and R3 field's shape, strict fields and keys, `assignee` never a
+ * AU-A9–AU-A12): every R1, R2, R3 and R5 field's shape, strict fields and keys, `assignee` never a
  * field (AU-D8), two levels at most, 20 conditions in all, the 4,000-character cap on a write body,
- * and the `first_seen` order.
+ * the `first_seen` order and the `followers` range (R5).
  */
 describe('broadcast-segment condition schema', () => {
-  it('names the eighteen fields R1, R2 and R3 build', () => {
-    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(18);
+  it('names the nineteen fields R1, R2, R3 and R5 build', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(19);
     expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
       new Set(SEGMENT_CONDITION_FIELDS),
     );
@@ -175,6 +185,17 @@ describe('broadcast-segment condition schema', () => {
       'items.0.automation_id',
     ],
     ['a malformed first_seen time', { field: 'first_seen', from: 'yesterday' }, 'items.0.from'],
+    ['a negative followers min', { field: 'followers', min: -1 }, 'items.0.min'],
+    // A wrong type (a fraction, text) fails every member of the condition-or-group union, so zod
+    // reports the refusal on the condition itself; an out-of-range whole number names its key.
+    ['a followers max that is not whole', { field: 'followers', max: 1.5 }, 'items.0'],
+    [
+      'a followers max past the largest count',
+      { field: 'followers', max: CONTACT_FOLLOWERS_COUNT_MAX + 1 },
+      'items.0.max',
+    ],
+    ['a followers min sent as text', { field: 'followers', min: '100' }, 'items.0'],
+    ['an unknown key on followers', { field: 'followers', min: 1, value: true }, 'items.0'],
   ])('refuses %s', (_label, condition, path) => {
     expect(refusal(tree([condition])).map((issue) => issue.path)).toContain(path);
   });
@@ -241,5 +262,17 @@ describe('broadcast-segment condition schema', () => {
         ]),
       ),
     ).toEqual([{ path: 'items.0.from', message: 'errors:validation.rangeStartBeforeEnd' }]);
+  });
+
+  it('followers needs min or max, and min not above max — both inclusive (R5, CT6)', () => {
+    expect(refusal(tree([{ field: 'followers' }]))).toEqual([
+      { path: 'items.0', message: 'errors:validation.sendAtLeastOneField' },
+    ]);
+    expect(refusal(tree([{ field: 'followers', min: 101, max: 100 }]))).toEqual([
+      { path: 'items.0.min', message: 'errors:validation.rangeStartBeforeEnd' },
+    ]);
+    expect(
+      segmentConditionsSchema.safeParse(tree([{ field: 'followers', min: 100, max: 100 }])).success,
+    ).toBe(true);
   });
 });

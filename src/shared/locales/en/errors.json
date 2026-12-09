@@ -93,6 +93,7 @@
     "linkMustUseHttps": "Link must use HTTPS",
     "indianPhoneFormat": "Use +91 and ten digits",
     "contactTagsFilter": "Up to 10 tags, comma-separated, each 1–50 characters",
+    "contactTagsMatchWithoutTags": "Send tags_match only with tags",
     "rangeStartBeforeEnd": "The start must come before the end",
     "eachStopWordOnce": "Each stop word once",
     "extraDelayBothOrNeither": "Set both ends of the delay before each message, or neither",

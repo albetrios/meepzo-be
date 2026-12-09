@@ -128,6 +128,12 @@ export const CONTACT_USERNAME_MAX_LENGTH = 64;
 export const CONTACT_LIST_TAGS_FILTER_MAX_COUNT = 10;
 
 /**
+ * The highest follower count a filter or condition names (feat-audience CT6) — the largest Postgres
+ * `integer`, the type of `contacts.followers_count`, so every stored count is within reach.
+ */
+export const CONTACT_FOLLOWERS_COUNT_MAX = 2_147_483_647;
+
+/**
  * The contact list's `assignee` values (feat-audience CT4): `me` — her conversation is taken by the
  * caller's active membership; `none` — nobody took it, or she has no conversation. A list and bulk
  * filter only, never a segment condition (AU-D8: `me` depends on who is looking).

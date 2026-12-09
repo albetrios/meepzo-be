@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 import { instantSchema } from '@/shared/utils/validation/record-fields.util.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
-import { CONTACT_TAG_MAX_LENGTH } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_FOLLOWERS_COUNT_MAX,
+  CONTACT_TAG_MAX_LENGTH,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
   CONDITIONS_MAX_CHARACTERS,
   SEGMENT_AUTOMATION_STATES,
@@ -176,6 +179,29 @@ const cameInViaConditionSchema = z
   })
   .strict();
 
+/** A follower count a `followers` condition names: a whole number 0–2,147,483,647 (CT6). */
+const followersCountSchema = z.number().int().min(0).max(CONTACT_FOLLOWERS_COUNT_MAX);
+
+/**
+ * `followers`: her follower count within `min` and / or `max`, both inclusive — at least one,
+ * `min` not above `max`; an unknown count never matches (the twin of `followers_min` /
+ * `followers_max`, feat-audience § 2.B.3 row 19, R5).
+ */
+const followersConditionSchema = z
+  .object({
+    field: z.literal('followers'),
+    min: followersCountSchema.optional(),
+    max: followersCountSchema.optional(),
+  })
+  .strict()
+  .refine((value) => value.min !== undefined || value.max !== undefined, {
+    message: 'errors:validation.sendAtLeastOneField',
+  })
+  .refine((value) => value.min === undefined || value.max === undefined || value.min <= value.max, {
+    path: ['min'],
+    message: 'errors:validation.rangeStartBeforeEnd',
+  });
+
 /**
  * One condition of the tree — one of the fields of {@link SEGMENT_CONDITION_FIELDS} (BC12,
  * feat-audience § 2.B.3). Every member is strict: an unknown key is a `400`, and an unknown field
@@ -206,6 +232,7 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   // `window_open`: her chat window is open now (`true`) or not (`false` — closed, or she never
   // wrote) — the twin of the list's `is_window_open` (feat-audience § 2.B.3 row 18, R3).
   flagConditionSchema('window_open'),
+  followersConditionSchema,
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */

@@ -13,6 +13,7 @@ import {
   CONTACT_BULK_ACTIONS,
   CONTACT_BULK_ACTION_IDS_MAX_COUNT,
   CONTACT_CAME_IN_VIA_VALUES,
+  CONTACT_FOLLOWERS_COUNT_MAX,
   CONTACT_LIST_TAGS_FILTER_MAX_COUNT,
   CONTACT_NOTE_MAX_CHARACTERS,
   CONTACT_SEARCH_MIN_LENGTH,
@@ -21,7 +22,10 @@ import {
   CONTACT_TAG_LIST_MAX_COUNT,
   CONTACT_TAG_MAX_LENGTH,
 } from './contact.constants.js';
-import { CONDITIONS_MAX_CHARACTERS } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
+import {
+  CONDITIONS_MAX_CHARACTERS,
+  SEGMENT_TAG_MATCHES,
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
 
 /** A yes/no query flag, as every list reads one (`true` / `false`). */
 const queryFlagSchema = z.enum(['true', 'false']);
@@ -37,8 +41,8 @@ const automationIdSchema = z
   .regex(publicIdPatternFor('automation'), 'errors:validation.invalidPublicId');
 
 /**
- * The `tags` filter: up to ten tags, comma-separated, each 1–50 characters once trimmed — the
- * contact holds every one (route 18).
+ * The `tags` filter: up to ten tags, comma-separated, each 1–50 characters once trimmed — matched
+ * as `tags_match` says, every one held by default (route 18, feat-audience CT5).
  */
 const contactTagsFilterSchema = z
   .string()
@@ -54,9 +58,35 @@ const contactTagsFilterSchema = z
     { message: 'errors:validation.contactTagsFilter' },
   )
   .meta({
-    description: `Up to ${CONTACT_LIST_TAGS_FILTER_MAX_COUNT} tags, comma-separated, each 1–${CONTACT_TAG_MAX_LENGTH} characters; a contact must hold every one.`,
+    description: `Up to ${CONTACT_LIST_TAGS_FILTER_MAX_COUNT} tags, comma-separated, each 1–${CONTACT_TAG_MAX_LENGTH} characters; matched as tags_match says — by default a contact must hold every one.`,
     example: 'vip,giveaway',
   });
+
+/**
+ * The `tags_match` mode (feat-audience CT5): `all` (the default — today's rule) holds every tag,
+ * `any` at least one, `none` none of them; only with `tags`.
+ */
+const tagsMatchFilterSchema = z.enum(SEGMENT_TAG_MATCHES).meta({
+  description:
+    'How tags match: all (the default) — a contact holds every tag; any — at least one; none — none of them. Only with tags (alone it answers 400).',
+});
+
+/** Digits only — a whole number as query text (no sign, no point, never empty). */
+const WHOLE_NUMBER_TEXT = /^\d+$/;
+
+/**
+ * One end of the follower range (feat-audience CT6): a whole number 0–2,147,483,647, inclusive —
+ * digits as query text or, in a bulk `filter`, a number (so the parsed number re-reads too); empty
+ * text is refused, never read as 0. A contact whose follower count is unknown never matches.
+ */
+function followersBoundFilterSchema(end: 'min' | 'max') {
+  return z
+    .union([z.number(), z.string().regex(WHOLE_NUMBER_TEXT)])
+    .pipe(z.coerce.number<string | number>().int().min(0).max(CONTACT_FOLLOWERS_COUNT_MAX))
+    .meta({
+      description: `Follower count at ${end === 'min' ? 'least' : 'most'} this, inclusive (0–${CONTACT_FOLLOWERS_COUNT_MAX.toLocaleString('en-US')}); a contact whose follower count is unknown never matches. followers_min above followers_max answers 400.`,
+    });
+}
 
 /** The `came_in_via` filter: one or more ways to start, comma-separated (CT12). */
 const cameInViaFilterSchema = z
@@ -135,12 +165,15 @@ const isWindowOpenFilterSchema = queryFlagSchema.meta({
 });
 
 /**
- * The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT4, CT7,
+ * The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT4–CT7,
  * CT9).
  */
 const contactFilterShape = {
   q: contactSearchSchema.optional(),
   tags: contactTagsFilterSchema.optional(),
+  tags_match: tagsMatchFilterSchema.optional(),
+  followers_min: followersBoundFilterSchema('min').optional(),
+  followers_max: followersBoundFilterSchema('max').optional(),
   has_email: queryFlagSchema.optional(),
   has_phone: queryFlagSchema.optional(),
   is_following_account: queryFlagSchema.optional(),
@@ -170,20 +203,43 @@ function firstSeenRangeIsOrdered(value: {
   );
 }
 
+/** `followers_min` must not be above `followers_max` (both inclusive, feat-audience CT6). */
+function followersRangeIsOrdered(value: {
+  followers_min?: number | undefined;
+  followers_max?: number | undefined;
+}): boolean {
+  return (
+    value.followers_min === undefined ||
+    value.followers_max === undefined ||
+    value.followers_min <= value.followers_max
+  );
+}
+
+/** `tags_match` goes with `tags` only (feat-audience CT5). */
+function tagsMatchHasTags(value: {
+  tags?: string | undefined;
+  tags_match?: string | undefined;
+}): boolean {
+  return value.tags_match === undefined || value.tags !== undefined;
+}
+
 /**
  * Query of `GET /app/contacts` (route 18, routes-final § 3.A.8): `channel_account_id` (required,
  * CT2), cursor paging (`limit` 1–100, default 25; `after`), `q` (3–200, S6), `sort`
  * (`last_message_received_at` — the default — `first_seen_at`, `username`), `order`, and the filters
- * `tags`, `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
- * `is_automations_paused`, `came_in_via`, `first_automation_id`, `first_seen_from` /
- * `first_seen_to`, `automation_id`, `is_in_automation` (feat-audience CT7), `is_unread`,
- * `assignee` (`me` | `none`), `is_window_open` (feat-audience CT4, CT9) and `conditions`
- * (feat-audience CT1 — the condition tree as JSON text, AND-ed with the flat filters).
+ * `tags` with `tags_match` (`all` — the default — `any`, `none`; feat-audience CT5),
+ * `followers_min` / `followers_max` (feat-audience CT6), `has_email`, `has_phone`,
+ * `is_following_account`, `is_opted_out`, `is_automations_paused`, `came_in_via`,
+ * `first_automation_id`, `first_seen_from` / `first_seen_to`, `automation_id`, `is_in_automation`
+ * (feat-audience CT7), `is_unread`, `assignee` (`me` | `none`), `is_window_open` (feat-audience
+ * CT4, CT9) and `conditions` (feat-audience CT1 — the condition tree as JSON text, AND-ed with the
+ * flat filters).
  *
  * @remarks
  * - `sort` and `order` stay optional (a defaulted param serializes as `required` in OpenAPI); the
  *   service picks the default order — newest first for the two times, A→Z for `username`.
  * - An unknown `channel_account_id`, `automation_id` or `first_automation_id` gives an empty page.
+ * - `tags_match` without `tags`, and `followers_min` above `followers_max`, are a `400`.
  * - Strict: an unknown parameter is a `400`.
  */
 export const listContactsQueryDto = listSearchSortSchema(CONTACT_SORT_FIELDS)
@@ -195,6 +251,14 @@ export const listContactsQueryDto = listSearchSortSchema(CONTACT_SORT_FIELDS)
   .refine(firstSeenRangeIsOrdered, {
     path: ['first_seen_from'],
     message: 'errors:validation.rangeStartBeforeEnd',
+  })
+  .refine(followersRangeIsOrdered, {
+    path: ['followers_min'],
+    message: 'errors:validation.rangeStartBeforeEnd',
+  })
+  .refine(tagsMatchHasTags, {
+    path: ['tags_match'],
+    message: 'errors:validation.contactTagsMatchWithoutTags',
   });
 
 /** Path of the routes on one contact (19, 20, 23). */
@@ -258,6 +322,14 @@ export const contactBulkFilterSchema = z
   .refine(firstSeenRangeIsOrdered, {
     path: ['first_seen_from'],
     message: 'errors:validation.rangeStartBeforeEnd',
+  })
+  .refine(followersRangeIsOrdered, {
+    path: ['followers_min'],
+    message: 'errors:validation.rangeStartBeforeEnd',
+  })
+  .refine(tagsMatchHasTags, {
+    path: ['tags_match'],
+    message: 'errors:validation.contactTagsMatchWithoutTags',
   });
 
 /** Route 21's `filter` as sent and stored — the wire shape, snake_case (feat-audience CTC2). */

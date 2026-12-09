@@ -375,11 +375,15 @@ export class ContactRepository {
 
   /**
    * The filters' values for the cursor fingerprint (a cursor never crosses filter sets): every flat
-   * filter and the raw `conditions` text (feat-audience CT14).
+   * filter — the tag mode and the follower range included (feat-audience CT5, CT6) — and the raw
+   * `conditions` text (feat-audience CT14).
    */
   private filterFingerprintParts(query: ContactFilter): Record<string, unknown> {
     return {
       tags: query.tags,
+      tags_match: query.tagsMatch ?? null,
+      followers_min: query.followersMin ?? null,
+      followers_max: query.followersMax ?? null,
       has_email: query.hasEmail ?? null,
       has_phone: query.hasPhone ?? null,
       is_following_account: query.isFollowingAccount ?? null,

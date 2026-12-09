@@ -48,6 +48,9 @@ function readQueryFlag(value: QueryFlagText | undefined): boolean | undefined {
 interface ParsedContactFilter {
   q?: string | undefined;
   tags?: string | undefined;
+  tags_match?: ContactFilter['tagsMatch'];
+  followers_min?: number | undefined;
+  followers_max?: number | undefined;
   has_email?: QueryFlagText | undefined;
   has_phone?: QueryFlagText | undefined;
   is_following_account?: QueryFlagText | undefined;
@@ -71,14 +74,16 @@ function splitList(value: string | undefined): string[] {
 }
 
 /**
- * The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates, and
- * the raw `conditions` text (feat-audience CTC3) — the service parses it through the audience port.
+ * The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates, the
+ * tag mode and the follower range as sent (feat-audience CT5, CT6), and the raw `conditions` text
+ * (feat-audience CTC3) — the service parses it through the audience port.
  */
 export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
   const firstSeen = queryInstantRange({ from: parsed.first_seen_from, to: parsed.first_seen_to });
   return {
     q: parsed.q,
     tags: splitList(parsed.tags),
+    tagsMatch: parsed.tags_match,
     hasEmail: readQueryFlag(parsed.has_email),
     hasPhone: readQueryFlag(parsed.has_phone),
     isFollowingAccount: readQueryFlag(parsed.is_following_account),
@@ -93,6 +98,8 @@ export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
     isUnread: readQueryFlag(parsed.is_unread),
     assignee: parsed.assignee,
     isWindowOpen: readQueryFlag(parsed.is_window_open),
+    followersMin: parsed.followers_min,
+    followersMax: parsed.followers_max,
     conditionsText: parsed.conditions,
   };
 }
@@ -115,7 +122,9 @@ export function readStoredContactFilter(value: unknown): ContactFilter | null {
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
  * `channel_account_id`, a `q` under 3 characters, a bad value (a flag other than `true` / `false`,
  * `is_in_automation`, `is_unread` and `is_window_open` included; an `assignee` other than `me` /
- * `none`), more than ten tags, an unknown way to start, `first_seen_from` not
+ * `none`; a `tags_match` other than `all` / `any` / `none`), more than ten tags, `tags_match`
+ * without `tags`, a `followers_min` / `followers_max` that is not a whole number 0–2,147,483,647
+ * or a `followers_min` above `followers_max`, an unknown way to start, `first_seen_from` not
  * before `first_seen_to`, a malformed id, `conditions` outside 2–4,000 characters or an unknown
  * parameter. The `conditions` tree itself is parsed by the service.
  */

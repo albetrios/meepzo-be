@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   not,
   or,
   sql,
@@ -283,6 +284,20 @@ function firstSeenCondition(
 }
 
 /**
+ * Her follower count within `min` / `max`, both inclusive — `followers` (feat-audience R5, CT6). An
+ * unknown count (`NULL`) compares as NULL, read as no match in the tree and in a `WHERE`, so it never
+ * matches either bound.
+ */
+function followersCondition(
+  condition: Extract<SegmentCondition, { field: 'followers' }>,
+): SQL | undefined {
+  return and(
+    condition.min === undefined ? undefined : gte(contacts.followers_count, condition.min),
+    condition.max === undefined ? undefined : lte(contacts.followers_count, condition.max),
+  );
+}
+
+/**
  * She holds an open run of any automation (`true`) or none (`false`) — `in_automation` (feat-audience
  * R2), on the contact folder's one open-run fragment, the definition the broadcast skip reuses.
  */
@@ -382,6 +397,8 @@ function conditionBodySql({
       return requireInbox({ inbox, field: condition.field }).hasUnreadSql(condition.value);
     case 'window_open':
       return windowOpenCondition(condition.value);
+    case 'followers':
+      return followersCondition(condition);
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -480,17 +497,21 @@ export function buildSegmentAudienceCondition({
 }
 
 /**
- * The contact list's flat filters as their twin conditions (feat-audience CT3, § 1.A.10): `tags`
- * (all), `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
- * `is_automations_paused`, `came_in_via`, `first_automation_id` (`came_in` · `first_automation`),
- * `first_seen_from` / `first_seen_to`, `automation_id` (`automation` · `ran`), `is_in_automation`
- * (`in_automation`, R2), `is_unread` (`has_unread`) and `is_window_open` (`window_open`, R3). `q`
- * and `assignee` stay the list's own (AU-D8 — `assignee` is never a condition); `conditions` is the
- * tree beside them. These internal twins never count toward the 20-condition cap.
+ * The contact list's flat filters as their twin conditions (feat-audience CT3, § 1.A.10): `tags` +
+ * `tags_match` (`tags`; `all` when no mode is sent — today's rule, R5), `has_email`, `has_phone`,
+ * `is_following_account`, `is_opted_out`, `is_automations_paused`, `came_in_via`,
+ * `first_automation_id` (`came_in` · `first_automation`), `first_seen_from` / `first_seen_to`,
+ * `automation_id` (`automation` · `ran`), `is_in_automation` (`in_automation`, R2), `is_unread`
+ * (`has_unread`), `is_window_open` (`window_open`, R3) and `followers_min` / `followers_max`
+ * (`followers`, R5). `q` and `assignee` stay the list's own (AU-D8 — `assignee` is never a
+ * condition); `conditions` is the tree beside them. These internal twins never count toward the
+ * 20-condition cap.
  */
 export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondition[] {
   const twins: SegmentCondition[] = [];
-  if (filter.tags.length > 0) twins.push({ field: 'tags', match: 'all', values: [...filter.tags] });
+  if (filter.tags.length > 0) {
+    twins.push({ field: 'tags', match: filter.tagsMatch ?? 'all', values: [...filter.tags] });
+  }
   if (filter.hasEmail !== undefined) twins.push({ field: 'has_email', value: filter.hasEmail });
   if (filter.hasPhone !== undefined) twins.push({ field: 'has_phone', value: filter.hasPhone });
   if (filter.isFollowingAccount !== undefined) {
@@ -526,6 +547,9 @@ export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondi
   if (filter.isUnread !== undefined) twins.push({ field: 'has_unread', value: filter.isUnread });
   if (filter.isWindowOpen !== undefined) {
     twins.push({ field: 'window_open', value: filter.isWindowOpen });
+  }
+  if (filter.followersMin !== undefined || filter.followersMax !== undefined) {
+    twins.push({ field: 'followers', min: filter.followersMin, max: filter.followersMax });
   }
   return twins;
 }

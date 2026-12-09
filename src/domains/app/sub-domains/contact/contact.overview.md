@@ -156,12 +156,21 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   writes `422`; gates `contact:read` (18, 19, 22), `contact:update` (20, 21 — Owner, Admin, Editor,
   P20) and `contact:delete` (23 and the bulk erase — Owner, Admin).
 - **The list** searches username, full name, email and phone in one trigram expression led by the
-  account (≥ 3 characters, every word, any case, a 2 s statement timeout — S6), filters by tags,
-  email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
-  range, automation (`automation_id` — had a run of it), "in a flow" (`is_in_automation` — holds
-  an open run, feat-audience CT7) and the chat filters (`is_unread`, `assignee`, `is_window_open` —
+  account (≥ 3 characters, every word, any case, a 2 s statement timeout — S6), filters by tags
+  (with `tags_match`), follower range (`followers_min` / `followers_max`), email, phone, follow
+  status, opt-out, pause, how she came in, her first automation, first-seen range, automation
+  (`automation_id` — had a run of it), "in a flow" (`is_in_automation` — holds an open run,
+  feat-audience CT7) and the chat filters (`is_unread`, `assignee`, `is_window_open` —
   feat-audience CT4, CT9), and sorts by last message (default, newest first, on the activity row's
   index), first seen or username (contacts without one last).
+- **Tag modes and followers (feat-audience R5, CT5, CT6):** `tags_match` = `all` (the default —
+  today's rule, `tags @> …` on the GIN index), `any` or `none` (a row filter within the account)
+  is the twin of the `tags` condition's `match`, built by the same tag builder; `tags_match`
+  without `tags` is a `400`. `followers_min` / `followers_max` (whole numbers 0–2,147,483,647, both
+  inclusive) are the twin of the `followers` condition; an unknown count (`followers_count` null)
+  never matches, and a minimum above the maximum is a `400` (`rangeStartBeforeEnd`). Query text
+  is digits only (empty text is refused, never read as 0); a bulk `filter` also takes a number, so
+  the stored filter re-reads. No new index (CT6). The cursor fingerprint folds all three.
 - **Chat filters (feat-audience R3, CT4, CT9, CB2):** `is_unread` and `is_window_open` are the twins
   of the `has_unread` and `window_open` conditions; `assignee` (`me` | `none`) is list and bulk
   filter only, never a condition (AU-D8). Their negatives include "no data": `is_unread=false` and

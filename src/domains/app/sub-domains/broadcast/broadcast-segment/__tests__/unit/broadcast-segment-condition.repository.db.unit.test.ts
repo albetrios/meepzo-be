@@ -38,6 +38,7 @@ function contactFilter(overrides: Partial<ContactFilter>): ContactFilter {
   return {
     q: undefined,
     tags: [],
+    tagsMatch: undefined,
     hasEmail: undefined,
     hasPhone: undefined,
     isFollowingAccount: undefined,
@@ -52,6 +53,8 @@ function contactFilter(overrides: Partial<ContactFilter>): ContactFilter {
     isUnread: undefined,
     assignee: undefined,
     isWindowOpen: undefined,
+    followersMin: undefined,
+    followersMax: undefined,
     conditionsText: undefined,
     ...overrides,
   };
@@ -71,7 +74,9 @@ function only(condition: SegmentCondition): SegmentConditions {
  * (R2) selects the contacts holding an open run, and its flat twin `is_in_automation` the same set;
  * `has_unread` and `window_open` (R3) select theirs — `false` includes the contacts with no
  * conversation and the ones who never wrote — and their flat twins `is_unread` / `is_window_open`
- * the same sets.
+ * the same sets. `followers` (R5) selects an inclusive range where an unknown count never matches,
+ * and the flat `tags` + `tags_match` and `followers_min` / `followers_max` select what their
+ * conditions select.
  */
 describe('broadcast-segment condition builders (database)', () => {
   let organizationId: number;
@@ -107,8 +112,10 @@ describe('broadcast-segment condition builders (database)', () => {
       ).id;
     };
 
+    // Followers: avery 1,500, blake 100, gray unknown (never read), river 0.
     await contact('avery', {
       tags: ['vip', 'buyer'],
+      followers_count: 1500,
       email: 'avery@example.com',
       email_collected_at: new Date(),
       is_following_account: true,
@@ -119,6 +126,7 @@ describe('broadcast-segment condition builders (database)', () => {
     });
     await contact('blake', {
       tags: ['vip'],
+      followers_count: 100,
       phone: '+14155550123',
       phone_collected_at: new Date(),
       is_following_account: false,
@@ -135,6 +143,7 @@ describe('broadcast-segment condition builders (database)', () => {
     });
     await contact('river', {
       tags: ['buyer'],
+      followers_count: 0,
       last_broadcast_at: ago(MILLISECONDS_PER_HOUR),
     });
     // Ran the automation 100 days ago: inside `ran` (no lookback), outside `started` (90 days).
@@ -196,9 +205,77 @@ describe('broadcast-segment condition builders (database)', () => {
     expect(twinSet.length).toBeLessThan(4);
   }
 
-  it('tags: every one held (tags @> …)', async () => {
+  it('tags: every one held (tags @> …) — without a mode and with tags_match all (R5)', async () => {
     await expectSameSet({ tags: ['vip'] }, arrayContains(contacts.tags, ['vip']));
     await expectSameSet({ tags: ['vip', 'buyer'] }, arrayContains(contacts.tags, ['vip', 'buyer']));
+    await expectSameSet(
+      { tags: ['vip', 'buyer'], tagsMatch: 'all' },
+      arrayContains(contacts.tags, ['vip', 'buyer']),
+    );
+  });
+
+  it.each([
+    ['all', ['vip', 'buyer'], ['avery']],
+    ['any', ['vip', 'buyer'], ['avery', 'blake', 'river']],
+    ['none', ['vip'], ['gray', 'river']],
+  ] as const)(
+    'tags_match %s of %j: the flat twin selects what the tags condition selects; none includes the untagged (R5, CT5)',
+    async (match, tags, expected) => {
+      const conditionSet = await select(
+        buildConditionTreeSql({
+          conditions: only({ field: 'tags', match, values: [...tags] }),
+          references,
+        }),
+      );
+      expect(conditionSet).toEqual(expected);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ tags: [...tags], tagsMatch: match }),
+            references,
+          }),
+        ),
+      ).toEqual(conditionSet);
+    },
+  );
+
+  it.each<[{ min?: number; max?: number }, string[]]>([
+    [{ min: 100 }, ['avery', 'blake']],
+    [{ max: 100 }, ['blake', 'river']],
+    [{ min: 100, max: 100 }, ['blake']],
+    [{ min: 0 }, ['avery', 'blake', 'river']],
+    [{ min: 101, max: 1499 }, []],
+  ])(
+    'followers %j: both ends inclusive, an unknown count never matches; the flat twin selects the same set (R5, CT6)',
+    async (range, expected) => {
+      const conditionSet = await select(
+        buildConditionTreeSql({ conditions: only({ field: 'followers', ...range }), references }),
+      );
+      expect(conditionSet).toEqual(expected);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ followersMin: range.min, followersMax: range.max }),
+            references,
+          }),
+        ),
+      ).toEqual(conditionSet);
+    },
+  );
+
+  it('followers: an unknown count matches no range, inside an or group too (R5, CT6)', async () => {
+    const eitherEnd = {
+      op: 'or' as const,
+      items: [
+        { field: 'followers' as const, min: 1 },
+        { field: 'followers' as const, max: 0 },
+      ],
+    };
+    expect(await select(buildConditionTreeSql({ conditions: eitherEnd, references }))).toEqual([
+      'avery',
+      'blake',
+      'river',
+    ]);
   });
 
   it.each([true, false])('has_email %s', async (value) => {

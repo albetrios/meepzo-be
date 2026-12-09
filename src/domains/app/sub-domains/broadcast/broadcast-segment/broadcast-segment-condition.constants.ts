@@ -1,5 +1,8 @@
 import { DAYS_PER_YEAR } from '@/shared/constants/ttl.constants.js';
-import { CONTACT_CAME_IN_VIA_VALUES } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONTACT_CAME_IN_VIA_VALUES,
+  CONTACT_FOLLOWERS_COUNT_MAX,
+} from '@/domains/app/sub-domains/contact/contact.constants.js';
 
 // The one condition language's vocabulary and caps (feat-audience routes-final § 2.B BS2, BSC1): a
 // leaf file of values, so the contact list reads the cap and the description without importing the
@@ -52,9 +55,10 @@ export const SEGMENT_BROADCAST_COOLDOWN_HOURS = 24;
 
 /**
  * The condition fields (feat-audience § 2.B.3): today's eight, then the seven twins of the contact
- * list's flat filters (R1), then `in_automation` (R2), then `has_unread` and `window_open` (R3).
- * Later rows add theirs (`followers`, `followed_by_account`, `property`) — one member of the union
- * and one `case` each. `assignee` is never a field (BS3, AU-D8: `me` depends on who is looking).
+ * list's flat filters (R1), then `in_automation` (R2), then `has_unread` and `window_open` (R3),
+ * then `followers` (R5). Later rows add theirs (`followed_by_account`, `property`) — one member of
+ * the union and one `case` each. `assignee` is never a field (BS3, AU-D8: `me` depends on who is
+ * looking).
  */
 export const SEGMENT_CONDITION_FIELDS = [
   'tags',
@@ -75,6 +79,7 @@ export const SEGMENT_CONDITION_FIELDS = [
   'in_automation',
   'has_unread',
   'window_open',
+  'followers',
 ] as const;
 
 /** One of {@link SEGMENT_CONDITION_FIELDS}. */
@@ -92,8 +97,14 @@ export const SEGMENT_FLAG_CONDITION_FIELDS = [
 /** One of {@link SEGMENT_FLAG_CONDITION_FIELDS}. */
 export type SegmentFlagConditionField = (typeof SEGMENT_FLAG_CONDITION_FIELDS)[number];
 
-/** How a `tags` condition matches its values (BC12). */
+/**
+ * How a `tags` condition matches its values (BC12) — also the contact list's `tags_match`
+ * (feat-audience CT5), whose default is `all`.
+ */
 export const SEGMENT_TAG_MATCHES = ['any', 'all', 'none'] as const;
+
+/** One of {@link SEGMENT_TAG_MATCHES}. */
+export type SegmentTagMatch = (typeof SEGMENT_TAG_MATCHES)[number];
 
 /**
  * The states of an `automation` condition (BC12): six over the runs of the last 90 days, and `ran` —
@@ -129,4 +140,4 @@ export const SEGMENT_DETAILS_HAS = ['email', 'phone', 'neither', 'follows_accoun
  * The conditions as every route's description names them (BC12, feat-audience BSC1) — the segment
  * routes, the broadcast routes and the contact list.
  */
-export const CONDITIONS_DESCRIPTION = `conditions is a group { op: ${SEGMENT_GROUP_OPERATORS.join(' | ')}, items } of conditions and groups of conditions — at most 2 levels, ${SEGMENT_CONDITIONS_MAX_COUNT} conditions in all and ${CONDITIONS_MAX_CHARACTERS.toLocaleString('en-US')} characters of JSON; each condition is one of tags (match ${SEGMENT_TAG_MATCHES.join(', ')} of values), automation (automation_id and state ${SEGMENT_AUTOMATION_STATES.filter((state) => state !== 'ran').join(', ')} — got_message with message_number — over runs of the last ${SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS} days, or ran: any stored run), came_in (via ${SEGMENT_CAME_IN_VIAS.join(', ')}; first_automation with value an automation id, ref with an optional value), commented (post a media id or any, optional days, keyword, at_least), active (one of last_message_within_hours, last_message_within_days, first_seen_within_days), details (has ${SEGMENT_DETAILS_HAS.join(', ')}), story_activity (days), no_broadcast (days), ${SEGMENT_FLAG_CONDITION_FIELDS.join(', ')} (value true or false; follows_account never checked matches neither), first_seen (from and / or to, from before to, to exclusive), came_in_via (values: one or more of ${SEGMENT_CAME_IN_VIA_VALUES.join(', ')}) in_automation (value true: in an automation run still open — running or waiting; false: in none), has_unread (value true: their conversation has unread messages; false: none unread, or no conversation) and window_open (value true: their chat window is open now; false: closed, or they never wrote). An unknown field or key answers 400; an automation id that is not this account's answers 400.`;
+export const CONDITIONS_DESCRIPTION = `conditions is a group { op: ${SEGMENT_GROUP_OPERATORS.join(' | ')}, items } of conditions and groups of conditions — at most 2 levels, ${SEGMENT_CONDITIONS_MAX_COUNT} conditions in all and ${CONDITIONS_MAX_CHARACTERS.toLocaleString('en-US')} characters of JSON; each condition is one of tags (match ${SEGMENT_TAG_MATCHES.join(', ')} of values), automation (automation_id and state ${SEGMENT_AUTOMATION_STATES.filter((state) => state !== 'ran').join(', ')} — got_message with message_number — over runs of the last ${SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS} days, or ran: any stored run), came_in (via ${SEGMENT_CAME_IN_VIAS.join(', ')}; first_automation with value an automation id, ref with an optional value), commented (post a media id or any, optional days, keyword, at_least), active (one of last_message_within_hours, last_message_within_days, first_seen_within_days), details (has ${SEGMENT_DETAILS_HAS.join(', ')}), story_activity (days), no_broadcast (days), ${SEGMENT_FLAG_CONDITION_FIELDS.join(', ')} (value true or false; follows_account never checked matches neither), first_seen (from and / or to, from before to, to exclusive), came_in_via (values: one or more of ${SEGMENT_CAME_IN_VIA_VALUES.join(', ')}), in_automation (value true: in an automation run still open — running or waiting; false: in none), has_unread (value true: their conversation has unread messages; false: none unread, or no conversation), window_open (value true: their chat window is open now; false: closed, or they never wrote) and followers (min and / or max, whole numbers 0–${CONTACT_FOLLOWERS_COUNT_MAX.toLocaleString('en-US')}, both inclusive, min not above max; a contact whose follower count is unknown never matches). An unknown field or key answers 400; an automation id that is not this account's answers 400.`;

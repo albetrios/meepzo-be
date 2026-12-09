@@ -5,6 +5,7 @@ import {
   normalizeContactEmail,
   normalizeContactPhone,
   normalizeContactTag,
+  readStoredContactFilter,
   validateContactBulkActionBody,
   validateListContactTagsQuery,
   validateListContactsQuery,
@@ -149,6 +150,14 @@ describe('validateListContactsQuery (route 18)', () => {
     [{ assignee: 'someone' }, 'assignee'],
     [{ assignee: 'ME' }, 'assignee'],
     [{ assignee: 'mem_k7x9m2pqr4w8n1v3a1b2c' }, 'assignee'],
+    [{ tags: 'vip', tags_match: 'some' }, 'tags_match'],
+    [{ tags: 'vip', tags_match: 'ALL' }, 'tags_match'],
+    [{ followers_min: '-1' }, 'followers_min'],
+    [{ followers_min: '' }, 'followers_min'],
+    [{ followers_min: 'many' }, 'followers_min'],
+    [{ followers_min: '1e3' }, 'followers_min'],
+    [{ followers_max: '1.5' }, 'followers_max'],
+    [{ followers_max: '2147483648' }, 'followers_max'],
   ])('refuses %j naming %s', (query, field) => {
     expect(refusedFields(query)).toContain(field);
   });
@@ -174,6 +183,48 @@ describe('validateListContactsQuery (route 18)', () => {
       ).toMatchObject(expected);
     },
   );
+
+  it.each(['all', 'any', 'none'] as const)(
+    'reads tags_match=%s beside tags (feat-audience CT5)',
+    (tagsMatch) => {
+      expect(listQuery({ tags: 'vip,giveaway', tags_match: tagsMatch })).toMatchObject({
+        tags: ['vip', 'giveaway'],
+        tagsMatch,
+      });
+    },
+  );
+
+  it('leaves tags_match unset without one — the twin reads it as all, today (feat-audience CT5)', () => {
+    expect(listQuery({ tags: 'vip' }).tagsMatch).toBeUndefined();
+  });
+
+  it('refuses tags_match without tags (feat-audience CT5, AC-9)', () => {
+    expect(refusedFields({ tags_match: 'any' })).toEqual(['tags_match']);
+  });
+
+  it('reads followers_min and followers_max as whole numbers, both inclusive, 0 to 2,147,483,647 (feat-audience CT6)', () => {
+    expect(listQuery({ followers_min: '100', followers_max: '5000' })).toMatchObject({
+      followersMin: 100,
+      followersMax: 5000,
+    });
+    expect(listQuery({ followers_min: '0', followers_max: '2147483647' })).toMatchObject({
+      followersMin: 0,
+      followersMax: 2147483647,
+    });
+    expect(listQuery({ followers_min: '100', followers_max: '100' })).toMatchObject({
+      followersMin: 100,
+      followersMax: 100,
+    });
+    const unset = listQuery();
+    expect(unset.followersMin).toBeUndefined();
+    expect(unset.followersMax).toBeUndefined();
+  });
+
+  it('refuses followers_min above followers_max at followers_min (feat-audience CT6, AC-8)', () => {
+    expect(refusedFields({ followers_min: '101', followers_max: '100' })).toEqual([
+      'followers_min',
+    ]);
+  });
 
   it('leaves assignee, is_unread and is_window_open unset when absent', () => {
     const query = listQuery();
@@ -322,6 +373,47 @@ describe('validateContactBulkActionBody (route 21)', () => {
         }),
       ),
     ).toContain('filter');
+  });
+
+  it('keeps tags_match and the follower range in the filter, and a stored copy reads back the same (feat-audience CT5, CT6, CB1)', () => {
+    const filter = validateContactBulkActionBody({
+      channel_account_id: ACCOUNT_ID,
+      action: 'add_tag',
+      tag: 'vip',
+      filter: { tags: 'lead', tags_match: 'none', followers_min: '10', followers_max: 2000 },
+    }).filter;
+    expect(filter).toEqual({
+      tags: 'lead',
+      tags_match: 'none',
+      followers_min: 10,
+      followers_max: 2000,
+    });
+    // The job and the action row carry the parsed filter; each piece re-reads it strictly.
+    expect(readStoredContactFilter(JSON.parse(JSON.stringify(filter)))).toMatchObject({
+      tags: ['lead'],
+      tagsMatch: 'none',
+      followersMin: 10,
+      followersMax: 2000,
+    });
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [{ tags_match: 'any' }, 'tags_match without tags'],
+    [{ followers_min: 11, followers_max: 10 }, 'a minimum above the maximum'],
+    [{ followers_min: null }, 'a null bound'],
+    [{ followers_max: -1 }, 'a negative bound'],
+  ])('refuses a filter of %j — %s (feat-audience CT5, CT6)', (filter) => {
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter,
+        }),
+      ),
+    ).toContain('filter');
+    expect(readStoredContactFilter(filter)).toBeNull();
   });
 
   it.each([

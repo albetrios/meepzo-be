@@ -110,6 +110,10 @@ export const AuthSerializer = {
       mfa_method_id: data.method_public_id,
     };
   },
+  /** `POST /auth/me/mfa/recovery-codes` (change-sign-in route 12): the 10 new codes, shown this once. */
+  mfaRecoveryCodes(data: { recovery_codes: string[] }) {
+    return { recovery_codes: data.recovery_codes };
+  },
   oauthProviders(data: { providers: string[] }) {
     return data;
   },

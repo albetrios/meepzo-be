@@ -23,6 +23,8 @@
   "notificationViewDetails": "Ver detalles",
   "securityNoticeFactorEnrolledSubject": "Se añadió un nuevo factor de inicio de sesión a tu cuenta",
   "securityNoticeFactorEnrolledHtml": "<p>Se acaba de añadir una nueva aplicación de autenticación o passkey a tu cuenta.</p>",
+  "securityNoticeRecoveryCodesChangedSubject": "Se reemplazaron tus códigos de recuperación del acceso en dos pasos",
+  "securityNoticeRecoveryCodesChangedHtml": "<p>Se acaban de crear nuevos códigos de recuperación del acceso en dos pasos para tu cuenta. Tus códigos de recuperación anteriores ya no funcionan.</p>",
   "securityNoticeSessionsRevokedSubject": "Se cerraron tus otras sesiones",
   "securityNoticeSessionsRevokedHtml": "<p>Se acaban de cerrar todas las demás sesiones de tu cuenta.</p>",
   "securityNoticeNotYouHtml": "<p><strong>¿No fuiste tú?</strong> Otra persona puede tener acceso a tu cuenta o a tu correo. Contacta con soporte de inmediato y revisa los métodos de inicio de sesión y las sesiones de tu cuenta.</p>"

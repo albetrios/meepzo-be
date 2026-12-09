@@ -117,7 +117,10 @@ meepzo-be's MFA is **factor-list based** (TOTP), enrolled with a proof-of-posses
 
 Status / list: `GET /auth/me/mfa` → `[{ id, method_type, last_used_at, created_at }]` (empty when none).
 **Derive `enabled = factors.length > 0`** client-side; there is no separate `{ enabled }` field.
-Other steps: `POST /auth/me/mfa/verify` (step-up), `DELETE /auth/me/mfa/:mfa_method_id` (remove a factor).
+Other steps: `POST /auth/me/mfa/verify` (step-up), `DELETE /auth/me/mfa/:mfa_method_id` (remove a factor),
+`POST /auth/me/mfa/recovery-codes` (body `{}`; a **strong** step-up — replaces the recovery codes in place:
+→ `{ recovery_codes[] }`, 10 new codes shown once, the old unused ones stop working; `409 mfa_not_enabled`
+without an authenticator app).
 
 ### Sessions — now enriched (backend updated)
 

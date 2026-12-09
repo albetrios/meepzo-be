@@ -236,6 +236,38 @@ describe('auth audit trail — security events reach audit.logs', () => {
     });
   });
 
+  it('replacing the recovery codes is recorded as auth.mfa.recovery_codes_regenerate (WARNING), attributed to the user, with no code', async () => {
+    const user = await createTestUser({ isEmailVerified: true });
+    await enrollTotpAndTakeRecoveryCode(user.public_id);
+    const { token, sessionPublicId } = await generateTestTokenAndSession({
+      userId: user.public_id,
+    });
+    await seedRecentStepUpForTestUser(user.public_id, sessionPublicId, 'mfa');
+
+    const replaced = await injectAuthenticated(application, {
+      method: 'POST',
+      url: testApiPath('/auth/me/mfa/recovery-codes'),
+      token,
+      payload: {},
+    });
+    expect(replaced.statusCode, replaced.body).toBe(200);
+    const { recovery_codes: newCodes } = (replaced.json() as { data: { recovery_codes: string[] } })
+      .data;
+
+    expect((await drainAuditOutbox()).permanentlyFailed).toBe(0);
+
+    const rows = await auditLogRows('auth.mfa.recovery_codes_regenerate');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      actor_user_id: user.id,
+      resource_type: 'mfa_method',
+      severity: 'WARNING',
+      metadata: { mfa_method_id: expect.stringMatching(/^am_[a-z0-9]{21}$/) },
+    });
+    const serializedRow = JSON.stringify(rows[0]);
+    for (const code of newCodes) expect(serializedRow).not.toContain(code);
+  });
+
   it('an API key denied a scope is recorded as auth.permission.denied, attributed to the key', async () => {
     await seedAllPermissions();
     const owner = await createTestUser();

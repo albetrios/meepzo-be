@@ -41,6 +41,12 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
       url: '/me/mfa/enroll/confirm',
       description: 'MFA enrollment phase 2 (returns recovery codes)',
     },
+    // change-sign-in route 12: replace the recovery codes (strong re-sign-in).
+    {
+      method: 'post',
+      url: '/me/mfa/recovery-codes',
+      description: 'MFA recovery codes replacement (returns recovery codes)',
+    },
     {
       method: 'post',
       url: '/me/webauthn/register/options',

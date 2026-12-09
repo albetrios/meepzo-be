@@ -54,6 +54,7 @@ import {
   CreateAuthMethodDto,
   MfaEnrollDto,
   MfaEnrollConfirmDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaLoginVerifyDto,
   StepUpVerifyDto,
 } from '@/domains/auth/auth.dto.js';
@@ -172,6 +173,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/auth/me/mfa/verify': MfaVerifyDto,
   'POST /api/v1/auth/me/mfa/enroll': MfaEnrollDto,
   'POST /api/v1/auth/me/mfa/enroll/confirm': MfaEnrollConfirmDto,
+  // An empty strict object (no body or {}), like POST /users/me/email-confirmation.
+  'POST /api/v1/auth/me/mfa/recovery-codes': MfaRecoveryCodesRegenerateDto,
   'POST /api/v1/auth/step-up': StepUpVerifyDto,
   'POST /api/v1/auth/mfa/login': MfaLoginVerifyDto,
   'POST /api/v1/auth/webauthn/authenticate/options': webauthnAuthenticateOptionsDto,

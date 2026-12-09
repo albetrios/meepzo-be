@@ -45,6 +45,7 @@ Rows written before the password routes were removed may also carry `auth.passwo
 | `auth.trusted_device.revoke` | `trusted_device` | Trusted devices ended early, one row per action (`metadata.trusted_device_ids`, `metadata.reason`: `over_limit` — an 11th ended the oldest, `mfa_off` — the last 2FA factor removed, `sign_out_everywhere_else`) |
 | `auth.mfa.enroll_init` | `mfa_method` | MFA enrollment started |
 | `auth.mfa.enroll_confirm` | `mfa_method` | MFA enrollment confirmed — recovery codes issued |
+| `auth.mfa.recovery_codes_regenerate` | `mfa_method` | MFA recovery codes replaced (`POST /auth/me/mfa/recovery-codes`, change-sign-in MF5): every earlier unused code stopped working and 10 new ones were issued (`WARNING`, like `auth.mfa.recovery_code_used`; `metadata.mfa_method_id`; never a code) |
 | `auth.mfa.delete` | `mfa_method` | MFA method removed |
 | `auth.mfa.step_up` | `mfa_method` | MFA step-up passed (`metadata.factor`: `mfa`, or `provisional_mfa` for a factor still provisional — A-1) |
 | `auth.mfa.step_up_failure` | `mfa_method` | MFA step-up failed |

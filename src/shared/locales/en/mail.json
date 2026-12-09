@@ -23,6 +23,8 @@
   "notificationViewDetails": "View Details",
   "securityNoticeFactorEnrolledSubject": "A new sign-in factor was added to your account",
   "securityNoticeFactorEnrolledHtml": "<p>A new authenticator app or passkey was just added to your account.</p>",
+  "securityNoticeRecoveryCodesChangedSubject": "Your two-factor recovery codes were replaced",
+  "securityNoticeRecoveryCodesChangedHtml": "<p>New recovery codes for two-factor sign-in were just created for your account. Your earlier recovery codes no longer work.</p>",
   "securityNoticeSessionsRevokedSubject": "Your other sessions were signed out",
   "securityNoticeSessionsRevokedHtml": "<p>Every other session on your account was just signed out.</p>",
   "securityNoticeNotYouHtml": "<p><strong>This wasn't me?</strong> Someone else may have access to your account or your email inbox. Contact support right away and review your account's sign-in methods and sessions.</p>"

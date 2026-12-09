@@ -130,6 +130,7 @@
   "POST /api/v1/auth/me/auth-methods": "both",
   "POST /api/v1/auth/me/mfa/enroll": "both",
   "POST /api/v1/auth/me/mfa/enroll/confirm": "both",
+  "POST /api/v1/auth/me/mfa/recovery-codes": "both",
   "POST /api/v1/auth/me/mfa/verify": "both",
   "POST /api/v1/auth/me/webauthn/register/options": "both",
   "POST /api/v1/auth/me/webauthn/register/verify": "both",

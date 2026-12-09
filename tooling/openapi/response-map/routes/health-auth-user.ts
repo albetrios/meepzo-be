@@ -406,7 +406,7 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     example: null,
   },
 
-  // ── Step-up + MFA enrollment confirm ──
+  // ── Step-up + MFA enrollment confirm + recovery codes ──
   'POST /api/v1/auth/step-up': {
     statusCode: 200,
     schema: wrapSuccess(schemas.stepUpSchema, schemas.stepUpExample),
@@ -415,6 +415,11 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
   'POST /api/v1/auth/me/mfa/enroll/confirm': {
     statusCode: 200,
     schema: wrapSuccess(schemas.mfaEnrollConfirmSchema, schemas.mfaEnrollConfirmExample),
+    example: null,
+  },
+  'POST /api/v1/auth/me/mfa/recovery-codes': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.mfaRecoveryCodesSchema, schemas.mfaRecoveryCodesExample),
     example: null,
   },
 

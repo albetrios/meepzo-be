@@ -104,7 +104,12 @@ window — or `provisional_passkey` when that passkey was added in the last 72 h
 or weak window (and always on the session that added it) — and answers `{ stepped_up: true, factor }`.
 A passkey step-up is not 2FA: it sets no `mfa_verified_at` and no `amr`. Each step-up replaces the
 session's one window (10 minutes); `email_code`, `mfa` and `passkey` are strong, the two
-`provisional_*` factors weak.
+`provisional_*` factors weak. A person with an authenticator app replaces their recovery codes with
+`POST /auth/me/mfa/recovery-codes` after a strong step-up (change-sign-in § 4): one unit of work
+under the credential-mutation lock marks every unused code used and stores 10 new hashes (`409
+mfa_not_enabled` without a live app, nothing written); the plaintext codes leave once in the answer
+(never replayed, `no-store`), then the audit row (`auth.mfa.recovery_codes_regenerate`) and the
+"recovery codes changed" email through the mail outbox.
 
 ### Failure modes
 

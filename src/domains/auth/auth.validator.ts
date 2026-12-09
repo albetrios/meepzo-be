@@ -9,6 +9,7 @@ import type {
   StepUpVerifyInput,
   MfaEnrollInput,
   MfaEnrollConfirmInput,
+  MfaRecoveryCodesRegenerateInput,
   MfaLoginVerifyInput,
   OauthCallbackQueryInput,
   EmailConfirmInput,
@@ -22,6 +23,7 @@ import {
   StepUpVerifyDto,
   MfaEnrollDto,
   MfaEnrollConfirmDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaLoginVerifyDto,
   OauthCallbackQueryDto,
   EmailConfirmDto,
@@ -71,6 +73,11 @@ export function validateMfaEnroll(body: unknown): MfaEnrollInput {
 /** Validates the authenticated `POST /api/v1/auth/me/mfa/enroll/confirm` request body against {@link MfaEnrollConfirmDto}. */
 export function validateMfaEnrollConfirm(body: unknown): MfaEnrollConfirmInput {
   return parseWithSchema({ schema: MfaEnrollConfirmDto, data: body });
+}
+
+/** Validates the authenticated `POST /api/v1/auth/me/mfa/recovery-codes` body against {@link MfaRecoveryCodesRegenerateDto}; a request without a body is an empty one. */
+export function validateMfaRecoveryCodesRegenerate(body: unknown): MfaRecoveryCodesRegenerateInput {
+  return parseWithSchema({ schema: MfaRecoveryCodesRegenerateDto, data: body ?? {} });
 }
 
 /** Validates the public login-flow MFA step body against {@link MfaLoginVerifyDto} (one of `totp_code` / `recovery_code` required). */

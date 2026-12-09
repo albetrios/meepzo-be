@@ -140,6 +140,10 @@ describe('createAuthController', () => {
     }),
     listMfaMethods: vi.fn().mockResolvedValue([]),
     deleteMfa: vi.fn().mockResolvedValue({ revoked_trusted_device_ids: [] }),
+    regenerateRecoveryCodes: vi.fn().mockResolvedValue({
+      recovery_codes: ['K7MPQ2XR9TWA', 'B3NV8HJC4ZEY'],
+      method_public_id: 'am_totpmethod000000000000',
+    }),
   };
 
   const authSessionService = {
@@ -263,6 +267,46 @@ describe('createAuthController', () => {
     expect(deleteReply.code).toHaveBeenCalledWith(204);
     // MFA step-up and enrollment prove a second factor on the current session.
     expect(authSessionService.markSessionMfaVerified).toHaveBeenCalled();
+  });
+
+  it('regenerateRecoveryCodes (change-sign-in route 12) answers the codes, audits WARNING without a code and emails the notice', async () => {
+    const request = mockRequest() as unknown as {
+      auth: { userId: string };
+      server: { auditDomain: { auditService: { record: ReturnType<typeof vi.fn> } } };
+    };
+    const response = await controller.regenerateRecoveryCodes(request as never, mockReply());
+
+    expect(mfaService.regenerateRecoveryCodes).toHaveBeenCalledWith({
+      userPublicId: request.auth.userId,
+    });
+    expect(response.data).toEqual({ recovery_codes: ['K7MPQ2XR9TWA', 'B3NV8HJC4ZEY'] });
+    const auditRow = request.server.auditDomain.auditService.record.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(auditRow).toMatchObject({
+      action: 'auth.mfa.recovery_codes_regenerate',
+      resource_type: 'mfa_method',
+      severity: 'WARNING',
+      metadata: { mfa_method_id: 'am_totpmethod000000000000' },
+    });
+    expect(JSON.stringify(auditRow)).not.toContain('K7MPQ2XR9TWA');
+    expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userPublicId: request.auth.userId,
+        notice: 'recovery_codes_changed',
+      }),
+    );
+  });
+
+  it('regenerateRecoveryCodes refuses any body field with 400 before the service runs', async () => {
+    vi.mocked(mfaService.regenerateRecoveryCodes).mockClear();
+    await expect(
+      controller.regenerateRecoveryCodes(mockRequest({ body: { count: 5 } }), mockReply()),
+    ).rejects.toBeInstanceOf(ValidationError);
+    // No body at all is an empty one.
+    await controller.regenerateRecoveryCodes(mockRequest({ body: undefined }), mockReply());
+    expect(mfaService.regenerateRecoveryCodes).toHaveBeenCalledOnce();
   });
 
   it('verifyMfaLogin returns session_id and sets session cookie', async () => {

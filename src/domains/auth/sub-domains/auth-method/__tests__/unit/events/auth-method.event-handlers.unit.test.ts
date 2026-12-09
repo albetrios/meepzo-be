@@ -1,6 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enterOnCommitScope, eventBus } from '@/core/events/event-bus.js';
-import { AUTH_EVENT } from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
+import {
+  ACCOUNT_SECURITY_NOTICE,
+  AUTH_EVENT,
+} from '@/domains/auth/sub-domains/auth-method/events/auth.events.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { registerAuthMethodEventHandlers } from '@/domains/auth/sub-domains/auth-method/events/auth.event-handlers.js';
 import { isMailConfigured } from '@/infrastructure/mail/mail.service.js';
@@ -188,6 +191,43 @@ describe('auth event handlers', () => {
       }),
     );
   });
+
+  it.each([
+    ['en', 'Your two-factor recovery codes were replaced', 'no longer work', "This wasn't me?"],
+    [
+      'es',
+      'Se reemplazaron tus códigos de recuperación del acceso en dos pasos',
+      'ya no funcionan',
+      '¿No fuiste tú?',
+    ],
+  ] as const)(
+    'change-sign-in MF5: the recovery-codes-changed notice is written in %s with the not-me line and no code',
+    async (locale, expectedSubject, expectedBodyText, expectedNotMeText) => {
+      await emitAndFlushOnCommit({
+        type: AUTH_EVENT.ACCOUNT_SECURITY_NOTICE_REQUESTED,
+        payload: {
+          email: 'owner@example.com',
+          notice: ACCOUNT_SECURITY_NOTICE.RECOVERY_CODES_CHANGED,
+          locale,
+        },
+        timestamp: new Date(),
+      });
+
+      expect(recordOutboxEmailMock).toHaveBeenCalledOnce();
+      expect(recordOutboxEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'owner@example.com',
+          subject: expectedSubject,
+          html: expect.stringContaining(expectedBodyText),
+          tags: [{ name: 'category', value: 'account-security-notice' }],
+        }),
+      );
+      expect(recordOutboxEmailMock.mock.calls[0]?.[0]).toMatchObject({
+        html: expect.stringContaining(expectedNotMeText),
+      });
+      expect(dispatchOutboxEmailMock).toHaveBeenCalledOnce();
+    },
+  );
 
   it('A-1: without mail configured an account security notice is skipped, not thrown', async () => {
     vi.mocked(isMailConfigured).mockReturnValue(false);

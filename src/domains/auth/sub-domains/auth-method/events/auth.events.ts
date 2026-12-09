@@ -21,10 +21,12 @@ export interface EmailVerificationCodePayload {
 
 /**
  * The account changes the owner is emailed about, each with a "this wasn't me" line (A-1): a new
- * second factor or passkey, and every other session signed out.
+ * second factor or passkey, the 2FA recovery codes replaced (change-sign-in MF5), and every other
+ * session signed out.
  */
 export const ACCOUNT_SECURITY_NOTICE = {
   FACTOR_ENROLLED: 'factor_enrolled',
+  RECOVERY_CODES_CHANGED: 'recovery_codes_changed',
   SESSIONS_REVOKED: 'sessions_revoked',
 } as const;
 

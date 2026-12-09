@@ -155,6 +155,7 @@
   "POST /api/v1/auth/me/auth-methods": 200,
   "POST /api/v1/auth/me/mfa/enroll": 200,
   "POST /api/v1/auth/me/mfa/enroll/confirm": 200,
+  "POST /api/v1/auth/me/mfa/recovery-codes": 200,
   "POST /api/v1/auth/me/mfa/verify": 200,
   "POST /api/v1/auth/me/webauthn/register/options": 200,
   "POST /api/v1/auth/me/webauthn/register/verify": 200,

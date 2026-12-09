@@ -128,6 +128,15 @@ export const MfaEnrollConfirmDto = z
 /** Inferred input type of {@link MfaEnrollConfirmDto}. */
 export type MfaEnrollConfirmInput = z.infer<typeof MfaEnrollConfirmDto>;
 
+/**
+ * Zod schema for the authenticated `POST /api/v1/auth/me/mfa/recovery-codes` request body — none:
+ * the signed-in person's codes are replaced (change-sign-in route 12, MF1). `{}` is accepted; any
+ * field is a `400`.
+ */
+export const MfaRecoveryCodesRegenerateDto = z.object({}).strict();
+/** Inferred input type of {@link MfaRecoveryCodesRegenerateDto}. */
+export type MfaRecoveryCodesRegenerateInput = z.infer<typeof MfaRecoveryCodesRegenerateDto>;
+
 /** Public login MFA step after the first factor (email code, OAuth or passkey) — no JWT yet. */
 export const MfaLoginVerifyDto = z
   .object({

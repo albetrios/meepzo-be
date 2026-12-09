@@ -277,12 +277,13 @@ account or an organization.
 
 The same step-up guards the security settings: revoking one session or every other one
 (`DELETE /auth/me/sessions/{session_id}`, `DELETE /auth/me/sessions`), removing a passkey, a sign-in
-way or the 2FA factor. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
+way or the 2FA factor, and replacing the 2FA recovery codes. Those need a **strong** step-up (`403 errors:strongStepUpRequired`
 otherwise): the email code is strong for a person without settled 2FA — their mailbox can already
 sign them in, so it gives no new power — and the 2FA code is strong for everyone. A TOTP factor
-enrolled in the last 72 hours under an email-code step-up is not settled yet: until then the email
-code still opens a strong step-up, and the new factor's own code opens only a weak one (enough to
-enroll another factor).
+enrolled in the last 72 hours under an email-code step-up, or under a weak one (a 2FA code or a
+passkey not settled yet), is not settled yet — and never on the session that enrolled it: until then
+the email code still opens a strong step-up, and the new factor's own code opens only a weak one
+(enough to enroll another factor).
 
 Minting an organization API key — `POST /tenancy/organization/api-keys` and
 `POST /tenancy/organization/api-keys/{api_key_id}/rotate` — needs a **strong** step-up too
@@ -379,6 +380,22 @@ All under `/auth/me/webauthn/`, for the signed-in person only (any active organi
   step-up.
 
 Two passkeys may share a name. Whether a passkey is settled yet is never shown.
+
+### 2FA recovery codes: replace them
+
+The 10 recovery codes come once with the 2FA enrollment (`POST /auth/me/mfa/enroll/confirm`). A
+person who lost them, or used some, replaces them without removing their authenticator app:
+
+- `POST /auth/me/mfa/recovery-codes` (body `{}`; a missing body or any field is `400`) after a **strong**
+  step-up on this session (the 2FA code, a settled passkey, or the email code without settled 2FA —
+  `403 errors:strongStepUpRequired` otherwise: run the step-up wrapper above, then retry) →
+  `200 { recovery_codes: string[] }` — 10 codes of 12 characters. Show them on a "save your codes"
+  screen with copy / download, **once**: the server keeps only their hashes, and every earlier unused
+  code stopped working. There is no "codes left" count.
+- `409` with reason `mfa_not_enabled` — the person has no authenticator app (a passkey alone does not
+  count): offer to add one (`POST /auth/me/mfa/enroll`), which issues codes of its own.
+- The answer is never replayed: a retry, even with the same `X-Idempotency-Key`, makes a new set —
+  show the last answer received. The person gets a "your recovery codes were replaced" email.
 
 ## Entry flows → how many calls to the dashboard
 

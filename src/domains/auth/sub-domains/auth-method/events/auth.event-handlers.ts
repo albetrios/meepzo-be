@@ -126,6 +126,10 @@ const ACCOUNT_SECURITY_NOTICE_MAIL_KEYS: Record<
     subject: 'mail:securityNoticeFactorEnrolledSubject',
     html: 'mail:securityNoticeFactorEnrolledHtml',
   },
+  [ACCOUNT_SECURITY_NOTICE.RECOVERY_CODES_CHANGED]: {
+    subject: 'mail:securityNoticeRecoveryCodesChangedSubject',
+    html: 'mail:securityNoticeRecoveryCodesChangedHtml',
+  },
   [ACCOUNT_SECURITY_NOTICE.SESSIONS_REVOKED]: {
     subject: 'mail:securityNoticeSessionsRevokedSubject',
     html: 'mail:securityNoticeSessionsRevokedHtml',

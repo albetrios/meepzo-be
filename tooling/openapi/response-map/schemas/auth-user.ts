@@ -398,6 +398,36 @@ export const mfaEnrollConfirmExample = {
   mfa_method_id: 'am_t6m3n7p2q8w5k1r4a1b2c',
 };
 
+// ── MFA recovery codes replaced (change-sign-in route 12 — returned once) ──
+export const mfaRecoveryCodesSchema = {
+  type: 'object',
+  properties: {
+    recovery_codes: {
+      type: 'array',
+      minItems: 10,
+      maxItems: 10,
+      items: { type: 'string', pattern: '^[A-Z2-9]{12}$' },
+      description:
+        'The 10 new recovery codes, 12 characters each, shown this once. Every earlier unused code no longer works.',
+    },
+  },
+};
+
+export const mfaRecoveryCodesExample = {
+  recovery_codes: [
+    'K7MPQ2XR9TWA',
+    'B3NV8HJC4ZEY',
+    'Q9RT2WXK6MDP',
+    'H4ZC7VNB3YAG',
+    'T8PM5QRW2XKE',
+    'D6YH9GBN4CZA',
+    'W2XK7TRM5PQV',
+    'N5CB3ZVH8YGD',
+    'R9QW4KXT2MPE',
+    'G3AY6DHZ7NBC',
+  ],
+};
+
 // ── Step-up authentication ──
 export const stepUpSchema = {
   type: 'object',

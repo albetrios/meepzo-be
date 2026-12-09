@@ -28,6 +28,7 @@ import {
   MfaEnrollConfirmDto,
   MfaEnrollDto,
   MfaLoginVerifyDto,
+  MfaRecoveryCodesRegenerateDto,
   MfaVerifyDto,
   mfaMethodIdParamsDto,
   OauthCallbackQueryDto,
@@ -363,6 +364,28 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       },
     },
     controller.confirmEnrollMfa,
+  );
+  // change-sign-in route 12 (MF1): replace the 2FA recovery codes without removing the app.
+  zodApplication.post(
+    '/me/mfa/recovery-codes',
+    {
+      onRequest: [app.authenticate],
+      // The codes bypass 2FA: a strong re-sign-in on this session (K3) — the 2FA code, a settled
+      // passkey, or the email code for a person without settled 2FA.
+      preHandler: [requireStrongRecentStepUpPreHandler],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Replace my 2FA recovery codes',
+        description:
+          'Replaces the signed-in person’s 2FA recovery codes without removing their authenticator app: every earlier unused code stops working at once and 10 new codes (12 characters each) are returned in recovery_codes, shown this once — store them now. Send an empty JSON object as the body; a missing body or any field is 400. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. A person with no authenticator app (a passkey alone does not count) gets 409 with reason mfa_not_enabled. The answer is never stored for an X-Idempotency-Key replay (a retry makes a new set) and is sent Cache-Control: no-store. The person is emailed that their recovery codes changed.',
+        tags: ['MFA'],
+        body: MfaRecoveryCodesRegenerateDto,
+      },
+    },
+    controller.regenerateRecoveryCodes,
   );
   zodApplication.post(
     '/me/webauthn/register/options',

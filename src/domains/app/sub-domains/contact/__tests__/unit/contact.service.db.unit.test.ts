@@ -11,6 +11,7 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
 import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
 import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/contact-tag-count-delta.schema.js';
 import { addAnalyticsDayCounts } from '@/domains/app/sub-domains/instagram-analytics/instagram-analytics.service.js';
@@ -20,6 +21,7 @@ import type {
   ContactBulkActionJobInput,
   ContactBulkActionPieceResult,
   ContactErasureStep,
+  ContactProfileInput,
   ContactTagEventRecorder,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
@@ -29,6 +31,10 @@ import {
   readAccountContactRows,
   readContactRow,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  getPostgresConstraintName,
+  getPostgresErrorCode,
+} from '@/shared/utils/infrastructure/postgres-error.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, waitForLockWait } from '@/tests/helpers/operator-database.js';
@@ -289,6 +295,69 @@ describe('ContactService (database)', () => {
         is_following_account: false,
       });
       expect(updated?.follow_checked_at?.getTime()).toBe(checkedAt.getTime());
+    });
+
+    it('recordContactProfile saves whether the account follows her, and never blanks it when Meta says nothing (feat-audience CT11)', async () => {
+      const contact = await liveContact();
+      const save = (profile: ContactProfileInput) =>
+        inJob((databaseHandle) =>
+          service.recordContactProfile({
+            databaseHandle,
+            organizationId: organization.id,
+            contactId: contact.id,
+            profile,
+            checkedAt: minutesAgo(1),
+          }),
+        );
+
+      // Never read: null, as every contact from before the field.
+      expect((await readContactRow(contact.id))?.is_followed_by_account).toBeNull();
+      expect((await save({ isFollowedByAccount: true }))?.is_followed_by_account).toBe(true);
+      // A later read where Meta said nothing about it — absent, or not a boolean — keeps the answer.
+      expect(await save({ followersCount: 90 })).toMatchObject({
+        followers_count: 90,
+        is_followed_by_account: true,
+      });
+      expect(
+        (await save({ isFollowedByAccount: null as unknown as boolean }))?.is_followed_by_account,
+      ).toBe(true);
+      expect(
+        (await save({ isFollowedByAccount: 'false' as unknown as boolean }))
+          ?.is_followed_by_account,
+      ).toBe(true);
+      // `false` is an answer: it replaces `true`.
+      expect((await save({ isFollowedByAccount: false }))?.is_followed_by_account).toBe(false);
+      expect((await readContactRow(contact.id))?.is_followed_by_account).toBe(false);
+    });
+
+    it('the erase clears is_followed_by_account, and the rebuilt chk_contacts_erased refuses an erased contact that keeps it (feat-audience CT12)', async () => {
+      const contact = await liveContact();
+      await inJob((databaseHandle) =>
+        service.recordContactProfile({
+          databaseHandle,
+          organizationId: organization.id,
+          contactId: contact.id,
+          profile: { isFollowedByAccount: true },
+          checkedAt: minutesAgo(1),
+        }),
+      );
+
+      await service.deleteContact({ scope: scope(), contactPublicId: contact.public_id });
+
+      const erased = await readContactRow(contact.id);
+      expect(erased?.deleted_at).toBeInstanceOf(Date);
+      expect(erased?.is_followed_by_account).toBeNull();
+      let error: unknown;
+      try {
+        await getOperatorDatabase()
+          .update(contacts)
+          .set({ is_followed_by_account: true })
+          .where(eq(contacts.id, contact.id));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(getPostgresErrorCode(error)).toBe('23514');
+      expect(getPostgresConstraintName(error)).toBe('chk_contacts_erased');
     });
 
     it('recordContactEmail saves a valid email lower-cased and answers invalid otherwise', async () => {

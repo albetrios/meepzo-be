@@ -150,7 +150,8 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
 - **The erase anonymises in place (CT11):** lock, then `eraseLockedContact` (feat-audience CTC16 —
   the one body the bulk erase shares): every registered `ContactErasureStep` (her tag
   events deleted, 3.B; her run copies, 4.B), then the
-  personal columns cleared — now with the note, the opt-out, the pause and the came-in ref — the
+  personal columns cleared — now with the note, the opt-out, the pause, the came-in ref and
+  `is_followed_by_account` (feat-audience CT12; `chk_contacts_erased` lists it) — the
   activity row deleted and the tag counts lowered; `first_automation_id`, `came_in_via` and
   `channel` stay. A repeat is `404 contact_not_found`; nothing restores it.
 - **Team-only (3.5):** reads answer `404 team_organization_required` on a personal organization,
@@ -161,9 +162,10 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   (with `tags_match`), follower range (`followers_min` / `followers_max`), email, phone, follow
   status, opt-out, pause, how she came in, her first automation, first-seen range, automation
   (`automation_id` — had a run of it), "in a flow" (`is_in_automation` — holds an open run,
-  feat-audience CT7) and the chat filters (`is_unread`, `assignee`, `is_window_open` —
-  feat-audience CT4, CT9), and sorts by last message (default, newest first, on the activity row's
-  index), first seen or username (contacts without one last).
+  feat-audience CT7), the chat filters (`is_unread`, `assignee`, `is_window_open` —
+  feat-audience CT4, CT9) and "you follow them" (`is_followed_by_account`, feat-audience CT11), and
+  sorts by last message (default, newest first, on the activity row's index), first seen or
+  username (contacts without one last).
 - **Tag modes and followers (feat-audience R5, CT5, CT6):** `tags_match` = `all` (the default —
   today's rule, `tags @> …` on the GIN index), `any` or `none` (a row filter within the account)
   is the twin of the `tags` condition's `match`, built by the same tag builder; `tags_match`
@@ -215,6 +217,14 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   profile read (when Meta said true / false) and by a run's follow check (`following` /
   `not_following`, the result's time); an answer Meta did not give writes nothing, so a known one is
   never blanked; a never-checked contact matches neither value of the filter.
+- **"You follow them" (feat-audience R8, CT11, AU-D23, AU-A24):** `is_followed_by_account` (nullable;
+  `null` = never read) is Meta's `is_business_follow_user`, asked in the same profile read as the
+  follow status and written only through `recordContactProfile` — a `true` / `false` is saved,
+  anything else leaves the stored answer (never blanked); no back-fill, so contacts from before the
+  field, and comment-only contacts (Meta shows no profile before a message), stay `null`. The flat
+  filter `is_followed_by_account` is the twin of the `followed_by_account` condition; a never-read
+  contact matches neither value. Every Contact (list and detail) carries the field. Meta documents
+  the field, but no live read has confirmed it yet (AU-D28 — verify before release).
 - **Personal data stays out of logs (CT4):** `note` joins `phone`, `full_name`, `username` and
   `profile_picture` in `PERSONAL_DATA_KEY_FRAGMENTS`; audit entries carry field names only.
 - **Channel-neutral (CT18, CTC12):** the runtime code of `contact/` imports no `instagram-*`

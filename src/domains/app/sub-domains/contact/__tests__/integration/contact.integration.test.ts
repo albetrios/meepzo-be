@@ -514,6 +514,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
                   profilePictureUrl: null,
                   followerCount: null,
                   isUserFollowingBusiness: answers.get(instagramScopedUserId) ?? null,
+                  isBusinessFollowingUser: null,
                 }),
               });
               const context: InstagramSendTicketContext = {
@@ -566,6 +567,90 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           });
         },
       );
+
+      it('is_followed_by_account: the profile read stores it — true and false listed, a never-read contact matches neither, a later "not said" keeps the answer; the Contact field on the list and the detail (feat-audience CT11)', async () => {
+        const followed = await contactOfTeam();
+        const notFollowed = await contactOfTeam();
+        const neverRead = await contactOfTeam();
+        const answers = new Map<string, boolean | null>([
+          [followed.instagram_user_id!, true],
+          [notFollowed.instagram_user_id!, false],
+          [neverRead.instagram_user_id!, null],
+        ]);
+        // The profile read's task, its Meta read faked with whether the account follows each one.
+        const handler = createInstagramContactProfileReadTaskHandler({
+          services: {
+            instagramAccountService: {
+              findWebhookProcessingAccount: async () =>
+                ({
+                  encryptedAccessToken: 'encrypted-token',
+                  instagramAccount: { organizationId: team.organization.id },
+                }) as never,
+            },
+            contactService: app.appDomain.contactService,
+          },
+          readProfile: async ({ instagramScopedUserId }) => ({
+            name: null,
+            username: null,
+            profilePictureUrl: null,
+            followerCount: null,
+            isUserFollowingBusiness: null,
+            isBusinessFollowingUser: answers.get(instagramScopedUserId) ?? null,
+          }),
+        });
+        const context: InstagramSendTicketContext = {
+          jobId: 'profile-read',
+          runInDatabaseSlot: (callback) => callback(),
+          returnTicket: async () => {
+            throw new Error('not returned');
+          },
+        };
+        const readProfileOf = (contact: ContactFixtureRow) =>
+          handler.run({
+            organizationPublicId: team.organization.public_id,
+            taskInput: {
+              channelAccountPublicId: account.public_id,
+              contactPublicId: contact.public_id,
+            },
+            context,
+          });
+        for (const contact of [followed, notFollowed, neverRead]) {
+          await readProfileOf(contact);
+        }
+
+        expect((await readContactRow(followed.id))?.is_followed_by_account).toBe(true);
+        expect((await readContactRow(notFollowed.id))?.is_followed_by_account).toBe(false);
+        expect((await readContactRow(neverRead.id))?.is_followed_by_account).toBeNull();
+        expect(await listedIds('is_followed_by_account=true')).toEqual([followed.public_id]);
+        expect(await listedIds('is_followed_by_account=false')).toEqual([notFollowed.public_id]);
+        expect(await listedIds()).toContain(neverRead.public_id);
+
+        // The Contact field: true, false or null (never read) — on the list item and the detail.
+        const listed = bodyOf(await list({ query: 'limit=100' })).data;
+        expect(
+          Object.fromEntries(listed.map((contact) => [contact.id, contact.is_followed_by_account])),
+        ).toEqual({
+          [followed.public_id]: true,
+          [notFollowed.public_id]: false,
+          [neverRead.public_id]: null,
+        });
+        const detail = await injectAuthenticated(app, {
+          method: 'GET',
+          url: contactPath(notFollowed.public_id),
+          token: team.ownerToken,
+        });
+        expect(detail.statusCode, detail.body).toBe(200);
+        expect((detail.json() as { data: Record<string, unknown> }).data).toHaveProperty(
+          'is_followed_by_account',
+          false,
+        );
+
+        // A later read where Meta said nothing about it leaves the known answer.
+        answers.set(followed.instagram_user_id!, null);
+        await readProfileOf(followed);
+        expect((await readContactRow(followed.id))?.is_followed_by_account).toBe(true);
+        expect(await listedIds('is_followed_by_account=true')).toEqual([followed.public_id]);
+      });
 
       it('is_in_automation: an open run of any automation (true) or none (false); current_automation names the newest open run (feat-audience CT7, CT8)', async () => {
         const priceReply = await insertAutomation({
@@ -1261,6 +1346,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         ['is_in_automation=yes', 'is_in_automation'],
         ['is_unread=yes', 'is_unread'],
         ['is_window_open=1', 'is_window_open'],
+        ['is_followed_by_account=null', 'is_followed_by_account'],
         ['assignee=someone', 'assignee'],
         ['automation_id=con_k7x9m2pqr4w8n1v3a1b2c', 'automation_id'],
         ['tags=a,b,c,d,e,f,g,h,i,j,k', 'tags'],
@@ -1311,6 +1397,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         followers_count: 812,
         is_following_account: true,
         follow_checked_at: day(1),
+        is_followed_by_account: true,
         email: 'jordan.lee@example.com',
         email_collected_at: day(1),
         phone: '+15550100123',
@@ -1342,6 +1429,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         followers_count: null,
         is_following_account: null,
         follow_checked_at: null,
+        is_followed_by_account: null,
         email: null,
         email_collected_at: null,
         phone: null,

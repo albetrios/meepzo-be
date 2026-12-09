@@ -33,6 +33,7 @@ function contactFilter(overrides: Partial<ContactFilter> = {}): ContactFilter {
     hasEmail: undefined,
     hasPhone: undefined,
     isFollowingAccount: undefined,
+    isFollowedByAccount: undefined,
     firstSeenFrom: undefined,
     firstSeenTo: undefined,
     automationPublicId: undefined,

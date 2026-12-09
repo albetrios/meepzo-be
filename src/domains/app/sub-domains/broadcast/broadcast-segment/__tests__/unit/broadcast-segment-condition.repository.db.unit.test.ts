@@ -42,6 +42,7 @@ function contactFilter(overrides: Partial<ContactFilter>): ContactFilter {
     hasEmail: undefined,
     hasPhone: undefined,
     isFollowingAccount: undefined,
+    isFollowedByAccount: undefined,
     firstSeenFrom: undefined,
     firstSeenTo: undefined,
     automationPublicId: undefined,
@@ -76,7 +77,8 @@ function only(condition: SegmentCondition): SegmentConditions {
  * conversation and the ones who never wrote — and their flat twins `is_unread` / `is_window_open`
  * the same sets. `followers` (R5) selects an inclusive range where an unknown count never matches,
  * and the flat `tags` + `tags_match` and `followers_min` / `followers_max` select what their
- * conditions select.
+ * conditions select. `followed_by_account` (R8) selects the contacts the account follows or not —
+ * a never-read contact matches neither — and its flat twin `is_followed_by_account` the same set.
  */
 describe('broadcast-segment condition builders (database)', () => {
   let organizationId: number;
@@ -112,7 +114,8 @@ describe('broadcast-segment condition builders (database)', () => {
       ).id;
     };
 
-    // Followers: avery 1,500, blake 100, gray unknown (never read), river 0.
+    // Followers: avery 1,500, blake 100, gray unknown (never read), river 0. The account follows
+    // river, not avery; blake and gray were never read for it (R8).
     await contact('avery', {
       tags: ['vip', 'buyer'],
       followers_count: 1500,
@@ -120,6 +123,7 @@ describe('broadcast-segment condition builders (database)', () => {
       email_collected_at: new Date(),
       is_following_account: true,
       follow_checked_at: new Date(),
+      is_followed_by_account: false,
       came_in_via: 'comment',
       first_automation_id: automation.id,
       first_seen_at: new Date('2026-11-01T00:00:00.000Z'),
@@ -144,6 +148,7 @@ describe('broadcast-segment condition builders (database)', () => {
     await contact('river', {
       tags: ['buyer'],
       followers_count: 0,
+      is_followed_by_account: true,
       last_broadcast_at: ago(MILLISECONDS_PER_HOUR),
     });
     // Ran the automation 100 days ago: inside `ran` (no lookback), outside `started` (90 days).
@@ -277,6 +282,34 @@ describe('broadcast-segment condition builders (database)', () => {
       'river',
     ]);
   });
+
+  it.each([
+    [true, ['river']],
+    [false, ['avery']],
+  ] as const)(
+    'followed_by_account %s: a never-read contact matches neither value; the flat twin is_followed_by_account selects the same set (R8, CT11)',
+    async (value, expected) => {
+      const conditionSet = await select(
+        buildConditionTreeSql({
+          conditions: only({ field: 'followed_by_account', value }),
+          references,
+        }),
+      );
+      expect(conditionSet).toEqual(expected);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ isFollowedByAccount: value }),
+            references,
+          }),
+        ),
+      ).toEqual(conditionSet);
+      await expectSameSet(
+        { isFollowedByAccount: value },
+        eq(contacts.is_followed_by_account, value),
+      );
+    },
+  );
 
   it.each([true, false])('has_email %s', async (value) => {
     await expectSameSet(

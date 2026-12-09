@@ -165,8 +165,17 @@ const isWindowOpenFilterSchema = queryFlagSchema.meta({
 });
 
 /**
+ * The `is_followed_by_account` flag (feat-audience CT11): `true` = the account follows her, `false`
+ * = it does not; a contact whose profile was never read matches neither.
+ */
+const isFollowedByAccountFilterSchema = queryFlagSchema.meta({
+  description:
+    'true: contacts the account follows; false: contacts it does not follow. A contact whose profile was never read matches neither.',
+});
+
+/**
  * The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT4–CT7,
- * CT9).
+ * CT9, CT11).
  */
 const contactFilterShape = {
   q: contactSearchSchema.optional(),
@@ -188,6 +197,7 @@ const contactFilterShape = {
   is_unread: isUnreadFilterSchema.optional(),
   assignee: assigneeFilterSchema.optional(),
   is_window_open: isWindowOpenFilterSchema.optional(),
+  is_followed_by_account: isFollowedByAccountFilterSchema.optional(),
   conditions: contactConditionsSchema.optional(),
 };
 
@@ -232,8 +242,8 @@ function tagsMatchHasTags(value: {
  * `is_following_account`, `is_opted_out`, `is_automations_paused`, `came_in_via`,
  * `first_automation_id`, `first_seen_from` / `first_seen_to`, `automation_id`, `is_in_automation`
  * (feat-audience CT7), `is_unread`, `assignee` (`me` | `none`), `is_window_open` (feat-audience
- * CT4, CT9) and `conditions` (feat-audience CT1 — the condition tree as JSON text, AND-ed with the
- * flat filters).
+ * CT4, CT9), `is_followed_by_account` (feat-audience CT11) and `conditions` (feat-audience CT1 — the
+ * condition tree as JSON text, AND-ed with the flat filters).
  *
  * @remarks
  * - `sort` and `order` stay optional (a defaulted param serializes as `required` in OpenAPI); the

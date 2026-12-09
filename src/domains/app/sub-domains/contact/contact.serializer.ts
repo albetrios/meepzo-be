@@ -12,6 +12,8 @@ export interface ContactSerializableRow {
   followers_count: number | null;
   is_following_account: boolean | null;
   follow_checked_at: Date | null;
+  /** The account follows her (feat-audience CT11); `null` = never read. */
+  is_followed_by_account: boolean | null;
   email: string | null;
   email_collected_at: Date | null;
   phone: string | null;
@@ -102,6 +104,7 @@ export function serializeContact({
     followers_count: contact.followers_count,
     is_following_account: contact.is_following_account,
     follow_checked_at: isoOrNull(contact.follow_checked_at),
+    is_followed_by_account: contact.is_followed_by_account,
     email: contact.email,
     email_collected_at: isoOrNull(contact.email_collected_at),
     phone: contact.phone,

@@ -37,6 +37,11 @@ export interface ContactOutput {
   /** `null` = never checked. */
   is_following_account: boolean | null;
   follow_checked_at: string | null;
+  /**
+   * The account follows her (Meta's `is_business_follow_user`, feat-audience CT11); `null` = never
+   * read.
+   */
+  is_followed_by_account: boolean | null;
   email: string | null;
   email_collected_at: string | null;
   phone: string | null;
@@ -168,6 +173,11 @@ export interface ContactFilter {
   hasPhone: boolean | undefined;
   /** `true` = following, `false` = checked and not following; never-checked matches neither. */
   isFollowingAccount: boolean | undefined;
+  /**
+   * The account follows her (`true`) or was read and does not (`false`) (feat-audience CT11); a
+   * contact whose profile was never read matches neither.
+   */
+  isFollowedByAccount: boolean | undefined;
   /** Inclusive lower bound on `first_seen_at`. */
   firstSeenFrom: Date | undefined;
   /** Exclusive upper bound on `first_seen_at`. */
@@ -470,6 +480,11 @@ export interface ContactProfileInput {
   followersCount?: number | null;
   /** The follow check's answer; sets `follow_checked_at` too. */
   isFollowingAccount?: boolean;
+  /**
+   * Whether the account follows her (Meta's `is_business_follow_user`, feat-audience CT11); only a
+   * `true` / `false` is saved — absent leaves the stored answer as is (never blanked).
+   */
+  isFollowedByAccount?: boolean;
 }
 
 /** The answer of `recordContactEmail` / `recordContactPhone` for a live contact. */

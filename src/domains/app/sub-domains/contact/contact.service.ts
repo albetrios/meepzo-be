@@ -291,7 +291,9 @@ function normalizeContactUsername(username: string | null | undefined): string |
 /**
  * A profile read or follow check (CQ3) as the columns it sets: a field left `undefined` is not
  * touched; a username only when one is given (never blanked); a picture only on `https://`; a
- * follower count only when a whole number ≥ 0; a follow answer with its check time.
+ * follower count only when a whole number ≥ 0; a follow answer with its check time; whether the
+ * account follows her only on a `true` / `false` — anything else leaves it as is, never blanked
+ * (feat-audience CT11).
  */
 function toContactProfileValues({
   profile,
@@ -318,6 +320,9 @@ function toContactProfileValues({
   if (profile.isFollowingAccount !== undefined) {
     values.is_following_account = profile.isFollowingAccount;
     values.follow_checked_at = checkedAt;
+  }
+  if (typeof profile.isFollowedByAccount === 'boolean') {
+    values.is_followed_by_account = profile.isFollowedByAccount;
   }
   return values;
 }
@@ -1852,12 +1857,14 @@ export class ContactService {
 
   /**
    * Saves what one Instagram profile read or follow check found (2.10, CQ3) on a live contact: the
-   * fields given — username, full name, picture, followers — and a follow answer with its check
-   * time. Returns the contact, or `null` once erased.
+   * fields given — username, full name, picture, followers — a follow answer with its check time,
+   * and whether the account follows her (feat-audience CT11). Returns the contact, or `null` once
+   * erased.
    *
    * @remarks
    * Algorithm: the given fields normalised (a username never blanked, a picture only on
-   * `https://`, a count only when a whole number ≥ 0), then one guarded update; nothing given → the
+   * `https://`, a count only when a whole number ≥ 0, `is_followed_by_account` only on a `true` /
+   * `false` — never blanked when Meta says nothing), then one guarded update; nothing given → the
    * live contact as is. Failure modes: none of its own. Side effects: one update.
    */
   async recordContactProfile({

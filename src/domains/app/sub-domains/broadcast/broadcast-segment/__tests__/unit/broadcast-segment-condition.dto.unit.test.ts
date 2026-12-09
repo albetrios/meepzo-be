@@ -19,10 +19,10 @@ const AUTOMATION_ID = publicIdPlaceholderFor('automation');
 const CAME_IN_VIA = SEGMENT_CAME_IN_VIA_VALUES[0] ?? 'comment';
 
 /**
- * One valid condition of every field R1, R2, R3 and R5 build (feat-audience § 2.B.3, BS3): the
+ * One valid condition of every field R1, R2, R3, R5 and R8 build (feat-audience § 2.B.3, BS3): the
  * eight segment fields, the seven twins of the contact list's flat filters, the automation state
- * `ran`, `in_automation` (R2), `has_unread` and `window_open` (R3), and `followers` (R5) — a range,
- * either end alone, and the two ends equal.
+ * `ran`, `in_automation` (R2), `has_unread` and `window_open` (R3), `followers` (R5) — a range,
+ * either end alone, and the two ends equal — and `followed_by_account` (R8).
  */
 const EVERY_FIELD = [
   { field: 'tags', match: 'any', values: ['vip'] },
@@ -56,6 +56,8 @@ const EVERY_FIELD = [
   { field: 'followers', min: 0 },
   { field: 'followers', max: CONTACT_FOLLOWERS_COUNT_MAX },
   { field: 'followers', min: 250, max: 250 },
+  { field: 'followed_by_account', value: true },
+  { field: 'followed_by_account', value: false },
   { field: 'tags', match: 'all', values: ['vip', 'giveaway'] },
   { field: 'tags', match: 'none', values: ['vip'] },
 ] as const;
@@ -105,13 +107,13 @@ function treeWithJsonLength(length: number): unknown {
 
 /**
  * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2, BSC6;
- * AU-A9–AU-A12): every R1, R2, R3 and R5 field's shape, strict fields and keys, `assignee` never a
- * field (AU-D8), two levels at most, 20 conditions in all, the 4,000-character cap on a write body,
- * the `first_seen` order and the `followers` range (R5).
+ * AU-A9–AU-A12): every R1, R2, R3, R5 and R8 field's shape, strict fields and keys, `assignee` never
+ * a field (AU-D8), two levels at most, 20 conditions in all, the 4,000-character cap on a write
+ * body, the `first_seen` order and the `followers` range (R5).
  */
 describe('broadcast-segment condition schema', () => {
-  it('names the nineteen fields R1, R2, R3 and R5 build', () => {
-    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(19);
+  it('names the twenty fields R1, R2, R3, R5 and R8 build', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(20);
     expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
       new Set(SEGMENT_CONDITION_FIELDS),
     );
@@ -196,6 +198,22 @@ describe('broadcast-segment condition schema', () => {
     ],
     ['a followers min sent as text', { field: 'followers', min: '100' }, 'items.0'],
     ['an unknown key on followers', { field: 'followers', min: 1, value: true }, 'items.0'],
+    [
+      'a followed_by_account value that is not a boolean',
+      { field: 'followed_by_account', value: 'true' },
+      'items.0',
+    ],
+    ['followed_by_account without its value', { field: 'followed_by_account' }, 'items.0'],
+    [
+      'an unknown key on followed_by_account',
+      { field: 'followed_by_account', value: true, checked_at: '2026-11-01T00:00:00.000Z' },
+      'items.0',
+    ],
+    [
+      'a followed_by_account value of null',
+      { field: 'followed_by_account', value: null },
+      'items.0',
+    ],
   ])('refuses %s', (_label, condition, path) => {
     expect(refusal(tree([condition])).map((issue) => issue.path)).toContain(path);
   });

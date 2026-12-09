@@ -51,16 +51,18 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; nineteen
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; twenty
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
   `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
   `came_in_via`, `in_automation` (holds an open run — the contact folder's open-run reader,
   feat-audience R2), `has_unread` (her conversation has unread messages — the inbox port's
   fragment; `false` includes no conversation), `window_open` (her chat window is open now —
-  `contactChatWindowOpenSql`; `false` includes never wrote, R3) and `followers` (`min` and / or
+  `contactChatWindowOpenSql`; `false` includes never wrote, R3), `followers` (`min` and / or
   `max`, both inclusive, `min` not above `max`; an unknown follower count never matches — the twin
-  of `followers_min` / `followers_max`, R5); the `tags` field's `match` is also the contact list's
+  of `followers_min` / `followers_max`, R5) and `followed_by_account` (the account follows her —
+  `contacts.is_followed_by_account`; a never-read contact matches neither value — the twin of
+  `is_followed_by_account`, R8); the `tags` field's `match` is also the contact list's
   `tags_match` (default `all`); `assignee` is never a field (it
   depends on who is looking, AU-D8); snake_case keys; strict (an unknown field or key is a `400`).
   A stored tree is re-read with the same schema before any SQL: one that no longer reads is never

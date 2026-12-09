@@ -255,6 +255,14 @@ function followsAccountCondition(value: boolean): SQL {
   return eq(contacts.is_following_account, value);
 }
 
+/**
+ * The account follows her (`true`) or was read and does not (`false`) — `followed_by_account`
+ * (feat-audience R8, CT11); a contact whose profile was never read (null) matches neither value.
+ */
+function followedByAccountCondition(value: boolean): SQL {
+  return eq(contacts.is_followed_by_account, value);
+}
+
 /** The `details` condition (BC12), on the builders of `has_email`, `has_phone`, `follows_account`. */
 function detailsCondition(
   condition: Extract<SegmentCondition, { field: 'details' }>,
@@ -399,6 +407,8 @@ function conditionBodySql({
       return windowOpenCondition(condition.value);
     case 'followers':
       return followersCondition(condition);
+    case 'followed_by_account':
+      return followedByAccountCondition(condition.value);
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -502,10 +512,10 @@ export function buildSegmentAudienceCondition({
  * `is_following_account`, `is_opted_out`, `is_automations_paused`, `came_in_via`,
  * `first_automation_id` (`came_in` · `first_automation`), `first_seen_from` / `first_seen_to`,
  * `automation_id` (`automation` · `ran`), `is_in_automation` (`in_automation`, R2), `is_unread`
- * (`has_unread`), `is_window_open` (`window_open`, R3) and `followers_min` / `followers_max`
- * (`followers`, R5). `q` and `assignee` stay the list's own (AU-D8 — `assignee` is never a
- * condition); `conditions` is the tree beside them. These internal twins never count toward the
- * 20-condition cap.
+ * (`has_unread`), `is_window_open` (`window_open`, R3), `followers_min` / `followers_max`
+ * (`followers`, R5) and `is_followed_by_account` (`followed_by_account`, R8). `q` and `assignee`
+ * stay the list's own (AU-D8 — `assignee` is never a condition); `conditions` is the tree beside
+ * them. These internal twins never count toward the 20-condition cap.
  */
 export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondition[] {
   const twins: SegmentCondition[] = [];
@@ -550,6 +560,9 @@ export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondi
   }
   if (filter.followersMin !== undefined || filter.followersMax !== undefined) {
     twins.push({ field: 'followers', min: filter.followersMin, max: filter.followersMax });
+  }
+  if (filter.isFollowedByAccount !== undefined) {
+    twins.push({ field: 'followed_by_account', value: filter.isFollowedByAccount });
   }
   return twins;
 }

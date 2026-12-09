@@ -27,6 +27,8 @@ export interface BulkContactProfile {
   followersCount: number | null;
   /** `null` = never checked. */
   isFollowingAccount: boolean | null;
+  /** Whether the account follows her, from the same profile read; `null` = never read. */
+  isFollowedByAccount: boolean | null;
   /** Lower case, on the reserved `example.com` domain; `null` when the contact never shared one. */
   email: string | null;
   /** An optional `+` and 10–15 digits (CT9); `null` when never shared. */
@@ -43,7 +45,9 @@ export interface BulkContactProfile {
  * Algorithm: about one in six contacts has no username and no profile (a DM-only contact whose
  * profile was never read — it sorts last by username); the rest get a username folded to
  * Instagram's alphabet, a name, an `example.com` picture link and a follower count; about half
- * were follow-checked; about a third shared an email, a quarter a phone; zero to three tags; about a quarter carry a note.
+ * were follow-checked — that read also says whether the account follows them (feat-audience
+ * CT11); about a third shared an email, a quarter a phone; zero to three tags; about a quarter
+ * carry a note.
  * Failure modes: none. Side effects: advances the faker sequence.
  */
 export function generateBulkContactProfile(faker: Faker): BulkContactProfile {
@@ -62,6 +66,7 @@ export function generateBulkContactProfile(faker: Faker): BulkContactProfile {
     profilePictureUrl: hasProfile ? `https://example.com/avatars/${username}.jpg` : null,
     followersCount: hasProfile ? faker.number.int({ min: 0, max: 20_000 }) : null,
     isFollowingAccount: followChecked ? faker.datatype.boolean() : null,
+    isFollowedByAccount: followChecked ? faker.datatype.boolean() : null,
     email:
       faker.number.int({ min: 1, max: 3 }) === 1
         ? `${faker.string.alphanumeric({ length: 10, casing: 'lower' })}@example.com`

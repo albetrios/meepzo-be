@@ -65,6 +65,7 @@ interface ParsedContactFilter {
   is_unread?: QueryFlagText | undefined;
   assignee?: ContactAssignee | undefined;
   is_window_open?: QueryFlagText | undefined;
+  is_followed_by_account?: QueryFlagText | undefined;
   conditions?: string | undefined;
 }
 
@@ -87,6 +88,7 @@ export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
     hasEmail: readQueryFlag(parsed.has_email),
     hasPhone: readQueryFlag(parsed.has_phone),
     isFollowingAccount: readQueryFlag(parsed.is_following_account),
+    isFollowedByAccount: readQueryFlag(parsed.is_followed_by_account),
     firstSeenFrom: firstSeen.from,
     firstSeenTo: firstSeen.to,
     automationPublicId: parsed.automation_id,
@@ -121,12 +123,12 @@ export function readStoredContactFilter(value: unknown): ContactFilter | null {
  * @remarks
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
  * `channel_account_id`, a `q` under 3 characters, a bad value (a flag other than `true` / `false`,
- * `is_in_automation`, `is_unread` and `is_window_open` included; an `assignee` other than `me` /
- * `none`; a `tags_match` other than `all` / `any` / `none`), more than ten tags, `tags_match`
- * without `tags`, a `followers_min` / `followers_max` that is not a whole number 0–2,147,483,647
- * or a `followers_min` above `followers_max`, an unknown way to start, `first_seen_from` not
- * before `first_seen_to`, a malformed id, `conditions` outside 2–4,000 characters or an unknown
- * parameter. The `conditions` tree itself is parsed by the service.
+ * `is_in_automation`, `is_unread`, `is_window_open` and `is_followed_by_account` included; an
+ * `assignee` other than `me` / `none`; a `tags_match` other than `all` / `any` / `none`), more than
+ * ten tags, `tags_match` without `tags`, a `followers_min` / `followers_max` that is not a whole
+ * number 0–2,147,483,647 or a `followers_min` above `followers_max`, an unknown way to start,
+ * `first_seen_from` not before `first_seen_to`, a malformed id, `conditions` outside 2–4,000
+ * characters or an unknown parameter. The `conditions` tree itself is parsed by the service.
  */
 export function validateListContactsQuery(data: unknown): ContactListQuery {
   const parsed = parseWithSchema({ schema: listContactsQueryDto, data });

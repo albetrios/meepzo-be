@@ -132,8 +132,8 @@ const noBroadcastConditionSchema = z
   .strict();
 
 /**
- * A yes/no condition, the twin of a list flag (feat-audience § 2.B.3, rows 9–13 and 16–18): `{ field,
- * value }`.
+ * A yes/no condition, the twin of a list flag (feat-audience § 2.B.3, rows 9–13, 16–18 and 20):
+ * `{ field, value }`.
  */
 function flagConditionSchema<Field extends string>(field: Field) {
   return z.object({ field: z.literal(field), value: z.boolean() }).strict();
@@ -233,6 +233,10 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   // wrote) — the twin of the list's `is_window_open` (feat-audience § 2.B.3 row 18, R3).
   flagConditionSchema('window_open'),
   followersConditionSchema,
+  // `followed_by_account`: the account follows her (`true`) or not (`false`); a contact whose
+  // profile was never read matches neither — the twin of the list's `is_followed_by_account`
+  // (feat-audience § 2.B.3 row 20, R8).
+  flagConditionSchema('followed_by_account'),
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */

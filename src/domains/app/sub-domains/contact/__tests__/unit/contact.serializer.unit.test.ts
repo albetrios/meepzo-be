@@ -31,6 +31,7 @@ function buildRow(overrides: Partial<ContactViewRow> = {}): ContactViewRow {
     followers_count: 812,
     is_following_account: true,
     follow_checked_at: lastMessage,
+    is_followed_by_account: false,
     email: 'jordan.lee+shop@example.com',
     email_collected_at: lastMessage,
     phone: '+15550100123',
@@ -78,6 +79,7 @@ describe('serializeContact', () => {
       followers_count: 812,
       is_following_account: true,
       follow_checked_at: '2026-11-21T09:06:20.000Z',
+      is_followed_by_account: false,
       email: 'jordan.lee+shop@example.com',
       email_collected_at: '2026-11-21T09:06:20.000Z',
       phone: '+15550100123',
@@ -129,6 +131,14 @@ describe('serializeContact', () => {
       now,
     });
     expect(withoutOpenRun).toHaveProperty('current_automation', null);
+  });
+
+  it('is_followed_by_account: true, false, or null when her profile was never read (feat-audience CT11)', () => {
+    for (const value of [true, false, null]) {
+      expect(
+        serializeContact({ contact: buildRow({ is_followed_by_account: value }), now }),
+      ).toHaveProperty('is_followed_by_account', value);
+    }
   });
 
   it('never returns the internal ids, the note or deleted_at, and copies the tags', () => {

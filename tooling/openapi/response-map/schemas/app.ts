@@ -741,6 +741,9 @@ const contactProperties = {
   followers_count: { type: 'integer', minimum: 0, nullable: true },
   is_following_account: { type: 'boolean', nullable: true },
   follow_checked_at: { type: 'string', format: 'date-time', nullable: true },
+  // Whether the account follows her (Meta's is_business_follow_user); null = never read
+  // (feat-audience CT11).
+  is_followed_by_account: { type: 'boolean', nullable: true },
   email: { type: 'string', format: 'email', nullable: true },
   email_collected_at: { type: 'string', format: 'date-time', nullable: true },
   phone: { type: 'string', nullable: true },
@@ -789,6 +792,7 @@ export const contactExample = {
   followers_count: 812,
   is_following_account: true,
   follow_checked_at: '2026-11-21T09:05:00.000Z',
+  is_followed_by_account: false,
   email: 'jordan.lee@example.com',
   email_collected_at: '2026-11-21T09:06:00.000Z',
   phone: '+15550100123',

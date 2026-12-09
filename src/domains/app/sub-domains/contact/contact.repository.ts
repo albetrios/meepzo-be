@@ -168,6 +168,8 @@ export interface ContactProfileValues {
   followers_count?: number | null;
   is_following_account?: boolean;
   follow_checked_at?: Date;
+  /** Whether the account follows her (feat-audience CT11); only a `true` / `false` is ever set. */
+  is_followed_by_account?: boolean;
 }
 
 /** One tag count change: `delta` contacts more (positive) or fewer (negative) hold `tag`. */
@@ -375,8 +377,8 @@ export class ContactRepository {
 
   /**
    * The filters' values for the cursor fingerprint (a cursor never crosses filter sets): every flat
-   * filter — the tag mode and the follower range included (feat-audience CT5, CT6) — and the raw
-   * `conditions` text (feat-audience CT14).
+   * filter — the tag mode, the follower range and `is_followed_by_account` included (feat-audience
+   * CT5, CT6, CT11) — and the raw `conditions` text (feat-audience CT14).
    */
   private filterFingerprintParts(query: ContactFilter): Record<string, unknown> {
     return {
@@ -387,6 +389,7 @@ export class ContactRepository {
       has_email: query.hasEmail ?? null,
       has_phone: query.hasPhone ?? null,
       is_following_account: query.isFollowingAccount ?? null,
+      is_followed_by_account: query.isFollowedByAccount ?? null,
       first_seen_from: query.firstSeenFrom?.toISOString() ?? null,
       first_seen_to: query.firstSeenTo?.toISOString() ?? null,
       automation_id: query.automationPublicId ?? null,
@@ -794,8 +797,9 @@ export class ContactRepository {
 
   /**
    * Erases the contact in place (route 23, CT11): `deleted_at` set and every personal column cleared
-   * — the provider id, username, full name, picture, followers, the follow status, email and phone
-   * with their times, tags, the note, the opt-out, the pause and the came-in ref — and her activity
+   * — the provider id, username, full name, picture, followers, the follow status, whether the
+   * account follows her (feat-audience CT12), email and phone with their times, tags, the note, the
+   * opt-out, the pause and the came-in ref — and her activity
    * row deleted (her activity is personal data too). `first_automation_id`, `came_in_via` and
    * `channel` stay. Returns the erased row, or `null` when it was already erased.
    */
@@ -810,6 +814,7 @@ export class ContactRepository {
         followers_count: null,
         is_following_account: null,
         follow_checked_at: null,
+        is_followed_by_account: null,
         email: null,
         email_collected_at: null,
         phone: null,

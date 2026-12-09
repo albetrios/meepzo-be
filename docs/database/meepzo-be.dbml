@@ -647,6 +647,7 @@ Table app.contacts {
   full_name varchar(255)
   id bigint [pk, increment]
   instagram_user_id varchar(64)
+  is_followed_by_account boolean
   is_following_account boolean
   note text
   opted_out_at timestamptz

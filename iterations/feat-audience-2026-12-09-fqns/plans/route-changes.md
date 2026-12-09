@@ -43,7 +43,7 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | NEW | POST | `/api/v1/app/contact-exports` | contact · export (new: Owner, Admin) | start a CSV export of one channel account — contact ids, a filter, or neither for the whole account; answers the caller's running export if there is one; idempotency key required | BRIEF.md:17, BRIEF.md:29; AU-D16, AU-D17, AU-D18 |
+| RC-7 | NEW | POST | `/api/v1/app/contact-exports` | contact · export (new: Owner, Admin) | start a CSV export of one channel account — contact ids (1–500 distinct — CEQ1 in the route review), a filter, or neither for the whole account; answers the caller's running export if there is one; idempotency key required | BRIEF.md:17, BRIEF.md:29; AU-D16, AU-D17, AU-D18 |
 | RC-8 | NEW | GET | `/api/v1/app/contact-exports/{contact_export_id}` | contact · export (new: Owner, Admin) — the requester only | read an export's status, with a fresh 15-minute download link once it is completed and not yet expired | BRIEF.md:17, BRIEF.md:29; AU-D17, AU-D18 |
 
 ## Broadcasts

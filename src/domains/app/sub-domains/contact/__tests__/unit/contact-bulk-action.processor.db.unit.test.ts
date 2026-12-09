@@ -2,10 +2,11 @@ import { and, eq } from 'drizzle-orm';
 import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
+// Pieces of 2 instead of 500 (a delete's 100), so a handful of contacts spans several pieces (WC-36).
 vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   CONTACT_BULK_ACTION_PIECE_SIZE: 2,
+  CONTACT_BULK_DELETE_PIECE_SIZE: 2,
 }));
 
 import { env } from '@/shared/config/env.config.js';
@@ -36,6 +37,7 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { getPostgresErrorCode } from '@/shared/utils/infrastructure/postgres-error.util.js';
 
 /**
  * The bulk contact change (routes-final § 3.A CT7, CTC7; WC-36, P66 — ROUTE row R46): the
@@ -44,6 +46,8 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
  * re-run writes nothing twice. The stored filter is route 21's wire filter, re-read strictly in
  * each piece and built by the one condition language (feat-audience CB1, CBC1–CBC3): a piece acts on
  * exactly the filtered set, and a filter that no longer reads ends the row `failed`, touching nobody.
+ * The `delete` kind (feat-audience CB5, CBC4, CBC5) chains its pieces — named ids included — and
+ * erases each contact created by the click.
  * Every statement runs in the job's organization scope, so the suite also holds under
  * `pnpm test:rls-role`.
  */
@@ -275,6 +279,106 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
     expect((await readContactRow(withoutEmail.id))?.tags).toEqual(['lead']);
     expect((await readContactRow(otherWithEmail.id))?.tags).toEqual(['other']);
     expect(events).toHaveLength(1);
+  });
+
+  describe('the delete kind (feat-audience CB5, CBC4, CBC5)', () => {
+    /** A click time after every fixture contact was made, so the whole selection is in it. */
+    const afterEveryContact = () => new Date(Date.now() + 60_000).toISOString();
+
+    it('chains a delete in pieces — named ids included — and erases every contact of the selection', async () => {
+      const named = [];
+      for (let index = 0; index < 5; index += 1) {
+        named.push(
+          await insertContact({
+            organizationId: organization.id,
+            instagramAccountId: account.id,
+            tags: ['lead'],
+          }),
+        );
+      }
+      const other = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        tags: ['lead'],
+      });
+
+      const jobIds = await runChain(
+        firstPiece({
+          action: 'delete',
+          tag: null,
+          contactPublicIds: named.map((contact) => contact.public_id),
+          filter: null,
+          selectedAt: afterEveryContact(),
+        }),
+      );
+
+      // 5 named ids in pieces of 2: unlike the tag and pause actions, a delete chains its ids.
+      expect(jobIds).toEqual([
+        'contact-bulk-aaaaaaaabbbbbbbb-2',
+        'contact-bulk-aaaaaaaabbbbbbbb-3',
+      ]);
+      for (const contact of named) {
+        expect(await readContactRow(contact.id)).toMatchObject({
+          instagram_user_id: null,
+          tags: [],
+        });
+        expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
+      }
+      expect(await readContactRow(other.id)).toMatchObject({ deleted_at: null, tags: ['lead'] });
+      // An erase writes no tag event: the contact and her history go with her.
+      expect(events).toEqual([]);
+    });
+
+    it('the job schema takes a delete only with no tag and with its click time', () => {
+      const deletion = firstPiece({
+        action: 'delete',
+        tag: null,
+        contactPublicIds: [generatePublicId('contact')],
+        filter: null,
+        selectedAt: '2026-12-09T08:44:08.123456Z',
+      });
+
+      expect(contactBulkActionTaskInputSchema.safeParse(deletion).success).toBe(true);
+      expect(contactBulkActionTaskInputSchema.safeParse({ ...deletion, tag: 'vip' }).success).toBe(
+        false,
+      );
+      expect(
+        contactBulkActionTaskInputSchema.safeParse({ ...deletion, selectedAt: undefined }).success,
+      ).toBe(false);
+      expect(
+        contactBulkActionTaskInputSchema.safeParse({ ...deletion, action: 'erase' }).success,
+      ).toBe(false);
+      // The tag and pause actions are read as before: no click time needed.
+      expect(
+        contactBulkActionTaskInputSchema.safeParse({
+          ...deletion,
+          action: 'add_tag',
+          tag: 'vip',
+          selectedAt: undefined,
+        }).success,
+      ).toBe(true);
+    });
+
+    it('the table takes a delete row without a tag and refuses one with a tag (the widened CHECKs)', async () => {
+      const base = {
+        organization_id: organization.id,
+        channel_account_id: account.channel_account_id,
+        selection: { contactPublicIds: null, filter: {}, selectedAt: afterEveryContact() },
+        actor_user_public_id: null,
+      };
+      const database = getOperatorDatabase();
+      const insertCode = (values: { token: string; tag: string | null }) =>
+        database
+          .insert(contact_bulk_actions)
+          .values({ ...base, action: 'delete', ...values })
+          .then(
+            () => null,
+            (error: unknown) => getPostgresErrorCode(error) ?? 'error',
+          );
+
+      expect(await insertCode({ token: 'deleteone1', tag: null })).toBeNull();
+      expect(await insertCode({ token: 'deletetwo2', tag: 'vip' })).toBe('23514');
+    });
   });
 
   describe('a stored filter that no longer reads (CBC3)', () => {

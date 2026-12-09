@@ -13,6 +13,7 @@ import {
   contactActivityQueryDto,
   contactAutomationOutcomesQueryDto,
   contactBulkActionBodyDto,
+  contactBulkDeletionBodyDto,
   contactBulkFilterSchema,
   listContactTagsQueryDto,
   listContactsQueryDto,
@@ -155,6 +156,27 @@ export function validateContactBulkActionBody(data: unknown): ContactBulkActionI
     channelAccountPublicId: parsed.channel_account_id,
     action: parsed.action,
     tag: parsed.tag ?? null,
+    contactPublicIds: parsed.contact_ids ?? null,
+    filter: parsed.filter ?? null,
+  };
+}
+
+/**
+ * Parses the bulk-deletions route's body (feat-audience RC-6, CB4) with the strict
+ * {@link contactBulkDeletionBodyDto} into the bulk machinery's input — `action: 'delete'`, no tag
+ * (CB7); the `filter` is kept as sent, as route 21 keeps it.
+ *
+ * @remarks
+ * Failure modes: `ValidationError` (`400`) on both or neither of `contact_ids` and `filter`, more
+ * than 500 ids, a repeated or malformed id, a bad filter or an unknown field (`action`, `tag`
+ * included).
+ */
+export function validateContactBulkDeletionBody(data: unknown): ContactBulkActionInput {
+  const parsed = parseWithSchema({ schema: contactBulkDeletionBodyDto, data });
+  return {
+    channelAccountPublicId: parsed.channel_account_id,
+    action: 'delete',
+    tag: null,
     contactPublicIds: parsed.contact_ids ?? null,
     filter: parsed.filter ?? null,
   };

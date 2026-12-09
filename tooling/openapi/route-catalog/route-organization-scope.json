@@ -25,6 +25,7 @@
   "GET /api/v1/app/contacts/:contact_id": "team",
   "PATCH /api/v1/app/contacts/:contact_id": "team",
   "POST /api/v1/app/contacts/bulk-actions": "team",
+  "POST /api/v1/app/contacts/bulk-deletions": "team",
   "GET /api/v1/app/contact-tags": "team",
   "GET /api/v1/app/automations": "team",
   "GET /api/v1/app/automations/:automation_id": "team",

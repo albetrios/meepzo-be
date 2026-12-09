@@ -17,8 +17,8 @@ import { sqlLiteralList } from '@/infrastructure/database/utils/sql-literal.util
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import {
-  CONTACT_BULK_ACTIONS,
-  type ContactBulkAction,
+  CONTACT_BULK_ACTION_KINDS,
+  type ContactBulkActionKind,
   CONTACT_TAG_MAX_LENGTH,
 } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import {
@@ -28,11 +28,13 @@ import {
 } from './contact-bulk-action.types.js';
 
 /**
- * `app.contact_bulk_actions` — one bulk contact change of route 21, the row its pieces resume
- * from (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
+ * `app.contact_bulk_actions` — one bulk contact change of route 21, or one bulk delete of
+ * `POST /app/contacts/bulk-deletions` (feat-audience CB3, CB7), the row its pieces resume from
+ * (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
  *
  * @remarks
- * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 inserts it in its commit (`running`); each
+ * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 or the bulk-deletions route inserts it in
+ *   its commit (`running`); each
  *   piece moves `cursor`, `done_count` and `last_piece_at` in the commit of its contacts, the last
  *   piece sets `done` with `finished_at`; the resume duty re-enqueues a `running` row whose last
  *   piece is older than 2 minutes, and marks the row `failed` when its organization is suspended
@@ -56,10 +58,11 @@ export const contact_bulk_actions = appSchema
       channel_account_id: bigint('channel_account_id', { mode: 'number' }).notNull(),
       /** The random handle the action's jobs carry (`contact-bulk-<token>-…` job ids). */
       token: varchar('token', { length: 32 }).notNull(),
-      action: varchar('action', { length: 20 }).$type<ContactBulkAction>().notNull(),
-      /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions. */
+      /** One of {@link CONTACT_BULK_ACTION_KINDS} — route 21's four actions or `delete`. */
+      action: varchar('action', { length: 20 }).$type<ContactBulkActionKind>().notNull(),
+      /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions and `delete`. */
       tag: varchar('tag', { length: CONTACT_TAG_MAX_LENGTH }),
-      /** The ids or the filter, as the job carries them. */
+      /** The ids or the filter, as the job carries them; a delete's also its click time. */
       selection: jsonb('selection').$type<ContactBulkActionSelection>().notNull(),
       /** The acting user (the pause names her); `null` when none. */
       actor_user_public_id: varchar('actor_user_public_id', { length: 28 }),
@@ -99,11 +102,11 @@ export const contact_bulk_actions = appSchema
       check('chk_contact_bulk_actions_token', sql`${table.token} ~ '^[a-z0-9]{8,32}$'`),
       check(
         'chk_contact_bulk_actions_action',
-        sql`${table.action} IN (${sqlLiteralList(CONTACT_BULK_ACTIONS)})`,
+        sql`${table.action} IN (${sqlLiteralList(CONTACT_BULK_ACTION_KINDS)})`,
       ),
       check(
         'chk_contact_bulk_actions_tag',
-        sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations'))
+        sql`(${table.tag} IS NULL) = (${table.action} IN ('pause_automations', 'resume_automations', 'delete'))
           AND (${table.tag} IS NULL OR char_length(${table.tag}) BETWEEN 1 AND 50)`,
       ),
       check('chk_contact_bulk_actions_selection', sql`jsonb_typeof(${table.selection}) = 'object'`),

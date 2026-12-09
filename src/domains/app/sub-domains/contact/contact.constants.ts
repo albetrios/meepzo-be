@@ -37,7 +37,7 @@ export const CONTACT_BULK_ACTION_IDS_MAX_COUNT = 500;
 /** The most contacts one bulk action reaches; past it `422 contact_bulk_too_many` (CT7). */
 export const CONTACT_BULK_ACTION_MATCH_MAX_COUNT = 100_000;
 
-/** The pieces the bulk job works in, one short commit each (CT7, plan's `TAG_BULK_PIECE`). */
+/** The pieces the bulk tag and pause actions work in, one short commit each (CT7, plan's `TAG_BULK_PIECE`). */
 export const CONTACT_BULK_ACTION_PIECE_SIZE = 500;
 
 /** The bulk actions route 21 takes (CT7). */
@@ -50,6 +50,29 @@ export const CONTACT_BULK_ACTIONS = [
 
 /** One of {@link CONTACT_BULK_ACTIONS}. */
 export type ContactBulkAction = (typeof CONTACT_BULK_ACTIONS)[number];
+
+/**
+ * Every kind a bulk action row stores (feat-audience CB3, CB7, CBC4): route 21's four actions and
+ * `delete` — the bulk erase of `POST /app/contacts/bulk-deletions`, which route 21 never accepts.
+ * Mirrors `chk_contact_bulk_actions_action`.
+ */
+export const CONTACT_BULK_ACTION_KINDS = [...CONTACT_BULK_ACTIONS, 'delete'] as const;
+
+/** One of {@link CONTACT_BULK_ACTION_KINDS}. */
+export type ContactBulkActionKind = (typeof CONTACT_BULK_ACTION_KINDS)[number];
+
+/**
+ * The pieces a bulk delete works in (feat-audience CB5, AU-A21): 100 contacts locked `FOR UPDATE`
+ * and erased in one commit — smaller than {@link CONTACT_BULK_ACTION_PIECE_SIZE}, as each erase runs
+ * every registered erasure step.
+ *
+ * @remarks
+ * Rationale: an erase writes many tables (her runs, messages, conversation, comments, recipients),
+ * so 100 keeps one piece's locks and commit short. Consequences of change: larger → longer locks on
+ * the contacts a running automation or route 20 waits for; smaller → more jobs per action. Last
+ * reviewed: 2026-12-09.
+ */
+export const CONTACT_BULK_DELETE_PIECE_SIZE = 100;
 
 /**
  * Days a finished bulk action's row (`app.contact_bulk_actions`) is kept after `finished_at`

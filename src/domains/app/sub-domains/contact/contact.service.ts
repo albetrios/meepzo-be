@@ -41,6 +41,7 @@ import { assertRecordNotChangedSince } from '@/shared/utils/validation/record-fi
 import {
   CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
   CONTACT_BULK_ACTION_PIECE_SIZE,
+  CONTACT_BULK_DELETE_PIECE_SIZE,
   CONTACT_DEFAULT_SORT,
   CONTACT_FULL_NAME_MAX_LENGTH,
   CONTACT_INTERACTION_KIND,
@@ -51,6 +52,7 @@ import {
 } from './contact.constants.js';
 import {
   type ContactBulkFilterSql,
+  type ContactBulkPieceSelection,
   type ContactFilterWhere,
   type ContactProfileValues,
   type ContactRepository,
@@ -307,6 +309,17 @@ function toContactProfileValues({
 type BulkActionPiece = ReadonlyArray<
   Pick<ContactRow, 'id' | 'public_id' | 'tags' | 'automations_off_at'>
 >;
+
+/** What one worked bulk piece did before its row commit: the count, its last contact, whether last. */
+interface BulkPieceWork {
+  changedCount: number;
+  /** The last contact the piece locked (`con_…`); `null` when it locked none. */
+  lastContactPublicId: string | null;
+  isLastPiece: boolean;
+}
+
+/** The contact columns the erase body reads (CT11, feat-audience CTC16): her id, provider id and tags. */
+type ErasableContact = Pick<ContactRow, 'id' | 'instagram_user_id' | 'tags'>;
 
 /**
  * The contact service (routes-final § 3, 3.A): the routes 18–23 for the team, and the operations
@@ -859,17 +872,20 @@ export class ContactService {
   }
 
   /**
-   * One tag or pause on many contacts of one account (route 21, CT7, P66): counts the selection and
-   * queues the bulk job.
+   * One tag or pause on many contacts of one account (route 21, CT7, P66), or the erase of many
+   * (`action: 'delete'` — the bulk-deletions route, feat-audience CB3, CB4, CB7): counts the
+   * selection and queues the bulk job.
    *
    * @remarks
    * Algorithm: one unit of work — the team check (`422`); the account read back inside the
    * organization (`404 channel_account_not_found`); the filter built by the audience filter port as
    * the list builds it (feat-audience CB1 — tree errors `400` at `body.filter.conditions…`); the live
    * contacts the ids or the filter select counted up to 100,001 — more than 100,000 → `422
-   * contact_bulk_too_many`; then, after commit, the job enqueued through the bulk-action port with the
-   * organization's and account's public ids, the action and the selection — the filter as sent. The job works in pieces of
-   * 500 ({@link applyBulkActionPiece}, WC-36, R46). With `RESUME_SWEEPS_ENABLED`
+   * contact_bulk_too_many`; a delete also reads its click time `selectedAt` on the database clock
+   * (CB5, AU-A21 — only contacts created by then are erased); then, after commit, the job enqueued
+   * through the bulk-action port with the organization's and account's public ids, the action and
+   * the selection — the filter as sent, a delete's click time. The job works in pieces of 500, a
+   * delete in pieces of 100 ({@link applyBulkActionPiece}, WC-36, R46). With `RESUME_SWEEPS_ENABLED`
    * (fix-dm-engine-hardening R11, CT1) the unit also writes the action's `app.contact_bulk_actions`
    * row under a fresh random token, and the first piece is enqueued under that token after the
    * commit. Failure modes: as listed; flag off, an enqueue error propagates (nothing was changed);
@@ -889,7 +905,7 @@ export class ContactService {
       throw bulkActionUnavailableError();
     }
     const bulkActionToken = isRowBacked ? randomBytes(8).toString('hex') : undefined;
-    const matchedCount = await withAppDatabaseContext({
+    const { matchedCount, selectedAt } = await withAppDatabaseContext({
       scope: caller.scope,
       callback: async () => {
         const organization = await this.organizationService.requireOrganizationByPublicId(
@@ -920,6 +936,9 @@ export class ContactService {
                 },
           cap: CONTACT_BULK_ACTION_MATCH_MAX_COUNT + 1,
         });
+        // A delete's click time on the database clock: only contacts created by then are erased.
+        const clickedAt =
+          input.action === 'delete' ? await this.contactRepository.readDatabaseNow() : undefined;
         if (bulkActionToken !== undefined) {
           assertBulkMatchCount(count);
           await this.bulkActionRepository.insert({
@@ -928,11 +947,15 @@ export class ContactService {
             token: bulkActionToken,
             action: input.action,
             tag: input.tag,
-            selection: { contactPublicIds: input.contactPublicIds, filter: input.filter },
+            selection: {
+              contactPublicIds: input.contactPublicIds,
+              filter: input.filter,
+              ...(clickedAt === undefined ? {} : { selectedAt: clickedAt }),
+            },
             actorUserPublicId: caller.userPublicId === '' ? null : caller.userPublicId,
           });
         }
-        return count;
+        return { matchedCount: count, selectedAt: clickedAt };
       },
     });
     assertBulkMatchCount(matchedCount);
@@ -945,6 +968,7 @@ export class ContactService {
       tag: input.tag,
       contactPublicIds: input.contactPublicIds,
       filter: input.filter,
+      ...(selectedAt === undefined ? {} : { selectedAt }),
       actorUserPublicId: caller.userPublicId,
     };
     if (bulkActionToken === undefined) {
@@ -968,7 +992,9 @@ export class ContactService {
   /**
    * One piece of a bulk action (WC-36, CT7, P66 — the `contact-bulk-action` task of ROUTE row R46):
    * up to {@link CONTACT_BULK_ACTION_PIECE_SIZE} contacts of the selection after the cursor, each
-   * changed as route 20 changes one contact, in one short commit.
+   * changed as route 20 changes one contact — or, for a `delete`, up to
+   * {@link CONTACT_BULK_DELETE_PIECE_SIZE} erased as the single delete erases one (feat-audience CB3,
+   * CB5, CB6) — in one short commit.
    *
    * @remarks
    * Algorithm: one unit in the job's scope (the organization, and the acting user so the pause names
@@ -983,13 +1009,17 @@ export class ContactService {
    * `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as
    * she is), `remove_tag` (held), `pause_automations` (not paused: the pause, the acting user, every
    * pause step with `contact_excluded`), `resume_automations` (paused). The tag counts move once for
-   * the piece and one tag event is written per changed contact (3.B), as on route 20; with a row,
-   * the row's cursor, `done_count` and `last_piece_at` (`done` on the last piece) in the same
-   * commit. A short piece, or the named ids (one piece of at most 500), is the last. A job without
-   * a row (added before the flag) follows its own cursor, as before. Failure modes: a database error
-   * rolls the piece back, cursor included — the job's re-run finds the tag in place or the pause set
-   * and writes nothing twice. Side effects: the contacts, the tag counts and events, the pause
-   * steps' rows; the action row.
+   * the piece and one tag event is written per changed contact (3.B), as on route 20. A `delete`
+   * ({@link eraseBulkDeletePiece}) locks its piece `FOR UPDATE` — live contacts created by the
+   * click's `selectedAt` only (AU-A21) — erases each through {@link eraseLockedContact} and lowers
+   * the tag counts once by the summed deltas; a delete without its `selectedAt` reads as unreadable
+   * (fails, erases nobody). With a row, the row's cursor, `done_count` and `last_piece_at` (`done` on
+   * the last piece) in the same commit. A short piece is the last — for the tag and pause actions
+   * also the named ids (one piece of at most 500); a delete's named ids chain in pieces of 100. A job
+   * without a row (added before the flag) follows its own cursor, as before. Failure modes: a
+   * database error rolls the piece back, cursor included — the job's re-run finds the tag in place,
+   * the pause set or the contact erased and writes nothing twice. Side effects: the contacts, the
+   * tag counts and events, the pause and erasure steps' rows; the action row.
    */
   async applyBulkActionPiece({
     scope,
@@ -1033,7 +1063,10 @@ export class ContactService {
           channelAccountId,
           filter: input.filter,
         });
-        if (storedFilter === 'unreadable') {
+        // A delete's click time: `undefined` for the tag and pause actions, `null` for a delete
+        // without it — never erased without its snapshot (feat-audience CB5, AU-A21).
+        const deleteSelectedAt = input.action === 'delete' ? (input.selectedAt ?? null) : undefined;
+        if (storedFilter === 'unreadable' || deleteSelectedAt === null) {
           // The stored filter no longer reads, or names a reference that is gone: the action fails,
           // nobody is touched — never a wider set (feat-audience CB1, CBC3).
           if (bulkAction !== null) {
@@ -1049,45 +1082,147 @@ export class ContactService {
             isFilterUnreadable: true,
           };
         }
-        const afterContactId =
-          afterContactPublicId === null
-            ? 0
-            : ((await this.contactRepository.findIdByPublicId({
-                organizationId,
-                contactPublicId: afterContactPublicId,
-              })) ?? 0);
-        const piece = await this.contactRepository.lockBulkPiece({
-          organizationId,
-          channelAccountId,
-          contactPublicIds: input.contactPublicIds,
-          filter: storedFilter,
-          afterContactId,
-          limit: CONTACT_BULK_ACTION_PIECE_SIZE,
-        });
-        const changedCount = await this.applyBulkChanges({
+        const work = await this.workBulkPiece({
           organizationId,
           channelAccountId,
           input,
-          piece,
+          filter: storedFilter,
+          afterContactPublicId,
+          deleteSelectedAt,
         });
         const result = {
-          changedCount,
-          lastContactPublicId: piece.at(-1)?.public_id ?? afterContactPublicId,
-          isLastPiece:
-            input.contactPublicIds !== null || piece.length < CONTACT_BULK_ACTION_PIECE_SIZE,
+          changedCount: work.changedCount,
+          lastContactPublicId: work.lastContactPublicId ?? afterContactPublicId,
+          isLastPiece: work.isLastPiece,
         };
         if (bulkAction !== null) {
           await this.bulkActionRepository.commitPiece({
             organizationId,
             bulkActionId: bulkAction.id,
             cursor: result.lastContactPublicId,
-            changedCount,
+            changedCount: result.changedCount,
             isLastPiece: result.isLastPiece,
           });
         }
         return result;
       },
     });
+  }
+
+  /**
+   * A piece's work once its row and its filter read (WC-36): the cursor's contact resolved (gone →
+   * from the start: every change is a no-op when already made), then the tag or pause piece or —
+   * given a delete's click time — the delete piece (feat-audience CB5).
+   */
+  private async workBulkPiece({
+    organizationId,
+    channelAccountId,
+    input,
+    filter,
+    afterContactPublicId,
+    deleteSelectedAt,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    input: ContactBulkActionPieceInput;
+    filter: ContactBulkFilterSql | null;
+    afterContactPublicId: string | null;
+    /** A delete's click time; `undefined` for the tag and pause actions. */
+    deleteSelectedAt: string | undefined;
+  }): Promise<BulkPieceWork> {
+    const afterContactId =
+      afterContactPublicId === null
+        ? 0
+        : ((await this.contactRepository.findIdByPublicId({
+            organizationId,
+            contactPublicId: afterContactPublicId,
+          })) ?? 0);
+    const selection = {
+      organizationId,
+      channelAccountId,
+      contactPublicIds: input.contactPublicIds,
+      filter,
+      afterContactId,
+    };
+    return deleteSelectedAt === undefined
+      ? this.changeBulkPiece({ selection, input })
+      : this.eraseBulkDeletePiece({ selection, selectedAt: deleteSelectedAt });
+  }
+
+  /**
+   * A tag or pause piece (WC-36): up to {@link CONTACT_BULK_ACTION_PIECE_SIZE} contacts locked `FOR
+   * NO KEY UPDATE`, each changed as route 20 changes one; the named ids are one piece.
+   */
+  private async changeBulkPiece({
+    selection,
+    input,
+  }: {
+    selection: Omit<ContactBulkPieceSelection, 'limit'>;
+    input: ContactBulkActionPieceInput;
+  }): Promise<BulkPieceWork> {
+    const piece = await this.contactRepository.lockBulkPiece({
+      ...selection,
+      limit: CONTACT_BULK_ACTION_PIECE_SIZE,
+    });
+    const changedCount = await this.applyBulkChanges({
+      organizationId: selection.organizationId,
+      channelAccountId: selection.channelAccountId,
+      input,
+      piece,
+    });
+    return {
+      changedCount,
+      lastContactPublicId: piece.at(-1)?.public_id ?? null,
+      isLastPiece: input.contactPublicIds !== null || piece.length < CONTACT_BULK_ACTION_PIECE_SIZE,
+    };
+  }
+
+  /**
+   * A bulk delete piece (feat-audience CB3, CB5, CB6): up to {@link CONTACT_BULK_DELETE_PIECE_SIZE}
+   * live contacts created by `selectedAt`, locked `FOR UPDATE` (the single erase's lock), each erased
+   * through {@link eraseLockedContact} — her registered erasure steps join this unit through the
+   * pinned context, as the pause steps do; then the account's tag counts lowered once, by the held
+   * tags summed per tag (`{ tag, delta: −n }`), with `BILLING_PERIOD_COUNTERS_ENABLED` on or off. A
+   * short piece is the last (named ids included — 500 ids chain in pieces of 100).
+   */
+  private async eraseBulkDeletePiece({
+    selection,
+    selectedAt,
+  }: {
+    selection: Omit<ContactBulkPieceSelection, 'limit'>;
+    selectedAt: string;
+  }): Promise<BulkPieceWork> {
+    const { organizationId, channelAccountId } = selection;
+    const piece = await this.contactRepository.lockBulkDeletePiece({
+      ...selection,
+      limit: CONTACT_BULK_DELETE_PIECE_SIZE,
+      selectedAt,
+    });
+    const removedCountByTag = new Map<string, number>();
+    let erasedCount = 0;
+    for (const contact of piece) {
+      const heldTags = await this.eraseLockedContact({ organizationId, contact });
+      if (heldTags === null) continue;
+      erasedCount += 1;
+      for (const tag of heldTags) {
+        removedCountByTag.set(tag, (removedCountByTag.get(tag) ?? 0) + 1);
+      }
+    }
+    if (removedCountByTag.size > 0) {
+      await this.contactRepository.applyTagCountDeltas({
+        organizationId,
+        channelAccountId,
+        deltas: [...removedCountByTag].map(([tag, removedCount]) => ({
+          tag,
+          delta: -removedCount,
+        })),
+      });
+    }
+    return {
+      changedCount: erasedCount,
+      lastContactPublicId: piece.at(-1)?.public_id ?? null,
+      isLastPiece: piece.length < CONTACT_BULK_DELETE_PIECE_SIZE,
+    };
   }
 
   /**
@@ -1268,12 +1403,13 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check (`422`), `SELECT … FOR UPDATE` of the live contact
-   * (`404 contact_not_found`), each step in registration order with `{ organizationId, contactId,
-   * instagramUserId }` (4.B's run copies and cancels; 3.B's tag events and 6's waiting messages
-   * register at their rows), the anonymising update, the count deltas. Failure modes: `404
-   * contact_not_found` when absent, another organization's or already erased (a repeat); a step
-   * that throws rolls everything back. Side effects: the contact rows, the counts and the steps'
-   * writes. No restore: the data is gone.
+   * (`404 contact_not_found`), then {@link eraseLockedContact} — the one erase body the bulk delete
+   * shares (feat-audience CTC16): each step in registration order with `{ organizationId,
+   * contactId, instagramUserId }` (4.B's run copies and cancels; 3.B's tag events and 6's waiting
+   * messages register at their rows), the anonymising update — and the count deltas, −1 per held
+   * tag. Failure modes: `404 contact_not_found` when absent, another organization's or already
+   * erased (a repeat); a step that throws rolls everything back. Side effects: the contact rows, the
+   * counts and the steps' writes. No restore: the data is gone.
    */
   async deleteContact({
     scope,
@@ -1290,27 +1426,44 @@ export class ContactService {
           organizationId: organization.id,
           contactPublicId,
         });
-        if (contact?.instagram_user_id == null) throw contactNotFoundError();
-        for (const erasureStep of this.erasureSteps) {
-          await erasureStep({
-            organizationId: organization.id,
-            contactId: contact.id,
-            instagramUserId: contact.instagram_user_id,
-          });
-        }
-        const erased = await this.contactRepository.erase({
+        if (contact === null) throw contactNotFoundError();
+        const heldTags = await this.eraseLockedContact({
           organizationId: organization.id,
-          contactId: contact.id,
+          contact,
         });
-        if (erased === null) throw contactNotFoundError();
+        if (heldTags === null) throw contactNotFoundError();
         await this.contactRepository.applyTagCountDeltas({
           organizationId: organization.id,
           channelAccountId: contact.channel_account_id,
-          deltas: contact.tags.map((tag) => ({ tag, delta: -1 })),
+          deltas: heldTags.map((tag) => ({ tag, delta: -1 })),
         });
-        return { contactPublicId: erased.public_id };
+        return { contactPublicId: contact.public_id };
       },
     });
+  }
+
+  /**
+   * The one erase body (CT11, feat-audience CTC16, CB3) of the single delete and the bulk delete
+   * piece, on a live contact the caller locked `FOR UPDATE` in its unit: every registered erasure
+   * step in registration order, then the anonymising update and the activity row's delete. Answers
+   * the tags she held — the caller lowers the tag counts (−1 each on the single delete, summed per
+   * piece in bulk, CB6) — or `null` when she has no provider id or was already erased (nothing
+   * written; the single delete answers `404`, a bulk piece passes over her).
+   */
+  private async eraseLockedContact({
+    organizationId,
+    contact,
+  }: {
+    organizationId: number;
+    contact: ErasableContact;
+  }): Promise<readonly string[] | null> {
+    const instagramUserId = contact.instagram_user_id;
+    if (instagramUserId === null) return null;
+    for (const erasureStep of this.erasureSteps) {
+      await erasureStep({ organizationId, contactId: contact.id, instagramUserId });
+    }
+    const erased = await this.contactRepository.erase({ organizationId, contactId: contact.id });
+    return erased === null ? null : contact.tags;
   }
 
   /** The Contact detail of a live contact, inside the caller's unit (`404 contact_not_found`). */

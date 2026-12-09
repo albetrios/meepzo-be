@@ -34,6 +34,7 @@ import {
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import {
   CONTACT_BULK_ACTIONS_PATH,
+  CONTACT_BULK_DELETIONS_PATH,
   CONTACT_TAGS_PATH,
   CONTACTS_PATH,
   contactPath,
@@ -1505,6 +1506,269 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       });
       expect(response.statusCode).toBe(403);
       expect(errorOf(response).reason).toBe('missing_permission');
+    });
+
+    it('keeps its four actions: delete is a 400 at action, the tag action answers as before (feat-audience CB7, RC-12)', async () => {
+      const tasks = new Queue(INSTAGRAM_DATABASE_TASKS_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      try {
+        await tasks.obliterate({ force: true });
+        const contact = await contactOfTeam();
+
+        const refused = await bulk({
+          payload: { action: 'delete', contact_ids: [contact.public_id] },
+        });
+        expect(refused.statusCode, refused.body).toBe(400);
+        // Fastify's schema validation names a body field `body.<name>`.
+        expect(errorOf(refused).errors?.map((item) => item.field)).toContain('body.action');
+        expect((await readContactRow(contact.id))?.deleted_at).toBeNull();
+
+        const tagged = await bulk({
+          payload: { action: 'add_tag', tag: 'vip', contact_ids: [contact.public_id] },
+        });
+        expect(tagged.statusCode, tagged.body).toBe(200);
+        expect(dataOf(tagged)).toEqual({ action: 'add_tag', matched_count: 1, is_queued: true });
+      } finally {
+        await tasks.obliterate({ force: true });
+        await tasks.close();
+      }
+    });
+  });
+
+  describe('POST /app/contacts/bulk-deletions (feat-audience RC-6, CB3–CB9)', () => {
+    let tasks: Queue;
+
+    beforeEach(async () => {
+      tasks = new Queue(INSTAGRAM_DATABASE_TASKS_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      await tasks.obliterate({ force: true });
+    });
+
+    afterEach(async () => {
+      await tasks.obliterate({ force: true });
+      await tasks.close();
+    });
+
+    function bulkDelete({
+      payload,
+      token = team.ownerToken,
+      idempotencyKey = `bulk-delete-${randomUUID()}`,
+    }: {
+      payload: Record<string, unknown>;
+      token?: string;
+      idempotencyKey?: string | null;
+    }): Promise<InjectHttpResult> {
+      return injectAuthenticated(app, {
+        method: 'POST',
+        url: CONTACT_BULK_DELETIONS_PATH,
+        token,
+        payload: { channel_account_id: account.public_id, ...payload },
+        headers: idempotencyKey === null ? {} : { 'x-idempotency-key': idempotencyKey },
+      });
+    }
+
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, index) => `con_${String(index).padStart(21, '0')}`);
+
+    /** Runs every queued piece with the worker's handler, as the database-heavy task worker does. */
+    async function runQueuedPieces(): Promise<void> {
+      const handler = app.appDomain.instagramSendWork.taskHandlers[CONTACT_BULK_ACTION_JOB_NAME];
+      for (let round = 0; round < 10; round += 1) {
+        const jobs = await tasks.getJobs(['waiting', 'prioritized']);
+        if (jobs.length === 0) return;
+        for (const job of jobs) {
+          await job.remove();
+          const context: InstagramSendTicketContext = {
+            jobId: String(job.id),
+            runInDatabaseSlot: (callback) => callback(),
+            returnTicket: async () => {
+              throw new Error('not returned');
+            },
+          };
+          await handler?.run({
+            organizationPublicId: team.organization.public_id,
+            taskInput: handler.inputSchema.parse(job.data.taskInput),
+            context,
+          });
+        }
+      }
+      throw new Error('the bulk delete did not end');
+    }
+
+    it.each([
+      ['an Owner', () => team.ownerToken],
+      ['an Admin', () => team.adminToken],
+    ])(
+      'lets %s start it: 200 queued, one audit entry, nobody erased yet (CB4, CB9)',
+      async (_label, tokenOf) => {
+        const contact = await contactOfTeam();
+
+        const response = await bulkDelete({
+          payload: { contact_ids: [contact.public_id] },
+          token: tokenOf(),
+        });
+
+        expect(response.statusCode, response.body).toBe(200);
+        expect(dataOf(response)).toEqual({ action: 'delete', matched_count: 1, is_queued: true });
+        expect((await readContactRow(contact.id))?.deleted_at).toBeNull();
+        expect(
+          await readStagedAuditRows({
+            organizationPublicId: team.organization.public_id,
+            action: 'app.contact.bulk_delete',
+          }),
+        ).toEqual([
+          {
+            severity: 'WARNING',
+            resource_type: 'contact',
+            metadata: {
+              channel_account_public_id: account.public_id,
+              matched_count: 1,
+              selection: 'ids',
+            },
+          },
+        ]);
+      },
+    );
+
+    it('the ids path: queues a delete job with its click time, which erases the named contacts only', async () => {
+      const named = await contactOfTeam({ tags: ['vip'] });
+      const kept = await contactOfTeam({ tags: ['vip'] });
+
+      const response = await bulkDelete({ payload: { contact_ids: [named.public_id] } });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const [job] = await tasks.getJobs(['waiting', 'prioritized']);
+      expect(job?.name).toBe(CONTACT_BULK_ACTION_JOB_NAME);
+      expect(job?.data).toMatchObject({
+        organizationPublicId: team.organization.public_id,
+        taskInput: {
+          pieceNumber: 1,
+          channelAccountPublicId: account.public_id,
+          action: 'delete',
+          tag: null,
+          contactPublicIds: [named.public_id],
+          filter: null,
+          afterContactPublicId: null,
+        },
+      });
+      expect(job?.data.taskInput.selectedAt).toEqual(expect.any(String));
+
+      await runQueuedPieces();
+
+      expect(await readContactRow(named.id)).toMatchObject({ instagram_user_id: null, tags: [] });
+      expect((await readContactRow(named.id))?.deleted_at).toBeInstanceOf(Date);
+      expect(await readContactRow(kept.id)).toMatchObject({ deleted_at: null, tags: ['vip'] });
+      expect(await listedIds()).toEqual([kept.public_id]);
+    });
+
+    it('the filter path with conditions: counts as the list totals it and erases exactly that set (CB1)', async () => {
+      const withEmail = await contactOfTeam({
+        tags: ['lead'],
+        email: 'avery@example.com',
+        email_collected_at: new Date(),
+      });
+      const withoutEmail = await contactOfTeam({ tags: ['lead'] });
+      const conditions = JSON.stringify({
+        op: 'and',
+        items: [{ field: 'has_email', value: true }],
+      });
+
+      const response = await bulkDelete({
+        payload: { filter: { tags: 'lead', conditions } },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(dataOf(response)).toEqual({ action: 'delete', matched_count: 1, is_queued: true });
+      expect(
+        await readStagedAuditRows({
+          organizationPublicId: team.organization.public_id,
+          action: 'app.contact.bulk_delete',
+        }),
+      ).toEqual([
+        expect.objectContaining({ metadata: expect.objectContaining({ selection: 'filter' }) }),
+      ]);
+
+      await runQueuedPieces();
+
+      expect((await readContactRow(withEmail.id))?.deleted_at).toBeInstanceOf(Date);
+      expect(await readContactRow(withoutEmail.id)).toMatchObject({ deleted_at: null });
+    });
+
+    it('refuses a bad body with 400: more than 500 ids, neither selection, both, a tag or an action, a bad tree', async () => {
+      for (const payload of [
+        { contact_ids: ids(501) },
+        {},
+        { contact_ids: ids(1), filter: {} },
+        { contact_ids: ids(1), tag: 'vip' },
+        { contact_ids: ids(1), action: 'delete' },
+        { contact_ids: [ids(1)[0], ids(1)[0]] },
+        { filter: { conditions: '{"op":' } },
+      ]) {
+        const response = await bulkDelete({ payload });
+        expect(response.statusCode, JSON.stringify(payload)).toBe(400);
+      }
+      expect(
+        errorOf(await bulkDelete({ payload: { filter: { conditions: '{"op":' } } })).errors?.map(
+          (item) => item.field,
+        ),
+      ).toEqual(['body.filter.conditions']);
+      expect(await tasks.getJobs(['waiting', 'prioritized'])).toEqual([]);
+    });
+
+    it.each([
+      ['an Editor', () => team.editorToken],
+      ['a Viewer', () => team.viewerToken],
+    ])('refuses %s with 403 missing_permission (contact:delete)', async (_label, tokenOf) => {
+      const contact = await contactOfTeam();
+
+      const response = await bulkDelete({
+        payload: { contact_ids: [contact.public_id] },
+        token: tokenOf(),
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(errorOf(response).reason).toBe('missing_permission');
+      expect((await readContactRow(contact.id))?.deleted_at).toBeNull();
+    });
+
+    it("answers 404 channel_account_not_found for another organization's account", async () => {
+      const otherTeam = await createInstagramTeam();
+      const otherAccount = await insertInstagramAccount({
+        organizationId: otherTeam.organization.id,
+      });
+
+      const response = await bulkDelete({
+        payload: { channel_account_id: otherAccount.public_id, contact_ids: ids(1) },
+      });
+
+      expect(response.statusCode, response.body).toBe(404);
+      expect(errorOf(response).reason).toBe('channel_account_not_found');
+    });
+
+    it('needs X-Idempotency-Key (it starts background work)', async () => {
+      const response = await bulkDelete({
+        payload: { contact_ids: ids(1) },
+        idempotencyKey: null,
+      });
+      expect(response.statusCode).toBe(422);
+    });
+
+    it('answers 422 on a personal organization (CT3)', async () => {
+      const personal = await createPersonalOrganizationWithInstagramCodes({
+        permissionCodes: [APP_PERMISSIONS.CONTACT_DELETE],
+      });
+
+      const response = await bulkDelete({
+        payload: { channel_account_id: generatePublicId('channelAccount'), contact_ids: ids(1) },
+        token: personal.token,
+      });
+
+      expect(response.statusCode).toBe(422);
+      expect(errorOf(response).code).toBe('unprocessable_entity');
     });
   });
 

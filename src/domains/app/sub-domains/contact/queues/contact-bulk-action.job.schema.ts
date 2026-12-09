@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import {
   CONTACT_BULK_ACTION_IDS_MAX_COUNT,
-  CONTACT_BULK_ACTIONS,
+  CONTACT_BULK_ACTION_KINDS,
 } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { ContactBulkActionPieceInput } from '@/domains/app/sub-domains/contact/contact.types.js';
 import { type PublicIdEntity, publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
+import { instantSchema } from '@/shared/utils/validation/record-fields.util.js';
 
 /**
  * Job name of one piece of a bulk contact change (WC-36, CT7 — ROUTE row R46) on the
@@ -30,16 +31,17 @@ function publicIdSchema(entity: PublicIdEntity) {
 const contactBulkActionFilterJobSchema = z.record(z.string(), z.unknown());
 
 /**
- * The `taskInput` of one bulk piece (WC-36): route 21's action and selection, the acting user, the
- * bulk action's random token (its job ids), the piece number and the cursor — public ids only (K8,
- * be-workers-events).
+ * The `taskInput` of one bulk piece (WC-36): route 21's action and selection — or the bulk-deletions
+ * route's, kind `delete` with no tag and its click time `selectedAt` (feat-audience CB5, CBC5) — the
+ * acting user, the bulk action's random token (its job ids), the piece number and the cursor —
+ * public ids only (K8, be-workers-events).
  */
 export const contactBulkActionTaskInputSchema = z
   .object({
     bulkActionToken: z.string().regex(/^[a-z0-9]{8,32}$/),
     pieceNumber: z.number().int().min(1),
     channelAccountPublicId: publicIdSchema('channelAccount'),
-    action: z.enum(CONTACT_BULK_ACTIONS),
+    action: z.enum(CONTACT_BULK_ACTION_KINDS),
     tag: z.string().min(1).max(50).nullable(),
     contactPublicIds: z
       .array(publicIdSchema('contact'))
@@ -47,10 +49,16 @@ export const contactBulkActionTaskInputSchema = z
       .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)
       .nullable(),
     filter: contactBulkActionFilterJobSchema.nullable(),
+    /** A delete's click time: only contacts created by then are erased (AU-A21). */
+    selectedAt: instantSchema.optional(),
     actorUserPublicId: z.string().max(28),
     afterContactPublicId: publicIdSchema('contact').nullable(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) => input.action !== 'delete' || (input.tag === null && input.selectedAt !== undefined),
+    { path: ['action'], message: 'a delete carries no tag and needs selectedAt' },
+  );
 
 /** Type inferred from {@link contactBulkActionTaskInputSchema}. */
 export type ContactBulkActionTaskInput = z.infer<typeof contactBulkActionTaskInputSchema>;
@@ -104,7 +112,10 @@ export function contactBulkActionResumeJobKeys({
   };
 }
 
-/** The contact service's piece input from the job's input (the filter passed on verbatim — CB1). */
+/**
+ * The contact service's piece input from the job's input (the filter passed on verbatim — CB1; a
+ * delete's click time with it — CB5).
+ */
 export function toContactBulkActionPieceInput(
   taskInput: ContactBulkActionTaskInput,
 ): ContactBulkActionPieceInput {
@@ -114,6 +125,7 @@ export function toContactBulkActionPieceInput(
     tag: taskInput.tag,
     contactPublicIds: taskInput.contactPublicIds,
     filter: taskInput.filter,
+    ...(taskInput.selectedAt === undefined ? {} : { selectedAt: taskInput.selectedAt }),
     actorUserPublicId: taskInput.actorUserPublicId,
     afterContactPublicId: taskInput.afterContactPublicId,
     bulkActionToken: taskInput.bulkActionToken,

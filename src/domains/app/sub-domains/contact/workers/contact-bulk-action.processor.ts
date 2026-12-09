@@ -8,7 +8,8 @@ import {
 
 /**
  * Works one piece of a bulk contact change (WC-36, CT7 — the `contact-bulk-action` task, ROUTE row
- * R46) and chains the next.
+ * R46) — a tag or pause piece of 500, or a bulk delete piece of 100 (feat-audience CB5, WC-3) — and
+ * chains the next.
  *
  * @remarks
  * - **Algorithm:** the piece in one unit of work in a database slot, in the job's scope — the
@@ -20,7 +21,8 @@ import {
  *   no longer reads, or names a reference that is gone, ends the action row `failed` in the piece's
  *   unit and touches nobody (feat-audience CB1, CBC3) — logged
  *   (`app.contact.bulk_action.filter_unreadable`), no next piece.
- * - **Side effects:** the piece's contacts, tag counts, tag events and pause steps; the next job.
+ * - **Side effects:** the piece's contacts, tag counts, tag events, pause steps or erasure steps
+ *   (a delete); the next job.
  * - **Notes:** channel-neutral — the app container wraps it as an Instagram task handler (S19), so
  *   `contact/` imports no channel (CTC12).
  */

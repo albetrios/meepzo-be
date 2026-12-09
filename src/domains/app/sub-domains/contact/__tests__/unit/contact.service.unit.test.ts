@@ -154,6 +154,7 @@ describe('ContactService', () => {
     updateOwnerFields: ReturnType<typeof vi.fn>;
     applyTagCountDeltas: ReturnType<typeof vi.fn>;
     countBulkSelection: ReturnType<typeof vi.fn>;
+    readDatabaseNow: ReturnType<typeof vi.fn>;
     listTagCounts: ReturnType<typeof vi.fn>;
   };
   let erasureSteps: ContactErasureStep[];
@@ -188,6 +189,7 @@ describe('ContactService', () => {
       updateOwnerFields: vi.fn(),
       applyTagCountDeltas: vi.fn(),
       countBulkSelection: vi.fn(async () => 12),
+      readDatabaseNow: vi.fn(async () => '2026-12-09T08:00:00.000000+00:00'),
       listTagCounts: vi.fn(async () => [{ tag: 'vip', contact_count: 2 }]),
     };
     erasureSteps = [];
@@ -570,6 +572,17 @@ describe('ContactService', () => {
       repository.countBulkSelection.mockResolvedValue(100_001);
 
       const error = await service.startBulkAction({ caller, input }).catch((caught) => caught);
+
+      expect((error as UnprocessableEntityError).reason).toBe('contact_bulk_too_many');
+      expect(bulkActionQueue?.enqueueContactBulkAction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a bulk delete of more than 100,000 matches with 422 contact_bulk_too_many (RC-6, CB4)', async () => {
+      repository.countBulkSelection.mockResolvedValue(100_001);
+
+      const error = await service
+        .startBulkAction({ caller, input: { ...input, action: 'delete' as const, tag: null } })
+        .catch((caught) => caught);
 
       expect((error as UnprocessableEntityError).reason).toBe('contact_bulk_too_many');
       expect(bulkActionQueue?.enqueueContactBulkAction).not.toHaveBeenCalled();

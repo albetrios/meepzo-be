@@ -21,6 +21,7 @@ import {
   validateContactActivityQuery,
   validateContactAutomationOutcomesQuery,
   validateContactBulkActionBody,
+  validateContactBulkDeletionBody,
   validateListContactTagsQuery,
   validateListContactsQuery,
   validateUpdateContactBody,
@@ -139,7 +140,9 @@ function createContactMessageHandlers(service: ContactService) {
  * with public ids and field names only, never a value (CT4): route 20 records `app.contact.update`
  * (INFO, `changed_fields`) when the note or tags changed, and `app.contact.automations_pause` /
  * `.automations_resume` (WARNING) when the pause flipped; route 21 `app.contact.bulk_action` (INFO,
- * the action and `matched_count`); route 23 `app.contact.delete` (WARNING); route 26
+ * the action and `matched_count`); the bulk-deletions route one `app.contact.bulk_delete`
+ * (WARNING, the account, `matched_count` and `selection` `ids` / `filter` — feat-audience CB8) after
+ * queueing, never one per contact; route 23 `app.contact.delete` (WARNING); route 26
  * `app.instagram_message.retry` (INFO, the counts — SN18). The reads write none.
  */
 export function createContactController(service: ContactService) {
@@ -210,6 +213,21 @@ export function createContactController(service: ContactService) {
           channel_account_public_id: input.channelAccountPublicId,
           action: data.action,
           matched_count: data.matched_count,
+        },
+      });
+      return successResponse({ data, request_id: getRequestIdentifier(request) });
+    },
+    startContactBulkDeletion: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const input = validateContactBulkDeletionBody(request.body);
+      const data = await service.startBulkAction({ caller: contactCallerOf(request), input });
+      await recordContactAudit({
+        request,
+        action: 'app.contact.bulk_delete',
+        severity: 'WARNING',
+        metadata: {
+          channel_account_public_id: input.channelAccountPublicId,
+          matched_count: data.matched_count,
+          selection: input.contactPublicIds === null ? 'filter' : 'ids',
         },
       });
       return successResponse({ data, request_id: getRequestIdentifier(request) });

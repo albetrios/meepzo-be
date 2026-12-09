@@ -15,8 +15,9 @@ in, and her activity times (`app.contacts` with its 1:1 `app.contact_activities`
 both through this sub-domain's service; the team lists one account's contacts (route 18,
 `GET /api/v1/app/contacts?channel_account_id=`), opens one (19), writes a note, tags and pauses her
 (20, `PATCH /contacts/{contact_id}`), runs one tag or pause on many (21,
-`POST /contacts/bulk-actions`), reads the account's tags with counts (22, `GET /contact-tags`) and
-erases one at the person's request (23), shows "what happened" — our messages of about 30 days and
+`POST /contacts/bulk-actions`), reads the account's tags with counts (22, `GET /contact-tags`),
+erases one at the person's request (23) or many (`POST /contacts/bulk-deletions`, feat-audience
+RC-6), shows "what happened" — our messages of about 30 days and
 her runs' history, merged newest first (24, `GET /contacts/{contact_id}/activity`) — and counts and
 retries her failed messages (25–26, `…/failed-messages/summary` · `/retry`), over her channel's
 sending port (`ChannelSendingPorts`, 6.B) and the run engine's reader (`ContactRunEventReader`),
@@ -53,8 +54,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   `ContactTagEventRecorder` (3.B, built by `contact-tag-event/` at ROUTE R11) and the bulk queue port
   `ContactBulkActionQueue` (WC-36, ROUTE R46)
 - `queues/contact-bulk-action.job.schema.ts`, `workers/contact-bulk-action.processor.ts` — the
-  `contact-bulk-action` task (WC-36, R46): its job name, input (route 21's selection, the acting user,
-  the token, the piece number, the cursor) and one piece through `applyBulkActionPiece`, chaining the
+  `contact-bulk-action` task (WC-36, R46): its job name, input (route 21's or the bulk erase's
+  kind and selection — a delete's click time included — the acting user, the token, the piece number,
+  the cursor) and one piece through `applyBulkActionPiece`, chaining the
   next; the app container wraps it as an Instagram database-heavy task (S19) — `contact/` imports no
   channel
 - `contact-tag-event/` — nested: `app.contact_tag_events`, one row per tag change written in its
@@ -66,7 +68,7 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   every minute, re-adds the next piece of a running action whose last piece is older than 2 minutes,
   the organization resolved first (K12); `workers/contact-tag-count-fold.processor.ts` — R5's fold
 - `contact.dto.ts`, `contact.validator.ts` — the list and tag-list queries, route 20's and 21's
-  bodies; the email, phone and tag rules (CT9)
+  bodies and the bulk erase's; the email, phone and tag rules (CT9)
 - `contact-chat-window.util.ts` / `contact-chat-window.repository.ts` — the one messaging-window rule
   (feat-automation-health AW3): 24 hours after her last DM or 7 days after her ad-started message, whichever
   ends later, each less 15 minutes — the end, open and start-of-the-later-window forms in TypeScript, and the
@@ -116,7 +118,15 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   row is the outbox); each piece locks the row, starts at its committed `cursor` and commits the new
   cursor, `done_count` and `last_piece_at` with its contacts (`done` on the last); job ids follow the
   cursor (`contact-bulk-<token>-<cursor|start>`). The resume duty re-adds a stalled action within
-  about 2 minutes; a suspended, archived or erasing organization's action is `failed`.
+  about 2 minutes; a suspended, archived or erasing organization's action is `failed`. Route 21
+  refuses `action: delete` (`400` at `action`).
+- **The bulk erase (`POST /contacts/bulk-deletions`, feat-audience RC-6, CB3–CB9, AU-D15):** the
+  same selection and machinery as route 21 — ids (1–500) or a filter, at most 100,000 matches, the
+  same row (action `delete`), job and resume duty — gated `contact:delete` (Owner, Admin), with the
+  click time `selectedAt` read on the database clock. Each piece locks up to 100 live contacts
+  created by then `FOR UPDATE`, erases each through `eraseLockedContact` — the single erase's own
+  body — and lowers the tag counts once by the summed held tags (`applyTagCountDeltas`, flag on or
+  off). Answers `{ action: 'delete', matched_count, is_queued: true }`; one audit entry.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
   (`404 channel_account_not_found`), then one statement: each tag's `app.contact_tag_counts` row plus
   its pending `app.contact_tag_count_deltas` (summed `change`, same account), a tag with only deltas
@@ -127,14 +137,15 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   once, before or after the fold (P123).
 - **Field rules (CT9):** email the strict shape, ≤ 254, plus addresses accepted (P19); phone an
   optional `+` and 10–15 digits; tags 1–50 characters without a comma.
-- **The erase anonymises in place (CT11):** lock, every registered `ContactErasureStep` (her tag
+- **The erase anonymises in place (CT11):** lock, then `eraseLockedContact` (feat-audience CTC16 —
+  the one body the bulk erase shares): every registered `ContactErasureStep` (her tag
   events deleted, 3.B; her run copies, 4.B), then the
   personal columns cleared — now with the note, the opt-out, the pause and the came-in ref — the
   activity row deleted and the tag counts lowered; `first_automation_id`, `came_in_via` and
   `channel` stay. A repeat is `404 contact_not_found`; nothing restores it.
 - **Team-only (3.5):** reads answer `404 team_organization_required` on a personal organization,
   writes `422`; gates `contact:read` (18, 19, 22), `contact:update` (20, 21 — Owner, Admin, Editor,
-  P20) and `contact:delete` (23 — Owner, Admin).
+  P20) and `contact:delete` (23 and the bulk erase — Owner, Admin).
 - **The list** searches username, full name, email and phone in one trigram expression led by the
   account (≥ 3 characters, every word, any case, a 2 s statement timeout — S6), filters by tags,
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
@@ -169,6 +180,7 @@ stateDiagram-v2
     [*] --> live: first event (recordContactInteraction)
     live --> live: events, profile, email, phone, tags, note, pause, opt-out, DM sent
     live --> erased: DELETE /app/contacts/{contact_id} (route 23)
+    live --> erased: a bulk erase piece (POST /app/contacts/bulk-deletions)
     erased --> [*]: organization deleted (cascade)
     live --> [*]: organization deleted (cascade)
 ```
@@ -179,7 +191,8 @@ An erased contact never returns to `live`; the same person's next event starts a
 
 None emitted. Audit entries (CT10), after commit, best-effort: `app.contact.update` (INFO,
 `changed_fields`), `app.contact.automations_pause` / `.automations_resume` (WARNING),
-`app.contact.bulk_action` (INFO, action and `matched_count`), `app.contact.delete` (WARNING).
+`app.contact.bulk_action` (INFO, action and `matched_count`), `app.contact.bulk_delete` (WARNING,
+the account, `matched_count`, `selection` — one per request), `app.contact.delete` (WARNING).
 
 ## Failure modes
 
@@ -188,7 +201,7 @@ None emitted. Audit entries (CT10), after commit, best-effort: `app.contact.upda
   bug and throws.
 - **A search runs past 2 s** → the statement is cancelled and the request fails (S6).
 - **An unknown or another organization's `channel_account_id`** → an empty page on the list; `404
-  channel_account_not_found` on the bulk action and the tag list.
+  channel_account_not_found` on the bulk action, the bulk erase and the tag list.
 
 ## Policy constants
 

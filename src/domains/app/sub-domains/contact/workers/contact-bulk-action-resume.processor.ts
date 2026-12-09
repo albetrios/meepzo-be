@@ -10,7 +10,7 @@ import {
 } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { env } from '@/shared/config/env.config.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import type { ContactBulkAction } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import type { ContactBulkActionKind } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import type { ContactBulkActionQueue } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
   createRetentionContactBulkActionRepository,
@@ -62,8 +62,9 @@ async function failInactiveOrganizationRow({
 }
 
 /**
- * Re-enqueues every running bulk contact action whose last piece is older than 2 minutes, from the
- * cursor its row committed (fix-dm-engine-hardening R11, routes-final § 4 CT2, WC-12; AC-8).
+ * Re-enqueues every running bulk contact action — a bulk delete included (feat-audience CB7, WC-4)
+ * — whose last piece is older than 2 minutes, from the cursor its row committed
+ * (fix-dm-engine-hardening R11, routes-final § 4 CT2, WC-12; AC-8).
  *
  * @remarks
  * - **Algorithm:** off unless `RESUME_SWEEPS_ENABLED`. A repair duty ({@link runRepairDutyPieces}):
@@ -72,8 +73,8 @@ async function failInactiveOrganizationRow({
  *   resolved first (K12) — an organization suspended, archived or being erased gets its row
  *   `failed` in its own scope, a soft-deleted one is never listed (its rows go with it); every
  *   other row, after the read's context closed, is handed to the queue port's
- *   `resumeContactBulkAction` with its token, selection and committed cursor — a job id unique to
- *   the round, deduplicated per action.
+ *   `resumeContactBulkAction` with its token, kind, selection (a delete's click time included) and
+ *   committed cursor — a job id unique to the round, deduplicated per action.
  * - **Failure modes:** one row's failure is logged and skipped (it stays stalled for the next
  *   round); a database error on the list ends the round.
  * - **Side effects:** a resume job per stalled action; `failed` rows.
@@ -112,10 +113,13 @@ export async function runContactBulkActionResumeDuty({
                 .resumeContactBulkAction({
                   organizationPublicId: row.organization_public_id,
                   channelAccountPublicId: row.channel_account_public_id,
-                  action: row.action as ContactBulkAction,
+                  action: row.action as ContactBulkActionKind,
                   tag: row.tag,
                   contactPublicIds: row.selection.contactPublicIds,
                   filter: row.selection.filter,
+                  ...(row.selection.selectedAt === undefined
+                    ? {}
+                    : { selectedAt: row.selection.selectedAt }),
                   actorUserPublicId: row.actor_user_public_id ?? '',
                   bulkActionToken: row.token,
                   afterContactPublicId: row.cursor,

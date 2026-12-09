@@ -258,6 +258,7 @@ describe('app domain wiring', () => {
       `POST ${APP_PREFIX}/broadcasts/:broadcast_id/send`,
       `POST ${APP_PREFIX}/contacts/:contact_id/failed-messages/retry`,
       `POST ${APP_PREFIX}/contacts/bulk-actions`,
+      `POST ${APP_PREFIX}/contacts/bulk-deletions`,
       `POST ${APP_PREFIX}/saved-replies`,
       `POST ${APP_PREFIX}/segments`,
       `POST ${APP_PREFIX}/segments/audience-count`,

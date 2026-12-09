@@ -136,6 +136,11 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     action: 'pause_automations',
     contact_ids: [publicIdPlaceholderFor('contact')],
   },
+  // The bulk erase (feat-audience RC-6): one named contact.
+  'POST /contacts/bulk-deletions': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    contact_ids: [publicIdPlaceholderFor('contact')],
+  },
   // The segment writes (feat-instagram-dm-sending R21): a valid one-condition tree.
   'POST /segments': {
     channel_account_id: publicIdPlaceholderFor('channelAccount'),

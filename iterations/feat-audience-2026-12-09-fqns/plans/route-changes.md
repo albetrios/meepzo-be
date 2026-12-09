@@ -36,8 +36,8 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | NEW | POST | `/api/v1/app/contacts/bulk-deletions` | contact · delete | delete many contacts — 1 to 500 contact ids or a filter (the list filter, `conditions` included) of up to 100,000 contacts; erased like the single delete, in the background; idempotency key required | BRIEF.md:16; AU-D15 | — |
-| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 | R1: filter kept as sent + `conditions`, re-read strictly |
+| RC-6 | NEW | POST | `/api/v1/app/contacts/bulk-deletions` | contact · delete | delete many contacts — 1 to 500 contact ids or a filter (the list filter, `conditions` included) of up to 100,000 contacts; erased like the single delete, in the background; idempotency key required | BRIEF.md:16; AU-D15 | R10: `POST /api/v1/app/contacts/bulk-deletions` |
+| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 | R1: filter kept as sent + `conditions`, re-read strictly; R10: refuses `delete` |
 
 ## Contact exports
 

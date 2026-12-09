@@ -217,28 +217,36 @@ export const contactBulkFilterSchema = z
 /** Route 21's `filter` as sent and stored — the wire shape, snake_case (feat-audience CTC2). */
 export type ContactFilterBody = z.infer<typeof contactBulkFilterSchema>;
 
+/** A bulk selection's `contact_ids` (CT7, feat-audience CB4): 1–500 distinct `con_…`. */
+const contactBulkIdsSchema = z
+  .array(z.string().regex(publicIdPatternFor('contact'), 'errors:validation.invalidPublicId'))
+  .min(1)
+  .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)
+  .refine((ids) => new Set(ids).size === ids.length, {
+    message: 'errors:validation.contactIdsRepeated',
+  });
+
+/** Exactly one of `contact_ids` or `filter` — the error at `contact_ids` (CT7, feat-audience CB4). */
+function hasOneBulkSelection(value: { contact_ids?: unknown; filter?: unknown }): boolean {
+  return (value.contact_ids === undefined) !== (value.filter === undefined);
+}
+
 /**
  * Body of `POST /app/contacts/bulk-actions` (route 21, CT7, P66): `channel_account_id`, `action`,
  * `tag` (required for the tag actions, absent for the pause ones) and exactly one of `contact_ids`
- * (1–500 distinct `con_…`) or `filter`. Strict.
+ * (1–500 distinct `con_…`) or `filter`. Strict — `delete` is not an action here (feat-audience CB3:
+ * the bulk erase has its own route, {@link contactBulkDeletionBodyDto}).
  */
 export const contactBulkActionBodyDto = z
   .object({
     channel_account_id: channelAccountIdSchema,
     action: z.enum(CONTACT_BULK_ACTIONS),
     tag: contactTagSchema.optional(),
-    contact_ids: z
-      .array(z.string().regex(publicIdPatternFor('contact'), 'errors:validation.invalidPublicId'))
-      .min(1)
-      .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)
-      .refine((ids) => new Set(ids).size === ids.length, {
-        message: 'errors:validation.contactIdsRepeated',
-      })
-      .optional(),
+    contact_ids: contactBulkIdsSchema.optional(),
     filter: contactBulkFilterSchema.optional(),
   })
   .strict()
-  .refine((value) => (value.contact_ids === undefined) !== (value.filter === undefined), {
+  .refine(hasOneBulkSelection, {
     path: ['contact_ids'],
     message: 'errors:validation.contactBulkSelection',
   })
@@ -250,6 +258,23 @@ export const contactBulkActionBodyDto = z
 
 /** The parsed body of {@link contactBulkActionBodyDto}. */
 export type ContactBulkActionBodyInput = z.infer<typeof contactBulkActionBodyDto>;
+
+/**
+ * Body of `POST /app/contacts/bulk-deletions` (feat-audience RC-6, CB4): `channel_account_id` and
+ * exactly one of `contact_ids` (1–500 distinct `con_…`) or `filter` (the contact list's filters,
+ * `conditions` included, as route 21 takes them). Strict — no `action`, no `tag`.
+ */
+export const contactBulkDeletionBodyDto = z
+  .object({
+    channel_account_id: channelAccountIdSchema,
+    contact_ids: contactBulkIdsSchema.optional(),
+    filter: contactBulkFilterSchema.optional(),
+  })
+  .strict()
+  .refine(hasOneBulkSelection, {
+    path: ['contact_ids'],
+    message: 'errors:validation.contactBulkSelection',
+  });
 
 /** Query of `GET /app/contact-tags` (route 22, CT8): `channel_account_id` and `limit` (1–1,000). */
 export const listContactTagsQueryDto = z

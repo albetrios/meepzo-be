@@ -11,7 +11,7 @@ import {
   deleteInBatchesByCondition,
   readOldestOverdueSeconds,
 } from '@/infrastructure/database/utils/batch-delete.util.js';
-import type { ContactBulkAction } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import type { ContactBulkActionKind } from '@/domains/app/sub-domains/contact/contact.constants.js';
 import { contact_bulk_actions } from './contact-bulk-action.schema.js';
 import type {
   ContactBulkActionSelection,
@@ -49,7 +49,10 @@ export class ContactBulkActionRepository {
     return resolveRepositoryDatabaseHandle(this.databaseHandle);
   }
 
-  /** Route 21's row (CT1): `running`, no cursor yet, in the route's commit. */
+  /**
+   * Route 21's or the bulk-deletions route's row (CT1, feat-audience CBC5): `running`, no cursor
+   * yet, in the route's commit; the kind is one of route 21's actions or `delete`.
+   */
   async insert({
     organizationId,
     channelAccountId,
@@ -62,7 +65,7 @@ export class ContactBulkActionRepository {
     organizationId: number;
     channelAccountId: number;
     token: string;
-    action: ContactBulkAction;
+    action: ContactBulkActionKind;
     tag: string | null;
     selection: ContactBulkActionSelection;
     actorUserPublicId: string | null;

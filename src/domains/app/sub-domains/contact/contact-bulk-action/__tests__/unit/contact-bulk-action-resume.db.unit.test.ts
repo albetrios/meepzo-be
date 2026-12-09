@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 
-// Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
+// Pieces of 2 instead of 500 (a delete's 100), so a handful of contacts spans several pieces (WC-36).
 vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   CONTACT_BULK_ACTION_PIECE_SIZE: 2,
+  CONTACT_BULK_DELETE_PIECE_SIZE: 2,
 }));
 
 import { env } from '@/shared/config/env.config.js';
@@ -144,6 +145,7 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
       tag: input.tag,
       contactPublicIds: input.contactPublicIds,
       filter: input.filter,
+      ...(input.selectedAt === undefined ? {} : { selectedAt: input.selectedAt }),
       actorUserPublicId: input.actorUserPublicId,
       afterContactPublicId: null,
     });
@@ -327,6 +329,58 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
       contacts[2]!.id,
       contacts[3]!.id,
     ]);
+  });
+
+  it('re-queues a stalled running delete with its kind and click time; the resumed chain erases the rest and ends the row done (feat-audience WC-4)', async () => {
+    const contacts = await leads(5);
+    await service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'delete',
+        tag: null,
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+    expect(queued).toHaveLength(1);
+    const first = firstPieceOf(queued[0]!);
+    const [started] = await readActions();
+    expect(started).toMatchObject({ action: 'delete', tag: null, status: 'running' });
+    expect(started!.selection).toEqual({
+      contactPublicIds: null,
+      filter: { tags: 'lead' },
+      selectedAt: queued[0]!.selectedAt,
+    });
+
+    // Piece 1 erases two contacts and commits the cursor; then the chain stalls.
+    await runPiece(first);
+    await backdateLastPiece(3);
+    const outcome = await runContactBulkActionResumeDuty({
+      context: context(),
+      queue,
+      runInDatabaseSlot: slot,
+    });
+
+    expect(outcome).toEqual({ done: 1, backlog: 0 });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      bulkActionToken: first.bulkActionToken,
+      action: 'delete',
+      tag: null,
+      selectedAt: queued[0]!.selectedAt,
+      afterContactPublicId: contacts[1]!.public_id,
+    });
+    let next: ContactBulkActionTaskInput | null = contactBulkActionTaskInputSchema.parse({
+      ...firstPieceOf(resumed[0]!),
+      afterContactPublicId: resumed[0]!.afterContactPublicId,
+    });
+    while (next !== null) next = await runPiece(next);
+    const [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 5, cursor: contacts[4]!.public_id });
+    for (const contact of contacts) {
+      expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
+    }
   });
 
   it('resolves the organization first: a suspended organization’s stalled action is failed, not resumed (K12)', async () => {

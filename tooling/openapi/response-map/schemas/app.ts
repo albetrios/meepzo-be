@@ -864,13 +864,13 @@ export const contactTagCountSchema = {
 
 export const contactTagCountExample = { tag: 'giveaway', contact_count: 312 };
 
-// Route 21's answer (CT7).
+// Route 21's answer (CT7), and the bulk-deletions route's with action `delete` (feat-audience CB9).
 export const contactBulkActionResultSchema = {
   type: 'object',
   properties: {
     action: {
       type: 'string',
-      enum: ['add_tag', 'remove_tag', 'pause_automations', 'resume_automations'],
+      enum: ['add_tag', 'remove_tag', 'pause_automations', 'resume_automations', 'delete'],
     },
     matched_count: { type: 'integer', minimum: 0 },
     is_queued: { type: 'boolean' },
@@ -880,6 +880,12 @@ export const contactBulkActionResultSchema = {
 export const contactBulkActionResultExample = {
   action: 'add_tag',
   matched_count: 1240,
+  is_queued: true,
+};
+
+export const contactBulkDeletionResultExample = {
+  action: 'delete',
+  matched_count: 312,
   is_queued: true,
 };
 

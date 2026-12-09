@@ -8,6 +8,7 @@
  */
 import {
   contactBulkActionBodyDto,
+  contactBulkDeletionBodyDto,
   emptyContactActionBodyDto,
   updateContactBodyDto,
 } from '@/domains/app/sub-domains/contact/contact.dto.js';
@@ -282,9 +283,10 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/automations/{automation_id}/keyword-test': keywordTestAutomationDto,
   // The past-comments read's start (DM-sending routes-final § 4.C.8, route 38): its days.
   'POST /api/v1/app/automations/{automation_id}/backfills': startAutomationBackfillDto,
-  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21).
+  // App: contacts (DM-sending routes-final § 3.A.8, routes 20 and 21; feat-audience RC-6).
   'PATCH /api/v1/app/contacts/{contact_id}': updateContactBodyDto,
   'POST /api/v1/app/contacts/bulk-actions': contactBulkActionBodyDto,
+  'POST /api/v1/app/contacts/bulk-deletions': contactBulkDeletionBodyDto,
   // App: segments (DM-sending routes-final § 7.B.8, routes 78, 80 and 82).
   'POST /api/v1/app/segments': createSegmentBodyDto,
   'PATCH /api/v1/app/segments/{segment_id}': updateSegmentBodyDto,

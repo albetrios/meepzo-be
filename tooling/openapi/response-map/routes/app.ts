@@ -278,6 +278,14 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     ),
     example: null,
   },
+  'POST /api/v1/app/contacts/bulk-deletions': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.contactBulkActionResultSchema,
+      schemas.contactBulkDeletionResultExample,
+    ),
+    example: null,
+  },
   'GET /api/v1/app/contact-tags': {
     statusCode: 200,
     schema: wrapSuccess({ type: 'array', items: schemas.contactTagCountSchema }, [

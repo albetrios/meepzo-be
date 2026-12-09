@@ -7,7 +7,7 @@ import type {
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type {
-  ContactBulkAction,
+  ContactBulkActionKind,
   ContactInteractionKind,
   ContactPauseReason,
   ContactSortField,
@@ -98,9 +98,12 @@ export interface ContactTagCountOutput {
   contact_count: number;
 }
 
-/** Route 21's answer (CT7). */
+/**
+ * Route 21's answer (CT7), and the bulk-deletions route's with `action: 'delete'` (feat-audience
+ * CB9) — one shape, so the screen handles both alike.
+ */
 export interface ContactBulkActionOutput {
-  action: ContactBulkAction;
+  action: ContactBulkActionKind;
   matched_count: number;
   /** Always `true`: the job is queued. */
   is_queued: true;
@@ -200,7 +203,10 @@ export interface ContactAudienceFilterPort {
 export interface ContactSelection {
   contactPublicIds: readonly string[] | null;
   filter: ContactFilterBody | null;
-  /** When the selection was made (ISO) — the contacts that existed at the click (a later row's). */
+  /**
+   * A delete's click time (ISO, the database clock — feat-audience CB5, AU-A21): only contacts
+   * created by then are erased; absent for the tag and pause actions.
+   */
   selectedAt?: string;
 }
 
@@ -420,17 +426,22 @@ export interface ContactTagEventRecorder {
   }): Promise<void>;
 }
 
-/** One bulk action as route 21 hands it to the job (CT7, WC-36). */
+/**
+ * One bulk action as route 21 — or the bulk-deletions route, kind `delete` (feat-audience CB7) —
+ * hands it to the job (CT7, WC-36).
+ */
 export interface ContactBulkActionJobInput {
   organizationPublicId: string;
   channelAccountPublicId: string;
-  action: ContactBulkAction;
-  /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions. */
+  action: ContactBulkActionKind;
+  /** The tag of `add_tag` / `remove_tag`; `null` for the pause actions and `delete`. */
   tag: string | null;
   /** Exactly one of the two selections. */
   contactPublicIds: readonly string[] | null;
   /** The list filters (route 18's, without sort and paging) as sent — the wire shape (CB1). */
   filter: ContactFilterBody | null;
+  /** A delete's click time (ISO, CB5): only contacts created by then are erased; absent otherwise. */
+  selectedAt?: string;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /**
@@ -454,11 +465,12 @@ export interface ContactBulkActionResumeInput extends ContactBulkActionJobInput 
 
 /**
  * One piece of a bulk action as the `contact-bulk-action` job hands it to the contact service
- * (WC-36, R46): the action and selection of route 21, and the cursor.
+ * (WC-36, R46): the action and selection of route 21 or of the bulk-deletions route (feat-audience
+ * CB7), and the cursor.
  */
 export interface ContactBulkActionPieceInput {
   channelAccountPublicId: string;
-  action: ContactBulkAction;
+  action: ContactBulkActionKind;
   tag: string | null;
   contactPublicIds: readonly string[] | null;
   /**
@@ -466,6 +478,11 @@ export interface ContactBulkActionPieceInput {
    * that no longer reads fails the action (feat-audience CB1, CBC3).
    */
   filter: Readonly<Record<string, unknown>> | null;
+  /**
+   * A delete's click time (ISO, feat-audience CB5): only contacts created by then are erased; a
+   * delete without it erases nobody and fails its action.
+   */
+  selectedAt?: string;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /** The contact the previous piece ended on (`con_…`); `null` for the first piece. */
@@ -493,8 +510,9 @@ export interface ContactBulkActionPieceResult {
 /**
  * The bulk-action queue port (CT7, WC-36): enqueues the first `contact-bulk-action` job on the
  * database-heavy task queue (`instagram-database-tasks`, S19 — ROUTE row R46), after route 21's
- * count, which works the selection in pieces of 500, each piece chaining the next. The app container
- * passes it; without it (a unit test) route 21 answers `503 contact_bulk_action_unavailable`.
+ * count, which works the selection in pieces of 500 (100 for a delete — feat-audience CB5), each
+ * piece chaining the next. The app container passes it; without it (a unit test) route 21 and the
+ * bulk-deletions route answer `503 contact_bulk_action_unavailable`.
  */
 export interface ContactBulkActionQueue {
   enqueueContactBulkAction(input: ContactBulkActionJobInput): Promise<void>;
@@ -532,13 +550,16 @@ export interface ContactUpdateInput {
   expectedUpdatedAt: Date | undefined;
 }
 
-/** Route 21's parsed body (CT7). */
+/**
+ * Route 21's parsed body (CT7), or the bulk-deletions route's with `action: 'delete'` and no tag
+ * (feat-audience CB4).
+ */
 export interface ContactBulkActionInput {
   channelAccountPublicId: string;
-  action: ContactBulkAction;
+  action: ContactBulkActionKind;
   tag: string | null;
   contactPublicIds: readonly string[] | null;
-  /** Route 21's `filter` as sent — the wire shape, stored and queued verbatim (CB1). */
+  /** The request's `filter` as sent — the wire shape, stored and queued verbatim (CB1). */
   filter: ContactFilterBody | null;
 }
 

@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 253
+  Total routes: 254
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 106
+  Routes: 107
 ================================================================================
 
   — Sub Domains —
@@ -52,6 +52,7 @@ Legend:
   GET    /api/v1/app/contacts/:contact_id/failed-messages/summary  200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id/trace                   200  -    team  PERM: contact:read
   POST   /api/v1/app/contacts/bulk-actions                        200  req  team  PERM: contact:update
+  POST   /api/v1/app/contacts/bulk-deletions                      200  req  team  PERM: contact:delete
   GET    /api/v1/app/health/problems                              200  -    team  PERM: automation:read
   GET    /api/v1/app/saved-replies                                200  -    team  PERM: contact:read
   POST   /api/v1/app/saved-replies                                200  req  team  PERM: contact:update
@@ -344,16 +345,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 253
+  Total routes    : 254
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 158
+  Perm-guarded    : 159
   Token-guarded   : 5
-  Team-only (O)   : 114
+  Team-only (O)   : 115
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (38) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -368,6 +369,7 @@ Legend:
     POST /api/v1/app/broadcasts/:broadcast_id/send
     POST /api/v1/app/contacts/:contact_id/failed-messages/retry
     POST /api/v1/app/contacts/bulk-actions
+    POST /api/v1/app/contacts/bulk-deletions
     POST /api/v1/app/saved-replies
     POST /api/v1/app/segments
     POST /api/v1/app/segments/audience-count

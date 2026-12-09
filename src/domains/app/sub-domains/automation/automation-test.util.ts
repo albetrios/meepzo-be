@@ -158,8 +158,12 @@ function postCheck({
   if (automation.trigger_type === 'ad_comment') return 'not_checked';
   if (automation.target_scope === 'any') return 'passed';
   if (facts.mediaId === null) return 'not_checked';
-  if (automation.target_scope === 'between' && facts.mediaPublishedAt === null)
-    return 'not_checked';
+  // A dated scope needs the post's publish time; `from_post` knows only its picked post without it.
+  const isDated =
+    automation.target_scope === 'between' ||
+    (automation.target_scope === 'from_post' &&
+      facts.mediaId !== automation.target_instagram_media_id);
+  if (isDated && facts.mediaPublishedAt === null) return 'not_checked';
   return commentCandidateGroup({
     candidate: automation,
     kind: 'comment',

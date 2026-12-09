@@ -29,8 +29,8 @@ erDiagram
 - **Table:** `app.automations` (existing, FORCE RLS, organization-scoped — unchanged).
 - **Sources:** `intake-files/BRIEF.md` What changes 1, 2, 4; Rules "Match modes", "Date window", "`from_post`".
 - **Added:** `keyword_match` (choice `contains` · `exact` · `similar` · `any`, always set, default `contains`;
-  existing rows backfilled: rows with keywords → `similar`, rows without keywords on a trigger that takes "any" →
-  `any`, the rest → `contains` — T-D7); `active_starts_at`, `active_ends_at` (optional; end after start when both are
+  existing rows backfilled: rows with keywords → `similar`, the rest keep `contains` — T-D7, T-D37: an empty keyword
+  list already matches any message, so no `any` fill); `active_starts_at`, `active_ends_at` (optional; end after start when both are
   set — T-D8, T-D16).
 - **Replaced:** `target_scope` adds `from_post` (T-D18, T-D19); for `from_post`, `target_starts_at` holds the picked
   post's publish time, set by the save (read-only there).

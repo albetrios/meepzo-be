@@ -91,7 +91,7 @@ const automationColumns = {
   /**
    * How the keywords match — `contains` · `exact` · `similar` · `any` (feat-automation-triggers
    * AT4); read only for the keyword ways to start. Rows saved before it: `similar` with keywords,
-   * `any` without them on a trigger that took none as "any", else `contains`.
+   * else `contains` (an empty list already matches any message — T-D37).
    */
   keyword_match: varchar('keyword_match', { length: 10 }).notNull().default('contains'),
   /** Runs start from here (AT5); compared with the event's time. Empty = no start. */

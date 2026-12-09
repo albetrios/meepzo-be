@@ -30,6 +30,7 @@ import {
 } from './automation-test.util.js';
 import {
   automationWindowStateAt,
+  byKeywordThenNewest,
   isKeywordSpecific,
 } from './automation-run/automation-run-matching.util.js';
 
@@ -330,9 +331,11 @@ export class AutomationTestService {
   }
 
   /**
-   * The live automation of an account that answers a text first (route 35 and route 8): live ones
-   * inside their active window now (AT5) whose keywords match — newest first as read, a
-   * keyword-matched one before an `any` one (T-D9); `isKeywordSpecificOnly` keeps only those.
+   * The live automation of an account that answers a text first (route 35 and route 8), in the
+   * engine's order (`levelThreeMatches`): live ones inside their active window now (AT5) whose
+   * keywords match — its own way to start before "also start from", then keyword-matched before
+   * `any` (T-D9), then the newest. `isKeywordSpecificOnly` (a keyword-less draft, which starts its
+   * own way and would be the newest) keeps only the own-way keyword-matched ones.
    */
   private async firstAnsweringLive({
     organizationId,
@@ -353,14 +356,24 @@ export class AutomationTestService {
       organizationId,
       channelAccountId,
     });
-    const matchingOnes = liveOnes.filter(
-      (candidate) =>
-        isInsideActiveWindow({ automation: candidate, at: now }) &&
-        keywordTestMatch({ automation: candidate, text, source }) !== null,
-    );
-    const keywordOne = matchingOnes.find(isKeywordSpecific) ?? null;
-    if (isKeywordSpecificOnly) return keywordOne;
-    return keywordOne ?? matchingOnes[0] ?? null;
+    const isOwnWay = (candidate: AutomationRow) => source === defaultKeywordTestSource(candidate);
+    const matchingOnes = liveOnes
+      .filter(
+        (candidate) =>
+          isInsideActiveWindow({ automation: candidate, at: now }) &&
+          keywordTestMatch({ automation: candidate, text, source }) !== null,
+      )
+      .sort(
+        (left, right) =>
+          Number(isOwnWay(right)) - Number(isOwnWay(left)) || byKeywordThenNewest({ left, right }),
+      );
+    if (isKeywordSpecificOnly) {
+      return (
+        matchingOnes.find((candidate) => isOwnWay(candidate) && isKeywordSpecific(candidate)) ??
+        null
+      );
+    }
+    return matchingOnes[0] ?? null;
   }
 
   /**

@@ -67,6 +67,7 @@ function automationRow(
     target_ends_at: null,
     keywords: ['guide'],
     default_reply_mode: null,
+    published_at: CREATED_AT,
     deleted_at: null,
     created_at: CREATED_AT,
     ...overrides,
@@ -160,7 +161,12 @@ describe('AutomationTestService.testAutomationKeyword (route 35) — the keyword
 
   it('names the automation that would answer first — the first in the newest-go-live order — and stops matched there', async () => {
     const stored = automationRow();
-    const newer = automationRow({ id: 3, public_id: 'aut_newer000000000000000', name: 'Newer' });
+    const newer = automationRow({
+      id: 3,
+      public_id: 'aut_newer000000000000000',
+      name: 'Newer',
+      published_at: new Date(CREATED_AT.getTime() + 60_000),
+    });
     // listLiveOfAccount reads newest go-live first (change-automation-lifecycle AL5).
     const { service } = setup({ stored, liveOfAccount: [newer, stored] });
 

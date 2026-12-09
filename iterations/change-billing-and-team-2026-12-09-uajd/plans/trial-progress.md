@@ -1,8 +1,8 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 23:03:36 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 00:32:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 18 — Step 18 running: RLS app-role tests (auth 28 + tenancy 27 + user 13 files) and SonarQube. Step 19 started early: RLS + idempotency reviewers (read-only, 2 at a time).  
+**Now:** step 19 — Step 19: the verifier (5th reviewer) checks the branch independently, read-only. Then step 20: all rows shown to you.  
 **Next:** After R5: Close (steps 15–22).
 
 ## Flow
@@ -26,8 +26,8 @@ Updated 23:03:36 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | 15 | End | All rows done · re-read the trial plan | done | 23:00:03 | 23:00:03 | re-read; all rows done and merged |
 | 16 | End | Leftover tests | done | 23:00:03 | 23:00:31 | 11 picked, all 'mentions' only; ran the 10 unit + global ones anyway (rule text changed, 50 tests, cheap): 10 passed; the 1 e2e mention skipped |
 | 17 | End | Static checks (ci:quality steps) | done | 23:00:31 | 23:02:16 | 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4) |
-| 18 | End | RLS role tests + SonarQube | current | 23:02:16 |  |  |
-| 19 | End | /be-pre-merge-review + fixes | waiting |  |  |  |
+| 18 | End | RLS role tests + SonarQube | done | 23:02:16 | 23:13:14 | RLS app-role: 68 files (auth 28, tenancy 27, user 13), 674 tests passed in 9.5 min; billing's own 30 run as the app role in step 19 (the selector picked none for it). SonarQube: clean, 0 issues / 0 hotspots |
+| 19 | End | /be-pre-merge-review + fixes | current | 23:13:14 |  |  |
 | 20 | End | All rows shown for review (AS-BUILT.md) | waiting |  |  |  |
 | 21 | End | Reports → acceptance → done | waiting |  |  |  |
 | 22 | End | Freeze | waiting |  |  |  |
@@ -67,9 +67,27 @@ Updated 23:03:36 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 - **R3-a** — Your decision: the change-plan preview GET keeps 422 for what change-plan refuses (as the route review says). The one exception is written into CLAUDE.md, the api-contract skill and rule after R5 commits (response-codes.md already has it).
 - **R5-a** — R5's write-interval constant LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300 lives in user.service.ts (its only reader), not src/shared/constants: the shared barrel would have tripled R5's related tests. Kept; POLICIES.md marks it domain-local.
 - **R5-b** — Last seen is written only on refresh (D12), so while a user is active it can be up to ~15 min old (access-token life), not the 5 min the requirement wording says. AC-11 (at most one write per 5 min) is met. Kept as designed; recorded as a Standing deviation and an owner note in pending-and-deferred.
+- **RV-1** — Review (idempotency, major, older code the interval switch now uses): a same-key retry after a compensated price swap gets Stripe's cached answer, so the row could say yearly while Stripe bills monthly. Fix: when Stripe answers a swap as an idempotent replay, set the price again without the key, before the row write. Fixing it (not accepting).
+- **RV-2** — Review (RLS, major, from R5): last seen is the user's time across every workspace, and it showed for invitees and ended members too. Fix: show it only for a current member (not invited, not ended); new integration test.
+- **RV-3** — Review (idempotency, nit): the preview's OpenAPI 422 example named a key-reuse cause a GET cannot have. Fixed: a GET's 422 says only 'Business rule violation'.
+- **RV-4** — Not in this diff, deferred as F10: subscribe's compensateFailedCreate + a same-key retry may have the same replay shape (the reviewer did not trace it; the diff does not change it).
+- **RV-5** — Review (production hardening, major): monthly → yearly used Stripe's default payment behaviour, so a declined card kept the new year on an unpaid invoice. Fixed: the swap sends error_if_incomplete — a failed payment changes nothing (declined card → 422 payment_declined). 3-D Secure confirm step deferred as F15.
+- **RV-6** — Review (hardening, minor): after a failed local write, swapping an interval change back bills again at once. Fixed: no swap back after a change of interval; the webhook syncs the row. Same-interval swaps still swap back.
+- **RV-7** — Review (hardening, minor): the preview's subscription read used SDK retries (30 s × 3). Fixed: bounded like the snapshot read.
+- **RV-8** — Review (SQL, major): the price unique index covered inactive rows, so a price could never be replaced and keep its Stripe id. Fixed: new migration — one ACTIVE price per plan + currency + interval, plus a plain plan_id index; schema mirrored; DB test.
+- **RV-9** — Review (SQL, minor): the currency fill sorted all sessions while locked. Fixed in the unreleased migration: only team-owner sessions are read (same result).
+- **RV-10** — Review minors accepted: untargeted ON CONFLICT (inserts once into a new table); chk_subs_ naming (matches existing constraints). Deferred: lock lifetime F11, preview rate limit F12, awaited last-seen write F13, sandbox sync history F14.
 
 ## Log (newest first)
 
+- 00:32:38 — Round-2 fix tests all green: 292/292 files (45 test min). Review fixes committed locally: d4a73d3 (24/24 pre-commit steps). Verifier started.
+- 00:12:57 — Round-2 tests so far all green: unit+global 178/178, integration-3 3/3, performance 2/2, security 11/11, property 1/1, contract 3/3, unit-db re-run groups 1–2 24/24. Remaining: unit-db groups 3–6 + 2 integration batches.
+- 23:47:04 — Round-2 unit-db batch (70 files) ran past its 15-min limit; its process kept the DB lock, so two integration batches stopped before running (no test failed). Re-running unit-db in 6 batches of ≤12 and those 2 integration batches after the current runner.
+- 23:29:57 — Targeted round-2 tests green: 5 files / 23 tests + Stripe contract 23/23 (its old F4 failure passed alone).
+- 23:29:57 — Round 1 fix tests: 252/253 files passed; the one failure (a policy test) fixed and re-run green. Billing + membership as the app role: 29/29.
+- 23:13:14 — Step 19 current: /be-pre-merge-review + fixes
+- 23:13:14 — Step 18 done: RLS role tests + SonarQube — RLS app-role: 68 files (auth 28, tenancy 27, user 13), 674 tests passed in 9.5 min; billing's own 30 run as the app role in step 19 (the selector picked none for it). SonarQube: clean, 0 issues / 0 hotspots
+- 23:10:10 — SonarQube: clean — 0 issues, 0 hotspots (344 s).
 - 23:03:36 — Close records: acceptance.md filled (AC-1–AC-11 met with test evidence; AC-12 prepared, owner's step S4); frontend-route-map.md sections 1, 2, 4 written, section 3 generated (253 routes, --check green); skills lock refreshed.
 - 23:02:16 — Step 18 current: RLS role tests + SonarQube
 - 23:02:16 — Step 17 done: Static checks (ci:quality steps) — 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4)

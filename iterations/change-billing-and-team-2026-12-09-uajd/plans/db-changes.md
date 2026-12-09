@@ -29,8 +29,10 @@ erDiagram
   provider's price for it. Four rows per paid plan (INR / USD × monthly / yearly); Free has none.
 - **Table:** `billing.plan_prices` — global reference data like `billing.plans` (not organization-owned).
 - **Sources:** `BRIEF.md` What changes 1, Rules (prices); decisions D1, D2.
-- **Added:** the yearly amount is the whole year (as `plans.price_yearly` today); unique per plan ×
-  currency × interval.
+- **Added:** the yearly amount is the whole year (as `plans.price_yearly` today); one **active** price
+  per plan × currency × interval (pre-merge review RV-8, migration `20261209175348`): a price change
+  switches the old row off and adds the new one, and the old row keeps its provider price for the
+  webhook's price → plan lookup. A plain `plan_id` index serves the foreign key.
 - **Open:** none (INR amounts are AMBER until the owner confirms them — D2).
 
 ```mermaid

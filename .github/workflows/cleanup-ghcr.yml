@@ -119,14 +119,14 @@ jobs:
             version_id="$(jq -r '.id' <<< "$row")"
             digest="$(jq -r '.digest' <<< "$row")"
             tags="$(jq -r '.tags' <<< "$row")"
-            if echo "$tags" | grep -Eq "${signature_regex}"; then
+            if grep -Eq "${signature_regex}" <<< "$tags"; then
               continue
             fi
-            if echo "$tags" | grep -Eq "${protected_regex}"; then
+            if grep -Eq "${protected_regex}" <<< "$tags"; then
               echo "Keeping protected tags: ${tags}"
               continue
             fi
-            if echo "$tags" | grep -Eq '(^|,)[0-9a-f]{40}(,|$)'; then
+            if grep -Eq '(^|,)[0-9a-f]{40}(,|$)' <<< "$tags"; then
               if [ "$kept_sha" -lt "$RETAIN" ]; then
                 kept_sha=$((kept_sha + 1))
                 echo "Keeping SHA tag set: ${tags}"
@@ -142,7 +142,7 @@ jobs:
           while IFS= read -r row; do
             version_id="$(jq -r '.id' <<< "$row")"
             tags="$(jq -r '.tags' <<< "$row")"
-            if ! echo "$tags" | grep -Eq "${signature_regex}"; then
+            if ! grep -Eq "${signature_regex}" <<< "$tags"; then
               continue
             fi
             subject_deleted=true

@@ -368,8 +368,9 @@ export interface ContactSelection {
   contactPublicIds: readonly string[] | null;
   filter: ContactFilterBody | null;
   /**
-   * A delete's click time (ISO, the database clock — feat-audience CB5, AU-A21): only contacts
-   * created by then are erased; absent for the tag and pause actions.
+   * A delete's click time (ISO, the database clock — feat-audience CB5, AU-A21): when its snapshot
+   * of the matched ids was taken (AU-D34) — its pieces erase that snapshot, never re-read the
+   * selection; absent for the tag and pause actions.
    */
   selectedAt?: string;
 }
@@ -613,13 +614,17 @@ export interface ContactBulkActionJobInput {
   contactPublicIds: readonly string[] | null;
   /** The list filters (route 18's, without sort and paging) as sent — the wire shape (CB1). */
   filter: ContactFilterBody | null;
-  /** A delete's click time (ISO, CB5): only contacts created by then are erased; absent otherwise. */
+  /**
+   * A delete's click time (ISO, CB5): when its snapshot was taken (AU-D34) — kept for the record;
+   * absent otherwise.
+   */
   selectedAt?: string;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /**
-   * The action row's token (fix-dm-engine-hardening R11, `RESUME_SWEEPS_ENABLED`): its jobs' handle;
-   * absent, the port draws a fresh one (no row).
+   * The action row's token (fix-dm-engine-hardening R11 — with `RESUME_SWEEPS_ENABLED`, and always
+   * for a delete, feat-audience AU-D34): its jobs' handle; absent, the port draws a fresh one (no
+   * row).
    */
   bulkActionToken?: string;
 }
@@ -639,7 +644,8 @@ export interface ContactBulkActionResumeInput extends ContactBulkActionJobInput 
 /**
  * One piece of a bulk action as the `contact-bulk-action` job hands it to the contact service
  * (WC-36, R46): the action and selection of route 21 or of the bulk-deletions route (feat-audience
- * CB7), and the cursor.
+ * CB7), and the cursor. A delete's piece reads neither the selection nor the click time: it erases
+ * its row's snapshot (AU-D34).
  */
 export interface ContactBulkActionPieceInput {
   channelAccountPublicId: string;
@@ -651,18 +657,14 @@ export interface ContactBulkActionPieceInput {
    * that no longer reads fails the action (feat-audience CB1, CBC3).
    */
   filter: Readonly<Record<string, unknown>> | null;
-  /**
-   * A delete's click time (ISO, feat-audience CB5): only contacts created by then are erased; a
-   * delete without it erases nobody and fails its action.
-   */
-  selectedAt?: string;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /** The contact the previous piece ended on (`con_…`); `null` for the first piece. */
   afterContactPublicId: string | null;
   /**
-   * The action row's token (fix-dm-engine-hardening R11): with `RESUME_SWEEPS_ENABLED` and a row,
-   * the piece reads its cursor from the row and commits the next one with its contacts.
+   * The action row's token (fix-dm-engine-hardening R11): with `RESUME_SWEEPS_ENABLED` and a row —
+   * for a delete always, its row holding its snapshot (feat-audience AU-D34) — the piece reads its
+   * cursor from the row and commits the next one with its contacts.
    */
   bulkActionToken?: string;
 }
@@ -678,6 +680,11 @@ export interface ContactBulkActionPieceResult {
    * action row, if any, ended `failed`.
    */
   isFilterUnreadable?: boolean;
+  /**
+   * True when a delete has no snapshot to erase from (feat-audience AU-D34) — no row, or a row
+   * written before the snapshot: nobody was erased and the row, if any, ended `failed`.
+   */
+  isSnapshotMissing?: boolean;
 }
 
 /**

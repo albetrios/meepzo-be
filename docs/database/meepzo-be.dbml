@@ -576,6 +576,7 @@ Table app.contact_bulk_actions {
   id bigint [pk, increment]
   last_piece_at timestamptz [not null]
   organization_id bigint [not null]
+  selected_contact_ids bigint
   selection jsonb [not null]
   started_at timestamptz [not null]
   status varchar(10) [not null]
@@ -606,7 +607,7 @@ Table app.contact_exports {
   public_id varchar(28) [not null]
   requested_by_user_id bigint
   row_count int
-  s3_key varchar(512)
+  s3_key varchar(512) [not null]
   selection jsonb [not null]
   status <>
   updated_at timestamptz [not null]

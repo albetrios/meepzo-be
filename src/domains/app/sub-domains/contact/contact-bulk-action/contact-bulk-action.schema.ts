@@ -18,6 +18,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import {
   CONTACT_BULK_ACTION_KINDS,
+  CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
   type ContactBulkActionKind,
   CONTACT_TAG_MAX_LENGTH,
 } from '@/domains/app/sub-domains/contact/contact.constants.js';
@@ -33,8 +34,9 @@ import {
  * (fix-dm-engine-hardening R11, routes-final § 4 CT1–CT2, D16, D21, D23).
  *
  * @remarks
- * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 or the bulk-deletions route inserts it in
- *   its commit (`running`); each
+ * - **Writers:** with `RESUME_SWEEPS_ENABLED`, route 21 inserts it in its commit (`running`); the
+ *   bulk-deletions route always does, with `selected_contact_ids` — the ids its pieces erase,
+ *   snapshotted at the click (feat-audience AU-D34); each
  *   piece moves `cursor`, `done_count` and `last_piece_at` in the commit of its contacts, the last
  *   piece sets `done` with `finished_at`; the resume duty re-enqueues a `running` row whose last
  *   piece is older than 2 minutes, and marks the row `failed` when its organization is suspended
@@ -64,6 +66,13 @@ export const contact_bulk_actions = appSchema
       tag: varchar('tag', { length: CONTACT_TAG_MAX_LENGTH }),
       /** The ids or the filter, as the job carries them; a delete's also its click time. */
       selection: jsonb('selection').$type<ContactBulkActionSelection>().notNull(),
+      /**
+       * A delete's snapshot (feat-audience AU-D34): the internal ids of the live contacts the
+       * selection matched at the click, ascending, at most {@link CONTACT_BULK_ACTION_MATCH_MAX_COUNT}
+       * — the only contacts its pieces erase. `null` for the tag and pause actions, and for a delete
+       * written before migration `20261209170000` (its pieces then fail it, erasing nobody).
+       */
+      selected_contact_ids: bigint('selected_contact_ids', { mode: 'number' }).array(),
       /** The acting user (the pause names her); `null` when none. */
       actor_user_public_id: varchar('actor_user_public_id', { length: 28 }),
       status: varchar('status', { length: 10 })
@@ -110,6 +119,13 @@ export const contact_bulk_actions = appSchema
           AND (${table.tag} IS NULL OR char_length(${table.tag}) BETWEEN 1 AND 50)`,
       ),
       check('chk_contact_bulk_actions_selection', sql`jsonb_typeof(${table.selection}) = 'object'`),
+      // Only a delete keeps a snapshot, of at most the bulk cap's ids (feat-audience AU-D34).
+      check(
+        'chk_contact_bulk_actions_selected_contact_ids',
+        sql`${table.selected_contact_ids} IS NULL
+          OR (${table.action} = 'delete'
+            AND cardinality(${table.selected_contact_ids}) <= ${sql.raw(String(CONTACT_BULK_ACTION_MATCH_MAX_COUNT))})`,
+      ),
       check(
         'chk_contact_bulk_actions_status',
         sql`${table.status} IN (${sqlLiteralList(CONTACT_BULK_ACTION_STATUSES)})`,

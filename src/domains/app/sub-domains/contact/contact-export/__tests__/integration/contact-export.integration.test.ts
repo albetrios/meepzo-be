@@ -186,6 +186,15 @@ describe('Contact export routes (start, read)', () => {
     return row;
   }
 
+  /** How many export rows the team's organization holds. */
+  async function countExportRows(): Promise<number> {
+    const rows = await getOperatorDatabase()
+      .select({ id: contact_exports.id })
+      .from(contact_exports)
+      .where(eq(contact_exports.organization_id, team.organization.id));
+    return rows.length;
+  }
+
   describe('POST /app/contact-exports (RC-7)', () => {
     it('starts an export for the Owner: 200 pending, one contact-export job, one audit entry; a repeat answers the running one', async () => {
       const started = await start();
@@ -208,7 +217,10 @@ describe('Contact export routes (start, read)', () => {
       expect(job?.name).toBe(CONTACT_EXPORT_JOB_NAME);
       expect(job?.data).toMatchObject({
         organizationPublicId: team.organization.public_id,
-        taskInput: { contactExportPublicId: contactExport.id },
+        taskInput: {
+          contactExportPublicId: contactExport.id,
+          requesterUserPublicId: team.owner.public_id,
+        },
       });
       const audit = () =>
         readStagedAuditRows({
@@ -303,6 +315,40 @@ describe('Contact export routes (start, read)', () => {
       expect(await waitingExportJobs()).toEqual([]);
     });
 
+    it('replays a repeated start under its X-Idempotency-Key: one export, one job, the same answer marked x-idempotency-replay (AU-D35)', async () => {
+      const idempotencyKey = randomUUID();
+      const payload = { filter: { tags: 'vip' } };
+
+      const first = await start({ payload, idempotencyKey });
+      const replay = await start({ payload, idempotencyKey });
+
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.headers['x-idempotency-replay']).toBeUndefined();
+      // The answer's `download_url` is a secret-named field, `null` until completed: it must not
+      // keep the answer out of the replay cache.
+      expect(dataOf(first).download_url).toBeNull();
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.headers['x-idempotency-replay']).toBe('true');
+      expect(replay.json()).toEqual(first.json());
+      expect(await countExportRows()).toBe(1);
+      expect(await waitingExportJobs()).toHaveLength(1);
+    });
+
+    it('refuses the same X-Idempotency-Key with another filter: 422 idempotency_key_reuse, no second export', async () => {
+      const idempotencyKey = randomUUID();
+
+      const first = await start({ payload: { filter: { tags: 'vip' } }, idempotencyKey });
+      const reused = await start({ payload: { filter: { tags: 'lead' } }, idempotencyKey });
+
+      expect(first.statusCode, first.body).toBe(200);
+      expect(reused.statusCode, reused.body).toBe(422);
+      expect((reused.json() as { error?: { code?: string } }).error?.code).toBe(
+        'idempotency_key_reuse',
+      );
+      expect(await countExportRows()).toBe(1);
+      expect(await waitingExportJobs()).toHaveLength(1);
+    });
+
     it("answers 404 channel_account_not_found for another organization's account", async () => {
       const otherTeam = await createInstagramTeam();
       const otherAccount = await insertInstagramAccount({
@@ -371,7 +417,7 @@ describe('Contact export routes (start, read)', () => {
       expect(reasonOf(response)).toBe('missing_permission');
     });
 
-    it('restarts a pending export no build picked up for over 2 minutes: attempt 2, a new job (WC-6)', async () => {
+    it('restarts a pending export no build picked up for over 2 minutes: attempt 2, a new job naming the requester (WC-6)', async () => {
       const contactExport = dataOf(await start());
       await updateExportRow({
         contactExportPublicId: contactExport.id,
@@ -383,11 +429,13 @@ describe('Contact export routes (start, read)', () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(dataOf(response).status).toBe('pending');
       expect((await readExportRow(contactExport.id))?.attempt_count).toBe(2);
-      expect(
-        await tasks.getJob(
-          contactExportJobId({ contactExportPublicId: contactExport.id, attemptNumber: 2 }),
-        ),
-      ).toBeDefined();
+      const requeued = await tasks.getJob(
+        contactExportJobId({ contactExportPublicId: contactExport.id, attemptNumber: 2 }),
+      );
+      expect(requeued?.data.taskInput).toEqual({
+        contactExportPublicId: contactExport.id,
+        requesterUserPublicId: team.owner.public_id,
+      });
       expect(await waitingExportJobs()).toHaveLength(2);
     });
 

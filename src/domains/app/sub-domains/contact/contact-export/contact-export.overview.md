@@ -34,9 +34,10 @@ shared `instagram-database-tasks` queue (AU-A20); the hourly app table clean-up 
   (`createRetentionContactExportRepository`)
 - `contact-export.dto.ts` / `.validator.ts` — the strict create body (`filter` is the contact list's bulk filter)
   and the path id; `contact-export.serializer.ts` / `.types.ts` — the Contact export object and the queue port
-- `queues/contact-export.job.schema.ts` — the job name, its input (the export's public id) and job id
-  `contact-export-<cexp_…>-<attempt>`; `workers/contact-export.processor.ts` — the build in the job's scope. The
-  app container wires the queue port and the task handler (`app.tasks.ts`), so `contact/` imports no channel
+- `queues/contact-export.job.schema.ts` — the job name, its input (the export's public id and the requester's
+  `usr_…`) and job id `contact-export-<cexp_…>-<attempt>`; `workers/contact-export.processor.ts` — the build in
+  the job's scope (the organization and the requester). The app container wires the queue port and the task
+  handler (`app.tasks.ts`), so `contact/` imports no channel
 - `__tests__/unit/` — the service and the processor against the database; `__tests__/integration/` — RC-7 and RC-8
 
 ## Key invariants
@@ -49,6 +50,9 @@ shared `instagram-database-tasks` queue (AU-A20); the hourly app table clean-up 
 - **The selection is checked at the request and read again at the build** (CE1, AU-A22): the filter as the bulk
   routes check theirs (`400` at `body.filter…`); a stored filter that no longer reads ends the build `failed`
   `selection_invalid`; neither ids nor filter means the whole account.
+- **The build runs as the requester** (RLS): both enqueue paths (RC-7's create, RC-8's re-queue) put her `usr_…` on
+  the task, and the processor mints the job's scope with it — `assignee=me` reads her membership through
+  `auth.users`, whose row-level security shows a user only her own row, so a scope without her selects nobody.
 - **The file** (CE4, CE5, AU-D16, AU-A14): pages of 1,000 contacts in internal-key order, each its own unit of work
   (the page, her engagement counts, her property values); at most 100,000 rows, then cut with `is_truncated`; a
   UTF-8 CSV with a byte-order mark, the fixed columns then one per custom property (a one-of value as its label);

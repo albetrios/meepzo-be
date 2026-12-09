@@ -2117,6 +2117,34 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         expect(audit).toHaveLength(1);
       });
 
+      // `constructor` fits the key pattern and every plain object inherits one: her stored values
+      // are read without a prototype, so clearing it when she holds none is no change (AU-D36).
+      it('changes nothing when clearing constructor, a key she holds no value for', async () => {
+        await propertyOfTeam('shoe_size', 'number');
+        await propertyOfTeam('constructor', 'text');
+        const contact = await contactOfTeam();
+        // Another stored value, so her values are read into an object at all.
+        const saved = await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { shoe_size: 40 } },
+        });
+        expect(saved.statusCode, saved.body).toBe(200);
+
+        const cleared = await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { constructor: null } },
+        });
+
+        expect(cleared.statusCode, cleared.body).toBe(200);
+        expect(dataOf(cleared).properties).toEqual({ shoe_size: 40 });
+        expect(dataOf(cleared).updated_at).toBe(dataOf(saved).updated_at);
+        const audit = await readStagedAuditRows({
+          organizationPublicId: team.organization.public_id,
+          action: 'app.contact.update',
+        });
+        expect(audit).toHaveLength(1);
+      });
+
       it('refuses a key her account does not have with 422 contact_property_not_found, naming each key', async () => {
         const otherAccount = await insertInstagramAccount({ organizationId: team.organization.id });
         await insertContactProperty({
@@ -2706,6 +2734,31 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
 
       expect((await readContactRow(withEmail.id))?.deleted_at).toBeInstanceOf(Date);
       expect(await readContactRow(withoutEmail.id)).toMatchObject({ deleted_at: null });
+    });
+
+    it('erases the set fixed by the request: one who stops matching before the pieces run is still erased, one who starts matching is kept (AU-D34)', async () => {
+      const leaving = await contactOfTeam({ tags: ['lead'] });
+      const staying = await contactOfTeam({ tags: ['lead'] });
+      const joining = await contactOfTeam({ tags: ['other'] });
+
+      const response = await bulkDelete({ payload: { filter: { tags: 'lead' } } });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(dataOf(response)).toEqual({ action: 'delete', matched_count: 2, is_queued: true });
+      const [row] = await operatorQuery<Array<{ selected_contact_ids: string[] }>>`
+        SELECT selected_contact_ids FROM app.contact_bulk_actions
+        WHERE organization_id = ${team.organization.id}`;
+      expect(row?.selected_contact_ids.map(Number)).toEqual([leaving.id, staying.id]);
+      // Before any piece runs, an automation moves the tag: the filter would now pick other people.
+      await operatorQuery`UPDATE app.contacts SET tags = ${['other']} WHERE id = ${leaving.id}`;
+      await operatorQuery`UPDATE app.contacts SET tags = ${['lead']} WHERE id = ${joining.id}`;
+
+      await runQueuedPieces();
+
+      expect((await readContactRow(leaving.id))?.deleted_at).toBeInstanceOf(Date);
+      expect((await readContactRow(staying.id))?.deleted_at).toBeInstanceOf(Date);
+      expect(await readContactRow(joining.id)).toMatchObject({ deleted_at: null, tags: ['lead'] });
+      expect(await listedIds()).toEqual([joining.public_id]);
     });
 
     it('refuses a bad body with 400: more than 500 ids, neither selection, both, a tag or an action, a bad tree', async () => {

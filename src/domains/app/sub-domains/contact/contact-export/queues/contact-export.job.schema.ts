@@ -12,13 +12,20 @@ import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 export const CONTACT_EXPORT_JOB_NAME = 'contact-export';
 
 /**
- * The `taskInput` of one export build (WC-5): the export's public id only — the task envelope
- * carries `organizationPublicId`, and the row holds the account, the selection and the requester
+ * The `taskInput` of one export build (WC-5): the export's public id and its requester's `usr_…` —
+ * the task envelope carries `organizationPublicId`, and the row holds the account and the selection
  * (K8, be-workers-events).
+ *
+ * @remarks
+ * Notes: the requester rides the payload because the build's database scope must name her — a
+ * saved `assignee=me` filter reads her membership through `auth.users`, whose row-level security
+ * shows a user only her own row, so a scope without her selects nobody. Both enqueue paths (RC-7's
+ * create and RC-8's stale re-queue) are hers: only the requester reads an export (CE2).
  */
 export const contactExportTaskInputSchema = z
   .object({
     contactExportPublicId: z.string().regex(publicIdPatternFor('contactExport')),
+    requesterUserPublicId: z.string().regex(publicIdPatternFor('user')),
   })
   .strict();
 

@@ -210,10 +210,31 @@ describe('broadcast-segment condition schema', () => {
       'items.0.message_number',
     ],
     [
+      'a number without got_message',
+      { field: 'automation', automation_id: AUTOMATION_ID, state: 'started', message_number: 1 },
+      'items.0.message_number',
+    ],
+    [
       'a malformed automation id',
       { field: 'automation', automation_id: 'aut_1', state: 'ran' },
       'items.0.automation_id',
     ],
+    // The segment fields' own rules (BC12): a refused refinement or an out-of-range value names its
+    // key; a rule over the whole condition (`active`'s one window) reports on the condition itself.
+    [
+      'first_automation without an automation id',
+      { field: 'came_in', via: 'first_automation', value: 'spring' },
+      'items.0.value',
+    ],
+    ['a value on an ad', { field: 'came_in', via: 'ad', value: 'x' }, 'items.0.value'],
+    ['a post that is not a media id', { field: 'commented', post: 'abc' }, 'items.0.post'],
+    [
+      'active with two windows',
+      { field: 'active', last_message_within_hours: 2, last_message_within_days: 2 },
+      'items.0',
+    ],
+    ['active with none', { field: 'active' }, 'items.0'],
+    ['more than 365 days', { field: 'no_broadcast', days: 366 }, 'items.0.days'],
     ['a malformed first_seen time', { field: 'first_seen', from: 'yesterday' }, 'items.0.from'],
     ['a negative followers min', { field: 'followers', min: -1 }, 'items.0.min'],
     // A wrong type (a fraction, text) fails every member of the condition-or-group union, so zod

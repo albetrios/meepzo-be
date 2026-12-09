@@ -32,9 +32,10 @@ const contactBulkActionFilterJobSchema = z.record(z.string(), z.unknown());
 
 /**
  * The `taskInput` of one bulk piece (WC-36): route 21's action and selection — or the bulk-deletions
- * route's, kind `delete` with no tag and its click time `selectedAt` (feat-audience CB5, CBC5) — the
- * acting user, the bulk action's random token (its job ids), the piece number and the cursor —
- * public ids only (K8, be-workers-events).
+ * route's, kind `delete` with no tag and its click time `selectedAt` (feat-audience CB5, CBC5; a
+ * delete's piece erases its row's snapshot, AU-D34) — the acting user, the bulk action's random token
+ * (its job ids, and a delete's row), the piece number and the cursor — public ids only (K8,
+ * be-workers-events).
  */
 export const contactBulkActionTaskInputSchema = z
   .object({
@@ -49,7 +50,7 @@ export const contactBulkActionTaskInputSchema = z
       .max(CONTACT_BULK_ACTION_IDS_MAX_COUNT)
       .nullable(),
     filter: contactBulkActionFilterJobSchema.nullable(),
-    /** A delete's click time: only contacts created by then are erased (AU-A21). */
+    /** A delete's click time: when its snapshot was taken (AU-A21, AU-D34). */
     selectedAt: instantSchema.optional(),
     actorUserPublicId: z.string().max(28),
     afterContactPublicId: publicIdSchema('contact').nullable(),
@@ -113,8 +114,8 @@ export function contactBulkActionResumeJobKeys({
 }
 
 /**
- * The contact service's piece input from the job's input (the filter passed on verbatim — CB1; a
- * delete's click time with it — CB5).
+ * The contact service's piece input from the job's input (the filter passed on verbatim — CB1). A
+ * delete's click time stays on the job: its piece erases its row's snapshot (AU-D34).
  */
 export function toContactBulkActionPieceInput(
   taskInput: ContactBulkActionTaskInput,
@@ -125,7 +126,6 @@ export function toContactBulkActionPieceInput(
     tag: taskInput.tag,
     contactPublicIds: taskInput.contactPublicIds,
     filter: taskInput.filter,
-    ...(taskInput.selectedAt === undefined ? {} : { selectedAt: taskInput.selectedAt }),
     actorUserPublicId: taskInput.actorUserPublicId,
     afterContactPublicId: taskInput.afterContactPublicId,
     bulkActionToken: taskInput.bulkActionToken,

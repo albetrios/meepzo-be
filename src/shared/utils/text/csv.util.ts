@@ -11,13 +11,30 @@ const FORMULA_START = /^[=+\-@\t\r]/;
  */
 const INTERNATIONAL_PHONE_NUMBER = new RegExp(INTERNATIONAL_PHONE_NUMBER_PATTERN);
 
-/** One CSV cell: arrays joined with `|`, objects as JSON, quoted when needed, formulas defused (a strict phone kept as is). */
+/**
+ * A cell that is entirely a plain decimal — an optional `-`, digits, an optional `.` and digits
+ * (`-12.5`, `-3`) — cannot hold a formula either, so it is written as is: a negative number custom
+ * property stays a number in the spreadsheet (feat-audience AU-D36). Anchored, no flags: `-1+cmd` and
+ * `-A1` are not plain decimals and are still defused.
+ */
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
+
+/**
+ * One CSV cell: arrays joined with `|`, objects as JSON, quoted when needed, formulas defused — a
+ * strict phone (AU-D31) and a plain decimal (AU-D36) kept as is.
+ */
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
   let text = Array.isArray(value)
     ? value.map((item: unknown) => toText(item)).join('|')
     : toText(value);
-  if (FORMULA_START.test(text) && !INTERNATIONAL_PHONE_NUMBER.test(text)) text = `'${text}`;
+  if (
+    FORMULA_START.test(text) &&
+    !INTERNATIONAL_PHONE_NUMBER.test(text) &&
+    !PLAIN_DECIMAL.test(text)
+  ) {
+    text = `'${text}`;
+  }
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -41,7 +58,8 @@ function columnsOf(rows: readonly Record<string, unknown>[]): string[] {
  * is left out, a missing one is an empty cell — the contact export's fixed list, feat-audience CE5),
  * else the union of the rows' keys in first-seen order; cells that start like a formula are prefixed
  * with `'` so a spreadsheet shows them as text — except a cell that is exactly an international phone
- * number (`+` then 10–15 digits), which cannot run as a formula and is written as is (AU-D31).
+ * number (`+` then 10–15 digits, AU-D31) or exactly a plain decimal (`-12.5`, `-3`, AU-D36), which
+ * cannot run as a formula and is written as is.
  */
 export function toCsv({
   rows,

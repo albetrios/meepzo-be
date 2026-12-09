@@ -24,7 +24,9 @@ filtered by the `property` condition of the one condition language (field 21, BS
 - `contact-property.constants.ts` — the five types, the key pattern (a lowercase letter, then up to 39 lowercase
   letters, digits or underscores), the label and option limits, the per-account cap (20), the value limits
   (`text` 1–500, `number` at most 4 decimals below 10^14), the 20 values one `PATCH` sets, and the reserved keys —
-  the contacts export's fixed CSV headers (CP2)
+  the contacts export's fixed CSV headers (CP2); a key that reads as a secret is refused too
+  (`errors:validation.contactPropertyKeySecret`, AU-D36): a key is a JSON key of the contact `PATCH` answer,
+  and the idempotency cache will not keep an answer with a key that reads as a secret
 - `contact-property.routes.ts` / `.controller.ts` — RC-1 … RC-5: `contact:read` lists and opens, `contact:update`
   adds (`X-Idempotency-Key`), changes (`expected_updated_at`) and deletes (`204`); plan-open as `CONTACT`
   (AU-A26); no audit entries

@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, gt, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, gt, inArray, sql } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -379,8 +379,8 @@ export class ContactExportRepository {
   }
 
   /**
-   * One keyset page of exports past `expires_at` by `cutoff` (any status) that name an object — the
-   * hourly clean-up's read (CE7, WC-7), across organizations.
+   * One keyset page of exports past `expires_at` by `cutoff` (any status), each with its object key —
+   * the hourly clean-up's read (CE7, WC-7), across organizations.
    */
   async listExpired({
     cutoff,
@@ -391,19 +391,16 @@ export class ContactExportRepository {
     afterId: number;
     limit: number;
   }): Promise<ContactExportExpiredRow[]> {
-    const rows = await this.db()
+    return this.db()
       .select({
         id: contact_exports.id,
         public_id: contact_exports.public_id,
         s3_key: contact_exports.s3_key,
       })
       .from(contact_exports)
-      .where(
-        and(expiredBy(cutoff), isNotNull(contact_exports.s3_key), gt(contact_exports.id, afterId)),
-      )
+      .where(and(expiredBy(cutoff), gt(contact_exports.id, afterId)))
       .orderBy(asc(contact_exports.id))
       .limit(limit);
-    return rows.flatMap((row) => (row.s3_key === null ? [] : [{ ...row, s3_key: row.s3_key }]));
   }
 
   /** Deletes the clean-up's rows whose file is gone (CE7, WC-7). */

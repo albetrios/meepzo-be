@@ -228,7 +228,7 @@ describe('ContactExportService (database)', () => {
   }
 
   describe('requestExport (RC-7, CE1, CE3)', () => {
-    it('inserts a pending export (attempt 1, its object key, kept 24 hours) and queues its first build', async () => {
+    it('inserts a pending export (attempt 1, its object key, kept 24 hours) and queues its first build, naming her', async () => {
       const result = await requestExport();
 
       expect(result.isCreated).toBe(true);
@@ -261,7 +261,12 @@ describe('ContactExportService (database)', () => {
         CONTACT_EXPORT_KEEP_HOURS * HOUR_IN_MILLISECONDS,
       );
       expect(queued).toEqual([
-        { organizationPublicId: organization.public_id, contactExportPublicId, attemptNumber: 1 },
+        {
+          organizationPublicId: organization.public_id,
+          contactExportPublicId,
+          requesterUserPublicId: owner.public_id,
+          attemptNumber: 1,
+        },
       ]);
     });
 
@@ -450,7 +455,7 @@ describe('ContactExportService (database)', () => {
       expect(queued).toHaveLength(1);
     });
 
-    it('puts a pending export unqueued for over 2 minutes back with one more attempt and queues it (WC-6)', async () => {
+    it('puts a pending export unqueued for over 2 minutes back with one more attempt and queues it, naming her (WC-6)', async () => {
       const { contactExport } = await requestExport();
       await updateExportRow({
         contactExportPublicId: contactExport.id,
@@ -465,6 +470,7 @@ describe('ContactExportService (database)', () => {
       expect(queued.at(-1)).toEqual({
         organizationPublicId: organization.public_id,
         contactExportPublicId: contactExport.id,
+        requesterUserPublicId: owner.public_id,
         attemptNumber: 2,
       });
       // The re-queue restarted the clock: the second read re-queued nothing.

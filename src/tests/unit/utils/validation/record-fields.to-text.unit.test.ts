@@ -42,6 +42,13 @@ describe('toCsv cells', () => {
     });
     expect(csv.split('\r\n')[1]).toBe("+34600123456,34600123456,'+1+cmd,'+123");
   });
+
+  it('writes a plain negative decimal as is but still defuses a formula that starts with - (AU-D36)', () => {
+    const csv = toCsv({
+      rows: [{ balance: -12.5, offset: '-3', sum: '-1+cmd', reference: '-A1' }],
+    });
+    expect(csv.split('\r\n')[1]).toBe("-12.5,-3,'-1+cmd,'-A1");
+  });
 });
 
 describe('toCsv with fixed columns (feat-audience CE5)', () => {

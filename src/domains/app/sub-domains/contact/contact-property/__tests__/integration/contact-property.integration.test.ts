@@ -5,6 +5,7 @@ import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import { seedAllPermissions } from '@/domains/tenancy/__tests__/factories/permission.factory.js';
 import { CONTACT_PROPERTIES_MAX_PER_CHANNEL_ACCOUNT } from '@/domains/app/sub-domains/contact/contact-property/contact-property.constants.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
+import enErrors from '@/shared/locales/en/errors.json' with { type: 'json' };
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -46,9 +47,9 @@ interface ContactPropertyAnswer {
 /**
  * RC-1 … RC-5 of the contact properties (feat-audience routes-final § 1.B, ROUTE row R7) over HTTP:
  * add, list (one account, by `created_at, id`), open, change, delete; the key and label (any case)
- * taken in the account, the per-account cap, the reserved keys, options exactly for `one_of`, the
- * fixed key and type, a stale `expected_updated_at`; an option removal deleting its values, and a
- * delete taking every value; both refused while a saved segment or a broadcast that is not done or
+ * taken in the account, the per-account cap, the reserved keys and no key that reads as a secret
+ * (AU-D36), options exactly for `one_of`, the fixed key and type, a stale `expected_updated_at`; an
+ * option removal deleting its values, and a delete taking every value; both refused while a saved segment or a broadcast that is not done or
  * cancelled names the property (or the option); the Viewer's reads and refused writes, idempotency,
  * team-only, and another organization's property or account (404, unchanged). The database, auth,
  * permissions and the condition service's usage read are real.
@@ -286,6 +287,25 @@ describe('Contact property routes (list, add, open, change, delete)', () => {
         })
       ).statusCode,
     ).toBe(422);
+  });
+
+  // A key is a JSON key of the contact PATCH answer, which the idempotency cache will not keep when
+  // a key reads as a secret (AU-D36).
+  it('refuses a key that reads as a secret at key, with its own message, and adds nothing (CP2)', async () => {
+    for (const key of ['api_key', 'session_id', 'coupon_secret', 'discount_token']) {
+      const refused = await create({ payload: { key, label: key, type: 'text' } });
+      expect(refused.statusCode, refused.body).toBe(400);
+      expect(
+        (refused.json() as { error?: { errors?: { field: string; message: string }[] } }).error
+          ?.errors,
+      ).toContainEqual(
+        expect.objectContaining({
+          field: 'body.key',
+          message: enErrors.validation.contactPropertyKeySecret,
+        }),
+      );
+    }
+    expect(dataOf<ContactPropertyAnswer[]>(await list())).toEqual([]);
   });
 
   it('refuses a key or a label (any case) the account has with 409 (CP2, CP3)', async () => {

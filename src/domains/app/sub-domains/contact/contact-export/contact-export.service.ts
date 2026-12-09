@@ -282,6 +282,7 @@ export class ContactExportService {
     if (request.isCreated) {
       await this.enqueueQuietly({
         organizationPublicId: scope.organizationPublicId,
+        requesterUserPublicId: userPublicId,
         row: request.row,
       });
     }
@@ -337,8 +338,10 @@ export class ContactExportService {
       },
     });
     if (read.isRequeued) {
+      // Only the requester reads her export (CE2), so the caller is the build's requester.
       await this.enqueueQuietly({
         organizationPublicId: caller.scope.organizationPublicId,
+        requesterUserPublicId: caller.userPublicId,
         row: read.row,
       });
     }
@@ -372,7 +375,9 @@ export class ContactExportService {
    *   object (best effort) and rethrows. A lost claim (restarted by the status read) writes nothing
    *   and keeps the object — the restarted build writes the same key.
    * - **Side effects:** the row; one object.
-   * - **Notes:** `limits` is injectable for tests (a small cap or page).
+   * - **Notes:** `scope` is the job's and names the requester: a saved `assignee=me` filter reads
+   *   her membership through `auth.users`, whose row-level security shows a user only her own row.
+   *   `limits` is injectable for tests (a small cap or page).
    */
   async buildExport({
     scope,
@@ -412,7 +417,6 @@ export class ContactExportService {
     if (file === 'unreadable') return failBuild('selection_invalid');
     // The row's object-storage path, not a secret: gitleaks' generic-api-key rule matches the name.
     const s3Key = claim.row.s3_key; // gitleaks:allow
-    if (s3Key === null) return failBuild('build_failed');
     try {
       await this.dependencies.objectStorage.putObject({
         key: s3Key,
@@ -532,7 +536,6 @@ export class ContactExportService {
   ): Promise<{ url: string; expiresAt: Date } | undefined> {
     if (
       row.status !== 'completed' ||
-      row.s3_key === null ||
       row.file_name === null ||
       row.expires_at.getTime() <= Date.now()
     ) {
@@ -547,18 +550,24 @@ export class ContactExportService {
     return { url, expiresAt };
   }
 
-  /** Queues the build of `row`'s current attempt after a commit: a failure is logged, never thrown. */
+  /**
+   * Queues the build of `row`'s current attempt after a commit, naming its requester (the build's
+   * scope): a failure is logged, never thrown.
+   */
   private async enqueueQuietly({
     organizationPublicId,
+    requesterUserPublicId,
     row,
   }: {
     organizationPublicId: string;
+    requesterUserPublicId: string;
     row: ContactExportRow;
   }): Promise<void> {
     try {
       await this.dependencies.exportQueue.enqueueContactExport({
         organizationPublicId,
         contactExportPublicId: row.public_id,
+        requesterUserPublicId,
         attemptNumber: row.attempt_count,
       });
     } catch (error) {

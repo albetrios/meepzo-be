@@ -15,9 +15,10 @@ export const CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS = 120;
 /**
  * What `app.contact_bulk_actions.selection` holds (feat-audience CBC2): the contact selection —
  * exactly one of the ids or the request's `filter` as sent (the wire shape), re-read strictly by
- * every piece — and, for a `delete`, `selectedAt`: only contacts created by then are erased (CB5,
- * AU-A21). A row written before feat-audience R1 (the old camelCase filter) no longer reads and
- * fails (AU-A25).
+ * every tag or pause piece — and, for a `delete`, `selectedAt`: the click, when its snapshot
+ * (`selected_contact_ids`) was taken (CB5, AU-A21, AU-D34). A delete's pieces never read the
+ * selection: they erase the snapshot's ids. A row written before feat-audience R1 (the old
+ * camelCase filter) no longer reads and fails (AU-A25).
  */
 export type ContactBulkActionSelection = ContactSelection;
 

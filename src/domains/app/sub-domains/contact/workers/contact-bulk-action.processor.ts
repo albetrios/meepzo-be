@@ -20,9 +20,10 @@ import {
  *   the next piece propagates too, so the dead letter keeps the chain's place. A stored filter that
  *   no longer reads, or names a reference that is gone, ends the action row `failed` in the piece's
  *   unit and touches nobody (feat-audience CB1, CBC3) — logged
- *   (`app.contact.bulk_action.filter_unreadable`), no next piece.
+ *   (`app.contact.bulk_action.filter_unreadable`), no next piece; so does a delete without its
+ *   snapshot (a delete queued before it — AU-D34), logged `app.contact.bulk_action.snapshot_missing`.
  * - **Side effects:** the piece's contacts, tag counts, tag events, pause steps or erasure steps
- *   (a delete); the next job.
+ *   (a delete — of its snapshot's next ids, never a re-run filter); the next job.
  * - **Notes:** channel-neutral — the app container wraps it as an Instagram task handler (S19), so
  *   `contact/` imports no channel (CTC12).
  */
@@ -53,9 +54,9 @@ export async function runContactBulkActionPiece({
       input: toContactBulkActionPieceInput(taskInput),
     }),
   );
-  if (piece.isFilterUnreadable === true) {
-    // The stored filter no longer reads (or names a gone reference): the row ended `failed`, nobody
-    // was touched, no next piece (feat-audience CBC3).
+  if (piece.isFilterUnreadable === true || piece.isSnapshotMissing === true) {
+    // The stored filter no longer reads (or names a gone reference), or a delete has no snapshot:
+    // the row ended `failed`, nobody was touched, no next piece (feat-audience CBC3, AU-D34).
     logger.warn(
       {
         organizationPublicId,
@@ -63,7 +64,9 @@ export async function runContactBulkActionPiece({
         action: taskInput.action,
         pieceNumber: taskInput.pieceNumber,
       },
-      'app.contact.bulk_action.filter_unreadable',
+      piece.isSnapshotMissing === true
+        ? 'app.contact.bulk_action.snapshot_missing'
+        : 'app.contact.bulk_action.filter_unreadable',
     );
     return;
   }

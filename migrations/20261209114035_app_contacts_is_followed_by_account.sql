@@ -12,11 +12,13 @@
 --
 -- Expand only. The ADD is metadata only (nullable, no default — no table rewrite, no row change).
 -- The erased-contact CHECK is replaced by a stricter one that every existing row already meets
--- (the new column is NULL on every row), added NOT VALID, then validated in this file, as
--- 20261128110300_app_contacts_came_in_via_mention.sql did on this table; the scan runs inside this
--- file's transaction. The previous release never writes the column, so its erase meets the new
--- CHECK on every contact it alone has read; only a contact the new release read and the previous
--- one erases during the rollout overlap is refused (the delete answers an error and can be retried).
+-- (the new column is NULL on every row), added NOT VALID here: new and changed rows are checked at
+-- once, and nothing scans the table under this file's ACCESS EXCLUSIVE lock. The scan of the rows
+-- already there is 20261209170200_app_contacts_erased_check_validate.sql, in a transaction of its
+-- own (feat-audience AU-D36). The previous release never writes the column, so its erase meets the
+-- new CHECK on every contact it alone has read; only a contact the new release read and the
+-- previous one erases during the rollout overlap is refused (the delete answers an error and can be
+-- retried).
 
 ALTER TABLE app.contacts ADD COLUMN IF NOT EXISTS is_followed_by_account BOOLEAN NULL;
 --> statement-breakpoint
@@ -33,5 +35,3 @@ ALTER TABLE app.contacts
       )
     )
   ) NOT VALID;
---> statement-breakpoint
-ALTER TABLE app.contacts VALIDATE CONSTRAINT chk_contacts_erased;

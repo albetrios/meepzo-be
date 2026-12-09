@@ -146,13 +146,23 @@ in pages through `ContactService.readExportPage` (`ContactRepository.listExportP
   cursor (`contact-bulk-<token>-<cursor|start>`). The resume duty re-adds a stalled action within
   about 2 minutes; a suspended, archived or erasing organization's action is `failed`. Route 21
   refuses `action: delete` (`400` at `action`).
-- **The bulk erase (`POST /contacts/bulk-deletions`, feat-audience RC-6, CB3–CB9, AU-D15):** the
-  same selection and machinery as route 21 — ids (1–500) or a filter, at most 100,000 matches, the
-  same row (action `delete`), job and resume duty — gated `contact:delete` (Owner, Admin), with the
-  click time `selectedAt` read on the database clock. Each piece locks up to 100 live contacts
-  created by then `FOR UPDATE`, erases each through `eraseLockedContact` — the single erase's own
-  body — and lowers the tag counts once by the summed held tags (`applyTagCountDeltas`, flag on or
-  off). Answers `{ action: 'delete', matched_count, is_queued: true }`; one audit entry.
+- **The bulk erase (`POST /contacts/bulk-deletions`, feat-audience RC-6, CB3–CB9, AU-D15, AU-D34):**
+  the same selection and machinery as route 21 — ids (1–500) or a filter, at most 100,000 matches,
+  the same row (action `delete`), job and resume duty — gated `contact:delete` (Owner, Admin) and
+  rate-limited by the expensive preset (`EXPENSIVE_AUTHED_RATE_LIMIT`, as the export, AU-D36). The
+  request counts the selection and, in the same commit, writes the row — whatever
+  `RESUME_SWEEPS_ENABLED` — with its snapshot `selected_contact_ids`: the matched contacts' ids,
+  ascending, taken by one `INSERT … ARRAY(SELECT …)` (`bulkSelectionIdArray`). The pieces never read
+  the filter again: each takes the snapshot's next 100 ids after the row's cursor
+  (`pickSelectedContacts`), locks those still live and of the account `FOR UPDATE`
+  (`lockBulkDeletePiece`), erases each through `eraseLockedContact` — the single erase's own body —
+  and lowers the tag counts once by the summed held tags (`applyTagCountDeltas`, flag on or off).
+  So exactly the contacts matched at the click are erased (one who stops matching meanwhile still
+  is, one who starts matching or arrives later never is), one erased meanwhile is skipped, a retried
+  or resumed piece erases nobody twice, and the chain ends at the snapshot's end. A row without a
+  snapshot (in flight before migration `20261209170000`) erases nobody and ends `failed`; a first
+  piece that cannot be queued with the flag off ends the row `failed` and answers the error.
+  Answers `{ action: 'delete', matched_count, is_queued: true }`; one audit entry.
 - **The tag list (route 22, S7, P64):** the account is read back inside the organization's scope
   (`404 channel_account_not_found`), then one statement: each tag's `app.contact_tag_counts` row plus
   its pending `app.contact_tag_count_deltas` (summed `change`, same account), a tag with only deltas

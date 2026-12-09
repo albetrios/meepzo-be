@@ -222,15 +222,24 @@ export const contactBulkActionQueue: ContactBulkActionQueue = {
  *
  * @remarks
  * Notes: an add error propagates to the export service, which logs it after its commit (the row
- * stays `pending`; the requester's status read re-queues it after 2 minutes, CE9).
+ * stays `pending`; the requester's status read re-queues it after 2 minutes, CE9). The task names
+ * the requester, so the build's scope carries her (`assignee=me` under RLS).
  */
 export const contactExportQueue: ContactExportQueuePort = {
-  enqueueContactExport: ({ organizationPublicId, contactExportPublicId, attemptNumber }) =>
+  enqueueContactExport: ({
+    organizationPublicId,
+    contactExportPublicId,
+    requesterUserPublicId,
+    attemptNumber,
+  }) =>
     enqueueInstagramDatabaseTask({
       jobName: CONTACT_EXPORT_JOB_NAME,
       jobId: contactExportJobId({ contactExportPublicId, attemptNumber }),
       organizationPublicId,
-      taskInput: { contactExportPublicId } satisfies ContactExportTaskInput,
+      taskInput: {
+        contactExportPublicId,
+        requesterUserPublicId,
+      } satisfies ContactExportTaskInput,
     }),
 };
 

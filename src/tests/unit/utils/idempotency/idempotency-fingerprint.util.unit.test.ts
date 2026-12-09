@@ -138,6 +138,35 @@ describe('responseBodyContainsSecretFields', () => {
     ).toBe(true);
   });
 
+  it('feat-audience AU-D35: a secret-named field holding null holds no secret, so the answer is cached', () => {
+    // The export start (RC-7) answers `download_url: null` — no link exists yet.
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({
+          data: {
+            id: 'cexp_1',
+            status: 'pending',
+            download_url: null,
+            download_url_expires_at: null,
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      responseBodyContainsSecretFields(JSON.stringify({ data: { access_token: null, id: 'x' } })),
+    ).toBe(false);
+    // A value under the same name still keeps the answer out of the cache.
+    expect(
+      responseBodyContainsSecretFields(
+        JSON.stringify({ data: { download_url: 'https://s3/key?X-Amz-Signature=abc' } }),
+      ),
+    ).toBe(true);
+    // A secret-named object, even an empty one, still counts as a value.
+    expect(responseBodyContainsSecretFields(JSON.stringify({ data: { refresh_token: {} } }))).toBe(
+      true,
+    );
+  });
+
   it('C-5: flags the signed media URLs', () => {
     for (const field of ['file_url', 'thumbnail_url']) {
       expect(

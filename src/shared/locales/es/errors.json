@@ -129,6 +129,7 @@
     "conditionsPropertyOperator": "Este operador, o los valores enviados con él, no encajan con el tipo de la propiedad",
     "contactPropertyKey": "Usa una letra minúscula y después hasta 39 letras minúsculas, dígitos o guiones bajos",
     "contactPropertyKeyReserved": "Esta clave es una columna fija de la exportación de contactos. Elige otra.",
+    "contactPropertyKeySecret": "Esta clave parece un secreto, como una contraseña, un token o una clave de API. Elige otra.",
     "contactPropertyOptions": "Envía de 1 a 50 opciones para una propiedad de opción única, y ninguna para los demás tipos",
     "contactPropertyOptionValue": "Usa de 1 a 40 letras minúsculas, dígitos o guiones bajos",
     "contactPropertyOptionLabelOnce": "Da a cada opción un nombre distinto",

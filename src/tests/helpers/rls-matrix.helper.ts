@@ -1018,14 +1018,16 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
     ['organizationA', organizationA, ownerA],
     ['organizationB', organizationB, ownerB],
   ] as const) {
+    const contactExportPublicId = generatePublicId('contactExport');
     const [contactExport] = await database
       .insert(contact_exports)
       .values({
-        public_id: generatePublicId('contactExport'),
+        public_id: contactExportPublicId,
         organization_id: organization.id,
         channel_account_id: channelAccountIds[side],
         requested_by_user_id: owner.id,
         selection: { contactPublicIds: null, filter: null },
+        s3_key: `contact-export/${organization.public_id}/${contactExportPublicId}.csv`,
         attempt_count: 1,
         expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000),
       })

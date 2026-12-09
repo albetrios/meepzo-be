@@ -9,10 +9,11 @@ import type { ContactExportTaskInput } from '@/domains/app/sub-domains/contact/c
  * R11): the export's CSV, stored once, its row completed.
  *
  * @remarks
- * - **Algorithm:** mints the job's organization scope from the task envelope's
- *   `organizationPublicId` (the row names the requester, so no user rides the payload) and runs
- *   {@link ContactExportService.buildExport} with every unit of work in the ticket's database slot;
- *   logs the outcome.
+ * - **Algorithm:** mints the job's scope from the task envelope's `organizationPublicId` and the
+ *   payload's `requesterUserPublicId` — the requester in the scope, so a saved `assignee=me` filter
+ *   reads her membership through `auth.users` under row-level security (as a bulk piece names its
+ *   acting user) — and runs {@link ContactExportService.buildExport} with every unit of work in the
+ *   ticket's database slot; logs the outcome.
  * - **Failure modes:** a build error propagates after the row was failed `build_failed` (the task's
  *   one attempt, then the dead letter); an unreadable selection or a storage error ends the row
  *   `failed` and returns. An export no longer `pending` (another build claimed it, it ended or was
@@ -33,7 +34,10 @@ export async function runContactExportBuild({
   runInDatabaseSlot: <T>(callback: () => Promise<T>) => Promise<T>;
 }): Promise<ContactExportBuildOutcome> {
   const outcome = await contactExportService.buildExport({
-    scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId }),
+    scope: PRINCIPAL_SCOPE.JOB({
+      organizationPublicId,
+      userPublicId: taskInput.requesterUserPublicId,
+    }),
     contactExportPublicId: taskInput.contactExportPublicId,
     runInDatabaseSlot,
   });

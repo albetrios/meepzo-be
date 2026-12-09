@@ -74,7 +74,8 @@ async function failInactiveOrganizationRow({
  *   `failed` in its own scope, a soft-deleted one is never listed (its rows go with it); every
  *   other row, after the read's context closed, is handed to the queue port's
  *   `resumeContactBulkAction` with its token, kind, selection (a delete's click time included) and
- *   committed cursor — a job id unique to the round, deduplicated per action.
+ *   committed cursor — a job id unique to the round, deduplicated per action. A resumed delete
+ *   piece erases from its row's snapshot (feat-audience AU-D34); one without a snapshot fails.
  * - **Failure modes:** one row's failure is logged and skipped (it stays stalled for the next
  *   round); a database error on the list ends the round.
  * - **Side effects:** a resume job per stalled action; `failed` rows.

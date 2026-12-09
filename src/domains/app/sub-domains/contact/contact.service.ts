@@ -75,6 +75,7 @@ import type {
   ContactAutomationTraceReader,
   ContactAudienceFilterPort,
   ContactBulkActionInput,
+  ContactBulkActionJobInput,
   ContactBulkActionOutput,
   ContactBulkActionPieceInput,
   ContactBulkActionPieceResult,
@@ -117,7 +118,10 @@ import {
   readContactFilter,
   readStoredContactFilter,
 } from './contact.validator.js';
-import { ContactBulkActionRepository } from './contact-bulk-action/contact-bulk-action.repository.js';
+import {
+  type ContactBulkActionLockedRow,
+  ContactBulkActionRepository,
+} from './contact-bulk-action/contact-bulk-action.repository.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 
 /**
@@ -345,9 +349,30 @@ type BulkActionPiece = ReadonlyArray<
 /** What one worked bulk piece did before its row commit: the count, its last contact, whether last. */
 interface BulkPieceWork {
   changedCount: number;
-  /** The last contact the piece locked (`con_…`); `null` when it locked none. */
+  /**
+   * The last contact the piece read (`con_…`) — the next piece's cursor; `null` when it read none.
+   */
   lastContactPublicId: string | null;
   isLastPiece: boolean;
+}
+
+/**
+ * Why a piece touched nobody and fails its action: the stored filter no longer reads (feat-audience
+ * CBC3), or a delete has no snapshot to erase from (AU-D34).
+ */
+interface BulkPieceRefusal {
+  refusal: 'filter_unreadable' | 'snapshot_missing';
+}
+
+/** What the bulk start's unit hands on to its enqueue (route 21, the bulk-deletions route). */
+interface StartedBulkAction {
+  /** The count — or a delete's snapshot size, the set its pieces erase (AU-D34). */
+  matchedCount: number;
+  /** A delete's click time (ISO, the database clock — CB5); absent otherwise. */
+  selectedAt?: string;
+  organizationId: number;
+  /** The action row's id; `null` without a row (a tag or pause action with the flag off). */
+  bulkActionId: number | null;
 }
 
 /** The contact columns the erase body reads (CT11, feat-audience CTC16): her id, provider id and tags. */
@@ -937,19 +962,21 @@ export class ContactService {
    * Algorithm: one unit of work — the team check (`422`); the account read back inside the
    * organization (`404 channel_account_not_found`); the filter built by the audience filter port as
    * the list builds it (feat-audience CB1 — tree errors `400` at `body.filter.conditions…`;
-   * `assignee=me` is the caller's membership, CT4); the live
-   * contacts the ids or the filter select counted up to 100,001 — more than 100,000 → `422
-   * contact_bulk_too_many`; a delete also reads its click time `selectedAt` on the database clock
-   * (CB5, AU-A21 — only contacts created by then are erased); then, after commit, the job enqueued
-   * through the bulk-action port with the organization's and account's public ids, the action and
-   * the selection — the filter as sent, a delete's click time. The job works in pieces of 500, a
-   * delete in pieces of 100 ({@link applyBulkActionPiece}, WC-36, R46). With `RESUME_SWEEPS_ENABLED`
-   * (fix-dm-engine-hardening R11, CT1) the unit also writes the action's `app.contact_bulk_actions`
-   * row under a fresh random token, and the first piece is enqueued under that token after the
-   * commit. Failure modes: as listed; flag off, an enqueue error propagates (nothing was changed);
-   * flag on, it is logged — the row is the outbox and the resume duty adds the piece within about 2
-   * minutes (CT2); `503 contact_bulk_action_unavailable` without a queue port (a unit test). Side
-   * effects: one queued job; with the flag, the action row.
+   * `assignee=me` is the caller's membership, CT4); the live contacts the ids or the filter select
+   * counted up to 100,001 — more than 100,000 → `422 contact_bulk_too_many`. A delete always writes
+   * its `app.contact_bulk_actions` row, whatever `RESUME_SWEEPS_ENABLED` (feat-audience AU-D34): its
+   * click time `selectedAt` on the database clock (CB5) and its snapshot — the matched contacts'
+   * ids, ascending, at most 100,000, read and stored by the row's one `INSERT … ARRAY(SELECT …)` —
+   * the only contacts its pieces erase; its `matched_count` is the snapshot's size. Then, after
+   * commit, the job enqueued through the bulk-action port with the organization's and account's
+   * public ids, the action and the selection — the filter as sent, a delete's click time. The job
+   * works in pieces of 500, a delete in pieces of 100 ({@link applyBulkActionPiece}, WC-36, R46).
+   * With `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R11, CT1) the tag and pause actions write
+   * their row too; a row's first piece is enqueued under its fresh random token after the commit
+   * ({@link enqueueFirstRowBackedPiece}). Failure modes: as listed; without a row (flag off, a tag
+   * or pause action) an enqueue error propagates (nothing was changed); with one, see
+   * {@link enqueueFirstRowBackedPiece}; `503 contact_bulk_action_unavailable` without a queue port
+   * (a unit test). Side effects: one queued job; the action row (a delete's with its snapshot).
    */
   async startBulkAction({
     caller,
@@ -958,14 +985,16 @@ export class ContactService {
     caller: ContactCaller;
     input: ContactBulkActionInput;
   }): Promise<ContactBulkActionOutput> {
-    const isRowBacked = env.RESUME_SWEEPS_ENABLED;
+    const isDelete = input.action === 'delete';
+    // A delete always keeps its row: the row holds the snapshot its pieces erase (AU-D34).
+    const isRowBacked = isDelete || env.RESUME_SWEEPS_ENABLED;
     if (isRowBacked && this.ports.bulkActionQueue === undefined) {
       throw bulkActionUnavailableError();
     }
     const bulkActionToken = isRowBacked ? randomBytes(8).toString('hex') : undefined;
-    const { matchedCount, selectedAt } = await withAppDatabaseContext({
+    const started = await withAppDatabaseContext({
       scope: caller.scope,
-      callback: async () => {
+      callback: async (): Promise<StartedBulkAction> => {
         const organization = await this.organizationService.requireOrganizationByPublicId(
           caller.scope.organizationPublicId,
         );
@@ -976,7 +1005,7 @@ export class ContactService {
         });
         if (channelAccountId === null) throw channelAccountNotFoundError();
         const filter = input.filter === null ? null : readContactFilter(input.filter);
-        const count = await this.contactRepository.countBulkSelection({
+        const selection = {
           organizationId: organization.id,
           channelAccountId,
           contactPublicIds: input.contactPublicIds,
@@ -993,31 +1022,45 @@ export class ContactService {
                   }),
                   q: filter.q,
                 },
+        };
+        const count = await this.contactRepository.countBulkSelection({
+          ...selection,
           cap: CONTACT_BULK_ACTION_MATCH_MAX_COUNT + 1,
         });
-        // A delete's click time on the database clock: only contacts created by then are erased.
-        const clickedAt =
-          input.action === 'delete' ? await this.contactRepository.readDatabaseNow() : undefined;
-        if (bulkActionToken !== undefined) {
-          assertBulkMatchCount(count);
-          await this.bulkActionRepository.insert({
-            organizationId: organization.id,
-            channelAccountId,
-            token: bulkActionToken,
-            action: input.action,
-            tag: input.tag,
-            selection: {
-              contactPublicIds: input.contactPublicIds,
-              filter: input.filter,
-              ...(clickedAt === undefined ? {} : { selectedAt: clickedAt }),
-            },
-            actorUserPublicId: caller.userPublicId === '' ? null : caller.userPublicId,
-          });
+        if (bulkActionToken === undefined) {
+          return { matchedCount: count, organizationId: organization.id, bulkActionId: null };
         }
-        return { matchedCount: count, selectedAt: clickedAt };
+        assertBulkMatchCount(count);
+        // A delete's click time on the database clock, and its snapshot: the ids its pieces erase.
+        const clickedAt = isDelete ? await this.contactRepository.readDatabaseNow() : undefined;
+        const row = await this.bulkActionRepository.insert({
+          organizationId: organization.id,
+          channelAccountId,
+          token: bulkActionToken,
+          action: input.action,
+          tag: input.tag,
+          selection: {
+            contactPublicIds: input.contactPublicIds,
+            filter: input.filter,
+            ...(clickedAt === undefined ? {} : { selectedAt: clickedAt }),
+          },
+          selectedContactIds: isDelete
+            ? this.contactRepository.bulkSelectionIdArray({
+                ...selection,
+                limit: CONTACT_BULK_ACTION_MATCH_MAX_COUNT,
+              })
+            : null,
+          actorUserPublicId: caller.userPublicId === '' ? null : caller.userPublicId,
+        });
+        return {
+          matchedCount: row.selectedContactCount ?? count,
+          ...(clickedAt === undefined ? {} : { selectedAt: clickedAt }),
+          organizationId: organization.id,
+          bulkActionId: row.id,
+        };
       },
     });
-    assertBulkMatchCount(matchedCount);
+    assertBulkMatchCount(started.matchedCount);
     const queue = this.ports.bulkActionQueue;
     if (queue === undefined) throw bulkActionUnavailableError();
     const jobInput = {
@@ -1027,59 +1070,96 @@ export class ContactService {
       tag: input.tag,
       contactPublicIds: input.contactPublicIds,
       filter: input.filter,
-      ...(selectedAt === undefined ? {} : { selectedAt }),
+      ...(started.selectedAt === undefined ? {} : { selectedAt: started.selectedAt }),
       actorUserPublicId: caller.userPublicId,
     };
-    if (bulkActionToken === undefined) {
+    if (bulkActionToken === undefined || started.bulkActionId === null) {
       await queue.enqueueContactBulkAction(jobInput);
     } else {
-      try {
-        await queue.enqueueContactBulkAction({ ...jobInput, bulkActionToken });
-      } catch (error) {
-        logger.warn(
-          {
-            organizationPublicId: caller.scope.organizationPublicId,
-            error_name: (error as Error | null)?.name,
-          },
-          'app.contact.bulk_action.enqueue_failed',
-        );
-      }
+      await this.enqueueFirstRowBackedPiece({
+        queue,
+        jobInput: { ...jobInput, bulkActionToken },
+        scope: caller.scope,
+        organizationId: started.organizationId,
+        bulkActionId: started.bulkActionId,
+      });
     }
-    return { action: input.action, matched_count: matchedCount, is_queued: true };
+    return { action: input.action, matched_count: started.matchedCount, is_queued: true };
+  }
+
+  /**
+   * A row-backed action's first piece, queued under its row's token after the row's commit (CT1):
+   * with `RESUME_SWEEPS_ENABLED` an add error is logged — the row is the outbox and the resume duty
+   * adds the piece within about 2 minutes (CT2); with the flag off (a delete — feat-audience AU-D34)
+   * no duty would, so the row ends `failed` in a unit of its own — nobody was erased — and the error
+   * propagates: the owner presses again, and the row never starts later.
+   */
+  private async enqueueFirstRowBackedPiece({
+    queue,
+    jobInput,
+    scope,
+    organizationId,
+    bulkActionId,
+  }: {
+    queue: ContactBulkActionQueue;
+    jobInput: ContactBulkActionJobInput;
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    bulkActionId: number;
+  }): Promise<void> {
+    try {
+      await queue.enqueueContactBulkAction(jobInput);
+    } catch (error) {
+      if (!env.RESUME_SWEEPS_ENABLED) {
+        await withAppDatabaseContext({
+          scope,
+          callback: () => this.bulkActionRepository.markFailed({ organizationId, bulkActionId }),
+        });
+        throw error;
+      }
+      logger.warn(
+        {
+          organizationPublicId: scope.organizationPublicId,
+          error_name: (error as Error | null)?.name,
+        },
+        'app.contact.bulk_action.enqueue_failed',
+      );
+    }
   }
 
   /**
    * One piece of a bulk action (WC-36, CT7, P66 — the `contact-bulk-action` task of ROUTE row R46):
    * up to {@link CONTACT_BULK_ACTION_PIECE_SIZE} contacts of the selection after the cursor, each
    * changed as route 20 changes one contact — or, for a `delete`, up to
-   * {@link CONTACT_BULK_DELETE_PIECE_SIZE} erased as the single delete erases one (feat-audience CB3,
-   * CB5, CB6) — in one short commit.
+   * {@link CONTACT_BULK_DELETE_PIECE_SIZE} ids of its snapshot erased as the single delete erases
+   * one (feat-audience CB3, CB6, AU-D34) — in one short commit.
    *
    * @remarks
    * Algorithm: one unit in the job's scope (the organization, and the acting user so the pause names
-   * her): the account read back (gone → an empty last piece); with `RESUME_SWEEPS_ENABLED` and the
-   * job's `bulkActionToken`, the action row locked `FOR UPDATE` (fix-dm-engine-hardening R11, CT1) —
-   * no longer `running` → an empty last piece; its committed cursor replaces the job's, so a
-   * resumed or repeated piece starts where the last commit ended and never redoes done work; the
-   * stored filter re-read strictly and built by the audience filter port (feat-audience CB1;
-   * `assignee=me` resolved on every piece for the acting user, CB2 — an API key's selects nobody) —
-   * one that no longer reads, or names a reference that is gone, ends the row `failed` and touches
-   * nobody (CBC3); the cursor's contact resolved (gone → from the start: every
-   * change below is a no-op when already made); the piece locked in id order; then per contact —
-   * `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as
-   * she is), `remove_tag` (held), `pause_automations` (not paused: the pause, the acting user, every
-   * pause step with `contact_excluded`), `resume_automations` (paused). The tag counts move once for
-   * the piece and one tag event is written per changed contact (3.B), as on route 20. A `delete`
-   * ({@link eraseBulkDeletePiece}) locks its piece `FOR UPDATE` — live contacts created by the
-   * click's `selectedAt` only (AU-A21) — erases each through {@link eraseLockedContact} and lowers
-   * the tag counts once by the summed deltas; a delete without its `selectedAt` reads as unreadable
-   * (fails, erases nobody). With a row, the row's cursor, `done_count` and `last_piece_at` (`done` on
-   * the last piece) in the same commit. A short piece is the last — for the tag and pause actions
-   * also the named ids (one piece of at most 500); a delete's named ids chain in pieces of 100. A job
-   * without a row (added before the flag) follows its own cursor, as before. Failure modes: a
-   * database error rolls the piece back, cursor included — the job's re-run finds the tag in place,
-   * the pause set or the contact erased and writes nothing twice. Side effects: the contacts, the
-   * tag counts and events, the pause and erasure steps' rows; the action row.
+   * her): the account read back (gone → an empty last piece); the action row locked `FOR UPDATE` by
+   * the job's `bulkActionToken` — a delete's always (its row holds its snapshot), a tag or pause
+   * piece's with `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R11, CT1) — no longer `running` →
+   * an empty last piece; its committed cursor replaces the job's, so a resumed or repeated piece
+   * starts where the last commit ended and never redoes done work. A tag or pause piece
+   * ({@link workBulkChangePiece}) re-reads the stored filter strictly and builds it by the audience
+   * filter port (feat-audience CB1; `assignee=me` resolved on every piece for the acting user, CB2 —
+   * an API key's selects nobody) — one that no longer reads, or names a reference that is gone,
+   * fails the action and touches nobody (CBC3); the cursor's contact resolved (gone → from the
+   * start: every change below is a no-op when already made); the piece locked in id order; then
+   * per contact — `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the
+   * limit is left as she is), `remove_tag` (held), `pause_automations` (not paused: the pause, the
+   * acting user, every pause step with `contact_excluded`), `resume_automations` (paused). The tag
+   * counts move once for the piece and one tag event is written per changed contact (3.B), as on
+   * route 20. A `delete` ({@link workBulkDeletePiece}) never reads its filter: without its row or
+   * its snapshot (one queued before the snapshot) it fails and erases nobody; else it erases the
+   * snapshot's next ids that are still live ({@link eraseBulkDeletePiece}). With a row, the row's
+   * cursor, `done_count` and `last_piece_at` (`done` on the last piece) in the same commit. A short
+   * piece is the last — for the tag and pause actions also the named ids (one piece of at most
+   * 500); a delete ends at its snapshot's end. A tag or pause job without a row (added before the
+   * flag) follows its own cursor, as before. Failure modes: a database error rolls the piece back,
+   * cursor included — the job's re-run finds the tag in place, the pause set or the contact erased
+   * and writes nothing twice. Side effects: the contacts, the tag counts and events, the pause and
+   * erasure steps' rows; the action row.
    */
   async applyBulkActionPiece({
     scope,
@@ -1102,8 +1182,9 @@ export class ContactService {
         if (channelAccountId === null) {
           return { changedCount: 0, lastContactPublicId: null, isLastPiece: true };
         }
+        const isDelete = input.action === 'delete';
         const bulkAction =
-          env.RESUME_SWEEPS_ENABLED && input.bulkActionToken !== undefined
+          (isDelete || env.RESUME_SWEEPS_ENABLED) && input.bulkActionToken !== undefined
             ? await this.bulkActionRepository.lockByToken({
                 organizationId,
                 token: input.bulkActionToken,
@@ -1118,18 +1199,23 @@ export class ContactService {
         }
         const afterContactPublicId =
           bulkAction === null ? input.afterContactPublicId : bulkAction.cursor;
-        const storedFilter = await this.readStoredBulkFilter({
-          organizationId,
-          channelAccountId,
-          filter: input.filter,
-          actorUserPublicId: input.actorUserPublicId,
-        });
-        // A delete's click time: `undefined` for the tag and pause actions, `null` for a delete
-        // without it — never erased without its snapshot (feat-audience CB5, AU-A21).
-        const deleteSelectedAt = input.action === 'delete' ? (input.selectedAt ?? null) : undefined;
-        if (storedFilter === 'unreadable' || deleteSelectedAt === null) {
-          // The stored filter no longer reads, or names a reference that is gone: the action fails,
-          // nobody is touched — never a wider set (feat-audience CB1, CBC3).
+        const work = isDelete
+          ? await this.workBulkDeletePiece({
+              organizationId,
+              channelAccountId,
+              bulkAction,
+              afterContactPublicId,
+            })
+          : await this.workBulkChangePiece({
+              organizationId,
+              channelAccountId,
+              input,
+              afterContactPublicId,
+            });
+        if ('refusal' in work) {
+          // The stored filter no longer reads (or names a reference that is gone), or a delete has
+          // no snapshot: the action fails, nobody is touched — never a wider set (feat-audience CB1,
+          // CBC3, AU-D34).
           if (bulkAction !== null) {
             await this.bulkActionRepository.markFailed({
               organizationId,
@@ -1140,17 +1226,11 @@ export class ContactService {
             changedCount: 0,
             lastContactPublicId: afterContactPublicId,
             isLastPiece: true,
-            isFilterUnreadable: true,
+            ...(work.refusal === 'filter_unreadable'
+              ? { isFilterUnreadable: true }
+              : { isSnapshotMissing: true }),
           };
         }
-        const work = await this.workBulkPiece({
-          organizationId,
-          channelAccountId,
-          input,
-          filter: storedFilter,
-          afterContactPublicId,
-          deleteSelectedAt,
-        });
         const result = {
           changedCount: work.changedCount,
           lastContactPublicId: work.lastContactPublicId ?? afterContactPublicId,
@@ -1170,44 +1250,92 @@ export class ContactService {
     });
   }
 
+  /** A bulk piece's cursor (`con_…`) as her internal id, erased included; `0` (the start) for none. */
+  private async resolveBulkCursorContactId({
+    organizationId,
+    afterContactPublicId,
+  }: {
+    organizationId: number;
+    afterContactPublicId: string | null;
+  }): Promise<number> {
+    if (afterContactPublicId === null) return 0;
+    return (
+      (await this.contactRepository.findIdByPublicId({
+        organizationId,
+        contactPublicId: afterContactPublicId,
+      })) ?? 0
+    );
+  }
+
   /**
-   * A piece's work once its row and its filter read (WC-36): the cursor's contact resolved (gone →
-   * from the start: every change is a no-op when already made), then the tag or pause piece or —
-   * given a delete's click time — the delete piece (feat-audience CB5).
+   * A tag or pause piece's work once its row is read (WC-36): the stored filter re-read
+   * ({@link readStoredBulkFilter} — one that no longer reads refuses the piece, CBC3), the cursor's
+   * contact resolved (gone → from the start: every change is a no-op when already made), then
+   * {@link changeBulkPiece}.
    */
-  private async workBulkPiece({
+  private async workBulkChangePiece({
     organizationId,
     channelAccountId,
     input,
-    filter,
     afterContactPublicId,
-    deleteSelectedAt,
   }: {
     organizationId: number;
     channelAccountId: number;
     input: ContactBulkActionPieceInput;
-    filter: ContactBulkFilterSql | null;
     afterContactPublicId: string | null;
-    /** A delete's click time; `undefined` for the tag and pause actions. */
-    deleteSelectedAt: string | undefined;
-  }): Promise<BulkPieceWork> {
-    const afterContactId =
-      afterContactPublicId === null
-        ? 0
-        : ((await this.contactRepository.findIdByPublicId({
-            organizationId,
-            contactPublicId: afterContactPublicId,
-          })) ?? 0);
-    const selection = {
+  }): Promise<BulkPieceWork | BulkPieceRefusal> {
+    const filter = await this.readStoredBulkFilter({
       organizationId,
       channelAccountId,
-      contactPublicIds: input.contactPublicIds,
-      filter,
+      filter: input.filter,
+      actorUserPublicId: input.actorUserPublicId,
+    });
+    if (filter === 'unreadable') return { refusal: 'filter_unreadable' };
+    const afterContactId = await this.resolveBulkCursorContactId({
+      organizationId,
+      afterContactPublicId,
+    });
+    return this.changeBulkPiece({
+      selection: {
+        organizationId,
+        channelAccountId,
+        contactPublicIds: input.contactPublicIds,
+        filter,
+        afterContactId,
+      },
+      input,
+    });
+  }
+
+  /**
+   * A delete piece's work once its row is read (feat-audience AU-D34): without its row or its
+   * snapshot (a delete queued before the snapshot) it refuses — nobody is erased; else the cursor's
+   * contact resolved and {@link eraseBulkDeletePiece}. The stored filter is never read.
+   */
+  private async workBulkDeletePiece({
+    organizationId,
+    channelAccountId,
+    bulkAction,
+    afterContactPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    bulkAction: ContactBulkActionLockedRow | null;
+    afterContactPublicId: string | null;
+  }): Promise<BulkPieceWork | BulkPieceRefusal> {
+    if (bulkAction === null || !bulkAction.has_selected_contact_ids) {
+      return { refusal: 'snapshot_missing' };
+    }
+    const afterContactId = await this.resolveBulkCursorContactId({
+      organizationId,
+      afterContactPublicId,
+    });
+    return this.eraseBulkDeletePiece({
+      organizationId,
+      channelAccountId,
+      bulkActionId: bulkAction.id,
       afterContactId,
-    };
-    return deleteSelectedAt === undefined
-      ? this.changeBulkPiece({ selection, input })
-      : this.eraseBulkDeletePiece({ selection, selectedAt: deleteSelectedAt });
+    });
   }
 
   /**
@@ -1239,25 +1367,37 @@ export class ContactService {
   }
 
   /**
-   * A bulk delete piece (feat-audience CB3, CB5, CB6): up to {@link CONTACT_BULK_DELETE_PIECE_SIZE}
-   * live contacts created by `selectedAt`, locked `FOR UPDATE` (the single erase's lock), each erased
-   * through {@link eraseLockedContact} — her registered erasure steps join this unit through the
-   * pinned context, as the pause steps do; then the account's tag counts lowered once, by the held
-   * tags summed per tag (`{ tag, delta: −n }`), with `BILLING_PERIOD_COUNTERS_ENABLED` on or off. A
-   * short piece is the last (named ids included — 500 ids chain in pieces of 100).
+   * A bulk delete piece (feat-audience CB3, CB6, AU-D34): the next
+   * {@link CONTACT_BULK_DELETE_PIECE_SIZE} ids of the row's snapshot after the cursor; of those, the
+   * contacts still live and still of the organization and the account, locked `FOR UPDATE` (the
+   * single erase's lock) — whether they match the filter now is never asked — each erased through
+   * {@link eraseLockedContact}: her registered erasure steps join this unit through the pinned
+   * context, as the pause steps do; then the account's tag counts lowered once, by the held tags
+   * summed per tag (`{ tag, delta: −n }`), with `BILLING_PERIOD_COUNTERS_ENABLED` on or off. The
+   * cursor is the last picked id's contact, erased or not, so the next piece starts past every id
+   * this one read; a short pick is the snapshot's end — the last piece.
    */
   private async eraseBulkDeletePiece({
-    selection,
-    selectedAt,
+    organizationId,
+    channelAccountId,
+    bulkActionId,
+    afterContactId,
   }: {
-    selection: Omit<ContactBulkPieceSelection, 'limit'>;
-    selectedAt: string;
+    organizationId: number;
+    channelAccountId: number;
+    bulkActionId: number;
+    afterContactId: number;
   }): Promise<BulkPieceWork> {
-    const { organizationId, channelAccountId } = selection;
-    const piece = await this.contactRepository.lockBulkDeletePiece({
-      ...selection,
+    const picked = await this.bulkActionRepository.pickSelectedContacts({
+      organizationId,
+      bulkActionId,
+      afterContactId,
       limit: CONTACT_BULK_DELETE_PIECE_SIZE,
-      selectedAt,
+    });
+    const piece = await this.contactRepository.lockBulkDeletePiece({
+      organizationId,
+      channelAccountId,
+      contactIds: picked.map((selected) => selected.id),
     });
     const removedCountByTag = new Map<string, number>();
     let erasedCount = 0;
@@ -1279,10 +1419,15 @@ export class ContactService {
         })),
       });
     }
+    // A contact's row outlives her erase and her account (its key restricts), so the last picked id
+    // has a public id; were none of the picked ids' rows there, the piece ends the chain rather than
+    // read the same ids again.
+    const lastContactPublicId =
+      [...picked].reverse().find((selected) => selected.public_id !== null)?.public_id ?? null;
     return {
       changedCount: erasedCount,
-      lastContactPublicId: piece.at(-1)?.public_id ?? null,
-      isLastPiece: piece.length < CONTACT_BULK_DELETE_PIECE_SIZE,
+      lastContactPublicId,
+      isLastPiece: picked.length < CONTACT_BULK_DELETE_PIECE_SIZE || lastContactPublicId === null,
     };
   }
 

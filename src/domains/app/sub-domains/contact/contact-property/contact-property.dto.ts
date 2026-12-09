@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
+import {
+  isSecretKey,
+  SECRET_KEY_FRAGMENTS,
+} from '@/shared/utils/security/sensitive-redaction.util.js';
 import { expectedUpdatedAtSchema } from '@/shared/utils/validation/record-fields.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
@@ -20,7 +24,10 @@ const channelAccountIdSchema = z
 
 /**
  * A key (CP2): a lowercase letter, then up to 39 lowercase letters, digits or underscores — never one
- * of the export's fixed columns ({@link CONTACT_PROPERTY_RESERVED_KEYS}).
+ * of the export's fixed columns ({@link CONTACT_PROPERTY_RESERVED_KEYS}), and never a name that reads
+ * as a secret (`api_key`, `session_id`, `coupon_secret`, `discount_token` — {@link isSecretKey}): the
+ * key is a JSON key of the contact `PATCH` answer, which the idempotency cache refuses to keep when a
+ * key reads as a secret (feat-audience AU-D36).
  */
 const contactPropertyKeySchema = z
   .string()
@@ -29,8 +36,9 @@ const contactPropertyKeySchema = z
     (key) => !(CONTACT_PROPERTY_RESERVED_KEYS as readonly string[]).includes(key),
     'errors:validation.contactPropertyKeyReserved',
   )
+  .refine((key) => !isSecretKey(key), 'errors:validation.contactPropertyKeySecret')
   .meta({
-    description: `A lowercase letter, then up to 39 lowercase letters, digits or underscores; fixed once created; not one of the export's fixed columns (${CONTACT_PROPERTY_RESERVED_KEYS.join(', ')}).`,
+    description: `A lowercase letter, then up to 39 lowercase letters, digits or underscores; fixed once created; not one of the export's fixed columns (${CONTACT_PROPERTY_RESERVED_KEYS.join(', ')}); no name that reads as a secret (one holding any of ${SECRET_KEY_FRAGMENTS.join(', ')}).`,
   });
 
 /** A label (CP3): 1–50 characters after trim — unique in the account in any case (the service). */

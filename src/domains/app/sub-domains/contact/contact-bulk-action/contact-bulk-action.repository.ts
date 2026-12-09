@@ -1,5 +1,5 @@
 import { ORGANIZATION_ACTIVE_CONDITION } from '@/domains/app/app-organization-active.repository.js';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type RequestScopedPostgresDatabase,
@@ -26,18 +26,33 @@ function rowsOf<Row>(result: unknown): Row[] {
   return (Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])) as Row[];
 }
 
+/** The row a piece locks: its key, state and committed cursor, and whether it holds a snapshot. */
+export type ContactBulkActionLockedRow = Pick<ContactBulkActionRow, 'id' | 'status' | 'cursor'> & {
+  /** Whether `selected_contact_ids` is set — a delete's snapshot (feat-audience AU-D34). */
+  has_selected_contact_ids: boolean;
+};
+
+/** One id of a delete's snapshot a piece picked, with her public id (`null` if her row is gone). */
+export interface ContactBulkActionSelectedContact {
+  id: number;
+  public_id: string | null;
+}
+
 /**
  * Drizzle access to `app.contact_bulk_actions` (fix-dm-engine-hardening R11, routes-final § 4
- * CT1–CT2): the row route 21 writes, the cursor each piece commits, the resume duty's scan.
+ * CT1–CT2): the row route 21 writes, the cursor each piece commits, the resume duty's scan — and a
+ * bulk delete's snapshot, written at the click and read a piece at a time (feat-audience AU-D34).
  *
  * @remarks
  * - **Algorithm:** every single-row statement names `organization_id`; a piece locks its row
  *   `FOR UPDATE` first, so two jobs of one action (a stalled one and its resume) take turns and the
  *   second reads the first's committed cursor. The scan is one keyset read by id across
- *   organizations, the cutoff from the database clock (K13).
+ *   organizations, the cutoff from the database clock (K13). A delete's piece reads the next ids of
+ *   its row's sorted snapshot after the cursor's id — never the whole array into the process.
  * - **Failure modes:** none of its own; a CHECK violation would be a caller's bug.
  * - **Side effects:** writes `app.contact_bulk_actions` only; the scan joins
- *   `tenancy.organizations` and `app.channel_accounts` for their public ids and state.
+ *   `tenancy.organizations` and `app.channel_accounts` for their public ids and state, the
+ *   snapshot's pick `app.contacts` for the picked contacts' public ids (join-only).
  * - **Notes:** the route and the pieces run inside their own unit of work (resolved handle); the
  *   duty binds a retention handle ({@link createRetentionContactBulkActionRepository}) to read and an
  *   organization job handle ({@link createWorkerContactBulkActionRepository}) to fail a row.
@@ -51,7 +66,10 @@ export class ContactBulkActionRepository {
 
   /**
    * Route 21's or the bulk-deletions route's row (CT1, feat-audience CBC5): `running`, no cursor
-   * yet, in the route's commit; the kind is one of route 21's actions or `delete`.
+   * yet, in the route's commit; the kind is one of route 21's actions or `delete`. A delete passes
+   * its snapshot as `selectedContactIds` — the contact repository's `ARRAY(SELECT …)` of the matched
+   * ids (AU-D34), evaluated inside this one statement. Answers the row's id and how many ids the
+   * snapshot holds (`null` without one).
    */
   async insert({
     organizationId,
@@ -60,6 +78,7 @@ export class ContactBulkActionRepository {
     action,
     tag,
     selection,
+    selectedContactIds,
     actorUserPublicId,
   }: {
     organizationId: number;
@@ -68,22 +87,40 @@ export class ContactBulkActionRepository {
     action: ContactBulkActionKind;
     tag: string | null;
     selection: ContactBulkActionSelection;
+    /** A delete's snapshot expression; `null` for the tag and pause actions. */
+    selectedContactIds: SQL | null;
     actorUserPublicId: string | null;
-  }): Promise<void> {
-    await this.db().insert(contact_bulk_actions).values({
-      organization_id: organizationId,
-      channel_account_id: channelAccountId,
-      token,
-      action,
-      tag,
-      selection,
-      actor_user_public_id: actorUserPublicId,
-    });
+  }): Promise<{ id: number; selectedContactCount: number | null }> {
+    const [row] = await this.db()
+      .insert(contact_bulk_actions)
+      .values({
+        organization_id: organizationId,
+        channel_account_id: channelAccountId,
+        token,
+        action,
+        tag,
+        selection,
+        selected_contact_ids: selectedContactIds,
+        actor_user_public_id: actorUserPublicId,
+      })
+      .returning({
+        id: contact_bulk_actions.id,
+        selectedContactCount: sql<
+          number | null
+        >`cardinality(${contact_bulk_actions.selected_contact_ids})`,
+      });
+    if (row === undefined) throw new Error('contact bulk action insert returned no row');
+    return {
+      id: row.id,
+      selectedContactCount:
+        row.selectedContactCount === null ? null : Number(row.selectedContactCount),
+    };
   }
 
   /**
-   * The action a piece works, locked `FOR UPDATE` for the piece's commit; `null` when there is no
-   * row (a job added before the flag) — the piece then follows its job's own cursor.
+   * The action a piece works, locked `FOR UPDATE` for the piece's commit — whether it holds a
+   * snapshot, never the snapshot itself; `null` when there is no row (a tag or pause job added
+   * before the flag) — the piece then follows its job's own cursor.
    */
   async lockByToken({
     organizationId,
@@ -91,12 +128,13 @@ export class ContactBulkActionRepository {
   }: {
     organizationId: number;
     token: string;
-  }): Promise<Pick<ContactBulkActionRow, 'id' | 'status' | 'cursor'> | null> {
+  }): Promise<ContactBulkActionLockedRow | null> {
     const [row] = await this.db()
       .select({
         id: contact_bulk_actions.id,
         status: contact_bulk_actions.status,
         cursor: contact_bulk_actions.cursor,
+        has_selected_contact_ids: sql<boolean>`${contact_bulk_actions.selected_contact_ids} IS NOT NULL`,
       })
       .from(contact_bulk_actions)
       .where(
@@ -108,6 +146,43 @@ export class ContactBulkActionRepository {
       .for('update')
       .limit(1);
     return row ?? null;
+  }
+
+  /**
+   * The next ids of a delete's snapshot (feat-audience AU-D34): up to `limit` ids after
+   * `afterContactId`, ascending, each with her public id — her row joined by the organization and
+   * id, so an id whose row is gone answers `null`. Only ids: the caller locks the live ones. The
+   * snapshot is sorted and the cursor moves past every picked id, so a retried or resumed piece
+   * neither skips nor repeats one, and an empty answer is the snapshot's end.
+   */
+  async pickSelectedContacts({
+    organizationId,
+    bulkActionId,
+    afterContactId,
+    limit,
+  }: {
+    organizationId: number;
+    bulkActionId: number;
+    afterContactId: number;
+    limit: number;
+  }): Promise<ContactBulkActionSelectedContact[]> {
+    const rows = rowsOf<{ id: number | string; public_id: string | null }>(
+      await this.db().execute(sql`
+        SELECT picked.contact_id AS id, contact.public_id
+        FROM (
+          SELECT selected.contact_id
+          FROM app.contact_bulk_actions b
+          CROSS JOIN LATERAL unnest(b.selected_contact_ids) AS selected(contact_id)
+          WHERE b.organization_id = ${organizationId} AND b.id = ${bulkActionId}
+            AND selected.contact_id > ${afterContactId}
+          ORDER BY selected.contact_id
+          LIMIT ${limit}
+        ) picked
+        LEFT JOIN app.contacts contact ON contact.organization_id = ${organizationId}
+          AND contact.id = picked.contact_id
+        ORDER BY picked.contact_id`),
+    );
+    return rows.map((row) => ({ id: Number(row.id), public_id: row.public_id }));
   }
 
   /**
@@ -146,8 +221,10 @@ export class ContactBulkActionRepository {
 
   /**
    * Ends a running action `failed`: the resume duty's, for an organization that is no longer active
-   * (K12), and a piece's, for a stored filter that no longer reads or names a gone reference
-   * (feat-audience CBC3). Answers whether this call moved it.
+   * (K12); a piece's, for a stored filter that no longer reads or names a gone reference
+   * (feat-audience CBC3) or a delete without its snapshot (AU-D34); and the bulk-deletions route's,
+   * when its first piece could not be queued with `RESUME_SWEEPS_ENABLED` off. Answers whether this
+   * call moved it.
    */
   async markFailed({
     organizationId,

@@ -79,8 +79,8 @@ export const contact_exports = appSchema
       row_count: integer('row_count'),
       /** The {@link CONTACT_EXPORT_MAX_ROWS} cap cut the file (CE4). */
       is_truncated: boolean('is_truncated').notNull().default(false),
-      /** The stored file's object key, `contact-export/<org_…>/<cexp_…>.csv` (CE7). */
-      s3_key: varchar('s3_key', { length: 512 }),
+      /** The stored file's object key, `contact-export/<org_…>/<cexp_…>.csv` (CE7); set at the insert. */
+      s3_key: varchar('s3_key', { length: 512 }).notNull(),
       /** The download name, `contacts-<username or cha_…>-<YYYY-MM-DD>.csv`; set at completion. */
       file_name: varchar('file_name', { length: CONTACT_EXPORT_FILE_NAME_MAX_LENGTH }),
       /** The stored file's size in bytes; set at completion. */

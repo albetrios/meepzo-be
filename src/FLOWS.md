@@ -662,10 +662,10 @@ sequenceDiagram
   Contact->>DB: every personal column cleared, deleted_at stamped, COMMIT — all or nothing
 
   Team->>Contact: POST /app/contacts/bulk-deletions (contact:delete) — ids or a filter
-  Contact->>DB: count the selection (more than 100,000 → 422 contact_bulk_too_many), the click time now(), the bulk action row (action delete), COMMIT; the first piece queued; audit app.contact.bulk_delete
+  Contact->>DB: count the selection (more than 100,000 → 422 contact_bulk_too_many), the bulk action row (action delete) with the matched ids kept as its snapshot (selected_contact_ids, ascending — feat-audience AU-D34), COMMIT; the first piece queued; audit app.contact.bulk_delete
   loop each contact-bulk-action piece (the organization's PRINCIPAL_SCOPE.JOB) until a short piece
-    Bulk->>Contact: applyBulkActionPiece — the stored filter re-read strictly (unreadable → the row failed, nobody erased)
-    Contact->>DB: lock up to 100 live contacts created by the click (FOR UPDATE), after the row's cursor
+    Bulk->>Contact: applyBulkActionPiece — the filter is never re-run; a row with no snapshot → the row failed, nobody erased
+    Contact->>DB: the snapshot's next 100 ids after the row's cursor; lock those still live (FOR UPDATE)
     Contact->>Engine: per contact eraseLockedContact — the same erasure steps as the single delete
     Contact->>DB: per contact the anonymising update; the tag counts lowered once by the summed tags; the row's cursor, COMMIT
   end

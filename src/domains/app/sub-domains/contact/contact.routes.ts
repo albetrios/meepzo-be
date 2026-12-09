@@ -1,6 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT } from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
+import {
+  EXPENSIVE_AUTHED_RATE_LIMIT,
+  ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT,
+} from '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js';
 import { requireOrganizationPermission } from '@/shared/utils/auth/authorization.util.js';
 import { APP_PERMISSIONS } from '@/domains/app/app.permissions.js';
 import type { ContactService } from './contact.service.js';
@@ -114,13 +117,14 @@ export function contactRoutes(service: ContactService): FastifyPluginAsync {
         preHandler: [requireOrganizationPermission(APP_PERMISSIONS.CONTACT_DELETE)],
         config: {
           idempotencyRequired: true,
-          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          // Up to 100,000 erasures: the expensive preset, as the export (feat-audience AU-D36).
+          ...EXPENSIVE_AUTHED_RATE_LIMIT.config,
           planGate: { open: PLAN_GATE_OPEN_REASON.CONTACT },
         },
         schema: {
           summary: 'Delete contacts in bulk',
           description:
-            "Erases many contacts of one channel account, each exactly as deleting one contact erases it: their personal data and the copies other features hold are cleared, their open automation runs, waiting messages and waiting broadcast places are cancelled, and the tag counts go down. It cannot be undone. Name them by contact_ids (1–500, no repeats) or select every match of filter (the list's filters, conditions included, without sort and paging; a tree error answers 400 at body.filter.conditions.<path>) — exactly one. Only contacts that existed when you asked are erased; one who arrives later is kept. The filter is kept as sent and read again for every piece: one that no longer reads, or names an automation that is gone, ends the deletion without erasing anyone further; assignee me is read for the user who started the deletion every time (an API key selects nobody). The matches are counted (more than 100,000 answer 422 contact_bulk_too_many) and the work is queued; it runs in pieces of 100 and skips a contact already erased. Answers action delete, matched_count and is_queued. The bulk actions route does not take delete. 404 channel_account_not_found when the account is not this organization's. Needs X-Idempotency-Key. Team organizations only. Requires CONTACT_DELETE permission.",
+            "Erases many contacts of one channel account, each exactly as deleting one contact erases it: their personal data and the copies other features hold are cleared, their open automation runs, waiting messages and waiting broadcast places are cancelled, and the tag counts go down. It cannot be undone. Name them by contact_ids (1–500, no repeats) or select every match of filter (the list's filters, conditions included, without sort and paging; a tree error answers 400 at body.filter.conditions.<path>) — exactly one. The matching contacts are fixed when you ask: exactly those are erased, and the filter is never read again — a contact who arrives later, or who starts matching while the deletion runs, is kept, and one who stops matching meanwhile is still erased; assignee me is the user who asked (an API key selects nobody). The matches are counted (more than 100,000 answer 422 contact_bulk_too_many) and the work is queued; it runs in pieces of 100 and skips a contact erased meanwhile. Answers action delete, matched_count and is_queued. The bulk actions route does not take delete. 404 channel_account_not_found when the account is not this organization's. Needs X-Idempotency-Key. Team organizations only. Requires CONTACT_DELETE permission.",
           tags: ['Contact'],
           body: contactBulkDeletionBodyDto,
         },

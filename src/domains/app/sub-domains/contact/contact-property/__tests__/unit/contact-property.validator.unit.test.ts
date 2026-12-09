@@ -5,6 +5,7 @@ import {
   CONTACT_PROPERTY_RESERVED_KEYS,
   CONTACT_PROPERTY_TEXT_MAX_LENGTH,
 } from '@/domains/app/sub-domains/contact/contact-property/contact-property.constants.js';
+import { createContactPropertyBodyDto } from '@/domains/app/sub-domains/contact/contact-property/contact-property.dto.js';
 import {
   isCalendarDate,
   isContactPropertyNumber,
@@ -45,8 +46,8 @@ function createBody(overrides: Record<string, unknown> = {}): Record<string, unk
 
 /**
  * The contact property's parsing and value check (feat-audience routes-final § 1.B, CP2–CP6, CP9,
- * CPC2): the key's pattern and the reserved export columns, the label trimmed to 1–50, the five
- * types, the options exactly for `one_of` (1–50, each value and each label once), the strict change
+ * CPC2): the key's pattern, the reserved export columns and no key that reads as a secret (AU-D36),
+ * the label trimmed to 1–50, the five types, the options exactly for `one_of` (1–50, each value and each label once), the strict change
  * body (`key` and `type` fixed), and each type's value rule — the one check the contact `PATCH` and
  * the `property` condition share.
  */
@@ -210,6 +211,27 @@ describe('contact-property validator', () => {
           'key',
         );
       }
+    });
+
+    // The key is a JSON key of the contact PATCH answer, which the idempotency cache will not keep
+    // when a key reads as a secret (AU-D36).
+    it('refuses a key that reads as a secret at key with its own message, and takes a near miss (CP2)', () => {
+      for (const key of ['api_key', 'session_id', 'coupon_secret', 'discount_token', 'jwt']) {
+        expect(fieldsOf(() => validateCreateContactPropertyBody(createBody({ key })))).toEqual([
+          'key',
+        ]);
+        expect(
+          createContactPropertyBodyDto
+            .safeParse(createBody({ key }))
+            .error?.issues.map((issue) => ({
+              path: issue.path.map(String).join('.'),
+              message: issue.message,
+            })),
+        ).toEqual([{ path: 'key', message: 'errors:validation.contactPropertyKeySecret' }]);
+      }
+      expect(validateCreateContactPropertyBody(createBody({ key: 'discount_code' })).key).toBe(
+        'discount_code',
+      );
     });
 
     it('refuses an empty or too-long label and an unknown type (CP3, CP4)', () => {

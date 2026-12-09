@@ -72,6 +72,8 @@ export interface ContactExportQueuePort {
   enqueueContactExport(input: {
     organizationPublicId: string;
     contactExportPublicId: string;
+    /** `usr_…` of the requester — the build's scope names her (`assignee=me` under RLS). */
+    requesterUserPublicId: string;
     /** The export's `attempt_count` after this queue — part of the job id. */
     attemptNumber: number;
   }): Promise<void>;

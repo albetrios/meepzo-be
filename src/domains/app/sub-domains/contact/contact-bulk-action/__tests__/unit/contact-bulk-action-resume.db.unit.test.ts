@@ -48,8 +48,9 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * WC-12; AC-8): route 21 writes the row in its commit, each piece commits its contacts and the
  * row's cursor together, a piece that fails mid-way leaves the cursor where the last commit put it,
  * and the resume duty re-enqueues a stalled action from that cursor — the organization resolved
- * first (K12). Every write runs in the job's organization scope, so the suite also holds under
- * `pnpm test:rls-role`.
+ * first (K12). A bulk delete always writes its row, holding its snapshot, whatever the flag
+ * (feat-audience AU-D34). Every write runs in the job's organization scope, so the suite also holds
+ * under `pnpm test:rls-role`.
  */
 describe('contact bulk action row and resume (database, AC-8)', () => {
   const enabled = env.RESUME_SWEEPS_ENABLED;
@@ -59,6 +60,10 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
   let events: ContactTagChangeEvent[];
   let failOnEventCall: number | null;
   let eventCalls: number;
+  /** The contacts the erasure step ran for (a delete's erase body), in order. */
+  let erasedContactIds: number[];
+  /** The contact whose erasure step throws — a delete piece crashing mid-way. */
+  let failOnErasureOf: number | null;
   let queued: ContactBulkActionJobInput[];
   let resumed: ContactBulkActionResumeInput[];
   let service: ContactService;
@@ -85,6 +90,8 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     events = [];
     failOnEventCall = null;
     eventCalls = 0;
+    erasedContactIds = [];
+    failOnErasureOf = null;
     queued = [];
     resumed = [];
     organizationService = {
@@ -95,18 +102,31 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
   });
 
   function buildService(bulkActionQueue: typeof queue): ContactService {
-    return new ContactService(new ContactRepository(), organizationService, [], async () => null, {
-      tagEventRecorder: {
-        recordContactTagEvents: async ({ events: recorded }) => {
-          eventCalls += 1;
-          // A crash between the piece's contacts and its commit: the unit rolls back.
-          if (eventCalls === failOnEventCall) throw new Error('piece crashed mid-way');
-          events.push(...recorded);
-        },
+    const erasureSteps = [
+      async ({ contactId }: { contactId: number }) => {
+        // A crash in the middle of a delete piece: the unit rolls back, cursor included.
+        if (contactId === failOnErasureOf) throw new Error('erase crashed mid-way');
+        erasedContactIds.push(contactId);
       },
-      bulkActionQueue,
-      audienceFilter: new BroadcastSegmentConditionService(),
-    });
+    ];
+    return new ContactService(
+      new ContactRepository(),
+      organizationService,
+      erasureSteps,
+      async () => null,
+      {
+        tagEventRecorder: {
+          recordContactTagEvents: async ({ events: recorded }) => {
+            eventCalls += 1;
+            // A crash between the piece's contacts and its commit: the unit rolls back.
+            if (eventCalls === failOnEventCall) throw new Error('piece crashed mid-way');
+            events.push(...recorded);
+          },
+        },
+        bulkActionQueue,
+        audienceFilter: new BroadcastSegmentConditionService(),
+      },
+    );
   }
 
   afterEach(() => {
@@ -381,6 +401,108 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     for (const contact of contacts) {
       expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
     }
+  });
+
+  /** Starts a bulk delete of every lead (the route's filter), answering the route's answer. */
+  function startLeadDeletion() {
+    return service.startBulkAction({
+      caller: caller(),
+      input: {
+        channelAccountPublicId: account.public_id,
+        action: 'delete',
+        tag: null,
+        contactPublicIds: null,
+        filter: leadFilter(),
+      },
+    });
+  }
+
+  it('a delete piece that fails mid-way rolls back with its cursor; the resumed chain and a stale retry erase each snapshot contact exactly once (AU-D34)', async () => {
+    const contacts = await leads(5);
+    await startLeadDeletion();
+    const first = firstPieceOf(queued[0]!);
+    const second = await runPiece(first);
+
+    // Piece 2 erases contact 3, then crashes on contact 4: both, and the cursor, roll back.
+    failOnErasureOf = contacts[3]!.id;
+    await expect(runPiece(second!)).rejects.toThrow('erase crashed mid-way');
+    failOnErasureOf = null;
+    let [row] = await readActions();
+    expect(row).toMatchObject({ status: 'running', done_count: 2, cursor: contacts[1]!.public_id });
+    expect((await readContactRow(contacts[2]!.id))?.deleted_at).toBeNull();
+    const stepsBeforeResume = erasedContactIds.length;
+
+    // The duty re-adds it from the committed cursor; the resumed chain runs to the snapshot's end.
+    await backdateLastPiece(3);
+    await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]).toMatchObject({
+      action: 'delete',
+      afterContactPublicId: contacts[1]!.public_id,
+    });
+    let next: ContactBulkActionTaskInput | null = contactBulkActionTaskInputSchema.parse({
+      ...firstPieceOf(resumed[0]!),
+      afterContactPublicId: resumed[0]!.afterContactPublicId,
+    });
+    while (next !== null) next = await runPiece(next);
+    // The crashed piece's own job, retried late, finds the row done and erases nobody.
+    expect(await runPiece(second!)).toBeNull();
+
+    // Neither skipped nor repeated: after the crash, exactly contacts 3–5, once each.
+    expect(erasedContactIds.slice(stepsBeforeResume)).toEqual(
+      contacts.slice(2).map((contact) => contact.id),
+    );
+    [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 5, cursor: contacts[4]!.public_id });
+    for (const contact of contacts) {
+      expect((await readContactRow(contact.id))?.deleted_at).toBeInstanceOf(Date);
+    }
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off a delete still writes its row with its snapshot, and its pieces erase from it (AU-D34)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    const contacts = await leads(3);
+
+    const result = await startLeadDeletion();
+
+    expect(result).toEqual({ action: 'delete', matched_count: 3, is_queued: true });
+    const [started] = await readActions();
+    expect(started).toMatchObject({
+      action: 'delete',
+      status: 'running',
+      token: queued[0]!.bulkActionToken,
+    });
+    expect(started!.selected_contact_ids?.map(Number)).toEqual(
+      contacts.map((contact) => contact.id),
+    );
+    let next: ContactBulkActionTaskInput | null = firstPieceOf(queued[0]!);
+    while (next !== null) next = await runPiece(next);
+    expect(erasedContactIds).toEqual(contacts.map((contact) => contact.id));
+    const [row] = await readActions();
+    expect(row).toMatchObject({ status: 'done', done_count: 3, cursor: contacts[2]!.public_id });
+    // The duty stays off with the flag.
+    await backdateLastPiece(3);
+    expect(
+      await runContactBulkActionResumeDuty({ context: context(), queue, runInDatabaseSlot: slot }),
+    ).toEqual({ done: 0, backlog: 0 });
+  });
+
+  it('with RESUME_SWEEPS_ENABLED off a delete whose first piece cannot be queued ends its row failed and answers the error — nobody erased (AU-D34)', async () => {
+    env.RESUME_SWEEPS_ENABLED = false;
+    const contacts = await leads(1);
+    service = buildService({
+      ...queue,
+      enqueueContactBulkAction: async () => {
+        throw new Error('redis down');
+      },
+    });
+
+    await expect(startLeadDeletion()).rejects.toThrow('redis down');
+
+    const [row] = await readActions();
+    expect(row).toMatchObject({ action: 'delete', status: 'failed', done_count: 0 });
+    expect(row!.finished_at).not.toBeNull();
+    expect((await readContactRow(contacts[0]!.id))?.deleted_at).toBeNull();
   });
 
   it('resolves the organization first: a suspended organization’s stalled action is failed, not resumed (K12)', async () => {

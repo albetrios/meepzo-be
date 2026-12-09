@@ -171,8 +171,12 @@ function objectContainsSecretField(value: unknown): boolean {
       // broad backstop that catches `token`, `secret`, `password`, `credential`,
       // `cookie`, `jwt`, `private_key`, and similar substrings. Failing closed
       // on either match is the same trade-off Pino redaction already accepts.
-      if (IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key)) return true;
-      if (isSecretKey(key)) return true;
+      // feat-audience AU-D35: a secret-named field whose value is `null` (or absent) holds no
+      // secret — the export start's `download_url: null` must not keep its answer from the replay
+      // cache (a retry would build a second export, a reused key would answer 200, not 422).
+      const holdsValue = nested !== null && nested !== undefined;
+      if (holdsValue && IDEMPOTENCY_SECRET_RESPONSE_FIELD_NAMES.has(key)) return true;
+      if (holdsValue && isSecretKey(key)) return true;
       if (objectContainsSecretField(nested)) return true;
     }
     return false;

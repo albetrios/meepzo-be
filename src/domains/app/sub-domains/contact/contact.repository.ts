@@ -206,14 +206,21 @@ export interface ContactBulkFilterSql {
 }
 
 /**
- * What a bulk piece's lock picks by (WC-36, feat-audience CB5): the account, the named ids or the
- * filter, the cursor's id and the piece size.
+ * A bulk selection as the count and a delete's snapshot read it (route 21, CT7; feat-audience
+ * AU-D34): the account, and the named ids or the filter.
  */
-export interface ContactBulkPieceSelection {
+export interface ContactBulkSelection {
   organizationId: number;
   channelAccountId: number;
   contactPublicIds: readonly string[] | null;
   filter: ContactBulkFilterSql | null;
+}
+
+/**
+ * What a tag or pause piece's lock picks by (WC-36): the selection, the cursor's id and the piece
+ * size.
+ */
+export interface ContactBulkPieceSelection extends ContactBulkSelection {
   afterContactId: number;
   limit: number;
 }
@@ -436,24 +443,18 @@ export class ContactRepository {
   }
 
   /**
-   * How many live contacts of one account a bulk action selects (route 21, CT7), counted up to
-   * `cap`: the named ids (`con_…`), or every match of the filter — its SQL built by the audience
-   * filter port, and `q` — over the contact and her activity row (feat-audience CT13).
+   * The live contacts of one account a bulk selection matches (route 21, CT7): the named ids
+   * (`con_…`), or every match of the filter — its SQL built by the audience filter port, and `q` —
+   * over the contact and her activity row, which the caller joins (feat-audience CT13). The one
+   * condition the count and a delete's snapshot share, so the snapshot holds what was counted.
    */
-  async countBulkSelection({
+  private bulkSelectionCondition({
     organizationId,
     channelAccountId,
     contactPublicIds,
     filter,
-    cap,
-  }: {
-    organizationId: number;
-    channelAccountId: number;
-    contactPublicIds: readonly string[] | null;
-    filter: ContactBulkFilterSql | null;
-    cap: number;
-  }): Promise<number> {
-    const where = and(
+  }: ContactBulkSelection): SQL | undefined {
+    return and(
       eq(contacts.organization_id, organizationId),
       eq(contacts.channel_account_id, channelAccountId),
       LIVE_CONTACT,
@@ -461,13 +462,41 @@ export class ContactRepository {
       filter?.where,
       this.searchCondition(filter?.q),
     );
+  }
+
+  /**
+   * How many live contacts of one account a bulk action selects (route 21, CT7), counted up to
+   * `cap`: the named ids (`con_…`), or every match of the filter — its SQL built by the audience
+   * filter port, and `q` — over the contact and her activity row (feat-audience CT13).
+   */
+  async countBulkSelection({
+    cap,
+    ...selection
+  }: ContactBulkSelection & { cap: number }): Promise<number> {
     return countWithCap({
       database: this.db(),
       table: contacts,
-      where,
+      where: this.bulkSelectionCondition(selection),
       cap,
       joins: [{ table: contact_activities, on: CONTACT_ACTIVITY_JOIN }],
     });
+  }
+
+  /**
+   * A bulk delete's snapshot at the click (feat-audience AU-D34): an `ARRAY(SELECT …)` expression of
+   * the internal ids of the live contacts the selection matches — exactly as
+   * {@link countBulkSelection} counts them — ascending, at most `limit`. Not run here: the action
+   * row's insert stores it, so the matched set is read and kept in that one statement.
+   */
+  bulkSelectionIdArray({ limit, ...selection }: ContactBulkSelection & { limit: number }): SQL {
+    const matched = this.db()
+      .select({ id: contacts.id })
+      .from(contacts)
+      .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
+      .where(this.bulkSelectionCondition(selection))
+      .orderBy(asc(contacts.id))
+      .limit(limit);
+    return sql`ARRAY(${matched})`;
   }
 
   /**
@@ -502,15 +531,22 @@ export class ContactRepository {
   }
 
   /**
-   * One piece of a bulk delete (feat-audience CB5, AU-A21): picked as {@link lockBulkPiece} picks,
-   * but only contacts created by `selectedAt` (the click — a later arrival is never erased), and
-   * locked `FOR UPDATE` — the single erase's own lock ({@link lockLiveByPublicId}), so a racing write
-   * or run waits and then finds her erased. An erased contact is never picked (live only), so a
-   * repeated piece erases nobody twice.
+   * One piece of a bulk delete (feat-audience CB5, AU-D34): of the snapshot ids the piece picked,
+   * the contacts still live and still of the organization and the account, locked `FOR UPDATE` in
+   * id order — the single erase's own lock ({@link lockLiveByPublicId}), so a racing write or run
+   * waits and then finds her erased. No filter is read: an erased contact is never locked (live
+   * only), so a repeated piece erases nobody twice.
    */
-  async lockBulkDeletePiece(
-    piece: ContactBulkPieceSelection & { selectedAt: string },
-  ): Promise<Array<Pick<ContactRecord, 'id' | 'public_id' | 'instagram_user_id' | 'tags'>>> {
+  async lockBulkDeletePiece({
+    organizationId,
+    channelAccountId,
+    contactIds,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactIds: readonly number[];
+  }): Promise<Array<Pick<ContactRecord, 'id' | 'public_id' | 'instagram_user_id' | 'tags'>>> {
+    if (contactIds.length === 0) return [];
     return this.db()
       .select({
         id: contacts.id,
@@ -521,9 +557,10 @@ export class ContactRepository {
       .from(contacts)
       .where(
         and(
-          eq(contacts.organization_id, piece.organizationId),
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.channel_account_id, channelAccountId),
           LIVE_CONTACT,
-          inArray(contacts.id, this.pickBulkPieceIds(piece)),
+          inArray(contacts.id, [...contactIds]),
         ),
       )
       .orderBy(asc(contacts.id))
@@ -531,10 +568,9 @@ export class ContactRepository {
   }
 
   /**
-   * A bulk piece's pick (WC-36, feat-audience CT13): the ids of up to `limit` live contacts of the
-   * account after the cursor's id, in id order, by the named ids or the filter and `q` — joined to
-   * her activity row — and, for a delete, created by `selectedAt`. A subquery: the callers lock
-   * `app.contacts` alone.
+   * A tag or pause piece's pick (WC-36, feat-audience CT13): the ids of up to `limit` live contacts
+   * of the account after the cursor's id, in id order, by the named ids or the filter and `q` —
+   * joined to her activity row. A subquery: the caller locks `app.contacts` alone.
    */
   private pickBulkPieceIds({
     organizationId,
@@ -543,8 +579,7 @@ export class ContactRepository {
     filter,
     afterContactId,
     limit,
-    selectedAt,
-  }: ContactBulkPieceSelection & { selectedAt?: string }) {
+  }: ContactBulkPieceSelection) {
     return this.db()
       .select({ id: contacts.id })
       .from(contacts)
@@ -558,9 +593,6 @@ export class ContactRepository {
           contactPublicIds === null
             ? undefined
             : inArray(contacts.public_id, [...contactPublicIds]),
-          selectedAt === undefined
-            ? undefined
-            : lte(contacts.created_at, sql`${selectedAt}::timestamptz`),
           filter?.where,
           this.searchCondition(filter?.q),
         ),
@@ -620,9 +652,8 @@ export class ContactRepository {
 
   /**
    * The database's clock (`now()` — the unit's start time) as ISO 8601 UTC with its microseconds: a
-   * bulk delete's click time (feat-audience CB5), so the snapshot compares with `created_at` on one
-   * clock and at full precision — never a drifting server's, never cut to milliseconds (a contact
-   * created in the same millisecond before the click stays in).
+   * bulk delete's click time (feat-audience CB5), kept on its row and job as when its snapshot was
+   * taken (AU-D34) — on one clock and at full precision, never a drifting server's.
    */
   async readDatabaseNow(): Promise<string> {
     const result = await this.db().execute(

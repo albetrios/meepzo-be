@@ -489,7 +489,9 @@ export class ContactPropertyService {
    * @remarks
    * Algorithm: one statement for every contact given (one extra read per list page). Failure modes:
    * a database error propagates to the caller's unit. Side effects: none. Notes: runs inside the
-   * caller's unit of work (the contact list and detail).
+   * caller's unit of work (the contact list and detail, the CSV export, the contact `PATCH`'s
+   * diff). Each contact's values are a null-prototype object: a key the pattern allows that every
+   * plain object inherits (`constructor`) reads as absent unless she holds it (feat-audience AU-D36).
    */
   async listValuesForContacts({
     organizationId,
@@ -506,7 +508,9 @@ export class ContactPropertyService {
     for (const row of rows) {
       const value = storedValueOf(row);
       if (value === null) continue;
-      const values = valuesByContact.get(row.contact_id) ?? {};
+      const values =
+        valuesByContact.get(row.contact_id) ??
+        (Object.create(null) as Record<string, ContactPropertyValue>);
       values[row.property_key] = value;
       valuesByContact.set(row.contact_id, values);
     }

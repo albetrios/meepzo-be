@@ -51,13 +51,14 @@ with its reason. The fixes are not ROUTE rows. They land in one commit after the
 | RV-9 | SQL design · minor | The currency fill sorted every `auth.sessions` row while that table was locked | Fixed in the unreleased migration `20261209134131`: only the sessions of team-workspace owners are read (same result) |
 | RV-10 | SQL design · minor | The R1 backfill's `ON CONFLICT DO NOTHING` has no target | Accepted: it inserts once into the table the same migration creates, so there is nothing to conflict with |
 | RV-11 | SQL design · nit | `chk_subs_scheduled_billing_cycle` shortens the table name | Accepted: it follows the existing `chk_subs_*` constraints of `billing.subscriptions` |
+| RV-13 | verifier · pass | No defect: typecheck, biome, `db:migrate:lint`, `tsdoc:check`, `routes:catalog:check`, `docs:check`, `validate:domain`; 39 unit files (601 tests), 24 database files (720 tests), 7 integration files as the application role (110 tests), Stripe contracts (27 tests); every acceptance evidence test exists. Seven untested edge cases | Recorded: F16 (preview with a Stripe schedule, plan + interval schedule via the webhook, concurrent refreshes), Q5 (D5), S1 (plan names and currencies before the deploy); membership webhooks carrying `last_active_at` were already F9; an interval switch without Stripe (local only) accepted |
 | RV-12 | production hardening · minor ×3 | The change-plan lock's lifetime vs the Stripe call budget; the preview's rate-limit preset; the awaited last-seen write on refresh | Deferred: F11, F12, F13 |
 
 ## Summary
 
 - Planned, not built (deferred under the user's `/goal`): setting `LAPSED_PLAN_READ_ONLY_ENABLED=true` on the hosted production environment is the owner's step (S4 in `plans/pending-and-deferred.md`); the INR Stripe prices are created after the deploy (S2); the chaos tests were not run here (Toxiproxy off, F3).
 - Built, not planned: the Stripe lookup key gains the currency (R1); `membership.*` webhook payloads carry `user.last_active_at` (R5); the one GET exception for 422 (`GET /billing/subscriptions/{subscription_id}/change-plan/preview`) written into CLAUDE.md, the api-contract skill and rule, and `response-codes.md` (R3-a).
-- Follow-ups for the next iteration: F1–F15 in `plans/pending-and-deferred.md` (release-2 column drops, the expand trigger, the upper-case `billing_cycle`, the watermark risk, R3 and R5 follow-ups, and the review follow-ups F10–F15).
+- Follow-ups for the next iteration: F1–F16 in `plans/pending-and-deferred.md` (release-2 column drops, the expand trigger, the upper-case `billing_cycle`, the watermark risk, R3 and R5 follow-ups, and the review follow-ups F10–F16).
 
 ## Standing deviations
 

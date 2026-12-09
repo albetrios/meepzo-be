@@ -1,8 +1,8 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 00:32:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 00:53:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 19 — Step 19: the verifier (5th reviewer) checks the branch independently, read-only. Then step 20: all rows shown to you.  
+**Now:** step 20 — Step 20: all rows shown to you for review (AS-BUILT.md). Waiting for your OK before the reports, done and freeze.  
 **Next:** After R5: Close (steps 15–22).
 
 ## Flow
@@ -27,8 +27,8 @@ Updated 00:32:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | 16 | End | Leftover tests | done | 23:00:03 | 23:00:31 | 11 picked, all 'mentions' only; ran the 10 unit + global ones anyway (rule text changed, 50 tests, cheap): 10 passed; the 1 e2e mention skipped |
 | 17 | End | Static checks (ci:quality steps) | done | 23:00:31 | 23:02:16 | 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4) |
 | 18 | End | RLS role tests + SonarQube | done | 23:02:16 | 23:13:14 | RLS app-role: 68 files (auth 28, tenancy 27, user 13), 674 tests passed in 9.5 min; billing's own 30 run as the app role in step 19 (the selector picked none for it). SonarQube: clean, 0 issues / 0 hotspots |
-| 19 | End | /be-pre-merge-review + fixes | current | 23:13:14 |  |  |
-| 20 | End | All rows shown for review (AS-BUILT.md) | waiting |  |  |  |
+| 19 | End | /be-pre-merge-review + fixes | done | 23:13:14 | 00:53:39 | 5 reviewers: 4 majors fixed (RV-1, RV-2, RV-5, RV-8), 4 minors fixed, 2 accepted, rest deferred F10–F16; fix tests 262/263 + 292/292 (one policy test fixed); verifier PASS; commits d4a73d3 + e033170 |
+| 20 | End | All rows shown for review (AS-BUILT.md) | current | 00:53:39 |  | showing all rows (AS-BUILT.md) — waiting for your review |
 | 21 | End | Reports → acceptance → done | waiting |  |  |  |
 | 22 | End | Freeze | waiting |  |  |  |
 | 23 | End | Final commit (local) | waiting |  |  |  |
@@ -77,9 +77,12 @@ Updated 00:32:39 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 - **RV-8** — Review (SQL, major): the price unique index covered inactive rows, so a price could never be replaced and keep its Stripe id. Fixed: new migration — one ACTIVE price per plan + currency + interval, plus a plain plan_id index; schema mirrored; DB test.
 - **RV-9** — Review (SQL, minor): the currency fill sorted all sessions while locked. Fixed in the unreleased migration: only team-owner sessions are read (same result).
 - **RV-10** — Review minors accepted: untargeted ON CONFLICT (inserts once into a new table); chk_subs_ naming (matches existing constraints). Deferred: lock lifetime F11, preview rate limit F12, awaited last-seen write F13, sandbox sync history F14.
+- **RV-13** — Verifier: PASS — no defect (typecheck, biome, migration lint, tsdoc 0/0, routes/docs/domain checks; 39 unit files, 24 DB files, 7 as the app role, Stripe contracts). Its 7 untested edge cases are recorded: F16, Q5, S1; F9 already had the webhook note.
 
 ## Log (newest first)
 
+- 00:53:39 — Step 20 current: All rows shown for review (AS-BUILT.md) — showing all rows (AS-BUILT.md) — waiting for your review
+- 00:53:39 — Step 19 done: /be-pre-merge-review + fixes — 5 reviewers: 4 majors fixed (RV-1, RV-2, RV-5, RV-8), 4 minors fixed, 2 accepted, rest deferred F10–F16; fix tests 262/263 + 292/292 (one policy test fixed); verifier PASS; commits d4a73d3 + e033170
 - 00:32:38 — Round-2 fix tests all green: 292/292 files (45 test min). Review fixes committed locally: d4a73d3 (24/24 pre-commit steps). Verifier started.
 - 00:12:57 — Round-2 tests so far all green: unit+global 178/178, integration-3 3/3, performance 2/2, security 11/11, property 1/1, contract 3/3, unit-db re-run groups 1–2 24/24. Remaining: unit-db groups 3–6 + 2 integration batches.
 - 23:47:04 — Round-2 unit-db batch (70 files) ran past its 15-min limit; its process kept the DB lock, so two integration batches stopped before running (no test failed). Re-running unit-db in 6 batches of ≤12 and those 2 integration batches after the current runner.

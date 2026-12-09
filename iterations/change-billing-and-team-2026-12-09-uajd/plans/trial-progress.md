@@ -1,9 +1,9 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 18:59:59 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 22:59:29 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 14 — Step 14: R1 is done and checked (typecheck, lint, migration read, smoke failure traced to the old test setup). Now merging lane B (R4 + R6) into lane A.  
-**Next:** After the merge tests: R2 (workspace currency) in lane A.
+**Now:** step 14 — Committing the records and the 422 rule sync (local only), then the Close steps.  
+**Next:** After R5: Close (steps 15–22).
 
 ## Flow
 
@@ -42,10 +42,10 @@ Updated 18:59:59 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | Row | Work | Lane | Status | Depends on | Confidence | Test minutes |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | Plan prices: new price table + every price read through it | A | done | none |  | 72 |
-| R2 | Workspace currency INR/USD, set at creation; subscribe in it | A | waiting | R1 |  |  |
-| R3 | Interval switch + preview route | A | waiting | R2 |  |  |
+| R2 | Workspace currency INR/USD, set at creation; subscribe in it | A | done | R1 |  | 62 |
+| R3 | Interval switch + preview route | A | done | R2 |  | 55 |
 | R4 | Own role refused (owner exempt) | B | done | none | 90 | 7 |
-| R5 | Last seen: written on refresh, shown on members | A | waiting | R3 (lane A order), R4 (shared files) |  |  |
+| R5 | Last seen: written on refresh, shown on members | A | done | R3 (lane A order), R4 (shared files) |  | 40 |
 | R6 | Read-only flag in production: runbook + owner step | B | done | R4 (lane B order) | 95 | 0 |
 
 ## Decisions taken under the /goal (no stop)
@@ -62,9 +62,27 @@ Updated 18:59:59 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 - **D13** — Read-only flag: production value set via the hosted environment — an outside write, prepared and left for your yes at the end.
 - **R1-a** — Smoke billing test fails in the smoke login's Redis call ("Stream isn't writeable"). It fails the same without R1 and in the auth smoke test: an older test-setup fault, not this iteration. Logged in pending-and-deferred.
 - **R1-b** — Before the deploy: every hosted billing.plans row for Creator and Studio must be USD, else the R1 migration stops on the plan + INR unique index. Added to pending-and-deferred as a pre-deploy check.
+- **R2-a** — The Stripe contract test 'snapshot connection reset remains visible…' fails at 512212c (before R1) and at 6992a38 (before R2), in lane B with the lockfile packages: an older fault, not this iteration. Added to pending-and-deferred.
+- **T8** — Incident: the R2 builder broke rule 4 — a base check in an unpacked tree started a pnpm install that downloaded newer packages and re-pointed the main checkout's links. With your OK I restored them offline (pnpm install --frozen-lockfile --offline --force: downloaded 0; 73 of 73 top-level packages match the lockfile). Builders from now on run pnpm and tests only in /home/user/meepzo-be or a lane worktree — never in an unpacked copy.
+- **R3-a** — Your decision: the change-plan preview GET keeps 422 for what change-plan refuses (as the route review says). The one exception is written into CLAUDE.md, the api-contract skill and rule after R5 commits (response-codes.md already has it).
+- **R5-a** — R5's write-interval constant LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300 lives in user.service.ts (its only reader), not src/shared/constants: the shared barrel would have tripled R5's related tests. Kept; POLICIES.md marks it domain-local.
+- **R5-b** — Last seen is written only on refresh (D12), so while a user is active it can be up to ~15 min old (access-token life), not the 5 min the requirement wording says. AC-11 (at most one write per 5 min) is met. Kept as designed; recorded as a Standing deviation and an owner note in pending-and-deferred.
 
 ## Log (newest first)
 
+- 22:59:29 — Records: AS-BUILT.md (R1–R6, verification, 4 Standing deviations), pending-and-deferred.md (Q1–Q4, S1–S4, F1–F9, W1–W4); the preview 422 exception written into CLAUDE.md, the api-contract skill and rule.
+- 22:58:04 — R5 committed e1e0c20: 426 test files passed, 0 failed, 3 chaos not run (Toxiproxy off). All 23 pre-commit steps green. Package versions still match the lockfile.
+- 22:02:34 — R3 done: a7949ba, 287 test files ran, 286 passed (the older Stripe contract fault). Checked: commit, packages still the lockfile ones, casing of billing_cycle. R5 (last seen) starts in lane A.
+- 21:57:45 — R3: the integration test now expects billing_cycle in scheduled_change; rerun passed. The contract rerun still fails only on the known older Stripe test.
+- 21:54:46 — R3 integration: 1 file (3 tests) failed — an older test expects scheduled_change to hold exactly plan_id + change_at, and R3 adds billing_cycle as planned (routes-final § 3.6). The test needs the planned new field; the builder updates it (max 2 fixes).
+- 21:43:08 — R3 contract: the only failure is the known older Stripe test ("snapshot connection reset…", fails before R1 too); every other contract test passed, the new preview ones included.
+- 21:03:41 — R3 test selection: its migration has a DO block, so the selector picks everything; the page shows the related picks with that migration left out. Unit: 1 failure (the new preview route's query parameters were missing from the OpenAPI query map), fixed by the builder, rerun passed.
+- 20:33:09 — Packages restored offline with your OK (downloaded 0; all 73 top-level packages match the lockfile). Typecheck + lint green. R2 committed e98cafe through the full pre-commit. R3 (interval switch + preview) starts in lane A.
+- 20:29:55 — R2 built: 629 test files ran, 628 passed; the 1 failure is an older Stripe contract fault (fails before R1 too). R2 is NOT committed: the builder's base check started a pnpm install that re-pointed the package links. Waiting for your OK to restore them offline.
+- 20:26:42 — R2: one Stripe contract test fails ("snapshot connection reset remains visible without an unbounded SDK retry": the mocked Stripe call gets no match instead of a connection error); it failed again on the rerun. The builder is on it (max 2 fixes); I check it when it reports.
+- 19:28:40 — R2 test selection: its migration reads auth.sessions (the owner's latest sign-in place), so the selector treats it as a core auth table change and picks everything. The page shows the related picks with that migration left out; the unit batch already passed 376/376.
+- 19:07:15 — While R2 builds: drafted pending-and-deferred (3 owner questions, 4 deploy steps, 3 deferred items, frontend work) and the frontend route map's hand-written sections. They go into the iteration folder after R2 commits.
+- 19:05:05 — Lane B merged into lane A (6992a38): no conflicts; merge tests (A ∩ B) 35 files, 423 tests passed in 2 min; docs:all run; merge-log.md written.
 - 18:59:46 — R1 done: 19f8dac, 599 test files ran, 598 passed; the 1 smoke failure also fails without R1 (old test-setup fault). I checked typecheck, lint and the migration myself.
 - 17:19:15 — Tests section added to the page: per row, what the selector picked, what the trial rule kept and skipped, and how many ran and passed (from the builder logs)
 - 16:54:59 — Lane B done: R4 own role (f8be206, 51 test files green, 151 skipped) and R6 read-only docs (512212c). Checked by me; merge into lane A waits for R1 to finish.

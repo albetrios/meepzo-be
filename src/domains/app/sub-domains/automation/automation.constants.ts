@@ -198,6 +198,16 @@ export const AUTOMATION_KEYWORD_MAX_LENGTH = 100;
 /** The most tags the tag step holds (`steps.tags.list`). */
 export const AUTOMATION_TAGS_MAX_COUNT = 20;
 
+/**
+ * When the tag step tags her (`steps.tags.when`, change-automation-lifecycle AL8, L-D20): `sent` — once
+ * the automation's message went. One value today; the list leaves room for more.
+ */
+export const AUTOMATION_TAGS_WHEN_VALUES = ['sent'] as const;
+
+/** The `steps.tags.when` a save writes and an older automation without it is answered with (AL8). */
+export const AUTOMATION_TAGS_WHEN_DEFAULT =
+  'sent' satisfies (typeof AUTOMATION_TAGS_WHEN_VALUES)[number];
+
 /** The longest tag (also `trigger_tag`, `varchar(50)`). */
 export const AUTOMATION_TAG_MAX_LENGTH = 50;
 

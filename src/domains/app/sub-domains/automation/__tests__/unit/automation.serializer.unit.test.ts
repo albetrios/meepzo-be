@@ -7,6 +7,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation.serializer.js';
 import { sumAutomationCounts } from '@/domains/app/sub-domains/automation/automation-count.service.js';
 import type { AutomationCountRow } from '@/domains/app/sub-domains/automation/automation-count.repository.js';
+import type { AutomationSteps } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 
 const CREATED_AT = new Date('2026-11-24T08:00:00.000Z');
 
@@ -114,6 +115,25 @@ describe('automation serializer and counts (feat-instagram-dm-sending § 4.A.6, 
       created_at: CREATED_AT.toISOString(),
     });
     expect(Object.keys(output)).not.toContain('organization_id');
+  });
+
+  it('answers a tag step saved before AL8 with `when: sent` (AC-10)', () => {
+    const shape = (steps: AutomationSteps) =>
+      serializeAutomation({
+        automation: row({ steps }),
+        channel_account_public_id: 'cha_x',
+        created_by_user_public_id: null,
+        updated_by_user_public_id: null,
+        counts: undefined,
+        pro_parts_off: [],
+        username: null,
+      }).steps;
+    expect(shape({ messages: [], tags: { on: true, list: ['VIP'] } }).tags).toEqual({
+      on: true,
+      list: ['VIP'],
+      when: 'sent',
+    });
+    expect(shape({ messages: [] }).tags).toBeUndefined();
   });
 
   it('gives no ref link to another way to start or without a username', () => {

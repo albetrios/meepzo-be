@@ -11,8 +11,8 @@ and `docs/routes.txt` is the built truth.
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED | POST | `/api/v1/app/automations` | automation · create | create an automation | BRIEF.md:18, :22, :24 | — |
-| RC-2 | CHANGED | PATCH | `/api/v1/app/automations/{automation_id}` | automation · update | change an automation | BRIEF.md:14, :18, :22, :24 | R3: `keyword_shared` by trigger type, names the winner (tags in R7) |
+| RC-1 | CHANGED | POST | `/api/v1/app/automations` | automation · create | create an automation | BRIEF.md:18, :22, :24 | R1/R6: hour limit `0`; R7: tags cleaned, `steps.tags.when` |
+| RC-2 | CHANGED | PATCH | `/api/v1/app/automations/{automation_id}` | automation · update | change an automation | BRIEF.md:14, :18, :22, :24 | R3: `keyword_shared` by trigger type, names the winner; R7: tags cleaned, `steps.tags.when` |
 | RC-3 | CHANGED | DELETE | `/api/v1/app/automations/{automation_id}` | automation · delete | delete an automation | BRIEF.md:8, :27 | R5: the text says restorable until the purge |
 | RC-4 | NEW | POST | `/api/v1/app/automations/{automation_id}/restore` | automation · delete | restore a deleted automation | BRIEF.md:8, :48 | R5: `POST /api/v1/app/automations/:automation_id/restore` · 200 · req · team · `automation:delete` |
 | RC-5 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/go-live` | automation · update | go live / resume | BRIEF.md:12, :14 | R2: sets `published_at`; R3: the clash warning; R4: `409 automation_recently_changed` within 10 s |

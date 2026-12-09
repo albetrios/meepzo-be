@@ -52,7 +52,7 @@ several match — built so they hold as traffic grows.
 | R4 | 10-second lock on go-live and pause — spec AL4; checklist ALC4 | sub-domain | R2 | `/be-build-requirement` | AC-5 | Claude | done |
 | R5 | Restore route — spec AL3, § 1.A.8–9; checklist ALC3 | sub-domain | R1 | `/be-build-requirement` (route chain) | AC-1–AC-4 | Claude | done |
 | R6 | "No cap" — constants, DTO, reply lane branch — spec AL7; checklist ALC7 | background | R1 | `/be-build-requirement` | AC-8 | Claude | done |
-| R7 | Tags — cleaning and `when` — spec AL8; checklist ALC8 | sub-domain | — | `/be-build-requirement` | AC-9, AC-10 | Claude | open |
+| R7 | Tags — cleaning and `when` — spec AL8; checklist ALC8 | sub-domain | — | `/be-build-requirement` | AC-9, AC-10 | Claude | done |
 | R8 | Duplicate with `public_reply_texts` — spec AL9; checklist ALC9 | sub-domain | — | `/be-build-requirement` (route chain) | AC-11 | Claude | open |
 | R9 | Texts and docs — DELETE text, the 20 % skip, OpenAPI `en` / `es`, `docs/routes.txt` — spec AL10; checklist ALC2, ALC10 | flow | R1–R8 | `/be-routes-sync` + be-openapi-multilingual | AC-12, AC-13 | Claude | open |
 | R10 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R9 | be-kickoff-iteration › Close | AC-1–AC-13 | Claude | open |

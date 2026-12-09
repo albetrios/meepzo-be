@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AUTOMATION_TAGS_WHEN_VALUES } from './automation.constants.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 
@@ -66,9 +67,13 @@ export const automationQuestionStepSchema = z
   .object({ on: z.boolean(), wordings: z.array(stepTextSchema) })
   .strict();
 
-/** `steps.tags` — "Tag them" (D45). */
+/** `steps.tags` — "Tag them" (D45); `when` — after the message went (AL8, optional on input). */
 export const automationTagsStepSchema = z
-  .object({ on: z.boolean(), list: z.array(stepTextSchema) })
+  .object({
+    on: z.boolean(),
+    list: z.array(stepTextSchema),
+    when: z.enum(AUTOMATION_TAGS_WHEN_VALUES).optional(),
+  })
   .strict();
 
 /** The fields every message of the list has: its wait and its condition (`always` only now). */

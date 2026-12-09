@@ -47,6 +47,7 @@ import {
   type UpdateAutomationInput,
 } from './automation.dto.js';
 import type { AutomationMessage, AutomationSteps } from './automation-steps.dto.js';
+import { cleanAutomationTags, withAutomationTagsWhen } from './automation-tags.util.js';
 import type {
   AutomationCreateChanges,
   AutomationDeleteReason,
@@ -64,14 +65,24 @@ function uniqueValues(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+/** The steps as stored: the tag list cleaned and its `when` written (AL8, L-D19); other steps as sent. */
+function normalizeSteps(steps: AutomationSteps): AutomationSteps {
+  if (steps.tags === undefined) return steps;
+  return withAutomationTagsWhen({
+    ...steps,
+    tags: { ...steps.tags, list: cleanAutomationTags(steps.tags.list) },
+  });
+}
+
 /**
  * The fields a parsed body sets, normalised as the table stores them: keywords lowercased and
  * deduplicated, starter questions and public reply lines deduplicated, `also_start_from` once each,
- * the `between` dates as `Date`. A field the body left out stays absent; `null` clears it.
+ * the `between` dates as `Date`, the tags cleaned with their `when` (AL8). A field the body left out stays absent; `null` clears it.
  */
 function normalizeWritableFields(parsed: ParsedWritableFields): AutomationUpdateChanges {
-  const { keywords, target_starts_at, target_ends_at, also_start_from, ...rest } = parsed;
+  const { keywords, target_starts_at, target_ends_at, also_start_from, steps, ...rest } = parsed;
   const changes: AutomationUpdateChanges = { ...(rest as AutomationUpdateChanges) };
+  if (steps !== undefined) changes.steps = normalizeSteps(steps);
   if (keywords !== undefined) {
     changes.keywords = uniqueValues(keywords.map((keyword) => keyword.toLowerCase()));
   }
@@ -285,7 +296,7 @@ export function isStarterQuestionSyncNeeded({
 /**
  * Whether an edit changed the automation's `steps` (AU12) — by content, not by text: `jsonb`
  * stores object keys in its own order while the parsed body keeps the client's, so the same steps
- * re-sent with a rename are unchanged here.
+ * re-sent with a rename are unchanged here; nor does the tag step's `when` a save fills in (AL8).
  *
  * @remarks
  * Algorithm: `isDeepStrictEqual` — key order is ignored, values and array order count. Both sides
@@ -299,7 +310,7 @@ export function isAutomationStepsChanged({
   stored: AutomationSteps;
   merged: AutomationSteps;
 }): boolean {
-  return !isDeepStrictEqual(stored, merged);
+  return !isDeepStrictEqual(withAutomationTagsWhen(stored), withAutomationTagsWhen(merged));
 }
 
 /**

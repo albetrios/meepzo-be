@@ -1,8 +1,8 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 22:59:29 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 23:03:36 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 14 — Committing the records and the 422 rule sync (local only), then the Close steps.  
+**Now:** step 18 — Step 18 running: RLS app-role tests (auth 28 + tenancy 27 + user 13 files) and SonarQube. Step 19 started early: RLS + idempotency reviewers (read-only, 2 at a time).  
 **Next:** After R5: Close (steps 15–22).
 
 ## Flow
@@ -22,11 +22,11 @@ Updated 22:59:29 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | 11 | Planning | Self-check → ready-for-approval | done | 16:33:47 | 16:34:23 | self-check: 3 fixes (status codes out of acceptance/decisions, 2 unused requirement ids, T7 trial row for code paths) → ready-for-approval |
 | 12 | Planning | Approval → approved | done | 16:34:23 | 16:34:24 | approved under your /goal (D16): 2 lanes, local commits only |
 | 13 | Build | Kick off → implementing | done |  | 16:36:00 | gate passed → implementing; lane B = worktree ../meepzo-be-lane-b (lane/b-team), own test DB suffix meepzo_be_lane_b + Redis DB 1; its own local env file scaffolded by setup:local --only-env (copying lane A's was blocked by the secrets guard — as it should be) |
-| 14 | Build | Run the rows (related tests only) | current | 16:36:00 |  |  |
-| 15 | End | All rows done · re-read the trial plan | waiting |  |  |  |
-| 16 | End | Leftover tests | waiting |  |  |  |
-| 17 | End | Static checks (ci:quality steps) | waiting |  |  |  |
-| 18 | End | RLS role tests + SonarQube | waiting |  |  |  |
+| 14 | Build | Run the rows (related tests only) | done | 16:36:00 | 23:00:03 | R1–R6 built, merged and committed (last: b8b2077 records) |
+| 15 | End | All rows done · re-read the trial plan | done | 23:00:03 | 23:00:03 | re-read; all rows done and merged |
+| 16 | End | Leftover tests | done | 23:00:03 | 23:00:31 | 11 picked, all 'mentions' only; ran the 10 unit + global ones anyway (rule text changed, 50 tests, cheap): 10 passed; the 1 e2e mention skipped |
+| 17 | End | Static checks (ci:quality steps) | done | 23:00:31 | 23:02:16 | 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4) |
+| 18 | End | RLS role tests + SonarQube | current | 23:02:16 |  |  |
 | 19 | End | /be-pre-merge-review + fixes | waiting |  |  |  |
 | 20 | End | All rows shown for review (AS-BUILT.md) | waiting |  |  |  |
 | 21 | End | Reports → acceptance → done | waiting |  |  |  |
@@ -70,6 +70,15 @@ Updated 22:59:29 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 
 ## Log (newest first)
 
+- 23:03:36 — Close records: acceptance.md filled (AC-1–AC-11 met with test evidence; AC-12 prepared, owner's step S4); frontend-route-map.md sections 1, 2, 4 written, section 3 generated (253 routes, --check green); skills lock refreshed.
+- 23:02:16 — Step 18 current: RLS role tests + SonarQube
+- 23:02:16 — Step 17 done: Static checks (ci:quality steps) — 33 ci:quality steps run in 70 s; 2 failed on the be-api-contract-guard skills-lock hash (my 422 edit) → pnpm agent-os:lock, both green on rerun; 4 skipped: property + contract (picked per row instead), 2 dependency audits (no dependency change; network, rule 4)
+- 23:00:31 — Step 17 current: Static checks (ci:quality steps)
+- 23:00:31 — Step 16 done: Leftover tests — 11 picked, all 'mentions' only; ran the 10 unit + global ones anyway (rule text changed, 50 tests, cheap): 10 passed; the 1 e2e mention skipped
+- 23:00:04 — Step 16 current: Leftover tests
+- 23:00:03 — Step 15 done: All rows done · re-read the trial plan — re-read; all rows done and merged
+- 23:00:03 — Step 15 current: All rows done · re-read the trial plan
+- 23:00:03 — Step 14 done: Run the rows (related tests only) — R1–R6 built, merged and committed (last: b8b2077 records)
 - 22:59:29 — Records: AS-BUILT.md (R1–R6, verification, 4 Standing deviations), pending-and-deferred.md (Q1–Q4, S1–S4, F1–F9, W1–W4); the preview 422 exception written into CLAUDE.md, the api-contract skill and rule.
 - 22:58:04 — R5 committed e1e0c20: 426 test files passed, 0 failed, 3 chaos not run (Toxiproxy off). All 23 pre-commit steps green. Package versions still match the lockfile.
 - 22:02:34 — R3 done: a7949ba, 287 test files ran, 286 passed (the older Stripe contract fault). Checked: commit, packages still the lockfile ones, casing of billing_cycle. R5 (last seen) starts in lane A.

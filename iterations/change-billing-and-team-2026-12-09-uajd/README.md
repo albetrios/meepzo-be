@@ -9,7 +9,7 @@
 | Opened | 2026-12-09 |
 | Branch | feat/billing-and-team |
 | Baseline | none |
-| Status | approved |
+| Status | implementing |
 | Summary | Prices per currency (INR in India, USD elsewhere), the monthly ↔ yearly switch with a price preview, and team fixes (own role, last seen, the lapsed-plan read-only flag in production) |
 | Drop placed | 2026-12-09 |
 | Drop source | /tmp/claude-0/s/976875065718/scratchpad/b4-drop |
@@ -22,3 +22,4 @@
 
 - 2026-12-09 · planning → ready-for-approval · — · Claude
 - 2026-12-09 · ready-for-approval → approved · — · Claude
+- 2026-12-09 · approved → implementing · — · Claude

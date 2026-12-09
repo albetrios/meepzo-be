@@ -1,9 +1,9 @@
 # Trial progress — change-billing-and-team-2026-12-09-uajd
 
-Updated 16:34:24 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
+Updated 18:59:59 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-limits (B1, frozen)`) · Live page: the "B4 iteration progress" artifact.
 
-**Now:** step 12 — Step 9: writing the route review for all six sub-domains at once (plans/routes-final.md).  
-**Next:** Step 10: KICKOFF.md, requirements, stories, acceptance and the execution plan table.
+**Now:** step 14 — Step 14: R1 is done and checked (typecheck, lint, migration read, smoke failure traced to the old test setup). Now merging lane B (R4 + R6) into lane A.  
+**Next:** After the merge tests: R2 (workspace currency) in lane A.
 
 ## Flow
 
@@ -21,8 +21,8 @@ Updated 16:34:24 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 | 10 | Planning | KICKOFF.md + requirements + stories + execution table | done |  | 16:33:47 | KICKOFF.md (ROUTE R1–R6 + execution table), 9 requirement files, 5 stories, acceptance AC-1…AC-12 |
 | 11 | Planning | Self-check → ready-for-approval | done | 16:33:47 | 16:34:23 | self-check: 3 fixes (status codes out of acceptance/decisions, 2 unused requirement ids, T7 trial row for code paths) → ready-for-approval |
 | 12 | Planning | Approval → approved | done | 16:34:23 | 16:34:24 | approved under your /goal (D16): 2 lanes, local commits only |
-| 13 | Build | Kick off → implementing | waiting |  |  |  |
-| 14 | Build | Run the rows (related tests only) | waiting |  |  |  |
+| 13 | Build | Kick off → implementing | done |  | 16:36:00 | gate passed → implementing; lane B = worktree ../meepzo-be-lane-b (lane/b-team), own test DB suffix meepzo_be_lane_b + Redis DB 1; its own local env file scaffolded by setup:local --only-env (copying lane A's was blocked by the secrets guard — as it should be) |
+| 14 | Build | Run the rows (related tests only) | current | 16:36:00 |  |  |
 | 15 | End | All rows done · re-read the trial plan | waiting |  |  |  |
 | 16 | End | Leftover tests | waiting |  |  |  |
 | 17 | End | Static checks (ci:quality steps) | waiting |  |  |  |
@@ -41,12 +41,12 @@ Updated 16:34:24 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 
 | Row | Work | Lane | Status | Depends on | Confidence | Test minutes |
 | --- | --- | --- | --- | --- | --- | --- |
-| R1 | Plan prices: new price table + every price read through it | A | ready | none |  |  |
+| R1 | Plan prices: new price table + every price read through it | A | done | none |  | 72 |
 | R2 | Workspace currency INR/USD, set at creation; subscribe in it | A | waiting | R1 |  |  |
 | R3 | Interval switch + preview route | A | waiting | R2 |  |  |
-| R4 | Own role refused (owner exempt) | B | ready | none |  |  |
+| R4 | Own role refused (owner exempt) | B | done | none | 90 | 7 |
 | R5 | Last seen: written on refresh, shown on members | A | waiting | R3 (lane A order), R4 (shared files) |  |  |
-| R6 | Read-only flag in production: runbook + owner step | B | waiting | R4 (lane B order) |  |  |
+| R6 | Read-only flag in production: runbook + owner step | B | done | R4 (lane B order) | 95 | 0 |
 
 ## Decisions taken under the /goal (no stop)
 
@@ -60,9 +60,16 @@ Updated 16:34:24 IST · Branch `feat/billing-and-team` (from `feat/flowdm-no-lim
 - **D11** — Own role: refused only when your own role list really changes; the owner is exempt; 403 own_role_fixed.
 - **D12** — Last seen: the user’s activity time, written on sign-in refresh at most every 5 minutes, shown on each member.
 - **D13** — Read-only flag: production value set via the hosted environment — an outside write, prepared and left for your yes at the end.
+- **R1-a** — Smoke billing test fails in the smoke login's Redis call ("Stream isn't writeable"). It fails the same without R1 and in the auth smoke test: an older test-setup fault, not this iteration. Logged in pending-and-deferred.
+- **R1-b** — Before the deploy: every hosted billing.plans row for Creator and Studio must be USD, else the R1 migration stops on the plan + INR unique index. Added to pending-and-deferred as a pre-deploy check.
 
 ## Log (newest first)
 
+- 18:59:46 — R1 done: 19f8dac, 599 test files ran, 598 passed; the 1 smoke failure also fails without R1 (old test-setup fault). I checked typecheck, lint and the migration myself.
+- 17:19:15 — Tests section added to the page: per row, what the selector picked, what the trial rule kept and skipped, and how many ran and passed (from the builder logs)
+- 16:54:59 — Lane B done: R4 own role (f8be206, 51 test files green, 151 skipped) and R6 read-only docs (512212c). Checked by me; merge into lane A waits for R1 to finish.
+- 16:36:00 — Step 14 current: Run the rows (related tests only)
+- 16:36:00 — Step 13 done: Kick off → implementing — gate passed → implementing; lane B = worktree ../meepzo-be-lane-b (lane/b-team), own test DB suffix meepzo_be_lane_b + Redis DB 1; its own local env file scaffolded by setup:local --only-env (copying lane A's was blocked by the secrets guard — as it should be)
 - 16:34:24 — Step 12 done: Approval → approved — approved under your /goal (D16): 2 lanes, local commits only
 - 16:34:23 — Step 12 current: Approval → approved
 - 16:34:23 — Step 11 done: Self-check → ready-for-approval — self-check: 3 fixes (status codes out of acceptance/decisions, 2 unused requirement ids, T7 trial row for code paths) → ready-for-approval

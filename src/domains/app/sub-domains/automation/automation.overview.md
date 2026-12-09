@@ -110,6 +110,21 @@ the read job at R41); the automation object shows the open one as `open_backfill
   the first post published after it; a save may not change a linked one's target.
 - **The delete (AU16, P11):** an optional reason; the open runs are cancelled in the same commit; the
   contacts it collected stay; the purge sets the two contact keys null.
+- **The restore (change-automation-lifecycle AL3):** a deleted automation comes back until the purge — a
+  draft stays a draft, anything else comes back `paused` (never `live`; go-live reruns every check); a
+  link name taken meanwhile gets a free one and the warning `ref_code_changed`; the runs the delete
+  cancelled stay cancelled; it clears the 10-second lock so "undo, then go live" works at once.
+- **The 10-second lock (AL4):** a real status change stamps `state_changed_at` on the database clock;
+  go-live and live → paused inside 10 s answer `409 automation_recently_changed` with
+  `retry_after_seconds` and `Retry-After` — two tabs or a double tap never flip it twice.
+- **Reply like a person (AL7, AL10):** with at least 3 public reply lines at go-live, it skips 20 % of
+  public replies at random (`AUTOMATION_PUBLIC_REPLY_CHANCE_PERCENT` = 80) and paces the rest — one box
+  of 3600 ÷ `public_reply_hour_limit` (10, 20, 30, 60, 100; empty = 60) per automation, `0` = "no cap"
+  (no box, only the account's 20-second gap).
+- **Tags (AL8):** every save cleans `steps.tags.list` — trimmed, inner spaces collapsed, a case-only
+  repeat dropped (the first spelling kept) — and writes `steps.tags.when` (`sent`, the only value); an
+  automation saved before is answered `sent` (`automation-tags.util.ts`).
+- **The duplicate (AU15, AL9):** an optional `public_reply_texts` replaces the copied lines.
 
 ## Lifecycle
 
@@ -154,4 +169,6 @@ once ROUTE row R40 wires it.
 allows, statuses, the limits of 4.A.3 (`AUTOMATION_*_MAX_*`, full names — P6), `AUTOMATION_COUNT_SLOTS`
 (16), `AUTOMATION_LAST_TRIGGERED_UPDATE_SECONDS` (60), the sorts; the shared matcher's
 `AUTOMATION_KEYWORD_CLOSE_MATCH_MIN_LETTERS` (5) in `automation-run/automation-run-matching.util.ts`;
-`RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST`.
+`RESOURCE_QUOTA_LOCK_NAMESPACE.AUTOMATION_NEXT_POST`; change-automation-lifecycle's
+`AUTOMATION_STATE_CHANGE_COOLDOWN_SECONDS` (10), `AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT` (10),
+`AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP` (0) and `AUTOMATION_TAGS_WHEN_VALUES` / `_DEFAULT` (`sent`).

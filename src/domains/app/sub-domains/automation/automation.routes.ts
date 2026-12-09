@@ -10,6 +10,7 @@ import {
   automationIdParamsDto,
   createAutomationDto,
   deleteAutomationQueryDto,
+  duplicateAutomationBodyDto,
   emptyAutomationActionDto,
   keywordTestAutomationDto,
   listAutomationsQueryDto,
@@ -211,10 +212,10 @@ export function automationRoutes({
         schema: {
           summary: 'Duplicate an automation',
           description:
-            "Copies an automation of any status as a draft named '<name> (copy)' on the same account: its settings and steps (files by the same uploads); counters, reply pacing, past-comment reads, the automatic stop and the next-post link are not copied, and a link automation gets a new free link name. Strictly empty body. Team organizations only. Requires X-Idempotency-Key and AUTOMATION_CREATE permission.",
+            "Copies an automation of any status as a draft named '<name> (copy)' on the same account: its settings and steps (files by the same uploads); counters, reply pacing, past-comment reads, the automatic stop and the next-post link are not copied, and a link automation gets a new free link name. An optional public_reply_texts (the save's rules: at most the line count, each 1 to the line length) replaces the copied public reply lines; without it they are copied as they are. 400 on any other field or a line breaking those rules. Team organizations only. Requires X-Idempotency-Key and AUTOMATION_CREATE permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
-          body: emptyAutomationActionDto,
+          body: duplicateAutomationBodyDto,
         },
       },
       controller.duplicateAutomation,

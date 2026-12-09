@@ -24,6 +24,7 @@ import type { AutomationWarning } from './automation.types.js';
 import {
   validateCreateAutomation,
   validateDeleteAutomationQuery,
+  validateDuplicateAutomation,
   validateEmptyAutomationAction,
   validateKeywordTestAutomation,
   validateListAutomationsQuery,
@@ -260,11 +261,12 @@ function createAutomationActionHandlers({
       request: FastifyRequest<{ Params: { automation_id: string } }>,
       _reply: FastifyReply,
     ) => {
-      validateEmptyAutomationAction(request.body);
+      const { publicReplyTexts } = validateDuplicateAutomation(request.body);
       const sourcePublicId = readAutomationPublicId(request);
       const automation = await service.duplicateAutomation({
         scope: requireOrganizationScope(request),
         automationPublicId: sourcePublicId,
+        publicReplyTexts,
         actingUserPublicId: getActingUserPublicId(requirePrincipal(request)),
       });
       await recordAutomationAudit({

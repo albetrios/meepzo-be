@@ -72,6 +72,7 @@ import type { AutomationReplyStateService } from './automation-reply-state.servi
 import { serializeAutomation, serializeAutomationListRow } from './automation.serializer.js';
 import type {
   AutomationActionInput,
+  AutomationDuplicateInput,
   AutomationCreateInput,
   AutomationDeleteInput,
   AutomationDeleteResult,
@@ -1097,7 +1098,7 @@ export class AutomationService {
    * Duplicates an automation as a draft (route 34, AU15): "<name> (copy)" (cut to 255) on the same
    * account, `steps` and settings copied (files by the same upload ids); counters, reply state,
    * backfills, the stop, the next-post state and the cancel cut-off not copied; a `ref_link` one gets
-   * a new free `ref_code`. From any status.
+   * a new free `ref_code`. From any status. Sent `public_reply_texts` replace the copied lines (AL9).
    *
    * @remarks
    * Algorithm: one unit — the team check, the source read, the insert. Failure modes: `404`. Side
@@ -1107,7 +1108,8 @@ export class AutomationService {
     scope,
     automationPublicId,
     actingUserPublicId,
-  }: AutomationActionInput): Promise<AutomationOutput> {
+    publicReplyTexts,
+  }: AutomationDuplicateInput): Promise<AutomationOutput> {
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -1123,6 +1125,8 @@ export class AutomationService {
         const fields = toWritableFields(source);
         const suffixRoom = AUTOMATION_NAME_MAX_LENGTH - AUTOMATION_DUPLICATE_NAME_SUFFIX.length;
         fields.name = `${source.name.slice(0, suffixRoom)}${AUTOMATION_DUPLICATE_NAME_SUFFIX}`;
+        // The new lines, when sent, replace the copied ones (AL9, L-D9).
+        if (publicReplyTexts !== undefined) fields.public_reply_texts = publicReplyTexts;
         if (fields.target_scope === 'next') {
           fields.target_starts_at = null;
           fields.target_ends_at = null;

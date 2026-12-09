@@ -39,6 +39,7 @@ import {
 import {
   createAutomationDto,
   deleteAutomationQueryDto,
+  duplicateAutomationBodyDto,
   emptyAutomationActionDto,
   keywordTestAutomationDto,
   listAutomationsQueryDto,
@@ -171,7 +172,22 @@ export function validateDeleteAutomationQuery(data: unknown): AutomationDeleteRe
 }
 
 /**
- * Checks the strictly empty body of routes 32 and 34 (4.A.8).
+ * Parses route 34's body (AL9, L-D9): the optional `public_reply_texts` that replace the copied
+ * lines — `undefined` when absent (copy them as they are).
+ *
+ * @remarks
+ * Failure modes: `ValidationError` (`400`) on an unknown field or a line breaking the save's rules
+ * (count, length). An absent body is an empty one.
+ */
+export function validateDuplicateAutomation(data: unknown): { publicReplyTexts?: string[] } {
+  const parsed = parseWithSchema({ schema: duplicateAutomationBodyDto, data: data ?? {} });
+  return parsed?.public_reply_texts === undefined
+    ? {}
+    : { publicReplyTexts: parsed.public_reply_texts };
+}
+
+/**
+ * Checks the strictly empty body of route 32 and the failed messages' retry (4.A.8).
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on any field. An absent body is an empty one.

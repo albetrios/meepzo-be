@@ -17,7 +17,7 @@ and `docs/routes.txt` is the built truth.
 | RC-4 | NEW | POST | `/api/v1/app/automations/{automation_id}/restore` | automation · delete | restore a deleted automation | BRIEF.md:8, :48 | R5: `POST /api/v1/app/automations/:automation_id/restore` · 200 · req · team · `automation:delete` |
 | RC-5 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/go-live` | automation · update | go live / resume | BRIEF.md:12, :14 | R2: sets `published_at`; R3: the clash warning; R4: `409 automation_recently_changed` within 10 s |
 | RC-6 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/pause` | automation · update | pause | BRIEF.md:12 | R4: `409 automation_recently_changed` within 10 s of the last status change (live → paused only) |
-| RC-7 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/duplicate` | automation · create | duplicate | BRIEF.md:25 | — |
+| RC-7 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/duplicate` | automation · create | duplicate | BRIEF.md:25 | R8: body `duplicateAutomationBodyDto` — optional `public_reply_texts` |
 | RC-8 | CHANGED | POST | `/api/v1/app/automations/{automation_id}/keyword-test` | automation · read | test a keyword | BRIEF.md:14 (L-D21) | R2: newest `published_at` first |
 
 The read routes (`GET /app/automations`, `GET /app/automations/{automation_id}`) gain the read-only `published_at`

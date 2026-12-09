@@ -1054,6 +1054,44 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       const withoutKey = await action({ automationPublicId: source, name: 'duplicate' });
       expect(withoutKey.statusCode).toBe(422);
     });
+
+    it('replaces the copied public reply lines with the ones sent, and refuses any other field (AL9, AC-11)', async () => {
+      const source = await createDraft({
+        trigger_type: 'comment',
+        name: 'Lines',
+        public_reply_texts: ['Sent you a DM', 'Check your inbox'],
+      });
+      const copied = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        idempotencyKey: randomUUID(),
+      });
+      expect(dataOf(copied)).toMatchObject({
+        public_reply_texts: ['Sent you a DM', 'Check your inbox'],
+      });
+      const replaced = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['  New line  '] },
+        idempotencyKey: randomUUID(),
+      });
+      expect(replaced.statusCode).toBe(200);
+      expect(dataOf(replaced)).toMatchObject({ public_reply_texts: ['New line'] });
+      const refused = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { name: 'Other' },
+        idempotencyKey: randomUUID(),
+      });
+      expect(refused.statusCode).toBe(400);
+      const emptyLine = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: [''] },
+        idempotencyKey: randomUUID(),
+      });
+      expect(emptyLine.statusCode).toBe(400);
+    });
   });
 
   describe('route 31 — delete (AU16, P11, AC-6.18)', () => {

@@ -50,6 +50,11 @@ const stepsSchema = automationStepsSchema.refine(
   { message: 'errors:validation.automationStepsTooLarge' },
 );
 
+/** `public_reply_texts` — the public reply lines: 1–the max characters each, at most the max count. */
+const publicReplyTextsSchema = z
+  .array(trimmedStringMinMax({ min: 1, max: AUTOMATION_PUBLIC_REPLY_TEXT_MAX_LENGTH }))
+  .max(AUTOMATION_PUBLIC_REPLY_TEXTS_MAX_COUNT);
+
 /**
  * Every field a person writes on an automation (routes 28 and 30, routes-final § 4.A.8), each
  * optional here, at the every-save level (AU9): value lists, lengths, counts, ranges. Never
@@ -87,9 +92,7 @@ const automationWritableShape = {
     }),
   default_reply_mode: z.enum(AUTOMATION_DEFAULT_REPLY_MODES).nullable(),
   is_public_reply_enabled: z.boolean(),
-  public_reply_texts: z
-    .array(trimmedStringMinMax({ min: 1, max: AUTOMATION_PUBLIC_REPLY_TEXT_MAX_LENGTH }))
-    .max(AUTOMATION_PUBLIC_REPLY_TEXTS_MAX_COUNT),
+  public_reply_texts: publicReplyTextsSchema,
   is_public_reply_mention_enabled: z.boolean(),
   is_reply_like_person_enabled: z.boolean(),
   public_reply_hour_limit: z
@@ -167,8 +170,18 @@ export const deleteAutomationQueryDto = recordDeleteQuerySchemaOf({
   isReasonOptional: true,
 });
 
-/** Body of routes 32 and 34 (go live, duplicate): strictly empty (4.A.8). */
+/** Body of route 32 (go live) and the failed messages' retry: strictly empty (4.A.8). */
 export const emptyAutomationActionDto = z.object({}).strict().nullish();
+
+/**
+ * Body of `POST /app/automations/{automation_id}/duplicate` (route 34; change-automation-lifecycle
+ * AL9, L-D9): optional `public_reply_texts` — the save's rules — replacing the copied lines; empty or
+ * absent copies everything as it is. Strict.
+ */
+export const duplicateAutomationBodyDto = z
+  .object({ public_reply_texts: publicReplyTextsSchema.optional() })
+  .strict()
+  .nullish();
 
 /** Body of `POST /app/automations/{automation_id}/pause` (route 33, AU14): `mode` keep or cancel. */
 export const pauseAutomationDto = z.object({ mode: z.enum(AUTOMATION_PAUSE_MODES) }).strict();

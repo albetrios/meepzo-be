@@ -269,6 +269,15 @@ export interface AutomationActionInput extends AutomationGetInput {
 }
 
 /**
+ * Route 34's input (change-automation-lifecycle AL9): the action's, plus the optional public reply
+ * lines that replace the copied ones.
+ */
+export interface AutomationDuplicateInput extends AutomationActionInput {
+  /** Absent: the source's lines are copied as they are. */
+  publicReplyTexts?: string[] | undefined;
+}
+
+/**
  * Route 32's input: the action's, plus the plan guard's entitlement snapshot (change-plan-gates
  * RG5, P24) — go-live's month and feature checks read the plan from it, not again.
  */

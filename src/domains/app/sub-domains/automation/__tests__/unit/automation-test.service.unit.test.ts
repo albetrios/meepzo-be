@@ -404,3 +404,102 @@ describe('AutomationTestService.testAutomationKeyword (route 35) — a stored co
     ).rejects.toMatchObject({ reason: 'contact_not_found' });
   });
 });
+
+describe('AutomationTestService — the active window and the draft test (feat-automation-triggers AT5, AT11)', () => {
+  const NOW = new Date('2026-12-09T12:00:00.000Z');
+
+  it('stops a live automation outside its window at live (outside_window), and skips such live ones as first', async () => {
+    const upcoming = automationRow({
+      active_starts_at: new Date('2026-12-10T00:00:00.000Z'),
+      active_ends_at: null,
+    } as Partial<AutomationWithAccountRow>);
+    const ended = automationRow({
+      id: 3,
+      public_id: 'aut_ended000000000000000',
+      active_starts_at: null,
+      active_ends_at: new Date('2026-12-09T11:00:00.000Z'),
+    } as Partial<AutomationWithAccountRow>);
+    const { service } = setup({ stored: upcoming, liveOfAccount: [ended, upcoming] });
+
+    const result = await service.testAutomationKeyword({ ...input(), now: NOW });
+    expect(result).toMatchObject({
+      is_match: false,
+      reason: 'outside_window',
+      // The ended one is outside its window too, so nothing answers first.
+      first_answering_automation: null,
+      would_start: false,
+    });
+    expect(result.steps[0]).toEqual({ step: 'live', state: 'stopped', reason: 'outside_window' });
+  });
+
+  function draftInput(overrides: Record<string, unknown> = {}) {
+    return {
+      scope,
+      channelAccountPublicId: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+      triggerType: 'comment' as const,
+      keywords: ['guide'],
+      keywordMatch: 'contains' as const,
+      text: 'send me the guide',
+      source: undefined,
+      now: NOW,
+      ...overrides,
+    };
+  }
+
+  it('matches a keyword draft first: a saved draft would be the newest', async () => {
+    const { service } = setup({ liveOfAccount: [automationRow()] });
+
+    const result = await service.testDraftKeyword(draftInput());
+    expect(result).toMatchObject({
+      is_match: true,
+      matched_keyword: 'guide',
+      first_answering_automation: null,
+      reason: null,
+      would_start: true,
+    });
+    expect(shapeOf(result.steps)).toEqual([
+      ['live', 'not_checked', 'draft_not_saved'],
+      ['matched', 'passed', null],
+      ['allowed', 'not_checked', 'draft_not_saved'],
+      ['started', 'not_checked', 'draft_not_saved'],
+    ]);
+  });
+
+  it('lets a live keyword automation answer before an `any` draft (T-D9)', async () => {
+    const { service } = setup({ liveOfAccount: [automationRow()] });
+
+    const result = await service.testDraftKeyword(
+      draftInput({ keywords: [], keywordMatch: 'any' }),
+    );
+    expect(result).toMatchObject({
+      is_match: false,
+      matched_keyword: null,
+      first_answering_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Guide' },
+      reason: 'other_answers_first',
+    });
+  });
+
+  it('reads the mode: `exact` needs the whole text', async () => {
+    const { service } = setup();
+
+    await expect(
+      service.testDraftKeyword(draftInput({ keywordMatch: 'exact', text: 'the guide' })),
+    ).resolves.toMatchObject({ is_match: false, reason: 'no_keyword' });
+    await expect(
+      service.testDraftKeyword(draftInput({ keywordMatch: 'exact', text: ' Guide! ' })),
+    ).resolves.toMatchObject({ is_match: true, match_kind: 'exact' });
+  });
+
+  it("answers a field error for an account that is not the organization's", async () => {
+    const { service } = setup();
+    (
+      service as unknown as {
+        dependencies: { channelAccountService: { readAutomationRunAccount: () => unknown } };
+      }
+    ).dependencies.channelAccountService.readAutomationRunAccount = vi.fn(async () => null);
+
+    await expect(service.testDraftKeyword(draftInput())).rejects.toMatchObject({
+      statusCode: 400,
+    });
+  });
+});

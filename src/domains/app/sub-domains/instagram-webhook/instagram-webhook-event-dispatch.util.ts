@@ -12,6 +12,7 @@ import {
 import type { InstagramWebhookEventKind } from './instagram-webhook-event/instagram-webhook-event.constants.js';
 import {
   INSTAGRAM_SHARED_POST_ATTACHMENT_TYPES,
+  INSTAGRAM_STORY_SHARE_ATTACHMENT_TYPES,
   readInstagramWebhookCommentId,
   readInstagramWebhookUserId,
 } from './instagram-webhook-event-classifier.util.js';
@@ -70,6 +71,11 @@ interface CommentDispatchFields {
   parentCommentId: string | null;
   /** `media.ad_id` — the ad the commented post belongs to (an ad comment); `null` otherwise. */
   adId: string | null;
+  /**
+   * `media.original_media_id` — a boosted post's own id on its ad's comment (feat-automation-triggers
+   * AT8; Facebook Login for Business only); `null` otherwise.
+   */
+  originalMediaId: string | null;
   text: string | null;
 }
 
@@ -107,6 +113,11 @@ export type InstagramWebhookEventDispatch =
       storyId: string | null;
       /** The shared post, when Meta named it. */
       sharedMediaId: string | null;
+      /**
+       * A plain `message` whose attachment shares a story (`story` / `ig_story`) — offered to
+       * story-repost automations first (feat-automation-triggers AT10, T-D20, T-D21).
+       */
+      isStoryShare: boolean;
     }
   | {
       inboundKind: 'postback';
@@ -292,6 +303,7 @@ function readComment({
     instagramMediaId: requireInstagramId({ value: media?.id, reason: 'comment_media_missing' }),
     parentCommentId: readInstagramWebhookUserId(value.parent_id),
     adId: readInstagramWebhookUserId(media?.ad_id),
+    originalMediaId: readInstagramWebhookUserId(media?.original_media_id),
     text: readText(value.text),
   };
 }
@@ -358,6 +370,13 @@ function readMessage({
       inboundKind === 'shared_post'
         ? readAttachmentId({ message, types: INSTAGRAM_SHARED_POST_ATTACHMENT_TYPES })
         : null,
+    isStoryShare:
+      inboundKind === 'message' &&
+      readAttachments(message).some(
+        (attachment) =>
+          typeof attachment.type === 'string' &&
+          INSTAGRAM_STORY_SHARE_ATTACHMENT_TYPES.includes(attachment.type),
+      ),
   };
 }
 

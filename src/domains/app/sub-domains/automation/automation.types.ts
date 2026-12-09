@@ -8,6 +8,7 @@ import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/c
 import type {
   AutomationAlsoStartFrom,
   AutomationDefaultReplyMode,
+  AutomationKeywordMatchMode,
   AutomationMentionSource,
   AutomationKeywordTestSource,
   AutomationNextPostStatus,
@@ -16,6 +17,7 @@ import type {
   AutomationStatus,
   AutomationTargetScope,
   AutomationTriggerType,
+  AutomationWindowState,
 } from './automation.constants.js';
 import type { AutomationSteps } from './automation-steps.dto.js';
 
@@ -35,6 +37,11 @@ export interface AutomationWritableFields {
   target_starts_at: Date | null;
   target_ends_at: Date | null;
   keywords: string[];
+  /** How the keywords match (feat-automation-triggers AT4). */
+  keyword_match: AutomationKeywordMatchMode;
+  /** The active window (AT5): runs start from `active_starts_at` and stop at `active_ends_at`. */
+  active_starts_at: Date | null;
+  active_ends_at: Date | null;
   ref_code: string | null;
   starter_questions: string[];
   ad_id: string | null;
@@ -109,6 +116,11 @@ export interface AutomationOutput {
   next_post_status: AutomationNextPostStatus | null;
   next_post_linked_at: string | null;
   keywords: string[];
+  keyword_match: AutomationKeywordMatchMode;
+  active_starts_at: string | null;
+  active_ends_at: string | null;
+  /** Where now stands against the active window; `null` when neither date is set (AT5). */
+  window_state: AutomationWindowState | null;
   ref_code: string | null;
   /** `https://ig.me/m/<username>?ref=<ref_code>` for a `ref_link` with both known; else `null`. */
   link_url: string | null;
@@ -157,6 +169,10 @@ export interface AutomationListRowOutput {
   name: string;
   status: AutomationStatus;
   trigger_type: AutomationTriggerType;
+  keyword_match: AutomationKeywordMatchMode;
+  active_starts_at: string | null;
+  active_ends_at: string | null;
+  window_state: AutomationWindowState | null;
   stopped_reason: string | null;
   /** Its health (feat-automation-health § 2.6) — all `null` while not live. */
   health: AutomationHealthSummaryOutput;
@@ -318,13 +334,25 @@ export interface AutomationTestStep {
   reason: string | null;
 }
 
+/** Route 8's parsed body (feat-automation-triggers AT11): an unsaved draft's trigger fields and a text. */
+export interface AutomationDraftKeywordTestInput {
+  /** `cha_…` — the caller organization's account the draft would go live on. */
+  channelAccountPublicId: string;
+  triggerType: AutomationTriggerType;
+  keywords: string[];
+  keywordMatch: AutomationKeywordMatchMode;
+  text: string;
+  source: AutomationKeywordTestSource | undefined;
+}
+
 /** Route 35's answer — the Keyword test result (4.A.6), with feat-never-silent's steps (AT1). */
 export interface AutomationKeywordTestOutput {
   is_match: boolean;
   matched_keyword: string | null;
   match_kind: 'exact' | 'close' | null;
   first_answering_automation: { id: string; name: string } | null;
-  reason: 'no_keyword' | 'not_live' | 'other_answers_first' | null;
+  /** `outside_window` — live, but its active window does not hold now (feat-automation-triggers AT5). */
+  reason: 'no_keyword' | 'not_live' | 'outside_window' | 'other_answers_first' | null;
   /** No step stopped: a run would start (sending still depends on Meta, her window and pacing). */
   would_start: boolean;
   steps: AutomationTestStep[];
@@ -388,6 +416,20 @@ export interface AutomationMonthLimitPort {
     /** `YYYY-MM-DD` — the next 1st, or the billing period's end with `BILLING_PERIOD_COUNTERS_ENABLED`. */
     resetsOn: string;
   } | null>;
+}
+
+/**
+ * A stored post's publish time (feat-automation-triggers AT7, T-D18): `from_post` stores the picked
+ * post's time on save — the channel's own stored posts, never a provider call.
+ */
+export interface AutomationStoredPostPort {
+  readStoredPostPublishedAt(input: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    channelAccountId: number;
+    /** The provider's post id the automation targets. */
+    mediaId: string;
+  }): Promise<Date | null>;
 }
 
 /** The usable-file read at go-live (check 15, D58) — the upload domain's `findUsableMessageFile` (R12). */

@@ -26,6 +26,7 @@ import {
   validateDeleteAutomationQuery,
   validateDuplicateAutomation,
   validateEmptyAutomationAction,
+  validateDraftKeywordTest,
   validateKeywordTestAutomation,
   validateListAutomationsQuery,
   validatePauseAutomation,
@@ -317,6 +318,14 @@ function createAutomationActionHandlers({
       const result = await testService.testAutomationKeyword({
         scope: requireOrganizationScope(request),
         automationPublicId: readAutomationPublicId(request),
+        ...body,
+      });
+      return successResponse({ data: result, request_id: getRequestIdentifier(request) });
+    },
+    testDraftKeyword: async (request: FastifyRequest, _reply: FastifyReply) => {
+      const body = validateDraftKeywordTest(request.body);
+      const result = await testService.testDraftKeyword({
+        scope: requireOrganizationScope(request),
         ...body,
       });
       return successResponse({ data: result, request_id: getRequestIdentifier(request) });

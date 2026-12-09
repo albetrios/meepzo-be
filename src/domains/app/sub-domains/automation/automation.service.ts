@@ -66,7 +66,11 @@ import type {
   AutomationWithAccountRow,
 } from './automation.repository.js';
 import type { AutomationCountService } from './automation-count.service.js';
-import { byNewest } from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
+import {
+  byKeywordThenNewest,
+  effectiveAutomationKeywordMatch,
+  isKeywordSpecific,
+} from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
 import type { AutomationOpenBackfillReader } from './automation-backfill/automation-backfill.types.js';
 import type { AutomationReplyStateService } from './automation-reply-state.service.js';
 import { serializeAutomation, serializeAutomationListRow } from './automation.serializer.js';
@@ -82,6 +86,7 @@ import type {
   AutomationListInput,
   AutomationMessageFilePort,
   AutomationMonthLimitPort,
+  AutomationStoredPostPort,
   AutomationOpenRunCancelStep,
   AutomationOutput,
   AutomationPageOutput,
@@ -141,6 +146,8 @@ export interface AutomationServicePorts {
   sendingPorts?: ChannelSendingPorts | undefined;
   /** The automation's open past-comments read on its object (`open_backfill`, 4.C — R15). */
   openBackfills?: AutomationOpenBackfillReader | undefined;
+  /** `from_post`'s picked-post time on save (feat-automation-triggers AT7) — the channel's stored posts. */
+  storedPosts?: AutomationStoredPostPort | undefined;
 }
 
 /**
@@ -211,6 +218,13 @@ function toWritableFields(row: AutomationRow): AutomationWritableFields {
     target_starts_at: row.target_starts_at,
     target_ends_at: row.target_ends_at,
     keywords: [...row.keywords],
+    keyword_match: effectiveAutomationKeywordMatch({
+      triggerType: row.trigger_type,
+      keywords: row.keywords,
+      keywordMatch: row.keyword_match,
+    }),
+    active_starts_at: row.active_starts_at,
+    active_ends_at: row.active_ends_at,
     ref_code: row.ref_code,
     starter_questions: [...row.starter_questions],
     ad_id: row.ad_id,
@@ -500,9 +514,14 @@ export class AutomationService {
           );
         }
         const entitlement = await this.readEntitlement({ scope });
-        const fields = mergeAutomationForCreate({
-          changes,
-          isReplyLikePersonDefault: can({ snapshot: entitlement, key: 'reply_like_person' }),
+        const fields = await this.withFromPostTarget({
+          scope,
+          organizationId: organization.id,
+          channelAccountId: account.id,
+          merged: mergeAutomationForCreate({
+            changes,
+            isReplyLikePersonDefault: can({ snapshot: entitlement, key: 'reply_like_person' }),
+          }),
         });
         fields.ref_code = await this.resolveRefCode({
           organizationId: organization.id,
@@ -590,9 +609,14 @@ export class AutomationService {
           });
         }
         this.assertNextPostLinkUnchanged({ stored, changes });
-        const merged = this.withNextPostTarget({
-          stored,
-          merged: mergeAutomationForUpdate({ stored: storedFields, changes }),
+        const merged = await this.withFromPostTarget({
+          scope,
+          organizationId: organization.id,
+          channelAccountId: stored.channel_account_id,
+          merged: this.withNextPostTarget({
+            stored,
+            merged: mergeAutomationForUpdate({ stored: storedFields, changes }),
+          }),
         });
         const isActive = stored.status !== 'draft';
         // One plan read for the save (change-plan-gates P24): the PRO-part check and the answer.
@@ -1325,7 +1349,10 @@ export class AutomationService {
   }): Promise<AutomationRow[]> {
     const candidates = await withAppDatabaseContext({
       scope,
-      callback: () => this.automationRepository.listRunCandidates(channelAccount),
+      // Only the ones whose active window holds now (feat-automation-triggers AT5): an upcoming one is
+      // watched once it starts, an ended one never again.
+      callback: () =>
+        this.automationRepository.listRunCandidates({ ...channelAccount, at: new Date() }),
     });
     return candidates.filter(
       (candidate) =>
@@ -1861,6 +1888,41 @@ export class AutomationService {
    * The `next` target as the server keeps it (AU20): the go-live time and, once linked, the post; a
    * scope that leaves `next` keeps the client's target.
    */
+  /**
+   * `from_post` (feat-automation-triggers AT7, T-D18): the picked post's stored publish time into
+   * `target_starts_at` on every save (read-only — the body's value never wins), no end, no story; a
+   * post not stored leaves it empty, which go-live answers `target_post_not_found`.
+   */
+  private async withFromPostTarget({
+    scope,
+    organizationId,
+    channelAccountId,
+    merged,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    organizationId: number;
+    channelAccountId: number;
+    merged: AutomationWritableFields;
+  }): Promise<AutomationWritableFields> {
+    if (merged.target_scope !== 'from_post') return merged;
+    const mediaId = merged.target_instagram_media_id;
+    const publishedAt =
+      mediaId === null
+        ? null
+        : ((await this.ports.storedPosts?.readStoredPostPublishedAt({
+            scope,
+            organizationId,
+            channelAccountId,
+            mediaId,
+          })) ?? null);
+    return {
+      ...merged,
+      target_starts_at: publishedAt,
+      target_ends_at: null,
+      target_instagram_story_id: null,
+    };
+  }
+
   private withNextPostTarget({
     stored,
     merged,
@@ -1937,9 +1999,9 @@ export class AutomationService {
 
   /**
    * The shared-keyword warnings of a live save or go-live (D39) — never a refusal. Only other live
-   * automations of the same way to start count; an empty list ("any", where the matcher takes it)
-   * clashes with every one of them; each warning names the one that answers — the newest go-live
-   * (change-automation-lifecycle AL6, AL5).
+   * automations of the same way to start count; `any` (or an empty list where the matcher takes it)
+   * clashes with every one of them, both ways (feat-automation-triggers AT9); each warning names the
+   * one that answers — keyword-matched before `any` (T-D9), then the newest go-live (AL6, AL5).
    */
   private async listKeywordWarnings({
     automation,
@@ -1952,6 +2014,7 @@ export class AutomationService {
       | 'channel_account_id'
       | 'trigger_type'
       | 'keywords'
+      | 'keyword_match'
       | 'published_at'
     >;
   }): Promise<AutomationWarning[]> {
@@ -1961,6 +2024,11 @@ export class AutomationService {
       excludedAutomationId: automation.id,
       triggerType: automation.trigger_type,
       keywords: automation.keywords,
+      keywordMatch: effectiveAutomationKeywordMatch({
+        triggerType: automation.trigger_type,
+        keywords: automation.keywords,
+        keywordMatch: automation.keyword_match,
+      }),
       isMatchWithoutKeywords: AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES.includes(
         automation.trigger_type as AutomationTriggerType,
       ),
@@ -1968,17 +2036,33 @@ export class AutomationService {
     });
     const own = new Set(automation.keywords);
     return others.map((other) => {
-      const order: Pick<AutomationRow, 'id' | 'published_at'> = automation;
-      const winner = byNewest({ left: order, right: other }) <= 0 ? automation : other;
+      const winner =
+        byKeywordThenNewest<
+          Pick<AutomationRow, 'id' | 'published_at' | 'keywords' | 'keyword_match'>
+        >({
+          left: automation,
+          right: other,
+        }) <= 0
+          ? automation
+          : other;
       const keyword = other.keywords.find((candidate) => own.has(candidate));
+      // One side keyword-matched, the other "any": the keyword one answers first (T-D9).
+      const isKeywordBeforeAny = isKeywordSpecific(automation) !== isKeywordSpecific(other);
+      const messageKey = isKeywordBeforeAny
+        ? 'errors:automationWarnings.keywordSharedWithAny'
+        : keyword === undefined
+          ? 'errors:automationWarnings.keywordSharedWithoutKeyword'
+          : 'errors:automationWarnings.keywordShared';
+      const loser = winner === automation ? other : automation;
       return {
         reason: 'keyword_shared',
         field: 'keywords',
-        messageKey:
-          keyword === undefined
-            ? 'errors:automationWarnings.keywordSharedWithoutKeyword'
-            : 'errors:automationWarnings.keywordShared',
-        messageParams: { keyword: keyword ?? '', name: other.name, winner: winner.name },
+        messageKey,
+        messageParams: {
+          keyword: keyword ?? '',
+          name: isKeywordBeforeAny ? loser.name : other.name,
+          winner: winner.name,
+        },
       };
     });
   }

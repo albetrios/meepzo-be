@@ -75,6 +75,7 @@ describe('readInstagramWebhookEventDispatch', () => {
       instagramMediaId: '17900000000000001',
       parentCommentId: '18000000000000000',
       adId: null,
+      originalMediaId: null,
       text: 'Price please?',
     });
   });
@@ -89,7 +90,23 @@ describe('readInstagramWebhookEventDispatch', () => {
           media: { id: '17900000000000002', ad_id: '23850000000000001' },
         }),
       }),
-    ).toMatchObject({ inboundKind: 'comment', adId: '23850000000000001' });
+    ).toMatchObject({ inboundKind: 'comment', adId: '23850000000000001', originalMediaId: null });
+    // A boosted post's ad comment names the post (feat-automation-triggers AT8, T-D10).
+    expect(
+      readInstagramWebhookEventDispatch({
+        eventKind: 'comment',
+        contactInstagramUserId: SENDER,
+        payload: commentPayload({
+          id: '18000000000000004',
+          media: {
+            id: '17900000000000004',
+            ad_id: '23850000000000001',
+            ad_title: 'Spring sale',
+            original_media_id: '17900000000000001',
+          },
+        }),
+      }),
+    ).toMatchObject({ adId: '23850000000000001', originalMediaId: '17900000000000001' });
     expect(
       readInstagramWebhookEventDispatch({
         eventKind: 'live_comment',
@@ -117,6 +134,7 @@ describe('readInstagramWebhookEventDispatch', () => {
       attachmentEmail: 'other@example.com',
       storyId: null,
       sharedMediaId: null,
+      isStoryShare: false,
     };
     expect(
       readInstagramWebhookEventDispatch({
@@ -183,6 +201,29 @@ describe('readInstagramWebhookEventDispatch', () => {
         }),
       }),
     ).toMatchObject({ inboundKind: 'shared_post', sharedMediaId: '17900000000000009' });
+  });
+
+  it('marks a DM sharing a story (`story` / `ig_story`) a story share — a plain message otherwise (AT10)', () => {
+    for (const type of ['story', 'ig_story']) {
+      expect(
+        readInstagramWebhookEventDispatch({
+          eventKind: 'message',
+          contactInstagramUserId: SENDER,
+          payload: messaging({
+            message: { mid: 'm_5', attachments: [{ type, payload: { url: 'https://x.test/s' } }] },
+          }),
+        }),
+      ).toMatchObject({ inboundKind: 'message', isStoryShare: true, storyId: null });
+    }
+    expect(
+      readInstagramWebhookEventDispatch({
+        eventKind: 'story_mention',
+        contactInstagramUserId: SENDER,
+        payload: messaging({
+          message: { mid: 'm_6', attachments: [{ type: 'story_mention', payload: {} }] },
+        }),
+      }),
+    ).toMatchObject({ isStoryShare: false });
   });
 
   it('a postback splits our payload — with or without the message part — and names no run when not ours', () => {

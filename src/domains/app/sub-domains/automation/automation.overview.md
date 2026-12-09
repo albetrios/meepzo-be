@@ -106,6 +106,25 @@ the read job at R41); the automation object shows the open one as `open_backfill
   automations of the same way to start only — a shared keyword, or, for a comment kind, story reply or
   shared post, an empty keyword list on either side ("any"); each warning names the one that answers
   (the newest go-live), at most 10.
+- **Match modes (feat-automation-triggers AT4, T-D28, T-D31):** `keyword_match` is `contains`
+  (substring), `exact` (the whole text, case, outer spacing and punctuation ignored), `similar` (contains
+  plus one wrong letter on words of 5+ letters — the pre-A2 rule; existing rows with keywords were
+  backfilled to it) or `any`. No keywords on a comment, story-reply or shared-post way reads as `any`
+  everywhere (save, read, matcher, go-live), whatever is stored. Keyword-matched beats `any` after the
+  target and own-way ranks (T-D9); the clash warning also names `keywordSharedWithAny`.
+- **The active window (AT5, T-D16, T-D30):** `active_starts_at` / `active_ends_at`, half-open
+  (start inclusive, end exclusive), compared with the event's time in `listRunCandidates`; it never
+  changes the status — the read shows `window_state` (`upcoming` · `active` · `ended`). Go-live and every
+  live save check `window_order`, `window_too_short` (< 1 hour) and `window_ended`, for `between` too.
+- **"From this post on" (AT7, T-D18, T-D19):** a save stores the picked stored post's `published_at` in
+  `target_starts_at`; a post not stored cannot go live (`target_post_not_found`).
+- **Any ad, boosted posts, story reposts (AT8, AT10, T-D10, T-D20):** `ad_id: null` = any ad (a specific
+  ad ranks first); an ad comment carrying `original_media_id` also matches the automations of that post;
+  a DM sharing a story (`story` / `ig_story`) stays a `message` event but goes to the newest live `any`
+  story-repost automation first.
+- **The draft test (AT11):** `POST /automations/keyword-test` runs a draft's trigger fields through
+  the same matcher — `live`, `allowed`, `started` are `not_checked` (`draft_not_saved`); the saved test
+  stops a live automation outside its window at `live` (`outside_window`).
 - **A "next post" never expires (P12):** it waits from its first go-live (`target_starts_at`) and links
   the first post published after it; a save may not change a linked one's target.
 - **The delete (AU16, P11):** an optional reason; the open runs are cancelled in the same commit; the

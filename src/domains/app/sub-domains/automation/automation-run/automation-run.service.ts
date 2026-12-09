@@ -103,6 +103,7 @@ import {
   chooseMessageAutomation,
   chooseMentionAutomation,
   chooseTagAutomation,
+  automationKeywordMatchModeOf,
   matchesAutomationKeywords,
   pickEmailAnswer,
   pickPhoneAnswer,
@@ -490,6 +491,21 @@ function exactSourceValueOf({
 }
 
 /**
+ * A comment's fields the comment matcher reads (plan §4.3; feat-automation-triggers AT8 — a boosted
+ * post's original post and its publish time).
+ */
+function commentMatchFieldsOf(input: AutomationCommentRunInput) {
+  return {
+    kind: input.kind,
+    mediaId: input.mediaId,
+    adId: input.adId ?? null,
+    mediaPublishedAt: input.mediaPublishedAt ?? null,
+    originalMediaId: input.originalMediaId ?? null,
+    originalMediaPublishedAt: input.originalMediaPublishedAt ?? null,
+    text: input.text,
+  };
+}
+/**
  * The run engine (feat-instagram-dm-sending routes-final § 4.B, AU21–AU30, AU35–AU37): which
  * automation an event starts, the once key and the one open run per automation and person, the steps
  * of `steps` saved as **waiting messages** through the channel's `ChannelSendingPort` — it decides,
@@ -623,6 +639,7 @@ export class AutomationRunService {
         const candidates = await unit.automations.listRunCandidates({
           organizationId: unit.organizationId,
           channelAccountId: unit.channelAccountId,
+          at: input.event.occurredAt,
         });
         const match = chooseTagAutomation({
           candidates,
@@ -669,6 +686,7 @@ export class AutomationRunService {
         const candidates = await unit.automations.listRunCandidates({
           organizationId: unit.organizationId,
           channelAccountId: unit.channelAccountId,
+          at: input.event.occurredAt,
         });
         const match = chooseMentionAutomation({ candidates, source: input.source });
         if (match === null) return handlingResult({ outcome: 'nothing_matched' });
@@ -1446,14 +1464,11 @@ export class AutomationRunService {
     const candidates = await unit.automations.listRunCandidates({
       organizationId: unit.organizationId,
       channelAccountId: unit.channelAccountId,
+      at: input.event.occurredAt,
     });
     const { chosen, otherMatches } = chooseCommentAutomation({
       candidates,
-      kind: input.kind,
-      mediaId: input.mediaId,
-      adId: input.adId ?? null,
-      mediaPublishedAt: input.mediaPublishedAt ?? null,
-      text: input.text,
+      ...commentMatchFieldsOf(input),
     });
     if (chosen === null) {
       // The comment trace's record of a miss (feat-never-silent TR3, N-D7): only on an account that
@@ -1620,6 +1635,7 @@ export class AutomationRunService {
     const candidates = await unit.automations.listRunCandidates({
       organizationId: unit.organizationId,
       channelAccountId: unit.channelAccountId,
+      at: input.event.occurredAt,
     });
     const match = chooseMessageAutomation({
       candidates,
@@ -1627,18 +1643,23 @@ export class AutomationRunService {
         kind: input.kind,
         text: input.text,
         storyId: input.storyId ?? null,
+        storyPublishedAt: input.storyPublishedAt ?? null,
         sharedMediaId: input.sharedMediaId ?? null,
+        isStoryShare: input.isStoryShare ?? false,
         isFirstMessage: input.isFirstMessage ?? false,
         isOwnerChatting: input.isOwnerChatting ?? false,
       },
     });
     if (match === null) return handlingResult({ outcome: 'nothing_matched' });
-    // A keyword DM restarts her after a stop word (D49); nothing else does.
+    // A keyword DM restarts her after a stop word (D49); nothing else does — an `any` DM automation
+    // restarts her only on one of its keywords as written (feat-automation-triggers T-D29).
+    const restartMode = automationKeywordMatchModeOf(match.automation.keyword_match);
     const isRestart =
       match.triggerType === 'dm_keyword' &&
       matchesAutomationKeywords({
         keywords: match.automation.keywords,
         text: input.text,
+        mode: restartMode === 'any' ? 'contains' : restartMode,
         isMatchWithoutKeywords: false,
       });
     return this.startFromMatch({
@@ -1720,6 +1741,7 @@ export class AutomationRunService {
     const candidates = await unit.automations.listRunCandidates({
       organizationId: unit.organizationId,
       channelAccountId: unit.channelAccountId,
+      at: input.event.occurredAt,
     });
     const match = chooseExactSourceAutomation({ candidates, kind, value });
     if (match === null) {
@@ -1754,6 +1776,7 @@ export class AutomationRunService {
     const candidates = await unit.automations.listRunCandidates({
       organizationId: unit.organizationId,
       channelAccountId: unit.channelAccountId,
+      at: input.event.occurredAt,
     });
     const chosen = candidates.find((candidate) => candidate.public_id === input.automationPublicId);
     if (chosen === undefined) return handlingResult({ outcome: 'nothing_matched' });

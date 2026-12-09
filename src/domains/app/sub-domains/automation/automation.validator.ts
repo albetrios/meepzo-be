@@ -6,12 +6,14 @@ import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.uti
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import {
   AUTOMATION_ALSO_START_FROM_BY_TRIGGER_TYPE,
+  AUTOMATION_DEFAULT_KEYWORD_MATCH,
   AUTOMATION_BUTTON_TEXT_MAX_LENGTH,
   AUTOMATION_BUTTON_TITLE_MAX_LENGTH,
   AUTOMATION_CARD_TEXT_MAX_LENGTH,
   AUTOMATION_CARDS_MAX_COUNT,
   AUTOMATION_COMMENT_TRIGGER_TYPES,
   AUTOMATION_HELLO_BUTTONS_MAX_COUNT,
+  AUTOMATION_KEYWORD_MATCH_TRIGGER_TYPES,
   AUTOMATION_LINK_BUTTONS_MAX_COUNT,
   AUTOMATION_LINK_URL_MAX_LENGTH,
   AUTOMATION_MESSAGE_TEXT_MAX_BYTES,
@@ -32,6 +34,7 @@ import {
   AUTOMATION_TAGS_MAX_COUNT,
   AUTOMATION_TARGET_SCOPES_BY_TRIGGER_TYPE,
   AUTOMATION_TRIGGER_TYPE_GROUPS,
+  AUTOMATION_WINDOW_MIN_MILLISECONDS,
   type AutomationPauseMode,
   type AutomationStatus,
   type AutomationTriggerType,
@@ -41,17 +44,20 @@ import {
   deleteAutomationQueryDto,
   duplicateAutomationBodyDto,
   emptyAutomationActionDto,
+  draftKeywordTestDto,
   keywordTestAutomationDto,
   listAutomationsQueryDto,
   pauseAutomationDto,
   updateAutomationDto,
   type UpdateAutomationInput,
 } from './automation.dto.js';
+import { effectiveAutomationKeywordMatch } from './automation-run/automation-run-matching.util.js';
 import type { AutomationMessage, AutomationSteps } from './automation-steps.dto.js';
 import { cleanAutomationTags, withAutomationTagsWhen } from './automation-tags.util.js';
 import type {
   AutomationCreateChanges,
   AutomationDeleteReason,
+  AutomationDraftKeywordTestInput,
   AutomationListQuery,
   AutomationProblem,
   AutomationUpdateChanges,
@@ -78,10 +84,19 @@ function normalizeSteps(steps: AutomationSteps): AutomationSteps {
 /**
  * The fields a parsed body sets, normalised as the table stores them: keywords lowercased and
  * deduplicated, starter questions and public reply lines deduplicated, `also_start_from` once each,
- * the `between` dates as `Date`, the tags cleaned with their `when` (AL8). A field the body left out stays absent; `null` clears it.
+ * the `between` and active-window dates as `Date`, the tags cleaned with their `when` (AL8). A field the body left out stays absent; `null` clears it.
  */
 function normalizeWritableFields(parsed: ParsedWritableFields): AutomationUpdateChanges {
-  const { keywords, target_starts_at, target_ends_at, also_start_from, steps, ...rest } = parsed;
+  const {
+    keywords,
+    target_starts_at,
+    target_ends_at,
+    active_starts_at,
+    active_ends_at,
+    also_start_from,
+    steps,
+    ...rest
+  } = parsed;
   const changes: AutomationUpdateChanges = { ...(rest as AutomationUpdateChanges) };
   if (steps !== undefined) changes.steps = normalizeSteps(steps);
   if (keywords !== undefined) {
@@ -97,6 +112,12 @@ function normalizeWritableFields(parsed: ParsedWritableFields): AutomationUpdate
   }
   if (target_ends_at !== undefined) {
     changes.target_ends_at = target_ends_at === null ? null : new Date(target_ends_at);
+  }
+  if (active_starts_at !== undefined) {
+    changes.active_starts_at = active_starts_at === null ? null : new Date(active_starts_at);
+  }
+  if (active_ends_at !== undefined) {
+    changes.active_ends_at = active_ends_at === null ? null : new Date(active_ends_at);
   }
   return changes;
 }
@@ -232,6 +253,31 @@ export function validateKeywordTestAutomation(data: unknown): {
 }
 
 /**
+ * Parses route 8's body (feat-automation-triggers AT11) with the strict {@link draftKeywordTestDto}:
+ * the keywords lowercased and deduplicated as a save stores them, the mode as a create takes it
+ * (`contains` by default; no keywords on a comment, story-reply or shared-post trigger is `any`).
+ *
+ * @remarks
+ * Failure modes: `ValidationError` (`400`) on a bad shape, a value outside its list or an unknown field.
+ */
+export function validateDraftKeywordTest(data: unknown): AutomationDraftKeywordTestInput {
+  const parsed = parseWithSchema({ schema: draftKeywordTestDto, data });
+  const keywords = uniqueValues((parsed.keywords ?? []).map((keyword) => keyword.toLowerCase()));
+  return {
+    channelAccountPublicId: parsed.channel_account_id,
+    triggerType: parsed.trigger_type,
+    keywords,
+    keywordMatch: effectiveAutomationKeywordMatch({
+      triggerType: parsed.trigger_type,
+      keywords,
+      keywordMatch: parsed.keyword_match ?? AUTOMATION_DEFAULT_KEYWORD_MATCH,
+    }),
+    text: parsed.text,
+    source: parsed.source,
+  };
+}
+
+/**
  * The automation a create saves (AU11): the defaults of 4.A.3 with the body over them — `any`,
  * the mention on, every other part off or empty, `steps` `{}`. "Reply like a person" defaults to
  * the plan's switch (D59) — the caller passes it.
@@ -246,6 +292,8 @@ export function mergeAutomationForCreate({
 }): AutomationWritableFields {
   const { channel_account_id: _channelAccountId, ...fields } = changes;
   return {
+    active_starts_at: null,
+    active_ends_at: null,
     also_start_from: [],
     target_scope: 'any',
     target_instagram_media_id: null,
@@ -267,10 +315,20 @@ export function mergeAutomationForCreate({
     is_hide_comment_after_direct_message_enabled: false,
     steps: {},
     ...fields,
+    // After the body: no keywords on a comment, story-reply or shared-post trigger is `any` (T-D31).
+    keyword_match: effectiveAutomationKeywordMatch({
+      triggerType: fields.trigger_type,
+      keywords: fields.keywords ?? [],
+      keywordMatch: fields.keyword_match ?? AUTOMATION_DEFAULT_KEYWORD_MATCH,
+    }),
   };
 }
 
-/** The automation an edit saves: the stored fields with the body over them (AU12). */
+/**
+ * The automation an edit saves: the stored fields with the body over them (AU12), its match mode
+ * made effective (T-D28 — no keywords on a comment, story-reply or shared-post trigger is `any`;
+ * keywords added to an `any` one by a body that leaves the mode out are `contains`).
+ */
 export function mergeAutomationForUpdate({
   stored,
   changes,
@@ -278,7 +336,19 @@ export function mergeAutomationForUpdate({
   stored: AutomationWritableFields;
   changes: AutomationUpdateChanges;
 }): AutomationWritableFields {
-  return { ...stored, ...changes };
+  const merged = { ...stored, ...changes };
+  // Keywords added to an `any` one by a body that leaves the mode out match as written (T-D28).
+  const isAnyGivenKeywords =
+    changes.keyword_match === undefined &&
+    changes.keywords !== undefined &&
+    stored.keyword_match === 'any' &&
+    merged.keywords.length > 0;
+  merged.keyword_match = effectiveAutomationKeywordMatch({
+    triggerType: merged.trigger_type,
+    keywords: merged.keywords,
+    keywordMatch: isAnyGivenKeywords ? AUTOMATION_DEFAULT_KEYWORD_MATCH : merged.keyword_match,
+  });
+  return merged;
 }
 
 /**
@@ -413,7 +483,81 @@ function targetScopeProblem(fields: AutomationWritableFields): AutomationProblem
   ) {
     return problem({ field: 'target_starts_at', reason: 'missing' });
   }
+  if (fields.target_scope === 'from_post') {
+    // The save stores the picked post's time; none means the post is not stored (AT7, T-D19).
+    if (fields.target_instagram_media_id === null) {
+      return problem({ field: 'target_instagram_media_id', reason: 'missing' });
+    }
+    if (fields.target_starts_at === null) {
+      return problem({ field: 'target_instagram_media_id', reason: 'target_post_not_found' });
+    }
+  }
   return null;
+}
+
+/**
+ * The first window problem of one date pair (feat-automation-triggers AT6): `window_order` — the end
+ * not after the start; `window_too_short` — under 1 hour; `window_ended` — the end at or before now.
+ * `null` when the pair is fine or holds a single date that has not passed.
+ */
+function windowProblem({
+  startsAt,
+  endsAt,
+  endField,
+  now,
+}: {
+  startsAt: Date | null | undefined;
+  endsAt: Date | null | undefined;
+  endField: string;
+  now: Date;
+}): AutomationProblem | null {
+  if (endsAt == null) return null;
+  if (startsAt != null) {
+    const length = endsAt.getTime() - startsAt.getTime();
+    if (length <= 0) return problem({ field: endField, reason: 'window_order' });
+    if (length < AUTOMATION_WINDOW_MIN_MILLISECONDS) {
+      return problem({ field: endField, reason: 'window_too_short' });
+    }
+  }
+  return endsAt.getTime() <= now.getTime()
+    ? problem({ field: endField, reason: 'window_ended' })
+    : null;
+}
+
+/**
+ * The window checks of go-live and every live save (feat-automation-triggers AT6, T-D17): the
+ * `between` dates and the active window, each `window_order`, `window_too_short` or `window_ended`.
+ * A draft may hold any dates (the database still refuses an end not after its start).
+ *
+ * @remarks
+ * Pure — `now` is the save's time.
+ */
+export function listAutomationWindowProblems({
+  fields,
+  now,
+}: {
+  fields: Pick<
+    AutomationWritableFields,
+    'target_scope' | 'target_starts_at' | 'target_ends_at' | 'active_starts_at' | 'active_ends_at'
+  >;
+  now: Date;
+}): AutomationProblem[] {
+  const between =
+    fields.target_scope === 'between'
+      ? windowProblem({
+          startsAt: fields.target_starts_at,
+          endsAt: fields.target_ends_at,
+          endField: 'target_ends_at',
+          now,
+        })
+      : null;
+  const active = windowProblem({
+    startsAt: fields.active_starts_at,
+    endsAt: fields.active_ends_at,
+    endField: 'active_ends_at',
+    now,
+  });
+  return [between, active].filter((item): item is AutomationProblem => item !== null);
 }
 
 /** Go-live check 6 — the way to start's own field, and where it listens (plan §18.5). */
@@ -425,9 +569,7 @@ function listTriggerProblems(fields: AutomationWritableFields): AutomationProble
   if (type === 'ref_link' && fields.ref_code === null) {
     problems.push(problem({ field: 'ref_code', reason: 'missing' }));
   }
-  if ((type === 'ad_comment' || type === 'ad_message') && fields.ad_id === null) {
-    problems.push(problem({ field: 'ad_id', reason: 'missing' }));
-  }
+  // `ad_id` null = any ad (feat-automation-triggers AT8): no longer a go-live problem.
   if ((type === 'tag_added' || type === 'tag_removed') && fields.trigger_tag === null) {
     problems.push(problem({ field: 'trigger_tag', reason: 'missing' }));
   }
@@ -444,8 +586,17 @@ function listTriggerProblems(fields: AutomationWritableFields): AutomationProble
 /** Go-live checks 7 and 8 (the automation's own part) — words and starter questions. */
 function listWordProblems(fields: AutomationWritableFields): AutomationProblem[] {
   const problems: AutomationProblem[] = [];
-  const needsKeywords =
-    fields.trigger_type === 'dm_keyword' || fields.also_start_from.includes('dm');
+  // A keyword DM under a mode other than `any` needs a keyword (feat-automation-triggers AT4; on the
+  // comment, story-reply and shared-post triggers no keywords is `any`, T-D28); "also start from"
+  // always does (T-D14).
+  const isOwnKeywordNeeded =
+    AUTOMATION_KEYWORD_MATCH_TRIGGER_TYPES.includes(fields.trigger_type) &&
+    effectiveAutomationKeywordMatch({
+      triggerType: fields.trigger_type,
+      keywords: fields.keywords,
+      keywordMatch: fields.keyword_match,
+    }) !== 'any';
+  const needsKeywords = isOwnKeywordNeeded || fields.also_start_from.length > 0;
   if (needsKeywords && fields.keywords.length === 0) {
     problems.push(problem({ field: 'keywords', reason: 'missing' }));
   }
@@ -719,7 +870,8 @@ function listReplyAndTagProblems(fields: AutomationWritableFields): AutomationPr
  * checks the service adds. Each problem names its step path so the editor jumps there.
  *
  * @remarks
- * Algorithm: pure — name; the way to start's own field and where it listens; words; starter
+ * Algorithm: pure but for the clock (the window checks compare with now, feat-automation-triggers
+ * AT6) — name; the way to start's own field and where it listens; the windows; words; starter
  * questions; the tag start's tag; the hello (P2 — a "sends your next step" button in every
  * version); the follow ask; the email / phone wordings; the message list (1–10, each complete for
  * its kind, waits ≤ 23 h, text ≤ 1,000 bytes or ≤ 640 characters with buttons); a comment start
@@ -739,6 +891,7 @@ export function listAutomationContentProblems(
   return [
     ...problems,
     ...listTriggerProblems(fields),
+    ...listAutomationWindowProblems({ fields, now: new Date() }),
     ...listWordProblems(fields),
     ...listHelloProblems(fields),
     ...listAskProblems(fields),

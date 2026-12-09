@@ -132,6 +132,7 @@
   "POST /api/v1/app/automations/:automation_id/duplicate": 200,
   "POST /api/v1/app/automations/:automation_id/go-live": 200,
   "POST /api/v1/app/automations/:automation_id/keyword-test": 200,
+  "POST /api/v1/app/automations/keyword-test": 200,
   "POST /api/v1/app/automations/:automation_id/pause": 200,
   "POST /api/v1/app/automations/:automation_id/restore": 200,
   "POST /api/v1/app/contacts/bulk-actions": 200,

@@ -366,6 +366,10 @@
   "automationBackfillNotSupported": "Solo una automatización de comentarios o de comentarios de anuncios puede responder comentarios anteriores.",
   "automationBackfillInProgress": "Ya se están leyendo los comentarios anteriores.",
   "automationProblems": {
+    "window_order": "El final debe ser posterior al inicio.",
+    "window_too_short": "Esta franja debe durar al menos 1 hora.",
+    "window_ended": "Esta fecha de fin ya ha pasado: elige una posterior.",
+    "target_post_not_found": "Todavía no tenemos guardada esta publicación: elige una de la lista.",
     "missing": "Completa este campo.",
     "too_many": "Demasiados: quita algunos.",
     "count": "Número de elementos incorrecto.",
@@ -395,6 +399,7 @@
   "automationWarnings": {
     "keywordShared": "\"{{keyword}}\" también lo usa \"{{name}}\". Responde \"{{winner}}\": gana la automatización que se activó la última.",
     "keywordSharedWithoutKeyword": "\"{{name}}\" puede responder a los mismos mensajes, porque una de las dos no tiene palabras clave. Responde \"{{winner}}\": gana la automatización que se activó la última.",
+    "keywordSharedWithAny": "\"{{name}}\" responde a todos los mensajes (\"cualquiera\"). \"{{winner}}\" responde a los que coinciden con sus palabras clave: una automatización con palabras clave va antes que una que responde a cualquier mensaje.",
     "refCodeChanged": "\"{{previous}}\" ahora es de \"{{name}}\", así que el nombre del enlace de esta automatización es \"{{ref_code}}\".",
     "accountPrivate": "@{{username}} es privada. Las automatizaciones de comentarios no funcionan hasta que sea pública."
   },

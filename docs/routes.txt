@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 254
+  Total routes: 255
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 107
+  Routes: 108
 ================================================================================
 
   — Sub Domains —
@@ -35,6 +35,7 @@ Legend:
   POST   /api/v1/app/automations/:automation_id/keyword-test      200  -    team  PERM: automation:read
   POST   /api/v1/app/automations/:automation_id/pause             200  -    team  PERM: automation:update
   POST   /api/v1/app/automations/:automation_id/restore           200  req  team  PERM: automation:delete
+  POST   /api/v1/app/automations/keyword-test                     200  -    team  PERM: automation:read
   GET    /api/v1/app/broadcasts                                   200  -    team  PERM: automation:read
   POST   /api/v1/app/broadcasts                                   200  req  team  PERM: automation:create
   GET    /api/v1/app/broadcasts/:broadcast_id                     200  -    team  PERM: automation:read
@@ -345,13 +346,13 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 254
+  Total routes    : 255
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 159
+  Perm-guarded    : 160
   Token-guarded   : 5
-  Team-only (O)   : 115
+  Team-only (O)   : 116
 
 ================================================================================
   IDEMPOTENCY-REQUIRED WRITES (38) — X-Idempotency-Key required

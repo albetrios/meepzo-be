@@ -51,15 +51,15 @@ All rows: [`plans/decisions.md`](plans/decisions.md).
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R1 | Schema — `app.automations`: `keyword_match` (+ backfill), `active_starts_at`, `active_ends_at`, `target_scope` `from_post`; the checks — spec [`routes-final.md` § 1.A.3](plans/routes-final.md); checklist ATC1 | table | — | `/be-build-requirement` (CHANGE table) | A-1, A-3, A-5 (data part) | Claude | done |
-| R2 | Match modes — constants, DTO, validator (keywords unless `any`), serializer, matcher (`contains` / `exact` / `similar` / `any`, keyword before `any`), saved keyword test, clash warning by mode — spec AT4, AT9, AT12; checklist ATC4–ATC6, ATC9, ATC10 | sub-domain | R1 | `/be-build-requirement` | A-1, A-2, A-9 | Claude | open |
-| R3 | Active window — fields, `window_state`, the window filter on every matcher path (live events, catch-up, past comments) by event time, `story_reply` `between` — spec AT5; checklist ATC4–ATC8 | sub-domain | R1 | `/be-build-requirement` | A-3 | Claude | open |
-| R4 | Window checks — `window_order`, `window_too_short`, `window_ended` at go-live and live save — spec AT6; checklist ATC5 | sub-domain | R3 | `/be-build-requirement` | A-4 | Claude | open |
-| R5 | `from_post` — save resolves the post's publish time; matcher; `target_post_not_found` — spec AT7; checklist ATC4–ATC6, ATC10 | sub-domain | R1 | `/be-build-requirement` | A-5 | Claude | open |
-| R6 | Any ad + boosted post — `ad_id` optional, specific before any; dispatch reads `original_media_id`; intake looks up the original post — spec AT8; checklist ATC5–ATC8 | sub-domain | R2 | `/be-build-requirement` | A-6, A-7 | Claude | open |
-| R7 | Draft keyword test — `POST /app/automations/keyword-test` (DTO, validator, controller, route schema, service) — spec AT11, routes-final 1.7 #8; checklist ATC9 | sub-domain | R2 | route-change chain | A-8 | Claude | open |
-| R8 | Story repost — dispatch marks a shared story; run engine offers it to `story_repost` first — spec AT10; checklist ATC6–ATC8 | flow | R3 | `/be-build-requirement` | A-10 | Claude | open |
-| R9 | Untested lists — remove the six entries; keep `live_comment`, `mention` — checklist ATC3 | flow | R6, R8 | `/be-build-requirement` | A-11 | Claude | open |
-| R10 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds — checklist ATC2, ATC11 | flow | R2–R9 | `/be-routes-sync` + be-change-completeness-guard | A-12 | Claude | open |
+| R2 | Match modes — constants, DTO, validator (keywords unless `any`), serializer, matcher (`contains` / `exact` / `similar` / `any`, keyword before `any`), saved keyword test, clash warning by mode — spec AT4, AT9, AT12; checklist ATC4–ATC6, ATC9, ATC10 | sub-domain | R1 | `/be-build-requirement` | A-1, A-2, A-9 | Claude | done |
+| R3 | Active window — fields, `window_state`, the window filter on every matcher path (live events, catch-up, past comments) by event time, `story_reply` `between` — spec AT5; checklist ATC4–ATC8 | sub-domain | R1 | `/be-build-requirement` | A-3 | Claude | done |
+| R4 | Window checks — `window_order`, `window_too_short`, `window_ended` at go-live and live save — spec AT6; checklist ATC5 | sub-domain | R3 | `/be-build-requirement` | A-4 | Claude | done |
+| R5 | `from_post` — save resolves the post's publish time; matcher; `target_post_not_found` — spec AT7; checklist ATC4–ATC6, ATC10 | sub-domain | R1 | `/be-build-requirement` | A-5 | Claude | done |
+| R6 | Any ad + boosted post — `ad_id` optional, specific before any; dispatch reads `original_media_id`; intake looks up the original post — spec AT8; checklist ATC5–ATC8 | sub-domain | R2 | `/be-build-requirement` | A-6, A-7 | Claude | done |
+| R7 | Draft keyword test — `POST /app/automations/keyword-test` (DTO, validator, controller, route schema, service) — spec AT11, routes-final 1.7 #8; checklist ATC9 | sub-domain | R2 | route-change chain | A-8 | Claude | done |
+| R8 | Story repost — dispatch marks a shared story; run engine offers it to `story_repost` first — spec AT10; checklist ATC6–ATC8 | flow | R3 | `/be-build-requirement` | A-10 | Claude | done |
+| R9 | Untested lists — remove the six entries; keep `live_comment`, `mention` — checklist ATC3 | flow | R6, R8 | `/be-build-requirement` | A-11 | Claude | done |
+| R10 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds — checklist ATC2, ATC11 | flow | R2–R9 | `/be-routes-sync` + be-change-completeness-guard | A-12 | Claude | done |
 | R11 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R10 | be-kickoff-iteration › Close | A-1–A-12 | Claude | open |
 
 ## 6. Requirements index

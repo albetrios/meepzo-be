@@ -1,4 +1,9 @@
-import type { AutomationTriggerType } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import {
+  AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES,
+  type AutomationKeywordMatchMode,
+  type AutomationTriggerType,
+  type AutomationWindowState,
+} from '@/domains/app/sub-domains/automation/automation.constants.js';
 
 /**
  * The automation fields the matching rules read (plan §4.3, §4.4) — a row of `app.automations` fits.
@@ -16,6 +21,11 @@ export interface AutomationMatchCandidate {
   target_starts_at: Date | null;
   target_ends_at: Date | null;
   keywords: readonly string[];
+  /**
+   * How the keywords match (feat-automation-triggers AT4); absent on rows read before it — then
+   * today's rule (`similar`, T-D28).
+   */
+  keyword_match?: string;
   ad_id: string | null;
   ref_code: string | null;
   starter_questions: readonly string[];
@@ -98,26 +108,112 @@ function isCloseKeywordMatch({
 }
 
 /**
- * The first of an automation's keywords a text matches (schema-routes § 6.5, AU17 — the one function
- * intake and route 35 share): `exact` when the lowercased text contains the keyword; `close` when its
- * words stand together and in order with at most one wrong letter in each word of 5 or more letters
- * ("guide" matches "guida"). `null` when none matches.
+ * Where a time stands against an automation's active window (feat-automation-triggers AT5, T-D30):
+ * `upcoming` before `active_starts_at`, `ended` from `active_ends_at` on (the window is half-open —
+ * the start counts, the end does not), else `active`; `null` when neither date is set.
  *
  * @remarks
- * Pure. The keywords are tried in their order; an exact match of any keyword wins over a close one.
+ * Pure. The read model's `window_state` (at now) and every matcher's window filter (at the event's
+ * time) share it.
+ */
+export function automationWindowStateAt({
+  activeStartsAt,
+  activeEndsAt,
+  at,
+}: {
+  activeStartsAt: Date | null | undefined;
+  activeEndsAt: Date | null | undefined;
+  at: Date;
+}): AutomationWindowState | null {
+  const startsAt = activeStartsAt ?? null;
+  const endsAt = activeEndsAt ?? null;
+  if (startsAt === null && endsAt === null) return null;
+  if (startsAt !== null && at.getTime() < startsAt.getTime()) return 'upcoming';
+  if (endsAt !== null && at.getTime() >= endsAt.getTime()) return 'ended';
+  return 'active';
+}
+
+/**
+ * The mode an automation's keywords match under (feat-automation-triggers T-D28): no keywords on a
+ * trigger that matched every text without them (comment, Live and ad comment, story reply, shared
+ * post) is `any`, whatever the stored mode — a row an older release saved, or a body that left the
+ * keywords empty; else the stored mode ({@link automationKeywordMatchModeOf}).
+ *
+ * @remarks
+ * Pure. The save, the read and the go-live check share it, so what is shown, checked and matched agree.
+ */
+export function effectiveAutomationKeywordMatch({
+  triggerType,
+  keywords,
+  keywordMatch,
+}: {
+  triggerType: string;
+  keywords: readonly string[];
+  keywordMatch: string | undefined;
+}): AutomationKeywordMatchMode {
+  if (
+    keywords.length === 0 &&
+    AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES.includes(triggerType as AutomationTriggerType)
+  ) {
+    return 'any';
+  }
+  return automationKeywordMatchModeOf(keywordMatch);
+}
+
+/** The match mode a stored value names; anything else (a row read before it) is today's rule, `similar`. */
+export function automationKeywordMatchModeOf(
+  value: string | undefined,
+): AutomationKeywordMatchMode {
+  return value === 'contains' || value === 'exact' || value === 'any' ? value : 'similar';
+}
+
+/**
+ * A text as `exact` compares it (feat-automation-triggers T-D12): lowercased, inner white space
+ * collapsed to one space, white space, punctuation and symbols trimmed from both ends.
+ */
+function normalizeForExactMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, '');
+}
+
+/**
+ * The first of an automation's keywords a text matches under a mode (schema-routes § 6.5, AU17,
+ * feat-automation-triggers AT4 — the one function intake, the saved test and the draft test share):
+ * `contains` — the lowercased text contains the keyword; `exact` — the normalised text equals the
+ * normalised keyword ("  Price!! " matches `price`); `similar` (the default, today's rule) — contains,
+ * else the keyword's words stand together and in order with at most one wrong letter in each word of
+ * 5 or more letters ("guide" matches "guida", kind `close`). `null` when none matches; `any` matches
+ * through {@link matchesAutomationKeywords}, never here.
+ *
+ * @remarks
+ * Pure. The keywords are tried in their order; a match as written wins over a close one.
  */
 export function matchAutomationKeyword({
   keywords,
   text,
+  mode = 'similar',
 }: {
   keywords: readonly string[];
   text: string | null;
+  mode?: AutomationKeywordMatchMode;
 }): AutomationKeywordMatch | null {
+  if (mode === 'any') return null;
+  if (mode === 'exact') {
+    const normalizedText = normalizeForExactMatch(text ?? '');
+    const equal = keywords.find((keyword) => {
+      const normalizedKeyword = normalizeForExactMatch(keyword);
+      return normalizedKeyword.length > 0 && normalizedKeyword === normalizedText;
+    });
+    return equal === undefined ? null : { keyword: equal, kind: 'exact' };
+  }
   const lowered = (text ?? '').toLowerCase();
-  const exact = keywords.find(
+  const contained = keywords.find(
     (keyword) => keyword.length > 0 && lowered.includes(keyword.toLowerCase()),
   );
-  if (exact !== undefined) return { keyword: exact, kind: 'exact' };
+  if (contained !== undefined) return { keyword: contained, kind: 'exact' };
+  if (mode === 'contains') return null;
   const textWords = wordsOf(lowered);
   const close = keywords.find((keyword) =>
     isCloseKeywordMatch({ keywordWords: wordsOf(keyword), textWords }),
@@ -126,20 +222,48 @@ export function matchAutomationKeyword({
 }
 
 /**
- * Whether a text matches an automation's keywords ({@link matchAutomationKeyword}). No keywords
- * matches every comment, story reply and shared post (`isMatchWithoutKeywords`) but never a DM.
+ * Whether a text matches an automation's keywords under its mode ({@link matchAutomationKeyword}):
+ * `any` matches every text; no keywords matches every comment, story reply and shared post
+ * (`isMatchWithoutKeywords` — a row saved before the modes, T-D28) but never a DM.
  */
 export function matchesAutomationKeywords({
   keywords,
   text,
+  mode = 'similar',
   isMatchWithoutKeywords,
 }: {
   keywords: readonly string[];
   text: string | null;
+  mode?: AutomationKeywordMatchMode;
   isMatchWithoutKeywords: boolean;
 }): boolean {
+  if (mode === 'any') return true;
   if (keywords.length === 0) return isMatchWithoutKeywords;
-  return matchAutomationKeyword({ keywords, text }) !== null;
+  return matchAutomationKeyword({ keywords, text, mode }) !== null;
+}
+
+/**
+ * Whether a candidate matched by its keywords rather than by "any" (feat-automation-triggers T-D9):
+ * a keyword-matched automation ranks before an `any` one on the same target.
+ */
+export function isKeywordSpecific(
+  candidate: Pick<AutomationMatchCandidate, 'keywords' | 'keyword_match'>,
+): boolean {
+  return (
+    automationKeywordMatchModeOf(candidate.keyword_match) !== 'any' && candidate.keywords.length > 0
+  );
+}
+
+/**
+ * Keyword-matched before `any` (feat-automation-triggers T-D9), then newest (AL5) — the matcher's
+ * clash order and the `keyword_shared` warning's winner.
+ */
+export function byKeywordThenNewest<
+  T extends Pick<AutomationMatchCandidate, 'id' | 'published_at' | 'keywords' | 'keyword_match'>,
+>({ left, right }: { left: T; right: T }): number {
+  const leftSpecific = isKeywordSpecific(left);
+  if (leftSpecific !== isKeywordSpecific(right)) return leftSpecific ? -1 : 1;
+  return byNewest({ left, right });
 }
 
 /**
@@ -162,7 +286,26 @@ export function byNewest<T extends Pick<AutomationMatchCandidate, 'id' | 'publis
   return timeDifference === 0 ? right.id - left.id : timeDifference;
 }
 
-/** Whether a comment's post is the one an automation targets (one post, a linked next post, between). */
+/** Whether a time falls inside an automation's `between` dates (both ends count); unknown never does. */
+function isInsideTargetDates<T extends AutomationMatchCandidate>({
+  candidate,
+  publishedAt,
+}: {
+  candidate: T;
+  publishedAt: Date | null;
+}): boolean {
+  if (publishedAt === null) return false;
+  const time = publishedAt.getTime();
+  return (
+    (candidate.target_starts_at === null || candidate.target_starts_at.getTime() <= time) &&
+    (candidate.target_ends_at === null || time <= candidate.target_ends_at.getTime())
+  );
+}
+
+/**
+ * Whether a comment's post is the one an automation targets (one post, a linked next post, between,
+ * from a post on).
+ */
 function isPostLinked<T extends AutomationMatchCandidate>({
   candidate,
   mediaId,
@@ -176,11 +319,14 @@ function isPostLinked<T extends AutomationMatchCandidate>({
     return candidate.target_instagram_media_id === mediaId;
   }
   if (candidate.target_scope === 'between') {
-    if (mediaPublishedAt === null) return false;
-    const time = mediaPublishedAt.getTime();
+    return isInsideTargetDates({ candidate, publishedAt: mediaPublishedAt });
+  }
+  if (candidate.target_scope === 'from_post') {
+    // The picked post, or one published at or after it (feat-automation-triggers AT7, T-D18).
+    if (candidate.target_instagram_media_id === mediaId) return true;
     return (
-      (candidate.target_starts_at === null || candidate.target_starts_at.getTime() <= time) &&
-      (candidate.target_ends_at === null || time <= candidate.target_ends_at.getTime())
+      candidate.target_starts_at !== null &&
+      isInsideTargetDates({ candidate, publishedAt: mediaPublishedAt })
     );
   }
   return false;
@@ -201,29 +347,56 @@ export function commentCandidateGroup<T extends AutomationMatchCandidate>({
   mediaId,
   adId,
   mediaPublishedAt,
+  originalMediaId = null,
+  originalMediaPublishedAt = null,
 }: {
   candidate: T;
   kind: 'comment' | 'live_comment' | 'ad_comment';
   mediaId: string;
   adId: string | null;
   mediaPublishedAt: Date | null;
+  /** A boosted post's own id (`media.original_media_id`) on its ad's comment (T-D10). */
+  originalMediaId?: string | null;
+  /** That post's stored publish time — `between` and `from_post` on it. */
+  originalMediaPublishedAt?: Date | null;
 }): 'linked' | 'any_post' | null {
   if (kind === 'live_comment') {
     return candidate.trigger_type === 'live_comment' ? 'any_post' : null;
   }
   if (candidate.trigger_type === 'ad_comment') {
-    return adId !== null && candidate.ad_id === adId ? 'linked' : null;
+    // `ad_id` null = any ad (feat-automation-triggers AT8).
+    return adId !== null && (candidate.ad_id === null || candidate.ad_id === adId)
+      ? 'linked'
+      : null;
   }
   if (candidate.trigger_type !== 'comment') return null;
   if (candidate.target_scope === 'any') return 'any_post';
-  return isPostLinked({ candidate, mediaId, mediaPublishedAt }) ? 'linked' : null;
+  // An ad comment on a boosted post reaches the post's own automations (AT8, T-D10).
+  const isBoosted = kind === 'ad_comment' && originalMediaId !== null;
+  return isPostLinked({
+    candidate,
+    mediaId: isBoosted ? originalMediaId : mediaId,
+    mediaPublishedAt: isBoosted ? originalMediaPublishedAt : mediaPublishedAt,
+  })
+    ? 'linked'
+    : null;
+}
+
+/**
+ * How exactly a linked comment candidate names its target (AT8): `1` an "any ad" automation, `0`
+ * every other linked one — the post-linked ones keep their order (keyword, then newest).
+ */
+function commentTargetRank<T extends AutomationMatchCandidate>(candidate: T): number {
+  return candidate.trigger_type === 'ad_comment' && candidate.ad_id === null ? 1 : 0;
 }
 
 /**
  * One automation answers a comment (plan §4.4, D37): among the account's live comment automations
  * whose keywords the comment matches (none = every comment), the post-linked ones — one post, a
- * linked "next post", "posts between" holding the post, an ad-comment automation of the comment's
- * ad — come first and the newest wins; else the newest "any post" one. A Live comment matches only
+ * linked "next post", "posts between" or "from a post on" holding the post (a boosted post's ad
+ * comment reaches them, T-D10), an ad-comment automation of the comment's ad or of any ad (one ad
+ * first, AT8) — come first; within them keyword-matched before `any` (T-D9), then the newest; else
+ * the "any post" ones in the same order. A Live comment matches only
  * `live_comment` automations. Every other match is returned in `otherMatches` (logged
  * `comment_already_answered`).
  *
@@ -236,6 +409,8 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
   mediaId,
   adId,
   mediaPublishedAt,
+  originalMediaId = null,
+  originalMediaPublishedAt = null,
   text,
 }: {
   candidates: readonly T[];
@@ -243,20 +418,40 @@ export function chooseCommentAutomation<T extends AutomationMatchCandidate>({
   mediaId: string;
   adId: string | null;
   mediaPublishedAt: Date | null;
+  /** A boosted post's own id on its ad's comment (T-D10). */
+  originalMediaId?: string | null;
+  originalMediaPublishedAt?: Date | null;
   text: string | null;
 }): { chosen: AutomationMatch<T> | null; otherMatches: T[] } {
   const isKeywordMatch = (candidate: T) =>
-    matchesAutomationKeywords({ keywords: candidate.keywords, text, isMatchWithoutKeywords: true });
+    matchesAutomationKeywords({
+      keywords: candidate.keywords,
+      text,
+      mode: automationKeywordMatchModeOf(candidate.keyword_match),
+      isMatchWithoutKeywords: true,
+    });
   const linked: T[] = [];
   const anyPost: T[] = [];
   for (const candidate of candidates) {
     if (!isKeywordMatch(candidate)) continue;
-    const group = commentCandidateGroup({ candidate, kind, mediaId, adId, mediaPublishedAt });
+    const group = commentCandidateGroup({
+      candidate,
+      kind,
+      mediaId,
+      adId,
+      mediaPublishedAt,
+      originalMediaId,
+      originalMediaPublishedAt,
+    });
     if (group === 'linked') linked.push(candidate);
     else if (group === 'any_post') anyPost.push(candidate);
   }
-  linked.sort((left, right) => byNewest({ left, right }));
-  anyPost.sort((left, right) => byNewest({ left, right }));
+  // One ad before any ad (AT8), then keyword-matched before `any` (T-D9), then newest.
+  linked.sort(
+    (left, right) =>
+      commentTargetRank(left) - commentTargetRank(right) || byKeywordThenNewest({ left, right }),
+  );
+  anyPost.sort((left, right) => byKeywordThenNewest({ left, right }));
   const chosen = linked[0] ?? anyPost[0] ?? null;
   const otherMatches = [...linked, ...anyPost]
     .filter((candidate) => candidate !== chosen)
@@ -307,12 +502,16 @@ export interface AutomationMessageMatchInput {
   kind: 'message' | 'story_reply' | 'story_mention' | 'shared_post';
   text: string | null;
   storyId: string | null;
+  /** The replied-to story's stored publish time — `between` on a story reply (AT5); `null` unknown. */
+  storyPublishedAt?: Date | null;
   sharedMediaId: string | null;
+  /** A plain message sharing a story — a live story-repost automation takes it first (AT10, T-D21). */
+  isStoryShare?: boolean;
   isFirstMessage: boolean;
   isOwnerChatting: boolean;
 }
 
-/** One level-3 candidate, ranked: an exact target first, then its own way to start, then the newest (AL5). */
+/** One level-3 candidate, ranked: an exact target first, its own way to start, keyword before any, the newest. */
 interface RankedMatch<T extends AutomationMatchCandidate> {
   automation: T;
   triggerType: AutomationTriggerType;
@@ -322,27 +521,38 @@ interface RankedMatch<T extends AutomationMatchCandidate> {
 
 /**
  * A candidate started its own targeted way (a story reply, a shared post): its trigger is
- * `triggerType`, its target is "any" or the event's, and the text matches its keywords (none = all).
+ * `triggerType`, its target is "any", the event's, or — a story reply's `between` (AT5) — dates
+ * holding the event's publish time, and the text matches its keywords (none = all).
  */
 function isOwnTargetedMatch<T extends AutomationMatchCandidate>({
   candidate,
   triggerType,
   targetId,
   eventId,
+  eventPublishedAt = null,
   text,
 }: {
   candidate: T;
   triggerType: AutomationTriggerType;
   targetId: string | null;
   eventId: string | null;
+  eventPublishedAt?: Date | null;
   text: string | null;
 }): boolean {
   if (candidate.trigger_type !== triggerType) return false;
   const isTargetMatch =
-    candidate.target_scope === 'any' || (eventId !== null && targetId === eventId);
+    candidate.target_scope === 'any' ||
+    (candidate.target_scope === 'between'
+      ? isInsideTargetDates({ candidate, publishedAt: eventPublishedAt })
+      : eventId !== null && targetId === eventId);
   return (
     isTargetMatch &&
-    matchesAutomationKeywords({ keywords: candidate.keywords, text, isMatchWithoutKeywords: true })
+    matchesAutomationKeywords({
+      keywords: candidate.keywords,
+      text,
+      mode: automationKeywordMatchModeOf(candidate.keyword_match),
+      isMatchWithoutKeywords: true,
+    })
   );
 }
 
@@ -354,11 +564,21 @@ function levelThreeMatchOf<T extends AutomationMatchCandidate>({
   candidate: T;
   input: AutomationMessageMatchInput;
 }): RankedMatch<T> | null {
+  const mode = automationKeywordMatchModeOf(candidate.keyword_match);
   const keywordMatch = (isMatchWithoutKeywords: boolean) =>
     matchesAutomationKeywords({
       keywords: candidate.keywords,
       text: input.text,
+      mode,
       isMatchWithoutKeywords,
+    });
+  // "Also start from" always needs a keyword (T-D14); under `any` it matches them as written (contains).
+  const alsoKeywordMatch = () =>
+    matchesAutomationKeywords({
+      keywords: candidate.keywords,
+      text: input.text,
+      mode: mode === 'any' ? 'contains' : mode,
+      isMatchWithoutKeywords: false,
     });
   const ranked = ({
     triggerType,
@@ -369,7 +589,7 @@ function levelThreeMatchOf<T extends AutomationMatchCandidate>({
     isExactTarget: boolean;
     isOwnWay: boolean;
   }) => ({ automation: candidate, triggerType, isExactTarget, isOwnWay });
-  const isAlso = (way: string) => candidate.also_start_from.includes(way) && keywordMatch(false);
+  const isAlso = (way: string) => candidate.also_start_from.includes(way) && alsoKeywordMatch();
   switch (input.kind) {
     case 'message':
       if (candidate.trigger_type === 'dm_keyword' && keywordMatch(false)) {
@@ -385,6 +605,7 @@ function levelThreeMatchOf<T extends AutomationMatchCandidate>({
           triggerType: 'story_reply',
           targetId: candidate.target_instagram_story_id,
           eventId: input.storyId,
+          eventPublishedAt: input.storyPublishedAt ?? null,
           text: input.text,
         })
       ) {
@@ -418,7 +639,10 @@ function levelThreeMatchOf<T extends AutomationMatchCandidate>({
   }
 }
 
-/** Level 3 of plan §4.3: keyword or kind — an exact target first, then its own way, then the newest (AL5). */
+/**
+ * Level 3 of plan §4.3: keyword or kind — an exact target first, then its own way, then keyword-matched
+ * before `any` (T-D9), then the newest (AL5).
+ */
 function levelThreeMatches<T extends AutomationMatchCandidate>({
   candidates,
   input,
@@ -434,12 +658,13 @@ function levelThreeMatches<T extends AutomationMatchCandidate>({
     .sort((left, right) => {
       if (left.isExactTarget !== right.isExactTarget) return left.isExactTarget ? -1 : 1;
       if (left.isOwnWay !== right.isOwnWay) return left.isOwnWay ? -1 : 1;
-      return byNewest({ left: left.automation, right: right.automation });
+      return byKeywordThenNewest({ left: left.automation, right: right.automation });
     });
 }
 
 /**
- * The one automation a message event starts (plan §4.3 levels 3–5, D37): keyword or kind (an exact
+ * The one automation a message event starts (plan §4.3 levels 3–5, D37): a story share goes to the
+ * newest live story-repost automation first (feat-automation-triggers AT10, T-D21); then keyword or kind (an exact
  * target first, then its own way to start before "also start from", then the newest); else her first
  * ever DM's "first message" automation; else "no other automation answered" — not while the owner
  * chats with her by hand. A message without words (a photo, a sticker) reaches only levels 4 and 5.
@@ -455,6 +680,16 @@ export function chooseMessageAutomation<T extends AutomationMatchCandidate>({
   candidates: readonly T[];
   input: AutomationMessageMatchInput;
 }): AutomationMatch<T> | null {
+  if (input.kind === 'message' && input.isStoryShare === true) {
+    // Its own way first (T-D21); the share names no story of the account, so only `any` (AT10).
+    const repost = candidates
+      .filter(
+        (candidate) =>
+          candidate.trigger_type === 'story_repost' && candidate.target_scope === 'any',
+      )
+      .sort((left, right) => byNewest({ left, right }))[0];
+    if (repost !== undefined) return { automation: repost, triggerType: 'story_repost' };
+  }
   const hasWords = input.text !== null && input.text.trim() !== '';
   if (hasWords || input.kind !== 'message') {
     const [first] = levelThreeMatches({ candidates, input });
@@ -497,9 +732,14 @@ export function chooseExactSourceAutomation<T extends AutomationMatchCandidate>(
       if (candidate.trigger_type !== kind) return false;
       if (kind === 'starter_question') return candidate.starter_questions.includes(trimmed);
       if (kind === 'ref_link') return candidate.ref_code === trimmed;
-      return candidate.ad_id === trimmed;
+      // `ad_id` null = any ad (feat-automation-triggers AT8).
+      return candidate.ad_id === null || candidate.ad_id === trimmed;
     })
-    .sort((left, right) => byNewest({ left, right }));
+    // One ad before any ad (AT8), then newest.
+    .sort(
+      (left, right) =>
+        Number(left.ad_id === null) - Number(right.ad_id === null) || byNewest({ left, right }),
+    );
   const [chosen] = matching;
   return chosen === undefined ? null : { automation: chosen, triggerType: kind };
 }

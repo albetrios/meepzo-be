@@ -113,6 +113,10 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: automation restore',
   'POST /api/v1/app/automations/:automation_id/keyword-test':
     'cross-organization-resource: automation keyword test',
+  // feat-automation-triggers R7: automation.integration.test.ts tests a draft on another
+  // organization's channel account → 400 channel_account_id, nothing read from it.
+  'POST /api/v1/app/automations/keyword-test':
+    'cross-organization-resource: draft keyword test on another organization account',
   // feat-instagram-dm-sending R15: automation-backfill.integration.test.ts starts a read on another
   // organization's automation → 404 automation_not_found with no row written, and reads another
   // organization's read → 404.

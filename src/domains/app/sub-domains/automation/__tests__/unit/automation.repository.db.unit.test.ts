@@ -24,6 +24,8 @@ import { createTestOrganization } from '@/tests/factories/organization.factory.j
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
+import { withAppDatabaseContext } from '@/infrastructure/database/contexts/database-context.js';
+import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -107,6 +109,36 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
       trigger_type: 'ref_link',
       ref_code: 'spring',
     });
+  });
+
+  it('offers the run engine only the live automations whose active window holds the event time (feat-automation-triggers AT5, T-D30)', async () => {
+    const at = new Date('2026-12-10T12:00:00.000Z');
+    const hour = 60 * 60 * 1000;
+    const always = await insertOwn({ status: 'live', name: 'Always' });
+    const active = await insertOwn({
+      status: 'live',
+      name: 'Active',
+      active_starts_at: at,
+      active_ends_at: new Date(at.getTime() + hour),
+    });
+    await insertOwn({
+      status: 'live',
+      name: 'Upcoming',
+      active_starts_at: new Date(at.getTime() + 1),
+    });
+    await insertOwn({ status: 'live', name: 'Ended', active_ends_at: at });
+    const names = await withAppDatabaseContext({
+      scope: scope(),
+      callback: async () =>
+        (
+          await new AutomationRepository().listRunCandidates({
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            at,
+          })
+        ).map((row) => row.name),
+    });
+    expect(names.sort()).toEqual([active.name, always.name].sort());
   });
 
   it('sums the 16 count slots and keeps them after the run is gone (AU19, AC-6.22 groundwork)', async () => {

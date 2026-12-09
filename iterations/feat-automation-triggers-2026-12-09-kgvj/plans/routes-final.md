@@ -231,7 +231,7 @@ As 1.7.
 | Route | Code | When |
 | --- | --- | --- |
 | 1, 2 | `400 validation_failed` | a value outside the lists; a live save failing a window check (`window_order`, `window_too_short`, `window_ended`) |
-| 5 | `400 automation_not_ready` (existing go-live problems list) | + `window_order`, `window_too_short`, `window_ended`, `target_post_not_found`; `keywords` `missing` no longer for `any` |
+| 5 | `409 automation_not_ready` (existing go-live problems list — erratum: rev 1 said 400, T-D36) | + `window_order`, `window_too_short`, `window_ended`, `target_post_not_found`; `keywords` `missing` no longer for `any` |
 | 8 | `400 validation_failed` | bad body; `channel_account_id` unknown or another organization's (a field error, as create answers it) |
 
 #### 1.A.10 Rules worth knowing

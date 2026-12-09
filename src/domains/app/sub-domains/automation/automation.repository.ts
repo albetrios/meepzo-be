@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -152,26 +153,43 @@ export interface AutomationNamedRow {
 export interface AutomationClashRow extends AutomationNamedRow {
   id: number;
   keywords: string[];
+  /** How its keywords match (feat-automation-triggers AT4) — `any` loses to a keyword match (T-D9). */
+  keyword_match: string;
   published_at: Date | null;
 }
 
 /**
- * Which other automation of the same type a keyword list clashes with (AL6): an empty list ("any")
- * with every one (no condition); else a shared keyword, or — where the matcher takes no keywords as
- * "any" — the other one's empty list.
+ * Which other automation of the same type a keyword list clashes with (AL6, feat-automation-triggers
+ * AT9): `any` — or an empty list where the matcher takes it as "any" — with every one (no
+ * condition); else a shared keyword, the other one's `any`, or — where the matcher takes no keywords
+ * as "any" — the other one's empty list.
  */
 function keywordClashCondition({
   keywords,
+  keywordMatch,
   isMatchWithoutKeywords,
 }: {
   keywords: readonly string[];
+  keywordMatch: string;
   isMatchWithoutKeywords: boolean;
 }): SQL | undefined {
-  if (keywords.length === 0) return undefined;
+  if (keywordMatch === 'any' || keywords.length === 0) return undefined;
   const shared = arrayOverlaps(automations.keywords, [...keywords]);
+  const otherIsAny = eq(automations.keyword_match, 'any');
   return isMatchWithoutKeywords
-    ? or(shared, sql`cardinality(${automations.keywords}) = 0`)
-    : shared;
+    ? or(shared, otherIsAny, sql`cardinality(${automations.keywords}) = 0`)
+    : or(shared, otherIsAny);
+}
+
+/**
+ * An automation's active window holds `at` (feat-automation-triggers AT5, T-D30): no start or the
+ * start at or before it, and no end or the end after it — the SQL twin of `automationWindowStateAt`.
+ */
+function activeWindowHolds(at: Date): SQL | undefined {
+  return and(
+    or(isNull(automations.active_starts_at), lte(automations.active_starts_at, at)),
+    or(isNull(automations.active_ends_at), gt(automations.active_ends_at, at)),
+  );
 }
 
 /** The live guard every route read and write carries: a deleted one is never seen (AU16). */
@@ -211,6 +229,9 @@ function toWrittenColumns(fields: AutomationWritableFields) {
     target_starts_at: fields.target_starts_at,
     target_ends_at: fields.target_ends_at,
     keywords: [...fields.keywords],
+    keyword_match: fields.keyword_match,
+    active_starts_at: fields.active_starts_at,
+    active_ends_at: fields.active_ends_at,
     ref_code: fields.ref_code,
     starter_questions: [...fields.starter_questions],
     ad_id: fields.ad_id,
@@ -819,21 +840,25 @@ export class AutomationRepository {
     excludedAutomationId,
     triggerType,
     keywords,
+    keywordMatch,
     isMatchWithoutKeywords,
     limit,
   }: AutomationAccountKey & {
     triggerType: string;
     keywords: readonly string[];
+    /** The saved automation's mode (feat-automation-triggers AT9). */
+    keywordMatch: string;
     isMatchWithoutKeywords: boolean;
     limit: number;
   }): Promise<AutomationClashRow[]> {
-    if (keywords.length === 0 && !isMatchWithoutKeywords) return [];
+    if (keywordMatch !== 'any' && keywords.length === 0 && !isMatchWithoutKeywords) return [];
     return this.db()
       .select({
         id: automations.id,
         public_id: automations.public_id,
         name: automations.name,
         keywords: automations.keywords,
+        keyword_match: automations.keyword_match,
         published_at: automations.published_at,
       })
       .from(automations)
@@ -845,7 +870,7 @@ export class AutomationRepository {
           eq(automations.trigger_type, triggerType),
           LIVE_AUTOMATION,
           ne(automations.id, excludedAutomationId),
-          keywordClashCondition({ keywords, isMatchWithoutKeywords }),
+          keywordClashCondition({ keywords, keywordMatch, isMatchWithoutKeywords }),
         ),
       )
       .orderBy(...NEWEST_PUBLISHED_FIRST)
@@ -969,15 +994,19 @@ export class AutomationRepository {
 
   /**
    * The run engine's candidates (4.B): the account's live automations that are not stopped
-   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed), newest go-live first (AL5); the
-   * engine matches in memory (an account holds few).
+   * (`stopped_reason`, AU3 — a stopped one sends nothing until fixed) and whose active window holds
+   * `at` — the event's own time (feat-automation-triggers AT5, T-D16; half-open, T-D30) — newest
+   * go-live first (AL5); the engine matches in memory (an account holds few).
    */
   async listRunCandidates({
     organizationId,
     channelAccountId,
+    at,
   }: {
     organizationId: number;
     channelAccountId: number;
+    /** The event's time the active window is checked at. */
+    at: Date;
   }): Promise<AutomationRow[]> {
     return this.db()
       .select()
@@ -989,6 +1018,7 @@ export class AutomationRepository {
           eq(automations.status, 'live'),
           LIVE_AUTOMATION,
           isNull(automations.stopped_reason),
+          activeWindowHolds(at),
         ),
       )
       .orderBy(...NEWEST_PUBLISHED_FIRST);

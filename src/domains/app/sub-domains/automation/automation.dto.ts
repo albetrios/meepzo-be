@@ -21,6 +21,7 @@ import {
   AUTOMATION_KEYWORD_TEST_SOURCES,
   AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH,
   AUTOMATION_KEYWORDS_MAX_COUNT,
+  AUTOMATION_KEYWORD_MATCHES,
   AUTOMATION_NAME_MAX_LENGTH,
   AUTOMATION_PAUSE_MODES,
   AUTOMATION_PUBLIC_REPLY_HOUR_LIMITS,
@@ -73,6 +74,10 @@ const automationWritableShape = {
   keywords: z
     .array(trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_MAX_LENGTH }))
     .max(AUTOMATION_KEYWORDS_MAX_COUNT),
+  // How the keywords match and the active window (feat-automation-triggers AT4, AT5).
+  keyword_match: z.enum(AUTOMATION_KEYWORD_MATCHES),
+  active_starts_at: targetInstantSchema.nullable(),
+  active_ends_at: targetInstantSchema.nullable(),
   ref_code: z
     .string()
     .regex(new RegExp(AUTOMATION_REF_CODE_PATTERN), 'errors:validation.automationRefCodeInvalid')
@@ -211,6 +216,24 @@ export const keywordTestAutomationDto = z
     path: ['text'],
     message: 'errors:validation.automationTestTextOrComment',
   });
+
+/**
+ * Body of `POST /app/automations/keyword-test` (feat-automation-triggers route 8, AT11): an unsaved
+ * draft's trigger fields and a text — the account, the way to start, its keywords (as a save takes
+ * them) and match mode (default `contains`), and where the text comes from. Strict.
+ */
+export const draftKeywordTestDto = z
+  .object({
+    channel_account_id: z
+      .string()
+      .regex(publicIdPatternFor('channelAccount'), 'errors:validation.invalidPublicId'),
+    trigger_type: automationWritableShape.trigger_type,
+    keywords: automationWritableShape.keywords.optional(),
+    keyword_match: automationWritableShape.keyword_match.optional(),
+    text: trimmedStringMinMax({ min: 1, max: AUTOMATION_KEYWORD_TEST_TEXT_MAX_LENGTH }),
+    source: z.enum(AUTOMATION_KEYWORD_TEST_SOURCES).optional(),
+  })
+  .strict();
 
 /** The parsed body of {@link createAutomationDto}. */
 export type CreateAutomationInput = z.infer<typeof createAutomationDto>;

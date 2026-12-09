@@ -531,16 +531,15 @@ describe('Instagram account settings route (route 12)', () => {
       expect(refusedFields(oneEnd)).toEqual(['extra_delay_seconds_max']);
     });
 
-    it('turning mark as seen on while untested is refused with 422 feature_not_offered; off is fine (AC-3.5)', async () => {
+    it('turning mark as seen on is no longer refused as untested (AC-3.5, feat-automation-triggers T-D24); off is fine', async () => {
       await usePlan(CREATOR_PLAN_FEATURES);
       const { id } = await connectAccount();
 
-      const refused = await patchSettings({
+      const turnedOn = await patchSettings({
         accountId: id,
         payload: { is_mark_seen_after_reply_enabled: true },
       });
-      expect(refused.statusCode).toBe(422);
-      expect(errorOf(refused).reason).toBe('feature_not_offered');
+      expect(turnedOn.statusCode, turnedOn.body).toBe(200);
       const off = await patchSettings({
         accountId: id,
         payload: { is_mark_seen_after_reply_enabled: false },

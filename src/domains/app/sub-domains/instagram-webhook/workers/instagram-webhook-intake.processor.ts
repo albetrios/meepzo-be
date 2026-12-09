@@ -804,6 +804,32 @@ function commentRunKindOf(dispatch: {
   return dispatch.adId === null ? 'comment' : 'ad_comment';
 }
 
+/**
+ * A stored story's or post's publish time (feat-automation-triggers AT5, AT8): a replied-to story
+ * for a story reply's `between`, a boosted post for its ad comment's `between` / `from_post`. Never
+ * Meta: one not stored answers `null`, which no date range matches.
+ */
+async function readStoredMediaPublishedAt({
+  context,
+  account,
+  instagramMediaId,
+}: {
+  context: ClaimedEventContext;
+  account: InstagramWebhookProcessingAccount;
+  instagramMediaId: string | null;
+}): Promise<Date | null> {
+  if (instagramMediaId === null) return null;
+  const stored = await context.services.instagramMediaService.findStoredMedia({
+    scope: context.scope,
+    channelAccount: {
+      organizationId: account.instagramAccount.organizationId,
+      channelAccountId: account.channelAccountId,
+    },
+    instagramMediaId,
+  });
+  return stored?.published_at ?? null;
+}
+
 /** The run engine's entry point for the dispatched kind (WH13, WH27; 4.B.10). */
 async function callRunEngine({
   context,
@@ -841,6 +867,15 @@ async function callRunEngine({
         parentCommentId: dispatch.parentCommentId,
         isOwnComment: false,
         mediaPublishedAt,
+        originalMediaId: dispatch.adId === null ? null : dispatch.originalMediaId,
+        originalMediaPublishedAt:
+          dispatch.adId === null
+            ? null
+            : await readStoredMediaPublishedAt({
+                context,
+                account: prepared.account,
+                instagramMediaId: dispatch.originalMediaId,
+              }),
         text: dispatch.text,
         commenterUsername: dispatch.username,
       });
@@ -865,7 +900,16 @@ async function callRunEngine({
         quickReplyPayload: dispatch.quickReplyPayload,
         attachmentEmail: dispatch.attachmentEmail,
         storyId: dispatch.storyId,
+        storyPublishedAt:
+          dispatch.inboundKind === 'story_reply'
+            ? await readStoredMediaPublishedAt({
+                context,
+                account: prepared.account,
+                instagramMediaId: dispatch.storyId,
+              })
+            : null,
         sharedMediaId: dispatch.sharedMediaId,
+        isStoryShare: dispatch.isStoryShare,
         isFirstMessage,
         isOwnerChatting: prepared.isOwnerChatting,
       });

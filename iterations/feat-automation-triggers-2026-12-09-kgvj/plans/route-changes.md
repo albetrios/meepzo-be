@@ -8,16 +8,16 @@ MODE initial · Intake mode brief · Intake hash `401d522262de` · 2026-12-09 ·
 
 ## Automations
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED | POST | `/app/automations` | automation · create | createAutomation | `BRIEF.md` What changes 1, 2, 4 |
-| RC-2 | CHANGED | PATCH | `/app/automations/{automation_id}` | automation · update | updateAutomation | `BRIEF.md` What changes 1, 2, 3, 4 |
-| RC-3 | CHANGED | GET | `/app/automations` | automation · read | listAutomations | `BRIEF.md` What changes 2 |
-| RC-4 | CHANGED | GET | `/app/automations/{automation_id}` | automation · read | getAutomation | `BRIEF.md` What changes 1, 2 |
-| RC-5 | CHANGED | POST | `/app/automations/{automation_id}/go-live` | automation · update | goLiveAutomation | `BRIEF.md` What changes 1, 3, 5 |
-| RC-6 | CHANGED | POST | `/app/automations/{automation_id}/keyword-test` | automation · read | testAutomationKeyword | `BRIEF.md` What changes 1 |
-| RC-7 | CHANGED | POST | `/app/automations/{automation_id}/duplicate` | automation · create | duplicateAutomation | `BRIEF.md` What changes 1, 2 |
-| RC-8 | NEW | POST | `/app/automations/keyword-test` | automation · read | testDraftAutomationKeyword | `BRIEF.md` What changes 6 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | CHANGED | POST | `/app/automations` | automation · create | createAutomation | `BRIEF.md` What changes 1, 2, 4 | as planned — R2–R5 (AS-BUILT R2–R5) |
+| RC-2 | CHANGED | PATCH | `/app/automations/{automation_id}` | automation · update | updateAutomation | `BRIEF.md` What changes 1, 2, 3, 4 | as planned — R2–R5 (AS-BUILT R2–R5) |
+| RC-3 | CHANGED | GET | `/app/automations` | automation · read | listAutomations | `BRIEF.md` What changes 2 | as planned — R2, R3 |
+| RC-4 | CHANGED | GET | `/app/automations/{automation_id}` | automation · read | getAutomation | `BRIEF.md` What changes 1, 2 | as planned — R2, R3 |
+| RC-5 | CHANGED | POST | `/app/automations/{automation_id}/go-live` | automation · update | goLiveAutomation | `BRIEF.md` What changes 1, 3, 5 | as planned; refusal stays `409 automation_not_ready` (T-D36) — R2–R6 |
+| RC-6 | CHANGED | POST | `/app/automations/{automation_id}/keyword-test` | automation · read | testAutomationKeyword | `BRIEF.md` What changes 1 | as planned + `outside_window` — R7 |
+| RC-7 | CHANGED | POST | `/app/automations/{automation_id}/duplicate` | automation · create | duplicateAutomation | `BRIEF.md` What changes 1, 2 | as planned (copies the 3 fields) — R2 |
+| RC-8 | NEW | POST | `/app/automations/keyword-test` | automation · read | testDraftAutomationKeyword | `BRIEF.md` What changes 6 | `POST /api/v1/app/automations/keyword-test` — R7 |
 
 ## Before → after
 

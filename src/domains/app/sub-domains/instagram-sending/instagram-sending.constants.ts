@@ -68,25 +68,24 @@ export const EXTRA_STOP_WORD_MAX_LENGTH = 50;
 
 /**
  * The features whose Meta test has not passed yet (P36, K12) — `feature_not_offered` until they
- * leave this list. Mark as seen is the one feature of `CHANNEL_FEATURE_KEYS` on P36's list.
+ * leave this list. Empty since feat-automation-triggers (T-D24): mark as seen passed the owner's
+ * Meta test and left it; the list stays for the next untested feature.
  */
-export const APP_UNTESTED_META_FEATURES: readonly ChannelFeature[] = ['mark_seen'];
+export const APP_UNTESTED_META_FEATURES: readonly ChannelFeature[] = [];
 
 /**
- * The ways to start an automation whose Meta test has not passed yet (P36): a story repost, an ad
- * comment, a Live comment, the 7-day ad window and a mention (feat-instagram-engage E-D11 — Meta's
- * `mentions` payload, owner test EO1). Go-live refuses them (4.A AU4, a later row).
+ * The ways to start an automation whose Meta test has not passed yet (P36): a Live comment and a
+ * mention (feat-instagram-engage E-D11 — Meta's `mentions` payload, owner test EO1). Go-live refuses
+ * them (4.A AU4). A story repost, an ad comment and the 7-day ad window left the list with
+ * feat-automation-triggers (T-D24).
  */
-export const APP_UNTESTED_META_TRIGGER_TYPES: readonly string[] = [
-  'story_repost',
-  'ad_comment',
-  'live_comment',
-  'ad_message',
-  'mention',
-];
+export const APP_UNTESTED_META_TRIGGER_TYPES: readonly string[] = ['live_comment', 'mention'];
 
-/** The message kinds whose Meta test on Unified Login has not passed yet (P36): quick replies, cards. */
-export const APP_UNTESTED_META_MESSAGE_KINDS: readonly string[] = ['quick_replies', 'cards'];
+/**
+ * The message kinds whose Meta test on Unified Login has not passed yet (P36). Empty since
+ * feat-automation-triggers (T-D24): quick replies and cards passed; the list stays for the next one.
+ */
+export const APP_UNTESTED_META_MESSAGE_KINDS: readonly string[] = [];
 
 /**
  * The settings version of this build (D21, SN7). Each release writes it to `app.sending_states`; a

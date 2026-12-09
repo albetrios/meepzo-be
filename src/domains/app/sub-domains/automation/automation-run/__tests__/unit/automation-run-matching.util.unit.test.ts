@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type AutomationMatchCandidate,
+  automationWindowStateAt,
   chooseCommentAutomation,
   chooseExactSourceAutomation,
   chooseMessageAutomation,
@@ -354,5 +355,382 @@ describe('chooseMentionAutomation (feat-instagram-engage IM3)', () => {
     const captionOnly = candidate({ trigger_type: 'mention', mention_sources: ['caption'] });
     expect(chooseMentionAutomation({ candidates: [captionOnly], source: 'comment' })).toBeNull();
     expect(chooseMentionAutomation({ candidates: [], source: 'caption' })).toBeNull();
+  });
+});
+
+describe('keyword match modes (feat-automation-triggers AT4, T-D7, T-D12)', () => {
+  it('contains: the keyword as written inside the text; a typo does not match', () => {
+    expect(
+      matchAutomationKeyword({ keywords: ['link'], text: 'send the LINK', mode: 'contains' }),
+    ).toEqual({
+      keyword: 'link',
+      kind: 'exact',
+    });
+    expect(
+      matchAutomationKeyword({ keywords: ['guide'], text: 'the guida', mode: 'contains' }),
+    ).toBeNull();
+  });
+
+  it('exact: the whole text equals a keyword once case, spaces and outer punctuation are dropped', () => {
+    expect(
+      matchAutomationKeyword({ keywords: ['price'], text: '  Price!! ', mode: 'exact' }),
+    ).toEqual({
+      keyword: 'price',
+      kind: 'exact',
+    });
+    expect(
+      matchAutomationKeyword({ keywords: ['price list'], text: 'Price   list?', mode: 'exact' }),
+    ).not.toBeNull();
+    expect(
+      matchAutomationKeyword({ keywords: ['price'], text: 'price please', mode: 'exact' }),
+    ).toBeNull();
+    expect(matchAutomationKeyword({ keywords: ['!!'], text: '!!', mode: 'exact' })).toBeNull();
+  });
+
+  it("similar (the default — today's rule): contains, else one wrong letter on words of 5+ letters", () => {
+    expect(
+      matchAutomationKeyword({ keywords: ['guide'], text: 'the guida', mode: 'similar' })?.kind,
+    ).toBe('close');
+    expect(matchAutomationKeyword({ keywords: ['guide'], text: 'the guida' })?.kind).toBe('close');
+  });
+
+  it('any matches every text, even with keywords stored; a stored value outside the list reads as similar', () => {
+    expect(
+      matchesAutomationKeywords({
+        keywords: ['price'],
+        text: 'hello',
+        mode: 'any',
+        isMatchWithoutKeywords: false,
+      }),
+    ).toBe(true);
+    expect(matchAutomationKeyword({ keywords: ['price'], text: 'price', mode: 'any' })).toBeNull();
+    const legacy = candidate({ keywords: ['guide'] });
+    expect(
+      chooseCommentAutomation({
+        candidates: [legacy],
+        kind: 'comment',
+        mediaId: POST,
+        adId: null,
+        mediaPublishedAt: null,
+        text: 'guida please',
+      }).chosen?.automation,
+    ).toBe(legacy);
+  });
+
+  it('no keywords under a keyword mode still matches every comment (rows saved without a mode, T-D28)', () => {
+    const empty = candidate({ keywords: [], keyword_match: 'contains' });
+    expect(
+      chooseCommentAutomation({
+        candidates: [empty],
+        kind: 'comment',
+        mediaId: POST,
+        adId: null,
+        mediaPublishedAt: null,
+        text: 'hi',
+      }).chosen?.automation,
+    ).toBe(empty);
+  });
+
+  it('an any DM automation answers a DM with words; "also start from DM" under any needs a keyword', () => {
+    const anyDm = candidate({ trigger_type: 'dm_keyword', keywords: [], keyword_match: 'any' });
+    expect(
+      chooseMessageAutomation({ candidates: [anyDm], input: message({ text: 'hello' }) })
+        ?.automation,
+    ).toBe(anyDm);
+    expect(
+      chooseMessageAutomation({ candidates: [anyDm], input: message({ text: null }) }),
+    ).toBeNull();
+    const anyComment = candidate({
+      keywords: ['price'],
+      keyword_match: 'any',
+      also_start_from: ['dm'],
+    });
+    expect(
+      chooseMessageAutomation({ candidates: [anyComment], input: message({ text: 'hello' }) }),
+    ).toBeNull();
+    expect(
+      chooseMessageAutomation({ candidates: [anyComment], input: message({ text: 'price?' }) })
+        ?.triggerType,
+    ).toBe('dm_keyword');
+  });
+});
+
+describe('keyword-matched before any (feat-automation-triggers T-D9, AT12)', () => {
+  it('on the same target a keyword-matched automation beats a newer any one', () => {
+    const keyworded = candidate({
+      keywords: ['price'],
+      keyword_match: 'contains',
+      ageInMinutes: 60,
+    });
+    const anyNewer = candidate({ keywords: [], keyword_match: 'any', ageInMinutes: 1 });
+    const result = chooseCommentAutomation({
+      candidates: [anyNewer, keyworded],
+      kind: 'comment',
+      mediaId: POST,
+      adId: null,
+      mediaPublishedAt: null,
+      text: 'price?',
+    });
+    expect(result.chosen?.automation).toBe(keyworded);
+    expect(result.otherMatches).toEqual([anyNewer]);
+  });
+
+  it('a post-linked any automation still beats an "any post" keyword one (target first)', () => {
+    const linkedAny = candidate({
+      target_scope: 'specific',
+      target_instagram_media_id: POST,
+      keyword_match: 'any',
+    });
+    const anyPostKeyword = candidate({ keywords: ['price'], keyword_match: 'contains' });
+    expect(
+      chooseCommentAutomation({
+        candidates: [anyPostKeyword, linkedAny],
+        kind: 'comment',
+        mediaId: POST,
+        adId: null,
+        mediaPublishedAt: null,
+        text: 'price',
+      }).chosen?.automation,
+    ).toBe(linkedAny);
+  });
+
+  it('a keyword DM automation beats a newer any DM automation', () => {
+    const keyworded = candidate({
+      trigger_type: 'dm_keyword',
+      keywords: ['price'],
+      ageInMinutes: 30,
+    });
+    const anyNewer = candidate({
+      trigger_type: 'dm_keyword',
+      keyword_match: 'any',
+      ageInMinutes: 1,
+    });
+    expect(
+      chooseMessageAutomation({ candidates: [anyNewer, keyworded], input: message() })?.automation,
+    ).toBe(keyworded);
+  });
+});
+
+describe('automationWindowStateAt (feat-automation-triggers AT5, T-D30)', () => {
+  const START = new Date('2026-12-10T00:00:00.000Z');
+  const END = new Date('2026-12-11T00:00:00.000Z');
+  it('null without dates; upcoming before the start; active from the start; ended from the end', () => {
+    expect(
+      automationWindowStateAt({ activeStartsAt: null, activeEndsAt: null, at: START }),
+    ).toBeNull();
+    expect(
+      automationWindowStateAt({
+        activeStartsAt: START,
+        activeEndsAt: END,
+        at: new Date(START.getTime() - 1),
+      }),
+    ).toBe('upcoming');
+    expect(automationWindowStateAt({ activeStartsAt: START, activeEndsAt: END, at: START })).toBe(
+      'active',
+    );
+    expect(
+      automationWindowStateAt({
+        activeStartsAt: START,
+        activeEndsAt: END,
+        at: new Date(END.getTime() - 1),
+      }),
+    ).toBe('active');
+    expect(automationWindowStateAt({ activeStartsAt: START, activeEndsAt: END, at: END })).toBe(
+      'ended',
+    );
+    expect(automationWindowStateAt({ activeStartsAt: null, activeEndsAt: END, at: START })).toBe(
+      'active',
+    );
+  });
+});
+
+describe('a story reply between two dates (feat-automation-triggers AT5)', () => {
+  const STARTS = new Date('2026-12-01T00:00:00.000Z');
+  const ENDS = new Date('2026-12-08T00:00:00.000Z');
+  const between = () =>
+    candidate({
+      trigger_type: 'story_reply',
+      target_scope: 'between',
+      target_starts_at: STARTS,
+      target_ends_at: ENDS,
+      keyword_match: 'any',
+    });
+  it('matches a stored story published inside the dates; outside or unknown never', () => {
+    const automation = between();
+    const reply = (storyPublishedAt: Date | null) =>
+      chooseMessageAutomation({
+        candidates: [automation],
+        input: message({ kind: 'story_reply', storyId: STORY, storyPublishedAt }),
+      });
+    expect(reply(new Date('2026-12-03T00:00:00.000Z'))?.automation).toBe(automation);
+    expect(reply(ENDS)?.automation).toBe(automation);
+    expect(reply(new Date('2026-12-09T00:00:00.000Z'))).toBeNull();
+    expect(reply(null)).toBeNull();
+  });
+});
+
+describe('"from this post on" (feat-automation-triggers AT7, T-D18)', () => {
+  const PICKED_AT = new Date('2026-12-01T10:00:00.000Z');
+  const fromPost = () =>
+    candidate({
+      target_scope: 'from_post',
+      target_instagram_media_id: POST,
+      target_starts_at: PICKED_AT,
+      keyword_match: 'any',
+    });
+  const commentOn = (
+    automation: AutomationMatchCandidate,
+    mediaId: string,
+    mediaPublishedAt: Date | null,
+  ) =>
+    chooseCommentAutomation({
+      candidates: [automation],
+      kind: 'comment',
+      mediaId,
+      adId: null,
+      mediaPublishedAt,
+      text: 'hi',
+    }).chosen?.automation ?? null;
+
+  it('takes the picked post and every post published at or after it; an older or unknown-time post never', () => {
+    const automation = fromPost();
+    expect(commentOn(automation, POST, null)).toBe(automation);
+    expect(commentOn(automation, OTHER_POST, PICKED_AT)).toBe(automation);
+    expect(commentOn(automation, OTHER_POST, new Date('2026-12-05T00:00:00.000Z'))).toBe(
+      automation,
+    );
+    expect(commentOn(automation, OTHER_POST, new Date('2026-11-30T00:00:00.000Z'))).toBeNull();
+    expect(commentOn(automation, OTHER_POST, null)).toBeNull();
+  });
+
+  it('ranks with the linked automations, before an "any post" one', () => {
+    const automation = fromPost();
+    const anyPostNewer = candidate({ keyword_match: 'any', ageInMinutes: -5 });
+    expect(
+      chooseCommentAutomation({
+        candidates: [anyPostNewer, automation],
+        kind: 'comment',
+        mediaId: OTHER_POST,
+        adId: null,
+        mediaPublishedAt: new Date('2026-12-05T00:00:00.000Z'),
+        text: 'hi',
+      }).chosen?.automation,
+    ).toBe(automation);
+  });
+});
+
+describe('any ad and boosted posts (feat-automation-triggers AT8, T-D10)', () => {
+  const AD = '23850000000000001';
+  const OTHER_AD = '23850000000000002';
+  const adComment = (
+    candidates: AutomationMatchCandidate[],
+    extra: Partial<Parameters<typeof chooseCommentAutomation>[0]> = {},
+  ) =>
+    chooseCommentAutomation({
+      candidates,
+      kind: 'ad_comment',
+      mediaId: OTHER_POST,
+      adId: AD,
+      mediaPublishedAt: null,
+      text: 'hi',
+      ...extra,
+    });
+
+  it('an ad comment automation without an ad answers every ad; one ad beats any ad even when older', () => {
+    const anyAd = candidate({
+      trigger_type: 'ad_comment',
+      ad_id: null,
+      keyword_match: 'any',
+      ageInMinutes: 1,
+    });
+    const oneAd = candidate({
+      trigger_type: 'ad_comment',
+      ad_id: AD,
+      keyword_match: 'any',
+      ageInMinutes: 60,
+    });
+    expect(adComment([anyAd]).chosen?.automation).toBe(anyAd);
+    expect(adComment([anyAd, oneAd]).chosen?.automation).toBe(oneAd);
+    expect(adComment([anyAd, oneAd], { adId: OTHER_AD }).chosen?.automation).toBe(anyAd);
+    expect(adComment([anyAd], { adId: null, kind: 'comment' }).chosen).toBeNull();
+  });
+
+  it("a boosted post's ad comment reaches the post's own comment automations, with the post's time", () => {
+    const onePost = candidate({
+      target_scope: 'specific',
+      target_instagram_media_id: POST,
+      keyword_match: 'any',
+    });
+    expect(adComment([onePost]).chosen).toBeNull();
+    expect(adComment([onePost], { originalMediaId: POST }).chosen?.automation).toBe(onePost);
+    const between = candidate({
+      target_scope: 'between',
+      target_starts_at: new Date('2026-12-01T00:00:00.000Z'),
+      target_ends_at: new Date('2026-12-08T00:00:00.000Z'),
+      keyword_match: 'any',
+    });
+    expect(
+      adComment([between], {
+        originalMediaId: POST,
+        originalMediaPublishedAt: new Date('2026-12-02T00:00:00.000Z'),
+      }).chosen?.automation,
+    ).toBe(between);
+    expect(
+      adComment([between], { originalMediaId: POST, originalMediaPublishedAt: null }).chosen,
+    ).toBeNull();
+  });
+
+  it('an ad message: one ad before any ad, then newest', () => {
+    const anyAd = candidate({ trigger_type: 'ad_message', ad_id: null, ageInMinutes: 1 });
+    const oneAd = candidate({ trigger_type: 'ad_message', ad_id: AD, ageInMinutes: 60 });
+    expect(
+      chooseExactSourceAutomation({ candidates: [anyAd, oneAd], kind: 'ad_message', value: AD })
+        ?.automation,
+    ).toBe(oneAd);
+    expect(
+      chooseExactSourceAutomation({
+        candidates: [anyAd, oneAd],
+        kind: 'ad_message',
+        value: OTHER_AD,
+      })?.automation,
+    ).toBe(anyAd);
+  });
+});
+
+describe('a story share starts a story repost first (feat-automation-triggers AT10, T-D20, T-D21)', () => {
+  it('offers a story share to the newest live `any` story repost before a DM keyword', () => {
+    const older = candidate({ trigger_type: 'story_repost', ageInMinutes: 10 });
+    const newer = candidate({ trigger_type: 'story_repost' });
+    const keyword = candidate({ trigger_type: 'dm_keyword', keywords: ['price'] });
+    const match = chooseMessageAutomation({
+      candidates: [older, keyword, newer],
+      input: message({ text: 'price please', isStoryShare: true }),
+    });
+    expect(match).toEqual({ automation: newer, triggerType: 'story_repost' });
+  });
+
+  it('falls back to the usual message order without a story repost, or for a plain DM', () => {
+    const keyword = candidate({ trigger_type: 'dm_keyword', keywords: ['price'] });
+    const repost = candidate({ trigger_type: 'story_repost' });
+    expect(
+      chooseMessageAutomation({
+        candidates: [keyword],
+        input: message({ text: 'price please', isStoryShare: true }),
+      })?.automation,
+    ).toBe(keyword);
+    // Not a story share: a story-repost automation never takes a plain DM.
+    expect(
+      chooseMessageAutomation({
+        candidates: [repost],
+        input: message({ text: 'price please' }),
+      }),
+    ).toBeNull();
+    // A specific-story scope cannot match: a share names no story of the account.
+    expect(
+      chooseMessageAutomation({
+        candidates: [candidate({ trigger_type: 'story_repost', target_scope: 'specific' })],
+        input: message({ text: null, isStoryShare: true }),
+      }),
+    ).toBeNull();
   });
 });

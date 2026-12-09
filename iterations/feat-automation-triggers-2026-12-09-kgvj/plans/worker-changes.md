@@ -11,11 +11,11 @@ pieces change what they do.
 | CHANGED | 3 |
 | REMOVED | 0 |
 
-| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| WC-1 | CHANGED | match an incoming comment, DM, tap or tag change to a live automation | every incoming event | Automation run | unchanged: retried; never doubled (event key) | nobody | `operations.keyword-match-modes`, `operations.active-window`, `operations.from-post`, `operations.any-ad` | `BRIEF.md` What changes 1, 2, 4, 5 |
-| WC-2 | CHANGED | read an incoming webhook delivery | every delivery | Webhook event | unchanged | nobody | `integrations.story-repost`, `integrations.boosted-post` | `BRIEF.md` What changes 5, 8 |
-| WC-3 | CHANGED | catch up missed comments and read past comments | its existing schedule / on request | Automation run | unchanged | nobody | `operations.active-window` | `BRIEF.md` Rules "Date window" |
+| # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WC-1 | CHANGED | match an incoming comment, DM, tap or tag change to a live automation | every incoming event | Automation run | unchanged: retried; never doubled (event key) | nobody | `operations.keyword-match-modes`, `operations.active-window`, `operations.from-post`, `operations.any-ad` | `BRIEF.md` What changes 1, 2, 4, 5 | no new job — the run engine (`automation-run.service.ts`, `listRunCandidates` at the event time) — R2, R3, R6, R8 |
+| WC-2 | CHANGED | read an incoming webhook delivery | every delivery | Webhook event | unchanged | nobody | `integrations.story-repost`, `integrations.boosted-post` | `BRIEF.md` What changes 5, 8 | no new job — `instagram-webhook-intake` dispatch (`isStoryShare`, `originalMediaId`) — R6, R8 |
+| WC-3 | CHANGED | catch up missed comments and read past comments | its existing schedule / on request | Automation run | unchanged | nobody | `operations.active-window` | `BRIEF.md` Rules "Date window" | no new job — `instagram-past-comment-read` (window, mode, `from_post`) — R3, R5 |
 
 ## Before → after
 

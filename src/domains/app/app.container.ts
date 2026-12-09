@@ -112,6 +112,7 @@ import { AutomationReplyStateService } from './sub-domains/automation/automation
 import type {
   AutomationAttachmentUploadPort,
   AutomationMessageFilePort,
+  AutomationStoredPostPort,
   AutomationOpenRunCancelStep,
 } from './sub-domains/automation/automation.types.js';
 import { AutomationService } from './sub-domains/automation/automation.service.js';
@@ -836,6 +837,7 @@ function createAutomationServices({
   attachmentUploads,
   conversationErasureService,
   commentHidePorts,
+  storedPosts,
 }: {
   organizationService: OrganizationService;
   channelAccountService: ChannelAccountService;
@@ -852,6 +854,8 @@ function createAutomationServices({
   broadcastRecipientService: BroadcastRecipientService;
   /** The channels' comment inboxes (fix-instagram-automation-test-run AR6) — the run engine's hide. */
   commentHidePorts: ChannelCommentHidePorts;
+  /** `from_post`'s picked-post time (feat-automation-triggers AT7) — the channel's stored posts. */
+  storedPosts: AutomationStoredPostPort;
 }) {
   // The automation delete's hook (AU16): every step registered here runs inside route 31's
   // transaction, after the soft delete, and answers how many open runs it cancelled. Sub-domain 4.B
@@ -883,6 +887,7 @@ function createAutomationServices({
       monthLimit: messageMonthCountService,
       messageFiles: messageFilePort,
       openBackfills: automationBackfillService,
+      storedPosts,
       sendingPorts: channelSendingPorts,
       // WC-32's upload ahead of the sends (R46) — the channel's attachment service.
       attachmentUploads,
@@ -1249,6 +1254,25 @@ function createSettingsChannelAccountPort(
     readEntitlementSnapshot: (input) => readChannelAccountService().readEntitlementSnapshot(input),
     canChannelAccountUseFeature: (input) =>
       readChannelAccountService().canChannelAccountUseFeature(input),
+  };
+}
+
+/**
+ * The automation's stored-post port (feat-automation-triggers AT7, T-D18): a `from_post` save stores
+ * the picked post's publish time from the account's stored posts — `null` when it is not stored.
+ */
+function createStoredPostPort(
+  instagramMediaService: InstagramMediaService,
+): AutomationStoredPostPort {
+  return {
+    readStoredPostPublishedAt: async ({ scope, organizationId, channelAccountId, mediaId }) =>
+      (
+        await instagramMediaService.findStoredMedia({
+          scope,
+          channelAccount: { organizationId, channelAccountId },
+          instagramMediaId: mediaId,
+        })
+      )?.published_at ?? null,
   };
 }
 
@@ -1707,6 +1731,7 @@ export function createAppContainer({
     channelSendingPorts,
     broadcastRecipientService,
     commentHidePorts: { instagram: conversations.instagramCommentService },
+    storedPosts: createStoredPostPort(mediaAndErasure.instagramMediaService),
   });
   const { instagramWebhookEventService, instagramWebhookService } = createInstagramWebhookServices({
     instagramAccountService,

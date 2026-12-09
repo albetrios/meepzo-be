@@ -12,6 +12,7 @@ import {
   deleteAutomationQueryDto,
   duplicateAutomationBodyDto,
   emptyAutomationActionDto,
+  draftKeywordTestDto,
   keywordTestAutomationDto,
   listAutomationsQueryDto,
   pauseAutomationDto,
@@ -37,7 +38,9 @@ const AUTOMATION_PRO_FEATURE_GATES = [
  * routes-final § 4.A.7 — routes 27–35), mounted under `/api/v1/app`: list and save a draft
  * (`/automations`), read, save content and delete (`/automations/{automation_id}`), and the actions
  * `go-live`, `pause`, `duplicate` and `keyword-test`, and its failed messages' summary and retry
- * (routes 36–37, over sub-domain 6's message service — M6, ROUTE row R19).
+ * (routes 36–37, over sub-domain 6's message service — M6, ROUTE row R19), and the draft keyword
+ * test `POST /automations/keyword-test` (feat-automation-triggers AT11 — `automation:read`, no
+ * idempotency, saves nothing).
  *
  * @remarks
  * Gates (4.A.4): `automation:read` on 27, 29, 35, 36; `automation:create` on 28, 34;
@@ -291,13 +294,32 @@ export function automationRoutes({
         schema: {
           summary: 'Test an automation',
           description:
-            "Would this automation start? Runs a text (1–1,000 characters), or the stored comment instagram_comment_id (its text, post and commenter), through the same matching intake uses — contains, plus one wrong letter in words of 5 or more letters, the words of a several-word keyword together and in order — for this automation and the account's live ones: whether it would start this automation, the keyword and exact or close, and which automation would answer first. source (comment, dm, story_reply) defaults from its way to start (comment for a stored comment). steps[] walks live → matched → allowed → started, each passed, stopped (with its reason) or not_checked: the post is checked with instagram_media_id (or the stored comment's), her paused, opted-out, waiting-for-email and once-per-post limits with contact_id (or the commenter); without them those steps are not_checked, never guessed. A draft or paused automation stops at live and still shows the rest. would_start is true when no step stopped — sending still depends on Meta, her chat window and pacing. Exactly one of text or instagram_comment_id. 404 automation_not_found, instagram_comment_not_found, contact_not_found. Saves and sends nothing. Team organizations only. Requires AUTOMATION_READ permission.",
+            "Would this automation start? Runs a text (1–1,000 characters), or the stored comment instagram_comment_id (its text, post and commenter), through the same matching intake uses, under each automation's keyword_match (contains: the keyword inside the text; exact: the whole text, ignoring case, spaces and punctuation at the ends; similar: contains plus one wrong letter in words of 5 or more letters; any: every text on its own way) — for this automation and the account's live ones inside their active window now: whether it would start this automation, the keyword and exact or close, and which automation would answer first. source (comment, dm, story_reply) defaults from its way to start (comment for a stored comment). steps[] walks live → matched → allowed → started, each passed, stopped (with its reason) or not_checked: the post is checked with instagram_media_id (or the stored comment's), her paused, opted-out, waiting-for-email and once-per-post limits with contact_id (or the commenter); without them those steps are not_checked, never guessed. A draft or paused automation stops at live and still shows the rest; a live one outside its active window stops at live with outside_window. would_start is true when no step stopped — sending still depends on Meta, her chat window and pacing. Exactly one of text or instagram_comment_id. 404 automation_not_found, instagram_comment_not_found, contact_not_found. Saves and sends nothing. Team organizations only. Requires AUTOMATION_READ permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
           body: keywordTestAutomationDto,
         },
       },
       controller.testAutomationKeyword,
+    );
+    zodApplication.post(
+      '/automations/keyword-test',
+      {
+        onRequest: [app.authenticate],
+        preHandler: [requireOrganizationPermission(APP_PERMISSIONS.AUTOMATION_READ)],
+        config: {
+          ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
+          planGate: { open: 'a dry run — writes and sends nothing' },
+        },
+        schema: {
+          summary: 'Test a draft automation',
+          description:
+            "Would an unsaved draft start? Runs a text (1–1,000 characters) through the same matching intake uses for the draft's trigger_type, keywords (up to 50) and keyword_match (contains, exact, similar or any; default contains — no keywords on a comment, story-reply or shared-post way reads as any) on the channel account channel_account_id, and checks the account's live automations inside their active window now: a saved draft would be the newest, so a live keyword-matched automation answers first only when the draft matches without a keyword. source (comment, dm, story_reply) defaults from the trigger_type. The answer has the saved test's shape: is_match, the keyword and exact or close, first_answering_automation, reason (no_keyword, other_answers_first), steps[] with live, allowed and started not_checked (draft_not_saved) and would_start. 400 validation_failed when channel_account_id is not one of the organization's accounts. Saves and sends nothing. Team organizations only. Requires AUTOMATION_READ permission.",
+          tags: ['Automation'],
+          body: draftKeywordTestDto,
+        },
+      },
+      controller.testDraftKeyword,
     );
   };
 }

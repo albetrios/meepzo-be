@@ -40,6 +40,9 @@
   "POST /api/v1/app/automations/:automation_id/keyword-test": {
     "model": "organization"
   },
+  "POST /api/v1/app/automations/keyword-test": {
+    "model": "organization"
+  },
   "POST /api/v1/app/automations/:automation_id/backfills": {
     "model": "organization",
     "verifyNoMutation": true

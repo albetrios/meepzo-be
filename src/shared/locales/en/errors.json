@@ -366,6 +366,10 @@
   "automationBackfillNotSupported": "Past comments can be answered only by a comment or ad comment automation.",
   "automationBackfillInProgress": "Past comments are already being read.",
   "automationProblems": {
+    "window_order": "The end must come after the start.",
+    "window_too_short": "Make this window at least 1 hour long.",
+    "window_ended": "This end date has already passed — pick a later one.",
+    "target_post_not_found": "We have not stored this post yet — pick a post from the list.",
     "missing": "Fill this in.",
     "too_many": "Too many — remove some.",
     "count": "Wrong number of items here.",
@@ -395,6 +399,7 @@
   "automationWarnings": {
     "keywordShared": "\"{{keyword}}\" is also used by \"{{name}}\". \"{{winner}}\" answers it: the automation that went live last wins.",
     "keywordSharedWithoutKeyword": "\"{{name}}\" can answer the same messages, as one of the two has no keywords. \"{{winner}}\" answers: the automation that went live last wins.",
+    "keywordSharedWithAny": "\"{{name}}\" answers every message (\"any\"). \"{{winner}}\" answers the ones its keywords match: an automation with keywords comes before one that answers any message.",
     "refCodeChanged": "\"{{previous}}\" now belongs to \"{{name}}\", so this automation's link name is \"{{ref_code}}\".",
     "accountPrivate": "@{{username}} is private. Comment automations can't work until it is public."
   },

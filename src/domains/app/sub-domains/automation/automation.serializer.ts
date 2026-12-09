@@ -8,6 +8,10 @@ import type {
   AutomationTargetScope,
   AutomationTriggerType,
 } from './automation.constants.js';
+import {
+  automationWindowStateAt,
+  effectiveAutomationKeywordMatch,
+} from './automation-run/automation-run-matching.util.js';
 import type { AutomationSteps } from './automation-steps.dto.js';
 import { withAutomationTagsWhen } from './automation-tags.util.js';
 import type { AutomationBackfillOutput } from './automation-backfill/automation-backfill.types.js';
@@ -34,6 +38,9 @@ interface AutomationSerializableRow {
   next_post_status: string | null;
   next_post_linked_at: Date | null;
   keywords: string[];
+  keyword_match: string;
+  active_starts_at: Date | null;
+  active_ends_at: Date | null;
   ref_code: string | null;
   starter_questions: string[];
   ad_id: string | null;
@@ -57,6 +64,30 @@ interface AutomationSerializableRow {
   health_since: Date | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/** The match mode and active window as routes 27–35 show them (feat-automation-triggers § 1.A.6). */
+function triggerFieldsOf({
+  automation,
+  now,
+}: {
+  automation: AutomationSerializableRow;
+  now: Date;
+}) {
+  return {
+    keyword_match: effectiveAutomationKeywordMatch({
+      triggerType: automation.trigger_type,
+      keywords: automation.keywords,
+      keywordMatch: automation.keyword_match,
+    }),
+    active_starts_at: toIso(automation.active_starts_at),
+    active_ends_at: toIso(automation.active_ends_at),
+    window_state: automationWindowStateAt({
+      activeStartsAt: automation.active_starts_at,
+      activeEndsAt: automation.active_ends_at,
+      at: now,
+    }),
+  };
 }
 
 /** An automation's health as routes 27–28 show it (feat-automation-health § 2.6): `null`s unless live. */
@@ -118,6 +149,7 @@ export function serializeAutomation({
   pro_parts_off,
   username,
   open_backfill = null,
+  now = new Date(),
 }: {
   automation: AutomationSerializableRow;
   channel_account_public_id: string;
@@ -129,6 +161,8 @@ export function serializeAutomation({
   username: string | null;
   /** The open past-comments read (4.C.6); absent or `null` when none. */
   open_backfill?: AutomationBackfillOutput | null | undefined;
+  /** The time `window_state` is read at (AT5); defaults to now. */
+  now?: Date;
 }): AutomationOutput {
   return {
     id: automation.public_id,
@@ -146,6 +180,7 @@ export function serializeAutomation({
     next_post_status: automation.next_post_status as AutomationNextPostStatus | null,
     next_post_linked_at: toIso(automation.next_post_linked_at),
     keywords: [...automation.keywords],
+    ...triggerFieldsOf({ automation, now }),
     ref_code: automation.ref_code,
     link_url: buildAutomationLinkUrl({
       triggerType: automation.trigger_type,
@@ -193,10 +228,13 @@ export function serializeAutomationListRow({
   automation,
   channel_account_public_id,
   counts,
+  now = new Date(),
 }: {
   automation: AutomationSerializableRow;
   channel_account_public_id: string;
   counts: AutomationCountsOutput | undefined;
+  /** The time `window_state` is read at (AT5); defaults to now. */
+  now?: Date;
 }): AutomationListRowOutput {
   return {
     id: automation.public_id,
@@ -204,6 +242,7 @@ export function serializeAutomationListRow({
     name: automation.name,
     status: automation.status as AutomationStatus,
     trigger_type: automation.trigger_type as AutomationTriggerType,
+    ...triggerFieldsOf({ automation, now }),
     stopped_reason: automation.stopped_reason,
     health: healthOf(automation),
     runs_started: counts?.runs_started ?? 0,

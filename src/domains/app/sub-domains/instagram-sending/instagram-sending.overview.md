@@ -56,7 +56,7 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
 
 - `instagram-sending.constants.ts` — the **sending settings file** (P4): the settings-file limits an empty owner value
   falls back to (route 12 and the lanes read one source), `STOP_WORDS`, the untested Meta features, ways to start and
-  message kinds (P36), the lanes, wait reasons and stop groups with their strength, the count groups, the plan stops'
+  message kinds (P36 — since feat-automation-triggers T-D24 only `live_comment` and `mention` remain), the lanes, wait reasons and stop groups with their strength, the count groups, the plan stops'
   held lanes (`plan_limit` lets the reply lane go on, D62), `SENDING_SETTINGS_VERSION` and
   `SENDING_MINIMUM_COMPATIBLE_SETTINGS_VERSION` (P95).
 - `instagram-send-lane.schema.ts` / `.repository.ts` / `.service.ts` / `.util.ts` — `app.instagram_send_lanes`: four

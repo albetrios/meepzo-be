@@ -17,7 +17,9 @@ import {
   listAutomationFeatureParts,
   listAutomationProFeatures,
   listAutomationUploads,
+  listAutomationWindowProblems,
   mergeAutomationForCreate,
+  mergeAutomationForUpdate,
   validateCreateAutomation,
   validateDeleteAutomationQuery,
   validateListAutomationsQuery,
@@ -654,5 +656,170 @@ describe('isStarterQuestionSyncNeeded (fix-starter-question-resync B-04)', () =>
         );
       }
     }
+  });
+});
+
+describe('keyword match modes on save and go-live (feat-automation-triggers AT4, T-D14, T-D28)', () => {
+  const create = (changes: Record<string, unknown>) =>
+    mergeAutomationForCreate({
+      changes: {
+        name: 'Guide',
+        trigger_type: 'comment',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        ...changes,
+      } as Parameters<typeof mergeAutomationForCreate>[0]['changes'],
+      isReplyLikePersonDefault: false,
+    });
+
+  it('route 28/30 bodies accept the four modes and the active dates; refuse other values', () => {
+    const parsed = validateCreateAutomation({
+      name: 'Guide',
+      channel_account_id: CHANNEL_ACCOUNT_ID,
+      trigger_type: 'comment',
+      keyword_match: 'exact',
+      active_starts_at: '2026-12-10T09:00:00+05:30',
+      active_ends_at: null,
+    });
+    expect(parsed.keyword_match).toBe('exact');
+    expect(parsed.active_starts_at).toEqual(new Date('2026-12-10T03:30:00.000Z'));
+    expect(parsed.active_ends_at).toBeNull();
+    expect(() => validateUpdateAutomation({ keyword_match: 'fuzzy' })).toThrow(ValidationError);
+    expect(() => validateUpdateAutomation({ active_ends_at: '2026-12-10' })).toThrow(
+      ValidationError,
+    );
+  });
+
+  it('a create that leaves the mode out: any without keywords on a comment, contains otherwise', () => {
+    expect(create({}).keyword_match).toBe('any');
+    expect(create({ keywords: ['price'] }).keyword_match).toBe('contains');
+    expect(create({ trigger_type: 'dm_keyword' }).keyword_match).toBe('contains');
+    expect(create({ keyword_match: 'similar', keywords: ['guide'] }).keyword_match).toBe('similar');
+    // No keywords on a comment is "any" whatever the body says (T-D28).
+    expect(create({ keyword_match: 'exact' }).keyword_match).toBe('any');
+    expect(create({}).active_starts_at).toBeNull();
+  });
+
+  it('an edit that changes the keywords but leaves the mode out infers it; else the stored mode stays', () => {
+    const stored = completeFields({ keywords: [], keyword_match: 'any' });
+    expect(
+      mergeAutomationForUpdate({ stored, changes: { keywords: ['price'] } }).keyword_match,
+    ).toBe('contains');
+    const exact = completeFields({ keywords: ['price'], keyword_match: 'exact' });
+    expect(
+      mergeAutomationForUpdate({ stored: exact, changes: { keywords: [] } }).keyword_match,
+    ).toBe('any');
+    expect(
+      mergeAutomationForUpdate({ stored: exact, changes: { keywords: ['cost'] } }).keyword_match,
+    ).toBe('exact');
+    expect(
+      mergeAutomationForUpdate({ stored: exact, changes: { name: 'New' } }).keyword_match,
+    ).toBe('exact');
+  });
+
+  it('go-live: a keyword DM needs a keyword unless any; "also start from" always does', () => {
+    expect(
+      problemsOf(
+        completeFields({ trigger_type: 'dm_keyword', keyword_match: 'contains', keywords: [] }),
+      ),
+    ).toContain('keywords: missing');
+    expect(problemsOf(completeFields({ keyword_match: 'contains', keywords: [] }))).not.toContain(
+      'keywords: missing',
+    );
+    expect(problemsOf(completeFields({ keyword_match: 'any', keywords: [] }))).not.toContain(
+      'keywords: missing',
+    );
+    expect(
+      problemsOf(
+        completeFields({ trigger_type: 'dm_keyword', keyword_match: 'any', keywords: [] }),
+      ),
+    ).not.toContain('keywords: missing');
+    expect(
+      problemsOf(
+        completeFields({ keyword_match: 'any', keywords: [], also_start_from: ['story_reply'] }),
+      ),
+    ).toContain('keywords: missing');
+  });
+});
+
+describe('the window checks (feat-automation-triggers AT6, T-D17)', () => {
+  const NOW = new Date('2026-12-10T12:00:00.000Z');
+  const HOUR = 60 * 60 * 1000;
+  const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
+  const reasons = (fields: Partial<AutomationWritableFields>) =>
+    listAutomationWindowProblems({ fields: completeFields(fields), now: NOW }).map(
+      (item) => `${item.field}: ${item.reason}`,
+    );
+
+  it('the active window: order, at least 1 hour, not ended; a start alone or a future end is fine', () => {
+    expect(reasons({ active_starts_at: at(2), active_ends_at: at(1) })).toEqual([
+      'active_ends_at: window_order',
+    ]);
+    expect(reasons({ active_starts_at: at(1), active_ends_at: at(1.5) })).toEqual([
+      'active_ends_at: window_too_short',
+    ]);
+    expect(reasons({ active_starts_at: at(-5), active_ends_at: at(0) })).toEqual([
+      'active_ends_at: window_ended',
+    ]);
+    expect(reasons({ active_starts_at: at(-5) })).toEqual([]);
+    expect(reasons({ active_starts_at: at(1), active_ends_at: at(2) })).toEqual([]);
+  });
+
+  it('"posts between" gets the same three checks; another scope ignores its dates', () => {
+    expect(
+      reasons({ target_scope: 'between', target_starts_at: at(-48), target_ends_at: at(-24) }),
+    ).toEqual(['target_ends_at: window_ended']);
+    expect(
+      reasons({ target_scope: 'between', target_starts_at: at(1), target_ends_at: at(1.25) }),
+    ).toEqual(['target_ends_at: window_too_short']);
+    expect(
+      reasons({ target_scope: 'any', target_starts_at: at(-48), target_ends_at: at(-24) }),
+    ).toEqual([]);
+  });
+
+  it('go-live lists them with the other content problems', () => {
+    expect(
+      problemsOf(completeFields({ active_starts_at: new Date(0), active_ends_at: new Date(1000) })),
+    ).toContain('active_ends_at: window_too_short');
+  });
+});
+
+describe('"from this post on" at go-live (feat-automation-triggers AT7, T-D19)', () => {
+  it('needs the picked post, and the post stored (its time saved)', () => {
+    expect(problemsOf(completeFields({ target_scope: 'from_post' }))).toContain(
+      'target_instagram_media_id: missing',
+    );
+    expect(
+      problemsOf(
+        completeFields({
+          target_scope: 'from_post',
+          target_instagram_media_id: '17900000000000001',
+        }),
+      ),
+    ).toContain('target_instagram_media_id: target_post_not_found');
+    expect(
+      problemsOf(
+        completeFields({
+          target_scope: 'from_post',
+          target_instagram_media_id: '17900000000000001',
+          target_starts_at: new Date('2026-12-01T00:00:00.000Z'),
+        }),
+      ),
+    ).not.toContain('target_instagram_media_id: target_post_not_found');
+    expect(
+      problemsOf(
+        completeFields({ trigger_type: 'dm_keyword', keywords: ['x'], target_scope: 'from_post' }),
+      ),
+    ).toContain('target_scope: target_scope_not_allowed');
+  });
+});
+
+describe('any ad (feat-automation-triggers AT8)', () => {
+  it('an ad comment or ad message automation may go live without an ad', () => {
+    expect(problemsOf(completeFields({ trigger_type: 'ad_comment', ad_id: null }))).not.toContain(
+      'ad_id: missing',
+    );
+    expect(
+      problemsOf(completeFields({ trigger_type: 'ad_message', ad_id: null, keywords: [] })),
+    ).not.toContain('ad_id: missing');
   });
 });

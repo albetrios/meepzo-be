@@ -18,7 +18,11 @@ import type {
   AutomationBackfillRead,
   AutomationBackfillReadQueue,
 } from '@/domains/app/sub-domains/automation/automation-backfill/automation-backfill.types.js';
-import { matchesAutomationKeywords } from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
+import {
+  automationKeywordMatchModeOf,
+  automationWindowStateAt,
+  matchesAutomationKeywords,
+} from '@/domains/app/sub-domains/automation/automation-run/automation-run-matching.util.js';
 import {
   type InstagramCommentGraphItem,
   listInstagramMedia,
@@ -328,7 +332,7 @@ async function scanPosts({
 
 /**
  * The read's posts (AU32): the automation's one post (one post, a linked "next post"); the posts of
- * a "posts between" window; for "any post" the newest 50 with comments; for an ad comment the ad's
+ * a "posts between" window or from the picked post on; for "any post" the newest 50 with comments; for an ad comment the ad's
  * post. A "next post" still waiting has none.
  */
 async function listReadPosts(context: ReadContext): Promise<InstagramReadCommentMedia[]> {
@@ -355,7 +359,8 @@ async function listReadPosts(context: ReadContext): Promise<InstagramReadComment
       ? []
       : [{ instagramMediaId: target.target_instagram_media_id, mediaProductType: null }];
   }
-  if (target.target_scope === 'between') {
+  // "From a post on" is "posts between" with no end (feat-automation-triggers AT7).
+  if (target.target_scope === 'between' || target.target_scope === 'from_post') {
     const startsAt = target.target_starts_at?.getTime() ?? Number.NEGATIVE_INFINITY;
     const endsAt = target.target_ends_at?.getTime() ?? Number.POSITIVE_INFINITY;
     return scanPosts({
@@ -443,12 +448,24 @@ async function saveComments({
     instagramUserId: context.access.instagramUserId,
   });
   const keywords = context.read.target?.keywords ?? [];
+  const mode = automationKeywordMatchModeOf(context.read.target?.keyword_match);
   const isMatched = (text: unknown) =>
     matchesAutomationKeywords({
       keywords,
       text: typeof text === 'string' ? text : null,
+      mode,
       isMatchWithoutKeywords: true,
     });
+  // A comment without a time cannot be judged here; the run engine checks it at intake.
+  const isInsideActiveWindow = (occurredAt: Date | null) => {
+    if (occurredAt === null) return true;
+    const state = automationWindowStateAt({
+      activeStartsAt: context.read.target?.active_starts_at,
+      activeEndsAt: context.read.target?.active_ends_at,
+      at: occurredAt,
+    });
+    return state !== 'upcoming' && state !== 'ended';
+  };
   const textOf = (payload: unknown) =>
     (payload as { value?: { text?: unknown } } | null)?.value?.text ??
     (payload as { text?: unknown } | null)?.text;
@@ -461,7 +478,10 @@ async function saveComments({
       now: context.now,
     });
     const savedKeys = new Set(saved.map((row) => row.event_key));
-    const matched = events.filter((event) => isMatched(textOf(event.payload)));
+    // Inside the automation's active window by the comment's own time (feat-automation-triggers AT5).
+    const matched = events.filter(
+      (event) => isMatched(textOf(event.payload)) && isInsideActiveWindow(event.occurredAt),
+    );
     const isStillReading =
       await context.services.automationBackfillService.recordAutomationBackfillProgress({
         scope: context.scope,

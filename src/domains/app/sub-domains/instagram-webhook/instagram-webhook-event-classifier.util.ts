@@ -222,6 +222,13 @@ export const INSTAGRAM_SHARED_POST_ATTACHMENT_TYPES: readonly string[] = [
   'reel',
 ];
 
+/**
+ * The message attachment types that share someone's story into the DMs (feat-automation-triggers
+ * AT10, T-D20): `story` and `ig_story`. Meta sends no "repost" webhook — this share is the closest
+ * signal; it carries no story id the account owns, so a story-repost automation's scope is `any`.
+ */
+export const INSTAGRAM_STORY_SHARE_ATTACHMENT_TYPES: readonly string[] = ['story', 'ig_story'];
+
 /** A reaction's `action` when she takes it back (Meta's `message_reactions` example). */
 const INSTAGRAM_REACTION_REMOVED_ACTION = 'unreact';
 

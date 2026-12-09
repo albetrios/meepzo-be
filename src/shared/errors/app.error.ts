@@ -37,21 +37,19 @@ export const ERROR_CODE_TO_SNAKE: Record<AppErrorCode, string> = {
  * - AT3: `tries_left` (the wrong-code tries left on this code) and `retry_after_seconds` (the wait of
  *   a `429`, beside the `Retry-After` header, so a browser app need not read headers);
  * - the plan refusal contract (plan-gating close, P269): `feature` (the plan feature key a
- *   `plan_lacks_feature` names), `limit` and `used` (`seat_limit_reached`),
- *   `grace_ends_at` (`organization_read_only`: when write access ended, ISO 8601 or `null`) and
- *   `upgrade_required` (`true` when a plan change is what lifts the refusal — the client picks the
- *   plan from `GET /billing/plans` by `feature` / `limit`).
+ *   `plan_lacks_feature` names), `grace_ends_at` (`organization_read_only`: when write access
+ *   ended, ISO 8601 or `null`) and `upgrade_required` (`true` when a plan change is what lifts the
+ *   refusal — the client picks the plan from `GET /billing/plans` by `feature`).
  *
- * The month refusal's `resets_on` left with the DM month limit and the account refusal's `plan_room`
- * with the account cap (change-flowdm-no-limits EN6, CC2): an error body never carries either. A unit
- * test pins this map; a new field is a contract change.
+ * The month refusal's `resets_on` left with the DM month limit, the account refusal's `plan_room`
+ * with the account cap and the seat refusal's `limit` / `used` with the seat limit
+ * (change-flowdm-no-limits EN6, CC2): an error body never carries any of them. A unit test pins this
+ * map; a new field is a contract change.
  */
 export const APP_ERROR_FIELD_KINDS = {
   tries_left: 'integer',
   retry_after_seconds: 'integer',
   feature: 'string',
-  limit: 'integer',
-  used: 'integer',
   grace_ends_at: 'timestamp_or_null',
   upgrade_required: 'boolean',
   missing_permissions: 'string_list',

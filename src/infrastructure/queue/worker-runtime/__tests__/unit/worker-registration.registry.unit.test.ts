@@ -49,7 +49,6 @@ describe('worker-registration.registry', () => {
   it('keeps complete metadata for every registered worker', () => {
     const definitions = getWorkerQueueRegistrationDefinitions();
 
-    // REQ-4: +1 for the subscription-seat-sync worker (Stripe family, throughput, Postgres-backed);
     // +1 for the webhook-delivery-reclaim sweep (webhook family, cron, Postgres-backed); +1 for the
     // membership invitation expiry sweep (launch D84); +2 for the Instagram reconnect notice (notify
     // family, throughput) and the daily Instagram account check (retention family, cron — launch
@@ -68,8 +67,9 @@ describe('worker-registration.registry', () => {
     // plan-state check and the sending repair queue (R52, R48); the webhook event clean-up gave
     // way to the shared partition upkeep (R49, ±0); the weekly summary and the grouped
     // contact-details note (R53) ride the notification worker and R47's repair duties the sending
-    // repair queue — no new one.
-    expect(definitions).toHaveLength(46);
+    // repair queue — no new one; −1 for the subscription seat sync (change-flowdm-no-limits SB3 —
+    // no seats, Stripe bills one).
+    expect(definitions).toHaveLength(45);
     for (const definition of definitions) {
       expect(definition.queueName).toBeTruthy();
       expect(definition.logLabel).toBeTruthy();
@@ -91,8 +91,7 @@ describe('worker-registration.registry', () => {
   it('keeps expected family, criticality, scheduler, and external-io counts', () => {
     const definitions = getWorkerQueueRegistrationDefinitions();
 
-    // REQ-4: subscription-seat-sync adds one Postgres-backed throughput worker (event-driven, plus the
-    // hourly seat reconcile on its queue); the webhook-delivery-reclaim sweep one Postgres-backed,
+    // The webhook-delivery-reclaim sweep adds one Postgres-backed,
     // scheduled, maintenance worker; user-data-export also runs its lost-enqueue sweep; the
     // membership invitation expiry sweep (D84) one Postgres-backed, scheduled, maintenance worker;
     // the Instagram reconnect notice one Postgres-backed throughput worker (event-driven) (IA9; the
@@ -105,14 +104,14 @@ describe('worker-registration.registry', () => {
     // channel connection's token check (MC10) one more Postgres-backed, scheduled, maintenance worker;
     // the database-heavy task queue (S19, R46) one more Postgres-backed, event-driven throughput one;
     // R52 the plan-state check (WC-59) and the sending repair duties (WC-37, WC-38) two more
-    // Postgres-backed, scheduled, maintenance workers, and the seat sync is no longer scheduled
-    // (its hourly reconcile is off with the seat sync, BL9, WC-65); the notification worker is
-    // scheduled since R53 (the weekly summary's hourly sweep rides its queue).
-    expect(definitions.filter((definition) => definition.usesPostgres)).toHaveLength(43);
+    // Postgres-backed, scheduled, maintenance workers; the notification worker is scheduled since R53
+    // (the weekly summary's hourly sweep rides its queue); change-flowdm-no-limits SB3 removes the
+    // subscription seat sync, one Postgres-backed, unscheduled throughput worker.
+    expect(definitions.filter((definition) => definition.usesPostgres)).toHaveLength(42);
     expect(definitions.filter((definition) => definition.scheduled)).toHaveLength(37);
     expect(
       definitions.filter((definition) => definition.criticality === 'throughput'),
-    ).toHaveLength(12);
+    ).toHaveLength(11);
     expect(
       definitions.filter((definition) => definition.criticality === 'maintenance'),
     ).toHaveLength(32);

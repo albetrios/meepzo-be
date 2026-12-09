@@ -69,18 +69,6 @@ async function registerDomainContainers(application: FastifyInstance): Promise<v
     instagramErasureService: application.appDomain.instagramAccountErasureService,
   });
 
-  // REQ-4: break the membership↔subscription cycle by late-wiring. billing was built with the
-  // tenancy membership service (for seats_used); now inject billing into the membership service so
-  // add-member enforces the seat limit and reconciles the Stripe quantity. The locked seat ceiling
-  // comes through the entitlement module (change-plan-gates SE1, K3); the Stripe seat sync stays
-  // with subscription.
-  const { entitlementService, subscriptionService } = application.billingDomain;
-  application.tenancyDomain.membershipService.wireSeatEnforcement({
-    reserveSeatCeilingForMemberAdd: (organizationId) =>
-      entitlementService.reserveSeatCeilingForMemberAdd(organizationId),
-    enqueueSeatQuantitySync: (options) => subscriptionService.enqueueSeatQuantitySync(options),
-  });
-
   application.userDomain.userDataExportService.wireCrossDomainServices({
     authSessionService: application.authDomain.authSessionService,
     membershipService: application.tenancyDomain.membershipService,

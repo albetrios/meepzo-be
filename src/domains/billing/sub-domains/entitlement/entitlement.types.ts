@@ -5,7 +5,6 @@ import type {
 } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
 import type {
   EntitlementKey,
-  EntitlementLimitKey,
   EntitlementOverrideKey,
   EntitlementSwitchKey,
 } from './entitlement.constants.js';
@@ -13,13 +12,11 @@ import type {
 /**
  * One plan gate a write route declares (change-plan-gates RG1) — typed from the registry, so an
  * unknown key fails to compile: `read_only` (the one route guard refuses a read-only organization,
- * `403 organization_read_only`), `feature:<switch key>` (a plan feature switch the route's work
- * needs) or `limit:<limit key>` (a plan limit it counts against).
+ * `403 organization_read_only`) or `feature:<switch key>` (a plan feature switch the route's work
+ * needs). The `limit:<limit key>` kind left with the last limit key, `seats`
+ * (change-flowdm-no-limits EN1, K5): a route that counted against a limit declares `open`.
  */
-export type PlanGate =
-  | 'read_only'
-  | `feature:${EntitlementSwitchKey}`
-  | `limit:${EntitlementLimitKey}`;
+export type PlanGate = 'read_only' | `feature:${EntitlementSwitchKey}`;
 
 /**
  * A write route's plan-gate declaration (change-plan-gates RG1) — `config.planGate` on every
@@ -44,19 +41,17 @@ export interface EntitlementResolvedValue<Value> {
 }
 
 /**
- * Every registry key resolved (EN2): a switch is on or off; a limit is a whole number, or `null` for
- * unlimited (seats by default, D55; and every limit with no plan in the catalog).
+ * Every registry key resolved (EN2): each one a switch, on or off — the registry holds no limit
+ * (change-flowdm-no-limits EN1).
  */
 export type EntitlementSnapshotValues = {
   [Key in EntitlementSwitchKey]: EntitlementResolvedValue<boolean>;
-} & {
-  [Key in EntitlementLimitKey]: EntitlementResolvedValue<number | null>;
 };
 
 /**
  * An organization's resolved entitlement (change-plan-gates EN2, P24) — what `resolve` answers from
  * the one plan read: the plan state and its dates, the plan, and every registry key with its source.
- * `can` and `limit` read it; a caller with several gates passes it on instead of reading again (K2).
+ * `can` reads it; a caller with several gates passes it on instead of reading again (K2).
  */
 export interface EntitlementSnapshot {
   state: PlanAccessState;
@@ -100,17 +95,10 @@ export interface EntitlementOverrideOutput {
   updated_at: string;
 }
 
-/** One limit with what the organization uses of it (`GET /billing/entitlements`, P271). */
-export interface EntitlementLimitOutput {
-  used: number;
-  /** The plan's limit after overrides; `null` = unlimited (or no plan in the catalog). */
-  limit: number | null;
-}
-
 /**
  * Public body of `GET /api/v1/billing/entitlements` (plan-gating close, P271): the organization's
- * plan state, the plan, its features after overrides, each limit with its usage, the dates and the
- * overrides in force.
+ * plan state, the plan, its features after overrides, its usage (`limits` — counts only, no plan
+ * limit remains, change-flowdm-no-limits EN7), the dates and the overrides in force.
  */
 export interface EntitlementsOutput {
   state: PlanAccessState;
@@ -130,8 +118,6 @@ export interface EntitlementsOutput {
      * (change-flowdm-no-limits EN7).
      */
     channel_accounts: { used: number };
-    /** Members (active + invited) against the plan's seats (`null` = unlimited, D55). */
-    seats: EntitlementLimitOutput;
   };
   /** ISO 8601 — while a trial runs; `null` otherwise. */
   trial_ends_at: string | null;
@@ -142,7 +128,8 @@ export interface EntitlementsOutput {
   overrides: { key: EntitlementOverrideKey; expires_at: string | null }[];
   /**
    * Where each registry key's value came from (change-plan-gates EN6): `override`, `plan` or
-   * `default` — the 12 switches (`audit_log` among them) and `seats`.
+   * `default` — the 12 switches (`audit_log` among them); `seats` left with the seat limit
+   * (change-flowdm-no-limits EN7).
    */
   sources: EntitlementSourcesOutput;
 }

@@ -79,32 +79,6 @@ describe('PlanRepository (database)', () => {
     expect(await repository.findByStripePriceId('price_unknown')).toBeNull();
   });
 
-  // findFreePlanSeatCeiling drives the entitlement floor for organizations with no active subscription:
-  // the cheapest ACTIVE plan's included_seats (served by idx_plans_active_price). A cheaper
-  // INACTIVE plan must be ignored, and an unlimited (null) cheapest plan means "no ceiling".
-  it('findFreePlanSeatCeiling returns the cheapest ACTIVE plan seat ceiling, ignoring cheaper inactive plans', async () => {
-    // Cheapest row overall is inactive → must be skipped despite the lowest price.
-    const cheapInactive = await createTestPlan({
-      name: 'Cheap Retired',
-      priceMonthly: '1.00',
-      includedSeats: 99,
-    });
-    await database.update(plans).set({ is_active: false }).where(eq(plans.id, cheapInactive.id));
-    // Cheapest ACTIVE plan → its included_seats (2) is the ceiling.
-    await createTestPlan({ name: 'Entry Active', priceMonthly: '5.00', includedSeats: 2 });
-    await createTestPlan({ name: 'Pro Active', priceMonthly: '20.00', includedSeats: 25 });
-
-    expect(await repository.findFreePlanSeatCeiling()).toBe(2);
-  });
-
-  it('findFreePlanSeatCeiling returns null when the cheapest active plan grants unlimited seats', async () => {
-    // Cheapest active plan has included_seats = null (unlimited) → no Free-tier ceiling to enforce.
-    await createTestPlan({ name: 'Unlimited Entry', priceMonthly: '5.00', includedSeats: null });
-    await createTestPlan({ name: 'Higher Tier', priceMonthly: '20.00', includedSeats: 25 });
-
-    expect(await repository.findFreePlanSeatCeiling()).toBeNull();
-  });
-
   it('findAllActive answers the active plans cheapest first (route 100)', async () => {
     await createTestPlan({ name: 'Dear', priceMonthly: '79.00', priceYearly: '756.00' });
     await createTestPlan({ name: 'Zero', priceMonthly: '0.00', priceYearly: '0.00' });

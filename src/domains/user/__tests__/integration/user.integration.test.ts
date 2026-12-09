@@ -397,7 +397,7 @@ describe('User Domain — Integration', () => {
         .select({ deleted_at: memberships.deleted_at })
         .from(memberships)
         .where(eq(memberships.id, membership.id));
-      // The membership no longer holds a seat in the team organization.
+      // The membership in the team organization has ended.
       expect(removed?.deleted_at).not.toBeNull();
       const [personalAfter] = await operator
         .select({ deleted_at: organizations.deleted_at })

@@ -526,12 +526,8 @@ export class StripeWebhookService {
     const firstItem = stripeSubscription.items.data[0];
     const { start: periodStart, end: periodEnd } =
       resolveStripeSubscriptionPeriod(stripeSubscription);
-    // REQ-4: reconcile the purchased seat quantity FROM Stripe (the subscription item quantity).
-    // Stripe is the source of truth for `seats`, so a Dashboard-driven quantity change flows here.
-    const seats =
-      typeof firstItem?.quantity === 'number' && firstItem.quantity >= 0
-        ? firstItem.quantity
-        : undefined;
+    // The item's quantity is not copied (change-flowdm-no-limits SW2): Stripe bills one and nothing
+    // reads `seats`, so an event whose only change is the quantity moves nothing but the watermark.
 
     // sec-B7: the price's plan flows into `plan_id` (see resolvePlanForStripePrice).
     const stripePriceId = firstItem?.price?.id;
@@ -571,9 +567,6 @@ export class StripeWebhookService {
         current_period_start: periodStart,
         current_period_end: periodEnd,
         plan_id: resolvedPlanId,
-        // REQ-4: sync the seat quantity from Stripe so local `subscriptions.seats` (and thus
-        // seats_total) stays in lockstep with the provider.
-        seats,
         ...(isScheduledMove ? CLEARED_SCHEDULED_CHANGE : {}),
       }),
       stripe_event_created_at: stripeEventCreatedAt,

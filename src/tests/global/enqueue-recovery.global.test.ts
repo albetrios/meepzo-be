@@ -58,10 +58,6 @@ const PRODUCER_RECOVERY: Readonly<Record<string, Recovery>> = {
   'src/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.ts': {
     sweep: 'sweep-subscription-plan-states',
   },
-  'src/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.ts': {
-    reason:
-      'switched off since feat-instagram-dm-sending R52 (`BILLING_SEAT_SYNC_ENABLED` false): nothing is enqueued; with it on, `reconcile-subscription-seats` is scheduled',
-  },
   'src/domains/app/sub-domains/channel-connection/queues/channel-connection-token-check.queue.ts': {
     sweep: 'sweep-due-channel-connections',
   },
@@ -149,10 +145,6 @@ const JOB_NAME_RECOVERY: Readonly<Record<string, Recovery>> = {
   },
   'send-weekly-summary': { sweep: 'sweep-weekly-summaries' },
   'check-subscription-plan-state': { sweep: 'sweep-subscription-plan-states' },
-  'reconcile-subscription-seats': {
-    reason:
-      'the seat sync’s own sweep, scheduled only with `BILLING_SEAT_SYNC_ENABLED` (off since R52)',
-  },
 };
 
 /** Every non-test TypeScript file under `src/`. */

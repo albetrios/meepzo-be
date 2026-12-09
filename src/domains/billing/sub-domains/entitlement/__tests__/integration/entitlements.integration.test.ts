@@ -72,7 +72,6 @@ describe('GET /billing/entitlements (P271)', () => {
       limits: {
         direct_messages: { used: 0 },
         channel_accounts: { used: 0 },
-        seats: { limit: null },
       },
       trial_ends_at: null,
       grace_ends_at: null,
@@ -80,25 +79,24 @@ describe('GET /billing/entitlements (P271)', () => {
       overrides: [],
     });
     // Sending has no month limit: the DMs answer their count and resets_on only (EN7, D9); there is
-    // no account cap: the channel accounts answer their count only (EN7).
+    // no account cap: the channel accounts answer their count only (EN7); there are no seats (EN7).
     expect(data.features).not.toHaveProperty('message_month_limit');
     expect(data.features).not.toHaveProperty('channel_accounts_max');
     expect(Object.keys(data.limits.direct_messages).sort()).toEqual(['resets_on', 'used']);
     expect(Object.keys(data.limits.channel_accounts)).toEqual(['used']);
+    expect(Object.keys(data.limits).sort()).toEqual(['channel_accounts', 'direct_messages']);
     expect(data.plan?.id).toMatch(/^pln_/);
     // The billing-period count (fix-dm-engine-hardening R4, RC-1 / RC-2): a new organization's period
     // is monthly from its creation, so it resets a month from today (UTC date).
     expect(data.limits.direct_messages.resets_on).toBe(
       addMonths({ base: new Date(), months: 1 }).toISOString().slice(0, 10),
     );
-    // The four members of the fixture (owner, admin, editor, viewer).
-    expect(data.limits.seats.used).toBeGreaterThanOrEqual(1);
     // change-plan-gates EN6: the Free row carries every key but audit_log, so each value's source is
-    // the plan and audit_log reads its default (change-flowdm-no-limits EN2); no plan limit (EN7).
+    // the plan and audit_log reads its default (change-flowdm-no-limits EN2); no limit, seats
+    // included (EN7).
     expect(data.sources).toEqual({
       ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
       audit_log: 'default',
-      seats: 'plan',
     });
   });
 
@@ -180,10 +178,10 @@ describe('GET /billing/entitlements (P271)', () => {
     expect(data.sources).toMatchObject({
       segments: 'override',
       broadcasts: 'plan',
-      seats: 'plan',
     });
     expect(data.sources).not.toHaveProperty('message_month_limit');
     expect(data.sources).not.toHaveProperty('channel_accounts_max');
+    expect(data.sources).not.toHaveProperty('seats');
   });
 
   it('refuses a member without subscription:read with 403', async () => {

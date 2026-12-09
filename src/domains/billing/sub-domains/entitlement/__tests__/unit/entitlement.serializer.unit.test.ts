@@ -80,7 +80,7 @@ describe('serializeEntitlementOverride', () => {
   });
 });
 
-/** `GET /billing/entitlements` (P271): the one plan read, the usage and the members, shaped. */
+/** `GET /billing/entitlements` (P271): the one plan read and the usage, shaped — no seats (EN7). */
 describe('serializeEntitlements', () => {
   const planAccess: PlanAccess = {
     state: 'grace' as const,
@@ -91,7 +91,6 @@ describe('serializeEntitlements', () => {
       ...CREATOR_READ.features,
       feature_switches: { ...CREATOR_READ.features.feature_switches, broadcasts: false },
     },
-    seatLimit: null,
     defaultedKeys: CREATOR_READ.defaultedKeys,
     overrides: [
       {
@@ -112,7 +111,6 @@ describe('serializeEntitlements', () => {
           directMessagesResetsOn: '2026-12-01',
           channelAccountsUsed: 2,
         },
-        seats_used: 4,
       }),
     ).toEqual({
       state: 'grace',
@@ -121,7 +119,6 @@ describe('serializeEntitlements', () => {
       limits: {
         direct_messages: { used: 120, resets_on: '2026-12-01' },
         channel_accounts: { used: 2 },
-        seats: { used: 4, limit: null },
       },
       trial_ends_at: null,
       grace_ends_at: '2026-12-10T00:00:00.000Z',
@@ -131,7 +128,6 @@ describe('serializeEntitlements', () => {
         ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
         broadcasts: 'override',
         audit_log: 'default',
-        seats: 'plan',
       },
     });
     // The stored Creator row still carries both limits; the plan read drops them (PL3, PLC3, PLC4).
@@ -149,11 +145,10 @@ describe('serializeEntitlements', () => {
         directMessagesResetsOn: '2026-12-01',
         channelAccountsUsed: 0,
       },
-      seats_used: 1,
     });
     expect(output.features?.feature_switches.audit_log).toBe(false);
     expect(CREATOR_READ.defaultedKeys).toEqual(['audit_log']);
-    expect(Object.keys(output.sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log', 'seats']);
+    expect(Object.keys(output.sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log']);
   });
 
   it("shapes Free's switches: only the three Creator-only ones off (change-flowdm-no-limits PL1)", () => {
@@ -174,7 +169,6 @@ describe('serializeEntitlements', () => {
         directMessagesResetsOn: '2026-12-01',
         channelAccountsUsed: 0,
       },
-      seats_used: 1,
     });
     expect(output.features?.feature_switches).toEqual({
       email_ask: false,
@@ -207,13 +201,25 @@ describe('serializeEntitlements', () => {
         directMessagesResetsOn: '2026-12-01',
         channelAccountsUsed: 2,
       },
-      seats_used: 1,
     });
     expect(output.limits.direct_messages).toEqual({ used: 5, resets_on: '2026-12-01' });
     expect(output.limits.channel_accounts).toEqual({ used: 2 });
     expect(output.limits.channel_accounts).not.toHaveProperty('limit');
     expect(output.features).not.toHaveProperty('channel_accounts_max');
     expect(output.sources).not.toHaveProperty('channel_accounts_max');
+  });
+
+  it('answers no seats — a team has any number of members (change-flowdm-no-limits EN7, D15)', () => {
+    const output = serializeEntitlements({
+      snapshot: buildEntitlementSnapshot({ planAccess }),
+      usage: {
+        directMessagesUsed: 0,
+        directMessagesResetsOn: '2026-12-01',
+        channelAccountsUsed: 0,
+      },
+    });
+    expect(Object.keys(output.limits).sort()).toEqual(['channel_accounts', 'direct_messages']);
+    expect(output.sources).not.toHaveProperty('seats');
   });
 
   it('has no limits without a plan in the catalog', () => {
@@ -226,7 +232,6 @@ describe('serializeEntitlements', () => {
         directMessagesResetsOn: '2026-12-01',
         channelAccountsUsed: 0,
       },
-      seats_used: 1,
     });
     expect(output.plan).toBeNull();
     expect(output.limits.direct_messages).toEqual({ used: 0, resets_on: '2026-12-01' });

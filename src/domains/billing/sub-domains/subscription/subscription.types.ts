@@ -90,12 +90,6 @@ export interface SubscriptionUpdateData {
    * change-flowdm-no-limits SB1 (a move down keeps every account); the column goes in release 2.
    */
   downgrade_keep?: null;
-  /**
-   * REQ-4: purchased seat quantity, written by the Stripe webhook reconcile path from the
-   * subscription item's `quantity`. Left unset by every other update path so a partial patch
-   * never clobbers the seat count.
-   */
-  seats?: number;
   updated_at?: Date;
   /**
    * Set by HTTP-side mutations (`cancel`/`resume`/`changePlan`) to `new Date()` so a
@@ -137,11 +131,6 @@ export interface PlanAccess {
    * (P270); `null` exactly when `plan` is.
    */
   features: PlanFeatures | null;
-  /**
-   * The seats of the plan whose features apply (its `included_seats`); `null` = unlimited — every
-   * plan since D55 (BL9) — or no plan in the catalog. Read by `GET /billing/entitlements` (P271).
-   */
-  seatLimit: number | null;
   /**
    * The feature switches the plan row whose features apply did not carry, so they read their
    * entitlement registry default — off (change-plan-gates P19, P36); empty when the row carried every
@@ -216,8 +205,6 @@ export interface PlanAccessPlan {
    * strict parse (change-plan-gates P19); empty when it carried every switch.
    */
   defaulted_keys: PlanSwitchKey[];
-  /** The plan's seats; `null` = unlimited (D55). */
-  included_seats: number | null;
 }
 
 /**

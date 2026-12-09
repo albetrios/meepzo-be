@@ -28,7 +28,6 @@ export type PaymentProviderCall =
       paymentMethodId: string;
     }
   | { method: 'updateSubscriptionPrice'; providerSubscriptionId: string; providerPriceId: string }
-  | { method: 'updateSubscriptionQuantity'; providerSubscriptionId: string; quantity: number }
   | {
       method:
         | 'cancelSubscriptionAtPeriodEnd'
@@ -140,20 +139,6 @@ export class FakePaymentProvider implements PaymentProvider {
       method: 'updateSubscriptionPrice',
       providerSubscriptionId,
       providerPriceId,
-    });
-  }
-
-  async updateSubscriptionQuantity({
-    providerSubscriptionId,
-    quantity,
-  }: {
-    providerSubscriptionId: string;
-    quantity: number;
-  }): Promise<void> {
-    paymentProviderCalls.push({
-      method: 'updateSubscriptionQuantity',
-      providerSubscriptionId,
-      quantity,
     });
   }
 

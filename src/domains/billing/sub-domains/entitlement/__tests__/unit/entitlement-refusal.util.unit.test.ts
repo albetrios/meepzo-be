@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildPlanRefusal } from '@/domains/billing/sub-domains/entitlement/entitlement-refusal.util.js';
-import { ConflictError, ForbiddenError } from '@/shared/errors/index.js';
+import { ForbiddenError } from '@/shared/errors/index.js';
 
 /** The body parts the error handler serializes from a refusal (status, key, params, reason, fields). */
-function body(error: ForbiddenError | ConflictError) {
+function body(error: ForbiddenError) {
   return {
     statusCode: error.statusCode,
     messageKey: error.messageKey,
@@ -16,7 +16,8 @@ function body(error: ForbiddenError | ConflictError) {
 /**
  * The one plan refusal builder (change-plan-gates EN5, ENC4, P7): each reason answers exactly the
  * body the code answers today, no plan id (P7). The month refusal left with the DM month limit, the
- * account refusal `plan_account_limit` with the account cap (change-flowdm-no-limits EN6).
+ * account refusal `plan_account_limit` with the account cap and `seat_limit_reached` with the seat
+ * limit (change-flowdm-no-limits EN6): two reasons remain, both 403.
  */
 describe('buildPlanRefusal (EN5)', () => {
   it('organization_read_only: 403 with grace_ends_at and upgrade_required', () => {
@@ -49,23 +50,10 @@ describe('buildPlanRefusal (EN5)', () => {
     });
   });
 
-  it('seat_limit_reached: 409 with the seat numbers in the message and the fields', () => {
-    const error = buildPlanRefusal({ reason: 'seat_limit_reached', limit: 5, used: 5 });
-    expect(error).toBeInstanceOf(ConflictError);
-    expect(body(error)).toEqual({
-      statusCode: 409,
-      messageKey: 'errors:seatLimitReached',
-      messageParams: { used: 5, limit: 5 },
-      reason: 'seat_limit_reached',
-      fields: { limit: 5, used: 5, upgrade_required: true },
-    });
-  });
-
   it('never names a plan id (P7)', () => {
     const refusals = [
       buildPlanRefusal({ reason: 'organization_read_only', graceEndsAt: null }),
       buildPlanRefusal({ reason: 'plan_lacks_feature', feature: 'segments' }),
-      buildPlanRefusal({ reason: 'seat_limit_reached', limit: 1, used: 1 }),
     ];
     for (const refusal of refusals) {
       expect(JSON.stringify(refusal.fields)).not.toMatch(/pln_|plan_id/);

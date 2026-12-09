@@ -36,11 +36,9 @@ interface MemberRoleListPagination {
 /**
  * Membership lifecycle statuses that count toward a role's `member_count`.
  *
- * ACTIVE + INVITED mirrors the organization seat count
- * ({@link MembershipRepository.countActiveByOrganization}) and the set the
- * members list surfaces per role, so the Roles panel's per-role count reconciles
- * with the Members list. SUSPENDED memberships are a per-organization ban and are
- * excluded (a suspended seat is not in use). This constant is the single lever
+ * ACTIVE + INVITED is the set the members list surfaces per role, so the Roles
+ * panel's per-role count reconciles with the Members list. SUSPENDED memberships
+ * are a per-organization ban and are excluded. This constant is the single lever
  * for the counted-status policy — change it here to change every `member_count`.
  */
 const MEMBER_COUNT_STATUSES = [MEMBERSHIP_STATUS.ACTIVE, MEMBERSHIP_STATUS.INVITED] as const;

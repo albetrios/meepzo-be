@@ -9,13 +9,12 @@ import {
 } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
- * How a registry key is read (change-plan-gates EN1): `switch` a plan feature on or off, `cap` a
- * ceiling on things the organization holds (seats — the account cap left in change-flowdm-no-limits
- * EN1), `metered` a ceiling on a count that starts again each period — no registry key is metered
- * since the DM month limit left it (change-flowdm-no-limits EN1); both kinds go with the last limit
- * key.
+ * How a registry key is read (change-plan-gates EN1): `switch`, a plan feature on or off — the only
+ * kind since the last limit key, `seats`, left the registry (change-flowdm-no-limits EN1); the `cap`
+ * and `metered` kinds (a ceiling on what the organization holds, or on a count per period) went with
+ * it.
  */
-export type EntitlementKind = 'switch' | 'cap' | 'metered';
+export type EntitlementKind = 'switch';
 
 /** The product a registry key belongs to (change-plan-gates P17): keys stay bare, the entry names it. */
 export type EntitlementProduct = 'instagram' | 'core';
@@ -30,11 +29,10 @@ export interface EntitlementRegistryEntry<Key extends string = string> {
   kind: EntitlementKind;
   product: EntitlementProduct;
   /**
-   * The registry default (P19, P36): a switch is `false` (off), seats `null` (unlimited); `undefined`
-   * means **no default** — every plan row must carry the key and a row without it fails its strict
-   * read, as today.
+   * The registry default (P19, P36): the value a plan row that lacks the switch reads — `false`
+   * (off) for every switch.
    */
-  default: boolean | number | null | undefined;
+  default: boolean;
   overridable: boolean;
 }
 
@@ -67,34 +65,22 @@ const ENTITLEMENT_CORE_SWITCH_ENTRIES: ReadonlyArray<EntitlementRegistryEntry<Pl
     overridable: true,
   }));
 
-/** The seats registry entry (P18): a `core` cap read from the plan's included seats, never overridable. */
-const ENTITLEMENT_SEATS_ENTRY = {
-  key: 'seats',
-  kind: 'cap',
-  product: 'core',
-  default: null,
-  overridable: false,
-} as const satisfies EntitlementRegistryEntry;
-
 /** A switch key of the registry — any plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`). */
 export type EntitlementSwitchKey = PlanSwitchKey;
 
 /**
- * A limit key of the registry: `seats` (`null` = unlimited) — the plan limits `message_month_limit`
- * and `channel_accounts_max` left it (change-flowdm-no-limits EN1).
+ * Any key of {@link ENTITLEMENT_REGISTRY} — every one a switch: the limit keys `message_month_limit`,
+ * `channel_accounts_max` and `seats` left the registry (change-flowdm-no-limits EN1).
  */
-export type EntitlementLimitKey = typeof ENTITLEMENT_SEATS_ENTRY.key;
-
-/** Any key of {@link ENTITLEMENT_REGISTRY}. */
-export type EntitlementKey = EntitlementSwitchKey | EntitlementLimitKey;
+export type EntitlementKey = EntitlementSwitchKey;
 
 /**
  * The entitlement key registry (change-plan-gates EN1, P17–P19, P21, P36): every key the code
  * gates, one entry each, in this order — the 11 plan feature switches (`instagram`, off by default,
- * overridable), the core switch `audit_log` (`core`, off by default, overridable —
- * change-flowdm-no-limits EN2) and `seats` (`cap`, `core`, unlimited by default, not overridable).
- * The plan limits left it (change-flowdm-no-limits EN1): `message_month_limit` (sending has no month
- * limit) and `channel_accounts_max` (an organization connects any number of accounts).
+ * overridable) and the core switch `audit_log` (`core`, off by default, overridable —
+ * change-flowdm-no-limits EN2). Every limit left it (change-flowdm-no-limits EN1):
+ * `message_month_limit` (sending has no month limit), `channel_accounts_max` (an organization
+ * connects any number of accounts) and `seats` (a team has any number of members).
  *
  * @remarks
  * The one list the module answers plan questions from: `resolve` names a source per key from it,
@@ -105,22 +91,19 @@ export type EntitlementKey = EntitlementSwitchKey | EntitlementLimitKey;
 export const ENTITLEMENT_REGISTRY: ReadonlyArray<EntitlementRegistryEntry<EntitlementKey>> = [
   ...ENTITLEMENT_SWITCH_ENTRIES,
   ...ENTITLEMENT_CORE_SWITCH_ENTRIES,
-  ENTITLEMENT_SEATS_ENTRY,
 ];
 
-/** The registry's switch keys, in registry order (the plan's `PLAN_SWITCH_KEYS`). */
-export const ENTITLEMENT_SWITCH_KEYS: readonly EntitlementSwitchKey[] = ENTITLEMENT_REGISTRY.filter(
-  (entry) => entry.kind === 'switch',
-).map((entry) => entry.key as EntitlementSwitchKey);
-
-/** The registry's limit keys, in registry order: `seats`. */
-export const ENTITLEMENT_LIMIT_KEYS: readonly EntitlementLimitKey[] = ENTITLEMENT_REGISTRY.filter(
-  (entry) => entry.kind !== 'switch',
-).map((entry) => entry.key as EntitlementLimitKey);
+/**
+ * The registry's switch keys, in registry order (the plan's `PLAN_SWITCH_KEYS`) — every registry
+ * key since the limits left it (change-flowdm-no-limits EN1).
+ */
+export const ENTITLEMENT_SWITCH_KEYS: readonly EntitlementSwitchKey[] = ENTITLEMENT_REGISTRY.map(
+  (entry) => entry.key,
+);
 
 /**
- * One of {@link ENTITLEMENT_OVERRIDE_KEYS}: a plan feature switch — the only overridable kind since
- * the plan limits left the registry (change-flowdm-no-limits EN1, EN5).
+ * One of {@link ENTITLEMENT_OVERRIDE_KEYS}: a plan feature switch — the only kind since the limits
+ * left the registry (change-flowdm-no-limits EN1, EN5).
  */
 export type EntitlementOverrideKey = EntitlementSwitchKey;
 
@@ -128,7 +111,7 @@ export type EntitlementOverrideKey = EntitlementSwitchKey;
  * Every key an organization entitlement override may be set to (P270) — derived from the registry's
  * `overridable` entries (EN1): the plan switches (`PLAN_SWITCH_KEYS`, a boolean) — 12 keys
  * (change-flowdm-no-limits EN2 added `audit_log`, EN1 took `message_month_limit` and
- * `channel_accounts_max` out; seats are never overridable, P18).
+ * `channel_accounts_max` out; `seats` was never overridable, P18, and left the registry too).
  *
  * @remarks
  * The keys an admin may **set** follow the registry, so the list shrinks as the limit keys leave it

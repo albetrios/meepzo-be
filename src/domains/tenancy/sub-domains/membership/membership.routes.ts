@@ -108,7 +108,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_CREATE)],
@@ -128,7 +128,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         // R4: organization-scoped admin mutation — cap per (organization, actor).
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE)],
@@ -171,14 +171,14 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...ORGANIZATION_SCOPED_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { gates: ['limit:seats'] },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_DELETE)],
         schema: {
           summary: 'Restore membership',
           description:
-            "Undoes a member's removal — the membership is live again with its status, roles and profile, and its name follows the profile again; its API keys stay revoked. A live membership is a 409, as is a person who rejoined since, or no free seat; so is an end only the person can undo (409 `membership_not_restorable`: they left, deleted their account, declined, or their invite expired or was revoked). Restoring hands the roles back, so you must hold every code they grant (403). Requires membership:delete.",
+            "Undoes a member's removal — the membership is live again with its status, roles and profile, and its name follows the profile again; its API keys stay revoked. A live membership is a 409, as is a person who rejoined since; so is an end only the person can undo (409 `membership_not_restorable`: they left, deleted their account, declined, or their invite expired or was revoked). Restoring hands the roles back, so you must hold every code they grant (403). Requires membership:delete.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
         },
@@ -212,7 +212,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...STRICT_AUTHED_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { open: 'the invitation already holds its seat — a new email only' },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         preHandler: [requireOrganizationPermission(TENANCY_PERMISSIONS.MEMBERSHIP_UPDATE)],
@@ -308,7 +308,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         config: {
           ...STRICT_PUBLIC_RATE_LIMIT.config,
           idempotencyRequired: true,
-          planGate: { open: 'the invitation already holds its seat (seat_limit at the invite)' },
+          planGate: { open: PLAN_GATE_OPEN_REASON.TEAM },
         },
         onRequest: [app.authenticate],
         schema: {
@@ -335,7 +335,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Decline invitation',
           description:
-            'Turns down a pending invitation, expired or not. Requires sign-in with the invited, verified email. Revokes the invitation, ends the invited membership (end_reason declined), which frees its seat, and tells the inviter in the app. Returns the revoked invitation with the organization_id it was for.',
+            'Turns down a pending invitation, expired or not. Requires sign-in with the invited, verified email. Revokes the invitation, ends the invited membership (end_reason declined) and tells the inviter in the app. Returns the revoked invitation with the organization_id it was for.',
           tags: ['Invitation'],
           params: membershipInvitationIdParamsDto,
         },

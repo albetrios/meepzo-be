@@ -218,9 +218,8 @@ pnpm test:api-smoke
 ```
 
 Error lines in the logs from deliberate failure-injection tests (invalid Stripe keys, forged
-signatures, refused connections) are expected. During the smoke run, Stripe seat-sync failures
-followed by an open circuit breaker are expected too: seeded subscriptions exist in no Stripe
-account.
+signatures, refused connections) are expected. During the smoke run, Stripe failures followed by
+an open circuit breaker are expected too: seeded subscriptions exist in no Stripe account.
 
 ### Phase 7 — Fresh history (`HISTORY=fresh`)
 

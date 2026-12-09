@@ -22,14 +22,7 @@ const PAST_PERIOD_CACHE_MILLISECONDS = 6 * 60 * 1000;
 /** Billing's real period read; only `readQuotaPeriod` runs, and it uses the repository alone. */
 function createQuotaPeriodReader(): SubscriptionService {
   const unused = {} as never;
-  return new SubscriptionService(
-    unused,
-    unused,
-    new SubscriptionRepository(),
-    unused,
-    unused,
-    unused,
-  );
+  return new SubscriptionService(unused, unused, new SubscriptionRepository(), unused, unused);
 }
 
 /** `YYYY-MM-DD` of an instant in UTC — the month count's period key. */

@@ -28,7 +28,6 @@ function snapshotIn(state: PlanAccessState): EntitlementSnapshot {
     trialEndsAt: null,
     plan: { publicId: 'pln_free', name: 'Free' },
     features: FREE_PLAN_FEATURES,
-    seatLimit: null,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,
@@ -147,7 +146,6 @@ describe('createPlanGuardRouteHook (change-plan-gates RG3, P4)', () => {
 
   it.each([
     ['a feature gate only', { gates: ['feature:segments'] }],
-    ['a limit gate only', { gates: ['limit:seats'] }],
     ['an open reason', { open: 'stopping or removing work never needs a plan (D27)' }],
     ['no declaration', undefined],
   ] as const)('leaves a route with %s as it is (P29)', (_label, planGate) => {

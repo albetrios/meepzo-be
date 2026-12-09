@@ -195,7 +195,7 @@ async function listStuckAccounts(): Promise<InstagramWebhookStuckAccount[]> {
  * - **Side effects:** intake jobs; the retried events' status — intake claims and marks them; the
  *   raised comment jobs' priority.
  * - **Notes:** a repeatable job on the intake queue (`scheduler.ts`), run by the intake
- *   worker — no worker or connection budget of its own (the `subscription-seat-reconcile`
+ *   worker — no worker or connection budget of its own (the `reclaim-pending-user-data-exports`
  *   pattern). Safe to run twice: an add for an account whose job waits or runs is dropped or kept
  *   as its one follow-up, an event claimed in the last 5 minutes is not counted, and a retried
  *   event is changed once (its due time is re-checked). A `failed` event gets 5 more tries an hour

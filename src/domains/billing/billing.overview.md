@@ -22,6 +22,7 @@ What it does not own: invoicing UI; customer dunning emails (Stripe's own dunnin
 - **Inbound idempotency on `event.id`**: Stripe retries are safe — a `UNIQUE (provider_event_id)` constraint on `stripe_webhook_events` rejects duplicates.
 - **Stale-event rejection**: if a webhook arrives with `event.created_at` older than the row's last update, we reject the change so out-of-order delivery doesn't roll state backwards.
 - **Network I/O outside RLS contexts**: Stripe API calls **must not** run inside `withAppDatabaseContext` (would hold a pool checkout across a remote round trip). Enforced by `pnpm test:global` (`rls-context-network-isolation.global.test.ts`).
+- **No seats**: a plan is a flat price and a team has any number of members — Stripe bills `STRIPE_SUBSCRIPTION_QUANTITY` (1) on create and on a scheduled move down's next phase, and nothing pushes a member count to Stripe (change-flowdm-no-limits SB2, SB3, D15). The stored `included_seats` / `seats` columns stay until release 2 and are never read.
 - **One subscription per organization**: enforced at the service layer; many concurrent attempts to create a second subscription resolve to a single Stripe subscription via the forwarded idempotency key.
 - **No Stripe-vs-DB plan divergence**: a Stripe-backed subscription cannot change to a plan that has no Stripe price id for its billing cycle — `changePlan` fails closed (`422 planNotAvailableForBillingCycle`) rather than updating the local plan while Stripe keeps billing the old price. Only a genuinely local-only subscription (no `provider_subscription_id`) may change to a price-less plan. Every mutating Stripe call (create / change-plan / cancel / cancel-now / **offboarding cancel** / resume) carries a stable idempotency key so retries dedup.
 
@@ -29,10 +30,10 @@ What it does not own: invoicing UI; customer dunning emails (Stripe's own dunnin
 
 | Sub-domain | Purpose |
 | --- | --- |
-| [plan](src/domains/billing/sub-domains/plan/) | Plan catalog (price, features, limits). Public read; admin-only write. |
+| [plan](src/domains/billing/sub-domains/plan/) | Plan catalog (price, feature switches — no limits, change-flowdm-no-limits). Public read; admin-only write. |
 | [subscription](src/domains/billing/sub-domains/subscription/) | Subscription lifecycle bound to a Stripe customer + Stripe subscription. |
 | [stripe-webhook](src/domains/billing/sub-domains/stripe-webhook/) | Inbound webhook ingestion, signature verification, idempotent persistence, reclaim worker. |
-| [entitlement](src/domains/billing/sub-domains/entitlement/) | Per-organization plan overrides (feature switches, limits; global-admin set and remove, audited) merged in the one plan read, and the entitlements read. |
+| [entitlement](src/domains/billing/sub-domains/entitlement/) | Per-organization plan overrides (feature switches; global-admin set and remove, audited) merged in the one plan read, and the entitlements read. |
 
 ## Patterns used
 

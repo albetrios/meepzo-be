@@ -9,7 +9,6 @@ import { closeNotificationQueue } from '@/domains/notify/sub-domains/notificatio
 import { closeNotificationContactDetailsQueue } from '@/domains/notify/sub-domains/notification/queues/notification-contact-details.queue.js';
 import { closeNotificationWeeklySummaryQueue } from '@/domains/notify/sub-domains/notification/queues/notification-weekly-summary.queue.js';
 import { closeWebhookDeliveryQueue } from '@/domains/notify/sub-domains/webhook/webhook-delivery/queues/webhook-delivery.queue.js';
-import { closeSubscriptionSeatSyncQueue } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
 import { closeStripeWebhookQueue } from '@/domains/billing/sub-domains/stripe-webhook/queues/stripe-webhook.queue.js';
 import { closeUserDataExportQueue } from '@/domains/user/sub-domains/user-data-export/queues/user-data-export.queue.js';
 import { closeInstagramReconnectNoticeQueue } from '@/domains/app/sub-domains/instagram-account/queues/instagram-reconnect-notice.queue.js';
@@ -77,8 +76,6 @@ const shutdownMiddleware: FastifyPluginAsync = async (app) => {
       closeNotificationContactDetailsQueue(),
       closeNotificationWeeklySummaryQueue(),
       closeWebhookDeliveryQueue(),
-      // REQ-4: producer queue used by change-plan + member add/remove on the request path.
-      closeSubscriptionSeatSyncQueue(),
       // #786: stripe-webhook ingress and user-data-export (POST /users/me/data-export) are also
       // request-path producer queues — close them too so no BullMQ producer connection leaks at
       // graceful shutdown (previously only 4 of the 6 producer queues were drained here).

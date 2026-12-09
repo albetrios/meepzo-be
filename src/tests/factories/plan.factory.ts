@@ -9,8 +9,6 @@ export interface CreatePlanOptions {
   priceMonthly?: string;
   priceYearly?: string;
   currency?: string;
-  /** REQ-4: seat allowance baked into the plan (null/undefined = unlimited). */
-  includedSeats?: number | null;
   /**
    * The typed plan features (BL12, P83); Free's by default. A test may pass the read shape without
    * the two limit keys: the factory fills them with Free's numbers, because `chk_plans_features`
@@ -45,8 +43,6 @@ export async function createTestPlan(options: CreatePlanOptions = {}) {
         ...(options.features ?? FREE_PLAN_FEATURES),
       },
       is_active: options.isActive ?? true,
-      // REQ-4: defaults to null (unlimited) so existing callers keep the no-seat-limit behaviour.
-      included_seats: options.includedSeats ?? null,
       stripe_price_monthly_id: options.stripePriceMonthlyId ?? null,
       stripe_price_yearly_id: options.stripePriceYearlyId ?? null,
     })

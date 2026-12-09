@@ -1,19 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Stripe from 'stripe';
 
-// REQ-4: stub the seat-sync producer queue so changePlan's best-effort enqueue never opens Redis.
-
 /** What the Stripe client rethrows when Stripe itself is failing — the provider maps it to a 503. */
 function stripeOutage(message: string): Error {
   return new Stripe.errors.StripeAPIError({ message, type: 'api_error' });
 }
-
-vi.mock(
-  '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js',
-  () => ({
-    enqueueSubscriptionSeatSyncBestEffort: vi.fn(),
-  }),
-);
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -57,6 +48,7 @@ import {
   type OrganizationPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
 import { SubscriptionService } from '@/domains/billing/sub-domains/subscription/subscription.service.js';
+import { STRIPE_SUBSCRIPTION_QUANTITY } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { PlanService } from '@/domains/billing/sub-domains/plan/plan.service.js';
 import { StripePaymentProvider } from '@/domains/billing/sub-domains/subscription/stripe-payment-provider.js';
@@ -154,9 +146,9 @@ describe('SubscriptionService', () => {
 
   it('list returns subscriptions for organization', async () => {
     const result = await service.list(scope);
-    // REQ-4: each row is decorated with seats_total / seats_used (superset of the repo row).
-    expect(result).toMatchObject([subscriptionRow]);
-    expect(result[0]).toHaveProperty('seats_total');
+    // No seat counters: the rows are the repository's (change-flowdm-no-limits SB3).
+    expect(result).toEqual([subscriptionRow]);
+    expect(result[0]).not.toHaveProperty('seats_total');
   });
 
   it('get returns subscription when found', async () => {
@@ -224,10 +216,9 @@ describe('SubscriptionService', () => {
     });
     expect(repository.findActiveByOrganization).toHaveBeenCalledWith(organization.id);
     expect(repository.create).toHaveBeenCalled();
-    // REQ-4: the row is now decorated with seats_total / seats_used, so it is a superset of the
-    // repository row — assert the original fields survived rather than exact equality.
+    // No seat counters on the answer (change-flowdm-no-limits SB3).
     expect(result).toMatchObject(subscriptionRow);
-    expect(result).toHaveProperty('seats_used');
+    expect(result).not.toHaveProperty('seats_used');
   });
 
   it('audit-#B4: create wraps the critical section in a per-organization Redis lock', async () => {
@@ -259,30 +250,41 @@ describe('SubscriptionService', () => {
     expect(repository.create).not.toHaveBeenCalled();
   });
 
-  it('create bills every current member from the first invoice (Stripe quantity)', async () => {
+  it('create bills a quantity of one whatever the team size — nothing bills per seat (change-flowdm-no-limits SB2, D15)', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
     vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
       ...plan,
       stripe_price_monthly_id: 'price_monthly',
     } as never);
-    const seatAwareService = new SubscriptionService(
-      organizationService,
-      planService,
-      repository,
-      paymentProvider,
-      { countActiveMembers: vi.fn().mockResolvedValue(4) } as never,
-    );
 
-    await seatAwareService.create({
+    await service.create({
       scope,
       body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
       created_by_user_public_id: 'user_public',
     });
 
-    // Previously quantity 1: an organization of four paid for one seat until the next change.
+    // No member count is read: the quantity is the constant, never the team's size.
+    expect(STRIPE_SUBSCRIPTION_QUANTITY).toBe(1);
     expect(stripeMocks.createStripeSubscription).toHaveBeenCalledWith(
-      expect.objectContaining({ quantity: 4 }),
+      expect.objectContaining({ quantity: STRIPE_SUBSCRIPTION_QUANTITY }),
     );
+  });
+
+  it('a scheduled move down bills the next phase a quantity of one (change-flowdm-no-limits SB2)', async () => {
+    stripeMocks.isStripeConfigured.mockReturnValue(true);
+
+    await paymentProvider.schedulePriceChangeAtPeriodEnd({
+      providerSubscriptionId: 'sub_stripe',
+      providerPriceId: 'price_cheaper',
+      idempotencyKey: 'idem-move-down',
+    });
+
+    expect(stripeMocks.scheduleStripeSubscriptionPriceChange).toHaveBeenCalledExactlyOnceWith({
+      subscriptionId: 'sub_stripe',
+      priceId: 'price_cheaper',
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: 'idem-move-down',
+    });
   });
 
   it('create never cancels the Stripe subscription after the row committed', async () => {
@@ -296,26 +298,21 @@ describe('SubscriptionService', () => {
       planService,
       repository,
       paymentProvider,
-      {
-        // 1: the quantity at creation; 2: the created event, inside the write; 3: the response,
-        // after the commit — the one that fails.
-        countActiveMembers: vi
-          .fn()
-          .mockResolvedValueOnce(1)
-          .mockResolvedValueOnce(1)
-          .mockRejectedValueOnce(new Error('seat count read failed')),
-      } as never,
+    );
+    // The plan-state emit runs after the commit — the one step that fails here.
+    vi.spyOn(failingAfterCommit, 'emitPlanStateChanged').mockRejectedValueOnce(
+      new Error('plan-state emit failed'),
     );
 
-    // The response decoration fails AFTER the row is committed: the organization has the
-    // subscription, so it must not be compensated (cancelled) at Stripe.
+    // The step fails AFTER the row is committed: the organization has the subscription, so it must
+    // not be compensated (cancelled) at Stripe.
     await expect(
       failingAfterCommit.create({
         scope,
         body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
         created_by_user_public_id: 'user_public',
       }),
-    ).rejects.toThrow('seat count read failed');
+    ).rejects.toThrow('plan-state emit failed');
     expect(stripeMocks.cancelStripeSubscription).not.toHaveBeenCalled();
   });
 
@@ -430,10 +427,9 @@ describe('SubscriptionService', () => {
       created_by_user_public_id: 'user_public',
     });
     expect(repository.create).toHaveBeenCalled();
-    // REQ-4: the row is now decorated with seats_total / seats_used, so it is a superset of the
-    // repository row — assert the original fields survived rather than exact equality.
+    // No seat counters on the answer (change-flowdm-no-limits SB3).
     expect(result).toMatchObject(subscriptionRow);
-    expect(result).toHaveProperty('seats_used');
+    expect(result).not.toHaveProperty('seats_used');
     // audit-#2: a local-only subscription (no Stripe) leaves status unset so the
     // repository default (TRIALING) applies — there is no payment to be pending on.
     const createPayload = vi.mocked(repository.create).mock.calls[0]![0] as unknown as Record<

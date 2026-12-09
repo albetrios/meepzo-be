@@ -40,14 +40,14 @@ options, caps `removeOnComplete` / `removeOnFail`, and adds retry jitter
 | ----- | -------- | ------- |
 | `notification`, `user-data-export`, `instagram-reconnect-notice` | 3 | exponential from 5 s |
 | `channel-connection-token-check` | 3 | exponential from 1 min |
-| `subscription-seat-sync`, `instagram-webhook` | 5 | exponential from 5 s |
+| `instagram-webhook` | 5 | exponential from 5 s |
 | `stripe-webhook` | 5 | custom, doubling from 10 s (`stripe-webhook-backoff.util.ts`) |
 | `mail` | 8 | custom, doubling from 5 s (`mail-backoff.util.ts`) |
 | `webhook-delivery` | 8 | custom schedule, 1 min → 10 h (`WEBHOOK_DELIVERY_RETRY_DELAYS_MS`) |
 
 Attempts are spent only on failures that are the job's own. A queue whose every job calls one
-third-party provider (`mail` → Resend, `stripe-webhook` and `subscription-seat-sync` → Stripe,
-`user-data-export` → S3) is created with `createProviderPausableWorker`
+third-party provider (`mail` → Resend, `stripe-webhook` → Stripe, `user-data-export` → S3) is
+created with `createProviderPausableWorker`
 (`src/infrastructure/queue/worker-runtime/provider-outage-pause.util.ts`): while the provider is down
 the whole queue pauses on every replica and probes every five minutes, and the failed job is parked
 without spending an attempt. It declares `PROVIDER_OUTAGE_PAUSABLE_LIMITER` because BullMQ enforces a
@@ -67,7 +67,7 @@ Scheduled sweeps and `webhook-delivery` do not pause. Detail: [workers-and-event
   token so the sweep's add is a no-op while the job exists. Table: [workers-and-events.md → When
   Redis refuses the enqueue](../../../docs/reference/runtime/workers-and-events.md#when-redis-refuses-the-enqueue).
 - **A job that pushes an aggregate's latest state runs one at a time per aggregate.** Deduplicate
-  on the aggregate with `keepLastIfActive` (see `subscriptionSeatSyncDeduplication`): a waiting job
+  on the aggregate with `keepLastIfActive` (see `instagramWebhookIntakeDeduplication`): a waiting job
   absorbs further adds, a change that lands mid-run runs once after it, and two replicas never run
   the same aggregate at once — otherwise the run that read the older state can finish last. Never a
   stable `jobId` for this: a retained completed or failed job silently drops every later add.
@@ -216,7 +216,7 @@ Every BullMQ worker is registered exactly once in [`worker-registration.registry
 ```typescript
 {
   queueName: '<unique BullMQ queue>',
-  jobPlanGates: { '<job name>': { gates: ['limit:<key>'] } | { open: '<one-line reason>' } },
+  jobPlanGates: { '<job name>': { gates: ['feature:<switch key>'] } | { open: '<one-line reason>' } },
   family: 'mail' | 'notify' | 'webhook' | 'stripe' | 'instagram' | 'retention' | 'observability',
   logLabel: 'human-readable worker name',
   usesPostgres: true | false,
@@ -237,7 +237,7 @@ Every BullMQ worker is registered exactly once in [`worker-registration.registry
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `family`                          | Pick the smallest family that fits. Throughput workers → `mail` / `notify` / `webhook` / `stripe`. Crons / sweepers / tombstone / partition / GDPR retention → `retention`. Redis-only monitoring → `observability`.                                                                                                                                                                                                     |
 | `usesPostgres`                    | `true` if the processor checks out a pooled Postgres connection at any point during a job. `false` only when the processor talks exclusively to Redis / external HTTP (e.g. `dlq-depth`, `idempotency-cardinality`).                                                                                                                                                                                                         |
-| `scheduled`                       | `true` when there is a matching `upsertJobScheduler` entry in `scheduler.ts`. `false` for event-driven workers (`mail`, `webhook-delivery`, `notification`, `stripe-webhook`). `subscription-seat-sync` and `user-data-export` are `true`: their workers also run a recovery sweep routed on `job.name` (the hourly `subscription-seat-reconcile`, the five-minute `reclaim-pending-user-data-exports`) — the pattern for a sweep that needs no worker or connection budget of its own. `scheduler-registry-audit.ts` cross-checks both directions and logs `worker.registry.scheduler_mismatch` on drift.                                                                                                    |
+| `scheduled`                       | `true` when there is a matching `upsertJobScheduler` entry in `scheduler.ts`. `false` for event-driven workers (`mail`, `webhook-delivery`, `notification`, `stripe-webhook`). `user-data-export` is `true`: its worker also runs a recovery sweep routed on `job.name` (the five-minute `reclaim-pending-user-data-exports`) — the pattern for a sweep that needs no worker or connection budget of its own. `scheduler-registry-audit.ts` cross-checks both directions and logs `worker.registry.scheduler_mismatch` on drift.                                                                                                    |
 | `criticality`                     | `throughput` for workers that drive user-visible latency (event-driven mail/notify/webhook/stripe). `maintenance` for retention/cron/sweeper/reclaim. `observability` for metrics-only workers (`dlq-depth`, `idempotency-cardinality`). Surfaced in `worker.queue_families.selected` and pool alerts.                                                                                                                   |
 | `holdsConnectionDuringExternalIo` | `true` when the Postgres checkout is held during an outbound HTTP / S3 / Resend / Stripe call. No worker sets it today. Omit / `false` when the DB context closes before any external IO — e.g. `audit-export`, which reads each batch in its own short retention context and uploads it to S3 outside, `webhook-delivery`, which claims and records the attempt in separate short transactions around (not across) the outbound POST, and the upload sweep / S3 retention purges (`purgeRowsAfterTheirObjects`), which open a short context per page with the S3 calls outside. Prefer that shape to a new `true`. Only meaningful when `usesPostgres: true`. |
 | `resolvePostgresConcurrency`      | Throughput: `() => getWorkerConcurrencyMail()` / `_Notify()` / `_Webhook()` / `_Stripe()` from `@/shared/config/worker-concurrency.util.js`. Cron / retention / sweeper: use the `retentionDefinition()` helper (concurrency `RETENTION_WORKER_CONCURRENCY = 1`). Required when `usesPostgres: true`.                                                                                                                    |

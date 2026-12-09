@@ -40,8 +40,6 @@ describe('AppError', () => {
       tries_left: 'integer',
       retry_after_seconds: 'integer',
       feature: 'string',
-      limit: 'integer',
-      used: 'integer',
       grace_ends_at: 'timestamp_or_null',
       upgrade_required: 'boolean',
       missing_permissions: 'string_list',
@@ -53,15 +51,16 @@ describe('AppError', () => {
     expect([...APP_ERROR_FIELD_NAMES]).toEqual(Object.keys(APP_ERROR_FIELD_KINDS));
     // change-flowdm-no-limits CC2: the account refusal's `plan_room` left with the account cap.
     expect(APP_ERROR_FIELD_KINDS).not.toHaveProperty('plan_room');
+    // change-flowdm-no-limits EN6: the seat refusal's `limit` / `used` left with the seat limit.
+    expect(APP_ERROR_FIELD_KINDS).not.toHaveProperty('limit');
+    expect(APP_ERROR_FIELD_KINDS).not.toHaveProperty('used');
   });
 
   it('P269: withFields carries the plan refusal fields', () => {
-    const error = new AppError('CONFLICT', 409, 'errors:seatLimitReached')
-      .withFields({ limit: 3, used: 3 })
-      .withFields({ upgrade_required: true, feature: 'broadcasts', grace_ends_at: null });
+    const error = new AppError('FORBIDDEN', 403, 'errors:planLacksFeature')
+      .withFields({ feature: 'broadcasts' })
+      .withFields({ upgrade_required: true, grace_ends_at: null });
     expect(error.fields).toEqual({
-      limit: 3,
-      used: 3,
       upgrade_required: true,
       feature: 'broadcasts',
       grace_ends_at: null,

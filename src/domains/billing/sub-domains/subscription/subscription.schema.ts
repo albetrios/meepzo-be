@@ -39,10 +39,8 @@ export const subscriptions = billingSchema
       provider_subscription_id: varchar('provider_subscription_id', { length: 255 }),
       provider_customer_id: varchar('provider_customer_id', { length: 255 }),
       billing_cycle: varchar('billing_cycle', { length: 20 }).notNull(),
-      // REQ-4: the billed seat quantity — the Stripe subscription item quantity,
-      // which the seat sync sets to the member count. NULL = not yet synced. The
-      // seat ceiling is the plan's included_seats, raised only by a quantity above
-      // it (never this column alone — launch ROUTE #165).
+      // REQ-4's billed seat quantity. No code reads or writes it since change-flowdm-no-limits
+      // (SB3, SW2 — no seats, Stripe bills one); the column and its check go in release 2 (D12).
       seats: integer('seats'),
       status: varchar('status', { length: 20 }).notNull().default('TRIALING'),
       current_period_start: timestamp('current_period_start', { withTimezone: true }).notNull(),
@@ -117,7 +115,7 @@ export const subscriptions = billingSchema
         sql`${table.status} IN ('TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'PAUSED', 'UNPAID', 'INCOMPLETE', 'INCOMPLETE_EXPIRED')`,
       ),
       check('chk_subs_cycle', sql`${table.billing_cycle} IN ('MONTHLY', 'YEARLY')`),
-      // REQ-4: a NULL seat count means "not yet synced from Stripe"; any concrete value is non-negative.
+      // REQ-4: a stored seat count is non-negative. Unread since change-flowdm-no-limits; goes in release 2.
       check('chk_subs_seats', sql`${table.seats} IS NULL OR ${table.seats} >= 0`),
       check('chk_subs_period', sql`${table.current_period_end} > ${table.current_period_start}`),
       check('chk_subs_updated', sql`${table.updated_at} >= ${table.created_at}`),

@@ -76,7 +76,6 @@ const FREE = {
   price_monthly: '0.00',
   price_yearly: '0.00',
   features: FREE_PLAN_FEATURES,
-  included_seats: null,
   defaulted_keys: [],
 };
 const CREATOR = {
@@ -86,7 +85,6 @@ const CREATOR = {
   price_monthly: '29.00',
   price_yearly: '276.00',
   features: CREATOR_PLAN_FEATURES,
-  included_seats: null,
   defaulted_keys: [],
 };
 
@@ -119,7 +117,6 @@ describe('SubscriptionService plan access — the plan entitlement (D3, BL2)', (
       trialEndsAt: null,
       plan: { publicId: 'pln_free', name: 'Free' },
       features: FREE_PLAN_FEATURES,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,
@@ -146,7 +143,6 @@ describe('SubscriptionService plan access — the plan entitlement (D3, BL2)', (
       trialEndsAt: null,
       plan: { publicId: 'pln_free', name: 'Free' },
       features: FREE_PLAN_FEATURES,
-      seatLimit: null,
       defaultedKeys: [],
       overrides: [],
       isPlanChoiceRequired: false,

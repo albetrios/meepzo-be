@@ -432,7 +432,7 @@ sequenceDiagram
 - **A Stripe event replayed, or a sync that changes nothing customer-visible** (the same-second reconciliation after an HTTP mutation) → no event: the watermark refuses a replay, and a sync is compared with the row's state before it.
 - **The organization is deleted** → organization offboarding emits no `subscription.cancelled` (nothing could deliver it); `webhook-delivery-reclaim` skips its pending attempts, and a delivery job already queued completes as skipped (`attempt_missing`).
 - **`organization.created`** → cannot reach a webhook: the new organization has none yet. It is emitted for completeness.
-- **Ownership transfer, organization settings, seat-quantity sync** → no event: the organization's public JSON does not change, settings are another resource, and Stripe's quantity update returns as a `customer.subscription.updated` that emits `subscription.updated`.
+- **Ownership transfer, organization settings** → no event: the organization's public JSON does not change, and settings are another resource. A `customer.subscription.updated` whose only change is the Stripe quantity emits nothing either: the subscription's public JSON does not change (change-flowdm-no-limits SW4 — there is no seat sync, SB3).
 
 ## instagram-account-connect-flow
 

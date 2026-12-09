@@ -421,7 +421,7 @@ export class MembershipInvitationRepository {
  * not revoked) and expired before `expiredBefore`, oldest expiry first — the invitation expiry
  * sweep's read, across tenants (retention maintenance context).
  */
-export async function findInvitedMembershipsDueForSeatRelease(
+export async function findInvitedMembershipsDueForRelease(
   databaseHandle: WorkerDatabaseHandle,
   options: { expiredBefore: Date; limit: number },
 ): Promise<Array<{ membership_public_id: string; organization_public_id: string }>> {

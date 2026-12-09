@@ -72,13 +72,6 @@ import { createStripeWebhookEventReclaimWorker } from '@/domains/billing/sub-dom
 import { STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-reclaim.constants.js';
 import { createStripeWebhookEventCatchupWorker } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-catchup.worker.js';
 import { STRIPE_WEBHOOK_EVENT_CATCHUP_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-catchup.constants.js';
-import {
-  createSubscriptionSeatSyncWorker,
-  getSubscriptionSeatSyncConcurrency,
-  type SubscriptionSeatSyncWorkerBillingContainer,
-} from '@/domains/billing/sub-domains/subscription/workers/subscription-seat-sync.worker.js';
-import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
-import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 import { createSubscriptionPlanStateCheckWorker } from '@/domains/billing/sub-domains/subscription/workers/subscription-plan-state-check.worker.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import { createInstagramSendingRepairWorker } from '@/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.worker.js';
@@ -170,7 +163,7 @@ export type WorkerQueueRegistrationDefinition = {
   /**
    * `true` when this worker is driven by a repeatable cron in `scheduler.ts`.
    * `false` for event-driven workers (`mail`, `webhook-delivery`, `notification`,
-   * `user-data-export`, `stripe-webhook`, `subscription-seat-sync`) and worker-without-cron orphans.
+   * `user-data-export`, `stripe-webhook`) and worker-without-cron orphans.
    *
    * Cross-checked against `scheduler.ts` at startup
    * (`auditSchedulerRegistryConsistency()`); mismatches are logged.
@@ -450,33 +443,6 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
         workerContainers.tenancyDomain.organizationService,
       ),
   }),
-  {
-    // REQ-4: reconciles the Stripe subscription quantity to the organization member count, out-of-band so a
-    // Stripe outage never fails member management. Event-driven (enqueued on member add/remove +
-    // change-plan), plus the hourly `reconcile-subscription-seats` job (lost enqueues, lapsed dunning
-    // entitlements). Stripe-gated like the rest of the family; the service phases the Stripe call
-    // outside its DB context so no checkout is held during external IO. Switched off by
-    // `BILLING_SEAT_SYNC_ENABLED` (BL9, WC-65): nothing is enqueued and the reconcile is not
-    // scheduled; the worker stays to drain jobs an older release left, one at a time (R48: so it
-    // holds 1 of the worker's Postgres budget, not the family's 4).
-    queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
-    jobPlanGates: {
-      'sync-subscription-seats': { open: PLAN_GATE_OPEN_REASON.PAYING },
-      'reconcile-subscription-seats': { open: PLAN_GATE_OPEN_REASON.PAYING },
-    },
-    family: 'stripe',
-    logLabel: 'subscription seat sync worker',
-    usesPostgres: true,
-    scheduled: BILLING_SEAT_SYNC_ENABLED,
-    criticality: 'throughput',
-    holdsConnectionDuringExternalIo: false,
-    resolvePostgresConcurrency: () => getSubscriptionSeatSyncConcurrency(),
-    isEnabled: () => isStripeConfigured(),
-    create: (workerContainers) =>
-      createSubscriptionSeatSyncWorker(
-        workerContainers.billingDomain as SubscriptionSeatSyncWorkerBillingContainer,
-      ),
-  },
   retentionDefinition({
     queueName: STRIPE_WEBHOOK_EVENT_RETENTION_QUEUE_NAME,
     jobPlanGates: {

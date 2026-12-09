@@ -97,16 +97,6 @@ const errorResponseSchema = {
           description:
             "The plan feature key a feature refusal names (one of the plan `features.feature_switches` keys) — on `plan_lacks_feature` and the feature check's `channel_lacks_feature`, `permission_not_granted`, `feature_not_offered`. Absent otherwise.",
         },
-        limit: {
-          type: 'integer',
-          description:
-            "The plan's limit a limit refusal hit — `seat_limit_reached` (seats). Absent otherwise.",
-        },
-        used: {
-          type: 'integer',
-          description:
-            'How much of `limit` the organization uses before this write — beside `limit` on `seat_limit_reached`. Absent otherwise.',
-        },
         grace_ends_at: {
           type: ['string', 'null'],
           format: 'date-time',
@@ -116,7 +106,7 @@ const errorResponseSchema = {
         upgrade_required: {
           type: 'boolean',
           description:
-            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `seat_limit_reached`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature` / `limit`. Absent otherwise.',
+            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature`. Absent otherwise.',
         },
         missing_permissions: {
           type: 'array',

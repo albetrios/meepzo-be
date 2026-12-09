@@ -42,7 +42,6 @@ function planAccess(values: Partial<PlanAccess> = {}): PlanAccess {
     trialEndsAt: null,
     plan: { publicId: 'pln_creator', name: 'Creator' },
     features: CREATOR_PLAN_FEATURES,
-    seatLimit: null,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,
@@ -99,21 +98,17 @@ function setup() {
   const planAccessService = {
     getPlanAccess: vi.fn().mockResolvedValue(planAccess()),
     emitPlanStateChanged: vi.fn().mockResolvedValue(undefined),
-    reserveSeatCeilingForMemberAdd: vi.fn().mockResolvedValue(null),
   };
-  const membershipSeatUsage = { countActiveMembers: vi.fn().mockResolvedValue(4) };
   const service = new EntitlementService({
     organizationService: organizationService as unknown as EntitlementOrganizationService,
     overrideRepository: overrideRepository as unknown as EntitlementOverrideRepository,
     planAccessService: planAccessService as unknown as EntitlementPlanAccessService,
-    membershipSeatUsage,
   });
   return {
     service,
     organizationService,
     overrideRepository,
     planAccessService,
-    membershipSeatUsage,
   };
 }
 
@@ -137,7 +132,6 @@ describe('EntitlementService', () => {
           state: 'grace',
           graceEndsAt: new Date('2026-12-10T00:00:00.000Z'),
           trialEndsAt: null,
-          seatLimit: 5,
           features: {
             ...CREATOR_PLAN_FEATURES,
             feature_switches: {
@@ -165,45 +159,23 @@ describe('EntitlementService', () => {
       expect(snapshot.values.broadcasts).toEqual({ value: false, source: 'override' });
       expect(snapshot.values.mark_seen).toEqual({ value: false, source: 'default' });
       expect(snapshot.values.segments).toEqual({ value: true, source: 'plan' });
-      expect(snapshot.values.seats).toEqual({ value: 5, source: 'plan' });
-      // No account cap is read (change-flowdm-no-limits EN1).
+      // No account cap and no seat count is read (change-flowdm-no-limits EN1, EN3).
       expect(snapshot.values).not.toHaveProperty('channel_accounts_max');
+      expect(snapshot.values).not.toHaveProperty('seats');
     });
   });
 
-  describe('reserveSeatCeilingForMemberAdd — the seat port ceiling (change-plan-gates SE1)', () => {
-    it.each([
-      [3, 3],
-      [null, null],
-    ])(
-      'delegates to the subscription locked read once, unchanged (%s)',
-      async (ceiling, expected) => {
-        const { service, planAccessService } = setup();
-        planAccessService.reserveSeatCeilingForMemberAdd.mockResolvedValue(ceiling);
-
-        await expect(service.reserveSeatCeilingForMemberAdd(ORGANIZATION_ID)).resolves.toBe(
-          expected,
-        );
-        expect(planAccessService.reserveSeatCeilingForMemberAdd).toHaveBeenCalledExactlyOnceWith(
-          ORGANIZATION_ID,
-        );
-        expect(planAccessService.getPlanAccess).not.toHaveBeenCalled();
-      },
-    );
-  });
-
-  describe('getEntitlements — the plan read, the usage port and the seats (P271)', () => {
+  describe('getEntitlements — the plan read and the usage port (P271)', () => {
     const scope = {
       organizationPublicId: ORGANIZATION_PUBLIC_ID,
     } as unknown as OrganizationPrincipalDatabaseScope;
 
-    it('composes the plan access, the wired usage and the member count', async () => {
-      const { service, planAccessService, membershipSeatUsage } = setup();
+    it('composes the plan access and the wired usage — no seats (change-flowdm-no-limits EN7)', async () => {
+      const { service, planAccessService } = setup();
       planAccessService.getPlanAccess.mockResolvedValue(
         planAccess({
           state: 'grace',
           graceEndsAt: new Date('2026-12-10T00:00:00.000Z'),
-          seatLimit: 5,
           overrides: [{ key: 'broadcasts', value: true, expiresAt: null }],
         }),
       );
@@ -220,24 +192,26 @@ describe('EntitlementService', () => {
         organizationPublicId: ORGANIZATION_PUBLIC_ID,
       });
       expect(readPlanUsage).toHaveBeenCalledExactlyOnceWith({ scope });
-      expect(membershipSeatUsage.countActiveMembers).toHaveBeenCalledExactlyOnceWith({
-        organizationPublicId: ORGANIZATION_PUBLIC_ID,
-      });
       expect(entitlements).toMatchObject({
         state: 'grace',
         plan: { id: 'pln_creator', name: 'Creator' },
         limits: {
           direct_messages: { used: 120, resets_on: '2026-12-01' },
           channel_accounts: { used: 2 },
-          seats: { used: 4, limit: 5 },
         },
         grace_ends_at: '2026-12-10T00:00:00.000Z',
         overrides: [{ key: 'broadcasts', expires_at: null }],
-        sources: { broadcasts: 'override', segments: 'plan', seats: 'plan' },
+        sources: { broadcasts: 'override', segments: 'plan' },
       });
       // No month limit and no account cap: both answer their count only (change-flowdm-no-limits EN7).
       expect(entitlements.limits.direct_messages).not.toHaveProperty('limit');
       expect(entitlements.limits.channel_accounts).toEqual({ used: 2 });
+      // No seats: a team has any number of members (change-flowdm-no-limits EN7, D15).
+      expect(Object.keys(entitlements.limits).sort()).toEqual([
+        'channel_accounts',
+        'direct_messages',
+      ]);
+      expect(entitlements.sources).not.toHaveProperty('seats');
     });
 
     it('reads nothing used while the usage port is unwired, and logs it', async () => {
@@ -256,26 +230,6 @@ describe('EntitlementService', () => {
       });
       expect(entitlements.limits.channel_accounts.used).toBe(0);
       warn.mockRestore();
-    });
-
-    it('counts zero seats without a membership port', async () => {
-      const { overrideRepository, organizationService, planAccessService } = setup();
-      const service = new EntitlementService({
-        organizationService: organizationService as unknown as EntitlementOrganizationService,
-        overrideRepository: overrideRepository as unknown as EntitlementOverrideRepository,
-        planAccessService: planAccessService as unknown as EntitlementPlanAccessService,
-      });
-      service.wirePlanUsage({
-        readPlanUsage: vi.fn().mockResolvedValue({
-          directMessagesUsed: 0,
-          directMessagesResetsOn: '2026-12-01',
-          channelAccountsUsed: 0,
-        }),
-      });
-
-      const entitlements = await service.getEntitlements({ scope });
-
-      expect(entitlements.limits.seats).toEqual({ used: 0, limit: null });
     });
   });
 

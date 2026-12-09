@@ -3,7 +3,6 @@ import {
   buildEntitlementSnapshot,
   can,
   entitlementSources,
-  limit,
 } from '@/domains/billing/sub-domains/entitlement/entitlement-snapshot.util.js';
 import {
   PLAN_FEATURE_KEYS,
@@ -46,7 +45,6 @@ const FREE_PLAN_LACKING_MARK_SEEN: PlanAccessPlan = {
   price_yearly: '0.00',
   features: FREE_READ.features,
   defaulted_keys: FREE_READ.defaultedKeys,
-  included_seats: null,
 };
 
 /** A TEAM organization with no subscription (on Free) and the given stored overrides. */
@@ -67,7 +65,6 @@ function planAccess(values: Partial<PlanAccess> = {}): PlanAccess {
     trialEndsAt: null,
     plan: { publicId: 'pln_creator', name: 'Creator' },
     features: CREATOR_PLAN_FEATURES,
-    seatLimit: 5,
     defaultedKeys: [],
     overrides: [],
     isPlanChoiceRequired: false,
@@ -80,10 +77,11 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
   it('names the plan as the source of every key the plan row carries', () => {
     const snapshot = buildEntitlementSnapshot({ planAccess: planAccess() });
     expect(snapshot.values.broadcasts).toEqual({ value: true, source: 'plan' });
-    expect(snapshot.values.seats).toEqual({ value: 5, source: 'plan' });
-    // No plan limit is read, though the stored row still carries both (change-flowdm-no-limits EN1).
+    // No limit is read, though the stored row still carries both plan limits and the plan its
+    // `included_seats` column (change-flowdm-no-limits EN1).
     expect(snapshot.values).not.toHaveProperty('message_month_limit');
     expect(snapshot.values).not.toHaveProperty('channel_accounts_max');
+    expect(snapshot.values).not.toHaveProperty('seats');
     expect(snapshot).toMatchObject({
       state: 'active',
       graceEndsAt: null,
@@ -171,14 +169,12 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
       planAccess: planAccess({
         plan: null,
         features: null,
-        seatLimit: null,
         overrides: [{ key: 'broadcasts', value: true, expiresAt: null }],
       }),
     });
     for (const key of PLAN_SWITCH_KEYS) {
       expect(snapshot.values[key]).toEqual({ value: false, source: 'default' });
     }
-    expect(snapshot.values.seats).toEqual({ value: null, source: 'default' });
   });
 
   it('keeps the plan read it was built from', () => {
@@ -188,15 +184,17 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
 
   it('entitlementSources names every registry key in registry order', () => {
     const sources = entitlementSources(buildEntitlementSnapshot({ planAccess: resolveOnFree([]) }));
-    expect(Object.keys(sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log', 'seats']);
+    expect(Object.keys(sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log']);
     expect(sources.mark_seen).toBe('default');
     expect(sources.audit_log).toBe('default');
-    expect(sources.seats).toBe('plan');
   });
 });
 
-/** `can` and `limit` — pure reads of a snapshot (change-plan-gates EN3, ENC3, P24). */
-describe('can and limit (EN3)', () => {
+/**
+ * `can` — a pure read of a snapshot (change-plan-gates EN3, ENC3, P24); `limit` left with the last
+ * limit key (change-flowdm-no-limits EN1).
+ */
+describe('can (EN3)', () => {
   it('can answers whether a switch is on', () => {
     const snapshot = buildEntitlementSnapshot({
       planAccess: resolveOnFree([{ key: 'email_ask', value: true, expiresAt: null }]),
@@ -209,13 +207,5 @@ describe('can and limit (EN3)', () => {
     expect(can({ snapshot, key: 'starter_questions' })).toBe(
       FREE_PLAN_FEATURES.feature_switches.starter_questions,
     );
-  });
-
-  it('limit answers the ceiling, null for unlimited', () => {
-    const snapshot = buildEntitlementSnapshot({ planAccess: planAccess({ seatLimit: null }) });
-    expect(limit({ snapshot, key: 'seats' })).toBeNull();
-    expect(
-      limit({ snapshot: buildEntitlementSnapshot({ planAccess: planAccess() }), key: 'seats' }),
-    ).toBe(5);
   });
 });

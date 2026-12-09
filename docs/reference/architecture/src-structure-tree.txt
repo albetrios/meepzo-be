@@ -1575,8 +1575,6 @@ src/
     │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
     │   │   │       │   ├── subscription-refusals.integration.test.ts
-    │   │   │       │   ├── subscription-seat-ceiling.integration.test.ts
-    │   │   │       │   ├── subscription-seat-entitlement.integration.test.ts
     │   │   │       │   ├── subscription-trial-move-down.integration.test.ts
     │   │   │       │   └── subscription.integration.test.ts
     │   │   │       └── unit/
@@ -1589,10 +1587,6 @@ src/
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
     │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.job.schema.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.processor.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.queue.unit.test.ts
-    │   │   │       │   ├── subscription-seat-sync.worker.unit.test.ts
     │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
@@ -1605,7 +1599,6 @@ src/
     │   │   │       │   ├── subscription.service.billing-guard.unit.test.ts
     │   │   │       │   ├── subscription.service.cancel-resume.unit.test.ts
     │   │   │       │   ├── subscription.service.plan-access.unit.test.ts
-    │   │   │       │   ├── subscription.service.seats.unit.test.ts
     │   │   │       │   ├── subscription.service.stripe-reconciliation.unit.test.ts
     │   │   │       │   ├── subscription.service.unit.test.ts
     │   │   │       │   ├── subscription.stripe-idempotency-key.unit.test.ts
@@ -1614,20 +1607,14 @@ src/
     │   │   │       └── subscription.events.ts
     │   │   │   ├── queues/
     │   │   │       ├── subscription-plan-state-check.job.schema.ts
-    │   │   │       ├── subscription-plan-state-check.queue.ts
-    │   │   │       ├── subscription-seat-sync.job.schema.ts
-    │   │   │       └── subscription-seat-sync.queue.ts
+    │   │   │       └── subscription-plan-state-check.queue.ts
     │   │   │   ├── seed/
     │   │   │       ├── subscription.bulk.seed.ts
     │   │   │       └── subscription.faker.ts
     │   │   │   ├── workers/
     │   │   │       ├── subscription-plan-state-check.constants.ts
     │   │   │       ├── subscription-plan-state-check.processor.ts
-    │   │   │       ├── subscription-plan-state-check.worker.ts
-    │   │   │       ├── subscription-seat-reconcile.constants.ts
-    │   │   │       ├── subscription-seat-reconcile.processor.ts
-    │   │   │       ├── subscription-seat-sync.processor.ts
-    │   │   │       └── subscription-seat-sync.worker.ts
+    │   │   │       └── subscription-plan-state-check.worker.ts
     │   │   │   ├── billing-account.serializer.ts
     │   │   │   ├── payment-provider.port.ts
     │   │   │   ├── stripe-payment-provider.ts
@@ -3330,7 +3317,6 @@ src/
     │   │   ├── provider-outage-pause.integration.test.ts
     │   │   ├── readiness-provider-pause.integration.test.ts
     │   │   ├── stripe-webhook-enqueue-dedupe.integration.test.ts
-    │   │   ├── subscription-seat-sync-serialization.integration.test.ts
     │   │   ├── transactional-outbox.integration.test.ts
     │   │   ├── worker-database-slot-limiter.integration.test.ts
     │   │   ├── worker-failure-redaction.integration.test.ts

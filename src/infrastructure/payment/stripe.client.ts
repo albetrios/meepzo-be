@@ -450,8 +450,10 @@ function readPhaseItemPriceId(item: Stripe.SubscriptionSchedule.Phase.Item): str
  * @remarks
  * - **Algorithm:** retrieves the subscription; reuses its schedule (a second move down replaces the
  *   target) or creates one `from_subscription`; then rewrites the phases: the current phase kept as it
- *   is (its price, quantity, dates and trial end — a plan change during a trial keeps its end), then
- *   the new price with no proration.
+ *   is (its price, quantity, dates and trial end — a plan change during a trial keeps its end, and the
+ *   quantity what was billed, the subscription's item quantity where the phase has none), then the
+ *   new price at the caller's `quantity` with no proration (change-flowdm-no-limits SB2: billing
+ *   passes `STRIPE_SUBSCRIPTION_QUANTITY`, 1).
  * - **Failure modes:** a Stripe error is rethrown for the caller's mapping; a schedule Stripe returns
  *   with no current phase is an `Error`.
  * - **Side effects:** creates or updates one Stripe subscription schedule. Each write carries its own
@@ -460,6 +462,8 @@ function readPhaseItemPriceId(item: Stripe.SubscriptionSchedule.Phase.Item): str
 export async function scheduleStripeSubscriptionPriceChange(options: {
   subscriptionId: string;
   priceId: string;
+  /** The next phase's quantity. */
+  quantity: number;
   idempotencyKey?: string;
   requestId?: string;
 }): Promise<Stripe.SubscriptionSchedule> {
@@ -485,7 +489,7 @@ export async function scheduleStripeSubscriptionPriceChange(options: {
         if (!currentPhase) {
           throw new Error(`stripe.subscription_schedule.${schedule.id}: no current phase`);
         }
-        const quantity = subscription.items.data[0]?.quantity ?? 1;
+        const billedQuantity = subscription.items.data[0]?.quantity ?? 1;
         return stripe.subscriptionSchedules.update(
           schedule.id,
           {
@@ -494,14 +498,14 @@ export async function scheduleStripeSubscriptionPriceChange(options: {
               omitUndefined({
                 items: currentPhase.items.map((item) => ({
                   price: readPhaseItemPriceId(item),
-                  quantity: item.quantity ?? quantity,
+                  quantity: item.quantity ?? billedQuantity,
                 })),
                 start_date: currentPhase.start_date,
                 end_date: currentPhase.end_date,
                 trial_end: currentPhase.trial_end ?? undefined,
               }),
               {
-                items: [{ price: options.priceId, quantity }],
+                items: [{ price: options.priceId, quantity: options.quantity }],
                 proration_behavior: 'none' as const,
               },
             ],

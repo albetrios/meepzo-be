@@ -269,19 +269,10 @@ export const entitlementOverrideExample = {
 };
 
 // ── Entitlements (plan-gating close, P271) ──
-const entitlementLimitSchema = {
-  type: 'object',
-  properties: {
-    used: { type: 'integer' },
-    limit: { type: 'integer', nullable: true, description: 'null = unlimited (or no plan).' },
-  },
-  required: ['used', 'limit'],
-};
-
 export const entitlementsSchema = {
   type: 'object',
   description:
-    "The active organization's entitlements: plan state, plan, features after overrides, limits with usage, dates and the overrides in force.",
+    "The active organization's entitlements: plan state, plan, features after overrides, usage counts, dates and the overrides in force.",
   properties: {
     state: planAccessSchema.properties.state,
     plan: planAccessSchema.properties.plan,
@@ -313,9 +304,10 @@ export const entitlementsSchema = {
           properties: { used: { type: 'integer' } },
           required: ['used'],
         },
-        seats: entitlementLimitSchema,
       },
-      required: ['direct_messages', 'channel_accounts', 'seats'],
+      description:
+        'What the organization uses — counts only: no DM month limit, no account cap and no seats (a team has any number of members).',
+      required: ['direct_messages', 'channel_accounts'],
     },
     trial_ends_at: planAccessSchema.properties.trial_ends_at,
     grace_ends_at: planAccessSchema.properties.grace_ends_at,
@@ -334,7 +326,7 @@ export const entitlementsSchema = {
     sources: {
       type: 'object',
       description:
-        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches, `audit_log` and `seats`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
+        'Where each value came from (change-plan-gates EN6), one entry per entitlement key — the 11 feature switches and `audit_log`: `override` (an active override set it), `plan` (the plan row carried it) or `default` (the registry default filled it — a switch the plan row lacks reads off).',
       additionalProperties: { type: 'string', enum: ['override', 'plan', 'default'] },
     },
   },
@@ -358,7 +350,6 @@ export const entitlementsExample = {
   limits: {
     direct_messages: { used: 1240, resets_on: '2026-12-01' },
     channel_accounts: { used: 2 },
-    seats: { used: 4, limit: null },
   },
   trial_ends_at: null,
   grace_ends_at: null,
@@ -377,6 +368,5 @@ export const entitlementsExample = {
     starter_questions: 'plan',
     mark_seen: 'plan',
     audit_log: 'default',
-    seats: 'plan',
   },
 };

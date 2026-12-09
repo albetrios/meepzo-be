@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ENTITLEMENT_LIMIT_KEYS,
   ENTITLEMENT_OVERRIDE_KEYS,
   ENTITLEMENT_OVERRIDE_RETIRED_KEYS,
   ENTITLEMENT_OVERRIDE_STORED_KEYS,
@@ -17,16 +16,15 @@ import {
  * the switches built from the plan's own list, and the override lists derived from it.
  */
 describe('ENTITLEMENT_REGISTRY (EN1)', () => {
-  it('holds the 11 channel switches, audit_log and seats, in that order (change-flowdm-no-limits EN1, EN2)', () => {
+  it('holds the 11 channel switches and audit_log, in that order — switches only (change-flowdm-no-limits EN1, EN2)', () => {
     expect(ENTITLEMENT_REGISTRY.map((entry) => entry.key)).toEqual([
       ...PLAN_FEATURE_KEYS,
       'audit_log',
-      'seats',
     ]);
     expect(ENTITLEMENT_SWITCH_KEYS).toEqual([...PLAN_SWITCH_KEYS]);
     expect(ENTITLEMENT_SWITCH_KEYS).toEqual([...PLAN_FEATURE_KEYS, 'audit_log']);
     expect(ENTITLEMENT_SWITCH_KEYS).toHaveLength(12);
-    expect(ENTITLEMENT_LIMIT_KEYS).toEqual(['seats']);
+    expect(ENTITLEMENT_REGISTRY.every((entry) => entry.kind === 'switch')).toBe(true);
   });
 
   it('every channel switch is an Instagram switch, off by default and overridable (P19, P36)', () => {
@@ -56,27 +54,16 @@ describe('ENTITLEMENT_REGISTRY (EN1)', () => {
     });
   });
 
-  it('seats are core, unlimited and not overridable (P18, P36)', () => {
-    const byKey = new Map(ENTITLEMENT_REGISTRY.map((entry) => [entry.key, entry]));
-    expect(byKey.get('seats')).toEqual({
-      key: 'seats',
-      kind: 'cap',
-      product: 'core',
-      default: null,
-      overridable: false,
-    });
-  });
-
   it('message_month_limit is no registry key: sending has no month limit (change-flowdm-no-limits EN1)', () => {
     expect(ENTITLEMENT_REGISTRY.map((entry) => entry.key)).not.toContain('message_month_limit');
-    expect(ENTITLEMENT_REGISTRY.some((entry) => entry.kind === 'metered')).toBe(false);
   });
 
   it('channel_accounts_max is no registry key: there is no account cap (change-flowdm-no-limits EN1)', () => {
     expect(ENTITLEMENT_REGISTRY.map((entry) => entry.key)).not.toContain('channel_accounts_max');
-    expect(
-      ENTITLEMENT_REGISTRY.filter((entry) => entry.kind === 'cap').map((entry) => entry.key),
-    ).toEqual(['seats']);
+  });
+
+  it('seats is no registry key: a team has any number of members (change-flowdm-no-limits EN1, D15)', () => {
+    expect(ENTITLEMENT_REGISTRY.map((entry) => entry.key)).not.toContain('seats');
   });
 });
 

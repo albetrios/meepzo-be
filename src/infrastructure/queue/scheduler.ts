@@ -47,9 +47,6 @@ import {
   DEFAULT_DLQ_AUTO_RETRY_CRON,
 } from '@/infrastructure/queue/dlq/dlq-auto-retry.constants.js';
 import { STRIPE_WEBHOOK_EVENT_RECLAIM_QUEUE_NAME } from '@/domains/billing/sub-domains/stripe-webhook/workers/stripe-webhook-event-reclaim.constants.js';
-import { SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME } from '@/domains/billing/sub-domains/subscription/workers/subscription-seat-reconcile.constants.js';
-import { SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-seat-sync.queue.js';
-import { BILLING_SEAT_SYNC_ENABLED } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 import { SUBSCRIPTION_PLAN_STATE_CHECK_QUEUE_NAME } from '@/domains/billing/sub-domains/subscription/queues/subscription-plan-state-check.queue.js';
 import {
   SUBSCRIPTION_PLAN_STATE_CHECK_CRON,
@@ -190,7 +187,7 @@ const DEFAULT_WEBHOOK_TOMBSTONE_RETENTION_CRON = '47 5 * * *';
 const DEFAULT_WEBHOOK_DELIVERY_ATTEMPT_RETENTION_CRON = '40 3 * * *';
 const DEFAULT_ORGANIZATION_NOTIFICATION_POLICY_TOMBSTONE_RETENTION_CRON = '48 5 * * *';
 const DEFAULT_MEMBERSHIP_TOMBSTONE_RETENTION_CRON = '50 5 * * *';
-/** Daily: invited memberships whose invite expired more than 7 days ago free their seat (launch D84). */
+/** Daily: invited memberships whose invite expired more than 7 days ago end (launch D84). */
 const DEFAULT_MEMBERSHIP_INVITATION_EXPIRY_CRON = '10 4 * * *';
 const DEFAULT_MEMBER_ROLE_TOMBSTONE_RETENTION_CRON = '51 5 * * *';
 const DEFAULT_ORGANIZATION_API_KEY_TOMBSTONE_RETENTION_CRON = '52 5 * * *';
@@ -210,8 +207,6 @@ const DEFAULT_STRIPE_WEBHOOK_EVENT_CATCHUP_CRON = '*/15 * * * *';
 const DEFAULT_WEBHOOK_DELIVERY_RECLAIM_CRON = '*/5 * * * *';
 /** Every five minutes, like the other lost-enqueue sweeps: a user is waiting for the export. */
 const DEFAULT_USER_DATA_EXPORT_RECLAIM_CRON = '*/5 * * * *';
-/** Hourly: lost seat-sync enqueues and lapsed dunning entitlements. */
-const DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON = '17 * * * *';
 /**
  * Every minute (feat-instagram-dm-sending WH17, worker-changes WC-12): the Instagram accounts whose
  * events still wait a minute after they arrived go back to intake, and the `failed` events whose
@@ -525,20 +520,6 @@ function getRecoverySweepScheduledJobs(timezone: string | undefined): ScheduledJ
           env.STRIPE_WEBHOOK_EVENT_CATCHUP_CRON ?? DEFAULT_STRIPE_WEBHOOK_EVENT_CATCHUP_CRON,
       },
     }),
-    // Off with the seat sync (BL9, WC-65 — feat-instagram-dm-sending R52): members are unlimited.
-    ...(BILLING_SEAT_SYNC_ENABLED
-      ? [
-          withSchedulerTimezone({
-            timezone,
-            job: {
-              queueName: SUBSCRIPTION_SEAT_SYNC_QUEUE_NAME,
-              schedulerId: 'subscription-seat-reconcile',
-              jobName: SUBSCRIPTION_SEAT_RECONCILE_JOB_NAME,
-              cronPattern: DEFAULT_SUBSCRIPTION_SEAT_RECONCILE_CRON,
-            },
-          }),
-        ]
-      : []),
     // feat-instagram-dm-sending BL17 (WC-59): the plan-state check sweeps every 15 minutes — a
     // grace that ended, the trial notices, a subscription on a switched-off plan row.
     withSchedulerTimezone({

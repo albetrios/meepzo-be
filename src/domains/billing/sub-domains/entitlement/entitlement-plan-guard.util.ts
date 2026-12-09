@@ -40,11 +40,12 @@ export type PlanGuardPreHandler = (request: FastifyRequest, reply: FastifyReply)
  *   propagates — no write goes through unchecked.
  * - **Side effects:** sets `request.entitlementSnapshot`. With `LAPSED_PLAN_READ_ONLY_ENABLED` off
  *   (the default, P5) the state is always `active`, so nothing is refused.
- * - **Notes:** enforces `read_only` only (P29) — `feature:` and `limit:` declarations are enforced
- *   where they are used. Attached by {@link createPlanGuardRouteHook} to every route declaring
- *   `read_only` (today go-live and the broadcast send, P10), first in the route's `preHandler`, so
- *   it runs after authentication and before the permission check and the idempotency claim — a
- *   refused write holds no idempotency key.
+ * - **Notes:** enforces `read_only` only (P29) — `feature:` declarations are enforced where they
+ *   are used (no `limit:` gate remains, change-flowdm-no-limits EN1). Attached by
+ *   {@link createPlanGuardRouteHook} to every route declaring `read_only` (today go-live and the
+ *   broadcast send, P10), first in the route's `preHandler`, so it runs after authentication and
+ *   before the permission check and the idempotency claim — a refused write holds no idempotency
+ *   key.
  */
 export function createPlanReadOnlyGuard({
   entitlementService,

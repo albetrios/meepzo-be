@@ -99,9 +99,10 @@ describe('infrastructure queue scheduler', () => {
       'upload-pending-sweep',
       'stripe-webhook-event-reclaim',
       'stripe-webhook-event-catchup',
-      // feat-instagram-dm-sending R52: the hourly seat reconcile is off with the seat sync (BL9,
-      // WC-65); the 15-minute plan-state check (WC-59) and the sending repair duties — the month
-      // wake's check every minute (WC-37) and the plan-stop backup every 15 minutes (WC-38).
+      // feat-instagram-dm-sending R52: the 15-minute plan-state check (WC-59) and the sending
+      // repair duties — the month wake's check every minute (WC-37) and the plan-stop backup every
+      // 15 minutes (WC-38). The hourly seat reconcile is gone with the seat sync
+      // (change-flowdm-no-limits SB3).
       'subscription-plan-state-check',
       'instagram-sending-repair',
       'instagram-sending-repair',

@@ -16,6 +16,7 @@ import {
   updateStripeSubscriptionQuantity,
 } from '@/infrastructure/payment/stripe.client.js';
 import { stripeCircuit } from '@/infrastructure/resilience/circuit-breaker.js';
+import { STRIPE_SUBSCRIPTION_QUANTITY } from '@/domains/billing/sub-domains/subscription/subscription.constants.js';
 
 import customerCreateRequestSubset from './fixtures/stripe/customer.create.request.fields.json' with {
   type: 'json',
@@ -107,14 +108,18 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(createdStripeCustomerOutbound.id).toBe(customerCreateFixtureResponse.id);
   });
 
-  test('createStripeSubscription sends idempotency header, the seat quantity and maps subscription payload', async () => {
+  test('createStripeSubscription sends idempotency header, the quantity of one and maps subscription payload', async () => {
     const outboundIdempotencyKeyForSubscriptionCreateFixture = `idem-contract-subscription-create-${Date.now().toFixed(0)}`;
 
     nock(stripeOutboundApiHostname)
       .post('/v1/subscriptions', (encodedOutboundBodyUnknown) => {
         assertStripeEncodedFormContainsExpectedFields({
           stripeOutboundRequestBody: encodedOutboundBodyUnknown,
-          expectedStripeFields: subscriptionCreateRequestSubset as Record<string, string>,
+          expectedStripeFields: {
+            ...(subscriptionCreateRequestSubset as Record<string, string>),
+            // One, whatever the team's size: nothing bills per seat (change-flowdm-no-limits SB2).
+            'items[0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+          },
         });
         return true;
       })
@@ -122,11 +127,11 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
       .matchHeader('idempotency-key', outboundIdempotencyKeyForSubscriptionCreateFixture)
       .reply(200, subscriptionCreateFixtureResponse);
 
-    // The first invoice bills every member the organization already has.
+    // The subscription bills the plan's flat price once: the quantity is the constant.
     const createdStripeSubscriptionOutbound = await createStripeSubscription({
       customerId: subscriptionCreateRequestSubset.customer,
       priceId: subscriptionCreateRequestSubset['items[0][price]'],
-      quantity: Number(subscriptionCreateRequestSubset['items[0][quantity]']),
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
       idempotencyKey: outboundIdempotencyKeyForSubscriptionCreateFixture,
     });
 
@@ -165,11 +170,22 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
 
   test('scheduleStripeSubscriptionPriceChange creates a schedule from the subscription and sets the next phase (BL5, P77)', async () => {
     const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A subscription still billed for four seats from before change-flowdm-no-limits: the current
+    // phase keeps what was billed, the next phase bills one (SB2).
+    const billedQuantity = 4;
+    const [retrievedItem] = subscriptionRetrieveFixtureResponse.items.data;
+    const retrievedSubscription = {
+      ...subscriptionRetrieveFixtureResponse,
+      items: {
+        ...subscriptionRetrieveFixtureResponse.items,
+        data: [{ ...retrievedItem, quantity: billedQuantity }],
+      },
+    };
     const currentPhase = {
       start_date: 1_780_000_000,
       end_date: 1_782_592_000,
       trial_end: null,
-      items: [{ price: 'price_fixture_contract_plan_a', quantity: 1 }],
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: billedQuantity }],
     };
     const schedule = {
       id: 'sub_sched_fixture_contract',
@@ -182,7 +198,7 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     nock(stripeOutboundApiHostname)
       .get((path) => path.startsWith(`/v1/subscriptions/${subscriptionIdentifier}`))
       .matchHeader('authorization', /^Bearer /)
-      .reply(200, subscriptionRetrieveFixtureResponse);
+      .reply(200, retrievedSubscription);
     nock(stripeOutboundApiHostname)
       .post('/v1/subscription_schedules', (body) => {
         assertStripeEncodedFormContainsExpectedFields({
@@ -200,9 +216,11 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
           expectedStripeFields: {
             end_behavior: 'release',
             'phases[0][items][0][price]': 'price_fixture_contract_plan_a',
+            'phases[0][items][0][quantity]': String(billedQuantity),
             'phases[0][start_date]': String(currentPhase.start_date),
             'phases[0][end_date]': String(currentPhase.end_date),
             'phases[1][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[1][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
             'phases[1][proration_behavior]': 'none',
           },
         });
@@ -220,6 +238,7 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     const updated = await scheduleStripeSubscriptionPriceChange({
       subscriptionId: subscriptionIdentifier,
       priceId: 'price_fixture_contract_plan_b',
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
       idempotencyKey: 'idem-contract-move-down',
     });
     expect(updated.id).toBe(schedule.id);
@@ -293,10 +312,10 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(patchedStripeSubscriptionOutbound.id).toBe(subscriptionRetrieveFixtureResponse.id);
   });
 
-  test('updateStripeSubscriptionQuantity retrieves then posts the item id + quantity + proration (REQ-4)', async () => {
+  test('updateStripeSubscriptionQuantity retrieves then posts the item id + quantity + proration', async () => {
     const subscriptionFixtureIdentifierOutbound = subscriptionRetrieveFixtureResponse.id;
     const subscriptionResourceGetPathPrefixOutbound = `/v1/subscriptions/${subscriptionFixtureIdentifierOutbound}`;
-    const outboundIdempotencyKeyForQuantitySync = `idem-contract-seat-sync-${Date.now().toFixed(0)}`;
+    const outboundIdempotencyKeyForQuantitySync = `idem-contract-quantity-update-${Date.now().toFixed(0)}`;
 
     nock(stripeOutboundApiHostname)
       .get((requestPathOutbound) =>

@@ -197,8 +197,9 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
   the organization can choose a plan), auth, user, tenancy and upload stay open.
   `grace_ends_at` is ISO 8601, `null` when `active`; `trial_ends_at` is when a running trial ends,
   `null` otherwise. Paying lifts it on the next request — re-fetch this context after checkout.
-  `plan` (`{ id, name }`) and `features` are the plan whose limits and switches apply now (read the
-  exact switch in `features.feature_switches` before showing a paid feature); `is_plan_choice_required`
+  `plan` (`{ id, name }`) and `features` are the plan whose switches apply now (read the exact switch
+  in `features.feature_switches` before showing a paid feature; no plan limits DMs, accounts or
+  members — change-flowdm-no-limits); `is_plan_choice_required`
   is `true` while the organization still pays a retired plan (Starter, Growth, Pro) — it is held to
   Free's features until it picks Creator or Studio, so show "Choose Creator or Studio".
   `channel_accounts_count` is how many channel accounts are connected (not revoked).
@@ -577,7 +578,7 @@ export interface PlanAccess {
   grace_ends_at: string | null; // ISO-8601; null when `active`
   trial_ends_at: string | null; // ISO-8601; null unless a trial runs
   plan: { id: string; name: string } | null; // the plan whose features apply
-  features: PlanFeatures | null; // that plan's limits and one switch per feature
+  features: PlanFeatures | null; // that plan's one switch per feature
   is_plan_choice_required: boolean; // on a retired plan: held to Free until Creator or Studio
 }
 // source: src/domains/auth/auth-me-context.types.ts → AuthMeContextActiveOrganizationOutput

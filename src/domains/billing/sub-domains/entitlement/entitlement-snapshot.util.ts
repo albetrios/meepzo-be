@@ -2,7 +2,6 @@ import type { PlanAccess } from '@/domains/billing/sub-domains/subscription/subs
 import {
   ENTITLEMENT_REGISTRY,
   type EntitlementKey,
-  type EntitlementLimitKey,
   type EntitlementSwitchKey,
 } from './entitlement.constants.js';
 import type {
@@ -24,17 +23,10 @@ function resolveKey({
   entry: (typeof ENTITLEMENT_REGISTRY)[number];
   overriddenKeys: ReadonlySet<string>;
   defaultedKeys: ReadonlySet<string>;
-}): EntitlementResolvedValue<boolean | number | null> {
-  const registryDefault = { value: entry.default ?? null, source: 'default' as const };
-  if (entry.key === 'seats') {
-    return planAccess.plan === null
-      ? registryDefault
-      : { value: planAccess.seatLimit, source: 'plan' };
-  }
+}): EntitlementResolvedValue<boolean> {
   const { features } = planAccess;
-  if (features === null) return registryDefault;
-  const value =
-    features.feature_switches[entry.key as EntitlementSwitchKey] ?? registryDefault.value;
+  if (features === null) return { value: entry.default, source: 'default' };
+  const value = features.feature_switches[entry.key] ?? entry.default;
   let source: EntitlementSource = 'plan';
   if (overriddenKeys.has(entry.key)) source = 'override';
   else if (defaultedKeys.has(entry.key)) source = 'default';
@@ -50,11 +42,9 @@ function resolveKey({
  *   `features` (the active overrides are already laid over them by `resolvePlanAccess`);
  *   its source is `override` when an active override names the key, else `default` when the plan
  *   row lacked the switch (`planAccess.defaultedKeys`), else `plan` — the merge order override →
- *   plan → default. `seats` reads `planAccess.seatLimit` (the plan's included seats, from the same
- *   statement) with source `plan`. With no plan in the catalog (`features` `null`), every key reads
- *   its registry default with source `default` — switches off, seats `null` (no limit, as the
- *   entitlements read reports it today), and an active override has nothing to lie on. The registry
- *   holds no plan limit any more (change-flowdm-no-limits EN1): `seats` is its one limit key.
+ *   plan → default. With no plan in the catalog (`features` `null`), every key reads its registry
+ *   default with source `default` — off — and an active override has nothing to lie on. The
+ *   registry holds no limit any more (change-flowdm-no-limits EN1): every key is a switch.
  * - **Failure modes:** none — pure.
  * - **Side effects:** none.
  * - **Notes:** an expired override is not in `planAccess.overrides` (filtered at read time), so its
@@ -101,26 +91,6 @@ export function can({
   snapshot: EntitlementSnapshot;
   key: EntitlementSwitchKey;
 }): boolean {
-  return snapshot.values[key].value;
-}
-
-/**
- * A limit's ceiling in a resolved snapshot (change-plan-gates EN3): a whole number, or `null` for
- * unlimited.
- *
- * @remarks
- * - **Algorithm:** reads `snapshot.values[key].value` — no database read (P24). The counter's owner
- *   keeps its own lock and count and reads only the ceiling here (P23, K4).
- * - **Failure modes:** none — an unknown key does not compile (`EntitlementLimitKey`).
- * - **Side effects:** none.
- */
-export function limit({
-  snapshot,
-  key,
-}: {
-  snapshot: EntitlementSnapshot;
-  key: EntitlementLimitKey;
-}): number | null {
   return snapshot.values[key].value;
 }
 

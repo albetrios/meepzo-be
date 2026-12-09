@@ -37,8 +37,8 @@ vi.mock('@/domains/billing/sub-domains/subscription/stripe-payment-provider.js',
 const SUBSCRIPTION_PERMISSIONS = ['subscription:read', 'subscription:manage'];
 
 /**
- * Subscription changes decide what an organization pays for and how many seats it has, yet none of
- * them reached the audit log although `docs/reference/security/audit-logs.md` listed them. Each
+ * Subscription changes decide what an organization pays for and what it may do, yet none of them
+ * reached the audit log although `docs/reference/security/audit-logs.md` listed them. Each
  * case drives the real route, reads the staged outbox row, then runs the real drain.
  */
 describe('billing audit trail — subscription changes reach the audit log', () => {

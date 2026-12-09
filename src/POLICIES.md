@@ -274,14 +274,14 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
   - Increasing → a lapsed plan keeps sending longer after its grace.
 - **Last reviewed**: 2026-11-25
 
-## BILLING_SEAT_SYNC_ENABLED
+## STRIPE_SUBSCRIPTION_QUANTITY
 
-- **Value**: `false`
+- **Value**: 1
 - **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: Members are unlimited on every plan (feat-instagram-dm-sending D55, BL9, WC-65 — ROUTE row R52): the member count is not pushed to Stripe (the quantity stays 1) and the hourly seat reconcile is not scheduled. A billing product switch, not an environment setting (P4); the seat machinery is kept for a plan that carries seats again.
+- **Rationale**: The quantity every Stripe subscription bills (change-flowdm-no-limits SB2, D15): a plan is a flat price and a team has any number of members, so nothing bills per seat. Sent on create and on the next phase of a scheduled move down; the current phase keeps what was billed. Nothing pushes a member count to Stripe — the seat sync, its hourly reconcile and `BILLING_SEAT_SYNC_ENABLED` are gone (SB3). A billing product constant, not an environment setting (P4).
 - **Consequences of change**:
-  - Turning it on → member adds and removes push the quantity to Stripe again and the hourly reconcile is scheduled; only worth it with a plan that has `included_seats`.
-- **Last reviewed**: 2026-11-25
+  - Raising it → every new subscription bills that many times the plan's price; nothing ties it to the team's size.
+- **Last reviewed**: 2026-12-08
 
 ## INSTAGRAM_WEBHOOK_EVENT_MAX_PROCESSING_ATTEMPTS
 

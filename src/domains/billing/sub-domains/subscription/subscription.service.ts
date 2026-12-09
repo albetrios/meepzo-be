@@ -1,5 +1,4 @@
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
-import { randomUUID } from 'node:crypto';
 
 import {
   getPostgresConstraintName,
@@ -13,10 +12,10 @@ import {
 import { addMonths, type QuotaPeriod, resolveQuotaPeriod } from './subscription-period.util.js';
 import { INACTIVE_SUBSCRIPTION_STATUSES } from './subscription.repository.js';
 import {
-  BILLING_SEAT_SYNC_ENABLED,
   CARD_REQUIRED_SUBSCRIPTION_STATUSES,
   PAID_TRIAL_DAYS,
   PLAN_ACCESS_STATE,
+  STRIPE_SUBSCRIPTION_QUANTITY,
 } from './subscription.constants.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { TrialAccountRepository } from './trial-account.repository.js';
@@ -32,11 +31,7 @@ import {
   decideChangePlanDirection,
   hasPlanStateChanged,
 } from './subscription-plan-change.util.js';
-import {
-  UNPAID_ENTITLEMENT_STATUSES,
-  requiresFreeSeatCeiling,
-  resolvePlanAccess,
-} from './subscription-entitlement.util.js';
+import { UNPAID_ENTITLEMENT_STATUSES, resolvePlanAccess } from './subscription-entitlement.util.js';
 
 /**
  * Per-organization lock TTL (seconds) around subscription create (audit-#B4). Must exceed the worst-case
@@ -104,30 +99,6 @@ import {
   retrieveStripePaymentMethod,
 } from '@/infrastructure/payment/stripe.client.js';
 
-/**
- * Cross-domain port for the tenancy seat counter (REQ-4): resolves how many seats an
- * organization currently consumes (ACTIVE + INVITED memberships).
- *
- * @remarks
- * - **Algorithm:** declared as a minimal structural interface rather than importing
- *   `MembershipService`, so billing can read the count without a hard import cycle
- *   (tenancy's membership service also depends on billing for the seat-limit check).
- * - **Failure modes:** the implementer runs inside the organization RLS context and throws on a
- *   missing organization.
- * - **Side effects:** none on this type — the implementer issues the COUNT query.
- * - **Notes:** satisfied structurally by `MembershipService.countActiveMembers`; wired in
- *   by the composition root.
- */
-export type MembershipSeatUsagePort = {
-  countActiveMembers(options: { organizationPublicId: string }): Promise<number>;
-};
-
-/** Repository row enriched with the REQ-4 seat counters before serialization. */
-type SubscriptionRowWithSeatState = {
-  plan_included_seats: number | null;
-  status: string;
-  current_period_end: Date;
-};
 import {
   validateChangePlan,
   validateCreateSubscription,
@@ -139,7 +110,6 @@ import {
   withAppDatabaseContext,
   type OrganizationPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
-import { enqueueSubscriptionSeatSyncBestEffort } from './queues/subscription-seat-sync.queue.js';
 
 /**
  * Namespaces a client-supplied `X-Idempotency-Key` by organization (and operation) before it is
@@ -304,10 +274,6 @@ export class SubscriptionService {
     private readonly planService: PlanService,
     private readonly repository: SubscriptionRepository,
     private readonly paymentProvider: PaymentProvider,
-    // REQ-4: resolves seats_used (ACTIVE + INVITED memberships). Optional so the worker
-    // composition root and minimal test harnesses can omit it; when unset, seats_used
-    // reports 0 (the read paths still return a coherent shape). The HTTP container always wires it.
-    private readonly membershipSeatUsage?: MembershipSeatUsagePort,
     // feat-instagram-dm-sending BL7: the one-trial rules over `billing.trial_accounts`.
     private readonly trialService: SubscriptionTrialService = new SubscriptionTrialService(
       new TrialAccountRepository(),
@@ -514,59 +480,11 @@ export class SubscriptionService {
   }
 
   /**
-   * Computes `seats_total` / `seats_used` for a subscription row (REQ-4).
-   *
-   * @remarks
-   * - **Algorithm:** unpaid (INCOMPLETE / PAUSED) subscriptions and expired dunning grace use the
-   *   Free ceiling, matching membership enforcement. Other rows use the plan's included seats
-   *   (null = unlimited) — never `subscriptions.seats`, which is only the quantity billed in Stripe
-   *   and follows the member count; `seats_used` is the ACTIVE + INVITED membership count from the injected
-   *   {@link MembershipSeatUsagePort}.
-   * - **Failure modes:** when the membership port is not wired, `seats_used` defaults to 0 (and a
-   *   warning is logged) so the response shape stays stable for minimal/worker harnesses.
-   * - **Side effects:** one cross-domain membership COUNT (under the organization RLS context) per call.
-   * - **Notes:** the count is resolved ONCE per request and reused across every row (a list of an
-   *   org's subscriptions all share the same organization seat usage).
-   */
-  private async decorateWithSeatCounts<TRow extends SubscriptionRowWithSeatState>({
-    organization_public_id,
-    rows,
-  }: {
-    organization_public_id: string;
-    rows: TRow[];
-  }): Promise<(TRow & { seats_total: number | null; seats_used: number })[]> {
-    let seatsUsed = 0;
-    if (this.membershipSeatUsage) {
-      seatsUsed = await this.membershipSeatUsage.countActiveMembers({
-        organizationPublicId: organization_public_id,
-      });
-    } else {
-      logger.warn(
-        { organizationPublicId: organization_public_id },
-        'subscription.seats_used.membership_port_unwired',
-      );
-    }
-    // Reuse each decision: grace may expire while the Free catalog lookup is pending.
-    // One clock read for every row (`Date.now()`, which the seat suites pin).
-    const now = new Date(Date.now());
-    const freeSeatRequired = rows.map((row) => requiresFreeSeatCeiling({ seatState: row, now }));
-    const freeSeatCeiling = freeSeatRequired.some(Boolean)
-      ? await this.planService.getFreePlanSeatCeiling()
-      : null;
-    return rows.map((row, index) => ({
-      ...row,
-      seats_total: freeSeatRequired[index] ? freeSeatCeiling : row.plan_included_seats,
-      seats_used: seatsUsed,
-    }));
-  }
-
-  /**
    * Emits a subscription resource event with the subscription's public JSON.
    *
    * @remarks
    * - **Algorithm:** re-reads the row with its plan joined (the Stripe sync paths return the bare
-   *   row), adds the seat counts ({@link decorateWithSeatCounts}) and serializes it exactly as the
-   *   API does ({@link SubscriptionSerializer}).
+   *   row) and serializes it exactly as the API does ({@link SubscriptionSerializer}).
    * - **Failure modes:** a read failure propagates into the caller's transaction; a row that is no
    *   longer readable emits nothing. Handler failures are swallowed by the bus.
    * - **Side effects:** the notify handler records PENDING webhook delivery attempts.
@@ -607,15 +525,11 @@ export class SubscriptionService {
       !subscriptionPublicStateChanged({ before: options.previous, after: row })
     )
       return;
-    const [decorated] = await this.decorateWithSeatCounts({
-      organization_public_id: organizationPublicId,
-      rows: [row],
-    });
     const event = buildDomainEvent<OrganizationResourceEventPayload>({
       type: options.type,
       payload: {
         organization_public_id: organizationPublicId,
-        data: SubscriptionSerializer.one(decorated!),
+        data: SubscriptionSerializer.one(row),
       },
     });
     await (options.propagateFailure ? eventBus.emitStrict(event) : eventBus.emit(event));
@@ -628,38 +542,6 @@ export class SubscriptionService {
   }): Promise<StripeSubscriptionPriorState | null> {
     const repository = options.repositoryOverride ?? this.repository;
     return repository.findPublicStateByProviderSubscriptionId(options.providerSubscriptionId);
-  }
-
-  /**
-   * Reads the org's active seat allowance under a row lock (REQ-4 seat enforcement).
-   *
-   * @remarks
-   * - **Algorithm:** delegates to {@link SubscriptionRepository.findActiveSeatStateByOrganizationForUpdate},
-   *   which takes `FOR UPDATE` on the active subscription row, then resolves the ceiling:
-   *   active entitlement → plan `included_seats` (never `subscriptions.seats`, the billed quantity
-   *   seat sync keeps equal to the member count); **no active subscription** (F3), an **unpaid
-   *   INCOMPLETE / PAUSED subscription**, or a **dunning subscription past its grace window** (F4)
-   *   → the Free-tier ceiling
-   *   ({@link PlanService.getFreePlanSeatCeiling}). `null` still means "no ceiling to enforce"
-   *   (unlimited plan, or no plan catalog configured).
-   * - **Failure modes:** none beyond the underlying queries; the caller MUST already hold an
-   *   organization DB context + transaction so the lock spans the subsequent membership insert.
-   * - **Side effects:** acquires a `FOR UPDATE` row lock (released at the caller's COMMIT) when an
-   *   active subscription exists. The Free-tier path has no subscription row to lock; the caller
-   *   ({@link MembershipService} add-member) takes a per-organization advisory lock up front so the
-   *   count+insert is serialized on the free path too (audit-#M1) — the seat cap no longer depends
-   *   on the free ceiling happening to be 1. See `docs/reference/architecture/production-audit-decisions.md`.
-   * - **Notes:** tenancy's `MembershipService` reaches it only through the entitlement module's
-   *   `EntitlementService.reserveSeatCeilingForMemberAdd`, which delegates here unchanged
-   *   (change-plan-gates SE1); it returns only the numeric ceiling, never the row.
-   */
-  async reserveSeatCeilingForMemberAdd(organization_id: number): Promise<number | null> {
-    const seatState =
-      await this.repository.findActiveSeatStateByOrganizationForUpdate(organization_id);
-    if (requiresFreeSeatCeiling({ seatState, now: new Date(Date.now()) })) {
-      return this.planService.getFreePlanSeatCeiling();
-    }
-    return seatState?.plan_included_seats ?? null;
   }
 
   /**
@@ -738,140 +620,6 @@ export class SubscriptionService {
       subject,
       now: new Date(Date.now()),
       isReadOnlyEnforced: env.LAPSED_PLAN_READ_ONLY_ENABLED,
-    });
-  }
-
-  /**
-   * Best-effort enqueue of a Stripe seat-quantity reconciliation for an organization (REQ-4).
-   *
-   * @remarks
-   * - **Algorithm:** fire-and-forget enqueue onto the seat-sync queue. Each enqueue is a distinct
-   *   durable job; the worker re-reads the authoritative member count and pushes it to Stripe.
-   * - **Failure modes:** swallows enqueue errors (logged) — a Redis blip must never fail the
-   *   member-management or change-plan request that triggered it.
-   * - **Side effects:** writes one job to the seat-sync queue.
-   * - **Notes:** the cross-domain entry point tenancy's `MembershipService` calls after a member
-   *   add/remove commits, and `changePlan` calls after a successful plan change. Off while
-   *   {@link BILLING_SEAT_SYNC_ENABLED} is `false` (BL9, WC-65): members are unlimited, Stripe's
-   *   quantity stays 1, nothing is enqueued.
-   */
-  enqueueSeatQuantitySync({
-    organization_public_id,
-    idempotencyKey,
-  }: {
-    organization_public_id: string;
-    idempotencyKey?: string | undefined;
-  }): void {
-    if (!BILLING_SEAT_SYNC_ENABLED) return;
-    // audit #1: stamp a STABLE idempotency token so every RETRY of the same job reuses it — the
-    // Stripe quantity update is then deduped at Stripe instead of re-issued (which, with
-    // proration/usage billing, would post duplicate proration line items). The member add/remove hot
-    // path passes no key and gets an organization-scoped random token (a fresh one per enqueue avoids a stale
-    // idempotent replay on an N→M→N seat oscillation).
-    // sec-review: when the caller DOES supply a client key (`changePlan`), namespace it by organization before
-    // it reaches Stripe as `${token}:qty:${n}` — otherwise two organizations reusing the same client-key string
-    // with the same resulting seat count collide on ONE Stripe idempotency key across different
-    // subscriptions (Stripe 400 param-mismatch → retries exhaust → seats never sync).
-    const seatSyncToken =
-      buildStripeIdempotencyKey({
-        operation: 'sub-seat-sync',
-        organizationPublicId: organization_public_id,
-        clientKey: idempotencyKey,
-      }) ?? `seat-sync:${organization_public_id}:${randomUUID()}`;
-    enqueueSubscriptionSeatSyncBestEffort(
-      omitUndefined({
-        organizationPublicId: organization_public_id,
-        idempotencyKey: seatSyncToken,
-      }),
-    );
-  }
-
-  /**
-   * Reconciles the Stripe subscription quantity to the org's current member count (REQ-4).
-   *
-   * @remarks
-   * - **Algorithm:** phase 1 (organization DB context) reads the active subscription; the Stripe quantity
-   *   update then runs OUTSIDE any DB context (no checkout held across the round trip — mirrors the
-   *   HTTP create/cancel/change-plan phasing); phase 2 (organization DB context) persists `subscriptions.seats`
-   *   so reads reflect the synced quantity immediately (the `customer.subscription.updated` webhook
-   *   also confirms it). Seat usage (ACTIVE + INVITED) comes from the injected membership port.
-   * - **Failure modes:** a Stripe outage throws `ServiceUnavailableError` from the provider so the
-   *   caller (BullMQ worker) retries; no active subscription / no member-port is a no-op, and so is an
-   *   organization that no longer exists (deleted between the membership change and the job — a
-   *   permanent condition, so retrying and dead-lettering it would only raise alerts). Local-only
-   *   subscriptions (no `provider_subscription_id`) skip the Stripe call but still persist `seats`.
-   * - **Side effects:** at most one Stripe update + one local `subscriptions.seats` write.
-   * - **Notes:** safe to call from the seat-sync worker directly (it manages its own contexts, like
-   *   `cancelActiveForOrganizationOffboarding`); never holds a checkout across the Stripe call.
-   */
-  async syncSeatQuantityForOrganization({
-    organization_public_id,
-    idempotencyKey,
-  }: {
-    organization_public_id: string;
-    idempotencyKey?: string | undefined;
-  }): Promise<void> {
-    if (!this.membershipSeatUsage) {
-      logger.warn(
-        { organizationPublicId: organization_public_id },
-        'subscription.seat_sync.membership_port_unwired',
-      );
-      return;
-    }
-    const phaseOne = await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization_public_id }),
-      callback: async () => {
-        try {
-          const organization =
-            await this.organizationService.requireOrganizationByPublicId(organization_public_id);
-          const subscription = await this.repository.findActiveByOrganization(organization.id);
-          return { organization, subscription };
-        } catch (error) {
-          if (error instanceof NotFoundError) return null;
-          throw error;
-        }
-      },
-    });
-    if (!phaseOne) {
-      logger.info(
-        { organizationPublicId: organization_public_id },
-        'subscription.seat_sync.organization_gone',
-      );
-      return;
-    }
-    const { organization, subscription } = phaseOne;
-    if (!subscription) return;
-
-    const seatsUsed = await this.membershipSeatUsage.countActiveMembers({
-      organizationPublicId: organization_public_id,
-    });
-    // Stripe requires quantity >= 1; never push 0 (which Stripe rejects) — clamp to 1 so a transient
-    // empty-membership read cannot fail the sync.
-    const quantity = Math.max(1, seatsUsed);
-
-    // audit #1: scope the Stripe idempotency key by the resolved quantity. The base token is stable
-    // across a job's retries (so a retried update with the SAME quantity is deduped at Stripe — no
-    // duplicate proration); appending the quantity means a retry that recomputes a DIFFERENT desired
-    // quantity becomes a distinct operation instead of a Stripe param-mismatch error. Undefined only
-    // on a non-queue direct call (the enqueue path always stamps a token).
-    const quantityUpdateIdempotencyKey =
-      idempotencyKey !== undefined ? `${idempotencyKey}:qty:${quantity}` : undefined;
-
-    // Stripe network call — OUTSIDE any database context.
-    if (subscription.provider_subscription_id) {
-      await this.paymentProvider.updateSubscriptionQuantity({
-        providerSubscriptionId: subscription.provider_subscription_id,
-        quantity,
-        idempotencyKey: quantityUpdateIdempotencyKey,
-      });
-    }
-
-    await withAppDatabaseContext({
-      scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization_public_id }),
-      callback: async () =>
-        this.repository.update(subscription.public_id, organization.id, {
-          seats: quantity,
-        }),
     });
   }
 
@@ -1075,9 +823,7 @@ export class SubscriptionService {
       callback: async () => {
         const organization =
           await this.organizationService.requireOrganizationByPublicId(organization_public_id);
-        const rows = await this.repository.listByOrganization(organization.id);
-        // REQ-4: enrich each row with seats_total / seats_used (cross-domain membership count).
-        return this.decorateWithSeatCounts({ organization_public_id, rows });
+        return this.repository.listByOrganization(organization.id);
       },
     });
   }
@@ -1100,12 +846,7 @@ export class SubscriptionService {
           organization.id,
         );
         if (!subscription) throw new NotFoundError('Subscription');
-        // REQ-4: attach seats_total / seats_used to the single subscription.
-        const [decorated] = await this.decorateWithSeatCounts({
-          organization_public_id,
-          rows: [subscription],
-        });
-        return decorated!;
+        return subscription;
       },
     });
   }
@@ -1227,21 +968,14 @@ export class SubscriptionService {
         billingCycle: parsed.billing_cycle,
       });
 
-      // Bill every seat from the first invoice: the members the organization already has (Stripe
-      // requires at least 1). A member who joins in between is reconciled by the seat sync after.
-      const seatsUsed = this.membershipSeatUsage
-        ? await this.membershipSeatUsage.countActiveMembers({
-            organizationPublicId: organization_public_id,
-          })
-        : 1;
-
       // Stripe network call — outside any database context.
       const paymentResult = await this.paymentProvider.createSubscription(
         omitUndefined({
           organization,
           plan,
           billingCycle: parsed.billing_cycle,
-          quantity: Math.max(1, seatsUsed),
+          // One, whatever the team's size: nothing bills per seat (change-flowdm-no-limits SB2).
+          quantity: STRIPE_SUBSCRIPTION_QUANTITY,
           trialPeriodDays: isTrial ? PAID_TRIAL_DAYS : undefined,
           // audit #3: namespace the client key by organization before it reaches Stripe's global key space.
           idempotencyKey: buildStripeIdempotencyKey({
@@ -1286,17 +1020,12 @@ export class SubscriptionService {
             : undefined,
         }),
       });
-      const completed = await this.completeCreatedSubscription({
-        organization_public_id,
-        created: persisted.row,
-        ...(persisted.isWebhookRow ? {} : { idempotencyKey }),
-      });
       await this.emitPlanStateChanged({
         organizationPublicId: organization_public_id,
         change: createdPlanStateChange({ isTrial, previousAccess }),
         previous: previousAccess,
       });
-      return { ...completed, trial_channel_account_count: trialInstagramUserIds.length };
+      return { ...persisted.row, trial_channel_account_count: trialInstagramUserIds.length };
     };
 
     try {
@@ -1506,29 +1235,6 @@ export class SubscriptionService {
   }
 
   /**
-   * After a subscription is created: reconcile its Stripe quantity to the members who joined since
-   * the count passed at creation (out-of-band, best-effort), and shape the response. REQ-4: a fresh
-   * subscription has no Stripe-synced `seats` yet, so seats_total falls back to the plan's
-   * included_seats; seats_used reflects current memberships.
-   */
-  private async completeCreatedSubscription({
-    organization_public_id,
-    created,
-    idempotencyKey,
-  }: {
-    organization_public_id: string;
-    created: Awaited<ReturnType<SubscriptionRepository['create']>>;
-    idempotencyKey?: string | undefined;
-  }) {
-    this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
-    const [decorated] = await this.decorateWithSeatCounts({
-      organization_public_id,
-      rows: [created],
-    });
-    return decorated!;
-  }
-
-  /**
    * After a Stripe event leaves a subscription without its paid entitlement (cancelled, expired,
    * paused, never paid), logs the loss once the event's unit of work commits. Nobody is
    * suspended: an organization that stops paying keeps its whole team (owner decision, 2026-10-17).
@@ -1593,7 +1299,6 @@ export class SubscriptionService {
     body: unknown;
     idempotencyKey?: string | undefined;
   }) {
-    const organization_public_id = scope.organizationPublicId;
     const parsed = validateChangePlan(body);
     // Two concurrent plan changes would both call Stripe and both write the plan from the same
     // snapshot — Stripe and the row could then disagree, and a failing one compensates Stripe back
@@ -1619,25 +1324,16 @@ export class SubscriptionService {
             billingCycle,
           });
           // `keep_channel_account_ids` is accepted and ignored (change-flowdm-no-limits SB1, D13).
-          const updated =
-            direction === 'up'
-              ? await this.changePlanNow({ scope, subject, billingCycle, idempotencyKey })
-              : await this.scheduleOrReleasePlanChange({
-                  scope,
-                  subject,
-                  direction,
-                  billingCycle,
-                  idempotencyKey,
-                });
-          // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
-          // Stripe subscription quantity to the current member count out-of-band (never inline —
-          // a Stripe outage must not fail the plan change). No-op for local-only subscriptions.
-          this.enqueueSeatQuantitySync({ organization_public_id, idempotencyKey });
-          const [decorated] = await this.decorateWithSeatCounts({
-            organization_public_id,
-            rows: [updated],
-          });
-          return decorated!;
+          // No seat sync after it: Stripe's quantity stays 1 (change-flowdm-no-limits SB3).
+          return direction === 'up'
+            ? await this.changePlanNow({ scope, subject, billingCycle, idempotencyKey })
+            : await this.scheduleOrReleasePlanChange({
+                scope,
+                subject,
+                direction,
+                billingCycle,
+                idempotencyKey,
+              });
         },
       });
     } catch (error) {
@@ -2012,11 +1708,7 @@ export class SubscriptionService {
         },
       });
       if (!canceled) throw new NotFoundError('Subscription');
-      const [decoratedCanceled] = await this.decorateWithSeatCounts({
-        organization_public_id,
-        rows: [canceled],
-      });
-      return decoratedCanceled!;
+      return canceled;
     }
 
     // Stripe network call — outside any database context.
@@ -2052,11 +1744,7 @@ export class SubscriptionService {
       },
     });
     if (!updated) throw new NotFoundError('Subscription');
-    const [decorated] = await this.decorateWithSeatCounts({
-      organization_public_id,
-      rows: [updated],
-    });
-    return decorated!;
+    return updated;
   }
 
   /**
@@ -2180,11 +1868,7 @@ export class SubscriptionService {
       },
     });
     if (!updated) throw new NotFoundError('Subscription');
-    const [decorated] = await this.decorateWithSeatCounts({
-      organization_public_id,
-      rows: [updated],
-    });
-    return decorated!;
+    return updated;
   }
 
   /**

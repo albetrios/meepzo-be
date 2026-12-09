@@ -953,11 +953,10 @@ const envSchemaBase = z.object({
     .default(100),
   /**
    * Max number of live pending (not accepted, not revoked, not expired) membership invitations allowed
-   * per organization. Parity with `WEBHOOK_MAX_PER_ORG`. Invitations are otherwise only seat-bounded,
-   * and a PERSONAL / free-tier organization has no seat ceiling (null), so without this cap an Admin could
-   * enqueue an unbounded backlog of outstanding invites — each sending an email (amplification) and
-   * growing the table. Default 100 is a generous ceiling for real onboarding while bounding abuse;
-   * raise it deliberately for large organizations bulk-inviting more than 100 people at once.
+   * per organization. Parity with `WEBHOOK_MAX_PER_ORG`. No plan bounds a team's size, so without this
+   * cap an Admin could enqueue an unbounded backlog of outstanding invites — each sending an email
+   * (amplification) and growing the table. Default 100 is a generous ceiling for real onboarding while
+   * bounding abuse; raise it deliberately for large organizations bulk-inviting more than 100 people at once.
    */
   INVITATION_MAX_PENDING_PER_ORG: z.coerce.number().int().min(1).max(1000).default(100),
   /**

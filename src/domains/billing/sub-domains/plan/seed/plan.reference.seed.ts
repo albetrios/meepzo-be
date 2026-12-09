@@ -132,7 +132,6 @@ export async function seedPlans(
     price_monthly: string;
     price_yearly: string;
     is_active?: boolean;
-    included_seats?: number | null;
     features: PlanFeaturesWrite;
   }> = DEFAULT_PLANS,
 ) {
@@ -146,7 +145,6 @@ export async function seedPlans(
         price_monthly: plan.price_monthly,
         price_yearly: plan.price_yearly,
         is_active: plan.is_active ?? true,
-        included_seats: plan.included_seats ?? null,
         features: planFeaturesWriteSchema.parse(plan.features),
       })
       .onConflictDoNothing()

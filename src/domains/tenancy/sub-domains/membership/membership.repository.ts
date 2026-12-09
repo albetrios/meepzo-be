@@ -24,11 +24,10 @@ import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.sc
 import { role_permissions } from '@/domains/tenancy/sub-domains/member-roles/member-role-permission/member-role-permission.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructure/postgres-error.util.js';
-import {
-  type DepartingUserMembershipRow,
-  type MembershipProfileData,
-  type MembershipRow,
-  SEAT_CONSUMING_MEMBERSHIP_STATUSES,
+import type {
+  DepartingUserMembershipRow,
+  MembershipProfileData,
+  MembershipRow,
 } from './membership.types.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import { countWithCap } from '@/infrastructure/database/utils/capped-count.util.js';
@@ -523,31 +522,6 @@ export class MembershipRepository {
         asc(roles.id),
       );
     return rows.map((row) => ({ ...row, count: Number(row.count) }));
-  }
-
-  /**
-   * Counts the seat-occupying memberships in an organization (REQ-4).
-   *
-   * @remarks
-   * A "seat" is consumed by any membership that is either ACTIVE or still INVITED
-   * (`deleted_at IS NULL`) — an outstanding invitation already reserves a seat so a
-   * burst of invites cannot exceed the plan limit once everyone accepts. The count
-   * is exact (no LIMIT) because it feeds a binary `used >= total` seat-availability
-   * check; it is bounded by the per-organization member cap. Mirrors {@link countActiveByRoleId}.
-   * SUSPENDED members are intentionally NOT counted (a suspended seat is not in use).
-   */
-  async countActiveByOrganization(organization_id: number): Promise<number> {
-    const rows = await getRequestDatabase()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.organization_id, organization_id),
-          inArray(memberships.status, [...SEAT_CONSUMING_MEMBERSHIP_STATUSES]),
-          isNull(memberships.deleted_at),
-        ),
-      );
-    return rows[0]?.count ?? 0;
   }
 
   async findByUserAndOrganization(

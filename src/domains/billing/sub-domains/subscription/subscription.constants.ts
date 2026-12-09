@@ -17,7 +17,6 @@ export const ACTIVE_PLAN_ACCESS: Readonly<PlanAccess> = Object.freeze({
   trialEndsAt: null,
   plan: null,
   features: null,
-  seatLimit: null,
   defaultedKeys: [],
   overrides: [],
   isPlanChoiceRequired: false,
@@ -49,11 +48,12 @@ export const PLAN_STATE_CHECK_MINUTES = 15;
 export const PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS = 7;
 
 /**
- * The seat sync (BL9, D55 — WC-65, ROUTE row R52): off. Members are unlimited on every plan, so the
- * member count is no longer pushed to Stripe as the quantity (it stays 1) and the hourly seat
- * reconcile is not scheduled. A billing product switch, not an environment setting (P4).
+ * The quantity every Stripe subscription is billed at (change-flowdm-no-limits SB2, D15): one — a
+ * plan is a flat price, a team has any number of members and nothing bills per seat. Sent on create
+ * and on the second phase of a scheduled move down (the current phase keeps what was billed). A
+ * billing constant, not environment-varying (P4).
  */
-export const BILLING_SEAT_SYNC_ENABLED: boolean = false;
+export const STRIPE_SUBSCRIPTION_QUANTITY = 1;
 
 /**
  * Statuses in which the organization's paid plan needs a card on file: removing its only card is

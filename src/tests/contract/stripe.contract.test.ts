@@ -428,6 +428,136 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     ]);
   });
 
+  test('updateStripeSubscriptionScheduleQuantity leaves out a phase that has ended: a move down that already took effect is rewritten from its current phase (change-flowdm-no-limits SB11, review fix)', async () => {
+    const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A move down that took effect before release 1: its schedule stays until the new-price phase
+    // ends, so `phases` still holds the ended phase first.
+    const oldQuantity = 4;
+    const endedPhase = {
+      start_date: 1_780_000_000,
+      end_date: 1_782_592_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: oldQuantity }],
+    };
+    const currentPhase = {
+      start_date: endedPhase.end_date,
+      end_date: 1_814_128_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_b', quantity: oldQuantity }],
+    };
+    const schedule = {
+      id: 'sub_sched_fixture_contract',
+      object: 'subscription_schedule',
+      end_behavior: 'release',
+      subscription: subscriptionIdentifier,
+      current_phase: { start_date: currentPhase.start_date, end_date: currentPhase.end_date },
+      phases: [endedPhase, currentPhase],
+    };
+    let sentFields: Record<string, string> = {};
+
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscription_schedules/${schedule.id}`))
+      .reply(200, schedule);
+    nock(stripeOutboundApiHostname)
+      .post(`/v1/subscription_schedules/${schedule.id}`, (body) => {
+        sentFields = decodeStripeEncodedForm(body);
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: body,
+          expectedStripeFields: {
+            'phases[0][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[0][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+            'phases[0][start_date]': String(currentPhase.start_date),
+            'phases[0][end_date]': String(currentPhase.end_date),
+            proration_behavior: 'none',
+          },
+        });
+        return true;
+      })
+      .matchHeader(
+        'idempotency-key',
+        `quantity-reset:run:${subscriptionIdentifier}:schedule-update`,
+      )
+      .reply(200, {
+        ...schedule,
+        phases: [
+          endedPhase,
+          {
+            ...currentPhase,
+            items: [
+              { price: 'price_fixture_contract_plan_b', quantity: STRIPE_SUBSCRIPTION_QUANTITY },
+            ],
+          },
+        ],
+      });
+
+    await updateStripeSubscriptionScheduleQuantity({
+      scheduleId: schedule.id,
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: `quantity-reset:run:${subscriptionIdentifier}`,
+    });
+    // The ended phase is not sent: one phase only, the current one.
+    expect(Object.keys(sentFields).filter((key) => key.startsWith('phases[1]'))).toEqual([]);
+  });
+
+  test('scheduleStripeSubscriptionPriceChange on a schedule whose first phase has ended keeps the current phase, not the ended one (BL5, review fix)', async () => {
+    const subscriptionIdentifier = subscriptionRetrieveFixtureResponse.id;
+    // A second move down after the first took effect: the schedule still lists the ended phase.
+    const endedPhase = {
+      start_date: 1_780_000_000,
+      end_date: 1_782_592_000,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_a', quantity: 1 }],
+    };
+    const currentPhase = {
+      start_date: endedPhase.end_date,
+      end_date: 1_785_270_400,
+      trial_end: null,
+      items: [{ price: 'price_fixture_contract_plan_b', quantity: 1 }],
+    };
+    const schedule = {
+      id: 'sub_sched_fixture_contract',
+      object: 'subscription_schedule',
+      end_behavior: 'release',
+      subscription: subscriptionIdentifier,
+      current_phase: { start_date: currentPhase.start_date, end_date: currentPhase.end_date },
+      phases: [endedPhase, currentPhase],
+    };
+    let sentFields: Record<string, string> = {};
+
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscriptions/${subscriptionIdentifier}`))
+      .reply(200, { ...subscriptionRetrieveFixtureResponse, schedule: schedule.id });
+    nock(stripeOutboundApiHostname)
+      .get((path) => path.startsWith(`/v1/subscription_schedules/${schedule.id}`))
+      .reply(200, schedule);
+    nock(stripeOutboundApiHostname)
+      .post(`/v1/subscription_schedules/${schedule.id}`, (body) => {
+        sentFields = decodeStripeEncodedForm(body);
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: body,
+          expectedStripeFields: {
+            'phases[0][items][0][price]': 'price_fixture_contract_plan_b',
+            'phases[0][start_date]': String(currentPhase.start_date),
+            'phases[0][end_date]': String(currentPhase.end_date),
+            'phases[1][items][0][price]': 'price_fixture_contract_plan_c',
+            'phases[1][items][0][quantity]': String(STRIPE_SUBSCRIPTION_QUANTITY),
+          },
+        });
+        return true;
+      })
+      .matchHeader('idempotency-key', 'idem-contract-second-move-down:schedule-update')
+      .reply(200, schedule);
+
+    await scheduleStripeSubscriptionPriceChange({
+      subscriptionId: subscriptionIdentifier,
+      priceId: 'price_fixture_contract_plan_c',
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+      idempotencyKey: 'idem-contract-second-move-down',
+    });
+    // Two phases sent: the current one and the new price — the ended phase is left out.
+    expect(Object.keys(sentFields).filter((key) => key.startsWith('phases[2]'))).toEqual([]);
+  });
+
   test('cancelStripeSubscription with cancel-at-period-end issues POST cancellation flags', async () => {
     const subscriptionFixtureIdentifierOutbound = subscriptionUpdateCancelFixtureResponse.id;
 

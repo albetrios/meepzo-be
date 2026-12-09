@@ -18,11 +18,13 @@ Script: [`src/scripts/ops/stripe-subscription-quantity-reset.ts`](../../../src/s
 | `canceled` or `incomplete_expired` | Left alone — it bills nothing any more |
 | Every item at one seat (or no quantity) | Left alone — a rerun finds nothing to change |
 | One item above one seat, no schedule | Quantity 1 on its item (`updateStripeSubscriptionQuantity`, `proration_behavior: 'none'`) |
-| One item above one seat, with a schedule (a waiting move down) | Every schedule phase rewritten at quantity 1, no proration (`updateStripeSubscriptionScheduleQuantity`); the subscription's item follows the current phase at once |
+| One item above one seat, with a schedule (a move down, waiting or already in effect) | Every schedule phase from the current one on rewritten at quantity 1, no proration (`updateStripeSubscriptionScheduleQuantity`); an ended phase is left out; the subscription's item follows the current phase at once |
 | More than one item, any above one seat | Reported under `[several_items]`, never changed — look at it by hand |
 
-Each write carries the Stripe idempotency key `quantity-reset:<subscription id>` (the schedule's with
-the `:schedule-update` suffix), so a retried request is not applied twice. Nothing is written to the
+Each write carries the Stripe idempotency key `quantity-reset:<run id>:<subscription id>` (the
+schedule's with the `:schedule-update` suffix; the run id is printed first), so Stripe's retry of a
+request within a run is not applied twice, and a later run is never answered with a failure Stripe
+kept for an earlier run's key. Nothing is written to the
 database: it is read only to name each subscription's organization (`billing.subscriptions` →
 `tenancy.organizations`, under the retention maintenance context). Stripe then sends
 `customer.subscription.updated`; the webhook sync ignores the quantity (SW2, SW4), so no customer
@@ -41,10 +43,15 @@ webhook, plan-state change or audit row follows.
    subscription with quantity 3 and one with quantity 3 plus a scheduled move down; run
    `pnpm ops:stripe:quantity-reset`, then `pnpm ops:stripe:quantity-reset --apply`; check both are
    at one seat in the Stripe dashboard (the second on both schedule phases), with no proration
-   invoice item; run it once more and see `0 subscription(s) above 1 seat`.
+   invoice item; run it once more and see `0 subscription(s) above 1 seat`. Use a test-mode account
+   (or a test clock) only this environment bills: the run takes every subscription in the account.
+   With a test clock, also advance one move down past its period end before the run: the reset
+   then rewrites only its current phase.
 2. **Dry run in production:** `pnpm ops:stripe:quantity-reset`. It writes nothing and prints, per
    subscription, `stripe_subscription`, `customer`, `organization`, `old_quantity`, `new_quantity`,
-   `schedule` and `result=would_set`. Hand the list to Finance and the owner.
+   `schedule` and `result=would_set`. Hand the list to Finance and the owner. A line with
+   `organization=unknown` has no local subscription row: find out whose it is before step 3 — the
+   run sets it to one seat too.
 3. **Apply, on the owner's word only:** `pnpm ops:stripe:quantity-reset --apply`. Each line ends
    `result=set` or `result=failed` with the Stripe message; one failure does not stop the others, and
    any failure exits 1.

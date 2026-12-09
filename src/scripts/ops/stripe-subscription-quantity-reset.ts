@@ -12,10 +12,12 @@
  * - takes each whose one item has a quantity above 1 — one with more than one item above 1 is
  *   reported and never changed;
  * - without a schedule: quantity 1 through `updateStripeSubscriptionQuantity`
- *   (`proration_behavior: 'none'`); with a schedule (a waiting move down): every phase rewritten
- *   at quantity 1, no proration (`updateStripeSubscriptionScheduleQuantity`). Each write carries
- *   the Stripe idempotency key `quantity-reset:<subscription id>` (the schedule's with the client's
- *   `:schedule-update` suffix).
+ *   (`proration_behavior: 'none'`); with a schedule (a move down, waiting or already in effect):
+ *   every phase from the current one on rewritten at quantity 1, no proration
+ *   (`updateStripeSubscriptionScheduleQuantity`). Each write carries the Stripe idempotency key
+ *   `quantity-reset:<run id>:<subscription id>` (the schedule's with the client's
+ *   `:schedule-update` suffix) — a new run id each run, so a rerun after a failure is not answered
+ *   with the failure Stripe keeps for a key (24 h), while Stripe's retries within a run stay keyed.
  *
  * DRY-RUN SAFE: the default writes nothing anywhere — it prints the list. Pass `--apply` to write
  * to Stripe. It never writes locally: the database is read only for the organization of each
@@ -36,6 +38,7 @@ import {
   MAINTENANCE_SCOPE,
   withMaintenanceDatabaseContext,
 } from '@/infrastructure/database/contexts/database-context.js';
+import { randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import type Stripe from 'stripe';
 import {
@@ -203,14 +206,19 @@ export async function runStripeQuantityReset({
  * Sets one subscription to one seat in Stripe — the reset's write (`--apply` only).
  *
  * @remarks
- * - **Algorithm:** with a schedule (a waiting move down), every phase at one seat
+ * - **Algorithm:** with a schedule (a move down), every phase from the current one on at one seat
  *   (`updateStripeSubscriptionScheduleQuantity`); else its item (`updateStripeSubscriptionQuantity`);
- *   both with no proration and the Stripe idempotency key `quantity-reset:<subscription id>`.
+ *   both with no proration and the Stripe idempotency key `quantity-reset:<run id>:<subscription id>`.
  * - **Failure modes:** a Stripe error propagates (the run records it on the subscription's line).
  * - **Side effects:** Stripe writes only.
  */
-export async function resetStripeSubscriptionQuantity(entry: QuantityResetEntry): Promise<void> {
-  const idempotencyKey = `quantity-reset:${entry.subscriptionId}`;
+export async function resetStripeSubscriptionQuantity(options: {
+  entry: QuantityResetEntry;
+  /** This run's id: one per run, so a rerun is never answered with a stored result. */
+  runId: string;
+}): Promise<void> {
+  const { entry, runId } = options;
+  const idempotencyKey = `quantity-reset:${runId}:${entry.subscriptionId}`;
   if (entry.scheduleId === null) {
     await updateStripeSubscriptionQuantity({
       subscriptionId: entry.subscriptionId,
@@ -304,6 +312,8 @@ async function main(): Promise<void> {
     return;
   }
 
+  const runId = randomUUID();
+  console.log(`Run ${runId}`);
   try {
     const report = await runStripeQuantityReset({
       stripeSubscriptions: getStripeClient().subscriptions.list({
@@ -311,7 +321,7 @@ async function main(): Promise<void> {
         limit: STRIPE_LIST_PAGE_SIZE,
       }),
       readOrganizationPublicIds: readLocalOrganizationPublicIds,
-      resetQuantity: resetStripeSubscriptionQuantity,
+      resetQuantity: (entry) => resetStripeSubscriptionQuantity({ entry, runId }),
       apply: values.apply === true,
     });
     process.exitCode = printQuantityResetReport(report);

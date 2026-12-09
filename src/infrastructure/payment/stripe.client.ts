@@ -431,6 +431,20 @@ function readPhaseItemPriceId(item: Stripe.SubscriptionSchedule.Phase.Item): str
 }
 
 /**
+ * A schedule's phases from its current one on. Stripe keeps an ended phase in `phases` (a move down
+ * that already took effect leaves `[ended phase, current phase]` until the schedule releases); an
+ * update may leave ended phases out but may not change them. A schedule with no `current_phase`
+ * (not started) keeps every phase.
+ */
+function readSchedulePhasesFromCurrent(
+  schedule: Stripe.SubscriptionSchedule,
+): Stripe.SubscriptionSchedule.Phase[] {
+  const currentStart = schedule.current_phase?.start_date;
+  if (currentStart === undefined) return schedule.phases;
+  return schedule.phases.filter((phase) => phase.start_date >= currentStart);
+}
+
+/**
  * Schedules a subscription's price change for the end of its current period — the move down of
  * feat-instagram-dm-sending BL5 (P77): a Stripe subscription schedule whose first phase is the current
  * price until the period end and whose second phase is the new price; the schedule releases the
@@ -438,8 +452,8 @@ function readPhaseItemPriceId(item: Stripe.SubscriptionSchedule.Phase.Item): str
  *
  * @remarks
  * - **Algorithm:** retrieves the subscription; reuses its schedule (a second move down replaces the
- *   target) or creates one `from_subscription`; then rewrites the phases: the current phase kept as it
- *   is (its price, quantity, dates and trial end — a plan change during a trial keeps its end, and the
+ *   target) or creates one `from_subscription`; then rewrites the phases: the current phase — the one
+ *   `current_phase` names, ended phases left out — kept as it is (its price, quantity, dates and trial end — a plan change during a trial keeps its end, and the
  *   quantity what was billed, the subscription's item quantity where the phase has none), then the
  *   new price at the caller's `quantity` with no proration (change-flowdm-no-limits SB2: billing
  *   passes `STRIPE_SUBSCRIPTION_QUANTITY`, 1).
@@ -474,7 +488,7 @@ export async function scheduleStripeSubscriptionPriceChange(options: {
               { from_subscription: options.subscriptionId },
               keyed('schedule-create'),
             );
-        const currentPhase = schedule.phases[0];
+        const [currentPhase] = readSchedulePhasesFromCurrent(schedule);
         if (!currentPhase) {
           throw new Error(`stripe.subscription_schedule.${schedule.id}: no current phase`);
         }
@@ -600,8 +614,9 @@ export async function updateStripeSubscriptionQuantity({
  *
  * @remarks
  * - **Algorithm:** `subscriptionSchedules.retrieve`, then one `subscriptionSchedules.update` that
- *   rewrites the phases as {@link scheduleStripeSubscriptionPriceChange} wrote them — the current
- *   phase keeps its prices, dates and trial end, each later phase its prices and end date with
+ *   rewrites the phases from the current one on (an ended phase is left out — a move down that already
+ *   took effect keeps its schedule until it releases) as {@link scheduleStripeSubscriptionPriceChange}
+ *   wrote them — the current phase keeps its prices, dates and trial end, each later phase its prices and end date with
  *   `proration_behavior: 'none'` — every item at `quantity`; the update's own
  *   `proration_behavior: 'none'` makes the current phase's change credit and charge nothing (the
  *   subscription's item follows it at once).
@@ -625,7 +640,7 @@ export async function updateStripeSubscriptionScheduleQuantity(options: {
       operation: async () => {
         const stripe = getStripeClient();
         const schedule = await stripe.subscriptionSchedules.retrieve(options.scheduleId);
-        const [currentPhase, ...laterPhases] = schedule.phases;
+        const [currentPhase, ...laterPhases] = readSchedulePhasesFromCurrent(schedule);
         if (!currentPhase) {
           throw new Error(`stripe.subscription_schedule.${schedule.id}: no current phase`);
         }

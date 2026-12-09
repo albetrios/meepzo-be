@@ -238,34 +238,40 @@ describe('Stripe quantity reset (change-flowdm-no-limits SB11)', () => {
   });
 
   describe('the write', () => {
-    it('sets a subscription with no schedule on its item, under the key quantity-reset:<subscription id>', async () => {
+    it('sets a subscription with no schedule on its item, under the key quantity-reset:<run id>:<subscription id>', async () => {
       await resetStripeSubscriptionQuantity({
-        subscriptionId: 'sub_one',
-        customerId: 'cus_one',
-        scheduleId: null,
-        quantities: [3],
+        entry: {
+          subscriptionId: 'sub_one',
+          customerId: 'cus_one',
+          scheduleId: null,
+          quantities: [3],
+        },
+        runId: 'run_one',
       });
 
       expect(stripeWrites.updateStripeSubscriptionQuantity).toHaveBeenCalledWith({
         subscriptionId: 'sub_one',
         quantity: 1,
-        options: { idempotencyKey: 'quantity-reset:sub_one' },
+        options: { idempotencyKey: 'quantity-reset:run_one:sub_one' },
       });
       expect(stripeWrites.updateStripeSubscriptionScheduleQuantity).not.toHaveBeenCalled();
     });
 
-    it('sets a subscription with a waiting move down through its schedule, under the same key', async () => {
+    it('sets a subscription with a move down through its schedule, under the same key', async () => {
       await resetStripeSubscriptionQuantity({
-        subscriptionId: 'sub_moving_down',
-        customerId: 'cus_moving_down',
-        scheduleId: 'sub_sched_down',
-        quantities: [5],
+        entry: {
+          subscriptionId: 'sub_moving_down',
+          customerId: 'cus_moving_down',
+          scheduleId: 'sub_sched_down',
+          quantities: [5],
+        },
+        runId: 'run_one',
       });
 
       expect(stripeWrites.updateStripeSubscriptionScheduleQuantity).toHaveBeenCalledWith({
         scheduleId: 'sub_sched_down',
         quantity: 1,
-        idempotencyKey: 'quantity-reset:sub_moving_down',
+        idempotencyKey: 'quantity-reset:run_one:sub_moving_down',
       });
       expect(stripeWrites.updateStripeSubscriptionQuantity).not.toHaveBeenCalled();
     });

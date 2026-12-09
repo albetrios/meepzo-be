@@ -17,6 +17,7 @@ src/
     │   │   │   ├── automation-health-flow.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.e2e.test.ts
     │   │   │   ├── instagram-acceptance-gaps.helper.ts
+    │   │   │   ├── instagram-audience-flow.e2e.test.ts
     │   │   │   ├── instagram-broadcast-flow.e2e.test.ts
     │   │   │   ├── instagram-broadcast-flow.helper.ts
     │   │   │   ├── instagram-broadcast-quick-reply.e2e.test.ts

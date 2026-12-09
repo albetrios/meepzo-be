@@ -58,12 +58,12 @@ Legend:
   GET    /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:read
   PATCH  /api/v1/app/saved-replies/:saved_reply_id                200  -    team  PERM: contact:update
   DELETE /api/v1/app/saved-replies/:saved_reply_id                204  -    team  PERM: contact:update
-  GET    /api/v1/app/segments                                     200  -    team  PERM: automation:read
-  POST   /api/v1/app/segments                                     200  req  team  PERM: automation:create
-  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:read
-  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: automation:update
-  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: automation:delete
-  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: automation:read
+  GET    /api/v1/app/segments                                     200  -    team  PERM: contact:read
+  POST   /api/v1/app/segments                                     200  req  team  PERM: contact:update
+  GET    /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/segments/:segment_id                         200  -    team  PERM: contact:update
+  DELETE /api/v1/app/segments/:segment_id                         204  -    team  PERM: contact:update
+  POST   /api/v1/app/segments/audience-count                      200  req  team  PERM: contact:read
   GET    /api/v1/app/social/channel-accounts                      200  -    team  PERM: channel-account:read
   GET    /api/v1/app/social/channel-accounts/:channel_account_id  200  -    team  PERM: channel-account:read
   DELETE /api/v1/app/social/channel-accounts/:channel_account_id  204  -    team  PERM: channel-account:manage

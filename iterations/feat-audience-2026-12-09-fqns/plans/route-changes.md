@@ -16,55 +16,55 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 
 ## Contacts
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-9 | CHANGED (route 18) | GET | `/api/v1/app/contacts` | contact · read | list contacts — + `conditions` (the shared tree), `tags_match`, `followers_min`, `followers_max`, `is_in_automation`, `is_unread`, `assignee`, `is_window_open`, `is_followed_by_account`; each contact + `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:7–13, BRIEF.md:29; AU-D6, AU-D7, AU-D8 |
-| RC-10 | CHANGED (route 19) | GET | `/api/v1/app/contacts/{contact_id}` | contact · read | read one contact — + `counts`, `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:14, BRIEF.md:29; AU-D13 |
-| RC-11 | CHANGED (route 20) | PATCH | `/api/v1/app/contacts/{contact_id}` | contact · update | change a contact — + `properties`; answers the detail | BRIEF.md:18, BRIEF.md:29 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-9 | CHANGED (route 18) | GET | `/api/v1/app/contacts` | contact · read | list contacts — + `conditions` (the shared tree), `tags_match`, `followers_min`, `followers_max`, `is_in_automation`, `is_unread`, `assignee`, `is_window_open`, `is_followed_by_account`; each contact + `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:7–13, BRIEF.md:29; AU-D6, AU-D7, AU-D8 | — |
+| RC-10 | CHANGED (route 19) | GET | `/api/v1/app/contacts/{contact_id}` | contact · read | read one contact — + `counts`, `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:14, BRIEF.md:29; AU-D13 | — |
+| RC-11 | CHANGED (route 20) | PATCH | `/api/v1/app/contacts/{contact_id}` | contact · update | change a contact — + `properties`; answers the detail | BRIEF.md:18, BRIEF.md:29 | — |
 
 ## Contact properties
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | NEW | GET | `/api/v1/app/contact-properties` | contact · read | list one channel account's properties (`channel_account_id` required), at most 20, by creation | BRIEF.md:18, BRIEF.md:29; AU-D19 |
-| RC-2 | NEW | POST | `/api/v1/app/contact-properties` | contact · update | create a property — key, label, type, options; idempotency key required | BRIEF.md:18; AU-D19 |
-| RC-3 | NEW | GET | `/api/v1/app/contact-properties/{contact_property_id}` | contact · read | read one property | BRIEF.md:18 |
-| RC-4 | NEW | PATCH | `/api/v1/app/contact-properties/{contact_property_id}` | contact · update | change a property's label or options (key and type never change) | BRIEF.md:18; AU-D21, AU-A17 |
-| RC-5 | NEW | DELETE | `/api/v1/app/contact-properties/{contact_property_id}` | contact · update | delete a property and its values; refused while a saved segment uses it | BRIEF.md:18; AU-D21, AU-A16 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-1 | NEW | GET | `/api/v1/app/contact-properties` | contact · read | list one channel account's properties (`channel_account_id` required), at most 20, by creation | BRIEF.md:18, BRIEF.md:29; AU-D19 | — |
+| RC-2 | NEW | POST | `/api/v1/app/contact-properties` | contact · update | create a property — key, label, type, options; idempotency key required | BRIEF.md:18; AU-D19 | — |
+| RC-3 | NEW | GET | `/api/v1/app/contact-properties/{contact_property_id}` | contact · read | read one property | BRIEF.md:18 | — |
+| RC-4 | NEW | PATCH | `/api/v1/app/contact-properties/{contact_property_id}` | contact · update | change a property's label or options (key and type never change) | BRIEF.md:18; AU-D21, AU-A17 | — |
+| RC-5 | NEW | DELETE | `/api/v1/app/contact-properties/{contact_property_id}` | contact · update | delete a property and its values; refused while a saved segment uses it | BRIEF.md:18; AU-D21, AU-A16 | — |
 
 ## Contact bulk actions
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-6 | NEW | POST | `/api/v1/app/contacts/bulk-deletions` | contact · delete | delete many contacts — 1 to 500 contact ids or a filter (the list filter, `conditions` included) of up to 100,000 contacts; erased like the single delete, in the background; idempotency key required | BRIEF.md:16; AU-D15 |
-| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-6 | NEW | POST | `/api/v1/app/contacts/bulk-deletions` | contact · delete | delete many contacts — 1 to 500 contact ids or a filter (the list filter, `conditions` included) of up to 100,000 contacts; erased like the single delete, in the background; idempotency key required | BRIEF.md:16; AU-D15 | — |
+| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 | — |
 
 ## Contact exports
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-7 | NEW | POST | `/api/v1/app/contact-exports` | contact · export (new: Owner, Admin) | start a CSV export of one channel account — contact ids (1–500 distinct — CEQ1 in the route review), a filter, or neither for the whole account; answers the caller's running export if there is one; idempotency key required | BRIEF.md:17, BRIEF.md:29; AU-D16, AU-D17, AU-D18 |
-| RC-8 | NEW | GET | `/api/v1/app/contact-exports/{contact_export_id}` | contact · export (new: Owner, Admin) — the requester only | read an export's status, with a fresh 15-minute download link once it is completed and not yet expired | BRIEF.md:17, BRIEF.md:29; AU-D17, AU-D18 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-7 | NEW | POST | `/api/v1/app/contact-exports` | contact · export (new: Owner, Admin) | start a CSV export of one channel account — contact ids (1–500 distinct — CEQ1 in the route review), a filter, or neither for the whole account; answers the caller's running export if there is one; idempotency key required | BRIEF.md:17, BRIEF.md:29; AU-D16, AU-D17, AU-D18 | — |
+| RC-8 | NEW | GET | `/api/v1/app/contact-exports/{contact_export_id}` | contact · export (new: Owner, Admin) — the requester only | read an export's status, with a fresh 15-minute download link once it is completed and not yet expired | BRIEF.md:17, BRIEF.md:29; AU-D17, AU-D18 | — |
 
 ## Broadcasts
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-19 | CHANGED | POST | `/api/v1/app/broadcasts` | automation · create | create a broadcast — + `skip_in_automation`; its own `conditions` take the 21 fields | BRIEF.md:10; AU-D12 |
-| RC-20 | CHANGED (route 73) | PATCH | `/api/v1/app/broadcasts/{broadcast_id}` | automation · update | change a draft broadcast — + `skip_in_automation` | BRIEF.md:10; AU-D12 |
-| RC-21 | CHANGED | GET, GET, POST | `/api/v1/app/broadcasts`, `/api/v1/app/broadcasts/{broadcast_id}`, `/api/v1/app/broadcasts/{broadcast_id}/cancel` | automation · read (the two reads), automation · update (cancel) | the Broadcast object in their answers — + `skip_in_automation`; a new cancel reason | AU-D12, AU-A12 |
-| RC-22 | CHANGED (route 75) | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | automation · update | send a broadcast — the stored audience is read again strictly before it is used | BRIEF.md:34; AU-A2, AU-D10, AU-D11 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-19 | CHANGED | POST | `/api/v1/app/broadcasts` | automation · create | create a broadcast — + `skip_in_automation`; its own `conditions` take the 21 fields | BRIEF.md:10; AU-D12 | — |
+| RC-20 | CHANGED (route 73) | PATCH | `/api/v1/app/broadcasts/{broadcast_id}` | automation · update | change a draft broadcast — + `skip_in_automation` | BRIEF.md:10; AU-D12 | — |
+| RC-21 | CHANGED | GET, GET, POST | `/api/v1/app/broadcasts`, `/api/v1/app/broadcasts/{broadcast_id}`, `/api/v1/app/broadcasts/{broadcast_id}/cancel` | automation · read (the two reads), automation · update (cancel) | the Broadcast object in their answers — + `skip_in_automation`; a new cancel reason | AU-D12, AU-A12 | — |
+| RC-22 | CHANGED (route 75) | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | automation · update | send a broadcast — the stored audience is read again strictly before it is used | BRIEF.md:34; AU-A2, AU-D10, AU-D11 | — |
 
 ## Broadcast segments
 
-| # | Change | Method | Path | Access | Operation | Source |
-| --- | --- | --- | --- | --- | --- | --- |
-| RC-13 | CHANGED | GET | `/api/v1/app/segments` | contact · read (was automation · read) | list segments | BRIEF.md:15; AU-D14 |
-| RC-14 | CHANGED (route 78) | POST | `/api/v1/app/segments` | contact · update (was automation · create) | create a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 |
-| RC-15 | CHANGED | GET | `/api/v1/app/segments/{segment_id}` | contact · read (was automation · read) | read one segment | BRIEF.md:15; AU-D14 |
-| RC-16 | CHANGED (route 80) | PATCH | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · update) | change a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 |
-| RC-17 | CHANGED | DELETE | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · delete) | delete a segment | BRIEF.md:15; AU-D14 |
-| RC-18 | CHANGED (route 82) | POST | `/api/v1/app/segments/audience-count` | contact · read (was automation · read) | count an audience — + `skipped_in_automation`; the 21 condition fields | BRIEF.md:10, BRIEF.md:15, BRIEF.md:47; AU-D14 |
+| # | Change | Method | Path | Access | Operation | Source | Built |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RC-13 | CHANGED | GET | `/api/v1/app/segments` | contact · read (was automation · read) | list segments | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-14 | CHANGED (route 78) | POST | `/api/v1/app/segments` | contact · update (was automation · create) | create a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-15 | CHANGED | GET | `/api/v1/app/segments/{segment_id}` | contact · read (was automation · read) | read one segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-16 | CHANGED (route 80) | PATCH | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · update) | change a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-17 | CHANGED | DELETE | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · delete) | delete a segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-18 | CHANGED (route 82) | POST | `/api/v1/app/segments/audience-count` | contact · read (was automation · read) | count an audience — + `skipped_in_automation`; the 21 condition fields | BRIEF.md:10, BRIEF.md:15, BRIEF.md:47; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
 
 ## Before → after
 

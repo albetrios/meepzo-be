@@ -10,6 +10,7 @@ yes, named before each commit / push (AU-O2). Lanes: A R9 → R1 → R10 → R2 
 
 | # | Planned | Actually built | Difference | Why | Decision | Commit | Reviewed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| R9 | The six segment routes move to `contact:read` (list, open, count) / `contact:update` (save, change, delete) — routes-final § 2.B BS1, BSC7, BSC9 | `broadcast-segment.routes.ts`: the six gates, their descriptions and the TSDoc; `docs/routes.txt` (6 lines); `broadcast-segment.overview.md` access note; `broadcast-segment.integration.test.ts`: an Editor saves, changes, deletes; a member with only the four `automation:*` codes is refused (403 `missing_permission`) on all six; the personal-organization guard test now holds the contact codes. Verified (owner's yes, AU-D5): `broadcast-segment.integration.test.ts` + unchanged `permission-route-matrix.security.test.ts` — 2 files, 331 tests passed; Biome, typecheck clean | BSC7's "API key holding only `automation:*`" is tested with a team member on a custom role holding only those codes; the 403 carries `reason: missing_permission` but not the code's name (the shared error shape has no such field — the route description names it) | the app tests have no API-key factory; both callers pass the same `requireOrganizationPermission` check; the error shape is shared and out of scope | AU-D14 | (R9 commit — filled at R1) | — |
 
 ## Revisions to upcoming rows
 

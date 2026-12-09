@@ -12,6 +12,8 @@ iteration, ROUTE row R21), and the audience count of saved or unsaved conditions
 `/api/v1/app`: list one account's segments (77, `GET /segments?channel_account_id=`), save one (78,
 `POST /segments`), open (79), change its name or conditions (80, `PATCH /segments/{segment_id}`),
 delete (81) and count an audience (82, `POST /segments/audience-count`).
+Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, opens and counts (77, 79, 82);
+`contact:update` saves, changes and deletes (78, 80, 81) — the automation codes no longer open them.
 
 ## Layout
 

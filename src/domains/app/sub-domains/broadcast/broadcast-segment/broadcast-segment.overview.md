@@ -38,7 +38,8 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
     one with it and hands it to the segment, broadcast, recipient and contact services
 - `broadcast-segment.dto.ts` — the route DTOs on the shared tree schema
 - `broadcast-segment.repository.ts` — the CRUD statements and the audience count of a built
-  expression under its own 2 s statement timeout
+  expression under its own 2 s statement timeout: `matched`, `can_receive_now` and
+  `skipped_in_automation` in one pass (three `count(*)`, two `FILTER`s)
 - `broadcast-segment.service.ts` — team-only guards, the `segments` feature check, the automation
   check of a tree's ids (through the condition service), `409 record_changed`, the count and its
   background path
@@ -50,14 +51,17 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; eighteen
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; nineteen
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
   `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
   `came_in_via`, `in_automation` (holds an open run — the contact folder's open-run reader,
   feat-audience R2), `has_unread` (her conversation has unread messages — the inbox port's
-  fragment; `false` includes no conversation) and `window_open` (her chat window is open now —
-  `contactChatWindowOpenSql`; `false` includes never wrote, R3); `assignee` is never a field (it
+  fragment; `false` includes no conversation), `window_open` (her chat window is open now —
+  `contactChatWindowOpenSql`; `false` includes never wrote, R3) and `followers` (`min` and / or
+  `max`, both inclusive, `min` not above `max`; an unknown follower count never matches — the twin
+  of `followers_min` / `followers_max`, R5); the `tags` field's `match` is also the contact list's
+  `tags_match` (default `all`); `assignee` is never a field (it
   depends on who is looking, AU-D8); snake_case keys; strict (an unknown field or key is a `400`).
   A stored tree is re-read with the same schema before any SQL: one that no longer reads is never
   read as "no condition" (BS4). A tree with `has_unread` built without the `inbox` port throws (a
@@ -67,7 +71,10 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
   given: they are matched only against the account's own contacts' comment logs (P309).
 - Always left out of an audience: opted out, paused (`automations_off_at`), deleted, and anyone who
   got a broadcast in the last 24 hours. "Can receive now" adds her open chat — her last direct
-  message within 24 hours less 15 minutes.
+  message within 24 hours less 15 minutes. `skipped_in_automation` (feat-audience R4, BS5) is the
+  part of "can receive now" holding an open run (the contact folder's `contactHoldsOpenRunSql`) —
+  what a `now` broadcast with `skip_in_automation` on would skip — counted whatever a broadcast's
+  flag (the count names no broadcast).
 - PRO (BC19, P76): 78, 80 and 82 ask the channel account's one feature check for `segments` —
   `403 plan_lacks_feature` without the plan's switch; 77, 79 and 81 stay open, so a trial's segments
   stay saved and readable after a move down.
@@ -97,7 +104,9 @@ and `app.segment.delete`.
   (`workers/broadcast-segment-count.processor.ts`, `queues/broadcast-segment-count.job.schema.ts`)
   counts under 30 s (S19) and writes `broadcast-segment-count.cache.ts`
   (`app:segment_count:<organization>:<account>:<hash>`, 60 s, never tombstoned — every contact write
-  moves the count); its broadcast form fills a "when her chat opens" broadcast's `matched`. Without
+  moves the count; the payload carries the three numbers, and one written before
+  `skipped_in_automation` reads as a miss and is counted again — feat-audience BS5, BS7); its
+  broadcast form fills a "when her chat opens" broadcast's `matched`. Without
   the port (a unit test), `503 segment_count_unavailable`. With `BILLING_PERIOD_COUNTERS_ENABLED` (fix-dm-engine-hardening R6, BC4) the inline
   count runs through `countSegmentOnce`: one viewer counts at a time under a 5 s Redis lease, its result is kept the
   same 60 s, and another viewer meanwhile gets `is_counting: true`.

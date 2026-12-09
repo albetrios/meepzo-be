@@ -406,7 +406,8 @@ export class BroadcastSegmentService {
 
   /**
    * Counts an audience (route 82, BC13, BC14): a saved segment of the account, or unsaved
-   * conditions.
+   * conditions — `matched`, `can_receive_now` and `skipped_in_automation` (feat-audience BS5: the
+   * part of `can_receive_now` holding an open run, whatever a broadcast's flag).
    *
    * @remarks
    * Algorithm: a unit for the team check (`422`), the account (`404 channel_account_not_found`), the

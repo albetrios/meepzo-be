@@ -58,6 +58,7 @@ interface BroadcastAnswer {
   conditions: unknown;
   messages: unknown[];
   start_automation_id: string | null;
+  skip_in_automation: boolean;
   scheduled_at: string | null;
   ends_at: string | null;
   started_at: string | null;
@@ -75,7 +76,8 @@ interface BroadcastAnswer {
  * modes with the copy of the conditions (AC-9.8), every row of 7.A.9, cancel and delete by status
  * (AC-9.7, AC-9.8), the list with its numbers and a cursor (AC-9.9), PRO through the `broadcasts`
  * switch, the read-only plan on send, the Viewer, idempotency, team-only, the audit entries, another
- * organization's broadcast (K1) and the segment delete's draft step (BC17).
+ * organization's broadcast (K1), the segment delete's draft step (BC17) and `skip_in_automation`
+ * (feat-audience BC1: `true` by default, editable only while a draft, on every read).
  */
 describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () => {
   let app: FastifyInstance;
@@ -357,6 +359,58 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       const late = await patch(broadcast.id, { name: 'Too late' });
       expect(late.statusCode).toBe(409);
       expect(errorOf(late).reason).toBe('broadcast_not_draft');
+    });
+
+    it('carries skip_in_automation — true by default, an explicit false, changed only while a draft, on every read (feat-audience BC1, AU-D12)', async () => {
+      expect((await createBroadcast()).skip_in_automation).toBe(true);
+      expect((await createBroadcast({ skip_in_automation: false })).skip_in_automation).toBe(false);
+      const notBoolean = await create({ body: { skip_in_automation: 'yes' } });
+      expect(notBoolean.statusCode).toBe(400);
+      expect(errorOf(notBoolean).errors?.map((item) => item.field)).toEqual([
+        'body.skip_in_automation',
+      ]);
+
+      // The setting alone is an edit, audited by its name.
+      const draft = await createCompleteDraft();
+      expect(draft.skip_in_automation).toBe(true);
+      const turnedOff = await patch(draft.id, { skip_in_automation: false });
+      expect(turnedOff.statusCode, turnedOff.body).toBe(200);
+      expect(dataOf<BroadcastAnswer>(turnedOff).skip_in_automation).toBe(false);
+      const audit = await readStagedAuditRows({
+        organizationPublicId: team.organization.public_id,
+        action: 'app.broadcast.update',
+      });
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.metadata).toMatchObject({ changed_fields: ['skip_in_automation'] });
+      const refusedEdit = await patch(draft.id, { skip_in_automation: 'no' });
+      expect(refusedEdit.statusCode).toBe(400);
+
+      // On every read: the one broadcast and the list.
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).skip_in_automation).toBe(false);
+      const list = await injectAuthenticated(app, {
+        url: `${BROADCASTS_PATH}?channel_account_id=${account.public_id}`,
+        token: team.ownerToken,
+      });
+      expect(
+        dataOf<BroadcastAnswer[]>(list).find((row) => row.id === draft.id)?.skip_in_automation,
+      ).toBe(false);
+
+      // Frozen once sent: the edit answers 409 broadcast_not_draft and changes nothing.
+      const sent = await send(draft.id);
+      expect(sent.statusCode).toBe(200);
+      expect(dataOf<BroadcastAnswer>(sent).skip_in_automation).toBe(false);
+      const late = await patch(draft.id, { skip_in_automation: true });
+      expect(late.statusCode).toBe(409);
+      expect(errorOf(late).reason).toBe('broadcast_not_draft');
+      const after = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(after).skip_in_automation).toBe(false);
     });
 
     it('sends now with a copy of its segment that a later segment edit never changes (AC-9.8)', async () => {

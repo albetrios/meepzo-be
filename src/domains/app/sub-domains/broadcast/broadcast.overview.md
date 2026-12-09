@@ -36,7 +36,8 @@ broadcast lane (R45).
 - One account each (BC5): a segment and a broadcast name their channel account at create and keep
   it; their conditions read only that account's contacts; a broadcast's segment and its button
   automation (`start_automation_id`, a live automation) are the account's.
-- The automation codes gate every route (P20): `automation:read` · `create` · `update` · `delete`.
+- The automation codes gate every broadcast route (P20): `automation:read` · `create` · `update` ·
+  `delete`; the six segment routes use `contact:read` / `contact:update` (feat-audience BS1).
 - PRO through the plan's switches (BC3, BC19, P76, P83): segment create, edit and the audience count
   need the `segments` switch; broadcast create and send the `broadcasts` switch; reading, editing a
   draft, cancelling and deleting stay open. The read-only plan refuses the send only.
@@ -95,6 +96,19 @@ longer reads as `cancelled` · `audience_invalid` (`cancelBroadcastForInvalidAud
 guarded `UPDATE`, a warning and no notice — the owner sees the reason on the broadcast); the "when
 her chat opens" match passes such a broadcast over with a warning (the end duty ends it at its end
 time), and the waiting broadcast's matched count answers nothing for it.
+
+`skip_in_automation` (feat-audience R4 — BC1–BC3, BR1–BR4; AU-D10–AU-D12; migration
+`20261209104636_app_broadcasts_skip_in_automation.sql`) says whether people in an automation are
+skipped. It is `true` for a new broadcast (the migration set every existing non-draft broadcast to
+`false`), set on create and edit, and frozen at send — the edit's `409 broadcast_not_draft` guards it.
+It acts only at the audience build of a `now` or `scheduled` broadcast: a matched contact who holds an
+open run when her piece is built becomes a `skipped` · `in_automation` recipient with no message,
+counted in `matched` and `skipped` (so the totals meet the count's `skipped_in_automation`). Someone
+who starts a run after her row was made still gets the message — the sending lane is not changed
+(BC6). A `when_chat_opens` broadcast ignores it: she always waits until her runs end. "Holds an open
+run" has one definition, the contact folder's `contactHoldsOpenRunSql`
+(`contact/contact-open-run.repository.ts`), read by the build, the hold, the count and the
+`in_automation` condition.
 
 With `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R12, BC1, BC2, BC5) the broadcast row is the
 audience build's outbox: each piece commits `audience_cursor` / `audience_piece_at` with its

@@ -42,24 +42,38 @@ describe('broadcast-segment serializer', () => {
     });
   });
 
-  it('answers the numbers, or the counting answer with null numbers (BC14)', () => {
+  it('answers the three numbers, or the counting answer with null numbers (BC14; feat-audience BS5)', () => {
     expect(
       serializeSegmentAudienceCount({
         matched: 10,
         canReceiveNow: 4,
+        skippedInAutomation: 1,
         countedAt: new Date('2026-11-24T10:00:00.000Z'),
       }),
     ).toEqual({
       matched: 10,
       can_receive_now: 4,
+      skipped_in_automation: 1,
       is_counting: false,
       counted_at: '2026-11-24T10:00:00.000Z',
     });
     expect(serializeSegmentAudienceCount(null)).toEqual({
       matched: null,
       can_receive_now: null,
+      skipped_in_automation: null,
       is_counting: true,
       counted_at: null,
     });
+  });
+
+  it('answers skipped_in_automation 0 as 0, never null, once counted (feat-audience BS5)', () => {
+    expect(
+      serializeSegmentAudienceCount({
+        matched: 3,
+        canReceiveNow: 0,
+        skippedInAutomation: 0,
+        countedAt: new Date('2026-11-24T10:00:00.000Z'),
+      }).skipped_in_automation,
+    ).toBe(0);
   });
 });

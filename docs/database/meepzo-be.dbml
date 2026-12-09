@@ -424,6 +424,7 @@ Table app.broadcasts {
   scheduled_at timestamptz
   segment_id bigint
   sent int [not null]
+  skip_in_automation boolean [not null]
   skipped int [not null]
   start_automation_id bigint
   started_at timestamptz

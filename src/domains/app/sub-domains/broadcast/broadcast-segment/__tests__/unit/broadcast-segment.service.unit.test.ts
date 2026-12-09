@@ -89,6 +89,7 @@ describe('BroadcastSegmentService', () => {
       countAudience: vi.fn(async () => ({
         matched: 5,
         canReceiveNow: 2,
+        skippedInAutomation: 1,
         countedAt: new Date('2026-11-24T10:00:00.000Z'),
       })),
       insert: vi.fn(),
@@ -150,6 +151,7 @@ describe('BroadcastSegmentService', () => {
     expect(answer).toEqual({
       matched: 5,
       can_receive_now: 2,
+      skipped_in_automation: 1,
       is_counting: false,
       counted_at: '2026-11-24T10:00:00.000Z',
     });
@@ -175,6 +177,7 @@ describe('BroadcastSegmentService', () => {
     expect(answer).toEqual({
       matched: null,
       can_receive_now: null,
+      skipped_in_automation: null,
       is_counting: true,
       counted_at: null,
     });
@@ -192,6 +195,7 @@ describe('BroadcastSegmentService', () => {
       readCount: vi.fn(async () => ({
         matched: 9,
         canReceiveNow: 1,
+        skippedInAutomation: 0,
         countedAt: new Date('2026-11-24T09:59:00.000Z'),
       })),
       requestCount: vi.fn(),

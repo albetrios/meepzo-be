@@ -43,16 +43,26 @@ export function serializeSegment({
   };
 }
 
-/** The Audience count object (route 82): the numbers, or the counting answer when `null` (BC14). */
+/**
+ * The Audience count object (route 82): the three numbers (feat-audience BS5 —
+ * `skipped_in_automation`), or the counting answer when `null` (BC14).
+ */
 export function serializeSegmentAudienceCount(
   count: SegmentAudienceCount | null,
 ): SegmentAudienceCountOutput {
   if (count === null) {
-    return { matched: null, can_receive_now: null, is_counting: true, counted_at: null };
+    return {
+      matched: null,
+      can_receive_now: null,
+      skipped_in_automation: null,
+      is_counting: true,
+      counted_at: null,
+    };
   }
   return {
     matched: count.matched,
     can_receive_now: count.canReceiveNow,
+    skipped_in_automation: count.skippedInAutomation,
     is_counting: false,
     counted_at: count.countedAt.toISOString(),
   };

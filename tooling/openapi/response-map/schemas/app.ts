@@ -1902,12 +1902,14 @@ export const savedReplyExample = {
   updated_at: '2026-11-24T10:00:00.000Z',
 };
 
-// Mirrors serializeSegmentAudienceCount (route 82, BC14): null numbers while counting.
+// Mirrors serializeSegmentAudienceCount (route 82, BC14; feat-audience BS5 — skipped_in_automation,
+// the part of can_receive_now holding an open automation run): null numbers while counting.
 export const segmentAudienceCountSchema = {
   type: 'object',
   properties: {
     matched: { type: 'integer', minimum: 0, nullable: true },
     can_receive_now: { type: 'integer', minimum: 0, nullable: true },
+    skipped_in_automation: { type: 'integer', minimum: 0, nullable: true },
     is_counting: { type: 'boolean' },
     counted_at: { type: 'string', format: 'date-time', nullable: true },
   },
@@ -1916,13 +1918,14 @@ export const segmentAudienceCountSchema = {
 export const segmentAudienceCountExample = {
   matched: 1240,
   can_receive_now: 312,
+  skipped_in_automation: 27,
   is_counting: false,
   counted_at: '2026-11-24T10:00:00.000Z',
 };
 
-// ── Broadcast (feat-instagram-dm-sending routes-final § 7.A.6) ──
+// ── Broadcast (feat-instagram-dm-sending routes-final § 7.A.6; feat-audience § 2.A.6) ──
 // Mirrors serializeBroadcast key for key. `conditions` is the BC12 tree and `messages` the automation
-// message list, both documented on the request.
+// message list, both documented on the request; `skip_in_automation` is feat-audience BC1.
 export const broadcastSchema = {
   type: 'object',
   properties: {
@@ -1945,12 +1948,23 @@ export const broadcastSchema = {
     },
     messages: { type: 'array', maxItems: 3, items: { type: 'object' } },
     start_automation_id: { type: 'string', nullable: true },
+    skip_in_automation: { type: 'boolean' },
     scheduled_at: { type: 'string', format: 'date-time', nullable: true },
     ends_at: { type: 'string', format: 'date-time', nullable: true },
     started_at: { type: 'string', format: 'date-time', nullable: true },
     finished_at: { type: 'string', format: 'date-time', nullable: true },
     cancelled_at: { type: 'string', format: 'date-time', nullable: true },
-    cancel_reason: { type: 'string', enum: ['owner', 'plan_feature_off'], nullable: true },
+    cancel_reason: {
+      type: 'string',
+      enum: [
+        'owner',
+        'plan_feature_off',
+        'organization_off',
+        'automation_gone',
+        'audience_invalid',
+      ],
+      nullable: true,
+    },
     numbers: {
       type: 'object',
       properties: {
@@ -1978,6 +1992,7 @@ export const broadcastExample = {
   conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['vip'] }] },
   messages: [{ kind: 'text', wait_minutes: 0, text: 'The drop is live — 30% off today only.' }],
   start_automation_id: null,
+  skip_in_automation: true,
   scheduled_at: null,
   ends_at: null,
   started_at: '2026-11-25T10:00:00.000Z',

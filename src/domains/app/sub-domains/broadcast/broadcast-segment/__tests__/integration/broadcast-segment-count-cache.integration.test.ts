@@ -11,6 +11,7 @@ import {
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
 import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { hashConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { getCachedSegmentCount } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-count.cache.js';
 import { runSegmentCountTask } from '@/domains/app/sub-domains/broadcast/broadcast-segment/workers/broadcast-segment-count.processor.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
@@ -327,6 +328,95 @@ describe('Segment count copy (route 82, BC14)', () => {
       ],
     });
     expect(matchedOf(await count({ team, account, conditions: reordered }))).toBe(2);
+  });
+
+  it('counts skipped_in_automation — the part of can_receive_now in a run — and carries it in the copy (feat-audience R4, BS5)', async () => {
+    const { team, account } = await teamWithContacts(1);
+    const organizationId = team.organization.id;
+    const automation = await insertAutomation({ organizationId, instagramAccountId: account.id });
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    /** An email contact whose window is open or not, in a run or not. */
+    const addEmailContactWith = async ({
+      isWindowOpen,
+      isInRun,
+    }: {
+      isWindowOpen: boolean;
+      isInRun: boolean;
+    }) => {
+      const contact = await insertContact({
+        organizationId,
+        instagramAccountId: account.id,
+        email: `${randomUUID()}@example.com`,
+        email_collected_at: new Date(),
+        last_direct_message_received_at: isWindowOpen ? anHourAgo : null,
+      });
+      if (isInRun) {
+        await insertAutomationRun({
+          organizationId,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+      }
+    };
+    await addEmailContactWith({ isWindowOpen: true, isInRun: true });
+    await addEmailContactWith({ isWindowOpen: true, isInRun: false });
+    // In a run, but her chat is closed: not in can_receive_now, so never in skipped_in_automation.
+    await addEmailContactWith({ isWindowOpen: false, isInRun: true });
+
+    const inline = await count({ team, account });
+    expect(inline.statusCode).toBe(200);
+    expect((inline.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 4,
+      can_receive_now: 2,
+      skipped_in_automation: 1,
+      is_counting: false,
+    });
+
+    await warmCopy({ team, account, conditions: EMAIL_CONDITIONS });
+    const key = {
+      organizationPublicId: team.organization.public_id,
+      channelAccountPublicId: account.public_id,
+      conditionsHash: hashConditions(EMAIL_CONDITIONS),
+    };
+    expect(await getCachedSegmentCount(key)).toMatchObject({
+      matched: 4,
+      canReceiveNow: 2,
+      skippedInAutomation: 1,
+    });
+    // Written straight to Postgres: the warm copy still answers its own three numbers.
+    await addEmailContactWith({ isWindowOpen: true, isInRun: true });
+    const served = await count({ team, account });
+    expect((served.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 4,
+      can_receive_now: 2,
+      skipped_in_automation: 1,
+    });
+  });
+
+  it('reads an older copy without skipped_in_automation as a miss and counts again (feat-audience R4, BS5)', async () => {
+    const { team, account } = await teamWithContacts(2);
+    const key = {
+      organizationPublicId: team.organization.public_id,
+      channelAccountPublicId: account.public_id,
+      conditionsHash: hashConditions(EMAIL_CONDITIONS),
+    };
+    // The payload the previous release wrote: two numbers and the time.
+    await redisConnection.set(
+      `app:segment_count:${key.organizationPublicId}:${key.channelAccountPublicId}:${key.conditionsHash}`,
+      JSON.stringify({ matched: 99, can_receive_now: 99, counted_at: new Date().toISOString() }),
+      'EX',
+      60,
+    );
+    expect(await getCachedSegmentCount(key)).toBeNull();
+
+    const counted = await count({ team, account });
+    expect(counted.statusCode).toBe(200);
+    expect((counted.json() as { data: Record<string, unknown> }).data).toMatchObject({
+      matched: 2,
+      can_receive_now: 0,
+      skipped_in_automation: 0,
+      is_counting: false,
+    });
   });
 
   it("fills matched of a 'when her chat opens' broadcast from its own copy of the conditions (BC10, WC-39)", async () => {

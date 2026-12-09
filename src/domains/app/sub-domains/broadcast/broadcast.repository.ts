@@ -141,13 +141,15 @@ export interface BroadcastKey {
   broadcastId: number;
 }
 
-/** The draft fields route 73 writes (BC8). */
+/** The draft fields routes 71 and 73 write (BC8; feat-audience BC1 — `skip_in_automation`). */
 export interface BroadcastDraftValues {
   name?: string;
   segment_id?: number | null;
   conditions?: SegmentConditions | null;
   messages?: BroadcastMessages;
   start_automation_id?: number | null;
+  /** Left out on an insert → the column default `true`. */
+  skip_in_automation?: boolean;
 }
 
 /** What route 75's send writes on the draft (BC10). */
@@ -338,7 +340,7 @@ export class BroadcastRepository {
     return rows[0]?.id ?? null;
   }
 
-  /** Saves a new draft (route 71). */
+  /** Saves a new draft (route 71); `skip_in_automation` left out takes the column default `true`. */
   async insert({
     organizationId,
     channelAccount,
@@ -366,6 +368,9 @@ export class BroadcastRepository {
             conditions: values.conditions ?? null,
             messages: values.messages ?? [],
             start_automation_id: values.start_automation_id ?? null,
+            ...(values.skip_in_automation === undefined
+              ? {}
+              : { skip_in_automation: values.skip_in_automation }),
             created_by_user_id: createdByUserId,
             updated_by_user_id: createdByUserId,
           })

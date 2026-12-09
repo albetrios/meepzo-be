@@ -240,7 +240,8 @@ export class BroadcastService {
    * Algorithm: a unit for the team check (`422`) and the account (not the organization's, or
    * `revoked` → `404 instagram_not_connected`); the feature check for `broadcasts` and the messages'
    * kinds; then one unit — the audience and the button resolved (`400`) and the insert as `draft`
-   * with the creator. Failure modes: as the class lists. Side effects: one row.
+   * with the creator (`skip_in_automation` `true` when the body leaves it out, feat-audience BC1).
+   * Failure modes: as the class lists. Side effects: one row.
    */
   async createBroadcast({
     caller,
@@ -295,8 +296,8 @@ export class BroadcastService {
   }
 
   /**
-   * Edits a draft (route 73, BC8, BC9): its name, audience (sending one clears the other), messages
-   * or button automation.
+   * Edits a draft (route 73, BC8, BC9): its name, audience (sending one clears the other), messages,
+   * button automation or `skip_in_automation` (feat-audience BC1 — frozen once sent).
    *
    * @remarks
    * Algorithm: one unit — the team check (`422`), the broadcast locked (`404`), not `draft` → `409
@@ -834,7 +835,8 @@ export class BroadcastService {
    * The draft values of a body (routes 71, 73), resolved to internal ids: a live segment of the
    * account (`400` on `segment_id`), conditions naming only the account's automations (`400` on
    * `conditions`), a live automation of the account for the button (`400` on
-   * `start_automation_id`). One audience given clears the other; `undefined` is left out.
+   * `start_automation_id`); `skip_in_automation` as sent (feat-audience BC1). One audience given
+   * clears the other; `undefined` is left out.
    */
   private async resolveDraftValues({
     organizationId,
@@ -848,6 +850,7 @@ export class BroadcastService {
     const values: BroadcastDraftValues = {};
     if (input.name !== undefined) values.name = input.name;
     if (input.messages !== undefined) values.messages = input.messages;
+    if (input.skipInAutomation !== undefined) values.skip_in_automation = input.skipInAutomation;
     if (input.segmentPublicId !== undefined && input.segmentPublicId !== null) {
       const segment = await this.segmentRepository.findLiveByPublicId({
         organizationId,

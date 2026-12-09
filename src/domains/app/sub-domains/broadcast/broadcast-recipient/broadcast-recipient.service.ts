@@ -65,7 +65,9 @@ function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> 
  * - **Algorithm:** a recipient is made `waiting` with `INSERT … ON CONFLICT DO NOTHING` on the
  *   once-per-person key, and its first message is saved through the port in the same commit (7.C.10
  *   — a recipient never waits without a message); a message the port refuses at once settles the
- *   recipient `skipped` with the port's reason. A result (`recordMessageResult`) moves the recipient
+ *   recipient `skipped` with the port's reason. A `skip_in_automation` broadcast's build makes a
+ *   contact who holds an open run `skipped` · `in_automation` instead, with no message
+ *   (feat-audience BR1); the "when her chat opens" hold is unchanged whatever the flag (BR4). A result (`recordMessageResult`) moves the recipient
  *   only for message 1 (its status is her first message's, plan §19.19) and saves message N + 1
  *   after a `sent` N while the broadcast is active and not deleted (plan §30.14 step 11, B-09),
  *   `not_before` from that message's `wait_minutes`.
@@ -76,7 +78,8 @@ function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> 
  *   the port — the channel's waiting messages. Nothing is queued here: the `broadcast-audience` task
  *   chaining the pieces is ROUTE row R46's, the end duty's cancelled settle and intake's
  *   `handleChatOpened` R47's, the reply hook R38's, the 90-day clean-up R50's.
- * - **Notes:** `matched` grows with the recipients a piece makes (plan §30.14 step 3); a "when her
+ * - **Notes:** `matched` grows with the recipients a piece makes (plan §30.14 step 3) — the
+ *   `in_automation` ones too, so the totals match the count's `skipped_in_automation`; a "when her
  *   chat opens" broadcast's `matched` is the segment count's (BC10, R46). `version_number` stays
  *   empty — a broadcast message has no versions (BC8 reuses the message list, which has none).
  */
@@ -196,8 +199,11 @@ export class BroadcastRecipientService {
   /**
    * One piece of a `sending` broadcast's audience (WC-40 — the `broadcast-audience` task of ROUTE row
    * R46 calls it piece after piece): up to 500 matching contacts whose chat is open now, after the
-   * cursor, each made a `waiting` recipient with message 1, in the caller's commit; `matched` grows
-   * by the rows made. A second build makes no second row (the once-per-person key).
+   * cursor, each made a `waiting` recipient with message 1 — or, when the broadcast's
+   * `skip_in_automation` is on and she holds an open automation run now, a `skipped` ·
+   * `in_automation` recipient with no message (feat-audience BR1, AU-D10) — in the caller's commit;
+   * `matched` grows by the rows made, `skipped` by the skipped ones. A second build makes no second
+   * row (the once-per-person key).
    *
    * @remarks
    * Algorithm: the broadcast locked by public id; not `sending` (cancelled, done, deleted) → an empty
@@ -205,16 +211,23 @@ export class BroadcastRecipientService {
    * of the conditions re-read strictly through the condition service (feat-audience BRC1, BS4 — one
    * that no longer reads cancels the broadcast `audience_invalid` and builds nothing, BC5) and
    * resolved against the account's automations (one gone → `automation_gone`, B-08); the audience
-   * SQL built by the condition service; the piece read, inserted on
-   * conflict, the messages saved, the numbers moved; a short piece is the last — the "audience
-   * built" mark (7.A.10) set in the same commit (R46). With `RESUME_SWEEPS_ENABLED`
+   * SQL built by the condition service; the piece read with each contact's open-run mark (the
+   * contact folder's one definition, `contactHoldsOpenRunSql` — BR4), split by the flag, inserted on
+   * conflict (`insertWaiting`, `insertSkipped`), the messages saved for the waiting ones, the numbers
+   * moved; a short piece is the last — the "audience built" mark (7.A.10) set in the same commit
+   * (R46). Only `now` and `scheduled` broadcasts reach `sending`, so the flag never touches a
+   * `when_chat_opens` one (BC3, AU-D11); the cursor is the piece's last contact of either kind and
+   * the piece size is unchanged (BR3); a run that starts after her row was made does not stop her
+   * message (BR2 — the sending lane is not changed, BC6). With `RESUME_SWEEPS_ENABLED`
    * (fix-dm-engine-hardening R12, BC1) the row is the outbox: a broadcast already built gives an
    * empty last piece; once a piece has committed, the row's `audience_cursor` replaces the job's (a
    * resumed or repeated piece starts where the last commit ended and redoes nothing); the piece
    * commits `audience_cursor` and `audience_piece_at` with its recipients. Failure modes: no sending
    * port for its channel throws; an unreadable tree or a gone automation cancels the broadcast and
    * answers an empty last piece. Side effects: recipients, messages, `matched`, `skipped`,
-   * `audience_built_at`; with the flag, `audience_cursor` and `audience_piece_at`; the cancel.
+   * `audience_built_at`; with `RESUME_SWEEPS_ENABLED`, `audience_cursor` and `audience_piece_at`;
+   * the cancel. Notes: the result's `createdCount` and `skippedCount` both count the
+   * `in_automation` rows, so the lane is woken only when a waiting row was made.
    */
   async buildAudiencePiece({
     databaseHandle,
@@ -297,17 +310,31 @@ export class BroadcastRecipientService {
       afterContactId,
       limit: BROADCAST_AUDIENCE_PIECE_SIZE,
     });
+    // The skip (feat-audience BR1, AU-D10): with the flag on, a matched contact who holds an open
+    // run now is recorded `skipped` · `in_automation` with no message; the others wait as before.
+    const isSkipped = (contact: { is_in_automation: boolean }): boolean =>
+      broadcast.skip_in_automation && contact.is_in_automation;
     const recipients = await repository.insertWaiting({
       organizationId: broadcast.organization_id,
       channelAccountId: broadcast.channel_account_id,
       broadcastId: broadcast.id,
-      contactIds: contacts.map((contact) => contact.id),
+      contactIds: contacts.filter((contact) => !isSkipped(contact)).map((contact) => contact.id),
     });
-    const skippedCount = await this.saveFirstMessages({ databaseHandle, broadcast, recipients });
+    const skippedInAutomation = await repository.insertSkipped({
+      organizationId: broadcast.organization_id,
+      channelAccountId: broadcast.channel_account_id,
+      broadcastId: broadcast.id,
+      contactIds: contacts.filter(isSkipped).map((contact) => contact.id),
+      reason: 'in_automation',
+    });
+    const createdCount = recipients.length + skippedInAutomation.length;
+    const skippedCount =
+      (await this.saveFirstMessages({ databaseHandle, broadcast, recipients })) +
+      skippedInAutomation.length;
     await repository.addToBroadcastNumbers({
       organizationId: broadcast.organization_id,
       broadcastId: broadcast.id,
-      change: { matched: recipients.length, skipped: skippedCount },
+      change: { matched: createdCount, skipped: skippedCount },
     });
     const isLastPiece = contacts.length < BROADCAST_AUDIENCE_PIECE_SIZE;
     const lastContactPublicId = contacts.at(-1)?.public_id ?? startAfterContactPublicId;
@@ -325,7 +352,7 @@ export class BroadcastRecipientService {
       });
     }
     return {
-      createdCount: recipients.length,
+      createdCount,
       skippedCount,
       lastContactPublicId,
       isLastPiece,
@@ -401,8 +428,9 @@ export class BroadcastRecipientService {
    * the last 6 hours. Answers 1 when a row was made or put back, else 0.
    *
    * @remarks
-   * Algorithm: the three holds first (the owner's chat, an open-run key, a waiting recipient of
-   * hers), then the waiting broadcasts oldest first — each one's copy of the tree re-read strictly
+   * Algorithm: the three holds first (the owner's chat, an open-run key — the one definition,
+   * `contactHoldsOpenRunSql`, a wait whatever the broadcast's `skip_in_automation`, feat-audience
+   * BC3, BR4 — a waiting recipient of hers), then the waiting broadcasts oldest first — each one's copy of the tree re-read strictly
    * (one that no longer reads is passed over with a warning, feat-audience WC-8) — each matched by
    * the audience read over her one contact, until one takes her (the 24-hour gap holds the others
    * for now). Failure modes: no sending

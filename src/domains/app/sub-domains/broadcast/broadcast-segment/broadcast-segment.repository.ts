@@ -27,6 +27,7 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
+import { contactHoldsOpenRunSql } from '@/domains/app/sub-domains/contact/contact-open-run.repository.js';
 import { SEGMENT_AUDIENCE_COUNT_STATEMENT_TIMEOUT_MS } from './broadcast-segment.constants.js';
 import type { SegmentConditions } from './broadcast-segment-condition.dto.js';
 import { segments } from './broadcast-segment.schema.js';
@@ -300,8 +301,10 @@ export class BroadcastSegmentRepository {
 
   /**
    * Counts one account's audience (route 82, BC13, BC14): the contacts `where` matches — the
-   * audience SQL the condition service built (feat-audience BSC5) — and, of them, those whose chat is
-   * open now (her last direct message within 24 hours less 15 minutes), under a
+   * audience SQL the condition service built (feat-audience BSC5) — of them, those whose chat is
+   * open now (her last direct message within 24 hours less 15 minutes), and of those, the ones who
+   * hold an open automation run (feat-audience BS5 — what a `now` build with `skip_in_automation`
+   * would skip; the contact folder's one definition, `contactHoldsOpenRunSql`), under a
    * {@link SEGMENT_AUDIENCE_COUNT_STATEMENT_TIMEOUT_MS} statement timeout.
    */
   async countAudience({
@@ -320,10 +323,15 @@ export class BroadcastSegmentRepository {
       lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
       adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
     });
+    const holdsOpenRun = contactHoldsOpenRunSql({
+      organizationId: contacts.organization_id,
+      contactId: contacts.id,
+    });
     const rows = await this.db()
       .select({
         matched: sql<number>`count(*)::int`,
         can_receive_now: sql<number>`(count(*) FILTER (WHERE ${chatOpen}))::int`,
+        skipped_in_automation: sql<number>`(count(*) FILTER (WHERE ${chatOpen} AND ${holdsOpenRun}))::int`,
         counted_at: sql<string>`now()`,
       })
       .from(contacts)
@@ -333,6 +341,7 @@ export class BroadcastSegmentRepository {
     return {
       matched: row?.matched ?? 0,
       canReceiveNow: row?.can_receive_now ?? 0,
+      skippedInAutomation: row?.skipped_in_automation ?? 0,
       countedAt: row === undefined ? new Date() : new Date(row.counted_at),
     };
   }

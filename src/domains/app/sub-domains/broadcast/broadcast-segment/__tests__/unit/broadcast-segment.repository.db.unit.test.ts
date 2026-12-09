@@ -19,6 +19,7 @@ import {
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
+import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import {
   insertAutomationCommentLog,
@@ -45,7 +46,8 @@ function only(condition: SegmentCondition): SegmentConditions {
  * feat-audience split (BSC1–BSC3): the builders moved to the condition repository and the segment
  * repository counts the expression it is given — today's numbers for each of the eight segment
  * fields against seeded contacts, the always-left-out rules (opted out, paused, deleted, a broadcast
- * in the last 24 hours), the open-window count, groups, and the automation check of the tree's ids.
+ * in the last 24 hours), the open-window count and its open-run part (feat-audience BS5), groups,
+ * and the automation check of the tree's ids.
  */
 describe('BroadcastSegmentRepository audience (database)', () => {
   const databaseHandle = drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase;
@@ -138,7 +140,7 @@ describe('BroadcastSegmentRepository audience (database)', () => {
     });
   });
 
-  /** The two numbers of one tree. */
+  /** The first two numbers of one tree (the third has its own test). */
   async function count(
     conditions: SegmentConditions,
   ): Promise<{ matched: number; canReceiveNow: number }> {
@@ -157,6 +159,50 @@ describe('BroadcastSegmentRepository audience (database)', () => {
     expect(await count(only({ field: 'tags', match: 'any', values: ['vip'] }))).toEqual({
       matched: 3,
       canReceiveNow: 1,
+    });
+  });
+
+  it('skipped_in_automation: the part of can_receive_now holding an open run, read on the open keys (feat-audience BS5)', async () => {
+    const vip = only({ field: 'tags', match: 'any', values: ['vip'] });
+    const where = buildSegmentAudienceCondition({
+      organizationId,
+      channelAccountId,
+      conditions: vip,
+      references: { automationIds },
+    });
+    // Blake holds an open run but her chat is closed: in matched only, never in the third number.
+    expect(await repository.countAudience({ where })).toMatchObject({
+      matched: 3,
+      canReceiveNow: 1,
+      skippedInAutomation: 0,
+    });
+    // Cody: chat open and an open run — what a `now` build with the flag on would skip.
+    const cody = await insertContact({
+      organizationId,
+      instagramAccountId,
+      username: 'cody',
+      tags: ['vip'],
+      last_message_received_at: ago(MILLISECONDS_PER_HOUR),
+      last_direct_message_received_at: ago(MILLISECONDS_PER_HOUR),
+    });
+    await insertAutomationRun({
+      organizationId,
+      automationId: automationIds.get(automationPublicId) as number,
+      contactId: cody.id,
+    });
+    expect(await repository.countAudience({ where })).toMatchObject({
+      matched: 4,
+      canReceiveNow: 2,
+      skippedInAutomation: 1,
+    });
+    // Her run ends (its open key goes): she is no longer counted as skipped.
+    await getOperatorDatabase()
+      .delete(automation_run_open_keys)
+      .where(eq(automation_run_open_keys.contact_id, cody.id));
+    expect(await repository.countAudience({ where })).toMatchObject({
+      matched: 4,
+      canReceiveNow: 2,
+      skippedInAutomation: 0,
     });
   });
 

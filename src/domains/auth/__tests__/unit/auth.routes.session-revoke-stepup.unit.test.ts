@@ -66,14 +66,17 @@ describe('auth.routes — DELETE /me/sessions requires recent step-up (sec-A7)',
     expect(match?.[0]).toContain('requireStrongRecentStepUpPreHandler');
   });
 
-  it.each([
-    ['post', '/me/email-change/confirm', 'confirmEmailChange'],
-    ['delete', '/me/email-change', 'cancelEmailChange'],
-  ])('%s %s carries no step-up preHandler', (method, url, handlerName) => {
-    const escapedUrl = url.replace(/[/-]/g, (character) => `\\${character}`);
-    const blockPattern = new RegExp(
-      `zodApplication\\.${method}\\(\\s*'${escapedUrl}'\\s*,\\s*\\{[\\s\\S]*?\\}\\s*,\\s*controller\\.${handlerName}`,
-    );
+  it('POST /me/email-change/confirm carries no step-up preHandler', () => {
+    const blockPattern =
+      /zodApplication\.post\(\s*'\/me\/email-change\/confirm'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.confirmEmailChange/;
+    const match = blockPattern.exec(routesSource);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).not.toContain('StepUp');
+  });
+
+  it('DELETE /me/email-change carries no step-up preHandler', () => {
+    const blockPattern =
+      /zodApplication\.delete\(\s*'\/me\/email-change'\s*,\s*\{[\s\S]*?\}\s*,\s*controller\.cancelEmailChange/;
     const match = blockPattern.exec(routesSource);
     expect(match).not.toBeNull();
     expect(match?.[0]).not.toContain('StepUp');

@@ -69,6 +69,9 @@ import { SharedArray } from 'k6/data';
  * email, and sign-in consumes the first one — so reaching step-up costs a 60-second wait. That wait
  * is per VU and runs in parallel, so it costs ~60s of wall clock for the whole run rather than 60s
  * each. It is still off by default; set `STEP_UP=true` to include it and the two routes it unlocks.
+ * Creating an API key (step 26) needs a strong step-up too (change-sign-in AK1), so every journey
+ * opens one with an email code just before it — the one such wait a default run pays — and that
+ * window also covers the teardown's organization delete.
  *
  * ## The subscription is opt-in
  *
@@ -479,6 +482,26 @@ function notifyBlock(auth) {
   );
 
   return state.ok;
+}
+
+/**
+ * The strong re-sign-in creating an API key needs on this session (change-sign-in AK1), opened the
+ * way meepzo-fe opens it before any strong action. Pool users have no 2FA, so the email code is
+ * strong; the send waits out the 60 s code spacing after sign-in. Not a numbered step: the window
+ * also covers the teardown's organization delete, so the journey steps up once, not twice.
+ */
+function apiKeyStepUp(auth, email) {
+  const steppedUp = http.post(
+    `${API}/auth/step-up`,
+    JSON.stringify({ code: sendCodeAndReadEcho(email) }),
+    { headers: auth, tags: { name: 'api-key-step-up' } },
+  );
+  return steppedUp.status === 200;
+}
+
+/** Whether this session holds a strong step-up window: the API-key one, or step 50's. */
+function holdsStepUpWindow({ clusterSteppedUp, keysSteppedUp }) {
+  return keysSteppedUp || (STEP_UP && clusterSteppedUp);
 }
 
 /** 25-28 settings › integrations: API keys. */
@@ -958,9 +981,9 @@ function teardownBlock(auth, json, slug, { email, steppedUp }) {
   let session = auth;
 
   // Deleting an organization needs a recent step-up on this session. Pool users have no 2FA, so the
-  // email code is a strong one (AT15). With STEP_UP=true step 50 already opened it; otherwise this
-  // sends a code (waiting out the 60 s send spacing if sign-in just used it).
-  if (!(STEP_UP && steppedUp)) {
+  // email code is a strong one (AT15). The API-key step-up (or step 50, with STEP_UP=true) already
+  // opened it; otherwise this sends a code (waiting out the 60 s send spacing if one was just used).
+  if (!steppedUp) {
     http.post(`${API}/auth/step-up`, JSON.stringify({ code: sendCodeAndReadEcho(email) }), {
       headers: session,
       tags: { name: 'teardown-step-up' },
@@ -1155,6 +1178,7 @@ export function feFullJourney() {
     [200],
   );
 
+  const keysSteppedUp = apiKeyStepUp(auth, cred.email);
   if (!apiKeyBlock(auth, unique)) state.ok = false;
   if (!webhookBlock(auth, unique)) state.ok = false;
   if (!roleBlock(auth, unique)) state.ok = false;
@@ -1166,7 +1190,10 @@ export function feFullJourney() {
   const steppedUp = stepUpBlock(auth, cred.email);
   if (!steppedUp) state.ok = false;
 
-  if (!teardownBlock(auth, json, slug, { email: cred.email, steppedUp })) state.ok = false;
+  const sessionSteppedUp = holdsStepUpWindow({ clusterSteppedUp: steppedUp, keysSteppedUp });
+  if (!teardownBlock(auth, json, slug, { email: cred.email, steppedUp: sessionSteppedUp })) {
+    state.ok = false;
+  }
 
   journeyDuration.add(Date.now() - t0);
   journeyComplete.add(state.ok);

@@ -254,9 +254,11 @@ describe('auth audit trail — security events reach audit.logs', () => {
       organizationId: organization.id,
       roleId: role.id,
     });
+    // Minting the key needs a strong re-sign-in on this session (change-sign-in AK1).
     const token = await generateTestToken({
       userId: keyManager.public_id,
       organizationPublicId: organization.public_id,
+      stepUp: true,
     });
 
     const minted = await injectAuthenticated(application, {

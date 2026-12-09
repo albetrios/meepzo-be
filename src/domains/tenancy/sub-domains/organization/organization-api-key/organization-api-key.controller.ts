@@ -39,7 +39,8 @@ function apiKeyActionOptions(auth: AuthContext): OrganizationApiKeyActionOptions
  * list, get, create (returns the raw key once), update, delete, and rotate.
  * Wraps service calls with principal validation, public-id validation, and the
  * standard response shapers. Create/rotate require a real user principal
- * because they mint new secrets and perform scope-grant checks.
+ * because they mint new secrets and perform scope-grant checks; their routes
+ * also demand a strong re-sign-in on this session first (change-sign-in AK1).
  */
 export function createOrganizationApiKeyController(service: OrganizationApiKeyService) {
   return {
@@ -80,7 +81,8 @@ export function createOrganizationApiKeyController(service: OrganizationApiKeySe
           resource_type: 'organization_api_key',
           organizationPublicId: scope.organizationPublicId,
           severity: 'WARNING',
-          metadata: { api_key_id: result.api_key.id },
+          // Whether `scopes` was left out and the key got everything the creator may grant (AK4).
+          metadata: { api_key_id: result.api_key.id, scopes_defaulted: result.scopes_defaulted },
         },
       });
       return successResponse({

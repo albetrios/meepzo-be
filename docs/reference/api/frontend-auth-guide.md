@@ -284,6 +284,14 @@ enrolled in the last 72 hours under an email-code step-up is not settled yet: un
 code still opens a strong step-up, and the new factor's own code opens only a weak one (enough to
 enroll another factor).
 
+Minting an organization API key — `POST /tenancy/organization/api-keys` and
+`POST /tenancy/organization/api-keys/{api_key_id}/rotate` — needs a **strong** step-up too
+(`403 errors:strongStepUpRequired`, with no `reason`, otherwise). A missing `api-key:manage`
+permission answers first, as `403` with `reason: missing_permission`: do not offer a step-up for that
+one. After the step-up, retry with the same `X-Idempotency-Key` — the refused call was not recorded.
+`scopes` is optional on create: left out, the key gets every permission the person can grant right
+now. Every API-key answer returns the key's `scopes`.
+
 A **passkey** re-signs in anyone who has one, with or without 2FA, and a settled passkey is strong.
 A passkey added under an email-code step-up (or under a weak one) is not settled: for 72 hours —
 and for good on the session that added it — it opens only a weak step-up (`factor:

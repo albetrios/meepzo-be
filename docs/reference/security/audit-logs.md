@@ -83,7 +83,7 @@ Rows written before the password routes were removed may also carry `auth.passwo
 | `tenancy.notification_policy.create` | `notification_policy` | Notification policy created |
 | `tenancy.notification_policy.update` | `notification_policy` | Notification policy changed |
 | `tenancy.notification_policy.delete` | `notification_policy` | Notification policy deleted |
-| `organization.api_key.create` | `organization_api_key` | API key minted (`WARNING`) |
+| `organization.api_key.create` | `organization_api_key` | API key minted (`WARNING`; `metadata.scopes_defaulted` — `true` when `scopes` was left out and the key got everything the creator can grant) |
 | `organization.api_key.update` | `organization_api_key` | API key renamed, re-scoped or re-activated |
 | `organization.api_key.revoke` | `organization_api_key` | API key revoked (`WARNING`) |
 | `organization.api_key.rotate` | `organization_api_key` | API key secret rotated (`WARNING`) |

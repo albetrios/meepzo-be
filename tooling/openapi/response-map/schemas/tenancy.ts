@@ -232,6 +232,13 @@ export const membershipSchema = {
           nullable: true,
           description: 'Presigned read URL (or absolute provider URL); never a raw object key.',
         },
+        last_active_at: {
+          type: 'string',
+          format: 'date-time',
+          nullable: true,
+          description:
+            'When the user was last active: their last sign-in refresh, written at most once every 5 minutes. Null when never.',
+        },
       },
     },
     display_name: {
@@ -308,6 +315,7 @@ export const membershipExample = {
     first_name: 'John',
     last_name: 'Doe',
     avatar_url: 'https://cdn.example.com/avatars/john-doe.jpg',
+    last_active_at: '2026-02-10T14:15:00.000Z',
   },
   display_name: 'John Doe',
   ended_at: null,

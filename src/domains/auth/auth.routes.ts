@@ -261,7 +261,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Refresh access token',
         description:
-          'Exchanges a valid session cookie for a new short-lived access token. The session_id httpOnly cookie is sent automatically by the browser. When ALLOWED_ORIGINS is set, an Origin header must match that allowlist (403 otherwise); a request without Origin (a non-browser client) must send X-CSRF-Token matching the csrf_token cookie (403 otherwise).',
+          "Exchanges a valid session cookie for a new short-lived access token. The session_id httpOnly cookie is sent automatically by the browser. When ALLOWED_ORIGINS is set, an Origin header must match that allowlist (403 otherwise); a request without Origin (a non-browser client) must send X-CSRF-Token matching the csrf_token cookie (403 otherwise). A successful refresh also records the user's last activity (the member list's user.last_active_at), at most once every 5 minutes.",
         tags: ['Token'],
       },
     },

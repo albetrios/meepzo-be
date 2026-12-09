@@ -64,7 +64,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'List memberships',
           description:
-            "The team list — every status, with roles and the pending invite. Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
+            "The team list — every status, with roles, the pending invite and each member's last activity (user.last_active_at, null = never). Filters: q (name or email), status, role_id (main or extra role); include_ended=true adds ended members. Sort by created_at (default) or name. meta.counts_by_role lists each role that is a live member's main role with how many hold it (Owner first), whatever the filters. Requires membership:read.",
           tags: ['Membership'],
         },
       },
@@ -78,7 +78,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Get membership',
           description:
-            'One member — live or ended — with the login summary, roles and staff profile. Requires membership:read.',
+            'One member — live or ended — with the login summary (and its last_active_at), roles and staff profile. Requires membership:read.',
           tags: ['Membership'],
           params: membershipIdParamsDto,
         },

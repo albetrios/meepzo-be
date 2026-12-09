@@ -626,10 +626,10 @@ export class MembershipService {
   /**
    * Resolves user summaries, the main role's public id, the extra roles and (for
    * live `invited` rows) the pending invitation for a page of memberships, and serializes them. The
-   * internal `user_id`/`role_id` are never emitted; user summaries go through the SECURITY DEFINER
-   * resolver (auth.users is FORCE RLS and unreachable by a plain join under organization-only
-   * context), and each distinct avatar key is presigned for read. `is_owner` comes from the
-   * organization's `owner_user_id` (launch D81 (4)).
+   * internal `user_id`/`role_id` are never emitted; user summaries — with each user's
+   * `last_active_at` (D12) — go through the SECURITY DEFINER resolver (auth.users is FORCE RLS and
+   * unreachable by a plain join under organization-only context), and each distinct avatar key is
+   * presigned for read. `is_owner` comes from the organization's `owner_user_id` (launch D81 (4)).
    */
   private async serializeMemberships(options: {
     rows: MembershipRow[];
@@ -665,6 +665,7 @@ export class MembershipService {
               storedValue: row.avatar_url,
             })
           : row.avatar_url,
+        last_active_at: row.last_active_at?.toISOString() ?? null,
       });
     }
     return rows.map((row) => {
@@ -674,6 +675,7 @@ export class MembershipService {
         first_name: null,
         last_name: null,
         avatar_url: null,
+        last_active_at: null,
       };
       const mainRolePublicId = roleSummaryRows.get(row.role_id)?.public_id ?? String(row.role_id);
       const access: MembershipAccessRefs = {

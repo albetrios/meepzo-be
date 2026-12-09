@@ -45,8 +45,9 @@ One code set (launch T8): `membership:read|create|update|delete`; every `POST` t
 The Membership object (launch §2.B.6) carries the staff profile (`staff_number`, `phone`, `tone`,
 `role_ids`, `working_days`, `work_starts_at`, `work_ends_at`, `commission_percent`),
 the organization's name for the member (`display_name`, K3), `ended_at` / `end_reason` (D58) and
-the member's `user` summary (`id`, `email`, `first_name`, `last_name`, presigned `avatar_url`), so a
-members table renders without an N+1 per-row fetch. `is_owner` names the organization's owner (from
+the member's `user` summary (`id`, `email`, `first_name`, `last_name`, presigned `avatar_url`,
+`last_active_at` — the user's last sign-in refresh, written at most once per 5 minutes, null when
+never, change-billing-and-team D12), so a members table renders without an N+1 per-row fetch. `is_owner` names the organization's owner (from
 `organizations.owner_user_id`, launch D81 (4)); the organization object names them too
 (`owner_user_id`). User summaries are resolved via the
 `auth.resolve_user_summaries_by_ids` SECURITY DEFINER function (auth.users is FORCE RLS, unreachable

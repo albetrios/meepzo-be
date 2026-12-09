@@ -204,6 +204,51 @@ describe('MembershipService', () => {
     expect(result.id).toBe('mem_public');
   });
 
+  it("getByPublicId answers the user's last activity as an ISO time, null when never (D12)", async () => {
+    const lastActiveAt = new Date('2026-12-09T10:15:00.000Z');
+    vi.mocked(membershipRepository.resolveUserSummariesByInternalIds).mockResolvedValueOnce(
+      new Map([
+        [
+          membershipRow.user_id,
+          {
+            public_id: 'usr_seen',
+            email: 'seen@example.com',
+            first_name: 'Seen',
+            last_name: 'Member',
+            avatar_url: null,
+            last_active_at: lastActiveAt,
+          },
+        ],
+      ]),
+    );
+    const seen = await service.getByPublicId({
+      scope: asScope('org_public'),
+      membership_public_id: 'mem_public',
+    });
+    expect(seen.user.last_active_at).toBe(lastActiveAt.toISOString());
+
+    vi.mocked(membershipRepository.resolveUserSummariesByInternalIds).mockResolvedValueOnce(
+      new Map([
+        [
+          membershipRow.user_id,
+          {
+            public_id: 'usr_never',
+            email: 'never@example.com',
+            first_name: 'Never',
+            last_name: 'Seen',
+            avatar_url: null,
+            last_active_at: null,
+          },
+        ],
+      ]),
+    );
+    const never = await service.getByPublicId({
+      scope: asScope('org_public'),
+      membership_public_id: 'mem_public',
+    });
+    expect(never.user.last_active_at).toBeNull();
+  });
+
   it('getByPublicId throws when missing', async () => {
     vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue(null);
     await expect(

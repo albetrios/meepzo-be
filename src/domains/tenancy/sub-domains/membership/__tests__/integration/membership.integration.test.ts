@@ -46,6 +46,7 @@ import { membership_invitations } from '@/domains/tenancy/sub-domains/membership
 import { memberships } from '@/domains/tenancy/sub-domains/membership/membership.schema.js';
 import { roles } from '@/domains/tenancy/sub-domains/member-roles/member-role.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
+import { users } from '@/domains/user/user.schema.js';
 import { hashInvitationToken } from '@/domains/tenancy/sub-domains/membership/membership-invitation/membership-invitation.token.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import {
@@ -154,6 +155,52 @@ describe('Membership Sub-Domain — Integration', () => {
         [user.public_id]: true,
         [other.public_id]: false,
       });
+    });
+
+    it("shows each member's last activity on the embedded user, null when never (D12, AC-10)", async () => {
+      const { token, organization, user } = await createAuthorizedContext();
+      const other = await createTestUser();
+      const role = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [TENANCY_PERMISSIONS.ORGANIZATION_READ],
+      });
+      const otherMembership = await createMembership({
+        userId: other.id,
+        organizationId: organization.id,
+        roleId: role.id,
+      });
+      const lastActiveAt = new Date('2026-12-09T09:30:00.000Z');
+      await getOperatorDatabase()
+        .update(users)
+        .set({ last_active_at: lastActiveAt })
+        .where(eq(users.id, other.id));
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath('/tenancy/organization/memberships'),
+        token,
+      });
+      expect(response.statusCode).toBe(200);
+      const items = (
+        response.json() as { data: { user_id: string; user: { last_active_at: string | null } }[] }
+      ).data;
+      expect(
+        Object.fromEntries(items.map((item) => [item.user_id, item.user.last_active_at])),
+      ).toEqual({
+        [user.public_id]: null,
+        [other.public_id]: lastActiveAt.toISOString(),
+      });
+
+      const single = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(`/tenancy/organization/memberships/${otherMembership.public_id}`),
+        token,
+      });
+      expect(single.statusCode).toBe(200);
+      expect(
+        (single.json() as { data: { user: { last_active_at: string | null } } }).data.user
+          .last_active_at,
+      ).toBe(lastActiveAt.toISOString());
     });
 
     it('answers a bad status filter as invalid input on the field, not as paging (USERS-M5)', async () => {

@@ -107,7 +107,7 @@ You don't watch a clock. When a call returns `401` (token expired), refresh once
 | **Confirm email — click** | `POST /auth/email/confirm { token }` (public, from the `/confirm-email` page) | `200 { is_email_verified: true }` (also when a code sign-in already confirmed it). Unknown, spent or expired token: `400 email_confirm_token_invalid` — offer "send a new link". No session is made. |
 | Use | any route + `Authorization: Bearer` | `2xx` |
 | Expiry | any route | `401` → trigger refresh |
-| Refresh | `POST /auth/refresh` (cookie auto-sent) | `200` → `{ data: { access_token } }`, session cookie rotated |
+| Refresh | `POST /auth/refresh` (cookie auto-sent) | `200` → `{ data: { access_token } }`, session cookie rotated; the user's last activity (the member list's `user.last_active_at`) is recorded, at most once every 5 minutes |
 | Logout | `POST /auth/logout` + `Authorization: Bearer` | `200`, session revoked server-side, cookie cleared |
 
 If **refresh itself fails** (`401`/`403`), the session is gone (logged out elsewhere, admin-suspended,

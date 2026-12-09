@@ -71,9 +71,11 @@ export interface MembershipAccessRefs {
 
 /**
  * Embedded user summary on a membership response. Lets the frontend render a
- * members table (name, email, avatar) without an N+1 per-row user fetch. `id`
+ * members table (name, email, avatar, last seen) without an N+1 per-row user fetch. `id`
  * is the user's external public id; `avatar_url` is already presigned for read
- * (or an absolute provider URL), never a raw object key.
+ * (or an absolute provider URL), never a raw object key; `last_active_at` is the ISO time of the
+ * user's last sign-in refresh, written at most once per 5 minutes — `null` when never
+ * (change-billing-and-team D12).
  */
 export interface MembershipUserSummary {
   id: string;
@@ -81,6 +83,7 @@ export interface MembershipUserSummary {
   first_name: string | null;
   last_name: string | null;
   avatar_url: string | null;
+  last_active_at: string | null;
 }
 
 /**

@@ -43,6 +43,25 @@ import { runInsertWithPublicIdentifierRetry } from '@/shared/utils/infrastructur
 const ALLOWED_AVATAR_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 /**
+ * The shortest gap between two writes of a user's `auth.users.last_active_at`, in seconds.
+ *
+ * @remarks
+ * Rationale: `POST /auth/refresh` writes the time (change-billing-and-team D12) through
+ * {@link UserService.recordLastActive}, a guarded `UPDATE` that matches no row while the stored
+ * time is younger than this, so a burst of refreshes (several tabs, a retry) costs one row write,
+ * not one each. The member list shows the time as `user.last_active_at`; a "last seen" a few
+ * minutes coarse is enough for it. Domain-local: its only reader is this service.
+ *
+ * Consequences of change:
+ * - Decreasing → more writes to the user's row, approaching one per refresh at zero.
+ * - Increasing → "last seen" lags by up to this much more. Nothing else reads the column: no
+ *   retention sweep, sign-in rule or report filters on it.
+ *
+ * Last reviewed: 2026-12-09.
+ */
+export const LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 300;
+
+/**
  * Structural port for the organization-ownership check during user offboarding (route-audit-#2).
  *
  * @remarks
@@ -507,6 +526,29 @@ export class UserService {
     return withAppDatabaseContext({
       scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId }),
       callback: () => this.repository.rememberLastActiveOrganization(userPublicId, organizationId),
+    });
+  }
+
+  /**
+   * Records that the user is active now — the "last seen" the member list shows as
+   * `user.last_active_at` (change-billing-and-team D12).
+   *
+   * @remarks
+   * - **Algorithm:** one owner-scoped guarded update of `auth.users.last_active_at`; it matches no
+   *   row while the stored time is younger than {@link LAST_ACTIVE_WRITE_INTERVAL_SECONDS}, so a
+   *   burst of calls writes the row once.
+   * - **Failure modes:** throws on a database error; the caller (`AuthService.refreshToken`) treats
+   *   the write as best-effort and never fails a refresh on it.
+   * - **Side effects:** writes the caller's own `auth.users` row under the verified user context
+   *   (the `users_self_or_admin_access` WITH CHECK); `updated_at` is left alone.
+   * - **Notes:** returns whether the row was written (false inside the window, or for a deleted
+   *   user). Read back for members through `auth.resolve_user_summaries_by_ids`.
+   */
+  async recordLastActive({ userPublicId }: { userPublicId: string }): Promise<boolean> {
+    return withAppDatabaseContext({
+      scope: PRINCIPAL_SCOPE.VERIFIED({ userPublicId }),
+      callback: () =>
+        this.repository.recordLastActive(userPublicId, LAST_ACTIVE_WRITE_INTERVAL_SECONDS),
     });
   }
 

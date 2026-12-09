@@ -148,6 +148,16 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
       });
     });
 
+    it('accepts the hour limit 0 — "no cap" (change-automation-lifecycle AL7)', () => {
+      const changes = validateCreateAutomation({
+        name: 'Guide',
+        channel_account_id: CHANNEL_ACCOUNT_ID,
+        trigger_type: 'comment',
+        public_reply_hour_limit: 0,
+      });
+      expect(changes.public_reply_hour_limit).toBe(0);
+    });
+
     it.each([
       ['no way to start', { name: 'Guide', channel_account_id: CHANNEL_ACCOUNT_ID }],
       ['no account', { name: 'Guide', trigger_type: 'comment' }],

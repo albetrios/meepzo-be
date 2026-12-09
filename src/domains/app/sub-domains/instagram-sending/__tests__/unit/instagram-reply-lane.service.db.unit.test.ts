@@ -336,6 +336,27 @@ describe('InstagramReplyLaneRules (database)', () => {
     expect(lane.next_run_at!.getTime()).toBe(lastOn.getTime() + 20_000);
   });
 
+  it('ON with "no cap" (hour limit 0): no box — it replies at once, then only the 20-second gap paces it (AL7, AC-8)', async () => {
+    const automation = await automationWith({ isLikePerson: true, hourLimit: 0 });
+    await waitingReply({ automationId: automation.id, commentId: '17900000000000041' });
+    const replied = metaReplies('17900000000000041');
+    await harness.turn('reply');
+    expect(replied.isDone()).toBe(true);
+    expect((await readReplyState(automation.id))?.box_start ?? null).toBeNull();
+
+    nock.cleanAll();
+    await waitingReply({ automationId: automation.id, commentId: '17900000000000042' });
+    const lastOn = new Date(Date.now() - 5_000);
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET last_sent_at = ${lastOn}, next_run_at = now()
+      WHERE channel_account_id = ${account.channel_account_id} AND lane = 'reply'`;
+    const held = metaReplies('17900000000000042');
+    await harness.turn('reply');
+    expect(held.isDone()).toBe(false);
+    const lane = await readLaneRow({ organizationId: organization.id, account, lane: 'reply' });
+    expect(lane.next_run_at!.getTime()).toBe(lastOn.getTime() + 20_000);
+  });
+
   it('a failed hide is failed and changes nothing else; a hide of a gone comment is skipped (AC-17.7, plan §33.7)', async () => {
     const automation = await automationWith({ isLikePerson: false });
     await waitingReply({

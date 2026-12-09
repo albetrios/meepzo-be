@@ -223,7 +223,7 @@ export interface InstagramOutgoingMessagePickCandidate {
 
 /** An ON automation's best waiting public reply and its pacing (plan §29.3, §29.5 rule 2). */
 export interface InstagramReplyPacedCandidate extends InstagramOutgoingMessagePickCandidate {
-  /** `app.automations.public_reply_hour_limit` (empty = the default 60). */
+  /** `app.automations.public_reply_hour_limit` (empty = the default 60; `0` = "no cap", no box — AL7). */
   publicReplyHourLimit: number | null;
   /** Its reply state's `box_start`, or `null` before its first box. */
   boxStart: Date | null;

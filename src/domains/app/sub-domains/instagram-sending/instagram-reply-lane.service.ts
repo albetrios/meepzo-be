@@ -9,13 +9,17 @@ import {
   replyToInstagramComment,
 } from '@/domains/app/sub-domains/channel-connection/channel-connection-meta/meta-graph.client.js';
 import { AutomationRepository } from '@/domains/app/sub-domains/automation/automation.repository.js';
-import { AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_DEFAULT } from '@/domains/app/sub-domains/automation/automation.constants.js';
+import {
+  AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_DEFAULT,
+  AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP,
+} from '@/domains/app/sub-domains/automation/automation.constants.js';
 import type { AutomationReplyStateService } from '@/domains/app/sub-domains/automation/automation-reply-state.service.js';
 import { AutomationRunRepository } from '@/domains/app/sub-domains/automation/automation-run/automation-run.repository.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { INSTAGRAM_COMMENT_REPLY_EXPIRY_MILLISECONDS } from './instagram-outgoing-message/instagram-outgoing-message.constants.js';
 import {
   type InstagramOutgoingMessagePickCandidate,
+  type InstagramReplyPacedCandidate,
   InstagramOutgoingMessageRepository,
 } from './instagram-outgoing-message/instagram-outgoing-message.repository.js';
 import type { InstagramOutgoingMessageService } from './instagram-outgoing-message/instagram-outgoing-message.service.js';
@@ -122,6 +126,9 @@ function replySkipReasonOf({
   if (run.trigger_instagram_comment_id === null) return 'deleted_comment';
   return null;
 }
+
+/** One automation's reply box: its length and where it starts (plan §29.3). */
+type ReplyBox = { milliseconds: number; start: Date };
 
 /** A reply candidate and whether its send is paced ("Reply like a person" ON). */
 interface ReplyChoice {
@@ -295,25 +302,19 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
             : lane.last_sent_at.getTime() + REPLY_LANE_SETTINGS.gapMilliseconds;
         let best: {
           candidate: InstagramOutgoingMessagePickCandidate;
-          box: number;
-          boxStart: Date;
+          box: ReplyBox | null;
         } | null = null;
         let earliest: number | null = null;
         for (const candidate of paced) {
-          const box = replyBoxMilliseconds({
-            hourLimit: candidate.publicReplyHourLimit ?? AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_DEFAULT,
+          const { readyAt, box } = await this.pacedReadyAt({
+            scope,
+            target,
+            candidate,
+            lane,
+            now,
             isSlowed,
-          });
-          const boxStart = await this.currentBoxStart({ scope, target, candidate, box, now });
-          const readyAt = Math.max(
-            boxStart.getTime() +
-              replyBoxOffsetMilliseconds({
-                automationId: candidate.automationId,
-                boxStart,
-                boxMilliseconds: box,
-              }),
             gapEnd,
-          );
+          });
           if (readyAt > now.getTime()) {
             earliest = earliest === null ? readyAt : Math.min(earliest, readyAt);
             continue;
@@ -322,19 +323,62 @@ export class InstagramReplyLaneRules implements InstagramSendLaneRules {
             best === null ||
             (candidate.triggerOccurredAt?.getTime() ?? 0) >
               (best.candidate.triggerOccurredAt?.getTime() ?? 0);
-          if (isNewer) best = { candidate, box, boxStart };
+          if (isNewer) best = { candidate, box };
         }
         const pacedReadyAt = earliest === null ? null : new Date(earliest);
         if (best === null) return { picked: null, pacedReadyAt };
-        await this.moveBox({
-          scope,
-          target,
-          automationId: best.candidate.automationId,
-          boxStart: new Date(best.boxStart.getTime() + best.box),
-        });
+        if (best.box !== null) {
+          await this.moveBox({
+            scope,
+            target,
+            automationId: best.candidate.automationId,
+            boxStart: new Date(best.box.start.getTime() + best.box.milliseconds),
+          });
+        }
         return { picked: { candidate: best.candidate, isPaced: true }, pacedReadyAt };
       },
     });
+  }
+
+  /**
+   * When one paced reply may go (plan §29.3, AL7): its automation's box and spot in it, never before
+   * the account gap; "no cap" (hour limit `0`) has no box — the gap alone, twice as long at Meta's
+   * 80 % or at half speed, the slow-down a box gets.
+   */
+  private async pacedReadyAt({
+    scope,
+    target,
+    candidate,
+    lane,
+    now,
+    isSlowed,
+    gapEnd,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    target: InstagramSendLaneTarget;
+    candidate: InstagramReplyPacedCandidate;
+    lane: InstagramSendLaneRow;
+    now: Date;
+    isSlowed: boolean;
+    gapEnd: number;
+  }): Promise<{ readyAt: number; box: ReplyBox | null }> {
+    const hourLimit = candidate.publicReplyHourLimit ?? AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_DEFAULT;
+    if (hourLimit === AUTOMATION_PUBLIC_REPLY_HOUR_LIMIT_NO_CAP) {
+      const gap =
+        REPLY_LANE_SETTINGS.gapMilliseconds * (isSlowed ? REPLY_LANE_SETTINGS.usageSlowFactor : 1);
+      return {
+        readyAt: lane.last_sent_at === null ? 0 : lane.last_sent_at.getTime() + gap,
+        box: null,
+      };
+    }
+    const milliseconds = replyBoxMilliseconds({ hourLimit, isSlowed });
+    const start = await this.currentBoxStart({ scope, target, candidate, box: milliseconds, now });
+    const offset = replyBoxOffsetMilliseconds({
+      automationId: candidate.automationId,
+      boxStart: start,
+      boxMilliseconds: milliseconds,
+    });
+    return { readyAt: Math.max(start.getTime() + offset, gapEnd), box: { milliseconds, start } };
   }
 
   /**

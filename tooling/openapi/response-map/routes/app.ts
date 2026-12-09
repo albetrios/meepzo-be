@@ -388,6 +388,17 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     }),
     example: null,
   },
+  // The restore (change-automation-lifecycle AL3): the automation back, paused or a draft; a link
+  // name taken meanwhile answers ref_code_changed in meta.warnings.
+  'POST /api/v1/app/automations/{automation_id}/restore': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.automationSchema,
+      { ...schemas.automationExample, status: 'paused' },
+      schemas.automationWarningsMetaProperty,
+    ),
+    example: null,
+  },
   'POST /api/v1/app/automations/{automation_id}/keyword-test': {
     statusCode: 200,
     schema: wrapSuccess(schemas.automationKeywordTestSchema, schemas.automationKeywordTestExample),

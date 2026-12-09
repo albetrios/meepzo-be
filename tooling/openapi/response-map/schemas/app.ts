@@ -1558,14 +1558,14 @@ export const automationTotalsMetaProperty = {
   },
 };
 
-/** `meta.warnings` of routes 30 and 32 — never a refusal (AU13). */
+/** `meta.warnings` of routes 30, 32 and the restore — never a refusal (AU13, AL3). */
 export const automationWarningsMetaProperty = {
   warnings: {
     type: 'array',
     items: {
       type: 'object',
       properties: {
-        reason: { type: 'string', enum: ['keyword_shared', 'account_private'] },
+        reason: { type: 'string', enum: ['keyword_shared', 'account_private', 'ref_code_changed'] },
         field: { type: 'string' },
         detail: { type: 'string' },
       },

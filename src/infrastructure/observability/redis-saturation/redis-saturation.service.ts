@@ -32,6 +32,7 @@ export interface ParsedRedisMemoryInfo {
  */
 export function parseRedisMemoryInfo(info: string): ParsedRedisMemoryInfo {
   const readField = (field: string): number => {
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp — field is one of two code literals (`used_memory`, `maxmemory`), never input; linear pattern
     const match = new RegExp(`^${field}:(\\d+)`, 'm').exec(info);
     if (!match?.[1]) return 0;
     const value = Number.parseInt(match[1], 10);

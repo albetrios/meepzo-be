@@ -58,7 +58,8 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
   // Public — strict rate limits on the email-code endpoints.
   // Per-identity (per-email) throttle layered on top of the IP-only STRICT_PUBLIC_RATE_LIMIT.
   // Applied to unauthenticated credential and outbound-email endpoints so abuse cannot bypass
-  // the cap by rotating spoofed IPs (defense in depth alongside Turnstile CAPTCHA).
+  // the cap by rotating spoofed IPs (defense in depth alongside Turnstile CAPTCHA) — and to the
+  // email-change ask, whose code goes to the body's new address (D-CL1).
   // A standalone limiter, so it counts even though the route's IP limit already ran this request.
   const perEmailRateLimit = createPerEmailRateLimitPreHandler(app);
 
@@ -581,7 +582,11 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
     {
       onRequest: [app.authenticate],
       // Moving the sign-in address hands the account to a mailbox: a strong re-sign-in (K3, D-B4).
-      preHandler: [requireStrongRecentStepUpPreHandler],
+      // Then the sign-in's per-address send limit on the new address (D-CL1) — one bucket shared
+      // with POST /auth/email/send-code, so many accounts cannot mail one address a code a minute.
+      // After the re-sign-in, so a caller without one cannot spend an address's budget; before the
+      // service's own checks, so it counts every ask before any lookup (as send-code).
+      preHandler: [requireStrongRecentStepUpPreHandler, perEmailRateLimit],
       config: {
         ...STRICT_AUTHED_RATE_LIMIT.config,
         planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
@@ -589,7 +594,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Ask to change my email',
         description:
-          'Starts moving the signed-in person’s sign-in address to email (trimmed and lower-cased): a 6-digit code goes to the new address, valid for 15 minutes; confirm it with POST /auth/me/email-change/confirm. A new request ends the earlier one. Answers { email_change_requested, new_email, expires_at, resend_after_seconds } — the same answer whether or not the address already has an account (that address then gets an "already has an account" email instead of a code, and no code can confirm the change). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. Refusals carry a reason: 400 email_unchanged (the current address), 400 disposable_email, 403 email_change_not_allowed (a platform admin address cannot change), 429 email_change_resend_too_soon (+ retry_after_seconds; under 60 seconds since the last request). 503 when email delivery is not configured.',
+          'Starts moving the signed-in person’s sign-in address to email (trimmed and lower-cased): a 6-digit code goes to the new address, valid for 15 minutes; confirm it with POST /auth/me/email-change/confirm. A new request ends the earlier one. Answers { email_change_requested, new_email, expires_at, resend_after_seconds } — the same answer whether or not the address already has an account (that address then gets an "already has an account" email instead of a code, and no code can confirm the change). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA; otherwise 403. Refusals carry a reason: 400 email_unchanged (the current address), 400 disposable_email, 403 email_change_not_allowed (a platform admin address cannot change), 429 email_change_resend_too_soon (+ retry_after_seconds; under 60 seconds since the last request); a plain 429 (code rate_limited, + Retry-After) after 5 asks for one address in 15 minutes, counted together with POST /auth/email/send-code. 503 when email delivery is not configured.',
         tags: ['Auth'],
         body: EmailChangeRequestDto,
       },
@@ -607,7 +612,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Confirm my email change',
         description:
-          'Confirms the pending email change with the 6-digit code sent to the new address: the sign-in address becomes the new one, marked verified, and every open sign-in code, confirm link and change of the person ends. Answers { email, is_email_verified }. Then the old address gets a security notice, and every other session and trusted device of the person ends — this session and this browser’s trusted device (its trusted_device cookie) stay. Any of the person’s sessions can confirm; no re-sign-in is needed. A wrong code answers like POST /auth/step-up: 401 code_wrong (+ tries_left; also when nothing is pending), 401 code_expired, 401 code_used_up (5 wrong tries — ask again). 403 email_change_not_allowed when either address is a platform admin address; 409 email_change_address_taken when the address got an account since the request (the change ends).',
+          'Confirms the pending email change with the 6-digit code sent to the new address: the sign-in address becomes the new one, marked verified, and every open sign-in code, confirm link and change of the person ends. Answers { email, is_email_verified }. In the same step every other session and trusted device of the person ends — this session and this browser’s trusted device (its trusted_device cookie) stay — and then the old address gets a security notice. Any of the person’s sessions can confirm; no re-sign-in is needed. A wrong code answers like POST /auth/step-up: 401 code_wrong (+ tries_left; also when nothing is pending), 401 code_expired, 401 code_used_up (5 wrong tries — ask again); a wrong code also counts toward the new address’s sign-in day limit (shared with POST /auth/email/login, not reset by a new request): at 20 wrong tries in 24 hours, 429 code_day_limit (+ retry_after_seconds). 403 email_change_not_allowed when either address is a platform admin address; 409 email_change_address_taken when the address got an account since the request (the change ends).',
         tags: ['Auth'],
         body: EmailChangeConfirmDto,
       },

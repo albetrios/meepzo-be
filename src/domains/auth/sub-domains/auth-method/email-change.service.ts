@@ -28,6 +28,7 @@ import {
   type UserPrincipalDatabaseScope,
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { UserService } from '@/domains/user/user.service.js';
+import type { AuthSessionService } from '@/domains/auth/sub-domains/auth-session/auth-session.service.js';
 import {
   validateEmailChangeConfirm,
   validateEmailChangeRequest,
@@ -44,8 +45,10 @@ import {
   hashVerificationCode,
 } from '@/domains/auth/sub-domains/auth-method/verification-code.js';
 import {
-  classifySignedInCodeNotRedeemed,
+  assertUnderEmailCodeDayLimit,
+  classifyCodeNotRedeemed,
   codeUsedUpError,
+  emailCodeWrongTriesDayKey,
 } from '@/domains/auth/sub-domains/auth-method/email-login.service.js';
 import {
   AUTH_EVENT,
@@ -109,16 +112,26 @@ export interface EmailChangeRequested {
 }
 
 /**
- * What `POST /auth/me/email-change/confirm` answers (route 14), plus the address it replaced.
+ * What `POST /auth/me/email-change/confirm` answers (route 14), plus the address it replaced and
+ * the trusted devices it ended.
  *
  * @remarks
- * - **Notes:** `previous_email` never reaches the response — the handler sends the security notice
- *   there (EM8); `AuthSerializer.emailChanged` returns only `email` and `is_email_verified`.
+ * - **Notes:** `previous_email` and `revoked_trusted_device_ids` never reach the response — the
+ *   handler sends the security notice to the old address and audits the ended devices (EM8, EM11);
+ *   `AuthSerializer.emailChanged` returns only `email` and `is_email_verified`.
  */
 export interface EmailChanged {
   email: string;
   is_email_verified: true;
   previous_email: string;
+  revoked_trusted_device_ids: string[];
+}
+
+/** What the confirm's unit of work changed: the new address and what ending the other sessions ended. */
+interface AddressChanged {
+  email: string;
+  revoked_session_token_hashes: string[];
+  revoked_trusted_device_ids: string[];
 }
 
 /**
@@ -133,26 +146,41 @@ export interface EmailChanged {
  *   address; for a taken one (any live account, an unverified placeholder included) or a
  *   global-admin one, the HMAC of a random 32-byte value no code can match, plus the "already has an
  *   account" mail when an account is there. Every case runs the same steps, returns the same body
- *   and is held to the 300 ms floor. `confirm` — count the try on the person's own counter, then in
- *   one unit of work consume the code, re-check both addresses against the admin list and the new
- *   one against live accounts, set `email`, `email_hash` and `is_email_verified`, and end every
- *   open code, link and change of the person. `cancel` — end the pending change and clear the tries.
+ *   and is held to the 300 ms floor. `confirm` — in one unit of work: read the pending change; at
+ *   its address's sign-in day limit refuse; count the try on the person's own counter; consume the
+ *   code (a wrong try also counts on the pending address's day counter, D-CL1); re-check both
+ *   addresses against the admin list and the new one against live accounts; set `email`,
+ *   `email_hash` and `is_email_verified`; end every open code, link and change of the person; end
+ *   every other session and trusted device (D-CL2). After the commit: purge the ended sessions'
+ *   cached bearer checks and clear the try and day counters. `cancel` — end the pending change and
+ *   clear the tries.
  * - **Failure modes:** `request`: `400 email_unchanged` / `disposable_email`, `403
  *   email_change_not_allowed`, `429 email_change_resend_too_soon` + `retry_after_seconds`, `503`
  *   when mail is off (nothing kept). `confirm`: `401 code_wrong` + `tries_left` (also nothing
- *   pending, or a taken / admin address), `401 code_expired`, `401 code_used_up`, `403
- *   email_change_not_allowed`, `409 email_change_address_taken` (an account got the address since —
- *   the change ends; a same-instant race on `idx_users_email_unique` answers the same).
- * - **Side effects:** writes `auth.verification_tokens`, the person's `auth.users` row and one
- *   `mail_outbox` row (dispatched after the commit); counts tries in Redis. Mints no session — the
- *   handler then mails the old address and ends every other session and trusted device (EM8).
+ *   pending, or a taken / admin address), `401 code_expired`, `401 code_used_up`, `429
+ *   code_day_limit` + `retry_after_seconds` (20 wrong tries a day on the pending address, shared
+ *   with the sign-in), `403 email_change_not_allowed`, `409 email_change_address_taken` (an account
+ *   got the address since — the change ends; a same-instant race on `idx_users_email_unique`
+ *   answers the same). Any failure inside the unit of work — ending the sessions included — rolls
+ *   the address change back, so the same code works on a retry.
+ * - **Side effects:** writes `auth.verification_tokens`, the person's `auth.users` row, one
+ *   `mail_outbox` row (dispatched after the commit), and on confirm `auth.sessions` and
+ *   `auth.trusted_devices`; counts tries in Redis; purges the session-token cache after the commit.
+ *   Mints no session — the handler then mails the old address and audits (EM8, EM11).
  * - **Notes:** K6 — no answer reveals whether another account holds an address or whether it is on
- *   the admin list; the raw code leaves only through the event payload and the email.
+ *   the admin list: a taken or admin address counts its wrong tries on its day counter exactly as a
+ *   free one; nothing pending counts on no address. The raw code leaves only through the event
+ *   payload and the email.
  */
 export class EmailChangeService {
   constructor(
     private readonly userService: UserService,
     private readonly verificationTokenRepository: VerificationTokenRepository,
+    /** Ends every other session and trusted device inside the confirm's unit of work (EM7, D-CL2). */
+    private readonly authSessionService: Pick<
+      AuthSessionService,
+      'endOtherSessionsAndTrustedDevices' | 'purgeSessionTokenCaches'
+    >,
     private readonly redis: Redis = redisConnection,
   ) {}
 
@@ -212,7 +240,8 @@ export class EmailChangeService {
       },
     });
 
-    await this.clearAttemptCounter(user.public_id);
+    // A new request restores the confirm's tries; the address's day counter stays (D-CL1).
+    await this.clearCounters([emailChangeAttemptKey(user.public_id)]);
     await enforceMinimumDuration({ startedAtMillis });
     return {
       email_change_requested: true,
@@ -222,58 +251,33 @@ export class EmailChangeService {
     };
   }
 
-  /** Route 14: confirm with the code; the address changes (EM6, EM7). */
+  /**
+   * Route 14: confirm with the code; the address changes and every other session and trusted
+   * device ends, in one unit of work (EM6–EM8).
+   */
   async confirm({
     scope,
     body,
+    currentAccessToken,
+    keepTrustedDeviceToken,
   }: {
     scope: UserPrincipalDatabaseScope;
     body: unknown;
+    /** This request's bearer token: its session stays (EM8). */
+    currentAccessToken: string;
+    /** This browser's `trusted_device` cookie: its device stays (EM1, EM8). */
+    keepTrustedDeviceToken?: string | undefined;
   }): Promise<EmailChanged> {
     const { code } = validateEmailChangeConfirm(body);
     const user = await this.userService.requireUserRecordByPublicId(scope.userPublicId);
     if (isGlobalAdminEmail(user.email)) throw emailChangeNotAllowedError();
-    const attemptKey = emailChangeAttemptKey(user.public_id);
-    const attempts = await incrementWithExpiryOnFirst({
-      redis: this.redis,
-      key: attemptKey,
-      ttlSeconds: VERIFICATION_CODE_TTL_MINUTES * 60,
-    });
-    if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) throw codeUsedUpError();
 
-    let newEmail: string | null;
+    let changed: AddressChanged | null;
     try {
-      newEmail = await withAppDatabaseContext({
+      changed = await withAppDatabaseContext({
         scope,
-        callback: async () => {
-          const record = await this.verificationTokenRepository.consumeOtpForUser(
-            user.id,
-            EMAIL_CHANGE_TOKEN_TYPE,
-            hashVerificationCode({ tokenType: EMAIL_CHANGE_TOKEN_TYPE, userId: user.id, code }),
-          );
-          if (!record) {
-            throw await classifySignedInCodeNotRedeemed({
-              verificationTokenRepository: this.verificationTokenRepository,
-              userId: user.id,
-              tokenType: EMAIL_CHANGE_TOKEN_TYPE,
-              attempts,
-            });
-          }
-          if (isGlobalAdminEmail(record.email)) throw emailChangeNotAllowedError();
-          const holder = await this.userService.findByEmail(record.email);
-          if (holder !== null && !holder.deleted_at) {
-            // The right code proves the mailbox, so the 409 leaks nothing (K6); the change ends.
-            await this.verificationTokenRepository.invalidateAllForUser(
-              user.id,
-              EMAIL_CHANGE_TOKEN_TYPE,
-            );
-            return null;
-          }
-          await this.userService.updateEmail({ public_id: user.public_id, email: record.email });
-          // Every open sign-in code, confirm link and change was sent before the move: end them.
-          await this.verificationTokenRepository.invalidateAllByUser(user.id);
-          return record.email;
-        },
+        callback: () =>
+          this.changeAddress({ user, code, currentAccessToken, keepTrustedDeviceToken }),
       });
     } catch (error) {
       if (!isPostgresUniqueViolation(error)) throw error;
@@ -283,12 +287,95 @@ export class EmailChangeService {
         callback: () =>
           this.verificationTokenRepository.invalidateAllForUser(user.id, EMAIL_CHANGE_TOKEN_TYPE),
       });
-      newEmail = null;
+      changed = null;
     }
 
-    await this.clearAttemptCounter(user.public_id);
-    if (newEmail === null) throw emailChangeAddressTakenError();
-    return { email: newEmail, is_email_verified: true, previous_email: user.email };
+    if (changed === null) {
+      await this.clearCounters([emailChangeAttemptKey(user.public_id)]);
+      throw emailChangeAddressTakenError();
+    }
+    // After the commit, best effort: the ended sessions' bearer checks leave the cache (EM7), and
+    // the try counter and the new address's day counter clear — as a sign-in success clears its own.
+    await this.authSessionService.purgeSessionTokenCaches(changed.revoked_session_token_hashes);
+    await this.clearCounters([
+      emailChangeAttemptKey(user.public_id),
+      emailCodeWrongTriesDayKey(changed.email),
+    ]);
+    return {
+      email: changed.email,
+      is_email_verified: true,
+      previous_email: user.email,
+      revoked_trusted_device_ids: changed.revoked_trusted_device_ids,
+    };
+  }
+
+  /**
+   * The confirm's unit of work (EM7) — runs inside the caller's `withAppDatabaseContext`, so any
+   * throw rolls every write back. Answers `null` when the right code met an address that got an
+   * account since (the change ends; the caller answers 409).
+   */
+  private async changeAddress({
+    user,
+    code,
+    currentAccessToken,
+    keepTrustedDeviceToken,
+  }: {
+    user: { id: number; public_id: string };
+    code: string;
+    currentAccessToken: string;
+    keepTrustedDeviceToken: string | undefined;
+  }): Promise<AddressChanged | null> {
+    // D-CL1: a wrong try also counts on the pending address's day counter — the sign-in's, which a
+    // new request does not clear. Nothing pending (never asked, cancelled, ended) has no address.
+    const pending = await this.verificationTokenRepository.findNewestForUser(
+      user.id,
+      EMAIL_CHANGE_TOKEN_TYPE,
+    );
+    const wrongTryDayCounter =
+      pending !== null && pending.used_at === null
+        ? { redis: this.redis, email: pending.email }
+        : undefined;
+    if (wrongTryDayCounter !== undefined) await assertUnderEmailCodeDayLimit(wrongTryDayCounter);
+    const attempts = await incrementWithExpiryOnFirst({
+      redis: this.redis,
+      key: emailChangeAttemptKey(user.public_id),
+      ttlSeconds: VERIFICATION_CODE_TTL_MINUTES * 60,
+    });
+    if (attempts > VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS) throw codeUsedUpError();
+
+    const record = await this.verificationTokenRepository.consumeOtpForUser(
+      user.id,
+      EMAIL_CHANGE_TOKEN_TYPE,
+      hashVerificationCode({ tokenType: EMAIL_CHANGE_TOKEN_TYPE, userId: user.id, code }),
+    );
+    if (!record) {
+      throw await classifyCodeNotRedeemed({
+        verificationTokenRepository: this.verificationTokenRepository,
+        userId: user.id,
+        tokenType: EMAIL_CHANGE_TOKEN_TYPE,
+        attempts,
+        wrongTryDayCounter,
+      });
+    }
+    if (isGlobalAdminEmail(record.email)) throw emailChangeNotAllowedError();
+    const holder = await this.userService.findByEmail(record.email);
+    if (holder !== null && !holder.deleted_at) {
+      // The right code proves the mailbox, so the 409 leaks nothing (K6); the change ends.
+      await this.verificationTokenRepository.invalidateAllForUser(user.id, EMAIL_CHANGE_TOKEN_TYPE);
+      return null;
+    }
+    await this.userService.updateEmail({ public_id: user.public_id, email: record.email });
+    // Every open sign-in code, confirm link and change was sent before the move: end them.
+    await this.verificationTokenRepository.invalidateAllByUser(user.id);
+    // D-CL2: every other session and trusted device ends in this transaction (EM8 (2)); a failure
+    // rolls the move back, so the same code works on a retry. This session and this browser's
+    // device stay; no second "signed out" mail.
+    const ended = await this.authSessionService.endOtherSessionsAndTrustedDevices({
+      owner: { id: user.id, public_id: user.public_id },
+      currentAccessToken,
+      keepTrustedDeviceToken,
+    });
+    return { email: record.email, ...ended };
   }
 
   /**
@@ -307,7 +394,7 @@ export class EmailChangeService {
         );
       },
     });
-    await this.clearAttemptCounter(scope.userPublicId);
+    await this.clearCounters([emailChangeAttemptKey(scope.userPublicId)]);
     return { ended: endedCount > 0 };
   }
 
@@ -377,12 +464,13 @@ export class EmailChangeService {
   }
 
   /**
-   * Best-effort reset of the confirm's try counter: the database write already committed and the
-   * key carries its own lifetime, so a Redis blip is logged, never thrown.
+   * Best-effort reset of counters (the confirm's try counter, the new address's day counter): the
+   * database write already committed and each key carries its own lifetime, so a Redis blip is
+   * logged, never thrown.
    */
-  private async clearAttemptCounter(userPublicId: string): Promise<void> {
+  private async clearCounters(keys: readonly string[]): Promise<void> {
     try {
-      await this.redis.del(emailChangeAttemptKey(userPublicId));
+      await this.redis.del(...keys);
     } catch (error) {
       logger.warn({ err: error }, 'email_change.attempt_reset_unavailable');
     }

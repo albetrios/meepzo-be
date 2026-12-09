@@ -109,6 +109,7 @@ export function createAuthContainer({
   const emailChangeService = new EmailChangeService(
     userService,
     verificationTokenRepository,
+    authSessionService,
     redisConnection,
   );
   const webauthnCredentialRepository = new WebauthnCredentialRepository();

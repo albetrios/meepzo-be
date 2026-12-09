@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Redis } from 'ioredis';
 import {
@@ -86,6 +87,20 @@ const scope = { userPublicId: person.public_id } as unknown as UserPrincipalData
 
 const attemptKey = `auth:email_change_attempts:${person.public_id}`;
 
+/** The sign-in's wrong-code day counter of `email` — the key the email-change confirm shares (D-CL1). */
+function dayKey(email: string): string {
+  return `auth:email_code_wrong_tries_day:${createHash('sha256').update(email).digest('hex')}`;
+}
+
+/** This request's bearer token and this browser's trusted-device cookie — both stay (EM8). */
+const thisBrowser = {
+  currentAccessToken: 'this-access-token',
+  keepTrustedDeviceToken: 'this-device',
+};
+
+/** Whether the code under test is inside a `withAppDatabaseContext` callback right now. */
+let insideUnitOfWork = false;
+
 function buildService() {
   const userService = {
     requireUserRecordByPublicId: vi.fn().mockResolvedValue({ ...person }),
@@ -105,18 +120,44 @@ function buildService() {
   };
   let attempts = 0;
   const redis = {
-    eval: vi.fn(async () => {
+    // The try counters (`incrementWithExpiryOnFirst`): the person's try count, whatever the key.
+    eval: vi.fn(async (..._args: unknown[]) => {
       attempts += 1;
       return attempts;
     }),
+    // The day counter's read (`assertUnderEmailCodeDayLimit`): no wrong tries today.
+    get: vi.fn().mockResolvedValue(null),
+    ttl: vi.fn().mockResolvedValue(3_600),
     del: vi.fn().mockResolvedValue(1),
+  };
+  const sessionCalls: { endedInsideUnitOfWork: boolean[]; purgedInsideUnitOfWork: boolean[] } = {
+    endedInsideUnitOfWork: [],
+    purgedInsideUnitOfWork: [],
+  };
+  const authSessionService = {
+    endOtherSessionsAndTrustedDevices: vi.fn(async () => {
+      sessionCalls.endedInsideUnitOfWork.push(insideUnitOfWork);
+      return {
+        revoked_session_token_hashes: ['other-session-hash'],
+        revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
+      };
+    }),
+    purgeSessionTokenCaches: vi.fn(async () => {
+      sessionCalls.purgedInsideUnitOfWork.push(insideUnitOfWork);
+    }),
   };
   const service = new EmailChangeService(
     userService as unknown as UserService,
     repository as unknown as VerificationTokenRepository,
+    authSessionService,
     redis as unknown as Redis,
   );
-  return { service, userService, repository, redis };
+  return { service, userService, repository, redis, authSessionService, sessionCalls };
+}
+
+/** The keys the try counters counted on, in order. */
+function countedKeys(redis: ReturnType<typeof buildService>['redis']): unknown[] {
+  return redis.eval.mock.calls.map((call) => call[2]);
 }
 
 /** The code event the request emitted, if any. */
@@ -130,6 +171,15 @@ beforeEach(() => {
   vi.mocked(eventBus.emitStrict).mockClear();
   vi.mocked(enforceMinimumDuration).mockClear();
   vi.mocked(withAppDatabaseContext).mockClear();
+  // Mark the callback's run, so a test can tell what ran inside the unit of work.
+  vi.mocked(withAppDatabaseContext).mockImplementation((async ({ callback }) => {
+    insideUnitOfWork = true;
+    try {
+      return await callback({} as never);
+    } finally {
+      insideUnitOfWork = false;
+    }
+  }) as typeof withAppDatabaseContext);
   vi.mocked(isMailConfigured).mockReturnValue(true);
 });
 
@@ -170,8 +220,10 @@ describe('EmailChangeService.request (route 13, EM2–EM5)', () => {
     expect(tokenHash).toBe(
       hashVerificationCode({ tokenType: 'EMAIL_CHANGE', userId: person.id, code }),
     );
-    // A new request restores the confirm's tries; the answer is held to the 300 ms floor.
+    // A new request restores the confirm's tries but not the new address's day counter (D-CL1);
+    // the answer is held to the 300 ms floor.
     expect(redis.del).toHaveBeenCalledWith(attemptKey);
+    expect(redis.del.mock.calls.flat()).not.toContain(dayKey('new.person@example.com'));
     expect(enforceMinimumDuration).toHaveBeenCalledOnce();
   });
 
@@ -295,16 +347,17 @@ describe('EmailChangeService.request (route 13, EM2–EM5)', () => {
 describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
   const pending = { user_id: person.id, email: 'new@example.com' };
 
-  it('the right code moves the address, ends every open token and clears the tries', async () => {
+  it('the right code moves the address, ends every open token and clears the try and day counters', async () => {
     const { service, userService, repository, redis } = buildService();
     repository.consumeOtpForUser.mockResolvedValue(pending);
 
-    const result = await service.confirm({ scope, body: { code: '123456' } });
+    const result = await service.confirm({ scope, body: { code: '123456' }, ...thisBrowser });
 
     expect(result).toEqual({
       email: 'new@example.com',
       is_email_verified: true,
       previous_email: person.email,
+      revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
     });
     expect(repository.consumeOtpForUser).toHaveBeenCalledWith(
       person.id,
@@ -316,13 +369,113 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
       email: 'new@example.com',
     });
     expect(repository.invalidateAllByUser).toHaveBeenCalledWith(person.id);
-    expect(redis.del).toHaveBeenCalledWith(attemptKey);
+    // Cleared on success, as a sign-in success clears its own (D-CL1).
+    expect(redis.del).toHaveBeenCalledWith(attemptKey, dayKey('new@example.com'));
+  });
+
+  it('ends every other session and trusted device INSIDE the unit of work; the cache purge follows the commit (D-CL2)', async () => {
+    const { service, repository, authSessionService, sessionCalls } = buildService();
+    repository.consumeOtpForUser.mockResolvedValue(pending);
+
+    await service.confirm({ scope, body: { code: '123456' }, ...thisBrowser });
+
+    expect(authSessionService.endOtherSessionsAndTrustedDevices).toHaveBeenCalledWith({
+      owner: { id: person.id, public_id: person.public_id },
+      currentAccessToken: 'this-access-token',
+      keepTrustedDeviceToken: 'this-device',
+    });
+    expect(sessionCalls.endedInsideUnitOfWork).toEqual([true]);
+    expect(authSessionService.purgeSessionTokenCaches).toHaveBeenCalledWith(['other-session-hash']);
+    expect(sessionCalls.purgedInsideUnitOfWork).toEqual([false]);
+    expect(withAppDatabaseContext).toHaveBeenCalledOnce();
+  });
+
+  it('a failure ending the sessions fails the confirm from inside the unit of work: no purge, the tries stay', async () => {
+    const { service, repository, authSessionService, redis } = buildService();
+    repository.consumeOtpForUser.mockResolvedValue(pending);
+    authSessionService.endOtherSessionsAndTrustedDevices.mockRejectedValueOnce(
+      new Error('database unavailable'),
+    );
+
+    await expect(
+      service.confirm({ scope, body: { code: '123456' }, ...thisBrowser }),
+    ).rejects.toThrow('database unavailable');
+    expect(authSessionService.purgeSessionTokenCaches).not.toHaveBeenCalled();
+    expect(redis.del).not.toHaveBeenCalled();
+  });
+
+  it("a wrong try against a pending change also counts on the new address's sign-in day counter (D-CL1)", async () => {
+    const { service, repository, redis } = buildService();
+    repository.findNewestForUser.mockResolvedValue({
+      email: 'new@example.com',
+      created_at: new Date(),
+      expires_at: new Date(Date.now() + 600_000),
+      used_at: null,
+    });
+
+    await expect(
+      service.confirm({ scope, body: { code: '000000' }, ...thisBrowser }),
+    ).rejects.toMatchObject({ reason: 'code_wrong' });
+    expect(countedKeys(redis)).toEqual([attemptKey, dayKey('new@example.com')]);
+    expect(redis.get).toHaveBeenCalledWith(dayKey('new@example.com'));
+  });
+
+  it('nothing pending, or a used or expired change, counts on no day counter', async () => {
+    for (const newest of [
+      null,
+      {
+        email: 'new@example.com',
+        created_at: new Date(),
+        expires_at: new Date(Date.now() + 600_000),
+        used_at: new Date(),
+      },
+      {
+        email: 'new@example.com',
+        created_at: new Date(),
+        expires_at: new Date(Date.now() - 1_000),
+        used_at: null,
+      },
+    ]) {
+      const { service, repository, redis } = buildService();
+      repository.findNewestForUser.mockResolvedValue(newest);
+      await expect(
+        service.confirm({ scope, body: { code: '000000' }, ...thisBrowser }),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(countedKeys(redis)).toEqual([attemptKey]);
+    }
+  });
+
+  it('at 20 wrong tries a day on the pending address: 429 code_day_limit with the wait, as the sign-in — before the try is counted, even with the right code', async () => {
+    const { service, repository, userService, redis } = buildService();
+    repository.findNewestForUser.mockResolvedValue({
+      email: 'new@example.com',
+      created_at: new Date(),
+      expires_at: new Date(Date.now() + 600_000),
+      used_at: null,
+    });
+    repository.consumeOtpForUser.mockResolvedValue(pending);
+    redis.get.mockResolvedValue('20');
+    redis.ttl.mockResolvedValue(3_600);
+
+    const error = await service
+      .confirm({ scope, body: { code: '123456' }, ...thisBrowser })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RateLimitedError);
+    expect(error).toMatchObject({
+      statusCode: 429,
+      reason: 'code_day_limit',
+      retryAfterSeconds: 3_600,
+      fields: { retry_after_seconds: 3_600 },
+    });
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(repository.consumeOtpForUser).not.toHaveBeenCalled();
+    expect(userService.updateEmail).not.toHaveBeenCalled();
   });
 
   it('a wrong code (or nothing pending) is 401 code_wrong with the tries left', async () => {
     const { service, repository, userService } = buildService();
     const error = await service
-      .confirm({ scope, body: { code: '000000' } })
+      .confirm({ scope, body: { code: '000000' }, ...thisBrowser })
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(UnauthorizedError);
     expect(error).toMatchObject({ reason: 'code_wrong' });
@@ -334,11 +487,14 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
   it('401 code_expired when the pending change is unused and past its 15 minutes', async () => {
     const { service, repository } = buildService();
     repository.findNewestForUser.mockResolvedValue({
+      email: 'new@example.com',
       created_at: new Date(Date.now() - 20 * 60_000),
       expires_at: new Date(Date.now() - 5 * 60_000),
       used_at: null,
     });
-    await expect(service.confirm({ scope, body: { code: '000000' } })).rejects.toMatchObject({
+    await expect(
+      service.confirm({ scope, body: { code: '000000' }, ...thisBrowser }),
+    ).rejects.toMatchObject({
       reason: 'code_expired',
     });
   });
@@ -346,16 +502,22 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
   it('the 5th wrong try is code_used_up, and the 6th is refused before the code is checked', async () => {
     const { service, repository } = buildService();
     for (let attempt = 1; attempt <= 4; attempt += 1) {
-      await expect(service.confirm({ scope, body: { code: '000000' } })).rejects.toMatchObject({
+      await expect(
+        service.confirm({ scope, body: { code: '000000' }, ...thisBrowser }),
+      ).rejects.toMatchObject({
         reason: 'code_wrong',
       });
     }
-    await expect(service.confirm({ scope, body: { code: '000000' } })).rejects.toMatchObject({
+    await expect(
+      service.confirm({ scope, body: { code: '000000' }, ...thisBrowser }),
+    ).rejects.toMatchObject({
       reason: 'code_used_up',
     });
     repository.consumeOtpForUser.mockClear();
     repository.consumeOtpForUser.mockResolvedValue(pending);
-    await expect(service.confirm({ scope, body: { code: '123456' } })).rejects.toMatchObject({
+    await expect(
+      service.confirm({ scope, body: { code: '123456' }, ...thisBrowser }),
+    ).rejects.toMatchObject({
       reason: 'code_used_up',
     });
     expect(repository.consumeOtpForUser).not.toHaveBeenCalled();
@@ -367,7 +529,7 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
     userService.findByEmail.mockResolvedValue({ ...person, id: 99, email: pending.email });
 
     const error = await service
-      .confirm({ scope, body: { code: '123456' } })
+      .confirm({ scope, body: { code: '123456' }, ...thisBrowser })
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ConflictError);
     expect(error).toMatchObject({ reason: 'email_change_address_taken' });
@@ -382,7 +544,9 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
       Object.assign(new Error('duplicate key value'), { code: '23505' }),
     );
 
-    await expect(service.confirm({ scope, body: { code: '123456' } })).rejects.toMatchObject({
+    await expect(
+      service.confirm({ scope, body: { code: '123456' }, ...thisBrowser }),
+    ).rejects.toMatchObject({
       reason: 'email_change_address_taken',
     });
     // The failed unit of work rolled back; a second one ends the change.
@@ -397,7 +561,7 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
       email: 'ops@example.com',
     });
     await expect(
-      fromAdmin.service.confirm({ scope, body: { code: '123456' } }),
+      fromAdmin.service.confirm({ scope, body: { code: '123456' }, ...thisBrowser }),
     ).rejects.toMatchObject({ reason: 'email_change_not_allowed' });
     expect(fromAdmin.redis.eval).not.toHaveBeenCalled();
 
@@ -407,16 +571,16 @@ describe('EmailChangeService.confirm (route 14, EM6–EM7)', () => {
       email: 'ops@example.com',
     });
     await expect(
-      toAdmin.service.confirm({ scope, body: { code: '123456' } }),
+      toAdmin.service.confirm({ scope, body: { code: '123456' }, ...thisBrowser }),
     ).rejects.toMatchObject({ reason: 'email_change_not_allowed' });
     expect(toAdmin.userService.updateEmail).not.toHaveBeenCalled();
   });
 
   it('400 for a code that is not six digits', async () => {
     const { service, redis } = buildService();
-    await expect(service.confirm({ scope, body: { code: '12ab' } })).rejects.toBeInstanceOf(
-      ValidationError,
-    );
+    await expect(
+      service.confirm({ scope, body: { code: '12ab' }, ...thisBrowser }),
+    ).rejects.toBeInstanceOf(ValidationError);
     expect(redis.eval).not.toHaveBeenCalled();
   });
 });

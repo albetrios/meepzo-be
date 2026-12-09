@@ -106,6 +106,19 @@ export function emailCodeSendCooldownKey(email: string): string {
 }
 
 /**
+ * The Redis key of the per-email wrong-code day counter ({@link EMAIL_CODE_WRONG_TRIES_PER_DAY}) —
+ * one counter per address, shared by the public sign-in and the email-change confirm.
+ *
+ * @remarks
+ * - **Notes:** keyed by the normalised email's SHA-256, never the address. Exported for the
+ *   email-change confirm (change-sign-in EM5, D-CL1), which counts its wrong tries on the new
+ *   address's counter and clears it on success, as the sign-in does.
+ */
+export function emailCodeWrongTriesDayKey(email: string): string {
+  return `${EMAIL_CODE_WRONG_TRIES_DAY_KEY_PREFIX}${hashEmailForKey(email)}`;
+}
+
+/**
  * The stable `error.reason` values of the email-code routes (AT2, routes-final § 10.A.9).
  *
  * @remarks
@@ -144,7 +157,7 @@ class EmailCodeNotRedeemed extends Error {}
  *
  * @remarks
  * - **Notes:** exported for the email-change confirm (change-sign-in EM6), which refuses a 6th try
- *   exactly like the step-up does, before any database work.
+ *   exactly like the step-up does, before the code is checked.
  */
 export function codeUsedUpError(): UnauthorizedError {
   return new UnauthorizedError('errors:emailCodeUsedUp').withReason(
@@ -152,29 +165,110 @@ export function codeUsedUpError(): UnauthorizedError {
   );
 }
 
+/** The address whose wrong-code day counter a wrong try counts on, and the Redis that holds it. */
+interface WrongTryDayCounter {
+  redis: Redis;
+  email: string;
+}
+
 /**
- * The refusal for a six-digit code a signed-in person sent that the consume did not redeem — one
- * helper for the step-up (`POST /auth/step-up`) and the email-change confirm (change-sign-in EM6).
+ * Refuses with `429 code_day_limit` (+ `retry_after_seconds`, `Retry-After`) once `email` has
+ * {@link EMAIL_CODE_WRONG_TRIES_PER_DAY} wrong tries in the day window — the one day limit of the
+ * public sign-in (AT8) and the email-change confirm (change-sign-in EM6, D-CL1).
+ *
+ * @remarks
+ * - **Algorithm:** reads the counter at {@link emailCodeWrongTriesDayKey}; at the limit, the wait
+ *   is the key's remaining lifetime (the whole window when Redis cannot tell).
+ * - **Failure modes:** throws `RateLimitedError` (`errors:emailCodeDayLimit`, reason
+ *   `code_day_limit`) at the limit; fails open on a Redis error — the per-code cap and the route
+ *   rate limits still bound guessing.
+ * - **Side effects:** Redis reads only; never counts.
+ * - **Notes:** keyed by the email's hash, so it answers the same for a known and an unknown email.
+ */
+export async function assertUnderEmailCodeDayLimit({
+  redis,
+  email,
+}: WrongTryDayCounter): Promise<void> {
+  const dayKey = emailCodeWrongTriesDayKey(email);
+  let wrongTries: number;
+  try {
+    wrongTries = Number((await redis.get(dayKey)) ?? 0);
+  } catch (error) {
+    logger.warn({ err: error }, 'email_login.day_limit_unavailable');
+    return;
+  }
+  if (wrongTries < EMAIL_CODE_WRONG_TRIES_PER_DAY) return;
+  const retryAfterSeconds = await remainingSeconds({
+    redis,
+    key: dayKey,
+    fallbackSeconds: EMAIL_CODE_WRONG_TRIES_DAY_SECONDS,
+  });
+  throw new RateLimitedError('errors:emailCodeDayLimit')
+    .withReason(EMAIL_CODE_FAILURE_REASON.CODE_DAY_LIMIT)
+    .withRetryAfter(retryAfterSeconds)
+    .withFields({ retry_after_seconds: retryAfterSeconds });
+}
+
+/**
+ * Counts one wrong try (on the email's day counter when one is given, best effort) and builds its
+ * refusal: `code_used_up` on the budget's last try, else `code_wrong` with the tries left.
+ */
+async function wrongTryRefusal({
+  attempts,
+  wrongTryDayCounter,
+}: {
+  attempts: number;
+  wrongTryDayCounter: WrongTryDayCounter | undefined;
+}): Promise<Error> {
+  if (wrongTryDayCounter !== undefined) {
+    try {
+      await incrementWithExpiryOnFirst({
+        redis: wrongTryDayCounter.redis,
+        key: emailCodeWrongTriesDayKey(wrongTryDayCounter.email),
+        ttlSeconds: EMAIL_CODE_WRONG_TRIES_DAY_SECONDS,
+      });
+    } catch (error) {
+      logger.warn({ err: error }, 'email_login.day_limit_record_unavailable');
+    }
+  }
+  const triesLeft = VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS - attempts;
+  if (triesLeft <= 0) return codeUsedUpError();
+  return new UnauthorizedError('errors:emailCodeWrong')
+    .withReason(EMAIL_CODE_FAILURE_REASON.CODE_WRONG)
+    .withFields({ tries_left: triesLeft });
+}
+
+/**
+ * The refusal for a six-digit emailed code the consume did not redeem — one helper for the public
+ * sign-in (`POST /auth/email/login`), the step-up (`POST /auth/step-up`) and the email-change
+ * confirm (change-sign-in EM6).
  *
  * @remarks
  * - **Algorithm:** reads the person's newest token of `tokenType`: unused and past `expires_at` →
- *   `401 code_expired`; else `401 code_used_up` on the budget's last try; else `401 code_wrong`
- *   with `tries_left` (the budget minus `attempts`, the tries already counted).
- * - **Failure modes:** returns the error, never throws it; a database error on the read propagates.
- * - **Side effects:** one read of `auth.verification_tokens` (the caller's database context).
- * - **Notes:** no day counter — that limit is the public sign-in's. "Nothing pending" (never asked,
- *   cancelled, or an email-change token no code can match) answers `code_wrong` like a wrong code.
+ *   `401 code_expired` (not a wrong try — the code is dead either way); else a wrong try: counted on
+ *   `wrongTryDayCounter`'s address when given, then `401 code_used_up` on the budget's last try, else
+ *   `401 code_wrong` with `tries_left` (the budget minus `attempts`, the tries already counted).
+ * - **Failure modes:** returns the error, never throws it; a database error on the read propagates;
+ *   a Redis error on the day count is logged and skipped.
+ * - **Side effects:** one read of `auth.verification_tokens` (the caller's database context); one
+ *   Redis increment when a day counter is given.
+ * - **Notes:** the day counter ({@link EMAIL_CODE_WRONG_TRIES_PER_DAY}) is the sign-in's, keyed by
+ *   the address: the sign-in passes the email signed in to, the email-change confirm the pending new
+ *   address (D-CL1), the step-up none. "Nothing pending" (never asked, cancelled, or an email-change
+ *   token no code can match) answers `code_wrong` like a wrong code.
  */
-export async function classifySignedInCodeNotRedeemed({
+export async function classifyCodeNotRedeemed({
   verificationTokenRepository,
   userId,
   tokenType,
   attempts,
+  wrongTryDayCounter,
 }: {
   verificationTokenRepository: Pick<VerificationTokenRepository, 'findNewestForUser'>;
   userId: number;
   tokenType: VerificationTokenType;
   attempts: number;
+  wrongTryDayCounter?: WrongTryDayCounter | undefined;
 }): Promise<Error> {
   const newest = await verificationTokenRepository.findNewestForUser(userId, tokenType);
   if (newest && newest.used_at === null && newest.expires_at.getTime() <= Date.now()) {
@@ -182,11 +276,7 @@ export async function classifySignedInCodeNotRedeemed({
       EMAIL_CODE_FAILURE_REASON.CODE_EXPIRED,
     );
   }
-  const triesLeft = VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS - attempts;
-  if (triesLeft <= 0) return codeUsedUpError();
-  return new UnauthorizedError('errors:emailCodeWrong')
-    .withReason(EMAIL_CODE_FAILURE_REASON.CODE_WRONG)
-    .withFields({ tries_left: triesLeft });
+  return wrongTryRefusal({ attempts, wrongTryDayCounter });
 }
 
 /**
@@ -488,74 +578,6 @@ export class EmailLoginService {
     }
   }
 
-  /**
-   * Refuses the sign-in with `429 code_day_limit` (+ `retry_after_seconds`, `Retry-After`) once the
-   * email has {@link EMAIL_CODE_WRONG_TRIES_PER_DAY} wrong tries in the day window. Fails open on a
-   * Redis error — the per-code cap and the route rate limits still bound guessing.
-   */
-  private async assertUnderWrongTriesDayLimit(dayKey: string): Promise<void> {
-    let wrongTries: number;
-    try {
-      wrongTries = Number((await this.redis.get(dayKey)) ?? 0);
-    } catch (error) {
-      logger.warn({ err: error }, 'email_login.day_limit_unavailable');
-      return;
-    }
-    if (wrongTries < EMAIL_CODE_WRONG_TRIES_PER_DAY) return;
-    const retryAfterSeconds = await remainingSeconds({
-      redis: this.redis,
-      key: dayKey,
-      fallbackSeconds: EMAIL_CODE_WRONG_TRIES_DAY_SECONDS,
-    });
-    throw new RateLimitedError('errors:emailCodeDayLimit')
-      .withReason(EMAIL_CODE_FAILURE_REASON.CODE_DAY_LIMIT)
-      .withRetryAfter(retryAfterSeconds)
-      .withFields({ retry_after_seconds: retryAfterSeconds });
-  }
-
-  /**
-   * Counts one wrong try toward the email's day limit (best-effort) and builds its refusal:
-   * `code_used_up` on the last try of this code, else `code_wrong` with the tries left.
-   */
-  private async recordWrongTry(options: { attempts: number; dayKey: string }): Promise<Error> {
-    try {
-      await incrementWithExpiryOnFirst({
-        redis: this.redis,
-        key: options.dayKey,
-        ttlSeconds: EMAIL_CODE_WRONG_TRIES_DAY_SECONDS,
-      });
-    } catch (error) {
-      logger.warn({ err: error }, 'email_login.day_limit_record_unavailable');
-    }
-    const triesLeft = VERIFICATION_CODE_MAX_VERIFY_ATTEMPTS - options.attempts;
-    if (triesLeft <= 0) return codeUsedUpError();
-    return new UnauthorizedError('errors:emailCodeWrong')
-      .withReason(EMAIL_CODE_FAILURE_REASON.CODE_WRONG)
-      .withFields({ tries_left: triesLeft });
-  }
-
-  /**
-   * The refusal for a code the consume did not redeem: `code_expired` when this user's newest code is
-   * unused and past `expires_at` (not counted as a wrong try — the code is dead either way, the person
-   * needs a new one), else a wrong try ({@link EmailLoginService.recordWrongTry}).
-   */
-  private async classifyNotRedeemed(options: {
-    userId: number;
-    attempts: number;
-    dayKey: string;
-  }): Promise<Error> {
-    const newest = await this.verificationTokenRepository.findNewestForUser(
-      options.userId,
-      EMAIL_CODE_TOKEN_TYPE,
-    );
-    if (newest && newest.used_at === null && newest.expires_at.getTime() <= Date.now()) {
-      return new UnauthorizedError('errors:emailCodeExpired').withReason(
-        EMAIL_CODE_FAILURE_REASON.CODE_EXPIRED,
-      );
-    }
-    return this.recordWrongTry({ attempts: options.attempts, dayKey: options.dayKey });
-  }
-
   /** Verify an email verification code; returns an MFA challenge or an access token + session. */
   async login({
     body,
@@ -572,11 +594,11 @@ export class EmailLoginService {
     const parsed = validateEmailLogin(body);
     const normalizedEmail = parsed.email.trim().toLowerCase();
     const emailHash = hashEmailForKey(normalizedEmail);
-    const dayKey = `${EMAIL_CODE_WRONG_TRIES_DAY_KEY_PREFIX}${emailHash}`;
+    const wrongTryDayCounter = { redis: this.redis, email: normalizedEmail };
 
     // AT8: 20 wrong tries for this email in 24 hours → `429 code_day_limit` with the wait, before any
     // other work. Keyed by the email's hash, so it answers the same for a known and an unknown email.
-    await this.assertUnderWrongTriesDayLimit(dayKey);
+    await assertUnderEmailCodeDayLimit(wrongTryDayCounter);
 
     // The code is bounded-entropy, so guessing is gated by a per-code try cap (mirrors MFA) BEFORE any
     // DB work. The counter is keyed by the email (not the user), so an unknown email spends its tries
@@ -596,7 +618,7 @@ export class EmailLoginService {
     }
     const user = await this.userService.findByEmail(normalizedEmail);
     if (!user) {
-      const failure = await this.recordWrongTry({ attempts, dayKey });
+      const failure = await wrongTryRefusal({ attempts, wrongTryDayCounter });
       await enforceMinimumDuration({ startedAtMillis });
       throw failure;
     }
@@ -685,7 +707,13 @@ export class EmailLoginService {
       // the tries left — or `code_used_up` on the last try.
       const failure =
         error instanceof EmailCodeNotRedeemed
-          ? await this.classifyNotRedeemed({ userId: user.id, attempts, dayKey })
+          ? await classifyCodeNotRedeemed({
+              verificationTokenRepository: this.verificationTokenRepository,
+              userId: user.id,
+              tokenType: EMAIL_CODE_TOKEN_TYPE,
+              attempts,
+              wrongTryDayCounter,
+            })
           : error;
       // Anti-enumeration parity: the known-account failure paths must be timing-indistinguishable
       // from the floored unknown-email and try-cap branches — otherwise a fast known-email 401 vs a
@@ -697,7 +725,10 @@ export class EmailLoginService {
 
     // Clear the try and day counters so a verified user's later legitimate flows are never
     // pre-throttled (AT8: "cleared on success").
-    await this.clearRedisKeys([emailCodeLoginAttemptKey(emailHash), dayKey]);
+    await this.clearRedisKeys([
+      emailCodeLoginAttemptKey(emailHash),
+      emailCodeWrongTriesDayKey(normalizedEmail),
+    ]);
 
     // On the first successful login, ensure the personal organization exists — a bare invited
     // placeholder is created WITHOUT one, so an email-code claimer would otherwise have no personal
@@ -778,7 +809,7 @@ export class EmailLoginService {
       }),
     );
     if (!record) {
-      throw await classifySignedInCodeNotRedeemed({
+      throw await classifyCodeNotRedeemed({
         verificationTokenRepository: this.verificationTokenRepository,
         userId: user.id,
         tokenType: EMAIL_CODE_TOKEN_TYPE,

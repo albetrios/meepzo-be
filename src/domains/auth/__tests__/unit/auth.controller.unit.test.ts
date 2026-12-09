@@ -180,6 +180,7 @@ describe('createAuthController', () => {
       email: 'new@example.com',
       is_email_verified: true,
       previous_email: 'old@example.com',
+      revoked_trusted_device_ids: [],
     }),
     cancel: vi.fn().mockResolvedValue({ ended: true }),
   };
@@ -351,7 +352,11 @@ describe('createAuthController', () => {
   it("confirmEmailChange (route 14) audits WARNING, mails the OLD address, keeps this session and this browser's device", async () => {
     vi.mocked(authSessionService.revokeAllSessionsExceptCurrent).mockClear();
     vi.mocked(authMethodService.sendAccountSecurityNotice).mockClear();
-    vi.mocked(authSessionService.revokeAllSessionsExceptCurrent).mockResolvedValueOnce({
+    vi.mocked(emailChangeService.confirm).mockClear();
+    vi.mocked(emailChangeService.confirm).mockResolvedValueOnce({
+      email: 'new@example.com',
+      is_email_verified: true,
+      previous_email: 'old@example.com',
       revoked_trusted_device_ids: ['td_otherbrowser00000000000'],
     });
     const request = mockRequest({
@@ -375,11 +380,16 @@ describe('createAuthController', () => {
     );
     // One notice only: no second "sessions signed out" mail (EM8).
     expect(authMethodService.sendAccountSecurityNotice).toHaveBeenCalledOnce();
-    expect(authSessionService.revokeAllSessionsExceptCurrent).toHaveBeenCalledWith({
-      userPublicId: request.auth.userId,
-      currentAccessToken: 'access-token',
-      keepTrustedDeviceToken: 'this-browser',
-    });
+    // EM8 (2), D-CL2: the service ends the other sessions and devices inside its unit of work,
+    // keeping this bearer's session and this browser's device — the handler revokes nothing after.
+    expect(emailChangeService.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { code: '123456' },
+        currentAccessToken: 'access-token',
+        keepTrustedDeviceToken: 'this-browser',
+      }),
+    );
+    expect(authSessionService.revokeAllSessionsExceptCurrent).not.toHaveBeenCalled();
     const auditRows = request.server.auditDomain.auditService.record.mock.calls.map(
       (call) => call[0] as Record<string, unknown>,
     );

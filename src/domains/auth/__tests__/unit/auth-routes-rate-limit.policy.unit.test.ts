@@ -179,6 +179,9 @@ describe('auth public-route rate-limit + captcha policy (public go-live surface)
   const PER_EMAIL_THROTTLED_ROUTES: Array<{ method: string; url: string }> = [
     { method: 'post', url: '/email/send-code' },
     { method: 'post', url: '/webauthn/authenticate/options' },
+    // change-sign-in route 13 (D-CL1): the email-change ask sends a code to the body's address, so
+    // it shares the sign-in's per-address send limit — many accounts cannot mail one address.
+    { method: 'post', url: '/me/email-change' },
   ];
   for (const route of PER_EMAIL_THROTTLED_ROUTES) {
     it(`${route.method.toUpperCase()} ${route.url} carries the per-email throttle`, () => {

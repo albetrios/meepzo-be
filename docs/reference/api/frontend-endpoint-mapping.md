@@ -163,8 +163,8 @@ The browsers that skip the 2FA code at sign-in for 30 days ("Trust this device" 
 
 Under `/auth/me` (not `/users/me`), so the httpOnly `trusted_device` cookie arrives — send `credentials: 'include'`:
 
-- **Ask:** `POST /auth/me/email-change { email }` after a **strong** step-up → `{ email_change_requested, new_email, expires_at, resend_after_seconds }` — the same answer for a free or a taken address; a code goes to the new address
-- **Confirm:** `POST /auth/me/email-change/confirm { code }` → `{ email, is_email_verified }`; every other session and trusted device ends, the old address gets a notice; `401 code_wrong` / `code_expired` / `code_used_up`, `409 email_change_address_taken`
+- **Ask:** `POST /auth/me/email-change { email }` after a **strong** step-up → `{ email_change_requested, new_email, expires_at, resend_after_seconds }` — the same answer for a free or a taken address; a code goes to the new address; `429` after 5 codes to one address in 15 minutes (with the sign-in's `send-code`)
+- **Confirm:** `POST /auth/me/email-change/confirm { code }` → `{ email, is_email_verified }`; every other session and trusted device ends, the old address gets a notice; `401 code_wrong` / `code_expired` / `code_used_up`, `429 code_day_limit` (the new address's sign-in day limit), `409 email_change_address_taken`
 - **Cancel:** `DELETE /auth/me/email-change` → `204` always — see [frontend-auth-guide.md](frontend-auth-guide.md) › Change the sign-in email
 
 ---

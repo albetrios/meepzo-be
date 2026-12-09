@@ -435,12 +435,17 @@ The signed-in person moves their sign-in address in two calls. Send them with
   and the confirm answers `code_wrong`. A new ask replaces the earlier one. Refusals: `400` with reason
   `email_unchanged` (the current address) or `disposable_email`, `403 email_change_not_allowed`
   (this account's address cannot be changed), `429 email_change_resend_too_soon` +
-  `retry_after_seconds` (under 60 s since the last ask), `503` (mail is off).
+  `retry_after_seconds` (under 60 s since the last ask), a plain `429` (`code: rate_limited`, no
+  reason, `Retry-After`) after 5 codes to that address in 15 minutes — counted together with the
+  sign-in's `send-code` — and `503` (mail is off).
 - **Confirm** — `POST /auth/me/email-change/confirm { code }` from any of the person's sessions →
   `200 { email, is_email_verified: true }`. The old address gets a "your email was changed" notice;
   every other session and trusted device ends; this session and this browser's device stay. Wrong
   codes answer as the email-code step-up does: `401 code_wrong` + `tries_left`, `401 code_expired`,
-  `401 code_used_up` (5 wrong tries — ask again). `409 email_change_address_taken` — the address got
+  `401 code_used_up` (5 wrong tries — ask again). Wrong codes also count toward the new address's
+  sign-in day limit (20 a day, not reset by a new ask): then `429 code_day_limit` +
+  `retry_after_seconds`, as the sign-in's code screen shows it. A `5xx` changed nothing — the same
+  code works on a retry. `409 email_change_address_taken` — the address got
   an account since the ask; the change ended. A `401` without a `reason` is a missing or ended session.
 - **Cancel** — `DELETE /auth/me/email-change` → `204`, whether or not a change was pending. There is no
   read of a pending change: keep the ask's answer on the code screen.

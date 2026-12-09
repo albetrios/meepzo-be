@@ -11,20 +11,20 @@ import { ACCOUNT_SECURITY_NOTICE } from '@/domains/auth/sub-domains/auth-method/
 
 type AuthEmailChangeHandlersDependencies = Pick<
   AuthContainer,
-  'emailChangeService' | 'authSessionService' | 'authMethodService'
+  'emailChangeService' | 'authMethodService'
 >;
 
 /**
  * Builds the email-change Fastify handlers (change-sign-in § 5, routes 13–15):
  * `requestEmailChange` — a code to the new address (behind a strong re-sign-in), audited
- * `user.email.change_request`; `confirmEmailChange` — the address moves, audited `user.email.change`
- * (`WARNING`), then the OLD address gets a security notice and every other session and trusted
- * device ends while this session and this browser's device stay (EM8); `cancelEmailChange` — ends
- * the pending change, audited `user.email.change_cancel` only when one was pending.
+ * `user.email.change_request`; `confirmEmailChange` — the address moves and every other session
+ * and trusted device ends in the same unit of work, while this session and this browser's device
+ * stay (EM7, EM8 (2)); then it is audited `user.email.change` (`WARNING`), the OLD address gets a
+ * security notice and the ended devices are audited (EM8 (1), EM11); `cancelEmailChange` — ends the
+ * pending change, audited `user.email.change_cancel` only when one was pending.
  */
 export function createAuthEmailChangeHandlers({
   emailChangeService,
-  authSessionService,
   authMethodService,
 }: AuthEmailChangeHandlersDependencies) {
   return {
@@ -51,7 +51,15 @@ export function createAuthEmailChangeHandlers({
     },
     confirmEmailChange: async (request: FastifyRequest, _reply: FastifyReply) => {
       const scope = requireUserScope(request);
-      const result = await emailChangeService.confirm({ scope, body: request.body });
+      // EM8 (2): every other session and trusted device ends inside the confirm's unit of work
+      // (D-CL2); this session and this browser's trusted device (its cookie reaches /api/v1/auth,
+      // EM1) stay. No second "signed out" mail.
+      const result = await emailChangeService.confirm({
+        scope,
+        body: request.body,
+        currentAccessToken: request.headers.authorization?.match(/^Bearer\s+(\S.*)$/i)?.[1] ?? '',
+        keepTrustedDeviceToken: readTrustedDeviceCookie(request),
+      });
       await recordScopedAuditEvent({
         request,
         input: {
@@ -68,20 +76,11 @@ export function createAuthEmailChangeHandlers({
         locale: toSupportedLanguage(request.language),
         recipientEmail: result.previous_email,
       });
-      // EM8 (2): every other session and trusted device ends; this session and this browser's
-      // trusted device (its cookie reaches /api/v1/auth, EM1) stay. No second "signed out" mail.
-      const currentAccessToken =
-        request.headers.authorization?.match(/^Bearer\s+(\S.*)$/i)?.[1] ?? '';
-      const revoked = await authSessionService.revokeAllSessionsExceptCurrent({
-        userPublicId: scope.userPublicId,
-        currentAccessToken,
-        keepTrustedDeviceToken: readTrustedDeviceCookie(request),
-      });
       await recordTrustedDeviceAudit({
         request,
         actorUserPublicId: scope.userPublicId,
         action: 'auth.trusted_device.revoke',
-        trustedDeviceIds: revoked.revoked_trusted_device_ids,
+        trustedDeviceIds: result.revoked_trusted_device_ids,
         reason: 'email_changed',
       });
       return successResponse({

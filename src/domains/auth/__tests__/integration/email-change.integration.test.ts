@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -22,9 +22,37 @@ import { verification_tokens } from '@/domains/auth/sub-domains/auth-method/veri
 import { audit_outbox } from '@/domains/audit/audit-outbox.schema.js';
 import { mail_outbox } from '@/infrastructure/mail/mail-outbox.schema.js';
 import { TRUSTED_DEVICE_COOKIE_NAME as COOKIE } from '@/domains/auth/auth.http.util.js';
+import { AuthSessionRepository } from '@/domains/auth/sub-domains/auth-session/auth-session.repository.js';
+import { emailCodeWrongTriesDayKey } from '@/domains/auth/sub-domains/auth-method/email-login.service.js';
+import { redisConnection } from '@/infrastructure/cache/redis.client.js';
+
+// The per-address send limit at its production value (5 per 15 minutes): the harness lifts every
+// rate-limit cap (RATE_LIMIT_RELAXED_CAPS), and every case starts with an empty Redis namespace.
+vi.mock(
+  '@/shared/middlewares/rate-limit/rate-limit-presets.constants.js',
+  async (importOriginal) => {
+    const original =
+      await importOriginal<
+        typeof import('@/shared/middlewares/rate-limit/rate-limit-presets.constants.js')
+      >();
+    return {
+      ...original,
+      STRICT_PUBLIC_PER_EMAIL_RATE_LIMIT_OPTIONS: {
+        ...original.STRICT_PUBLIC_PER_EMAIL_RATE_LIMIT_OPTIONS,
+        max: 5,
+      },
+    };
+  },
+);
 
 type ErrorBody = {
-  error: { reason?: string; detail?: string; tries_left?: number; retry_after_seconds?: number };
+  error: {
+    code?: string;
+    reason?: string;
+    detail?: string;
+    tries_left?: number;
+    retry_after_seconds?: number;
+  };
 };
 
 /** The answer of `POST /auth/me/email-change` (change-sign-in § 5.6). */
@@ -443,6 +471,159 @@ describe('Email change — POST/DELETE /auth/me/email-change, POST /auth/me/emai
     const confirmed = await confirmChange(token, secondCode);
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     expect((await userRow(user.id)).email).toBe(secondEmail);
+  });
+
+  /** Lets the person ask again at once: the 60 s wait reads the newest change's `created_at`. */
+  async function endResendWait(userId: number) {
+    await getOperatorDatabase()
+      .update(verification_tokens)
+      .set({ created_at: new Date(Date.now() - 61_000) })
+      .where(eq(verification_tokens.user_id, userId));
+  }
+
+  /** The wrong tries the sign-in's day counter holds for `address` (D-CL1). */
+  async function dayCount(address: string): Promise<number> {
+    return Number((await redisConnection.get(emailCodeWrongTriesDayKey(address))) ?? 0);
+  }
+
+  it('D-CL1: the new address has the sign-in’s per-address send limit — 5 in 15 minutes, counted with send-code', async () => {
+    const newEmail = freshAddress();
+    for (let ask = 0; ask < 4; ask += 1) {
+      const { token } = await signedInPerson();
+      expect((await requestChange(token, newEmail)).statusCode).toBe(200);
+    }
+    // The public sign-in's send-code spends the same address's budget.
+    const sent = await injectUnauthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/email/send-code'),
+      payload: { email: newEmail },
+    });
+    expect(sent.statusCode, sent.body).toBe(200);
+
+    const { user, token } = await signedInPerson();
+    const refused = await requestChange(token, newEmail.toUpperCase());
+    expect(refused.statusCode, refused.body).toBe(429);
+    const error = (refused.json() as ErrorBody).error;
+    expect(error.code).toBe('rate_limited');
+    // The route limit, not the person's own 60 s wait.
+    expect(error.reason).toBeUndefined();
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    expect(await emailChangeTokens(user.id)).toHaveLength(0);
+    expect(await auditRows(user.public_id, 'user.email.change_request')).toHaveLength(0);
+    // Another address is its own budget.
+    expect((await requestChange(token, freshAddress())).statusCode).toBe(200);
+  });
+
+  it('D-CL1: a wrong confirm counts on the new address’s sign-in day counter, which a new request does not clear; at 20 the confirm answers 429 code_day_limit, as the sign-in', async () => {
+    const { user, token } = await signedInPerson();
+    const newEmail = freshAddress();
+    const firstPromise = captureNextVerificationCode(newEmail);
+    expect((await requestChange(token, newEmail)).statusCode).toBe(200);
+    const firstCode = await firstPromise;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const wrong = await confirmChange(token, wrongCode(firstCode));
+      expect((wrong.json() as ErrorBody).error.reason).toBe('code_wrong');
+    }
+    expect(await dayCount(newEmail)).toBe(3);
+
+    await endResendWait(user.id);
+    const secondPromise = captureNextVerificationCode(newEmail);
+    expect((await requestChange(token, newEmail)).statusCode).toBe(200);
+    const code = await secondPromise;
+    // The new request restores the person's 5 tries, but the day counter stays.
+    expect(await dayCount(newEmail)).toBe(3);
+    const wrong = await confirmChange(token, wrongCode(code));
+    expect((wrong.json() as ErrorBody).error).toMatchObject({
+      reason: 'code_wrong',
+      tries_left: 4,
+    });
+    expect(await dayCount(newEmail)).toBe(4);
+
+    // Wrong sign-in codes for that address spend the same counter; bring it to the edge.
+    await redisConnection.set(emailCodeWrongTriesDayKey(newEmail), '19', 'EX', 86_400);
+    expect((await confirmChange(token, wrongCode(code))).statusCode).toBe(401);
+    expect(await dayCount(newEmail)).toBe(20);
+
+    // The 20th wrong try reached the limit: even the right code is refused, as the sign-in is.
+    const limited = await confirmChange(token, code);
+    expect(limited.statusCode, limited.body).toBe(429);
+    const error = (limited.json() as ErrorBody).error;
+    expect(error.reason).toBe('code_day_limit');
+    expect(error.retry_after_seconds).toBeGreaterThan(0);
+    expect(Number(limited.headers['retry-after'])).toBe(error.retry_after_seconds);
+    expect((await userRow(user.id)).email).toBe(user.email);
+    const signIn = await injectUnauthenticated(app, {
+      method: 'POST',
+      url: testApiPath('/auth/email/login'),
+      payload: { email: newEmail, code },
+    });
+    expect(signIn.statusCode, signIn.body).toBe(429);
+    expect((signIn.json() as ErrorBody).error.reason).toBe('code_day_limit');
+
+    // A new request does not lift it.
+    await endResendWait(user.id);
+    const thirdPromise = captureNextVerificationCode(newEmail);
+    expect((await requestChange(token, newEmail)).statusCode).toBe(200);
+    const thirdCode = await thirdPromise;
+    const stillLimited = await confirmChange(token, thirdCode);
+    expect((stillLimited.json() as ErrorBody).error.reason).toBe('code_day_limit');
+    expect((await userRow(user.id)).email).toBe(user.email);
+  });
+
+  it('D-CL2: when ending the other sessions fails, the address does not move and the same code works on a retry', async () => {
+    const { user, token } = await signedInPerson();
+    const other = await generateTestTokenAndSession({ userId: user.public_id });
+    const elsewhere = await app.authDomain.trustedDeviceService.trustDevice({
+      owner: user,
+      userAgent: 'there',
+    });
+    const newEmail = freshAddress();
+    const codePromise = captureNextVerificationCode(newEmail);
+    expect((await requestChange(token, newEmail)).statusCode).toBe(200);
+    const code = await codePromise;
+
+    const revokeSpy = vi
+      .spyOn(AuthSessionRepository.prototype, 'revokeAllByUserIdExcept')
+      .mockRejectedValueOnce(new Error('simulated database failure'));
+    let failed: Awaited<ReturnType<typeof confirmChange>>;
+    try {
+      failed = await confirmChange(token, code);
+    } finally {
+      revokeSpy.mockRestore();
+    }
+    expect(failed.statusCode, failed.body).toBe(500);
+    // The whole unit of work rolled back: the address, the code, the other session and device.
+    expect((await userRow(user.id)).email).toBe(user.email);
+    const [pending] = await emailChangeTokens(user.id);
+    expect(pending?.used_at).toBeNull();
+    const [otherSession] = await getOperatorDatabase()
+      .select({ is_revoked: sessions.is_revoked })
+      .from(sessions)
+      .where(eq(sessions.public_id, other.sessionPublicId));
+    expect(otherSession?.is_revoked).toBe(false);
+    const [device] = await getOperatorDatabase()
+      .select({ revoked_at: trusted_devices.revoked_at })
+      .from(trusted_devices)
+      .where(eq(trusted_devices.public_id, elsewhere.public_id));
+    expect(device?.revoked_at).toBeNull();
+    expect(await auditRows(user.public_id, 'user.email.change')).toHaveLength(0);
+    expect(await mailsTo(user.email)).toHaveLength(0);
+
+    const retried = await confirmChange(token, code);
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect((await userRow(user.id)).email).toBe(newEmail);
+    const otherMe = await injectAuthenticated(app, {
+      method: 'GET',
+      url: testApiPath('/users/me'),
+      token: other.token,
+    });
+    expect(otherMe.statusCode).toBe(401);
+    const [deviceAfter] = await getOperatorDatabase()
+      .select({ revoked_at: trusted_devices.revoked_at })
+      .from(trusted_devices)
+      .where(eq(trusted_devices.public_id, elsewhere.public_id));
+    expect(deviceAfter?.revoked_at).not.toBeNull();
+    expect(await auditRows(user.public_id, 'user.email.change')).toHaveLength(1);
   });
 
   it('validates the bodies (400) and needs a bearer (401)', async () => {

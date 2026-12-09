@@ -150,6 +150,10 @@ describe('stripeWebhookIngressPlugin', () => {
     } as unknown as FastifyRequest;
 
     await expect(preHandlerHooks[0]?.(request)).rejects.toBeInstanceOf(ValidationError);
+    expect(vi.mocked(logger.error)).toHaveBeenLastCalledWith(
+      { errorName: undefined },
+      'stripe.webhook.verification_failed',
+    );
   });
 
   it('preHandler attaches verified event on success', async () => {

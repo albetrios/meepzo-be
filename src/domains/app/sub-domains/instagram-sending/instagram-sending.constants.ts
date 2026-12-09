@@ -598,8 +598,9 @@ export const FAST_LANE_SETTINGS = {
 } as const;
 
 /**
- * How often the plan-stop backup looks for organizations still holding `plan_ended` (WC-38's
- * 15-minute backup — ROUTE row R52): every 15 minutes, its own repair duty.
+ * How often the plan-stop backup looks for organizations still holding `plan_ended` (and, release 1
+ * only, `plan_downgrade` — change-flowdm-no-limits IS12) (WC-38's 15-minute backup — ROUTE row
+ * R52): every 15 minutes, its own repair duty.
  */
 export const INSTAGRAM_PLAN_STOP_BACKUP_MINUTES = 15;
 

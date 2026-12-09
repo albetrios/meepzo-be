@@ -268,7 +268,7 @@ The canonical exports live under [src/shared/constants/](src/shared/constants/) 
 
 - **Value**: 1
 - **Source**: [src/domains/billing/sub-domains/subscription/subscription.constants.ts](src/domains/billing/sub-domains/subscription/subscription.constants.ts)
-- **Rationale**: The quantity every Stripe subscription bills (change-flowdm-no-limits SB2, D15): a plan is a flat price and a team has any number of members, so nothing bills per seat. Sent on create and on the next phase of a scheduled move down; the current phase keeps what was billed. Nothing pushes a member count to Stripe — the seat sync, its hourly reconcile and `BILLING_SEAT_SYNC_ENABLED` are gone (SB3). A billing product constant, not an environment setting (P4).
+- **Rationale**: The quantity every Stripe subscription bills (change-flowdm-no-limits SB2, D15): a plan is a flat price and a team has any number of members, so nothing bills per seat. Sent on create and on the next phase of a scheduled move down; the current phase keeps what was billed. Nothing pushes a member count to Stripe — the seat sync, its hourly reconcile and `BILLING_SEAT_SYNC_ENABLED` are gone (SB3). A subscription created before release 1 is set to it once, with no proration, by the one-off `pnpm ops:stripe:quantity-reset` (SB11, D15). A billing product constant, not an environment setting (P4).
 - **Consequences of change**:
   - Raising it → every new subscription bills that many times the plan's price; nothing ties it to the team's size.
 - **Last reviewed**: 2026-12-08

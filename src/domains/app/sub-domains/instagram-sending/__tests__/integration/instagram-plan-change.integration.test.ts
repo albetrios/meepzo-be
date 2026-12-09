@@ -54,7 +54,8 @@ type TestAccount = Awaited<ReturnType<typeof insertInstagramAccount>>;
  * and the app's real services, in the organization's job scope — a move down holds no account (no
  * plan caps the accounts, change-flowdm-no-limits CA3; an old job's kept accounts are ignored, IS9)
  * and turns off exactly the switches it lacks (AC-9.11, AC-8.7); an account still held by
- * `plan_downgrade` from before the deploy is released (AC-11.6) and no `plan_limit` is ever
+ * `plan_downgrade` from before the deploy is released — by a plan change (AC-11.6) or the
+ * 15-minute backup (release 1, change-flowdm-no-limits IS12) — and no `plan_limit` is ever
  * re-derived — the month is counted, never limited (change-flowdm-no-limits IS6); a plan that ended
  * stops every account (AC-11.8, AC-11.9) and picking a plan wakes them (AC-11.10); the month wake
  * drains a held `plan_limit` any day of the month (release 1, change-flowdm-no-limits IS6).
@@ -256,6 +257,53 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     await run({ change: 'backup' });
     // Free never ends, and no plan holds an account over a count (change-flowdm-no-limits CA3).
     expect(await stops()).toEqual([null, null, null]);
+  });
+
+  it('the backup releases an account held by plan_downgrade, ends its stop row and wakes its lanes; a second run changes nothing (change-flowdm-no-limits IS12, CA7, D27)', async () => {
+    await subscribe(creator.id);
+    // Held by the old account cap from before the deploy: its stop, its open stop row, its lanes stopped.
+    const held = accounts[2] as TestAccount;
+    await setStop(held, 'plan_downgrade');
+    await operatorQuery`
+      INSERT INTO app.instagram_send_stops (organization_id, channel_account_id, lane, reason)
+      VALUES (${team.organization.id}, ${held.channel_account_id}, 'all', 'plan_downgrade')`;
+    await operatorQuery`
+      UPDATE app.instagram_send_lanes SET state = 'stopped', wait_reason = 'stop', next_run_at = NULL
+      WHERE channel_account_id = ${held.channel_account_id}`;
+    // The 15-minute backup's second listing (release 1 only) finds the organization.
+    const listDowngradeHolders = () =>
+      runGlobalRetentionWorkerJob((databaseHandle) =>
+        createRetentionChannelAccountRepository(databaseHandle).listOrganizationsHoldingPlanStop({
+          reason: CHANNEL_ACCOUNT_PLAN_STOP_REASON.PLAN_DOWNGRADE,
+          isMonthTurned: false,
+          afterOrganizationId: 0,
+          limit: 500,
+        }),
+      );
+    expect((await listDowngradeHolders()).map((row) => row.organizationPublicId)).toEqual([
+      team.organization.public_id,
+    ]);
+
+    await expect(run({ change: 'backup' })).resolves.toMatchObject({
+      movedCount: 1,
+      wokenCount: 1,
+    });
+
+    expect(await stops()).toEqual([null, null, null]);
+    const history = await readStopRows(held.channel_account_id);
+    expect(history[0]).toMatchObject({ reason: 'plan_downgrade' });
+    expect(history[0]?.ended_at).not.toBeNull();
+    const lanes = await operatorQuery<Array<{ state: string }>>`
+      SELECT state FROM app.instagram_send_lanes WHERE channel_account_id = ${held.channel_account_id}`;
+    expect(lanes).toHaveLength(4);
+    expect(lanes.every((lane) => lane.state !== 'stopped')).toBe(true);
+
+    // Nothing is left for the next backup, and a second run changes nothing.
+    expect(await listDowngradeHolders()).toEqual([]);
+    await expect(run({ change: 'backup' })).resolves.toMatchObject({
+      movedCount: 0,
+      wokenCount: 0,
+    });
   });
 
   it('a held `plan_limit` ends at the next wake run, any day of the month, and the lanes wake (change-flowdm-no-limits IS6)', async () => {

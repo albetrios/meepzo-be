@@ -23,8 +23,10 @@ export const INSTAGRAM_REPAIR_MONTH_WAKE_CRON = '* * * * *';
 
 /**
  * Every {@link INSTAGRAM_PLAN_STOP_BACKUP_MINUTES} minutes (WC-38's backup): the organizations whose
- * accounts hold `plan_ended` get one `plan-change` task each, which ends the stop once the plan is
- * live again.
+ * accounts hold `plan_ended` — and `plan_downgrade`, release 1 only (change-flowdm-no-limits IS12,
+ * D27: the old account cap's holds, released within 15 minutes of the deploy) — get one
+ * `plan-change` task each, which ends the stop once the plan is live again. Release 2 drops
+ * `plan_downgrade` from the duty.
  */
 export const INSTAGRAM_REPAIR_PLAN_STOPS_JOB_NAME = 'repair-plan-stops';
 

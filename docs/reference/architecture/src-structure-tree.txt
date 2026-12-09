@@ -2755,6 +2755,7 @@ src/
     │   ├── settle-check.config.ts
     │   ├── settle-check.evaluate.ts
     │   ├── settle-check.ts
+    │   ├── stripe-subscription-quantity-reset.ts
     │   ├── stripe-subscription-reconcile.ts
     │   ├── verify-base.ts
     │   └── worker-drain.ts
@@ -3794,6 +3795,7 @@ src/
     │   │   ├── secrets-key-rotate.db.unit.test.ts
     │   │   ├── settle-check.config.unit.test.ts
     │   │   ├── settle-check.evaluate.unit.test.ts
+    │   │   ├── stripe-subscription-quantity-reset.unit.test.ts
     │   │   ├── validate-domain.unit.test.ts
     │   │   └── validate-test-naming.unit.test.ts
     │   ├── services/

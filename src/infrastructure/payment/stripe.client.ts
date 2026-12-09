@@ -539,17 +539,20 @@ export async function releaseStripeSubscriptionSchedule(options: {
 }
 
 /**
- * Updates the seat quantity on a Stripe subscription's primary line item (REQ-4). Retrieves the
- * subscription first so the quantity is applied to the existing item (no second line item), then
- * patches `items: [{ id, quantity }]`. Forwards a Stripe-native idempotency key when provided so
- * a retried sync is safe.
+ * Sets the quantity of a Stripe subscription's primary line item, with no proration — the one-off
+ * quantity reset's write for a subscription with no schedule (change-flowdm-no-limits SB11, D15:
+ * `pnpm ops:stripe:quantity-reset --apply`, its only caller). Retrieves the subscription first so
+ * the quantity is applied to the existing item (no second line item), then patches
+ * `items: [{ id, quantity }]`. Forwards a Stripe-native idempotency key when provided so a retried
+ * write is safe.
  *
  * @remarks
  * - **Algorithm:** `subscriptions.retrieve` → take `items.data[0].id` → `subscriptions.update`
- *   with `[{ id, quantity }]` + `proration_behavior: 'create_prorations'` so a mid-cycle seat
- *   change prorates. No-op (returns the retrieved subscription) when the subscription has no item.
- * - **Failure modes:** Stripe errors propagate unwrapped through {@link outboundCall} (the caller —
- *   a BullMQ worker — relies on retry/backoff).
+ *   with `[{ id, quantity }]` + `proration_behavior: 'none'`: the change credits and charges
+ *   nothing mid-period, the next invoice bills the new quantity (Finance decides any credit, D15).
+ *   No-op (returns the retrieved subscription) when the subscription has no item.
+ * - **Failure modes:** Stripe errors propagate unwrapped through {@link outboundCall} (the script
+ *   reports the subscription and goes on with the next).
  * - **Side effects:** two outbound Stripe API calls (retrieve + update).
  */
 export async function updateStripeSubscriptionQuantity({
@@ -578,9 +581,78 @@ export async function updateStripeSubscriptionQuantity({
           subscriptionId,
           {
             items: [{ id: itemId, quantity }],
-            proration_behavior: 'create_prorations',
+            proration_behavior: 'none',
           },
           options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
+        );
+      },
+    }),
+  );
+}
+
+/**
+ * Sets every item of a subscription schedule's phases to `quantity`, with no proration — the
+ * one-off quantity reset's write for a subscription with a waiting move down (change-flowdm-no-limits
+ * SB11, D30), whose schedule would otherwise bill the old quantity again.
+ *
+ * @remarks
+ * - **Algorithm:** `subscriptionSchedules.retrieve`, then one `subscriptionSchedules.update` that
+ *   rewrites the phases as {@link scheduleStripeSubscriptionPriceChange} wrote them — the current
+ *   phase keeps its prices, dates and trial end, each later phase its prices and end date with
+ *   `proration_behavior: 'none'` — every item at `quantity`; the update's own
+ *   `proration_behavior: 'none'` makes the current phase's change credit and charge nothing (the
+ *   subscription's item follows it at once).
+ * - **Failure modes:** a Stripe error is rethrown unwrapped (the script reports the subscription and
+ *   goes on); a schedule Stripe returns with no current phase is an `Error`.
+ * - **Side effects:** two outbound Stripe API calls (retrieve + update). The update carries the
+ *   `schedule-update` suffix of `idempotencyKey`, so a retried write is safe.
+ */
+export async function updateStripeSubscriptionScheduleQuantity(options: {
+  scheduleId: string;
+  quantity: number;
+  idempotencyKey?: string;
+  requestId?: string;
+}): Promise<Stripe.SubscriptionSchedule> {
+  return outboundCall(
+    buildOutboundCallOptions({
+      name: 'stripe',
+      requestId: options.requestId,
+      enforceAbortTimeout: false,
+      rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
+      operation: async () => {
+        const stripe = getStripeClient();
+        const schedule = await stripe.subscriptionSchedules.retrieve(options.scheduleId);
+        const [currentPhase, ...laterPhases] = schedule.phases;
+        if (!currentPhase) {
+          throw new Error(`stripe.subscription_schedule.${schedule.id}: no current phase`);
+        }
+        const itemsAtQuantity = (phase: Stripe.SubscriptionSchedule.Phase) =>
+          phase.items.map((item) => ({
+            price: readPhaseItemPriceId(item),
+            quantity: options.quantity,
+          }));
+        return stripe.subscriptionSchedules.update(
+          schedule.id,
+          {
+            phases: [
+              omitUndefined({
+                items: itemsAtQuantity(currentPhase),
+                start_date: currentPhase.start_date,
+                end_date: currentPhase.end_date,
+                trial_end: currentPhase.trial_end ?? undefined,
+              }),
+              ...laterPhases.map((phase) => ({
+                items: itemsAtQuantity(phase),
+                end_date: phase.end_date,
+                proration_behavior: 'none' as const,
+              })),
+            ],
+            proration_behavior: 'none',
+          },
+          suffixedIdempotencyKey({
+            idempotencyKey: options.idempotencyKey,
+            suffix: 'schedule-update',
+          }),
         );
       },
     }),

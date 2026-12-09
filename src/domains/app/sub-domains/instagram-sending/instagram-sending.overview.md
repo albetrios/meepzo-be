@@ -295,7 +295,9 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   queue `instagram-sending-repair` (SN6, one repeat job per duty; the nineteen every-minute repairs — R47's twelve with feat-instagram-inbox R11's inbox upkeep, fix-dm-engine-hardening's five and change-instagram-ux-polish R3's mention text repair and R4's reply settle, spread over seconds 0–54 at 3 s apart (fix-instagram-pipeline-tuning T2) — and R48's watches beside them): `repair-month-wake` every minute
   (release 1 only: every organization still holding `plan_limit`, any day of the month — it drains the stops nothing
   writes any more, change-flowdm-no-limits IS6) and `repair-plan-stops` every
-  15 minutes (organizations still holding `plan_ended`), each adding one task per organization. The queue runs
+  15 minutes (organizations still holding `plan_ended`, then — release 1 only — those still held by the old account
+  cap's `plan_downgrade`, each reason its own keyset pages in one budget; change-flowdm-no-limits IS12, D27), each
+  adding one task per organization. The queue runs
   `INSTAGRAM_SENDING_REPAIR_CONCURRENCY` (25 — one place per duty, so a 40 s round never holds another back) duties
   at once, every database unit of a duty in a slot of the `instagram-database` limiter (R48 — so the queue adds no
   Postgres demand of its own).

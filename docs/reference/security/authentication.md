@@ -11,8 +11,8 @@ meepzo-be has no passwords (feat-instagram-dm-sending P84 — every stored hash 
 | API key                 | `Authorization: Bearer` with key prefix | Organization-scoped permissions                  |
 | MFA                     | TOTP + recovery codes                   | Encrypted secrets at rest                        |
 | Trusted device          | `POST /api/v1/auth/mfa/login` `trust_device` | Skips the 2FA code on that browser for 30 days (`auth.trusted_devices`, hash only; never for `super_admin` or a 2FA-required organization) |
-| Step-up                 | `POST /api/v1/auth/step-up` (email code) · `POST /api/v1/auth/me/mfa/verify` | The email code is a strong step-up without settled 2FA (AT15) |
-| WebAuthn / passkeys     | `POST /api/v1/auth/webauthn/*`          | FIDO2 credentials in `auth.webauthn_credentials` |
+| Step-up                 | `POST /api/v1/auth/step-up` (email code) · `POST /api/v1/auth/me/mfa/verify` · `POST /api/v1/auth/me/webauthn/step-up/options` → `/verify` (passkey) | The email code is a strong step-up without settled 2FA (AT15); a settled passkey is strong for everyone who has one |
+| WebAuthn / passkeys     | `POST /api/v1/auth/webauthn/*` · `/api/v1/auth/me/webauthn/*` | FIDO2 credentials in `auth.webauthn_credentials`, each with a name; sign-in and re-sign-in |
 | Sessions                | `GET /api/v1/auth/me/sessions`          | Each with its `place` (`{ city, country_code }` of the sign-in IP, or null) |
 
 Implementation lives under `src/domains/auth/` (see [sub-domains-layout.md](../architecture/sub-domains-layout.md)).
@@ -74,14 +74,21 @@ With `CAPTCHA_PROVIDER=disabled` (the default outside production) the middleware
 
 ## WebAuthn (passkeys)
 
-Passkeys use `@simplewebauthn/server` with challenges stored in Redis (`webauthn:challenge:*`, 5-minute TTL).
+Passkeys use `@simplewebauthn/server` with challenges stored in Redis (`webauthn:challenge:*`, 5-minute TTL, single use). A challenge has a kind — `registration`, `authentication` (sign-in) or `step_up` (re-sign-in, bound to the session that asked for it) — and each verify refuses the other kinds, so a sign-in challenge never re-signs in and a re-sign-in challenge never signs in.
 
 | Route                                             | Auth   | Purpose                                                 |
 | ------------------------------------------------- | ------ | ------------------------------------------------------- |
-| `POST /api/v1/auth/me/webauthn/register/options`  | JWT    | Begin enrolment (returns `options` + `challenge_token`) |
-| `POST /api/v1/auth/me/webauthn/register/verify`   | JWT    | Complete enrolment; persists public key                 |
+| `POST /api/v1/auth/me/webauthn/register/options`  | JWT    | Begin enrolment (returns `options` + `challenge_token`; needs a recent re-sign-in) |
+| `POST /api/v1/auth/me/webauthn/register/verify`   | JWT    | Complete enrolment; persists public key; optional `name` (answers `{ verified, credential_id, name }`) |
+| `GET /api/v1/auth/me/webauthn/credentials`        | JWT    | List my live passkeys with their `name`, newest first   |
+| `PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}` | JWT | Rename a passkey (`{ name }`; no re-sign-in — a name grants nothing) |
+| `DELETE /api/v1/auth/me/webauthn/credentials/{credential_id}` | JWT | Remove a passkey (needs a strong re-sign-in)      |
+| `POST /api/v1/auth/me/webauthn/step-up/options`   | JWT    | Begin a passkey re-sign-in (`allowCredentials` = my live passkeys, user verification required; `409 no_passkey` without one) |
+| `POST /api/v1/auth/me/webauthn/step-up/verify`    | JWT    | Complete it; answers `{ stepped_up: true, factor }` (`passkey` or `provisional_passkey`) |
 | `POST /api/v1/auth/webauthn/authenticate/options` | Public | Begin sign-in (`email` required)                        |
 | `POST /api/v1/auth/webauthn/authenticate/verify`  | Public | Complete sign-in; issues JWT + session cookie           |
+
+**Names.** A passkey's `name` is 1–100 characters after trimming; two passkeys may share one. Register verify stores the `name` sent, else one built from the browser text in the request's language — "Chrome on Mac" (browser and device known), "Chrome" (browser only), "Passkey" (browser unknown) — from `common:passkeys.defaultName` / `common:passkeys.defaultNameUnknown`. Passkeys added before names existed are called "Passkey". The rename is audited without the name (`auth.webauthn.rename`).
 
 Environment:
 
@@ -93,7 +100,21 @@ MFA recovery codes (10 single-use) remain under the MFA sub-domain for TOTP back
 
 ## Step-up, trusted devices and sessions
 
-**Step-up.** Sensitive changes need a step-up on **this** session within `RECENT_STEP_UP_TTL_SECONDS` (10 minutes). `POST /api/v1/auth/step-up` takes only `{ code }` — an email code sent with `POST /auth/email/send-code` — and opens an `email_code` window; for a person with a **settled** 2FA factor it answers `403 mfa_step_up_required`, and they step up with the 2FA code (`POST /api/v1/auth/me/mfa/verify`, an `mfa` window). The step-up has its own try counter, so a stranger spending the public sign-in budget cannot lock the owner out of it. Destructive changes (revoking sessions, deleting a passkey / MFA method / auth method, the admin delete / suspend) need a **strong** window — `mfa`, or `email_code` (which only a person without settled 2FA can open, AT15) — and answer `403 strongStepUpRequired` otherwise; a TOTP factor enrolled in the last 72 hours under an email-code step-up is not settled yet, and its own code opens only a weak (`provisional_mfa`) window. The email-code way cannot be removed (`409 email_code_always_on`).
+**Step-up.** Sensitive changes need a step-up on **this** session within `RECENT_STEP_UP_TTL_SECONDS` (10 minutes). `POST /api/v1/auth/step-up` takes only `{ code }` — an email code sent with `POST /auth/email/send-code` — and opens an `email_code` window; for a person with a **settled** 2FA factor it answers `403 mfa_step_up_required`, and they step up with the 2FA code (`POST /api/v1/auth/me/mfa/verify`, an `mfa` window) or a passkey. Anyone with a live passkey — 2FA or not — can step up with it: `POST /api/v1/auth/me/webauthn/step-up/options`, then `navigator.credentials.get()`, then `POST /api/v1/auth/me/webauthn/step-up/verify`. The email-code step-up has its own try counter, so a stranger spending the public sign-in budget cannot lock the owner out of it; the passkey step-up has none (an assertion cannot be guessed) and answers `401 passkey_challenge_invalid` or `401 passkey_failed`. Destructive changes (revoking sessions, deleting a passkey / MFA method / auth method, the admin delete / suspend) need a **strong** window and answer `403 strongStepUpRequired` otherwise. One window per session: a new step-up replaces it, so a weak window can replace a strong one. The email-code way cannot be removed (`409 email_code_always_on`).
+
+| Window factor | Opened by | Strength |
+| ------------- | --------- | -------- |
+| `email_code` | `POST /api/v1/auth/step-up` | strong — only a person without settled 2FA can open it (AT15) |
+| `mfa` | `POST /api/v1/auth/me/mfa/verify` with a settled authenticator app | strong |
+| `provisional_mfa` | the same with an authenticator app not settled yet | weak |
+| `passkey` | `POST /api/v1/auth/me/webauthn/step-up/verify` with a settled passkey | strong |
+| `provisional_passkey` | the same with a passkey not settled yet | weak |
+
+A weak window opens what a recent re-sign-in allows (adding a passkey or an authenticator app) but not the destructive changes.
+
+**Settling a new factor.** An authenticator app or a passkey added under an `email_code`, `provisional_mfa` or `provisional_passkey` window — or on a session with no readable window (fail closed) — is not settled: it carries `provisional_until` (now + 72 hours, `PROVISIONAL_FACTOR_PERIOD_SECONDS`) and `enrolled_on_session_public_id`, and stays weak until `provisional_until` passes, and always on the session that added it. One added under an `mfa` or `passkey` window is settled at once, and so is every factor that existed before the marks (`src/domains/auth/shared/provisional-factor.util.ts`). The marks are internal: no answer shows them. The `auth.webauthn.register` audit row carries `metadata.settled`.
+
+**A passkey is not 2FA.** A passkey step-up opens a re-sign-in window only: it sets no `mfa_verified_at` and no `amr` on the session, so an organization that requires 2FA still needs the 2FA code, and `hasSettledSecondFactor` keeps counting only authenticator apps — a person whose only extra factor is a passkey still steps up strongly with the email code.
 
 **Trusted devices.** `POST /api/v1/auth/mfa/login` with `trust_device: true` sets the httpOnly `trusted_device` cookie (path `/api/v1/auth`, `TRUSTED_DEVICE_DAYS` 30 days) and stores only its SHA-256 in `auth.trusted_devices` (`tdv_` ids; at most `TRUSTED_DEVICES_MAX` 10 a person — an 11th ends the oldest). A later sign-in (email code, OAuth callback, passkey) on that browser skips the 2FA code, except for a `GLOBAL_ADMIN_EMAILS` account or a member of an organization that requires 2FA. Trust ends early when the last 2FA factor is removed, on `DELETE /auth/me/sessions` (this browser's is kept), and on account delete or suspend.
 

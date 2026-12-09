@@ -51,6 +51,22 @@ describe('auth routes rate-limit policy (sec-r5-followup-tc-3)', () => {
       url: '/me/webauthn/register/verify',
       description: 'WebAuthn register verify',
     },
+    // change-sign-in routes 7–9: rename, and the passkey re-sign-in pair.
+    {
+      method: 'patch',
+      url: '/me/webauthn/credentials/:credential_id',
+      description: 'WebAuthn passkey rename',
+    },
+    {
+      method: 'post',
+      url: '/me/webauthn/step-up/options',
+      description: 'passkey re-sign-in options',
+    },
+    {
+      method: 'post',
+      url: '/me/webauthn/step-up/verify',
+      description: 'passkey re-sign-in verify',
+    },
   ];
 
   for (const route of STRICT_AUTHED_ROUTES) {

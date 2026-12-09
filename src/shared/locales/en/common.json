@@ -96,5 +96,9 @@
     "invalidEmail": "That doesn't look like a valid email address. Please type your email again.",
     "buttonTemplateText": "What do you want to do next?",
     "linkButtonTitle": "Visit Link"
+  },
+  "passkeys": {
+    "defaultName": "{{browser}} on {{device}}",
+    "defaultNameUnknown": "Passkey"
   }
 }

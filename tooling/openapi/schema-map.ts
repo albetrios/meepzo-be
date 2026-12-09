@@ -76,7 +76,9 @@ import { CreateUserBugReportDto } from '@/domains/user/sub-domains/user-bug-repo
 import {
   webauthnAuthenticateOptionsDto,
   webauthnAuthenticateVerifyDto,
+  webauthnCredentialRenameDto,
   webauthnRegisterVerifyDto,
+  webauthnStepUpOptionsDto,
 } from '@/domains/auth/sub-domains/auth-webauthn/webauthn.dto.js';
 
 // ─── Tenancy: Organization ─────────────────────────────────────────────
@@ -175,6 +177,11 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/auth/webauthn/authenticate/options': webauthnAuthenticateOptionsDto,
   'POST /api/v1/auth/webauthn/authenticate/verify': webauthnAuthenticateVerifyDto,
   'POST /api/v1/auth/me/webauthn/register/verify': webauthnRegisterVerifyDto,
+  'PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}': webauthnCredentialRenameDto,
+  // An empty strict object; published without a body like register options (routes-without-json-body.ts).
+  'POST /api/v1/auth/me/webauthn/step-up/options': webauthnStepUpOptionsDto,
+  // The passkey re-sign-in verify takes the sign-in verify body: challenge_token + the assertion.
+  'POST /api/v1/auth/me/webauthn/step-up/verify': webauthnAuthenticateVerifyDto,
 
   // ── Auth: Me (auth-specific) ──
   'POST /api/v1/auth/me/auth-methods': CreateAuthMethodDto,

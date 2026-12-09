@@ -40,7 +40,9 @@ import {
   webauthnAuthenticateOptionsDto,
   webauthnAuthenticateVerifyDto,
   webauthnCredentialIdParamsDto,
+  webauthnCredentialRenameDto,
   webauthnRegisterVerifyDto,
+  webauthnStepUpOptionsDto,
 } from './sub-domains/auth-webauthn/webauthn.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
 
@@ -317,7 +319,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Step-up (re-authenticate)',
         description:
-          'Opens a short "recent step-up" window on this session, required before sensitive credential mutations. Re-verify with the 6-digit email code (send one with POST /auth/email/send-code). For a person without settled two-factor sign-in the window is strong: it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor. A person with settled 2FA is refused with 403 mfa_step_up_required and steps up with POST /auth/me/mfa/verify instead (a factor enrolled in the last 72 hours under an email-code window is not settled yet). Answers { stepped_up, factor }. A wrong code answers 401 code_wrong with tries_left, 401 code_expired or 401 code_used_up.',
+          'Opens a short "recent step-up" window on this session, required before sensitive credential mutations. Re-verify with the 6-digit email code (send one with POST /auth/email/send-code). For a person without settled two-factor sign-in the window is strong: it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor. A person with settled 2FA is refused with 403 mfa_step_up_required and steps up with POST /auth/me/mfa/verify instead (a factor enrolled in the last 72 hours under an email-code window is not settled yet). Anyone with a passkey may instead re-sign in with it (POST /auth/me/webauthn/step-up/options, then …/verify): a settled passkey opens a strong window. Answers { stepped_up, factor }. A wrong code answers 401 code_wrong with tries_left, 401 code_expired or 401 code_used_up.',
         tags: ['Auth'],
         body: StepUpVerifyDto,
       },
@@ -393,7 +395,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Complete passkey registration',
         description:
-          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication.',
+          'Verifies the attestation response from a WebAuthn registration ceremony and persists the credential. Requires recent step-up authentication (a weak window is enough). The optional name (1–100 characters after trimming) names the passkey; without it the passkey is named from the browser text in the request language ("Chrome on Mac", "Chrome", or "Passkey"). A passkey added under an email-code or not-settled re-sign-in window is not settled for 72 hours, and never on the session that added it: re-signing in with it meanwhile opens only a weak window. Answers { verified, credential_id, name }.',
         tags: ['WebAuthn'],
         body: webauthnRegisterVerifyDto,
       },
@@ -408,7 +410,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'List registered passkeys',
         description:
-          'Returns the authenticated user’s active WebAuthn passkeys (opaque id, device type, transports, created/last-used timestamps). Never returns credential material or the raw WebAuthn credential blob.',
+          'Returns the authenticated user’s active WebAuthn passkeys, newest first (opaque id, name, device type, transports, created/last-used timestamps). Never returns credential material, the raw WebAuthn credential blob or whether a passkey is settled.',
         tags: ['WebAuthn'],
       },
     },
@@ -427,12 +429,68 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke a passkey',
         description:
-          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
+          'Revokes one of the authenticated user’s passkeys by its opaque id. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Refused with 409 if it would remove a passkey-only user’s last remaining login credential.',
         tags: ['WebAuthn'],
         params: webauthnCredentialIdParamsDto,
       },
     },
     controller.webauthnRevokeCredential,
+  );
+  zodApplication.patch<{ Params: { credential_id: string } }>(
+    '/me/webauthn/credentials/:credential_id',
+    {
+      onRequest: [app.authenticate],
+      // A name grants nothing, so no re-sign-in (change-sign-in PK4).
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Rename a passkey',
+        description:
+          'Renames one of the authenticated user’s live passkeys by its opaque id. Body { name } — 1–100 characters after trimming, stored trimmed; two passkeys may share a name. No re-sign-in needed. Answers the passkey (id, name, device type, transports, created/last-used timestamps). Another person’s, a revoked or an unknown passkey is a 404.',
+        tags: ['WebAuthn'],
+        params: webauthnCredentialIdParamsDto,
+        body: webauthnCredentialRenameDto,
+      },
+    },
+    controller.webauthnRenameCredential,
+  );
+  zodApplication.post(
+    '/me/webauthn/step-up/options',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Begin a passkey re-sign-in',
+        description:
+          'Starts a re-sign-in with a passkey for any signed-in person who has one (2FA or not). Returns WebAuthn request options offering the person’s own live passkeys (allowCredentials, userVerification required) and an opaque challenge_token bound to this person and this session (300 seconds, single use) — the client echoes it back at POST /auth/me/webauthn/step-up/verify. Body {}. A token without a session is a 403; a person without a live passkey is a 409 no_passkey.',
+        tags: ['WebAuthn'],
+        body: webauthnStepUpOptionsDto,
+      },
+    },
+    controller.webauthnStepUpOptions,
+  );
+  zodApplication.post(
+    '/me/webauthn/step-up/verify',
+    {
+      onRequest: [app.authenticate],
+      config: {
+        ...STRICT_AUTHED_RATE_LIMIT.config,
+        planGate: { open: PLAN_GATE_OPEN_REASON.IDENTITY },
+      },
+      schema: {
+        summary: 'Finish a passkey re-sign-in',
+        description:
+          'Verifies the passkey assertion for the challenge from POST /auth/me/webauthn/step-up/options and opens a 10-minute re-sign-in window on this session. A settled passkey opens a strong window (it can revoke sessions and remove a passkey, a sign-in way or a 2FA factor) — factor passkey; a passkey added in the last 72 hours under an email-code or not-settled window, or on this session, opens only a weak one — factor provisional_passkey. A passkey is not two-factor sign-in: the session is not marked as having proved a second factor. Answers { stepped_up, factor }. A token without a session is a 403; 401 passkey_challenge_invalid for an unknown, spent, expired, sign-in, another person’s or another session’s challenge; 401 passkey_failed when the assertion is not one of the person’s live passkeys, its signature is bad, it lacks user verification or its counter goes back.',
+        tags: ['WebAuthn'],
+        body: webauthnAuthenticateVerifyDto,
+      },
+    },
+    controller.webauthnStepUpVerify,
   );
   zodApplication.get(
     '/me/mfa',
@@ -460,7 +518,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove MFA method',
         description:
-          "Deletes an enrolled MFA method. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Cannot remove the last MFA method if MFA is required by organization policy. Removing the last one turns 2FA off and ends every trusted device of the person (and clears this browser's trusted_device cookie).",
+          "Deletes an enrolled MFA method. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. Cannot remove the last MFA method if MFA is required by organization policy. Removing the last one turns 2FA off and ends every trusted device of the person (and clears this browser's trusted_device cookie).",
         tags: ['MFA'],
         params: mfaMethodIdParamsDto,
       },
@@ -484,7 +542,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke all sessions',
         description:
-          "Revokes all active sessions for the authenticated user except the current one, and ends every trusted device but this browser's (its trusted_device cookie). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
+          "Revokes all active sessions for the authenticated user except the current one, and ends every trusted device but this browser's (its trusted_device cookie). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.",
         tags: ['Session'],
       },
     },
@@ -501,7 +559,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Verify MFA code',
         description:
-          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it — meanwhile the email code (POST /auth/step-up) still opens a strong one.",
+          "Validates a TOTP code as an authenticated MFA step-up. On success the current session is marked as having proved a second factor, so organizations requiring MFA admit it: re-mint the token (switch organization or refresh) to receive `amr: ['mfa']`. A factor enrolled under an email-code step-up window opens only a weak step-up window (enough to enroll, not to revoke sessions or delete a credential) for 72 hours after enrollment, and always on the session that enrolled it — meanwhile the email code (POST /auth/step-up) or a settled passkey (POST /auth/me/webauthn/step-up/verify) still opens a strong one.",
         tags: ['MFA'],
         body: MfaVerifyDto,
       },
@@ -568,7 +626,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Remove auth method',
         description:
-          "Removes an authentication method from the user's account. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. The email-code way can never be removed (409 email_code_always_on); the last sign-in way cannot be removed either.",
+          "Removes an authentication method from the user's account. Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA. The email-code way can never be removed (409 email_code_always_on); the last sign-in way cannot be removed either.",
         tags: ['Auth Method'],
         params: authMethodPublicIdParamsDto,
       },
@@ -602,7 +660,7 @@ export const authRoutesPlugin: FastifyPluginAsync = async (app) => {
       schema: {
         summary: 'Revoke a specific session',
         description:
-          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
+          'Revokes a specific session by its ID. Cannot revoke the current session (use logout instead). Requires a strong recent step-up on this session: the 2FA code (POST /auth/me/mfa/verify), a settled passkey (POST /auth/me/webauthn/step-up/verify), or the email code (POST /auth/step-up) for a person without settled 2FA.',
         tags: ['Session'],
         params: sessionIdParamsDto,
       },

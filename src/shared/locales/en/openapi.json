@@ -14,7 +14,7 @@
     "OAuth": "OAuth 2.0 social login flows",
     "Email Verification": "Email address verification",
     "MFA": "Multi-factor authentication enrollment and verification",
-    "WebAuthn": "Passkey (WebAuthn) registration and sign-in",
+    "WebAuthn": "Passkey (WebAuthn) registration, sign-in and re-sign-in — list, rename and remove your passkeys",
     "Token": "Token refresh and management",
     "Session": "Session management — list and revoke active sessions",
     "Auth Method": "Manage linked authentication methods (email code, OAuth, MFA)",

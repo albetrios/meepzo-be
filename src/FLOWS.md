@@ -95,7 +95,16 @@ code; `trust_device: true` on a right code also stores an `auth.trusted_devices`
 cookie, 30 days, at most 10 live) and sets the `trusted_device` cookie, so the next first factor on
 this browser skips the step. Step-up before a sensitive action: `POST /auth/step-up` with an email
 code (strong for a person without settled 2FA — AT15), or `POST /auth/me/mfa/verify` with the 2FA
-code.
+code, or — for anyone with a live passkey, 2FA or not (change-sign-in § 2) — a passkey:
+`POST /auth/me/webauthn/step-up/options` (a `step_up` challenge bound to this session, 300 seconds,
+single use; `allowCredentials` = the person's live passkeys, user verification required) →
+`navigator.credentials.get()` → `POST /auth/me/webauthn/step-up/verify`, which consumes the challenge,
+verifies the assertion against the person's own passkey, moves its counter and records a `passkey`
+window — or `provisional_passkey` when that passkey was added in the last 72 hours under an email-code
+or weak window (and always on the session that added it) — and answers `{ stepped_up: true, factor }`.
+A passkey step-up is not 2FA: it sets no `mfa_verified_at` and no `amr`. Each step-up replaces the
+session's one window (10 minutes); `email_code`, `mfa` and `passkey` are strong, the two
+`provisional_*` factors weak.
 
 ### Failure modes
 
@@ -104,6 +113,7 @@ code.
 - **Trusted-device cookie of another person, expired or revoked** → ignored; the 2FA step shows as without it.
 - **Suspended, locked or deleted account** → 401 `account_not_active`; **the sign-in way turned off by the owner** → 403 `login_method_turned_off`.
 - **OAuth state spent, expired or not this browser's** → 401 `oauth_expired`; **the provider refused or its answer did not verify** → 401 `oauth_failed`; **link mode, the account is someone else's** → 409 `provider_account_in_use`.
+- **Passkey step-up without a live passkey** → 409 `no_passkey`; **its challenge unknown, spent, expired, a sign-in challenge, or another person's or session's** → 401 `passkey_challenge_invalid`; **the assertion not from one of the person's live passkeys, a bad signature, no user verification or a counter going back** → 401 `passkey_failed` (audited `auth.webauthn.step_up_failure`); **a token without a session** → 403 `recentStepUpRequired`.
 
 ## email-confirmation-flow
 

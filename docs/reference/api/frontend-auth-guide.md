@@ -3,7 +3,8 @@
 > **No passwords.** Sign in by email code, Google/Apple OAuth or a passkey; `POST /auth/login` and
 > `/auth/password/*` do not exist (404). A person with two-factor sign-in (TOTP) adds the 2FA code
 > after the first factor, and may tick "trust this device for 30 days". Step-up before a sensitive
-> action is the email code for a person without settled 2FA, the 2FA code otherwise.
+> action is the email code for a person without settled 2FA, the 2FA code otherwise — or, for anyone
+> who has one, a passkey.
 
 How a browser frontend (SPA) authenticates against meepzo-be, keeps the user logged in, switches the
 active organization, and which headers it must send on which routes. This is the **client-integration**
@@ -283,6 +284,13 @@ enrolled in the last 72 hours under an email-code step-up is not settled yet: un
 code still opens a strong step-up, and the new factor's own code opens only a weak one (enough to
 enroll another factor).
 
+A **passkey** re-signs in anyone who has one, with or without 2FA, and a settled passkey is strong.
+A passkey added under an email-code step-up (or under a weak one) is not settled: for 72 hours —
+and for good on the session that added it — it opens only a weak step-up (`factor:
+'provisional_passkey'`). A passkey added under the 2FA code or a settled passkey is strong at once. A
+passkey step-up is **not** 2FA: it does not admit the session into an organization that requires MFA
+(`mfa_required` still asks for the 2FA code).
+
 **Client checklist (meepzo-fe).** Each of the calls above needs the same wrapper:
 
 1. Send the request. On `403` with `errors:recentStepUpRequired`, keep the request and open a
@@ -294,6 +302,16 @@ enroll another factor).
      `tries_left`; `401 code_expired` asks for a new code; `401 code_used_up` after 5 wrong tries.
    - If it answers `403` with reason `mfa_step_up_required`, the person has settled 2FA: ask for the
      2FA code and `POST /auth/me/mfa/verify { code }` instead.
+   - Or, when the person has a passkey (`GET /auth/me/webauthn/credentials` is not empty), offer it:
+     `POST /auth/me/webauthn/step-up/options {}` → `{ options, challenge_token }` (`options` lists the
+     person's own passkeys in `allowCredentials`; `409 no_passkey` when none is left), then
+     `navigator.credentials.get()` with `options`, then
+     `POST /auth/me/webauthn/step-up/verify { challenge_token, response }` →
+     `200 { stepped_up: true, factor: 'passkey' | 'provisional_passkey' }`. `401
+     passkey_challenge_invalid` (older than 5 minutes, already used, or asked for on another session)
+     → ask for new options; `401 passkey_failed` → the assertion did not verify, offer another way.
+     After a `provisional_passkey` step-up a strong action still answers
+     `403 errors:strongStepUpRequired`: offer the email code or the 2FA code.
 3. Retry the original request once. The window lasts 10 minutes on this session only — a token
    refresh keeps the session, a new login does not — so a second action inside it needs no prompt.
 
@@ -312,10 +330,47 @@ export async function stepUp(email: string, askForCode: (kind: 'email' | 'mfa') 
   }
   throw new Error(error?.reason ?? 'step_up_failed');                // code_wrong (tries_left), code_expired, …
 }
+
+/** Opens a step-up window on this session with one of the person's passkeys. */
+export async function stepUpWithPasskey(): Promise<'passkey' | 'provisional_passkey'> {
+  const optionsResponse = await apiFetch('/auth/me/webauthn/step-up/options', { method: 'POST', body: '{}' });
+  const optionsBody = await optionsResponse.json();
+  if (!optionsResponse.ok) throw new Error(optionsBody.error?.reason ?? 'step_up_failed'); // no_passkey
+  const { options, challenge_token } = optionsBody.data;
+  // navigator.credentials.get(), e.g. through @simplewebauthn/browser
+  const response = await startAuthentication({ optionsJSON: options });
+  const verifyResponse = await apiFetch('/auth/me/webauthn/step-up/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challenge_token, response }),
+  });
+  const verifyBody = await verifyResponse.json();
+  if (!verifyResponse.ok) throw new Error(verifyBody.error?.reason ?? 'step_up_failed'); // passkey_challenge_invalid, passkey_failed
+  return verifyBody.data.factor;
+}
 ```
 
 The k6 scenarios `comprehensive-journey.js`, `fe-full-surface.js` (step 53) and
 `auth-security-lifecycle.js` step up with the email code exactly this way.
+
+### Passkeys: list, add, rename, remove
+
+All under `/auth/me/webauthn/`, for the signed-in person only (any active organization):
+
+- **List** — `GET /auth/me/webauthn/credentials` →
+  `[{ id, name, device_type, backed_up, transports, created_at, last_used_at }]`, **newest first**,
+  not paginated (at most 20 live passkeys).
+- **Add** — needs a recent step-up (a weak one is enough): `POST /auth/me/webauthn/register/options`
+  → `navigator.credentials.create()` → `POST /auth/me/webauthn/register/verify
+  { challenge_token, response, name? }` → `{ verified, credential_id, name }`. `name` is optional:
+  without it the passkey is named after the browser and device it was added on, in the request's
+  language ("Chrome on Mac", "Chrome en Mac"; "Passkey" / "Llave de acceso" when the browser is
+  unknown). A sent name is 1–100 characters after trimming, else `400` on `body.name`.
+- **Rename** — `PATCH /auth/me/webauthn/credentials/{credential_id} { name }` → the passkey. No
+  step-up (a name grants nothing). `404` when the id is not one of the person's live passkeys.
+- **Remove** — `DELETE /auth/me/webauthn/credentials/{credential_id}` → `204`, after a **strong**
+  step-up.
+
+Two passkeys may share a name. Whether a passkey is settled yet is never shown.
 
 ## Entry flows → how many calls to the dashboard
 

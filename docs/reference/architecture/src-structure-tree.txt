@@ -1199,7 +1199,8 @@ src/
     │   │   │   ├── refresh-reuse-detection.integration.test.ts
     │   │   │   ├── refresh-rotates-token-hash.integration.test.ts
     │   │   │   ├── refresh-session-lifetime.integration.test.ts
-    │   │   │   └── step-up-email-code.integration.test.ts
+    │   │   │   ├── step-up-email-code.integration.test.ts
+    │   │   │   └── step-up-passkey.integration.test.ts
     │   │   ├── unit/
     │   │   │   ├── auth-me-context.serializer.unit.test.ts
     │   │   │   ├── auth-me-context.service.unit.test.ts
@@ -1233,9 +1234,11 @@ src/
     │   │   ├── __tests__/
     │   │   │   └── unit/
     │   │   │   │   ├── audit-login.util.unit.test.ts
-    │   │   │   │   └── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   ├── complete-first-factor-auth.unit.test.ts
+    │   │   │   │   └── provisional-factor.util.unit.test.ts
     │   │   ├── audit-login.util.ts
-    │   │   └── complete-first-factor-auth.ts
+    │   │   ├── complete-first-factor-auth.ts
+    │   │   └── provisional-factor.util.ts
     │   ├── sub-domains/
     │   │   ├── auth-method/
     │   │   │   ├── __tests__/
@@ -1393,12 +1396,14 @@ src/
     │   │   │       │   ├── webauthn-config.expected-origin.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.db.unit.test.ts
     │   │   │       │   ├── webauthn-credential.repository.counter-monotonicity.unit.test.ts
+    │   │   │       │   ├── webauthn-default-name.util.unit.test.ts
     │   │   │       │   ├── webauthn-user-verification.policy.unit.test.ts
     │   │   │       │   ├── webauthn.serializer.unit.test.ts
     │   │   │       │   ├── webauthn.service.authenticate-options.unit.test.ts
     │   │   │       │   ├── webauthn.service.ceremonies.unit.test.ts
     │   │   │       │   ├── webauthn.service.credential-management.unit.test.ts
     │   │   │       │   ├── webauthn.service.registration-cap.unit.test.ts
+    │   │   │       │   ├── webauthn.service.step-up.unit.test.ts
     │   │   │       │   └── webauthn.validator.unit.test.ts
     │   │   │   ├── seed/
     │   │   │       ├── auth-webauthn.bulk.seed.ts
@@ -1408,6 +1413,7 @@ src/
     │   │   │   ├── webauthn-challenge.ts
     │   │   │   ├── webauthn-credential.repository.ts
     │   │   │   ├── webauthn-credential.schema.ts
+    │   │   │   ├── webauthn-default-name.util.ts
     │   │   │   ├── webauthn.config.ts
     │   │   │   ├── webauthn.dto.ts
     │   │   │   ├── webauthn.serializer.ts

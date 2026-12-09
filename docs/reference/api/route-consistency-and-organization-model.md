@@ -112,6 +112,8 @@ MFA and WebAuthn routes split by **who the caller already is**:
   - `POST /api/v1/auth/me/mfa/verify`
   - `POST /api/v1/auth/me/webauthn/register/options`
   - `POST /api/v1/auth/me/webauthn/register/verify`
+  - `POST /api/v1/auth/me/webauthn/step-up/options`
+  - `POST /api/v1/auth/me/webauthn/step-up/verify`
 - **Public login flow (unauthenticated)** — used **during login**, before a session exists; these stayed at the top level:
   - `POST /api/v1/auth/mfa/login`
   - `POST /api/v1/auth/webauthn/authenticate/options`

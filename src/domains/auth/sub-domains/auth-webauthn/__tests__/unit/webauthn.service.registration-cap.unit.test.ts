@@ -26,6 +26,13 @@ vi.mock('@/domains/auth/sub-domains/auth-webauthn/webauthn.validator.js', () => 
   validateWebauthnRegisterVerify: vi.fn((body: unknown) => body),
   validateWebauthnAuthenticateOptions: vi.fn((body: unknown) => body),
   validateWebauthnAuthenticateVerify: vi.fn((body: unknown) => body),
+  validateWebauthnCredentialRename: vi.fn((body: unknown) => body),
+}));
+
+// The settle marks read the step-up window from Redis; this suite pins only the cap.
+vi.mock('@/domains/auth/shared/provisional-factor.util.js', () => ({
+  provisionalFieldsForEnrollment: vi.fn().mockResolvedValue({}),
+  isProvisionalFactor: vi.fn(() => false),
 }));
 
 vi.mock('@simplewebauthn/server', () => ({
@@ -104,6 +111,8 @@ describe('WebauthnService.verifyRegistration — per-user passkey cap', () => {
   it('registers a passkey when under the cap (lock taken, then insert)', async () => {
     const result = await service.verifyRegistration({
       userPublicId: user.public_id,
+      sessionPublicId: 'ses_abcdefghijklmnopqrstu',
+      defaultName: 'Passkey',
       body,
       requestOrigin: 'https://app.example.com',
     });
@@ -119,6 +128,8 @@ describe('WebauthnService.verifyRegistration — per-user passkey cap', () => {
     await expect(
       service.verifyRegistration({
         userPublicId: user.public_id,
+        sessionPublicId: 'ses_abcdefghijklmnopqrstu',
+        defaultName: 'Passkey',
         body,
         requestOrigin: 'https://app.example.com',
       }),

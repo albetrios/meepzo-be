@@ -369,9 +369,27 @@ export const healthAuthUserRouteResponses: Record<string, ResponseDefinition> = 
     ]),
     example: null,
   },
+  'PATCH /api/v1/auth/me/webauthn/credentials/{credential_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.webauthnCredentialSchema, schemas.webauthnCredentialExample),
+    example: null,
+  },
   'DELETE /api/v1/auth/me/webauthn/credentials/{credential_id}': {
     statusCode: 204,
     schema: null,
+    example: null,
+  },
+  'POST /api/v1/auth/me/webauthn/step-up/options': {
+    statusCode: 200,
+    schema: wrapSuccess(
+      schemas.webauthnCeremonyOptionsSchema,
+      schemas.webauthnStepUpOptionsExample,
+    ),
+    example: null,
+  },
+  'POST /api/v1/auth/me/webauthn/step-up/verify': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.webauthnStepUpSchema, schemas.webauthnStepUpExample),
     example: null,
   },
   'POST /api/v1/auth/webauthn/authenticate/options': {

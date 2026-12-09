@@ -49,8 +49,11 @@ Rows written before the password routes were removed may also carry `auth.passwo
 | `auth.mfa.step_up` | `mfa_method` | MFA step-up passed (`metadata.factor`: `mfa`, or `provisional_mfa` for a factor still provisional — A-1) |
 | `auth.mfa.step_up_failure` | `mfa_method` | MFA step-up failed |
 | `auth.mfa.recovery_code_used` | `mfa_method` | Login completed with an MFA recovery code (`WARNING`) |
-| `auth.webauthn.register` | `webauthn_credential` | Passkey registered |
+| `auth.webauthn.register` | `webauthn_credential` | Passkey registered (`metadata.settled`: `true` when added under an authenticator-app or passkey re-sign-in, `false` otherwise — under an email-code or a not-yet-settled re-sign-in, or a session with no readable window — and it settles 72 hours later) |
+| `auth.webauthn.rename` | `webauthn_credential` | Passkey renamed (`metadata.credential_id`; the name itself is not logged — it is the person's own text) |
 | `auth.webauthn.revoke` | `webauthn_credential` | Passkey revoked |
+| `auth.webauthn.step_up` | `webauthn_credential` | Passkey re-sign-in passed (`metadata.factor`: `passkey`, or `provisional_passkey` for a passkey not settled yet; `metadata.credential_id`) |
+| `auth.webauthn.step_up_failure` | `webauthn_credential` | Passkey re-sign-in failed — a bad or spent challenge, or an assertion that does not verify (`INFO`, like `auth.mfa.step_up_failure`) |
 | `auth.permission.denied` | `route` | A role, organization-permission, API-key-scope or organization-MFA check refused the request (`WARNING`) |
 | `auth.super_admin.token_issued` | `session` | A `super_admin` access token was minted (`WARNING`) |
 

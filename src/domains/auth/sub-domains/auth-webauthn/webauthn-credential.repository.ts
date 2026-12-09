@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import {
   RESOURCE_QUOTA_LOCK_NAMESPACE,
@@ -24,10 +24,14 @@ export type WebauthnCredentialRow = typeof webauthn_credentials.$inferSelect;
 export class WebauthnCredentialRepository {
   async listActiveByUserId(userId: number): Promise<WebauthnCredentialRow[]> {
     // audit #36: bound this user-self-scoped read (limit+1 + capListWithWarning).
+    // change-sign-in PK3: newest first (the list route; registration options and the sign-in decoy
+    // lookup read it too — harmless). At most MAX_WEBAUTHN_CREDENTIALS_PER_USER live rows, read
+    // through idx_webauthn_credentials_user_id, so no ordering index.
     const rows = await getRequestDatabase()
       .select()
       .from(webauthn_credentials)
       .where(and(eq(webauthn_credentials.user_id, userId), isNull(webauthn_credentials.revoked_at)))
+      .orderBy(desc(webauthn_credentials.created_at), desc(webauthn_credentials.id))
       .limit(DEFAULT_REPOSITORY_LIST_LIMIT + 1);
     return capListWithWarning({
       rows,
@@ -83,6 +87,11 @@ export class WebauthnCredentialRepository {
     device_type: string;
     backed_up: boolean;
     transports: string[];
+    /** The owner-facing name, already trimmed (1–100 characters, `chk_webauthn_credentials_name`). */
+    name: string;
+    /** The "not settled" marks (K2) — both set or both absent (`chk_webauthn_credentials_provisional`). */
+    provisional_until?: Date | null;
+    enrolled_on_session_public_id?: string | null;
   }): Promise<WebauthnCredentialRow> {
     const rows = await getRequestDatabase()
       .insert(webauthn_credentials)
@@ -95,9 +104,43 @@ export class WebauthnCredentialRepository {
         device_type: data.device_type,
         backed_up: data.backed_up,
         transports: data.transports,
+        name: data.name,
+        provisional_until: data.provisional_until ?? null,
+        enrolled_on_session_public_id: data.enrolled_on_session_public_id ?? null,
       })
       .returning();
     return rows[0]!;
+  }
+
+  /**
+   * Renames one of the owner's live passkeys by its public id; `null` when the owner has no such
+   * live passkey (another person's, revoked or unknown — RLS hides the first).
+   *
+   * @remarks
+   * One `UPDATE … RETURNING` of a live row (`revoked_at IS NULL`) filtered on the owner, so a
+   * revoked passkey is never renamed.
+   */
+  async renameByPublicId({
+    userId,
+    publicId,
+    name,
+  }: {
+    userId: number;
+    publicId: string;
+    name: string;
+  }): Promise<WebauthnCredentialRow | null> {
+    const rows = await getRequestDatabase()
+      .update(webauthn_credentials)
+      .set({ name })
+      .where(
+        and(
+          eq(webauthn_credentials.public_id, publicId),
+          eq(webauthn_credentials.user_id, userId),
+          isNull(webauthn_credentials.revoked_at),
+        ),
+      )
+      .returning();
+    return rows[0] ?? null;
   }
 
   async updateCounter(credentialId: string, counter: number): Promise<void> {

@@ -28,11 +28,11 @@ Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, a
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-5 | CHANGED | GET | `/api/v1/auth/me/webauthn/credentials` | signed in | list my passkeys: + `name`, newest first | `intake-files/BRIEF.md:69` | — |
-| RC-6 | CHANGED | POST | `/api/v1/auth/me/webauthn/register/verify` | signed in + recent re-sign-in (unchanged) | add a passkey: + optional `name`; sets the "not settled" marks | `intake-files/BRIEF.md:68` | — |
-| RC-7 | NEW | PATCH | `/api/v1/auth/me/webauthn/credentials/{credential_id}` | signed in | rename a passkey | `intake-files/BRIEF.md:67` | — |
-| RC-8 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/options` | signed in | start a passkey re-sign-in | `intake-files/BRIEF.md:65` | — |
-| RC-9 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/verify` | signed in | finish a passkey re-sign-in | `intake-files/BRIEF.md:66` | — |
+| RC-5 | CHANGED | GET | `/api/v1/auth/me/webauthn/credentials` | signed in | list my passkeys: + `name`, newest first | `intake-files/BRIEF.md:69` | R3 — as planned |
+| RC-6 | CHANGED | POST | `/api/v1/auth/me/webauthn/register/verify` | signed in + recent re-sign-in (unchanged) | add a passkey: + optional `name`; sets the "not settled" marks | `intake-files/BRIEF.md:68` | R3 — as planned; the audit adds `metadata.settled` |
+| RC-7 | NEW | PATCH | `/api/v1/auth/me/webauthn/credentials/{credential_id}` | signed in | rename a passkey | `intake-files/BRIEF.md:67` | R3 — as planned |
+| RC-8 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/options` | signed in | start a passkey re-sign-in | `intake-files/BRIEF.md:65` | R3 — as planned |
+| RC-9 | NEW | POST | `/api/v1/auth/me/webauthn/step-up/verify` | signed in | finish a passkey re-sign-in | `intake-files/BRIEF.md:66` | R3 — as planned; another person's `userHandle` answers `passkey_failed` |
 
 ## Trusted devices (sub-domain 3)
 

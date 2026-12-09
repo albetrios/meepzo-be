@@ -14,7 +14,7 @@
     "OAuth": "Flujos de inicio de sesión social OAuth 2.0",
     "Email Verification": "Verificación de dirección de correo",
     "MFA": "Registro y verificación de autenticación multifactor",
-    "WebAuthn": "Registro e inicio de sesión con passkey (WebAuthn)",
+    "WebAuthn": "Registro, inicio de sesión y confirmación de identidad con passkey (WebAuthn) — lista, renombra y quita tus passkeys",
     "Token": "Renovación y gestión de tokens",
     "Session": "Gestión de sesiones — listar y revocar sesiones activas",
     "Auth Method": "Gestionar métodos de autenticación vinculados (código por correo, OAuth, MFA)",

@@ -458,24 +458,80 @@ export const webauthnAuthenticationOptionsExample = {
   challenge_token: 'opaque-authentication-challenge-token',
 };
 
+/**
+ * Passkey re-sign-in options (`POST /auth/me/webauthn/step-up/options`): unlike sign-in, the
+ * request options list the person's own live passkeys in `allowCredentials` and always require
+ * user verification.
+ */
+export const webauthnStepUpOptionsExample = {
+  options: {
+    rpId: 'localhost',
+    challenge: 'q2V7mZcQh0bX9rT4nL8sW1yK5pD3fG6jA0uE2iO4vB8',
+    allowCredentials: [
+      {
+        id: 'mT5cX2vR8nQ1wK7pL4yH9sD3fG6jB0zA',
+        type: 'public-key',
+        transports: ['internal', 'hybrid'],
+      },
+    ],
+    timeout: 60000,
+    userVerification: 'required',
+  },
+  challenge_token: 'opaque-step-up-challenge-token',
+};
+
+/** A passkey's name: the person's own text, 1–100 characters after trimming. */
+const webauthnCredentialNameSchema = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 100,
+  description:
+    'The passkey\'s name, 1–100 characters after trimming. When none is sent on register, the browser and device the passkey was added on ("Chrome on Mac"), or "Passkey" when the browser is unknown, in the request\'s language.',
+  example: 'Chrome on Mac',
+};
+
 export const webauthnRegisterVerifySchema = {
   type: 'object',
   properties: {
     verified: { type: 'boolean' },
     // The stored passkey's public id — the same value DELETE .../credentials/{credential_id} takes.
     credential_id: { type: 'string', pattern: '^wac_[a-z0-9]{21}$' },
+    name: webauthnCredentialNameSchema,
   },
 };
 
 export const webauthnRegisterVerifyExample = {
   verified: true,
   credential_id: 'wac_k3m9p2x7q4r8t1v6w5y0z',
+  name: 'Chrome on Mac',
 };
+
+/**
+ * Passkey re-sign-in result (`POST /auth/me/webauthn/step-up/verify`) — the shape of
+ * `POST /auth/step-up`. `provisional_passkey` is a passkey added in the last 72 hours under an
+ * email-code window, used on the session that added it: it opens the actions a recent re-sign-in
+ * allows, not the strong ones.
+ */
+export const webauthnStepUpSchema = {
+  type: 'object',
+  properties: {
+    stepped_up: { type: 'boolean' },
+    factor: {
+      type: 'string',
+      enum: ['passkey', 'provisional_passkey'],
+      description: 'Possible values: passkey | provisional_passkey',
+      example: 'passkey',
+    },
+  },
+};
+
+export const webauthnStepUpExample = { stepped_up: true, factor: 'passkey' };
 
 export const webauthnCredentialSchema = {
   type: 'object',
   properties: {
     id: { type: 'string', pattern: '^wac_[a-z0-9]{21}$' },
+    name: webauthnCredentialNameSchema,
     device_type: { type: 'string', nullable: true },
     backed_up: { type: 'boolean' },
     transports: { type: 'array', items: { type: 'string' } },
@@ -486,6 +542,7 @@ export const webauthnCredentialSchema = {
 
 export const webauthnCredentialExample = {
   id: 'wac_t6m3n7p2q8w5k1r4a1b2c',
+  name: 'Chrome on Mac',
   device_type: 'singleDevice',
   backed_up: false,
   transports: ['internal'],

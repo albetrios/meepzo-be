@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 249
+  Total routes: 252
 ================================================================================
 
 Legend:
@@ -133,7 +133,7 @@ Legend:
 
 ================================================================================
   DOMAIN: AUTH (/api/v1/auth)
-  Routes: 31
+  Routes: 34
 ================================================================================
 
   POST   /api/v1/auth/email/confirm                               200  -    both  PUBLIC
@@ -153,9 +153,12 @@ Legend:
   DELETE /api/v1/auth/me/sessions                                 204  -    both  AUTH
   DELETE /api/v1/auth/me/sessions/:session_id                     204  -    both  AUTH
   GET    /api/v1/auth/me/webauthn/credentials                     200  -    both  AUTH
+  PATCH  /api/v1/auth/me/webauthn/credentials/:credential_id      200  -    both  AUTH
   DELETE /api/v1/auth/me/webauthn/credentials/:credential_id      204  -    both  AUTH
   POST   /api/v1/auth/me/webauthn/register/options                200  -    both  AUTH
   POST   /api/v1/auth/me/webauthn/register/verify                 200  -    both  AUTH
+  POST   /api/v1/auth/me/webauthn/step-up/options                 200  -    both  AUTH
+  POST   /api/v1/auth/me/webauthn/step-up/verify                  200  -    both  AUTH
   POST   /api/v1/auth/mfa/login                                   200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider                             200  -    both  PUBLIC
   GET    /api/v1/auth/oauth/:provider/callback                    200  -    both  PUBLIC
@@ -340,9 +343,9 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 249
+  Total routes    : 252
   Public          : 20
-  Authenticated   : 54
+  Authenticated   : 57
   Role-guarded    : 12
   Perm-guarded    : 158
   Token-guarded   : 5

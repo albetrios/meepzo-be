@@ -369,6 +369,36 @@ describe('Security: object-ownership BOLA matrix', () => {
       expect(row?.revoked_at).toBeNull();
     });
 
+    // change-sign-in PK4: renaming needs no re-sign-in, so the only gate is ownership — another
+    // person's passkey id answers 404 and the victim's name is unchanged.
+    it("attacker PATCH victim's passkey name → 404 and not renamed", async () => {
+      const attacker = await createTestUser();
+      const attackerToken = await generateTestToken({ userId: attacker.public_id });
+      const victim = await createTestUser();
+      const [victimCredential] = await database
+        .insert(webauthn_credentials)
+        .values({
+          public_id: generatePublicId('webauthnCredential'),
+          user_id: victim.id,
+          credential_id: `raw-${generatePublicId('webauthnCredential')}`,
+          public_key: 'victim-key',
+          name: 'Victim phone',
+        })
+        .returning();
+      const res = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/auth/me/webauthn/credentials/${victimCredential!.public_id}`),
+        token: attackerToken,
+        payload: { name: 'Attacker' },
+      });
+      expect(res.statusCode).toBe(404);
+      const [row] = await database
+        .select()
+        .from(webauthn_credentials)
+        .where(eq(webauthn_credentials.public_id, victimCredential!.public_id));
+      expect(row?.name).toBe('Victim phone');
+    });
+
     it('step-up gate: without recent step-up, DELETE passkey → 403', async () => {
       const user = await createTestUser();
       const token = await generateTestToken({ userId: user.public_id });

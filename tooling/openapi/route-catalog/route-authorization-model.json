@@ -162,6 +162,10 @@
     "model": "user",
     "verifyNoMutation": true
   },
+  "PATCH /api/v1/auth/me/webauthn/credentials/:credential_id": {
+    "model": "user",
+    "verifyNoMutation": true
+  },
   "DELETE /api/v1/billing/payment-methods/:payment_method_id": {
     "model": "organization",
     "verifyNoMutation": true

@@ -43,24 +43,27 @@ All paths below are under the `/api/v1` prefix. External ids are always the fiel
 The feature lives under `/auth/me/webauthn/*`. Registration is a **two-step WebAuthn ceremony**, not a
 single POST — the browser must run `navigator.credentials.create()` between the two calls.
 
-- **List:** `GET /auth/me/webauthn/credentials` → `[{ id, device_type, backed_up, transports, created_at, last_used_at }]`
+- **List:** `GET /auth/me/webauthn/credentials` → `[{ id, name, device_type, backed_up, transports, created_at, last_used_at }]`, newest first
 - **Register:**
   1. `POST /auth/me/webauthn/register/options` → `{ options, challenge_token }` (requires recent step-up; see below)
   2. browser calls `navigator.credentials.create(options)`
-  3. `POST /auth/me/webauthn/register/verify` with `{ challenge_token, response }` (the `RegistrationResponseJSON`)
+  3. `POST /auth/me/webauthn/register/verify` with `{ challenge_token, response, name? }` (the `RegistrationResponseJSON`; without `name` the passkey is named after the browser and device, e.g. "Chrome on Mac") → `{ verified, credential_id, name }`
+- **Rename:** `PATCH /auth/me/webauthn/credentials/:credential_id` with `{ name }` (1–100 characters; no step-up)
 - **Delete:** `DELETE /auth/me/webauthn/credentials/:credential_id` (the `wac_…` id from the list)
+- **Re-sign-in (step-up) with a passkey:** `POST /auth/me/webauthn/step-up/options` → `navigator.credentials.get()` → `POST /auth/me/webauthn/step-up/verify` with `{ challenge_token, response }` → `{ stepped_up: true, factor }` — see [frontend-auth-guide.md](frontend-auth-guide.md) › Step-up before an irreversible action
 - **Login (passwordless):** public `POST /auth/webauthn/authenticate/options` → `POST /auth/webauthn/authenticate/verify`
 
 > Credential mutations require a recent **step-up** within the step-up window, else `403`. Open one
-> via `POST /auth/step-up` with the account's **password**, or — for a **passwordless account with no
-> MFA** — a 6-character **email verification code** (`{ code }`, bootstrap-only, so it can enroll a
-> first factor). MFA users step up via an **MFA verification** instead.
+> via `POST /auth/step-up` with a 6-digit **email verification code** (`{ code }`) for a person
+> without settled 2FA; MFA users step up via an **MFA verification** instead. Anyone with a passkey
+> can step up with it (above).
 >
 > **Enroll vs destructive:** revoking sessions or deleting a passkey / MFA method / auth-method
-> require a **strong** step-up — the 2FA code, or the email code for a person without settled 2FA
-> (a person with 2FA gets `403 mfa_step_up_required` from `POST /auth/step-up` and confirms with
-> the 2FA code instead) — returning `403` `strongStepUpRequired` otherwise. A provisional-MFA
-> window (2FA being set up) can enroll but not destroy.
+> require a **strong** step-up — the 2FA code, a settled passkey, or the email code for a person
+> without settled 2FA (a person with 2FA gets `403 mfa_step_up_required` from `POST /auth/step-up`
+> and confirms with the 2FA code or a passkey instead) — returning `403` `strongStepUpRequired`
+> otherwise. A provisional window (a 2FA factor or a passkey added in the last 72 hours under an
+> email-code step-up) can enroll but not destroy.
 
 ### Notifications
 

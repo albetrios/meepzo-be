@@ -3177,6 +3177,7 @@ src/
     │   ├── turnstile.live.contract.test.ts
     │   └── webhook-request-id-forward.contract.test.ts
     ├── e2e/
+    │   ├── account-security.e2e.test.ts
     │   ├── billing-onboarding.e2e.test.ts
     │   ├── data-export-deletion.e2e.test.ts
     │   ├── e2e.overview.md
@@ -3467,7 +3468,8 @@ src/
     │   │   ├── oauth-callback.security.test.ts
     │   │   ├── open-redirect.security.test.ts
     │   │   ├── privilege-escalation.security.test.ts
-    │   │   └── session-invalidation.security.test.ts
+    │   │   ├── session-invalidation.security.test.ts
+    │   │   └── strong-step-up-gate-matrix.security.test.ts
     │   ├── authz/
     │   │   ├── admin-only.security.test.ts
     │   │   ├── auth-token-flow.security.test.ts

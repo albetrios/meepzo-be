@@ -14,6 +14,7 @@ This is intentionally a small suite. The bulk of regression coverage lives in do
 
 - **User journey tests** — onboarding, data export, deletion, etc., each in its own file.
 - **Plan flows** — `plan-move-down.e2e.test.ts` (a move down at the period end: route 103, the signed Stripe webhook, the app's plan-change task) and `trial.e2e.test.ts` (a trial from start to its end: route 102, the trial notices, the trial end with and without a card, a failed payment); both deliver Stripe through `helpers/stripe-subscription-event.helper.ts`.
+- **Account security flow** — `account-security.e2e.test.ts` (change-sign-in R8: a person with 2FA, signed in on two trusted browsers, re-signs in with a settled passkey, revokes the other browser's trusted device and moves their email — the other sessions end, this browser and its device stay — with each new action in the audit trail in order; and a passkey not settled yet, whose weak re-sign-in the strong gate refuses with a 403).
 
 ## How to run
 

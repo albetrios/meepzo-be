@@ -343,8 +343,6 @@
   "savedReplyLimitReached": "Tu organización puede guardar como máximo {{max}} respuestas. Elimina una antes de añadir otra.",
   "contactBulkTooMany": "Esta acción alcanza más de {{max}} contactos. Acota el filtro.",
   "contactBulkActionUnavailable": "Las acciones en bloque sobre contactos aún no están disponibles. Inténtalo más tarde.",
-  "trialAlreadyUsed": "Este espacio de trabajo, o una de sus cuentas de Instagram, ya tuvo una prueba gratuita.",
-  "planHasNoTrial": "Solo un plan de pago tiene prueba gratuita.",
   "trialUsedByAccount": "Una de estas cuentas de Instagram ya tuvo una prueba gratuita, así que no puede unirse a esta.",
   "defaultCardInUse": "Es tu única tarjeta y tienes un plan de pago activo. Añade otra tarjeta antes de quitar esta.",
   "emailAlreadyConfirmed": "Tu correo ya está confirmado",

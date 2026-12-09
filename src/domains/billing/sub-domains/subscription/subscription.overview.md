@@ -20,9 +20,10 @@ The organization's active subscription record. One row per organization, bound t
 
 ```mermaid
 stateDiagram-v2
-  [*] --> trialing: created with trial
-  [*] --> active: created without trial
-  trialing --> active: trial ends, payment succeeds
+  [*] --> incomplete: created with Stripe
+  [*] --> active: created without Stripe
+  incomplete --> active: first payment succeeds
+  trialing --> active: an earlier trial ends paid (none starts now)
   active --> past_due: invoice.payment_failed
   past_due --> active: invoice.paid
   past_due --> canceled: Stripe gives up dunning
@@ -66,12 +67,13 @@ stateDiagram-v2
   back to the `signup` Free window, which takes nothing (D68): it counts only its own Free messages, never the paid
   usage.
 
-## The trial and the move down (feat-instagram-dm-sending § 8.B, ROUTE row R24)
+## No new trial, and the move down (feat-instagram-dm-sending § 8.B, ROUTE row R24; change-flowdm-no-limits SB5–SB9)
 
-- **Route 102 over the local Free row** (P502): an organization whose one live row is its local Free row (no Stripe subscription, a free plan — after an unpaid trial end or a move to Free) may subscribe to a paid plan or start its first trial; that row ends `CANCELED` in the create commit. A Free target or a Stripe-backed live row is still `409`.
-- **The 7-day no-card trial** (route 102 with `is_trial`, BL7, BL14): a paid plan only (`422 plan_has_no_trial`); one trial per organization (a row with `trial_end` set) and per Instagram account, ever, in any organization (`billing.trial_accounts`, `trial-account.{schema,repository}.ts`, prefix `tra_`; the cross-organization check is the `SECURITY DEFINER` resolver `billing.resolve_trialled_instagram_user_ids`) → `409 trial_already_used`. Stripe gets `trial_period_days` = `PAID_TRIAL_DAYS` (7), `trial_settings.end_behavior.missing_payment_method = cancel` and `payment_settings.save_default_payment_method = on_subscription`; the row is `TRIALING` with `trial_end` (= its first period end), and the trial rows (one per not-revoked account, through the accounts port) are written in the same commit. `SubscriptionTrialService` holds the rules and is the app's trial port: a pick during a trial is checked (`409 trial_used_by_account`) and recorded in the pick's unit. The trial rows outlive their organization (`organization_id` `ON DELETE SET NULL`).
+- **Route 102 over the local Free row** (P502): an organization whose one live row is its local Free row (no Stripe subscription, a free plan — after an unpaid trial end or a move to Free) may subscribe to a paid plan; that row ends `CANCELED` in the create commit. A Free target or a Stripe-backed live row is still `409`.
+- **No new trial** (change-flowdm-no-limits SB5, SB6, D6, D13): route 102 never starts one — `is_trial` keeps its shape check and is accepted and ignored for one release; every create is a paid subscription, `INCOMPLETE` until its first payment (Stripe gets no `trial_period_days` and no trial settings), and a subscription made with Stripe switched off starts `ACTIVE` (SB7, D20 — the column default stays `TRIALING` until release 2, so the status is always set) and is audited `billing.subscription.create` (SB8). Route 102 writes no `billing.trial_accounts` row and has no trial refusal (`trial_already_used` and `plan_has_no_trial` are gone).
+- **A trial started before release 1 ends as today** (SB9, until release 2): `TRIALING`, `trial_end`, `is_trial` and `trial_ends_at` in the answers, the trial notices of the plan-state check, the Stripe webhook's trial end and the move down's kept `trial_end`. `SubscriptionTrialService` is now only the app's trial port (`trial-account.{schema,repository}.ts`, prefix `tra_`; the cross-organization check is the `SECURITY DEFINER` resolver `billing.resolve_trialled_instagram_user_ids`): a pick during a running trial is checked (`409 trial_used_by_account`) and recorded in the pick's unit (CC4). The trial rows outlive their organization (`organization_id` `ON DELETE SET NULL`); release 2 drops the table (D17).
 - **Change plan** (route 103, BL5, BL6, BL15; `subscription-plan-change.util.ts`): **up** (dearer, or away from a switched-off plan) — the price swaps at once, any scheduled move released; **down** (cheaper or Free) — a Stripe subscription schedule for the period end (Free: `cancel_at_period_end`), mirrored in `scheduled_plan_id` and `scheduled_change_at` — a move down keeps every account: `keep_channel_account_ids` is accepted and ignored and `downgrade_keep` is written `null` (change-flowdm-no-limits SB1, D13); the entitlement does not move until the Stripe webhook applies it at the period end (8.D — the schedule's flip moves `plan_id` and clears the three columns; a move to Free ends the Stripe row and inserts the local Free row; see the stripe-webhook overview); **the same plan** — the scheduled move is taken back. The answer's `scheduled_change` shows it.
-- **The accounts port** (`BillingChannelAccountsPort`, § 8.10): billing never reads app tables — the app's `ChannelAccountService` implements `listActiveChannelAccounts` / `countConnectedChannelAccounts`, wired by the composition roots with `subscriptionService.wireChannelAccounts`.
+- **The accounts port** (`BillingChannelAccountsPort`, § 8.10): billing never reads app tables — the app's `ChannelAccountService` implements `countConnectedChannelAccounts` (route 108), wired by the composition roots with `subscriptionService.wireChannelAccounts`; `listActiveChannelAccounts` left the port with the trial start (change-flowdm-no-limits SB6).
 
 ## The plan-state check (feat-instagram-dm-sending § 8.B BL17, BL24, ROUTE row R52 — WC-59)
 
@@ -89,7 +91,7 @@ stateDiagram-v2
 
 ## Events
 
-- Emits `subscription.created` / `.updated` / `.cancelled` (customer webhooks, notify) and, internal only, `subscription.plan_state_changed` (BL8, `emitPlanStateChanged`) after commit whenever the entitlement moved — a trial start (`trial_started`), a move up (`upgraded`), a Free row ending a plan-ended state (`resumed`); the Stripe webhook's plan-state cases (`emitPlanStateChangedAfterCommit` — `trial_ended`, `moved_down`, `plan_ended`, `resumed`, `upgraded`) and the 15-minute plan-state check (WC-59, R52) emit through the same method. Payload: the organization, `change`, previous / current `{ state, plan_public_id }`, the current `features`, `change_key` (the check's findings only, R52). The app's handler (`instagram-plan-change.event-handlers.ts`, registered by the app container in both processes) enqueues its `plan-change` task (WC-38). A change no user made also writes one `billing.plan_state.changed` audit row (owner 2026-11-26, P366): the Stripe webhook's (`metadata.source` `stripe`, `stripe_event_id`) and the plan-state check's (`source` `system`, once per `change_key`), declared actor-less (`anonymousActor`, as Meta's callbacks), with the change and previous / current `{ state, plan_public_id }` — `subscription-plan-state-audit.util.ts`, through the audit service late-wired by `wirePlanStateAudit`. A user's route is audited by its controller (BL10).
+- Emits `subscription.created` / `.updated` / `.cancelled` (customer webhooks, notify) and, internal only, `subscription.plan_state_changed` (BL8, `emitPlanStateChanged`) after commit whenever the entitlement moved — a move up (`upgraded`), a Free row ending a plan-ended state (`resumed`; no trial start since change-flowdm-no-limits SB6 — `trial_started` stays a valid reason until release 2); the Stripe webhook's plan-state cases (`emitPlanStateChangedAfterCommit` — `trial_ended`, `moved_down`, `plan_ended`, `resumed`, `upgraded`) and the 15-minute plan-state check (WC-59, R52) emit through the same method. Payload: the organization, `change`, previous / current `{ state, plan_public_id }`, the current `features`, `change_key` (the check's findings only, R52). The app's handler (`instagram-plan-change.event-handlers.ts`, registered by the app container in both processes) enqueues its `plan-change` task (WC-38). A change no user made also writes one `billing.plan_state.changed` audit row (owner 2026-11-26, P366): the Stripe webhook's (`metadata.source` `stripe`, `stripe_event_id`) and the plan-state check's (`source` `system`, once per `change_key`), declared actor-less (`anonymousActor`, as Meta's callbacks), with the change and previous / current `{ state, plan_public_id }` — `subscription-plan-state-audit.util.ts`, through the audit service late-wired by `wirePlanStateAudit`. A user's route is audited by its controller (BL10).
 
 ## External integrations
 
@@ -103,5 +105,5 @@ stateDiagram-v2
 
 ## Policy constants
 
-- `PAID_TRIAL_DAYS = 7`, `TRIAL_NOTICE_DAYS = [3, 1]`, `PLAN_STATE_CHECK_MINUTES = 15`, `PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS = 7`, `STRIPE_SUBSCRIPTION_QUANTITY = 1` (`subscription.constants.ts`)
+- `TRIAL_NOTICE_DAYS = [3, 1]` (for a trial started before release 1), `PLAN_STATE_CHECK_MINUTES = 15`, `PLAN_STATE_CHECK_GRACE_END_LOOKBACK_DAYS = 7`, `STRIPE_SUBSCRIPTION_QUANTITY = 1` (`subscription.constants.ts`)
 - `IDEMPOTENCY_RESPONSE_CACHE_TTL_SECONDS = 86 400`

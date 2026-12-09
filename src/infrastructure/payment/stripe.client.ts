@@ -246,19 +246,13 @@ export async function retrieveStripeSubscriptionSnapshot(
  * Creates a Stripe subscription in `default_incomplete` payment behaviour so the
  * platform can confirm the first PaymentIntent client-side before activation. Passes a
  * Stripe-native idempotency key when provided to make retries safe across HTTP attempts.
+ * Never with a trial: no new trial starts (change-flowdm-no-limits SB5, D6).
  */
 export async function createStripeSubscription(options: {
   customerId: string;
   priceId: string;
   /** Seats billed from the first invoice; Stripe's default (1) when omitted. */
   quantity?: number;
-  trialEnd?: number;
-  /**
-   * The no-card trial of a paid plan (feat-instagram-dm-sending BL7): Stripe's `trial_period_days`,
-   * no payment method asked, the subscription cancelled at the trial's end when none was added, and a
-   * card added meanwhile saved as the subscription's default.
-   */
-  trialPeriodDays?: number;
   metadata?: Record<string, string>;
   idempotencyKey?: string;
   requestId?: string;
@@ -275,14 +269,6 @@ export async function createStripeSubscription(options: {
           omitUndefined({
             customer: options.customerId,
             items: [omitUndefined({ price: options.priceId, quantity: options.quantity })],
-            trial_end: options.trialEnd,
-            ...(options.trialPeriodDays === undefined
-              ? {}
-              : {
-                  trial_period_days: options.trialPeriodDays,
-                  trial_settings: { end_behavior: { missing_payment_method: 'cancel' as const } },
-                  payment_settings: { save_default_payment_method: 'on_subscription' as const },
-                }),
             metadata: options.metadata,
             payment_behavior: 'default_incomplete' as const,
           }),

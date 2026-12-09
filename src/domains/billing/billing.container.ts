@@ -20,8 +20,9 @@ export type BillingContainer = {
   planService: PlanService;
   subscriptionService: SubscriptionService;
   /**
-   * The one-trial rules (feat-instagram-dm-sending BL7) — also the trial port the app's pick takes
-   * (`ChannelConnectionTrialPort`, routes-final § 8.10).
+   * The trial port the app's pick takes (`ChannelConnectionTrialPort`, feat-instagram-dm-sending
+   * routes-final § 8.10, BL7) — for a trial started before release 1 only: no new trial starts
+   * (change-flowdm-no-limits SB5, CC4).
    */
   subscriptionTrialService: SubscriptionTrialService;
   stripeWebhookService: StripeWebhookService;
@@ -60,7 +61,6 @@ export function createBillingContainer({
     planService,
     subscriptionRepository,
     paymentProvider,
-    subscriptionTrialService,
   );
   const entitlementService = new EntitlementService({
     organizationService,

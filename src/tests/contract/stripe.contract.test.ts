@@ -48,7 +48,10 @@ import subscriptionUpdateFixtureResponse from './fixtures/stripe/subscription.up
 import subscriptionResumeFixtureResponse from './fixtures/stripe/subscription.update.resume.response.json' with {
   type: 'json',
 };
-import { assertStripeEncodedFormContainsExpectedFields } from './helpers/stripe-form.js';
+import {
+  assertStripeEncodedFormContainsExpectedFields,
+  decodeStripeEncodedForm,
+} from './helpers/stripe-form.js';
 import { registerThirdPartyContractTestIsolationHooks } from './helpers/register-contract-test-hooks.js';
 import {
   StripeCustomerApiResponseContractSchema,
@@ -140,32 +143,31 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
     expect(createdStripeSubscriptionOutbound.status).toBe(subscriptionCreateFixtureResponse.status);
   });
 
-  test('createStripeSubscription with the no-card trial sends trial_period_days and the trial settings (BL7)', async () => {
+  test('createStripeSubscription never asks Stripe for a trial: the first invoice waits for its payment (change-flowdm-no-limits SB5)', async () => {
+    let sentFields: Record<string, string> = {};
     nock(stripeOutboundApiHostname)
       .post('/v1/subscriptions', (encodedOutboundBodyUnknown) => {
-        assertStripeEncodedFormContainsExpectedFields({
-          stripeOutboundRequestBody: encodedOutboundBodyUnknown,
-          expectedStripeFields: {
-            customer: subscriptionCreateRequestSubset.customer,
-            'items[0][price]': subscriptionCreateRequestSubset['items[0][price]'],
-            trial_period_days: '7',
-            'trial_settings[end_behavior][missing_payment_method]': 'cancel',
-            'payment_settings[save_default_payment_method]': 'on_subscription',
-          },
-        });
+        sentFields = decodeStripeEncodedForm(encodedOutboundBodyUnknown);
         return true;
       })
       .matchHeader('authorization', /^Bearer /)
-      .reply(200, { ...subscriptionCreateFixtureResponse, status: 'trialing' });
+      .reply(200, subscriptionCreateFixtureResponse);
 
-    const trialing = await createStripeSubscription({
+    const created = await createStripeSubscription({
       customerId: subscriptionCreateRequestSubset.customer,
       priceId: subscriptionCreateRequestSubset['items[0][price]'],
-      trialPeriodDays: 7,
+      quantity: STRIPE_SUBSCRIPTION_QUANTITY,
     });
 
-    StripeSubscriptionApiResponseContractSchema.parse(trialing);
-    expect(trialing.status).toBe('trialing');
+    StripeSubscriptionApiResponseContractSchema.parse(created);
+    expect(created.status).toBe('incomplete');
+    expect(sentFields.payment_behavior).toBe('default_incomplete');
+    // No trial of any kind, and none of the no-card trial's settings (D6).
+    expect(
+      Object.keys(sentFields).filter(
+        (field) => field.startsWith('trial_') || field.startsWith('payment_settings['),
+      ),
+    ).toEqual([]);
   });
 
   test('scheduleStripeSubscriptionPriceChange creates a schedule from the subscription and sets the next phase (BL5, P77)', async () => {

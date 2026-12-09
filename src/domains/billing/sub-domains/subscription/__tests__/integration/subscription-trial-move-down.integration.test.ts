@@ -86,12 +86,14 @@ type ContextBody = {
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * feat-instagram-dm-sending ROUTE row R24 — routes-final § 8.B: the 7-day no-card trial (route 102,
- * BL7, BL14, BL18), the move down at the period end — every account kept, a pick accepted and
- * ignored since change-flowdm-no-limits SB1 (route 103, BL5, BL15), and the context's plan access and account count (route 108, BL16, BL24) — AC-11.4, AC-11.5,
- * AC-11.7, AC-10.2. Stripe is the payment-provider fake (the Stripe calls are contract-tested).
+ * feat-instagram-dm-sending ROUTE row R24 — routes-final § 8.B: route 102 with no new trial since
+ * change-flowdm-no-limits SB5 (`is_trial` accepted and ignored, D13) and the trial port kept for a
+ * trial still running (CC4, BL18), the move down at the period end — every account kept, a pick
+ * accepted and ignored since change-flowdm-no-limits SB1 (route 103, BL5, BL15), and the context's
+ * plan access and account count (route 108, BL16, BL24) — AC-31, AC-33, AC-11.7, AC-10.2. Stripe is
+ * the payment-provider fake (the Stripe calls are contract-tested).
  */
-describe('Billing — the trial, the move down and the plan in the context (R24)', () => {
+describe('Billing — no new trial, the move down and the plan in the context (R24)', () => {
   let app: FastifyInstance;
   const planStateEvents: PlanStateChangedPayload[] = [];
 
@@ -203,8 +205,45 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
     return row?.downgrade_keep;
   }
 
-  describe('route 102 — the 7-day no-card trial', () => {
-    it('gives the plan at once with its end 7 days ahead, records every account and says so (AC-11.4)', async () => {
+  /**
+   * A trial started before release 1, as route 102 wrote it then: `TRIALING`, Stripe-backed, its
+   * end 6 days ahead (change-flowdm-no-limits D6 — it runs and ends as before).
+   */
+  async function runningTrial({
+    organizationId,
+    planId,
+  }: {
+    organizationId: number;
+    planId: number;
+  }) {
+    const now = Date.now();
+    const [row] = await getOperatorDatabase()
+      .insert(subscriptions)
+      .values({
+        public_id: generatePublicId('subscription'),
+        organization_id: organizationId,
+        plan_id: planId,
+        billing_cycle: 'MONTHLY',
+        status: 'TRIALING',
+        provider: 'stripe',
+        provider_subscription_id: `sub_trial_${randomUUID()}`,
+        current_period_start: new Date(now - DAY),
+        current_period_end: new Date(now + 6 * DAY),
+        trial_end: new Date(now + 6 * DAY),
+      })
+      .returning();
+    return row!;
+  }
+
+  async function trialRowsOf(organizationId: number) {
+    return getOperatorDatabase()
+      .select()
+      .from(trial_accounts)
+      .where(eq(trial_accounts.organization_id, organizationId));
+  }
+
+  describe('route 102 — no new trial (change-flowdm-no-limits SB5, SB6, D13)', () => {
+    it('is_trial: true gives a paid subscription: no Stripe trial, no trial end, no trial record (AC-31)', async () => {
       const { creator } = await catalog();
       const { organization, token } = await owner();
       await insertChannelAccount({
@@ -216,34 +255,45 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
         providerAccountId: '178414002',
       });
 
-      const started = await post({
+      // A malformed flag still fails the shape check (K4): 400, before Stripe.
+      const malformed = await post({
+        token,
+        path: '/billing/subscriptions',
+        payload: { plan_id: creator.public_id, billing_cycle: 'monthly', is_trial: 'yes' },
+      });
+      expect(malformed.statusCode, malformed.body).toBe(400);
+      expect(paymentProviderCalls).toEqual([]);
+
+      const created = await post({
         token,
         path: '/billing/subscriptions',
         payload: { plan_id: creator.public_id, billing_cycle: 'monthly', is_trial: true },
       });
-      expect(started.statusCode, started.body).toBe(200);
-      const subscription = subscriptionOf(started);
-      expect(subscription.status).toBe('TRIALING');
-      expect(subscription.is_trial).toBe(true);
-      expect(subscription.scheduled_change).toBeNull();
-      const trialEnd = new Date(subscription.trial_end ?? 0).getTime();
-      expect(Math.abs(trialEnd - (Date.now() + 7 * DAY))).toBeLessThan(60_000);
-      expect(paymentProviderCalls).toContainEqual(
-        expect.objectContaining({ method: 'createSubscription', trialPeriodDays: 7 }),
-      );
-
-      const rows = await getOperatorDatabase()
-        .select()
-        .from(trial_accounts)
-        .where(eq(trial_accounts.organization_id, organization.id));
-      expect(rows.map((row) => row.instagram_user_id).sort()).toEqual(['178414001', '178414002']);
-      expect(rows.every((row) => row.public_id.startsWith('tra_'))).toBe(true);
+      expect(created.statusCode, created.body).toBe(200);
+      const subscription = subscriptionOf(created);
+      expect(subscription).toMatchObject({
+        status: 'ACTIVE',
+        is_trial: false,
+        trial_end: null,
+        plan_id: creator.public_id,
+        scheduled_change: null,
+      });
+      // Stripe is asked for the plan's price, quantity one, and no trial (the port has no trial input).
+      expect(paymentProviderCalls).toEqual([
+        {
+          method: 'createSubscription',
+          providerPriceId: 'price_creator_monthly',
+          billingCycle: 'monthly',
+          quantity: 1,
+        },
+      ]);
+      expect(await trialRowsOf(organization.id)).toEqual([]);
 
       const active = await context(token);
       expect(active.channel_accounts_count).toBe(2);
       expect(active.plan_access).toMatchObject({
         state: 'active',
-        trial_ends_at: subscription.trial_end,
+        trial_ends_at: null,
         plan: { id: creator.public_id },
         features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
         is_plan_choice_required: false,
@@ -251,39 +301,43 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       expect(planStateEvents).toEqual([
         expect.objectContaining({
           organizationPublicId: organization.public_id,
-          change: 'trial_started',
+          change: 'upgraded',
           current: { state: 'active', plan_public_id: creator.public_id },
           features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
         }),
       ]);
     });
 
-    it('refuses a second trial in the same organization (AC-11.5)', async () => {
+    it('an organization that had a trial before release 1 subscribes again with is_trial — no trial_already_used (AC-31)', async () => {
       const { creator, studio } = await catalog();
       const { organization, token } = await owner();
-      const first = await post({
-        token,
-        path: '/billing/subscriptions',
-        payload: { plan_id: creator.public_id, billing_cycle: 'monthly', is_trial: true },
-      });
-      expect(first.statusCode, first.body).toBe(200);
+      const trial = await runningTrial({ organizationId: organization.id, planId: creator.id });
       await getOperatorDatabase()
         .update(subscriptions)
         .set({ status: 'CANCELED', canceled_at: new Date() })
-        .where(eq(subscriptions.organization_id, organization.id));
-      resetPaymentProviderCalls();
+        .where(eq(subscriptions.id, trial.id));
 
-      const second = await post({
+      const again = await post({
         token,
         path: '/billing/subscriptions',
         payload: { plan_id: studio.public_id, billing_cycle: 'yearly', is_trial: true },
       });
-      expect(second.statusCode, second.body).toBe(409);
-      expect(errorOf(second).reason).toBe('trial_already_used');
-      expect(paymentProviderCalls).toEqual([]);
+      expect(again.statusCode, again.body).toBe(200);
+      expect(subscriptionOf(again)).toMatchObject({
+        status: 'ACTIVE',
+        is_trial: false,
+        trial_end: null,
+        plan_id: studio.public_id,
+      });
+      expect(paymentProviderCalls).toEqual([
+        expect.objectContaining({
+          method: 'createSubscription',
+          providerPriceId: 'price_studio_yearly',
+        }),
+      ]);
     });
 
-    it('refuses a trial when one of its accounts had a trial in another organization (AC-11.5)', async () => {
+    it('an account that had a trial in another organization no longer refuses the create, and no trial record is added (AC-31)', async () => {
       const { creator, free } = await catalog();
       const elsewhere = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
       await getOperatorDatabase()
@@ -300,29 +354,37 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
         providerAccountId: '178414777',
       });
 
-      const refused = await post({
+      const created = await post({
         token,
         path: '/billing/subscriptions',
         payload: { plan_id: creator.public_id, billing_cycle: 'monthly', is_trial: true },
       });
-      expect(refused.statusCode, refused.body).toBe(409);
-      expect(errorOf(refused).reason).toBe('trial_already_used');
-      expect(paymentProviderCalls).toEqual([]);
+      expect(created.statusCode, created.body).toBe(200);
+      expect(subscriptionOf(created).is_trial).toBe(false);
+      expect(await trialRowsOf(organization.id)).toEqual([]);
+      // The other organization's record is left as it was (D17: release 2 drops the table).
+      expect(await trialRowsOf(elsewhere.id)).toHaveLength(1);
     });
 
-    it('refuses a trial of Free (422 plan_has_no_trial)', async () => {
+    it('is_trial on Free is answered as the same request without it — no plan_has_no_trial (D13)', async () => {
       const { free } = await catalog();
       const { token } = await owner();
-      const refused = await post({
+      const withFlag = await post({
         token,
         path: '/billing/subscriptions',
         payload: { plan_id: free.public_id, billing_cycle: 'monthly', is_trial: true },
       });
-      expect(refused.statusCode, refused.body).toBe(422);
-      expect(errorOf(refused).reason).toBe('plan_has_no_trial');
+      const withoutFlag = await post({
+        token,
+        path: '/billing/subscriptions',
+        payload: { plan_id: free.public_id, billing_cycle: 'monthly' },
+      });
+      expect(withFlag.statusCode, withFlag.body).toBe(withoutFlag.statusCode);
+      expect(errorOf(withFlag).reason).toBe(errorOf(withoutFlag).reason);
+      expect(errorOf(withFlag).reason).not.toBe('plan_has_no_trial');
     });
 
-    it('the trial port refuses an account that had a trial elsewhere, and records a picked one (AC-11.5)', async () => {
+    it('the trial port, kept for a trial still running, refuses an account that had a trial elsewhere and records a picked one (CC4, AC-33)', async () => {
       const { creator, free } = await catalog();
       const elsewhere = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
       await getOperatorDatabase()
@@ -333,13 +395,8 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
           instagram_user_id: '178414888',
           plan_id: free.id,
         });
-      const { organization, token } = await owner();
-      const started = await post({
-        token,
-        path: '/billing/subscriptions',
-        payload: { plan_id: creator.public_id, billing_cycle: 'monthly', is_trial: true },
-      });
-      expect(started.statusCode, started.body).toBe(200);
+      const { organization } = await owner();
+      await runningTrial({ organizationId: organization.id, planId: creator.id });
       const trialPort = app.billingDomain.subscriptionTrialService;
       const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: organization.public_id });
 

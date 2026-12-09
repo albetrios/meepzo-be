@@ -91,7 +91,8 @@ export const subscriptionSchema = {
     trial_end: { type: 'string', format: 'date-time', nullable: true },
     is_trial: {
       type: 'boolean',
-      description: 'The 7-day no-card trial runs (`status` is `TRIALING`).',
+      description:
+        'An earlier 7-day trial still runs (`status` is `TRIALING`). New subscriptions never start a trial, so this is false for them.',
     },
     scheduled_change: {
       type: 'object',

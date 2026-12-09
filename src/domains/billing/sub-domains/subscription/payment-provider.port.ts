@@ -39,9 +39,6 @@ export interface PaymentProvider {
      * (change-flowdm-no-limits SB2).
      */
     quantity?: number;
-    trialEnd?: string;
-    /** The no-card trial of a paid plan, in days (feat-instagram-dm-sending BL7); omitted otherwise. */
-    trialPeriodDays?: number;
     idempotencyKey?: string;
   }): Promise<PaymentProviderCreateResult>;
 

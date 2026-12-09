@@ -430,14 +430,46 @@ describe('SubscriptionService', () => {
     // No seat counters on the answer (change-flowdm-no-limits SB3).
     expect(result).toMatchObject(subscriptionRow);
     expect(result).not.toHaveProperty('seats_used');
-    // audit-#2: a local-only subscription (no Stripe) leaves status unset so the
-    // repository default (TRIALING) applies — there is no payment to be pending on.
+    // A subscription made without Stripe starts ACTIVE, never TRIALING — there is no payment to be
+    // pending on and no trial (change-flowdm-no-limits SB7, D20); the status is always set.
     const createPayload = vi.mocked(repository.create).mock.calls[0]![0] as unknown as Record<
       string,
       unknown
     >;
-    expect(createPayload).not.toHaveProperty('status');
+    expect(createPayload.status).toBe('ACTIVE');
+    expect(createPayload).not.toHaveProperty('trial_end');
   });
+
+  it.each([true, false])(
+    'create ignores is_trial %s: a paid subscription, no Stripe trial, no trial end (SB5, D13)',
+    async (isTrial) => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
+        ...plan,
+        stripe_price_monthly_id: 'price_monthly',
+      } as never);
+
+      await service.create({
+        scope,
+        body: { plan_id: 'plan_public', billing_cycle: 'monthly', is_trial: isTrial },
+        created_by_user_public_id: 'user_public',
+        idempotencyKey: 'client-key-0000000000',
+      });
+
+      const stripeInput = stripeMocks.createStripeSubscription.mock.calls[0]![0] as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(stripeInput).filter((key) => key.startsWith('trial'))).toEqual([]);
+      expect(stripeInput.idempotencyKey).toBe('sub-create:org_public:client-key-0000000000');
+      const createPayload = vi.mocked(repository.create).mock.calls[0]![0] as unknown as Record<
+        string,
+        unknown
+      >;
+      expect(createPayload.status).toBe('INCOMPLETE');
+      expect(createPayload).not.toHaveProperty('trial_end');
+    },
+  );
 
   it('create persists status INCOMPLETE when Stripe backs the subscription (audit-#2)', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);

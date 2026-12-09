@@ -117,8 +117,6 @@ export class StripePaymentProvider implements PaymentProvider {
     plan: PlanRecord;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
-    trialEnd?: string;
-    trialPeriodDays?: number;
     idempotencyKey?: string;
   }): Promise<PaymentProviderCreateResult> {
     if (!isStripeConfigured()) return {};
@@ -155,10 +153,6 @@ export class StripePaymentProvider implements PaymentProvider {
           customerId: stripeCustomerId,
           priceId: stripePriceId,
           quantity: input.quantity,
-          trialEnd: input.trialEnd
-            ? Math.floor(new Date(input.trialEnd).getTime() / 1000)
-            : undefined,
-          trialPeriodDays: input.trialPeriodDays,
           metadata: { organization_id: input.organization.public_id },
           idempotencyKey: input.idempotencyKey,
         }),

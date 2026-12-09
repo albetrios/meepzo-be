@@ -196,7 +196,9 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
   `error.upgrade_required: true`) — disable those actions up front; reads, drafts, edits, billing (so
   the organization can choose a plan), auth, user, tenancy and upload stay open.
   `grace_ends_at` is ISO 8601, `null` when `active`; `trial_ends_at` is when a running trial ends,
-  `null` otherwise. Paying lifts it on the next request — re-fetch this context after checkout.
+  `null` otherwise — only a trial started before change-flowdm-no-limits: `POST /billing/subscriptions`
+  starts no trial (an `is_trial` field is accepted and ignored, and the subscription needs a card), so
+  don't offer one. Paying lifts it on the next request — re-fetch this context after checkout.
   `plan` (`{ id, name }`) and `features` are the plan whose switches apply now (read the exact switch
   in `features.feature_switches` before showing a paid feature; no plan limits DMs, accounts or
   members — change-flowdm-no-limits); `is_plan_choice_required`

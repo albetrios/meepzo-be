@@ -137,6 +137,30 @@ describe('billing audit trail — subscription changes reach the audit log', () 
     ]);
   });
 
+  it('a create that still sends is_trial is recorded as a plain start, never a trial start (change-flowdm-no-limits SB8, D20)', async () => {
+    const { user, organization, token } = await createBillingContext();
+    const plan = await createTestPlan({ stripePriceMonthlyId: 'price_test_fake' });
+
+    const response = await post({
+      token,
+      path: '/billing/subscriptions',
+      payload: { plan_id: plan.public_id, billing_cycle: 'monthly', is_trial: true },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const subscriptionId = (response.json() as { data: { id: string } }).data.id;
+
+    expect(await stagedRows('billing.subscription.create')).toEqual([
+      expect.objectContaining({
+        actor_user_public_id: user.public_id,
+        organization_public_id: organization.public_id,
+        metadata: { subscription_public_id: subscriptionId, plan_public_id: plan.public_id },
+      }),
+    ]);
+    expect(await stagedRows('billing.subscription.trial_start')).toEqual([]);
+    await expectEveryStagedRowToDrain();
+    expect(await persistedRows('billing.subscription.trial_start')).toEqual([]);
+  });
+
   it('records a plan change, a cancellation and a resumption', async () => {
     const { user, organization, token } = await createBillingContext();
     const plan = await createTestPlan({ stripePriceMonthlyId: 'price_test_fake' });

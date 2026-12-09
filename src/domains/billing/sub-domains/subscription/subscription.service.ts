@@ -13,18 +13,14 @@ import { addMonths, type QuotaPeriod, resolveQuotaPeriod } from './subscription-
 import { INACTIVE_SUBSCRIPTION_STATUSES } from './subscription.repository.js';
 import {
   CARD_REQUIRED_SUBSCRIPTION_STATUSES,
-  PAID_TRIAL_DAYS,
   PLAN_ACCESS_STATE,
   STRIPE_SUBSCRIPTION_QUANTITY,
 } from './subscription.constants.js';
-import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
-import { TrialAccountRepository } from './trial-account.repository.js';
 import {
   type PlanStateAuditPort,
   type PlanStateSystemActor,
   recordSystemPlanStateChange,
 } from './subscription-plan-state-audit.util.js';
-import { SubscriptionTrialService } from './subscription-trial.service.js';
 import {
   type ChangePlanDirection,
   CLEARED_SCHEDULED_CHANGE,
@@ -67,7 +63,6 @@ import {
 import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
-  BillingChannelAccount,
   BillingChannelAccountsPort,
   PlanAccess,
   StripeSubscriptionOrderingState,
@@ -155,17 +150,14 @@ function assertProviderPriceForStripeBackedPlanChange({
 }
 
 /**
- * Why route 102 moved the plan entitlement (BL14): a trial start, a Free row ending a plan-ended
- * state, or a paid plan granted at once.
+ * Why route 102 moved the plan entitlement (BL14): a Free row ending a plan-ended state, or a paid
+ * plan granted at once. Never a trial start: no new trial starts (change-flowdm-no-limits SB5, D6).
  */
 function createdPlanStateChange({
-  isTrial,
   previousAccess,
 }: {
-  isTrial: boolean;
   previousAccess: PlanAccess;
 }): PlanStateChange {
-  if (isTrial) return PLAN_STATE_CHANGE.TRIAL_STARTED;
   return previousAccess.state === PLAN_ACCESS_STATE.READ_ONLY
     ? PLAN_STATE_CHANGE.RESUMED
     : PLAN_STATE_CHANGE.UPGRADED;
@@ -188,28 +180,20 @@ function hasScheduledChange(subscription: { scheduled_plan_id: number | null }):
 type ChangePlanSubject = Awaited<ReturnType<SubscriptionService['readChangePlanSubject']>>;
 
 /**
- * The first period of a new subscription: a trial's is the trial itself (BL7, `PAID_TRIAL_DAYS`);
- * otherwise one month or one year. addMonths clamps month-end dates (Jan 31 + 1mo → Feb 28/29, not
- * Mar 3) instead of the raw Date.setMonth overflow. For Stripe-backed subscriptions the webhook
- * overwrites it with the authoritative period end; for local-only ones it is the persisted value.
+ * The first period of a new subscription: one month or one year — never a trial (no new trial
+ * starts, change-flowdm-no-limits SB5, SB6). addMonths clamps month-end dates (Jan 31 + 1mo → Feb
+ * 28/29, not Mar 3) instead of the raw Date.setMonth overflow. For Stripe-backed subscriptions the
+ * webhook overwrites it with the authoritative period end; for local-only ones it is the persisted
+ * value.
  */
 function firstSubscriptionPeriod({
   now,
-  isTrial,
   billingCycle,
 }: {
   now: Date;
-  isTrial: boolean;
   billingCycle: 'monthly' | 'yearly';
-}): { trialEnd: Date | undefined; periodEnd: Date } {
-  if (isTrial) {
-    const trialEnd = new Date(now.getTime() + PAID_TRIAL_DAYS * MILLISECONDS_PER_DAY);
-    return { trialEnd, periodEnd: trialEnd };
-  }
-  return {
-    trialEnd: undefined,
-    periodEnd: addMonths({ base: now, months: billingCycle === 'yearly' ? 12 : 1 }),
-  };
+}): { periodEnd: Date } {
+  return { periodEnd: addMonths({ base: now, months: billingCycle === 'yearly' ? 12 : 1 }) };
 }
 
 /** Whether a customer-visible subscription field differs between two states. */
@@ -274,11 +258,6 @@ export class SubscriptionService {
     private readonly planService: PlanService,
     private readonly repository: SubscriptionRepository,
     private readonly paymentProvider: PaymentProvider,
-    // feat-instagram-dm-sending BL7: the one-trial rules over `billing.trial_accounts`.
-    private readonly trialService: SubscriptionTrialService = new SubscriptionTrialService(
-      new TrialAccountRepository(),
-      repository,
-    ),
   ) {}
 
   /** The accounts port (routes-final § 8.10) — wired by the composition roots once the app is built. */
@@ -304,28 +283,6 @@ export class SubscriptionService {
    */
   wirePlanStateAudit(port: PlanStateAuditPort): void {
     this.planStateAudit = port;
-  }
-
-  /** The organization's not-revoked channel accounts through the accounts port; `[]` when unwired. */
-  private async listChannelAccounts(
-    organizationPublicId: string,
-  ): Promise<BillingChannelAccount[]> {
-    return this.channelAccounts
-      ? this.channelAccounts.listActiveChannelAccounts({ organizationPublicId })
-      : [];
-  }
-
-  /** A trial's accounts (BL7): the organization's not-revoked Instagram user ids; none otherwise. */
-  private async listTrialInstagramUserIds({
-    organizationPublicId,
-    isTrial,
-  }: {
-    organizationPublicId: string;
-    isTrial: boolean;
-  }): Promise<string[]> {
-    if (!isTrial) return [];
-    const accounts = await this.listChannelAccounts(organizationPublicId);
-    return accounts.map((account) => account.instagramUserId);
   }
 
   /**
@@ -898,24 +855,21 @@ export class SubscriptionService {
   }
 
   /**
-   * Route 102: subscribe to a plan — or, with `is_trial`, start its 7-day no-card trial
-   * (feat-instagram-dm-sending routes-final § 8.B BL14, BL7).
+   * Route 102: subscribe to a plan (feat-instagram-dm-sending routes-final § 8.B BL14). Never a
+   * trial: `is_trial` is accepted and ignored for one release (change-flowdm-no-limits SB5, D6, D13).
    *
    * @remarks
-   * - **Algorithm:** under the per-organization Redis lock: (1) outside any unit, the entitlement
-   *   before (for `PLAN_STATE_CHANGED`) and — for a trial — the organization's not-revoked accounts
-   *   through the accounts port; (2) one organization unit: the team check, no live subscription (a
-   *   local Free row is replaced by a paid plan or a first trial in the create commit, P502), the
-   *   plan and its cycle, and for a trial a paid plan (`422 plan_has_no_trial`) and the one-trial rules
-   *   (`409 trial_already_used`); (3) Stripe, outside any unit (the trial settings with
-   *   `PAID_TRIAL_DAYS`); (4) one unit: the row (`TRIALING`, `trial_end` = now + 7 days for a trial)
-   *   and the `billing.trial_accounts` rows; (5) after commit, `PLAN_STATE_CHANGED` (`trial_started`,
-   *   or `resumed` / `upgraded` when the entitlement moved).
+   * - **Algorithm:** under the per-organization Redis lock: (1) one organization unit: the team
+   *   check, no live subscription (a local Free row is replaced by a paid plan in the create commit,
+   *   P502), the plan and its cycle; (2) the entitlement before (for `PLAN_STATE_CHANGED`); (3) Stripe,
+   *   outside any unit — a paid subscription, `INCOMPLETE` until its first payment; (4) one unit: the
+   *   row (Stripe's status, or `ACTIVE` when Stripe is switched off — SB7, D20); (5) after commit,
+   *   `PLAN_STATE_CHANGED` (`resumed` / `upgraded` when the entitlement moved).
    * - **Failure modes:** as built (`409 subscription_already_exists` / `subscription_create_in_progress`,
-   *   `422`, `503`), plus the two above; a failed write cancels the Stripe subscription it made.
-   * - **Side effects:** Stripe customer and subscription; one subscription row; the trial rows; the
-   *   resource and plan-state events.
-   * - **Notes:** answers the row with `trial_channel_account_count` for the trial's audit entry (BL10).
+   *   `422`, `503`); a failed write cancels the Stripe subscription it made.
+   * - **Side effects:** Stripe customer and subscription; one subscription row; the resource and
+   *   plan-state events. No `billing.trial_accounts` row (SB6, D17).
+   * - **Notes:** a trial started before release 1 still runs and ends as before (SB9, D6).
    */
   async create({
     scope,
@@ -929,23 +883,17 @@ export class SubscriptionService {
     idempotencyKey?: string | undefined;
   }) {
     const organization_public_id = scope.organizationPublicId;
+    // `is_trial` keeps its shape check and is ignored: no new trial starts (SB5, D13).
     const parsed = validateCreateSubscription(body);
-    const isTrial = parsed.is_trial === true;
     // B4: serialize concurrent creates for one organization across the pre-check → Stripe create → insert
     // window so two requests with distinct idempotency keys cannot each mint a Stripe subscription
     // (the loser was previously compensated via cancel). The partial unique index + compensating
     // cancel below remain the durable correctness backstop if the lock ever lapses.
     const runCreate = async () => {
-      const trialInstagramUserIds = await this.listTrialInstagramUserIds({
-        organizationPublicId: organization_public_id,
-        isTrial,
-      });
       const { organization, plan, createdByUserInternalId, replacedLocalFreeRowPublicId } =
         await this.readCreateSubject({
           scope,
           parsed,
-          isTrial,
-          trialInstagramUserIds,
           created_by_user_public_id,
         });
       // The entitlement before, for `PLAN_STATE_CHANGED` after the commit (BL8).
@@ -962,11 +910,7 @@ export class SubscriptionService {
       }
 
       const now = new Date();
-      const { trialEnd, periodEnd } = firstSubscriptionPeriod({
-        now,
-        isTrial,
-        billingCycle: parsed.billing_cycle,
-      });
+      const { periodEnd } = firstSubscriptionPeriod({ now, billingCycle: parsed.billing_cycle });
 
       // Stripe network call — outside any database context.
       const paymentResult = await this.paymentProvider.createSubscription(
@@ -976,10 +920,9 @@ export class SubscriptionService {
           billingCycle: parsed.billing_cycle,
           // One, whatever the team's size: nothing bills per seat (change-flowdm-no-limits SB2).
           quantity: STRIPE_SUBSCRIPTION_QUANTITY,
-          trialPeriodDays: isTrial ? PAID_TRIAL_DAYS : undefined,
           // audit #3: namespace the client key by organization before it reaches Stripe's global key space.
           idempotencyKey: buildStripeIdempotencyKey({
-            operation: isTrial ? 'sub-create-trial' : 'sub-create',
+            operation: 'sub-create',
             organizationPublicId: organization_public_id,
             clientKey: idempotencyKey,
           }),
@@ -989,23 +932,20 @@ export class SubscriptionService {
       const persisted = await this.persistCreatedSubscription({
         scope,
         organizationId: organization.id,
-        planId: plan.id,
         replacedLocalFreeRowPublicId,
         paymentResult,
-        trialInstagramUserIds: isTrial ? trialInstagramUserIds : null,
         values: omitUndefined({
           organization_id: organization.id,
           plan_id: plan.id,
           billing_cycle: parsed.billing_cycle.toUpperCase() as 'MONTHLY' | 'YEARLY',
           // Stripe's create response is authoritative: zero-price or already-paid
           // subscriptions may be ACTIVE despite default_incomplete. Preserve unpaid
-          // INCOMPLETE and genuine TRIALING, without relying on an older creation
-          // event to reconcile a row whose watermark already supersedes that event.
-          // Disabled-provider subscriptions retain the repository's local default.
-          status: paymentResult.initialStatus ?? (isTrial ? 'TRIALING' : undefined),
+          // INCOMPLETE, without relying on an older creation event to reconcile a row
+          // whose watermark already supersedes that event. A subscription made without
+          // Stripe starts ACTIVE (change-flowdm-no-limits SB7, D20).
+          status: paymentResult.initialStatus ?? 'ACTIVE',
           current_period_start: now,
           current_period_end: periodEnd,
-          trial_end: trialEnd,
           created_by_user_id: createdByUserInternalId ?? undefined,
           provider: paymentResult.providerSubscriptionId ? 'stripe' : undefined,
           provider_subscription_id: paymentResult.providerSubscriptionId,
@@ -1022,10 +962,10 @@ export class SubscriptionService {
       });
       await this.emitPlanStateChanged({
         organizationPublicId: organization_public_id,
-        change: createdPlanStateChange({ isTrial, previousAccess }),
+        change: createdPlanStateChange({ previousAccess }),
         previous: previousAccess,
       });
-      return { ...persisted.row, trial_channel_account_count: trialInstagramUserIds.length };
+      return persisted.row;
     };
 
     try {
@@ -1051,48 +991,33 @@ export class SubscriptionService {
   }
 
   /**
-   * Route 102's write after Stripe accepted the subscription: the row and, for a trial, its
-   * `billing.trial_accounts` rows in one organization unit (BL14), with the resource event.
+   * Route 102's write after Stripe accepted the subscription: the row in one organization unit
+   * (BL14), with the resource event. No trial rows: no new trial starts (change-flowdm-no-limits SB6).
    *
    * @remarks
    * - **Failure modes:** the webhook fallback inserted the row first (the provider id's unique index)
-   *   → that live row is answered (`isWebhookRow`), the trial rows written in their own unit; any other
-   *   failure cancels the Stripe subscription (`compensateFailedCreate`) — a lost race for the
-   *   organization's one live row is `409 subscription_already_exists`, a trial account another
-   *   organization recorded meanwhile `409 trial_already_used`.
-   * - **Side effects:** one subscription row, the trial rows, `subscription.created`.
+   *   → that live row is answered (`isWebhookRow`); any other failure cancels the Stripe subscription
+   *   (`compensateFailedCreate`) — a lost race for the organization's one live row is
+   *   `409 subscription_already_exists`.
+   * - **Side effects:** one subscription row, `subscription.created`.
    */
   private async persistCreatedSubscription({
     scope,
     organizationId,
-    planId,
     paymentResult,
-    trialInstagramUserIds,
     values,
     replacedLocalFreeRowPublicId,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
-    planId: number;
     /** The local Free row the new row replaces, ended in the same commit (P502); `null` — none. */
     replacedLocalFreeRowPublicId: string | null;
     paymentResult: { providerSubscriptionId?: string | undefined };
-    /** The trial's Instagram user ids; `null` when this is not a trial. */
-    trialInstagramUserIds: readonly string[] | null;
     values: SubscriptionCreateData;
   }): Promise<{
     row: Awaited<ReturnType<SubscriptionRepository['create']>>;
     isWebhookRow: boolean;
   }> {
-    const recordTrial = async (subscriptionId: number) => {
-      if (trialInstagramUserIds === null) return;
-      await this.trialService.recordTrialStart({
-        organizationId,
-        planId,
-        subscriptionId,
-        instagramUserIds: trialInstagramUserIds,
-      });
-    };
     try {
       const row = await withAppDatabaseContext({
         scope,
@@ -1105,9 +1030,6 @@ export class SubscriptionService {
             });
           }
           const created = await this.repository.create(values);
-          // BL14: the trial's accounts in the same commit — a race lost to another organization is
-          // a 409 that rolls the row back (and the catch below cancels the Stripe subscription).
-          await recordTrial(created.id);
           await this.emitSubscriptionEvent({
             type: SUBSCRIPTION_EVENT.CREATED,
             organizationPublicId: scope.organizationPublicId,
@@ -1127,12 +1049,7 @@ export class SubscriptionService {
       ) {
         const existing = await withAppDatabaseContext({
           scope,
-          callback: async () => {
-            const row = await this.repository.findByProviderSubscriptionId(providerSubscriptionId);
-            // The trial's accounts still go with it (BL7), in their own unit.
-            if (row) await recordTrial(row.id);
-            return row;
-          },
+          callback: () => this.repository.findByProviderSubscriptionId(providerSubscriptionId),
         });
         if (existing) return { row: existing, isWebhookRow: true };
       }
@@ -1152,20 +1069,16 @@ export class SubscriptionService {
 
   /**
    * Route 102's checks in one organization unit, before Stripe: the team check, no live
-   * subscription, the active plan and its cycle, and for a trial a paid plan (`422 plan_has_no_trial`)
-   * and the one-trial rules (`409 trial_already_used`, BL7).
+   * subscription, the active plan and its cycle. No trial checks: no new trial starts
+   * (change-flowdm-no-limits SB5, SB6).
    */
   private async readCreateSubject({
     scope,
     parsed,
-    isTrial,
-    trialInstagramUserIds,
     created_by_user_public_id,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     parsed: { plan_id: string; billing_cycle: 'monthly' | 'yearly' };
-    isTrial: boolean;
-    trialInstagramUserIds: readonly string[];
     created_by_user_public_id: string | undefined;
   }) {
     return withAppDatabaseContext({
@@ -1184,7 +1097,7 @@ export class SubscriptionService {
         // Reject before the Stripe call when a non-terminal subscription already
         // exists, so a duplicate request never churns the payment provider — except the local
         // Free row (no Stripe subscription, a free plan: an unpaid trial end, a move to Free),
-        // which a paid plan or a first trial replaces in its create commit (P502).
+        // which a paid plan replaces in its create commit (P502).
         const existingActive = await this.repository.findActiveByOrganization(organization.id);
         const replacedLocalFreeRow =
           existingActive !== null &&
@@ -1193,17 +1106,6 @@ export class SubscriptionService {
             : null;
         if (existingActive !== null && replacedLocalFreeRow === null) {
           throw new ConflictError('errors:subscriptionAlreadyExists');
-        }
-        if (isTrial) {
-          if (!isPaidPlan({ plan })) {
-            throw new UnprocessableEntityError('errors:planHasNoTrial').withReason(
-              'plan_has_no_trial',
-            );
-          }
-          await this.trialService.assertOrganizationMayTrial({
-            organizationId: organization.id,
-            instagramUserIds: trialInstagramUserIds,
-          });
         }
         const createdByUserInternalId =
           await this.organizationService.resolveUserInternalIdByPublicId(created_by_user_public_id);

@@ -66,7 +66,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Create subscription',
           description:
-            "Creates a new subscription for the organization — or, with `is_trial: true`, starts the 7-day no-card trial of a paid plan (Creator or Studio): the plan's features at once, `trial_end` 7 days ahead, Stripe cancels it at the end unless a card was added. One trial per organization and per Instagram account, ever (`409 trial_already_used`); `422 plan_has_no_trial` on Free. Only one active subscription is allowed. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
+            'Creates a new subscription for the organization: a paid subscription, `INCOMPLETE` until its first payment (with billing switched off it starts `ACTIVE`). No trial is started; an `is_trial` field is accepted and ignored. Only one active subscription is allowed. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.',
           tags: ['Subscription'],
           body: CreateSubscriptionDto,
         },

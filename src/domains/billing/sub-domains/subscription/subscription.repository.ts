@@ -114,14 +114,19 @@ const subscriptionRowWithPlanPublicId = {
   plan_public_id: plans.public_id,
 } as const;
 
-/** The column values of a new subscription row (a fresh public id each call — see `create`). */
+/**
+ * The column values of a new subscription row (a fresh public id each call — see `create`). A row
+ * given no status is `ACTIVE` — a subscription made without Stripe (change-flowdm-no-limits SB7,
+ * D20); the column's own default stays `TRIALING` until release 2 (D31), so the status is always set
+ * here.
+ */
 function buildSubscriptionInsertValues(data: SubscriptionCreateData) {
   return {
     public_id: generatePublicId('subscription'),
     organization_id: data.organization_id,
     plan_id: data.plan_id,
     billing_cycle: data.billing_cycle,
-    status: data.status ?? 'TRIALING',
+    status: data.status ?? 'ACTIVE',
     current_period_start: data.current_period_start,
     current_period_end: data.current_period_end,
     trial_end: data.trial_end,
@@ -274,24 +279,6 @@ export class SubscriptionRepository {
       had_subscription: organization.had_subscription,
       subscription: subscription ?? null,
     };
-  }
-
-  /**
-   * Whether the organization ever had a trial (BL7): a subscription row of it with `trial_end` set —
-   * rows are never deleted (billing ledgers). Served by `idx_subscriptions_org_trialled`.
-   */
-  async hasOrganizationTrialled(organization_id: number): Promise<boolean> {
-    const rows = await this.db()
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(
-        and(
-          eq(subscriptions.organization_id, organization_id),
-          sql`${subscriptions.trial_end} IS NOT NULL`,
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
   }
 
   /**

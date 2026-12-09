@@ -30,8 +30,9 @@ export const paymentMethodIdParamsDto = z
 export const emptyPaymentMethodBodyDto = z.object({}).strict().nullish();
 
 /**
- * Zod schema for `POST /api/v1/billing/subscriptions` request body — with `is_trial: true` it starts
- * the 7-day no-card trial of a paid plan (routes-final § 8.B BL14).
+ * Zod schema for `POST /api/v1/billing/subscriptions` request body (routes-final § 8.B BL14).
+ * `is_trial` (a boolean) keeps today's shape check but is accepted and ignored for one release: no
+ * new trial starts (change-flowdm-no-limits SB5, D13); release 2 stops accepting it.
  */
 export const CreateSubscriptionDto = z
   .object({

@@ -343,8 +343,6 @@
   "savedReplyLimitReached": "Your organization can keep at most {{max}} saved replies. Delete one before adding another.",
   "contactBulkTooMany": "This action reaches more than {{max}} contacts. Narrow the filter.",
   "contactBulkActionUnavailable": "Bulk actions on contacts are not available yet. Try again later.",
-  "trialAlreadyUsed": "This workspace, or one of its Instagram accounts, has already had a free trial.",
-  "planHasNoTrial": "Only a paid plan has a free trial.",
   "trialUsedByAccount": "One of these Instagram accounts has already had a free trial, so it cannot join this one.",
   "defaultCardInUse": "This is your only card and a paid plan is on. Add another card before removing this one.",
   "emailAlreadyConfirmed": "Your email is already confirmed",

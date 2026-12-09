@@ -290,7 +290,7 @@ jobs:
         env:
           # Each user's new organization subscribes to the cheapest paid plan (member steps run on any
           # plan since change-flowdm-no-limits removed seats). This job sets no
-          # STRIPE_SECRET_KEY, so the API records the subscription itself (TRIALING) — no Stripe call.
+          # STRIPE_SECRET_KEY, so the API records the subscription itself (ACTIVE) — no Stripe call.
           SUBSCRIBE: 'true'
 
       - name: Upload k6 summaries and server log

@@ -31,7 +31,6 @@ async function recordSubscriptionAuditEvent(options: {
   organizationPublicId: string;
   action: string;
   subscription: { id: string; plan_id: string | null };
-  severity?: 'WARNING';
   metadata?: Record<string, unknown>;
 }): Promise<void> {
   await recordScopedAuditEvent({
@@ -41,7 +40,6 @@ async function recordSubscriptionAuditEvent(options: {
       action: options.action,
       resource_type: 'subscription',
       organizationPublicId: options.organizationPublicId,
-      ...(options.severity ? { severity: options.severity } : {}),
       metadata: {
         subscription_public_id: options.subscription.id,
         plan_public_id: options.subscription.plan_id,
@@ -134,19 +132,13 @@ export function createSubscriptionController(service: SubscriptionService) {
         idempotencyKey,
       });
       const subscription = SubscriptionSerializer.one(created);
-      // BL10: a trial start is its own WARNING entry with the accounts it covers.
+      // Always a plain start: no new trial starts (change-flowdm-no-limits SB8, D20).
       await recordSubscriptionAuditEvent({
         request,
         auth,
         organizationPublicId: scope.organizationPublicId,
+        action: 'billing.subscription.create',
         subscription,
-        ...(subscription.is_trial
-          ? {
-              action: 'billing.subscription.trial_start',
-              severity: 'WARNING' as const,
-              metadata: { channel_account_count: created.trial_channel_account_count },
-            }
-          : { action: 'billing.subscription.create' }),
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
     },

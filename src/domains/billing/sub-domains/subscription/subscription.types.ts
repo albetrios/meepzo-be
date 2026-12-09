@@ -167,26 +167,13 @@ export interface PlanAccessOutput {
   is_plan_choice_required: boolean;
 }
 
-/** One not-revoked channel account as billing reads it through the accounts port (8.10). */
-export interface BillingChannelAccount {
-  /** `cha_…` */
-  publicId: string;
-  /** The Instagram user id (the account's provider id). */
-  instagramUserId: string;
-  connectedAt: Date;
-}
-
 /**
  * The accounts port (routes-final § 8.10): billing never reads app tables — the app's channel account
- * service implements this and the composition roots wire it (`wireChannelAccounts`). Read by routes 102
- * (the trial's accounts) and 108 (`channel_accounts_count`); route 103 no longer checks kept accounts
- * (change-flowdm-no-limits SB1).
+ * service implements this and the composition roots wire it (`wireChannelAccounts`). Read by route 108
+ * (`channel_accounts_count`) only: route 103 no longer checks kept accounts (change-flowdm-no-limits
+ * SB1) and route 102 no longer starts a trial over the accounts (SB5, SB6).
  */
 export interface BillingChannelAccountsPort {
-  /** The organization's not-revoked channel accounts, oldest connected first. */
-  listActiveChannelAccounts(options: {
-    organizationPublicId: string;
-  }): Promise<BillingChannelAccount[]>;
   /** How many not-revoked channel accounts the organization has. */
   countConnectedChannelAccounts(options: { organizationPublicId: string }): Promise<number>;
 }

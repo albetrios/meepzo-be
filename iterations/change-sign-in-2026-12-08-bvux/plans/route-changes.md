@@ -38,29 +38,29 @@ Nothing replaces them: sign-in is the email code, Google / Apple or a passkey, a
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-10 | NEW | GET | `/api/v1/auth/me/trusted-devices` | signed in | list my trusted devices | `intake-files/BRIEF.md:63` | — |
-| RC-11 | NEW | DELETE | `/api/v1/auth/me/trusted-devices/{trusted_device_id}` | signed in + strong re-sign-in | revoke one trusted device | `intake-files/BRIEF.md:64` | — |
+| RC-10 | NEW | GET | `/api/v1/auth/me/trusted-devices` | signed in | list my trusted devices | `intake-files/BRIEF.md:63` | R4 — as planned |
+| RC-11 | NEW | DELETE | `/api/v1/auth/me/trusted-devices/{trusted_device_id}` | signed in + strong re-sign-in | revoke one trusted device | `intake-files/BRIEF.md:64` | R4 — as planned; clears this browser's cookie on its own device |
 
 ## Two-factor (sub-domain 4)
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-12 | NEW | POST | `/api/v1/auth/me/mfa/recovery-codes` | signed in + strong re-sign-in | replace my recovery codes | `intake-files/BRIEF.md:70` | — |
+| RC-12 | NEW | POST | `/api/v1/auth/me/mfa/recovery-codes` | signed in + strong re-sign-in | replace my recovery codes | `intake-files/BRIEF.md:70` | R5 — as planned; takes an empty `{}` body |
 
 ## Email (sub-domain 5)
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-13 | NEW | POST | `/api/v1/auth/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` (path moved from the brief's `/users/me/…`, D-F2) | — |
-| RC-14 | NEW | POST | `/api/v1/auth/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` (D-F2) | — |
-| RC-15 | NEW | DELETE | `/api/v1/auth/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` (D-F2) | — |
+| RC-13 | NEW | POST | `/api/v1/auth/me/email-change` | signed in + strong re-sign-in | ask to move to a new address | `intake-files/BRIEF.md:71` (path moved from the brief's `/users/me/…`, D-F2) | R6 — as planned (D-F2 path) |
+| RC-14 | NEW | POST | `/api/v1/auth/me/email-change/confirm` | signed in | confirm with the code | `intake-files/BRIEF.md:72` (D-F2) | R6 — as planned; `code` is exactly 6 digits after trimming, as sign-in |
+| RC-15 | NEW | DELETE | `/api/v1/auth/me/email-change` | signed in | cancel the pending change | `intake-files/BRIEF.md:73` (D-F2) | R6 — as planned |
 
 ## API keys (sub-domain 6)
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-16 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys` | api-key · manage + strong re-sign-in | create a key: `scopes` optional, answer returns `scopes` | `intake-files/BRIEF.md:74` | — |
-| RC-17 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys/{api_key_id}/rotate` | api-key · manage + strong re-sign-in | rotate a key | `intake-files/BRIEF.md:75` | — |
+| RC-16 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys` | api-key · manage + strong re-sign-in | create a key: `scopes` optional, answer returns `scopes` | `intake-files/BRIEF.md:74` | R7 — as planned; default scopes = every code the creator holds |
+| RC-17 | CHANGED | POST | `/api/v1/tenancy/organization/api-keys/{api_key_id}/rotate` | api-key · manage + strong re-sign-in | rotate a key | `intake-files/BRIEF.md:75` | R7 — as planned |
 
 ## Before → after
 

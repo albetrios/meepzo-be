@@ -673,7 +673,7 @@ export class AutomationRepository {
   /**
    * Restores a deleted automation (AL3): clears `deleted_at` and the delete reason and note; a draft
    * stays a draft, a live or paused one comes back paused (its health cleared, as a pause clears it);
-   * the given `ref_code`; `published_at` and `state_changed_at` untouched. `null` when it is no
+   * the given `ref_code`; `published_at` kept, `state_changed_at` cleared (L-D27). `null` when it is no
    * longer deleted.
    */
   async restore({
@@ -855,7 +855,8 @@ export class AutomationRepository {
   /**
    * Whole seconds before the next status change is allowed (AL4): the cooldown less the time since
    * `state_changed_at` on the database clock, rounded up; `0` when allowed (never changed, or long
-   * ago). Read under the row lock the caller holds.
+   * ago), never more than the cooldown (a transaction that waited on the row lock may start before
+   * the stamp it then reads). Read under the row lock the caller holds.
    */
   async readStateChangeWaitSeconds({
     organizationId,
@@ -864,7 +865,7 @@ export class AutomationRepository {
   }: AutomationKey & { cooldownSeconds: number }): Promise<number> {
     const rows = await this.db()
       .select({
-        waitSeconds: sql<number>`GREATEST(0, CEIL(${cooldownSeconds}::int - EXTRACT(EPOCH FROM (now() - ${automations.state_changed_at}))))::int`,
+        waitSeconds: sql<number>`LEAST(${cooldownSeconds}::int, GREATEST(0, CEIL(${cooldownSeconds}::int - EXTRACT(EPOCH FROM (now() - ${automations.state_changed_at})))))::int`,
       })
       .from(automations)
       .where(

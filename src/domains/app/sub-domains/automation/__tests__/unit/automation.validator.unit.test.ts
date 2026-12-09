@@ -138,7 +138,10 @@ describe('automation validator (feat-instagram-dm-sending § 4.A)', () => {
         name: 'Guide',
         channel_account_id: CHANNEL_ACCOUNT_ID,
         trigger_type: 'comment',
-        steps: { messages: [], tags: { on: true, list: ['  VIP   Buyer ', 'vip buyer', 'Lead'] } },
+        steps: {
+          messages: [],
+          tags: { on: true, list: ['  VIP   Buyer ', 'vip buyer', '   ', 'Lead'] },
+        },
       });
       expect(changes.steps?.tags).toEqual({ on: true, list: ['VIP Buyer', 'Lead'], when: 'sent' });
     });

@@ -9,7 +9,7 @@
  * Idempotency: count-and-resume — an organization that already has an automation is skipped, so a
  * re-run writes nothing twice. No reference data: automations are tenant rows only.
  */
-import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
@@ -313,6 +313,8 @@ async function seedAutomationsForOrganization({
         channel_account_id: account.channelAccountId,
         created_by_user_id: organization.ownerUserId,
         updated_by_user_id: organization.ownerUserId,
+        // A live or paused row has gone live (AL5): the seed writes what go-live would.
+        published_at: row.status === 'draft' ? null : sql`now()`,
       })),
     )
     .returning({ id: automations.id });
@@ -405,6 +407,7 @@ export async function seedSweepLoadAutomations(context: SeedContext): Promise<vo
       channel_account_id: account.channelAccountId,
       name: SWEEP_LOAD_AUTOMATION_NAME,
       status: 'live',
+      published_at: sql`now()`,
       trigger_type: 'comment',
       keywords: ['shop'],
       steps: seededSteps({

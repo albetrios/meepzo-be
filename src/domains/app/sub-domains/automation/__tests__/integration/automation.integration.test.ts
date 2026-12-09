@@ -1077,6 +1077,20 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
       });
       expect(replaced.statusCode).toBe(200);
       expect(dataOf(replaced)).toMatchObject({ public_reply_texts: ['New line'] });
+      const reusedKey = randomUUID();
+      await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['One'] },
+        idempotencyKey: reusedKey,
+      });
+      const changedBody = await action({
+        automationPublicId: source,
+        name: 'duplicate',
+        body: { public_reply_texts: ['Two'] },
+        idempotencyKey: reusedKey,
+      });
+      expect(changedBody.statusCode).toBe(422);
       const refused = await action({
         automationPublicId: source,
         name: 'duplicate',
@@ -1138,6 +1152,41 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         action: 'app.automation.restore',
       });
       expect(audits).toHaveLength(2);
+    });
+
+    it('comes back paused and its go-live reruns every check — a slot taken meanwhile refuses it (AC-4)', async () => {
+      const steps = { messages: [{ kind: 'text', wait_minutes: 0, text: 'Welcome' }] };
+      const first = await createDraft({ trigger_type: 'first_message', name: 'Welcome A', steps });
+      expect((await goLive(first)).statusCode).toBe(200);
+      expect((await remove(first)).statusCode).toBe(204);
+      const second = await createDraft({ trigger_type: 'first_message', name: 'Welcome B', steps });
+      expect((await goLive(second)).statusCode).toBe(200);
+
+      const restored = await restore(first);
+      expect(dataOf(restored)).toMatchObject({ status: 'paused' });
+      const refused = await goLive(first);
+      expect(problemsOf(refused)).toEqual(['trigger_type: catch_all_taken']);
+      expect((await readAutomationRow(first))?.status).toBe('paused');
+    });
+
+    it('replays the same key with the first answer, never a second restore (idempotency)', async () => {
+      const automationId = await createDraft({ name: 'Replayed' });
+      expect((await remove(automationId)).statusCode).toBe(204);
+      const key = randomUUID();
+      const first = await action({
+        automationPublicId: automationId,
+        name: 'restore',
+        idempotencyKey: key,
+      });
+      const again = await action({
+        automationPublicId: automationId,
+        name: 'restore',
+        idempotencyKey: key,
+      });
+      expect(first.statusCode).toBe(200);
+      expect(again.statusCode).toBe(200);
+      expect(again.headers['x-idempotency-replay']).toBe('true');
+      expect(dataOf(again)).toMatchObject({ id: automationId, status: 'draft' });
     });
 
     it('a link name taken meanwhile gets a free one and warns ref_code_changed', async () => {
@@ -1512,6 +1561,24 @@ describe('Automation routes 27–35 (shared automations, § 4.A)', () => {
         expect(errorOf(response).reason).toBe('automation_not_found');
       }
       expect(await readAutomationRow(foreign.public_id)).toEqual(foreign);
+    });
+
+    it("answers 404 to a restore of another organization's deleted automation, which stays deleted (AC-2)", async () => {
+      const other = await createInstagramTeam();
+      const otherAccount = await insertInstagramAccount({ organizationId: other.organization.id });
+      const foreign = await insertAutomation({
+        organizationId: other.organization.id,
+        channelAccountId: otherAccount.channel_account_id,
+        deleted_at: new Date(),
+      });
+      const response = await action({
+        automationPublicId: foreign.public_id,
+        name: 'restore',
+        idempotencyKey: randomUUID(),
+      });
+      expect(response.statusCode).toBe(404);
+      expect(errorOf(response).reason).toBe('automation_not_found');
+      expect((await readAutomationRow(foreign.public_id))?.deleted_at).not.toBeNull();
     });
   });
 });

@@ -3,13 +3,14 @@ import type { AutomationSteps } from './automation-steps.dto.js';
 
 /**
  * The tag list as it is stored (AL8, L-D13): each tag trimmed with its inner spaces collapsed to one,
- * a tag that differs only in case dropped — the first spelling kept.
+ * a blank one and a tag that differs only in case dropped — the first spelling kept.
  */
 export function cleanAutomationTags(tags: readonly string[]): string[] {
   const seen = new Set<string>();
   const cleaned: string[] = [];
   for (const tag of tags) {
     const text = tag.trim().replaceAll(/\s+/g, ' ');
+    if (text === '') continue;
     const key = text.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

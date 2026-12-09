@@ -235,7 +235,7 @@ export function automationRoutes({
         schema: {
           summary: 'Restore a deleted automation',
           description:
-            "Brings a deleted automation back until the purge removes it for good (180 days after the delete): a draft stays a draft, a live or paused one comes back paused — go live again to start it. The delete reason and note are cleared; the runs the delete cancelled stay cancelled. When another automation of the account took its link name meanwhile, it gets a free one and meta.warnings carries ref_code_changed. 404 automation_not_found when it is missing, not deleted, already purged or another organization's. Strictly empty body. Team organizations only. Requires X-Idempotency-Key and AUTOMATION_DELETE permission.",
+            "Brings a deleted automation back until the purge removes it for good (180 days after the delete): a draft stays a draft, a live or paused one comes back paused — go live again to start it. The delete reason and note are cleared; the runs the delete cancelled stay cancelled. When another automation of the account took its link name meanwhile, it gets a free one and meta.warnings carries ref_code_changed. 404 automation_not_found when it is missing, not deleted, already purged or another organization's; 409 automation_ref_code_exists in the rare race where another save takes the free link name in the same moment (retry). Strictly empty body. Team organizations only. Requires X-Idempotency-Key and AUTOMATION_DELETE permission.",
           tags: ['Automation'],
           params: automationIdParamsDto,
           body: emptyAutomationActionDto,

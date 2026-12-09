@@ -175,8 +175,8 @@ export const emptyAutomationActionDto = z.object({}).strict().nullish();
 
 /**
  * Body of `POST /app/automations/{automation_id}/duplicate` (route 34; change-automation-lifecycle
- * AL9, L-D9): optional `public_reply_texts` — the save's rules — replacing the copied lines; empty or
- * absent copies everything as it is. Strict.
+ * AL9, L-D9): optional `public_reply_texts` — the save's rules — replacing the copied lines (`[]` stores
+ * none); an absent field or body copies them as they are. Strict.
  */
 export const duplicateAutomationBodyDto = z
   .object({ public_reply_texts: publicReplyTextsSchema.optional() })

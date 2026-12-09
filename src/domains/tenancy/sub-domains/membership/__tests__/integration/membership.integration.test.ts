@@ -538,6 +538,109 @@ describe('Membership Sub-Domain — Integration', () => {
         .where(eq(memberships.id, membership!.id));
       expect(row!.role_id).toBe(toRole.id);
     });
+
+    // change-billing-and-team D11: a member cannot change their own roles; the owner is exempt.
+    async function createNonOwnerAdminContext() {
+      const {
+        organization,
+        token: ownerToken,
+        membership: ownerMembership,
+      } = await createAuthorizedContext();
+      const admin = await createTestUser({ email: `self-admin-${randomUUID()}@test.com` });
+      const adminRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: MEMBERSHIP_PERMISSIONS,
+      });
+      const adminMembership = await createMembership({
+        userId: admin.id,
+        organizationId: organization.id,
+        roleId: adminRole.id,
+      });
+      const adminToken = await generateTestToken({
+        userId: admin.public_id,
+        organizationPublicId: organization.public_id,
+        stepUp: true,
+      });
+      // A role with no codes, so the grant guard always passes and only the own-role rule decides.
+      const emptyRole = await createRoleWithPermissions({
+        organizationId: organization.id,
+        permissionCodes: [],
+      });
+      return {
+        organization,
+        ownerToken,
+        ownerMembership,
+        adminToken,
+        adminRole,
+        adminMembership,
+        emptyRole,
+      };
+    }
+
+    it('refuses a member changing their own roles with 403 own_role_fixed (D11)', async () => {
+      const { adminToken, adminRole, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(response.statusCode).toBe(403);
+      expect((response.json() as { error: { reason?: string } }).error.reason).toBe(
+        'own_role_fixed',
+      );
+
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(memberships)
+        .where(eq(memberships.id, adminMembership.id));
+      expect(row!.role_id).toBe(adminRole.id);
+    });
+
+    it('lets a member send their current roles back with a profile edit (D11)', async () => {
+      const { adminToken, adminRole, adminMembership } = await createNonOwnerAdminContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: adminToken,
+        payload: { role_ids: [adminRole.public_id], tone: 'mint' },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as { data: { role_ids: string[]; tone: string } };
+      expect(body.data.role_ids).toEqual([adminRole.public_id]);
+      expect(body.data.tone).toBe('mint');
+    });
+
+    it("lets the owner set their own extra roles and another admin's roles change (D11)", async () => {
+      const { ownerToken, ownerMembership, adminMembership, emptyRole } =
+        await createNonOwnerAdminContext();
+      const ownerMainRole = await getOperatorDatabase()
+        .select({ public_id: roles.public_id })
+        .from(roles)
+        .where(eq(roles.id, ownerMembership.role_id));
+
+      const ownExtra = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${ownerMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [ownerMainRole[0]!.public_id, emptyRole.public_id] },
+      });
+      expect(ownExtra.statusCode).toBe(200);
+
+      const otherMember = await injectAuthenticated(app, {
+        method: 'PATCH',
+        url: testApiPath(`/tenancy/organization/memberships/${adminMembership.public_id}`),
+        token: ownerToken,
+        payload: { role_ids: [emptyRole.public_id] },
+      });
+      expect(otherMember.statusCode).toBe(200);
+      expect((otherMember.json() as { data: { role_ids: string[] } }).data.role_ids).toEqual([
+        emptyRole.public_id,
+      ]);
+    });
   });
 
   describe('DELETE /api/v1/tenancy/organization/memberships/:membership_id/invitation (route-coverage gap-fill)', () => {

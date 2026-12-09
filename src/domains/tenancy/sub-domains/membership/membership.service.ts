@@ -472,6 +472,43 @@ export class MembershipService {
     });
   }
 
+  /**
+   * A member cannot change their own roles (change-billing-and-team D11): a `role_ids` on the
+   * caller's own membership that would change their roles is refused — another admin changes them.
+   *
+   * @remarks
+   * - **Algorithm:** skipped for an API key (no acting user — not a member), for another member's
+   *   membership and for the organization owner (they set their own extra roles, D81 (4); their main
+   *   role is fixed by {@link assertOwnerKeepsMainRole}). Otherwise the request is a change unless
+   *   it keeps the same main role and the same set of extra roles (their order is not a change), so
+   *   one's current roles sent back with a profile edit pass.
+   * - **Failure modes:** `ForbiddenError('errors:cannotChangeOwnRole')` with reason
+   *   `own_role_fixed` when the caller's own role list would change.
+   */
+  private async assertMemberKeepsOwnRoles(options: {
+    membership: MembershipRow;
+    callerUserId: number | null;
+    ownerUserId: number | null;
+    requestedRoleIds: readonly number[];
+  }): Promise<void> {
+    const { membership } = options;
+    // An API key has no acting user (null), so it never matches a member.
+    if (options.callerUserId !== membership.user_id) return;
+    if (options.ownerUserId === membership.user_id) return;
+    const [requestedMainRoleId, ...requestedAdditionalRoleIds] = options.requestedRoleIds;
+    const currentAdditionalRoleIds = new Set(
+      await this.membershipAdditionalRolesRepository.listRoleIdsForMembership(membership.id),
+    );
+    // `role_ids` holds each role once (the DTO), so equal sizes plus inclusion is set equality.
+    const keepsOwnRoles =
+      requestedMainRoleId === membership.role_id &&
+      requestedAdditionalRoleIds.length === currentAdditionalRoleIds.size &&
+      requestedAdditionalRoleIds.every((roleId) => currentAdditionalRoleIds.has(roleId));
+    if (!keepsOwnRoles) {
+      throw new ForbiddenError('errors:cannotChangeOwnRole').withReason('own_role_fixed');
+    }
+  }
+
   /** The staff profile columns of a create or update body (`commission_percent` as numeric text). */
   private toProfileData(
     parsed: Pick<
@@ -1328,14 +1365,16 @@ export class MembershipService {
    * @remarks
    * - **Algorithm:** inside the organization context — the member (live or ended, 404 otherwise);
    *   `expected_updated_at` (T14); an ended member → rename; a live one → the owner guard (status;
-   *   the owner may hold extra roles, but their main role stays first — D81 (4)), the status move,
+   *   the owner may hold extra roles, but their main role stays first — D81 (4)), the own-role
+   *   guard (a member other than the owner cannot change their own roles — D11), the status move,
    *   the role grant guard, then the write and the access lists. After commit: the permission
    *   cache.
    * - **Failure modes:** `NotFoundError('Membership')`; `ValidationError` on `display_name` (a live
    *   member's name follows the profile), `membership_ended` (anything but a rename on an ended
    *   member), `status` (a move other than `active` ↔ `suspended`), `work_ends_at`, `role_ids`;
    *   `ForbiddenError` (`owner_membership_fixed`) for the owner's status or main role
-   *   and for a code the caller does not hold; `ConflictError` `record_changed`.
+   *   and for a code the caller does not hold; `ForbiddenError` (`own_role_fixed`) for a change of
+   *   the caller's own roles; `ConflictError` `record_changed`.
    */
   async update({
     scope,
@@ -1399,6 +1438,13 @@ export class MembershipService {
             membership,
             ownerUserId: organization.owner_user_id,
             mainRoleId: roles[0]?.id,
+          });
+          // D11: a member never changes their own roles — another admin does (the owner is exempt).
+          await this.assertMemberKeepsOwnRoles({
+            membership,
+            callerUserId: userId,
+            ownerUserId: organization.owner_user_id,
+            requestedRoleIds: roles.map((resolved) => resolved.id),
           });
         }
         // Role ordering: only a caller holding every permission of the member's roles changes them.

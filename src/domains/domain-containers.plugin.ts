@@ -51,7 +51,7 @@ async function registerDomainContainers(application: FastifyInstance): Promise<v
     application.auditDomain.auditService,
   );
 
-  // Plan-gating close (P271): the entitlements read's usage (DMs this month, accounts in the plan) is
+  // Plan-gating close (P271): the entitlements read's usage (DMs this month, the active accounts) is
   // the app's — the same late-wired port shape as the accounts port above.
   application.billingDomain.entitlementService.wirePlanUsage(
     application.appDomain.instagramSendingService,

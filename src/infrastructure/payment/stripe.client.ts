@@ -251,7 +251,10 @@ export async function retrieveStripeSubscriptionSnapshot(
 export async function createStripeSubscription(options: {
   customerId: string;
   priceId: string;
-  /** Seats billed from the first invoice; Stripe's default (1) when omitted. */
+  /**
+   * The line item's quantity; Stripe's default (1) when omitted. Billing always passes
+   * `STRIPE_SUBSCRIPTION_QUANTITY` (1): nothing bills per seat (change-flowdm-no-limits SB2).
+   */
   quantity?: number;
   metadata?: Record<string, string>;
   idempotencyKey?: string;

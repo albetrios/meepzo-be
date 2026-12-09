@@ -502,7 +502,7 @@ export class SubscriptionService {
   }
 
   /**
-   * The organization's DM quota period now (fix-dm-engine-hardening BP1, D2, D24): a monthly window
+   * The organization's DM count period now (fix-dm-engine-hardening BP1, D2, D24): a monthly window
    * from its billing subscription's period start, else from its creation day.
    *
    * @remarks
@@ -512,7 +512,7 @@ export class SubscriptionService {
    *   {@link resolveQuotaPeriod}. The window rolls forward on its own, so a late Stripe webhook
    *   never holds the count in an ended period (BP2).
    * - **Failure modes:** a database error propagates; an unknown organization throws
-   *   `NotFoundError` (it cannot have a quota).
+   *   `NotFoundError` (it has no count period).
    * - **Side effects:** none.
    * - **Notes:** the app's month count reads this (fix-dm-engine-hardening R4) behind
    *   `BILLING_PERIOD_COUNTERS_ENABLED`; the carry-over (a trial → paid anchor change, BP3; the
@@ -555,9 +555,8 @@ export class SubscriptionService {
    *   claim (the plan guard, `GET /auth/me/context`) or a switch's verified target — read under
    *   that organization's context, which a surrounding context for the same organization lends its
    *   transaction (me/context adds none). Read by `GET /auth/me/context` and the organization
-   *   switches (`active_organization.plan_access`), by the entitlement module's `resolve` (the one
-   *   read-only plan guard, change-plan-gates RG3), and — from
-   *   later iteration rows — by the account limit, the one feature check and the month limit.
+   *   switches (`active_organization.plan_access`), and by the entitlement module's `resolve` (the
+   *   one read-only plan guard, change-plan-gates RG3, and the feature checks).
    */
   async getPlanAccess({
     organizationPublicId,

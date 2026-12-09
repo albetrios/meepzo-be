@@ -77,7 +77,7 @@ export const subscriptionSchema = {
       type: 'string',
       enum: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'PAUSED'],
       description: 'Possible values: TRIALING | ACTIVE | PAST_DUE | CANCELED | PAUSED',
-      example: 'TRIALING',
+      example: 'ACTIVE',
     },
     billing_cycle: {
       type: 'string',

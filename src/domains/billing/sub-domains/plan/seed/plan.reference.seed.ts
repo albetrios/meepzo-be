@@ -25,9 +25,9 @@ function featureSwitches({ isProOn }: { isProOn: boolean }): PlanFeaturesWrite['
 /**
  * Free's features (routes-final BL12, P83): no priority support, every switch on except the three
  * Creator-only ones (`email_ask`, `phone_ask`, `reply_like_person`). The switched-off rows carry them
- * too (P80, P27). The two limit keys (1,000 messages a month, 1 account) are still written because
- * `chk_plans_features` requires them until release 2; no plan read uses them after this release
- * (change-flowdm-no-limits PL3).
+ * too (P80, P27). The two stored limit keys are a release-1 stored-data guard, not a product limit:
+ * they are still written because `chk_plans_features` requires them until release 2, and no plan read
+ * uses them (change-flowdm-no-limits PL3).
  *
  * @remarks
  * `broadcasts` and `segments` are on since iteration change-plan-gates (P13, migration
@@ -53,7 +53,10 @@ export const FREE_PLAN_FEATURES: PlanFeaturesWrite = Object.freeze({
   },
 });
 
-/** Creator's features: 10,000 messages a month, 3 accounts, every switch on (BL12). */
+/**
+ * Creator's features: every switch on (BL12). The two stored limit keys are the release-1
+ * stored-data guard {@link FREE_PLAN_FEATURES} describes, not a product limit (PL3).
+ */
 export const CREATOR_PLAN_FEATURES: PlanFeaturesWrite = Object.freeze({
   message_month_limit: 10000,
   channel_accounts_max: 3,
@@ -61,7 +64,10 @@ export const CREATOR_PLAN_FEATURES: PlanFeaturesWrite = Object.freeze({
   feature_switches: featureSwitches({ isProOn: true }),
 });
 
-/** Studio's features: 50,000 messages a month, 10 accounts, priority support, every switch on (BL12). */
+/**
+ * Studio's features: priority support, every switch on (BL12). The two stored limit keys are the
+ * release-1 stored-data guard {@link FREE_PLAN_FEATURES} describes, not a product limit (PL3).
+ */
 export const STUDIO_PLAN_FEATURES: PlanFeaturesWrite = Object.freeze({
   message_month_limit: 50000,
   channel_accounts_max: 10,
@@ -76,8 +82,8 @@ export const STUDIO_PLAN_FEATURES: PlanFeaturesWrite = Object.freeze({
  * change-plan-gates P13) and `20261208175602_billing_free_plan_reply_lines_versions_comments_delay.sql`
  * (four more Free switches on, change-flowdm-no-limits PL1): Free, Creator and Studio active
  * (Creator and Studio at placeholder prices, P37), Starter, Growth and Pro off with Free's features
- * (P80, billing rows are never deleted). Members are unlimited on every plan (`included_seats` empty,
- * D55).
+ * (P80, billing rows are never deleted). Members are unlimited on every plan: the seed writes no
+ * `included_seats` (PL5).
  */
 export const DEFAULT_PLANS = [
   { name: 'Free', price_monthly: '0.00', price_yearly: '0.00', features: FREE_PLAN_FEATURES },

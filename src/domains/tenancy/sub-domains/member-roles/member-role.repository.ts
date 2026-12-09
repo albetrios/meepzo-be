@@ -119,8 +119,8 @@ export class MemberRoleRepository {
    * - **Algorithm:** a single `GROUP BY role_id` over `memberships`, filtered to
    *   {@link MEMBER_COUNT_STATUSES} (ACTIVE + INVITED) and `deleted_at IS NULL`.
    *   Returns a `Map` keyed by internal `role_id`; roles with no counted members
-   *   are simply absent, so callers default to 0. One grouped scan bounded by the
-   *   per-organization member cap — this is what keeps the roles-list `member_count`
+   *   are simply absent, so callers default to 0. One grouped scan over the
+   *   organization's memberships — this is what keeps the roles-list `member_count`
    *   projection free of an N+1 (never call {@link countMembersForRole} per row).
    * - **Failure modes:** none beyond the underlying query; runs under the organization RLS
    *   context (`memberships` is organization-scoped), so the organization predicate is belt-and-suspenders.

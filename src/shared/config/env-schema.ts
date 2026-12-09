@@ -358,7 +358,7 @@ const DIRECT_MESSAGE_ENGINE_STEP_VARS = {
     meta: {
       allowed: 'true | false (or 1 | 0)',
       description:
-        'Step 1 of the DM engine hardening: counting the DM quota by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
+        'Step 1 of the DM engine hardening: counting DMs by billing period, delta counters, the in-memory Meta usage meter and the write-through caches. Off keeps the previous behaviour.',
     },
   }),
   SEND_FENCE_ENABLED: envVar({
@@ -1029,11 +1029,13 @@ const envSchemaBase = z.object({
    */
   STRIPE_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(150).max(600).default(150),
   /**
-   * Grace window (days) after a subscription enters a dunning status (PAST_DUE / UNPAID /
-   * INCOMPLETE) during which it retains its full plan seat ceiling. Anchored at
-   * `current_period_end`; once `now > current_period_end + this`, the org's entitlement lapses to
-   * the Free-tier ceiling (F4). Keeps the standard dunning UX (a failed payment does not instantly
-   * revoke collaborators) while preventing indefinite premium headcount on an unpaid subscription.
+   * Grace window (days) after a subscription enters a dunning status (PAST_DUE / UNPAID) during
+   * which the organization keeps its plan's features (`plan_access` `grace`). Anchored at
+   * `current_period_end`; once `now > current_period_end + this`, the organization's entitlement
+   * lapses to Free (F4) and, while `LAPSED_PLAN_READ_ONLY_ENABLED` is on, it turns read-only. Keeps
+   * the standard dunning UX (a failed payment does not instantly switch the paid plan off; the
+   * payment-failed notice names this date) while preventing indefinite paid features on an unpaid
+   * subscription.
    */
   BILLING_DUNNING_GRACE_DAYS: z.coerce.number().int().min(0).max(120).default(14),
   // Read-only mode for unpaid organizations — the BILLING_POLICY_VARS registry.
@@ -2375,7 +2377,7 @@ export const envSchema = envSchemaBase
     },
   )
   // sec-B5: production refuses to boot without Stripe. With no secret key the billing domain
-  // records every subscription locally and never charges anyone (a paid plan's seats for free);
+  // records every subscription locally and never charges anyone (a paid plan for free);
   // with no webhook secret the webhook route refuses every Stripe event, so renewals, failed
   // payments and cancellations never reach a subscription. Both keys are required (non-empty) in
   // production — one refine per key, so the error names the missing one. Outside production both

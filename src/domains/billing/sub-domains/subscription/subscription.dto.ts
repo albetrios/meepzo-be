@@ -4,7 +4,10 @@ import { trimmedString, trimmedStringMinMax } from '@/shared/utils/validation/va
 import { publicIdPatternFor } from '@/shared/utils/identity/public-id.util.js';
 import { PAYMENT_METHOD_ID_PATTERN } from './subscription.constants.js';
 
-/** The most channel accounts a move down may keep — Studio's limit (routes-final § 8.B.8). */
+/**
+ * The shape bound of the ignored `keep_channel_account_ids` (routes-final § 8.B.8), kept for one
+ * release while the field is accepted and ignored (change-flowdm-no-limits SB1, D13).
+ */
 const KEEP_CHANNEL_ACCOUNT_IDS_MAX = 10;
 
 /** Zod schema for the `:subscription_id` path param (get/update/change-plan/cancel/resume). */

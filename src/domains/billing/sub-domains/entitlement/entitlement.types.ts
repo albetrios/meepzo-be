@@ -114,7 +114,7 @@ export interface EntitlementsOutput {
      */
     direct_messages: { used: number; resets_on: string };
     /**
-     * Channel accounts in the plan — the count only, there is no account cap
+     * The active channel accounts — the count only, there is no account cap
      * (change-flowdm-no-limits EN7).
      */
     channel_accounts: { used: number };
@@ -143,6 +143,9 @@ export interface EntitlementPlanUsage {
    * `BILLING_PERIOD_COUNTERS_ENABLED`.
    */
   directMessagesResetsOn: string;
-  /** Channel accounts in the plan (active, not stopped by the plan). */
+  /**
+   * Active channel accounts: not revoked, and not held by a stored `plan_downgrade` stop (history
+   * only, never newly written).
+   */
   channelAccountsUsed: number;
 }

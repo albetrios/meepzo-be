@@ -470,8 +470,7 @@ export class MembershipRepository {
    * value is used in a binary decision (>0 → block), and `(role_id, organization_id)`
    * is well-indexed via the partial unique index on `(user_id, organization_id)`
    * plus the explicit `idx_memberships_role_id` if present — at worst this is a
-   * sequential scan over a single org's membership rows, which is bounded by the
-   * organization member cap.
+   * sequential scan over a single organization's membership rows.
    */
   async countActiveByRoleId(role_id: number, organization_id: number): Promise<number> {
     const rows = await getRequestDatabase()

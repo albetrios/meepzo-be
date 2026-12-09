@@ -87,7 +87,7 @@ describe('infrastructure queue scheduler', () => {
       'automation-tombstone-retention',
       'user-data-export-retention',
       ...TOMBSTONE_QUEUE_ORDER.slice(0, 5),
-      // D84: invited memberships 7 days past their invitation's expiry free their seat
+      // D84: invited memberships 7 days past their invitation's expiry end
       'membership-invitation-expiry',
       ...TOMBSTONE_QUEUE_ORDER.slice(5),
       'webhook-delivery-attempt-retention',

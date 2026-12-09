@@ -171,8 +171,8 @@ export class EntitlementService {
    *
    * @remarks
    * - **Algorithm:** one {@link EntitlementService.resolve} (billing's one plan read, BL2 — the
-   *   overrides merged inside it) and the app's usage port (this month's DMs, the accounts in the
-   *   plan), issued concurrently — neither depends on the other; the route serializes the same
+   *   overrides merged inside it) and the app's usage port (this month's DMs, the active
+   *   accounts), issued concurrently — neither depends on the other; the route serializes the same
    *   snapshot the gates read. No member count: the seats left the answer (change-flowdm-no-limits
    *   EN7).
    * - **Failure modes:** a read failure propagates. An unwired port reads as nothing used (logged).

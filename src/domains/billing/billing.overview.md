@@ -8,7 +8,7 @@ Owns plan catalog, subscription lifecycle, and the Stripe webhook integration. S
 
 What it owns:
 
-- The `billing.plans`, `billing.subscriptions`, `billing.trial_accounts` (one 7-day trial per Instagram account, ever — feat-instagram-dm-sending R24), `billing.stripe_webhook_events`, and `billing.stripe_subscription_tombstones` tables.
+- The `billing.plans`, `billing.subscriptions`, `billing.trial_accounts` (the Instagram accounts each 7-day trial covered — feat-instagram-dm-sending R24; no new trial starts since change-flowdm-no-limits SB5, and the table goes in release 2), `billing.stripe_webhook_events`, and `billing.stripe_subscription_tombstones` tables.
 - Two ports wired by the composition roots (§ 8.10): the accounts port it reads (the app's channel accounts — billing never reads app tables) and the trial port it gives the app's pick.
 - The Stripe client wrapper and webhook signature verification.
 - Idempotent inbound webhook ingestion (the `transactional-outbox` pattern, applied inbound).
@@ -54,9 +54,10 @@ This domain implements the contracts documented in [src/PATTERNS.md](src/PATTERN
 
 ```mermaid
 stateDiagram-v2
-  [*] --> trialing: subscription created (with trial)
-  [*] --> active: subscription created (no trial)
-  trialing --> active: trial ends, payment succeeds
+  [*] --> incomplete: subscription created with Stripe (no trial)
+  [*] --> active: subscription created without Stripe
+  incomplete --> active: first payment succeeds
+  trialing --> active: an earlier trial ends paid (none starts now)
   active --> past_due: invoice.payment_failed
   past_due --> active: invoice.paid
   past_due --> canceled: Stripe gives up dunning

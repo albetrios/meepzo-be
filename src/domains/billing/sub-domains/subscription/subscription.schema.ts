@@ -91,8 +91,10 @@ export const subscriptions = billingSchema
         .where(sql`${table.status} NOT IN ('CANCELED', 'INCOMPLETE_EXPIRED')`),
       index('idx_subscriptions_org_status').on(table.organization_id, table.status),
       index('idx_subscriptions_plan').on(table.plan_id),
-      // feat-instagram-dm-sending § 8.B.3: "the organization had a trial" (BL7), the plan-state
-      // check's trial notices and grace sweep (WC-59), and the scheduled plan's foreign key.
+      // feat-instagram-dm-sending § 8.B.3. `idx_subscriptions_org_trialled` served "the organization
+      // had a trial" (BL7); nothing reads it since change-flowdm-no-limits (no new trial), and it
+      // goes in release 2 (D17). The others: the plan-state check's trial notices and grace sweep
+      // (WC-59), and the scheduled plan's foreign key.
       index('idx_subscriptions_org_trialled')
         .on(table.organization_id)
         .where(sql`${table.trial_end} IS NOT NULL`),

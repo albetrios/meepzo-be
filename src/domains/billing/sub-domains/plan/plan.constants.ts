@@ -61,7 +61,7 @@ export type PlanSwitchKey = (typeof PLAN_SWITCH_KEYS)[number];
 
 /**
  * The value a feature switch a plan row lacks reads (change-plan-gates P19): `false`, off — the one
- * default of `billing.plans.features`; the limits have none (P36).
+ * default of `billing.plans.features`; the two stored limit keys have none (P36, PL3).
  *
  * @remarks
  * Filled by `parsePlanFeaturesWithDefaults` (`plan-features.util.ts`) before the strict parse, and

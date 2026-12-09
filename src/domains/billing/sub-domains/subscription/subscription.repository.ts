@@ -230,7 +230,7 @@ export class SubscriptionRepository {
   }
 
   /**
-   * What the DM quota period is anchored on (fix-dm-engine-hardening BP1): the organization's
+   * What the DM count period is anchored on (fix-dm-engine-hardening BP1): the organization's
    * creation time, the database clock, whether it has any subscription row that billed a cycle — any
    * status outside `NEVER_BILLED_SUBSCRIPTION_STATUSES` (`INCOMPLETE`, `INCOMPLETE_EXPIRED`), live or
    * ended (the month count's carry, D8, D68, D70; an `EXISTS` in the organization's own statement,

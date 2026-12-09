@@ -264,7 +264,7 @@ const WORKER_QUEUE_REGISTRATION_DEFINITIONS: WorkerQueueRegistrationDefinition[]
     queueName: WEBHOOK_DELIVERY_QUEUE_NAME,
     jobPlanGates: {
       'deliver-webhook': {
-        open: 'delivers an event the organization subscribed to — no plan switch or limit covers outbound webhooks',
+        open: 'delivers an event the organization subscribed to — no plan switch covers outbound webhooks',
       },
     },
     family: 'webhook',

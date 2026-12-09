@@ -321,7 +321,7 @@ sequenceDiagram
 
 - `subscriptions.status` transitions: `active` → `past_due` (and back, or onward to `canceled`).
 - Each transition is a `subscription.updated` (the final one a `subscription.cancelled`) to the organization's subscribed webhooks.
-- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. The seat sync and its hourly reconcile are off (`BILLING_SEAT_SYNC_ENABLED`, BL9, WC-65): members are unlimited and no plan change suspends anyone.
+- **Losing the paid entitlement keeps the team.** Once a cancel, expiry, pause or never-paid status commits, `billing.entitlement_lost` is logged and no member is suspended (owner decision, 2026-10-17: suspending everyone past the Free allowance locked an organization's team out mid-day). The end of a dunning grace (`current_period_end + BILLING_DUNNING_GRACE_DAYS`) has no Stripe event, so the 15-minute plan-state check (`subscription-plan-state-check`, feat-instagram-dm-sending R52, WC-59) emits `plan_ended` for it, and the app's plan-change task stops every channel account with `plan_ended`. Seats were removed by change-flowdm-no-limits (SB3, D15): members are unlimited, nothing pushes a member count to Stripe, and no plan change suspends anyone.
 - **Then read-only, not lock-out.** With `LAPSED_PLAN_READ_ONLY_ENABLED` on, an organization whose entitlement has lapsed keeps writing until `current_period_end + BILLING_DUNNING_GRACE_DAYS`, then turns read-only — see [unpaid-organization-read-only-flow](#unpaid-organization-read-only-flow).
 
 ### Failure modes
@@ -390,7 +390,7 @@ A write changes one of the public resources the webhook catalog (`GET /api/v1/no
 | `organization.created` | `POST /tenancy/organizations` |
 | `organization.updated` | `PATCH /tenancy/organization`, logo upload / delete |
 | `membership.created` | `POST /tenancy/organization/memberships` (the INVITED membership) |
-| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept, downgrade auto-suspend |
+| `membership.updated` | membership PATCH (role, suspend, reactivate), invitation accept |
 | `membership.deleted` | membership DELETE, leave, invitation revoke |
 | `subscription.created` | `POST /billing/subscriptions`, the Stripe `.created` fallback insert |
 | `subscription.updated` | change-plan, cancel at period end, resume, a Stripe sync that changes a customer-visible field (status, cancel at period end, cancelled at, periods, plan) |

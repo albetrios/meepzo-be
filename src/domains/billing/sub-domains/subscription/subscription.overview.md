@@ -49,7 +49,7 @@ stateDiagram-v2
 
 ## The quota period (fix-dm-engine-hardening BP1–BP3, ROUTE rows R3, R4)
 
-- **What it is.** `SubscriptionService.readQuotaPeriod(scope)` answers the organization's monthly DM-quota window
+- **What it is.** `SubscriptionService.readQuotaPeriod(scope)` answers the organization's monthly DM-count window
   `{ start, end, source, hadSubscription }` (`resolveQuotaPeriod` / `monthlyQuotaWindow` in `subscription-period.util.ts`, pure, the
   database clock): anchored on the latest cycle-billing subscription's `current_period_start` (`ACTIVE`, `TRIALING`,
   `PAST_DUE`, `UNPAID`), else on the organization's creation day (D24), the day clamped in short months; past the

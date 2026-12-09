@@ -87,8 +87,7 @@ After the rollout:
 
 | Item | Why open |
 | --- | --- |
-| Reviewed cells of `AS-BUILT.md` R1–R8, Status `done`, the freeze and the one push | rows ran without a stop (D36); they wait for the user's approval (D41) |
-| AMBER decisions made during the build and Close (D37, D42) | D37 is the user's go on parallel rows; D42 fixed the SonarQube gate's three issues, one a refactor in a Developer A folder; D38 is confirmed (D40) |
+| The pull request from `change/flowdm-no-limits` to `main` | the user opens it (D44): the branch is reviewed (R1–R8 at Close), frozen and pushed once; no PR is created from the session. The AMBER decisions are settled: D37 is the user's go, D38 confirmed (D40), D42 accepted (D43) |
 | `stripe.live.contract.test.ts` | needs a Stripe sandbox key; not run in this session |
 
 ## 4. Review and build findings reported, not fixed

@@ -9,7 +9,7 @@
 | Opened | 2026-12-08 |
 | Branch | change/flowdm-no-limits |
 | Baseline | none |
-| Status | implementing |
+| Status | done |
 | Summary | Remove the DM, account and seat limits and the free trial; set the plan features and plan text to the owner's decisions (release 1 of 2) |
 | Drop placed | 2026-12-08 |
 | Drop source | /tmp/claude-0/s/135587938237/scratchpad/b1-drop/BRIEF.md |
@@ -23,3 +23,4 @@
 - 2026-12-08 · planning → ready-for-approval · — · Claude
 - 2026-12-08 · ready-for-approval → approved · — · Claude
 - 2026-12-08 · approved → implementing · — · Claude
+- 2026-12-09 · implementing → done · — · Claude

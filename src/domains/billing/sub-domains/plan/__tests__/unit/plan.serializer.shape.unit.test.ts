@@ -13,6 +13,11 @@ describe('plan.serializer shape (regression-guard)', () => {
     price_yearly_per_month: '24.17',
     billing_cycles: ['monthly', 'yearly'],
     currency: 'USD',
+    // change-billing-and-team D6: every price of the plan, INR before USD, monthly before yearly.
+    prices: [
+      { currency: 'INR', billing_cycle: 'monthly', amount: '2499.00', amount_per_month: '2499.00' },
+      { currency: 'USD', billing_cycle: 'monthly', amount: '29.00', amount_per_month: '29.00' },
+    ],
     is_active: true,
     // BL12 (P83): the typed features are part of the public shape; no `limits` (BL13).
     features: STUDIO_PLAN_FEATURES,
@@ -35,9 +40,19 @@ describe('plan.serializer shape (regression-guard)', () => {
         'price_monthly',
         'price_yearly',
         'price_yearly_per_month',
+        'prices',
         'updated_at',
       ].sort(),
     );
+  });
+
+  it('change-billing-and-team D6: each price carries exactly currency, interval and the two amounts', () => {
+    const result = PlanSerializer.one(samplePlan);
+    for (const price of result.prices) {
+      expect(Object.keys(price).sort()).toEqual(
+        ['amount', 'amount_per_month', 'billing_cycle', 'currency'].sort(),
+      );
+    }
   });
 
   it('BL12: PlanSerializer.one surfaces the typed features verbatim', () => {

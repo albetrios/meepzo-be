@@ -84,6 +84,7 @@ export const EXPECTED_FORCE_RLS_TABLES: ForceRlsTableRef[] = [
   { schemaName: 'auth', tableName: 'users' },
   { schemaName: 'auth', tableName: 'verification_tokens' },
   { schemaName: 'auth', tableName: 'webauthn_credentials' },
+  { schemaName: 'billing', tableName: 'plan_prices' },
   { schemaName: 'billing', tableName: 'plans' },
   { schemaName: 'billing', tableName: 'stripe_subscription_tombstones' },
   { schemaName: 'billing', tableName: 'stripe_webhook_events' },

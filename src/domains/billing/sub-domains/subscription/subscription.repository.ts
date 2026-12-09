@@ -1,7 +1,25 @@
-import { and, asc, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
+import {
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  not,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
-import { alias } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import {
+  plan_prices,
+  planHasPaidPrice,
+} from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
 import { databaseNowTimestamp } from '@/shared/utils/infrastructure/database-timestamp.util.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
@@ -31,25 +49,31 @@ import { organization_entitlement_overrides } from '@/domains/billing/sub-domain
 import { parseEntitlementOverrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
 
 /**
+ * The amounts of every price of the plan `planId` names (every currency, interval and state), as a
+ * JSON list of `{ amount }` — what `isPaidPlan` reads; `[]` for Free or no joined plan.
+ */
+function planPriceAmounts(planId: AnyPgColumn): SQL<unknown> {
+  return sql`(
+    SELECT coalesce(jsonb_agg(jsonb_build_object('amount', ${plan_prices.amount}::text)), '[]'::jsonb)
+    FROM ${plan_prices}
+    WHERE ${plan_prices.plan_id} = ${planId}
+  )`;
+}
+
+/**
  * A joined plan's columns as one {@link PlanAccessPlan}, its features parsed (a switch the row lacks
- * reads the plan's switch default and is named in `defaulted_keys`, change-plan-gates P19); `null` when
- * no row joined.
+ * reads the plan's switch default and is named in `defaulted_keys`, change-plan-gates P19) and its
+ * price amounts read from `billing.plan_prices` (change-billing-and-team D1); `null` when no row
+ * joined.
  */
 function toPlanAccessPlan(columns: {
   public_id: string | null;
   name: string | null;
   is_active: boolean | null;
-  price_monthly: string | null;
-  price_yearly: string | null;
+  price_amounts: unknown;
   features: unknown;
 }): PlanAccessPlan | null {
-  if (
-    columns.public_id === null ||
-    columns.name === null ||
-    columns.is_active === null ||
-    columns.price_monthly === null ||
-    columns.price_yearly === null
-  ) {
+  if (columns.public_id === null || columns.name === null || columns.is_active === null) {
     return null;
   }
   const { features, defaultedKeys } = parsePlanFeaturesWithDefaults(columns.features);
@@ -57,8 +81,9 @@ function toPlanAccessPlan(columns: {
     public_id: columns.public_id,
     name: columns.name,
     is_active: columns.is_active,
-    price_monthly: columns.price_monthly,
-    price_yearly: columns.price_yearly,
+    prices: Array.isArray(columns.price_amounts)
+      ? (columns.price_amounts as { amount: string }[])
+      : [],
     features,
     defaulted_keys: defaultedKeys,
   };
@@ -289,7 +314,8 @@ export class SubscriptionRepository {
    * @remarks
    * - **Algorithm:** one query: the organization row LEFT JOIN its subscriptions (served by
    *   `idx_subscriptions_org_status`) LEFT JOIN the subscription's plan LEFT JOIN the Free plan (the
-   *   active plan priced zero on both cycles, lowest id — a scalar subquery over the small catalog),
+   *   active plan with no price above zero — `planHasPaidPrice` negated — lowest id, a scalar
+   *   subquery over the small catalog), each plan with its price amounts from `billing.plan_prices`,
    *   ordered live-first then newest, `LIMIT 1`. An organization has one live row at most
    *   (`idx_subscriptions_org`) and a short history. Both plans' features are parsed with
    *   `planFeaturesSchema` (BL12) — a malformed row throws — after the plan's switch default fills a
@@ -310,14 +336,12 @@ export class SubscriptionRepository {
         plan_public_id: plans.public_id,
         plan_name: plans.name,
         plan_is_active: plans.is_active,
-        plan_price_monthly: plans.price_monthly,
-        plan_price_yearly: plans.price_yearly,
+        plan_price_amounts: planPriceAmounts(plans.id),
         plan_features: plans.features,
         free_plan_public_id: freePlan.public_id,
         free_plan_name: freePlan.name,
         free_plan_is_active: freePlan.is_active,
-        free_plan_price_monthly: freePlan.price_monthly,
-        free_plan_price_yearly: freePlan.price_yearly,
+        free_plan_price_amounts: planPriceAmounts(freePlan.id),
         free_plan_features: freePlan.features,
         // P270: the organization's not-deleted overrides, in the same read (BL2) — expired ones too;
         // `resolvePlanAccess` keeps those in force at its clock.
@@ -345,7 +369,7 @@ export class SubscriptionRepository {
         freePlan,
         eq(
           freePlan.id,
-          sql`(SELECT ${plans.id} FROM ${plans} WHERE ${plans.is_active} AND ${plans.price_monthly} = 0 AND ${plans.price_yearly} = 0 ORDER BY ${plans.id} LIMIT 1)`,
+          sql`(SELECT ${plans.id} FROM ${plans} WHERE ${plans.is_active} AND ${not(planHasPaidPrice(plans.id))} ORDER BY ${plans.id} LIMIT 1)`,
         ),
       )
       .where(eq(organizations.public_id, organization_public_id))
@@ -371,8 +395,7 @@ export class SubscriptionRepository {
                 public_id: row.plan_public_id,
                 name: row.plan_name,
                 is_active: row.plan_is_active,
-                price_monthly: row.plan_price_monthly,
-                price_yearly: row.plan_price_yearly,
+                price_amounts: row.plan_price_amounts,
                 features: row.plan_features,
               }),
             },
@@ -380,8 +403,7 @@ export class SubscriptionRepository {
         public_id: row.free_plan_public_id,
         name: row.free_plan_name,
         is_active: row.free_plan_is_active,
-        price_monthly: row.free_plan_price_monthly,
-        price_yearly: row.free_plan_price_yearly,
+        price_amounts: row.free_plan_price_amounts,
         features: row.free_plan_features,
       }),
       overrides: parseEntitlementOverrides(

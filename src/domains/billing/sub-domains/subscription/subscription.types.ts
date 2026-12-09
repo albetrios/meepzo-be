@@ -184,8 +184,11 @@ export interface PlanAccessPlan {
   name: string;
   /** `false` for a switched-off row (Starter, Growth, Pro — BL24). */
   is_active: boolean;
-  price_monthly: string;
-  price_yearly: string;
+  /**
+   * The amount of every one of the plan's prices (`billing.plan_prices`, every currency, interval
+   * and state) — what `isPaidPlan` decides "paid" from; empty for Free.
+   */
+  prices: { amount: string }[];
   features: PlanFeatures;
   /**
    * The feature switches the stored row lacked, filled with their registry default (off) before the

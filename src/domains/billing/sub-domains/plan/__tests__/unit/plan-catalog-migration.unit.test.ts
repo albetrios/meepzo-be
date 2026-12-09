@@ -1,7 +1,7 @@
 /**
  * Policy test: the reference seed's plan catalog holds what the billing migrations write (routes-final
- * § 2.10 of change-plan-gates, § 1 PL1 of change-flowdm-no-limits — a fresh database (seed) and an
- * existing one (migrations) agree).
+ * § 2.10 of change-plan-gates, § 1 PL1 of change-flowdm-no-limits, § 1 of change-billing-and-team —
+ * a fresh database (seed) and an existing one (migrations) agree), prices included.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -67,6 +67,90 @@ const freeSwitchesMigrations = [
   segmentsBroadcastsMigration,
   replyLinesVersionsCommentsDelayMigration,
 ];
+
+const planPricesMigration = readMigration('20261209111158_billing_plan_prices.sql');
+
+/** A price as `name currency CYCLE amount`, so seed and migration rows compare as plain strings. */
+function priceKey({
+  name,
+  currency,
+  billingCycle,
+  amount,
+}: {
+  name: string;
+  currency: string;
+  billingCycle: string;
+  amount: string;
+}): string {
+  return `${name} ${currency} ${billingCycle} ${Number(amount).toFixed(2)}`;
+}
+
+/** The seed's prices in one currency, as {@link priceKey}s. */
+function seedPriceKeys(currency: string): string[] {
+  return DEFAULT_PLANS.flatMap((plan) =>
+    plan.prices
+      .filter((price) => price.currency === currency)
+      .map((price) =>
+        priceKey({
+          name: plan.name,
+          currency,
+          billingCycle: price.billing_cycle,
+          amount: price.amount,
+        }),
+      ),
+  ).sort();
+}
+
+describe('plan prices — seed pinned to the prices migration (change-billing-and-team D1, D2)', () => {
+  it("the seed's INR prices are exactly the INR rows the migration inserts", () => {
+    const valuesBlock = captureOnce({
+      source: planPricesMigration,
+      pattern: /VALUES\s*((?:\s*\('[A-Za-z]+', '(?:MONTHLY|YEARLY)', [0-9.]+\),?)+)/,
+    });
+    const migratedInr = [
+      ...valuesBlock.matchAll(/\('([A-Za-z]+)', '(MONTHLY|YEARLY)', ([0-9.]+)\)/g),
+    ]
+      .map(([, name, billingCycle, amount]) =>
+        priceKey({ name: name!, currency: 'INR', billingCycle: billingCycle!, amount: amount! }),
+      )
+      .sort();
+    expect(migratedInr).toEqual([
+      'Creator INR MONTHLY 2499.00',
+      'Creator INR YEARLY 23988.00',
+      'Studio INR MONTHLY 6799.00',
+      'Studio INR YEARLY 64788.00',
+    ]);
+    expect(seedPriceKeys('INR')).toEqual(migratedInr);
+  });
+
+  it("the seed's USD prices of Free, Creator and Studio are the plans columns the migration copies", () => {
+    const insertedPlans = [
+      ...flowdmPlansMigration.matchAll(
+        /generate_series\(1, 21\)\), '([A-Za-z]+)', ([0-9.]+), ([0-9.]+), 'USD'/g,
+      ),
+    ];
+    expect(insertedPlans.map(([, name]) => name)).toEqual(['Free', 'Creator', 'Studio']);
+    // The migration copies only a price above zero (Free gets none).
+    const copiedUsd = insertedPlans
+      .flatMap(([, name, monthly, yearly]) => [
+        { name: name!, billingCycle: 'MONTHLY', amount: monthly! },
+        { name: name!, billingCycle: 'YEARLY', amount: yearly! },
+      ])
+      .filter((price) => Number(price.amount) > 0)
+      .map((price) => priceKey({ ...price, currency: 'USD' }))
+      .sort();
+    const seedUsd = seedPriceKeys('USD').filter((key) => /^(Free|Creator|Studio) /.test(key));
+    expect(seedUsd).toEqual(copiedUsd);
+    expect(DEFAULT_PLANS.find((plan) => plan.name === 'Free')?.prices).toEqual([]);
+  });
+
+  it('copies a USD price only above zero, with its Stripe price, and inserts INR without one', () => {
+    expect(planPricesMigration).toMatch(/WHERE price_monthly > 0/);
+    expect(planPricesMigration).toMatch(/WHERE price_yearly > 0/);
+    expect(planPricesMigration).toMatch(/stripe_price_monthly_id AS stripe_price_id/);
+    expect(planPricesMigration).toMatch(/SELECT id, 'INR', inr_billing_cycle, inr_amount, NULL/);
+  });
+});
 
 describe('plan catalog — seed pinned to the migrations (change-plan-gates P13, P27; change-flowdm-no-limits PL1)', () => {
   it("Free's seed features equal what the migrations leave in the Free row", () => {

@@ -708,8 +708,11 @@ describe('StripeWebhookService', () => {
       );
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(subscriptionService.createFromStripeWebhookEvent).mockResolvedValueOnce({
         id: 99,
@@ -857,8 +860,11 @@ describe('StripeWebhookService', () => {
       );
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(
         subscriptionService.insertCanceledTombstoneFromStripeWebhookEvent,
@@ -925,8 +931,11 @@ describe('StripeWebhookService', () => {
         .mockResolvedValueOnce({ id: 88 } as never);
       vi.mocked(planRepository.findByStripePriceId).mockResolvedValueOnce({
         id: 42,
-        stripe_price_monthly_id: 'price_pro_monthly',
-        stripe_price_yearly_id: null,
+        matchedPrice: {
+          currency: 'USD',
+          billing_cycle: 'MONTHLY',
+          stripe_price_id: 'price_pro_monthly',
+        },
       } as never);
       vi.mocked(
         subscriptionService.insertCanceledTombstoneFromStripeWebhookEvent,

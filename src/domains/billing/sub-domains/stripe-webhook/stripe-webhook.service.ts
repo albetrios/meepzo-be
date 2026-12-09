@@ -69,28 +69,17 @@ interface PlanStateBefore {
 }
 
 /**
- * Resolves the local `billing_cycle` ('monthly' | 'yearly') for a Stripe price
- * id by matching against the plan's `stripe_price_*_id` columns. Falls back to
- * 'monthly' when neither column matches — a defensive default for a Stripe
- * dashboard that has only one of the two price ids populated, so the sec-B9
- * fallback INSERT path still creates a row instead of dropping the event. The
- * upstream `customer.subscription.updated` handler will reconcile any actual
- * billing-cycle drift on the next event.
+ * Resolves the local `billing_cycle` ('monthly' | 'yearly') of a Stripe price: the interval of the
+ * `billing.plan_prices` row that holds it — `PlanRepository.findByStripePriceId`'s `matchedPrice`,
+ * matched in any currency (change-billing-and-team routes-final § 1.10). The price row names its
+ * interval, so the sec-B9 fallback INSERT and the cancellation tombstone take Stripe's own interval.
  */
 function resolveBillingCycleForStripePrice({
-  stripePriceId,
-  plan,
+  matchedPrice,
 }: {
-  stripePriceId: string | undefined;
-  plan: {
-    stripe_price_monthly_id: string | null;
-    stripe_price_yearly_id: string | null;
-  };
+  matchedPrice: { billing_cycle: string };
 }): 'monthly' | 'yearly' {
-  if (stripePriceId !== undefined && plan.stripe_price_yearly_id === stripePriceId) {
-    return 'yearly';
-  }
-  return 'monthly';
+  return matchedPrice.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
 }
 
 /** Read current item-level periods, retaining compatibility with older webhook API versions. */
@@ -532,7 +521,7 @@ export class StripeWebhookService {
     // sec-B7: the price's plan flows into `plan_id` (see resolvePlanForStripePrice).
     const stripePriceId = firstItem?.price?.id;
     // Track the matched plan so the sec-B9 fallback INSERT path can derive `billing_cycle` from
-    // whether the Stripe price id is the monthly or yearly column on the plan row.
+    // the interval of the plan price that holds the Stripe price id.
     const matchedPlanForCreate = await this.resolvePlanForStripePrice({
       stripePriceId,
       providerSubscriptionId,
@@ -793,8 +782,7 @@ export class StripeWebhookService {
     // so normalise before the INSERT (the prior code inserted 'monthly' and would
     // have failed the CHECK on the real DB).
     const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlanForCreate,
+      matchedPrice: matchedPlanForCreate.matchedPrice,
     }).toUpperCase();
     const inserted = await this.subscriptionService.createFromStripeWebhookEvent({
       providerSubscriptionId,
@@ -1153,7 +1141,10 @@ export class StripeWebhookService {
     });
   }
 
-  /** Whether Stripe moved the row to a plan cheaper on its own cycle (a Dashboard change). */
+  /**
+   * Whether Stripe moved the row to a plan cheaper on its own cycle (a Dashboard change), both plans
+   * priced in the currency of the Stripe price it moved to.
+   */
   private async isCheaperPlan({
     previousPlanId,
     matchedPlan,
@@ -1169,6 +1160,7 @@ export class StripeWebhookService {
       decideChangePlanDirection({
         currentPlan: previousPlan,
         targetPlan: matchedPlan,
+        currency: matchedPlan.matchedPrice.currency,
         billingCycle: row.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
       }) === 'down'
     );
@@ -1222,8 +1214,7 @@ export class StripeWebhookService {
     }
 
     const billingCycle = resolveBillingCycleForStripePrice({
-      stripePriceId,
-      plan: matchedPlan,
+      matchedPrice: matchedPlan.matchedPrice,
     }).toUpperCase();
     const periodStart = new Date(firstItem.current_period_start * 1000);
     const periodEnd = new Date(firstItem.current_period_end * 1000);

@@ -73,8 +73,7 @@ const FREE = {
   public_id: 'pln_free',
   name: 'Free',
   is_active: true,
-  price_monthly: '0.00',
-  price_yearly: '0.00',
+  prices: [],
   features: FREE_PLAN_FEATURES,
   defaulted_keys: [],
 };
@@ -82,8 +81,7 @@ const CREATOR = {
   public_id: 'pln_creator',
   name: 'Creator',
   is_active: true,
-  price_monthly: '29.00',
-  price_yearly: '276.00',
+  prices: [{ amount: '29.00' }, { amount: '276.00' }],
   features: CREATOR_PLAN_FEATURES,
   defaulted_keys: [],
 };

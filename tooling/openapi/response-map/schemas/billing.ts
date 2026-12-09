@@ -14,7 +14,31 @@ export const planSchema = {
       description: '`price_yearly` ÷ 12, two decimals; null without a yearly price.',
     },
     billing_cycles: { type: 'array', items: { type: 'string', enum: ['monthly', 'yearly'] } },
-    currency: { type: 'string' },
+    currency: {
+      type: 'string',
+      description: 'The currency of the single price fields above — always `USD`.',
+    },
+    prices: {
+      type: 'array',
+      description:
+        'Every offered price of the plan, per currency and interval — INR before USD, monthly before yearly; empty for Free.',
+      items: {
+        type: 'object',
+        properties: {
+          currency: { type: 'string', enum: ['INR', 'USD'] },
+          billing_cycle: { type: 'string', enum: ['monthly', 'yearly'] },
+          amount: {
+            type: 'string',
+            description: 'The whole interval, two decimals (a yearly price is the whole year).',
+          },
+          amount_per_month: {
+            type: 'string',
+            description:
+              '`amount` ÷ 12 for a yearly price, `amount` for a monthly one; two decimals.',
+          },
+        },
+      },
+    },
     is_active: { type: 'boolean' },
     features: {
       type: 'object',
@@ -44,6 +68,12 @@ export const planExample = {
   price_yearly_per_month: '23.00',
   billing_cycles: ['monthly', 'yearly'],
   currency: 'USD',
+  prices: [
+    { currency: 'INR', billing_cycle: 'monthly', amount: '2499.00', amount_per_month: '2499.00' },
+    { currency: 'INR', billing_cycle: 'yearly', amount: '23988.00', amount_per_month: '1999.00' },
+    { currency: 'USD', billing_cycle: 'monthly', amount: '29.00', amount_per_month: '29.00' },
+    { currency: 'USD', billing_cycle: 'yearly', amount: '276.00', amount_per_month: '23.00' },
+  ],
   is_active: true,
   features: {
     has_priority_support: false,

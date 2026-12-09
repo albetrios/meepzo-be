@@ -3,7 +3,11 @@ import type {
   PaymentProvider,
   PaymentProviderCreateResult,
 } from '@/domains/billing/sub-domains/subscription/payment-provider.port.js';
-import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  findActivePlanPrice,
+  type PlanRecord,
+} from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /** One call the subscription service made to the payment provider, as the test reads it back. */
 export type PaymentProviderCall =
@@ -68,19 +72,19 @@ export class FakePaymentProvider implements PaymentProvider {
 
   getProviderPriceId({
     plan,
+    currency,
     billingCycle,
   }: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null {
-    return (
-      (billingCycle === 'yearly' ? plan.stripe_price_yearly_id : plan.stripe_price_monthly_id) ??
-      null
-    );
+    return findActivePlanPrice({ plan, currency, billingCycle })?.stripe_price_id ?? null;
   }
 
   async createSubscription(input: {
     plan: PlanRecord;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
   }): Promise<PaymentProviderCreateResult> {
@@ -88,6 +92,7 @@ export class FakePaymentProvider implements PaymentProvider {
       method: 'createSubscription',
       providerPriceId: this.getProviderPriceId({
         plan: input.plan,
+        currency: input.currency,
         billingCycle: input.billingCycle,
       }),
       billingCycle: input.billingCycle,

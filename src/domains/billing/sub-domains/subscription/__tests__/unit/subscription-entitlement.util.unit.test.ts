@@ -22,8 +22,7 @@ const FREE_PLAN: PlanAccessPlan = {
   public_id: 'pln_free',
   name: 'Free',
   is_active: true,
-  price_monthly: '0.00',
-  price_yearly: '0.00',
+  prices: [],
   features: FREE_PLAN_FEATURES,
   defaulted_keys: [],
 };
@@ -31,8 +30,7 @@ const CREATOR_PLAN: PlanAccessPlan = {
   public_id: 'pln_creator',
   name: 'Creator',
   is_active: true,
-  price_monthly: '29.00',
-  price_yearly: '276.00',
+  prices: [{ amount: '29.00' }, { amount: '276.00' }],
   features: CREATOR_PLAN_FEATURES,
   defaulted_keys: [],
 };
@@ -41,8 +39,7 @@ const GROWTH_PLAN: PlanAccessPlan = {
   public_id: 'pln_growth',
   name: 'Growth',
   is_active: false,
-  price_monthly: '30.00',
-  price_yearly: '300.00',
+  prices: [{ amount: '30.00' }, { amount: '300.00' }],
   features: FREE_PLAN_FEATURES,
   defaulted_keys: [],
 };

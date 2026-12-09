@@ -21,6 +21,8 @@
 import { and, eq, like } from 'drizzle-orm';
 import { getRequestDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { plans } from '@/domains/billing/sub-domains/plan/plan.schema.js';
+import { planPriceAmountOrZero } from '@/domains/billing/sub-domains/plan/plan-price.schema.js';
+import { DEFAULT_PLAN_PRICE_CURRENCY } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import { subscriptions } from '@/domains/billing/sub-domains/subscription/subscription.schema.js';
 import { trial_accounts } from '@/domains/billing/sub-domains/subscription/trial-account.schema.js';
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
@@ -76,7 +78,15 @@ export async function seedSubscriptionsBulk(context: SeedContext): Promise<void>
   const planPool: PlanReference[] = await database
     .select({ id: plans.id })
     .from(plans)
-    .orderBy(plans.price_monthly, plans.id);
+    // Cheapest first, by the default currency's monthly price (Free, with none, first).
+    .orderBy(
+      planPriceAmountOrZero({
+        planId: plans.id,
+        currency: DEFAULT_PLAN_PRICE_CURRENCY,
+        billingCycle: 'MONTHLY',
+      }),
+      plans.id,
+    );
   if (planPool.length === 0) {
     context.logger.warn(
       'seed.bulk.subscription: empty plan catalog; run the plan reference seed first',

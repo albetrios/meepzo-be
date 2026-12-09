@@ -53,6 +53,7 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import type { PlanService } from '@/domains/billing/sub-domains/plan/plan.service.js';
 import { StripePaymentProvider } from '@/domains/billing/sub-domains/subscription/stripe-payment-provider.js';
 import type { SubscriptionRepository } from '@/domains/billing/sub-domains/subscription/subscription.repository.js';
+import { buildTestPlanPrices } from '@/tests/factories/plan-price.factory.js';
 
 const stripeMocks = vi.hoisted(() => ({
   isStripeConfigured: vi.fn(() => false),
@@ -77,14 +78,33 @@ const organization = {
 const plan = {
   id: 2,
   public_id: 'plan_public',
-  price_monthly: '10.00',
-  price_yearly: '100.00',
-  currency: 'USD',
-  stripe_price_monthly_id: null,
-  stripe_price_yearly_id: null,
+  prices: buildTestPlanPrices({ priceMonthly: '10.00', priceYearly: '100.00' }),
 };
 /** The plan a change-plan moves away from — cheaper, so moving to {@link plan} is a move up (BL15). */
-const previousPlan = { ...plan, id: 1, price_monthly: '5.00', price_yearly: '50.00' };
+const previousPlan = {
+  ...plan,
+  id: 1,
+  prices: buildTestPlanPrices({ priceMonthly: '5.00', priceYearly: '50.00' }),
+};
+
+/** `base` with these Stripe prices on its USD monthly and yearly rows (none when left out). */
+function withStripePrices({
+  base,
+  monthly = null,
+  yearly = null,
+}: {
+  base: typeof plan;
+  monthly?: string | null;
+  yearly?: string | null;
+}): typeof plan {
+  return {
+    ...base,
+    prices: base.prices.map((price) => ({
+      ...price,
+      stripe_price_id: price.billing_cycle === 'MONTHLY' ? monthly : yearly,
+    })),
+  };
+}
 const subscriptionRow = {
   id: 3,
   public_id: 'sub_public',
@@ -169,8 +189,7 @@ describe('SubscriptionService', () => {
       stripeMocks.isStripeConfigured.mockReturnValue(configured);
       vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
         ...plan,
-        price_monthly: '0.00',
-        price_yearly: '0.00',
+        prices: [],
       } as never);
       await expect(
         service.create({
@@ -188,8 +207,7 @@ describe('SubscriptionService', () => {
   it('rejects a local annual subscription change to monthly-only Free', async () => {
     vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
       ...plan,
-      price_monthly: '0.00',
-      price_yearly: '0.00',
+      prices: [],
     } as never);
     vi.mocked(repository.findByPublicId).mockResolvedValueOnce({
       ...subscriptionRow,
@@ -252,10 +270,9 @@ describe('SubscriptionService', () => {
 
   it('create bills a quantity of one whatever the team size — nothing bills per seat (change-flowdm-no-limits SB2, D15)', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.create({
       scope,
@@ -289,10 +306,9 @@ describe('SubscriptionService', () => {
 
   it('create never cancels the Stripe subscription after the row committed', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
     const failingAfterCommit = new SubscriptionService(
       organizationService,
       planService,
@@ -318,10 +334,9 @@ describe('SubscriptionService', () => {
 
   it('create returns the row the webhook already inserted instead of cancelling it', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
     vi.mocked(repository.create).mockRejectedValueOnce(
       Object.assign(new Error('duplicate key value violates unique constraint'), {
         code: '23505',
@@ -397,10 +412,9 @@ describe('SubscriptionService', () => {
 
   it('create maps a unique_violation to ConflictError and compensates Stripe', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
     vi.mocked(repository.create).mockRejectedValueOnce(
       Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
     );
@@ -444,10 +458,9 @@ describe('SubscriptionService', () => {
     'create ignores is_trial %s: a paid subscription, no Stripe trial, no trial end (SB5, D13)',
     async (isTrial) => {
       stripeMocks.isStripeConfigured.mockReturnValue(true);
-      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
-        ...plan,
-        stripe_price_monthly_id: 'price_monthly',
-      } as never);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(
+        withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+      );
 
       await service.create({
         scope,
@@ -473,10 +486,9 @@ describe('SubscriptionService', () => {
 
   it('create persists status INCOMPLETE when Stripe backs the subscription (audit-#2)', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.create({
       scope,
@@ -508,10 +520,9 @@ describe('SubscriptionService', () => {
     async (status) => {
       stripeMocks.isStripeConfigured.mockReturnValue(true);
       stripeMocks.createStripeSubscription.mockResolvedValueOnce({ id: 'sub_stripe', status });
-      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
-        ...plan,
-        stripe_price_monthly_id: 'price_monthly',
-      } as never);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(
+        withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+      );
       await service.create({
         scope,
         body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
@@ -582,10 +593,9 @@ describe('SubscriptionService', () => {
 
   it('create uses Stripe when configured and plan has price id', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.create({
       scope,
@@ -603,10 +613,9 @@ describe('SubscriptionService', () => {
     // provider must land on Stripe's subscription-create. A dropped key lets a retry or a
     // double-click that crosses the in-flight window mint a SECOND paid subscription.
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.create({
       scope,
@@ -637,10 +646,9 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: 'sub_stripe',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.changePlan({
       scope,
@@ -693,10 +701,9 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: 'sub_stripe',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
 
     await service.changePlan({
       scope,
@@ -708,10 +715,9 @@ describe('SubscriptionService', () => {
 
   it('create compensates Stripe subscription when local create fails', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
     vi.mocked(repository.create).mockRejectedValueOnce(new Error('database unavailable'));
 
     await expect(
@@ -735,14 +741,12 @@ describe('SubscriptionService', () => {
       provider_subscription_id: 'sub_stripe',
       billing_cycle: 'MONTHLY',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_new',
-    } as never);
-    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue({
-      ...previousPlan,
-      stripe_price_monthly_id: 'price_old',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_new' }) as never,
+    );
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(
+      withStripePrices({ base: previousPlan, monthly: 'price_old' }) as never,
+    );
     vi.mocked(repository.update).mockResolvedValueOnce(null);
 
     await expect(
@@ -764,10 +768,9 @@ describe('SubscriptionService', () => {
 
   it('create fails closed when Stripe create fails — no local subscription committed', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_monthly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_monthly' }) as never,
+    );
     stripeMocks.createStripeSubscription.mockRejectedValueOnce(stripeOutage('stripe down'));
 
     await expect(
@@ -864,10 +867,9 @@ describe('SubscriptionService', () => {
       ...organization,
       stripe_customer_id: 'cus_existing',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_yearly_id: 'price_yearly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, yearly: 'price_yearly' }) as never,
+    );
 
     await service.create({
       scope,
@@ -886,11 +888,9 @@ describe('SubscriptionService', () => {
 
   it('create rejects a configured Stripe plan without a price id as 422, before any mutation', async () => {
     stripeMocks.isStripeConfigured.mockReturnValue(true);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: null,
-      stripe_price_yearly_id: null,
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan }) as never,
+    );
 
     await expect(
       service.create({
@@ -914,14 +914,12 @@ describe('SubscriptionService', () => {
       provider_subscription_id: 'sub_stripe',
       billing_cycle: 'YEARLY',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_yearly_id: 'price_new_yearly',
-    } as never);
-    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue({
-      ...previousPlan,
-      stripe_price_yearly_id: 'price_old_yearly',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, yearly: 'price_new_yearly' }) as never,
+    );
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(
+      withStripePrices({ base: previousPlan, yearly: 'price_old_yearly' }) as never,
+    );
     vi.mocked(repository.update).mockRejectedValueOnce(new Error('database unavailable'));
 
     await expect(
@@ -946,15 +944,12 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: 'sub_stripe',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_new',
-    } as never);
-    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue({
-      ...previousPlan,
-      stripe_price_monthly_id: null,
-      stripe_price_yearly_id: null,
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_new' }) as never,
+    );
+    vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(
+      withStripePrices({ base: previousPlan }) as never,
+    );
     vi.mocked(repository.update).mockRejectedValueOnce(new Error('database unavailable'));
 
     await expect(
@@ -992,11 +987,9 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: 'sub_stripe',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: null,
-      stripe_price_yearly_id: null,
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan }) as never,
+    );
 
     await expect(
       service.changePlan({
@@ -1018,11 +1011,9 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: null,
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: null,
-      stripe_price_yearly_id: null,
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan }) as never,
+    );
 
     await service.changePlan({
       scope,
@@ -1039,10 +1030,9 @@ describe('SubscriptionService', () => {
       ...subscriptionRow,
       provider_subscription_id: 'sub_stripe',
     } as never);
-    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue({
-      ...plan,
-      stripe_price_monthly_id: 'price_new',
-    } as never);
+    vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(
+      withStripePrices({ base: plan, monthly: 'price_new' }) as never,
+    );
     stripeMocks.updateStripeSubscription.mockRejectedValueOnce(
       stripeOutage('stripe update failed'),
     );

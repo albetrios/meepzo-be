@@ -76,3 +76,33 @@ export const PLAN_FEATURE_SWITCH_DEFAULT = false;
  * and no override sets it (change-flowdm-no-limits PL3, PLC4).
  */
 export const PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT = 100;
+
+/**
+ * The currencies a plan is priced in (`billing.plan_prices.currency`, change-billing-and-team D1,
+ * D2), in the order the plan read lists them: INR before USD.
+ */
+export const PLAN_PRICE_CURRENCIES = ['INR', 'USD'] as const;
+
+/** One of {@link PLAN_PRICE_CURRENCIES}. */
+export type PlanPriceCurrency = (typeof PLAN_PRICE_CURRENCIES)[number];
+
+/**
+ * The billing intervals a plan is priced on, stored upper-case as `billing.subscriptions` stores
+ * them (`billing.plan_prices.billing_cycle`), in the order the plan read lists them: monthly first.
+ * The wire spells them lower-case (routes-final K3).
+ */
+export const PLAN_PRICE_BILLING_CYCLES = ['MONTHLY', 'YEARLY'] as const;
+
+/** One of {@link PLAN_PRICE_BILLING_CYCLES}. */
+export type PlanPriceBillingCycle = (typeof PLAN_PRICE_BILLING_CYCLES)[number];
+
+/**
+ * The currency of the plan read's single price fields (`price_monthly`, `price_yearly`,
+ * `currency` — kept USD for compatibility, D6) and of every subscribe and change-plan price pick.
+ *
+ * @remarks
+ * Every caller that picks a price passes a currency down to `getProviderPriceId` and the change-plan
+ * comparison; today each passes this constant. The workspace currency replaces it at the subscribe
+ * and change-plan callers (change-billing-and-team row R2); the plan read keeps it.
+ */
+export const DEFAULT_PLAN_PRICE_CURRENCY: PlanPriceCurrency = 'USD';

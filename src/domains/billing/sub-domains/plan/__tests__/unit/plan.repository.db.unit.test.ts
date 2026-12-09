@@ -50,25 +50,41 @@ describe('PlanRepository (database)', () => {
   });
 
   // sec-B7: findByStripePriceId is the price→plan lookup the webhook uses to map a
-  // Dashboard-driven plan change back to the local plan. It must match EITHER the monthly
-  // or the yearly price column, and must never resolve an inactive (decommissioned) plan.
-  it('findByStripePriceId matches the yearly price column and excludes inactive plans (sec-B7)', async () => {
-    const plan = await createTestPlan({ name: 'Stripe-Linked Plan' });
-    // The factory does not set Stripe price ids; set them directly (same pattern as is_active above).
-    await database
-      .update(plans)
-      .set({
-        stripe_price_monthly_id: 'price_monthly_live',
-        stripe_price_yearly_id: 'price_yearly_live',
-      })
-      .where(eq(plans.id, plan.id));
+  // Dashboard-driven plan change back to the local plan. It matches the Stripe price of ANY
+  // `billing.plan_prices` row — either interval, any currency — hands back the matched row (the
+  // interval and currency the subscription is billed in, change-billing-and-team D1), and must
+  // never resolve an inactive (decommissioned) plan.
+  it('findByStripePriceId matches a price row of any interval and currency and excludes inactive plans (sec-B7)', async () => {
+    const plan = await createTestPlan({
+      name: 'Stripe-Linked Plan',
+      stripePriceMonthlyId: 'price_monthly_live',
+      stripePriceYearlyId: 'price_yearly_live',
+      otherCurrencyPrices: [
+        {
+          currency: 'INR',
+          priceMonthly: '2499.00',
+          priceYearly: '23988.00',
+          stripePriceMonthlyId: 'price_monthly_live_inr',
+        },
+      ],
+    });
 
-    // Resolves via the YEARLY column, not only the monthly one — the `or(...)` covers both.
+    // Resolves via the yearly row, not only the monthly one, and says which row matched.
     const byYearly = await repository.findByStripePriceId('price_yearly_live');
     expect(byYearly?.public_id).toBe(plan.public_id);
-    // …and via the monthly column.
+    expect(byYearly?.matchedPrice).toMatchObject({ currency: 'USD', billing_cycle: 'YEARLY' });
+    // …and via the monthly row.
     const byMonthly = await repository.findByStripePriceId('price_monthly_live');
-    expect(byMonthly?.public_id).toBe(plan.public_id);
+    expect(byMonthly?.matchedPrice).toMatchObject({ currency: 'USD', billing_cycle: 'MONTHLY' });
+    // …and via a price in another currency, with every price of the plan attached.
+    const byInr = await repository.findByStripePriceId('price_monthly_live_inr');
+    expect(byInr?.public_id).toBe(plan.public_id);
+    expect(byInr?.matchedPrice).toMatchObject({
+      currency: 'INR',
+      billing_cycle: 'MONTHLY',
+      amount: '2499.00',
+    });
+    expect(byInr?.prices).toHaveLength(4);
 
     // A retired plan whose price id still matches must NOT resolve: the `is_active = true` guard
     // stops the webhook from re-pinning a subscription onto a decommissioned plan.
@@ -77,6 +93,27 @@ describe('PlanRepository (database)', () => {
 
     // An unknown price id resolves to null.
     expect(await repository.findByStripePriceId('price_unknown')).toBeNull();
+  });
+
+  it('reads each plan with its prices, and a plan without a price above zero as Free', async () => {
+    const paid = await createTestPlan({
+      name: 'Paid',
+      otherCurrencyPrices: [{ currency: 'INR', priceMonthly: '2499.00', priceYearly: '23988.00' }],
+    });
+    await createTestPlan({ name: 'Free', priceMonthly: '0.00', priceYearly: '0.00' });
+
+    const byId = await repository.findById(paid.id);
+    expect(
+      byId?.prices.map((price) => [price.currency, price.billing_cycle, price.amount]).sort(),
+    ).toEqual([
+      ['INR', 'MONTHLY', '2499.00'],
+      ['INR', 'YEARLY', '23988.00'],
+      ['USD', 'MONTHLY', '9.99'],
+      ['USD', 'YEARLY', '99.99'],
+    ]);
+    const free = await repository.findFreePlan();
+    expect(free?.name).toBe('Free');
+    expect(free?.prices).toEqual([]);
   });
 
   it('findAllActive answers the active plans cheapest first (route 100)', async () => {

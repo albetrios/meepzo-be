@@ -1,5 +1,6 @@
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
 import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
  * Authoritative initial state and identifiers returned by {@link PaymentProvider.createSubscription}.
@@ -25,14 +26,21 @@ export type PaymentProviderCreateResult =
 export interface PaymentProvider {
   isConfigured(): boolean;
 
+  /**
+   * The provider price of the plan's offered price in `currency` for `billingCycle`
+   * (`findActivePlanPrice`), or `null` when the plan has no such price or it has no provider price.
+   */
   getProviderPriceId(options: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null;
 
   createSubscription(input: {
     organization: OrganizationBillingContext;
     plan: PlanRecord;
+    /** The currency charged — the price is the plan's in this currency (routes-final § 1.10). */
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     /**
      * The quantity billed — always `STRIPE_SUBSCRIPTION_QUANTITY` (1): nothing bills per seat

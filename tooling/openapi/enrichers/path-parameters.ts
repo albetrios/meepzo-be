@@ -21,6 +21,7 @@ const ENTITY_LABELS: Record<PublicIdEntity, string> = {
   notification: 'notification',
   webhook: 'webhook',
   plan: 'plan',
+  planPrice: 'plan price',
   subscription: 'subscription',
   upload: 'upload',
   userDataExport: 'data export',

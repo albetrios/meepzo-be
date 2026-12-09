@@ -78,6 +78,9 @@ const TENANT_CRUD_EXCLUDED_POLICY_SHAPES = new Set([
   'app.automation_outcome_day_counts',
   'app.message_month_counts',
   'app.sending_states',
+  // Global reference data like billing.plans (change-billing-and-team D1): its two policies are
+  // proven in `system-tables-rls.security.test.ts`.
+  'billing.plan_prices',
   'billing.plans',
   'billing.stripe_subscription_tombstones',
   'billing.stripe_webhook_events',

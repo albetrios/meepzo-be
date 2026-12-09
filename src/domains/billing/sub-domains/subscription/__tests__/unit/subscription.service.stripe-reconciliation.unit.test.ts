@@ -72,8 +72,8 @@ describe('SubscriptionService — Stripe reconciliation (sec-B1+B2+B3+B4)', () =
     features: {},
     is_active: true,
     metadata: {},
-    stripe_price_id_monthly: 'price_mo',
-    stripe_price_id_yearly: 'price_yr',
+    // No price rows: the provider's price pick is mocked (`getProviderPriceId` → 'price_mo').
+    prices: [],
   };
   const subscription = {
     id: 9,

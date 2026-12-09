@@ -56,10 +56,15 @@ const TERMINAL_STATUSES = new Set<string>(INACTIVE_SUBSCRIPTION_STATUSES);
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organization/organization-capability.js';
 import {
+  type PlanRecord,
   type PlanService,
   isPaidPlan,
   supportsPlanBillingCycle,
 } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  DEFAULT_PLAN_PRICE_CURRENCY,
+  type PlanPriceCurrency,
+} from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
@@ -899,11 +904,17 @@ export class SubscriptionService {
       const previousAccess = await this.getPlanAccess({
         organizationPublicId: organization_public_id,
       });
+      // The currency charged: the default one until the workspace currency (change-billing-and-team R2).
+      const currency: PlanPriceCurrency = DEFAULT_PLAN_PRICE_CURRENCY;
       // A configured provider cannot bill a cycle without a price: same 422 as changePlan,
       // raised before any Stripe call.
       if (
         this.paymentProvider.isConfigured() &&
-        !this.paymentProvider.getProviderPriceId({ plan, billingCycle: parsed.billing_cycle })
+        !this.paymentProvider.getProviderPriceId({
+          plan,
+          currency,
+          billingCycle: parsed.billing_cycle,
+        })
       ) {
         throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
       }
@@ -916,6 +927,7 @@ export class SubscriptionService {
         omitUndefined({
           organization,
           plan,
+          currency,
           billingCycle: parsed.billing_cycle,
           // One, whatever the team's size: nothing bills per seat (change-flowdm-no-limits SB2).
           quantity: STRIPE_SUBSCRIPTION_QUANTITY,
@@ -1128,7 +1140,7 @@ export class SubscriptionService {
     target,
   }: {
     row: { plan_id: number; provider_subscription_id: string | null };
-    target: { price_monthly: string; price_yearly: string };
+    target: Pick<PlanRecord, 'prices'>;
   }): Promise<boolean> {
     if (row.provider_subscription_id !== null || !isPaidPlan({ plan: target })) return false;
     const current = await this.planService.requirePlanRecordByInternalId(row.plan_id);
@@ -1219,19 +1231,24 @@ export class SubscriptionService {
           });
           const billingCycle =
             subject.subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
+          // The currency charged: the default one until the workspace currency
+          // (change-billing-and-team R2) — both plans are compared and priced in it.
+          const currency: PlanPriceCurrency = DEFAULT_PLAN_PRICE_CURRENCY;
           const direction = decideChangePlanDirection({
             currentPlan: subject.previousPlan,
             targetPlan: subject.plan,
+            currency,
             billingCycle,
           });
           // `keep_channel_account_ids` is accepted and ignored (change-flowdm-no-limits SB1, D13).
           // No seat sync after it: Stripe's quantity stays 1 (change-flowdm-no-limits SB3).
           return direction === 'up'
-            ? await this.changePlanNow({ scope, subject, billingCycle, idempotencyKey })
+            ? await this.changePlanNow({ scope, subject, currency, billingCycle, idempotencyKey })
             : await this.scheduleOrReleasePlanChange({
                 scope,
                 subject,
                 direction,
+                currency,
                 billingCycle,
                 idempotencyKey,
               });
@@ -1314,11 +1331,13 @@ export class SubscriptionService {
   private async changePlanNow({
     scope,
     subject,
+    currency,
     billingCycle,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subject: ChangePlanSubject;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     idempotencyKey: string | undefined;
   }) {
@@ -1327,7 +1346,11 @@ export class SubscriptionService {
     const previousAccess = await this.getPlanAccess({
       organizationPublicId: organization_public_id,
     });
-    const providerPriceId = this.paymentProvider.getProviderPriceId({ plan, billingCycle });
+    const providerPriceId = this.paymentProvider.getProviderPriceId({
+      plan,
+      currency,
+      billingCycle,
+    });
     let providerPlanUpdated = false;
 
     // audit H2: fail closed before any local write when a Stripe-backed subscription
@@ -1383,6 +1406,7 @@ export class SubscriptionService {
       if (providerPlanUpdated && subscription.provider_subscription_id) {
         const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
           plan: previousPlan,
+          currency,
           billingCycle,
         });
         if (previousProviderPriceId) {
@@ -1408,12 +1432,14 @@ export class SubscriptionService {
     scope,
     subject,
     direction,
+    currency,
     billingCycle,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subject: ChangePlanSubject;
     direction: Exclude<ChangePlanDirection, 'up'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     idempotencyKey: string | undefined;
   }) {
@@ -1421,7 +1447,11 @@ export class SubscriptionService {
     const { organization, plan, subscription } = subject;
     const providerSubscriptionId = subscription.provider_subscription_id;
     const isTargetFree = !isPaidPlan({ plan });
-    const providerPriceId = this.paymentProvider.getProviderPriceId({ plan, billingCycle });
+    const providerPriceId = this.paymentProvider.getProviderPriceId({
+      plan,
+      currency,
+      billingCycle,
+    });
     if (direction === 'down' && !isTargetFree) {
       assertProviderPriceForStripeBackedPlanChange({ providerSubscriptionId, providerPriceId });
     }

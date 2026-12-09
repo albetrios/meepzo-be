@@ -1,5 +1,9 @@
 import type { OrganizationBillingContext } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
-import type { PlanRecord } from '@/domains/billing/sub-domains/plan/plan.service.js';
+import {
+  findActivePlanPrice,
+  type PlanRecord,
+} from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
 import type { PaymentProvider, PaymentProviderCreateResult } from './payment-provider.port.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
@@ -102,19 +106,20 @@ export class StripePaymentProvider implements PaymentProvider {
 
   getProviderPriceId({
     plan,
+    currency,
     billingCycle,
   }: {
-    plan: PlanRecord;
+    plan: Pick<PlanRecord, 'prices'>;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
   }): string | null {
-    const priceId =
-      billingCycle === 'yearly' ? plan.stripe_price_yearly_id : plan.stripe_price_monthly_id;
-    return priceId ?? null;
+    return findActivePlanPrice({ plan, currency, billingCycle })?.stripe_price_id ?? null;
   }
 
   async createSubscription(input: {
     organization: OrganizationBillingContext;
     plan: PlanRecord;
+    currency: PlanPriceCurrency;
     billingCycle: 'monthly' | 'yearly';
     quantity?: number;
     idempotencyKey?: string;
@@ -123,6 +128,7 @@ export class StripePaymentProvider implements PaymentProvider {
 
     const stripePriceId = this.getProviderPriceId({
       plan: input.plan,
+      currency: input.currency,
       billingCycle: input.billingCycle,
     });
     if (!stripePriceId) {

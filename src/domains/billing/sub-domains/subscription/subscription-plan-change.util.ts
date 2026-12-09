@@ -1,4 +1,9 @@
 import type { PlanAccess, SubscriptionUpdateData } from './subscription.types.js';
+import {
+  findActivePlanPrice,
+  type PlanPriceFields,
+} from '@/domains/billing/sub-domains/plan/plan.service.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 
 /**
  * The three columns of a scheduled move down, cleared (BL5) — by route 103's up move and release,
@@ -23,43 +28,48 @@ export const CLEARED_SCHEDULED_CHANGE = {
  */
 export type ChangePlanDirection = 'up' | 'down' | 'release';
 
-/** The plan fields the direction is decided from. */
+/** The plan fields the direction is decided from: its id, its state and its prices. */
 interface ChangePlanPlan {
   id: number;
   is_active: boolean;
-  price_monthly: string;
-  price_yearly: string;
+  prices: readonly PlanPriceFields[];
 }
 
+/** The plan's offered amount in `currency` on `billingCycle`; `0` when it has none (Free). */
 function priceForCycle({
   plan,
+  currency,
   billingCycle,
 }: {
   plan: ChangePlanPlan;
+  currency: PlanPriceCurrency;
   billingCycle: 'monthly' | 'yearly';
 }): number {
-  return Number(billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly);
+  return Number(findActivePlanPrice({ plan, currency, billingCycle })?.amount ?? 0);
 }
 
 /**
  * Decides route 103's direction (BL15): the same plan → `release`; from a switched-off plan (Starter,
  * Growth, Pro) → `up` whatever its old price (picking Creator or Studio ends the "choose a plan"
- * notice at once, BL24); a target cheaper on the subscription's cycle → `down`; otherwise `up` (an
- * equal price changes at once, as built).
+ * notice at once, BL24); a target cheaper on the subscription's cycle in the charged `currency` →
+ * `down`; otherwise `up` (an equal price changes at once, as built). Both plans' amounts come from
+ * their `billing.plan_prices` rows in that one currency (K2: nothing converts between currencies).
  */
 export function decideChangePlanDirection({
   currentPlan,
   targetPlan,
+  currency,
   billingCycle,
 }: {
   currentPlan: ChangePlanPlan;
   targetPlan: ChangePlanPlan;
+  currency: PlanPriceCurrency;
   billingCycle: 'monthly' | 'yearly';
 }): ChangePlanDirection {
   if (targetPlan.id === currentPlan.id) return 'release';
   if (!currentPlan.is_active) return 'up';
-  return priceForCycle({ plan: targetPlan, billingCycle }) <
-    priceForCycle({ plan: currentPlan, billingCycle })
+  return priceForCycle({ plan: targetPlan, currency, billingCycle }) <
+    priceForCycle({ plan: currentPlan, currency, billingCycle })
     ? 'down'
     : 'up';
 }

@@ -105,12 +105,14 @@ calls Meta, and the only code that decrypts a Meta token).
   `AutomationOpenRunCancelStep`s. The run engine (`automation/automation-run/`) registers one step
   in each list; the contacts list's automation filter reaches the automation service through a third
   hook (`ContactAutomationFilterResolver`, CT5).
-- **The inbox reaches the condition language through ports** (feat-audience AU-A9): the app-root
-  `app-contact-inbox.repository.ts` holds the join-only reads of the conversation tables
-  (`has_unread` / `is_unread` and `assignee` today; `messages_sent` joins it later), correlated to
-  `app.contacts`; the container hands them to the condition service as its `inbox` port and the
-  caller's membership lookup to the contact service (`callerMembershipResolver`), so `contact/` and
-  `broadcast/` import no `instagram-*` folder.
+- **The inbox reaches the condition language and the contact detail through ports** (feat-audience
+  AU-A9): the app-root `app-contact-inbox.repository.ts` holds the join-only reads of the
+  conversation tables — `has_unread` / `is_unread` and `assignee`, correlated to `app.contacts`,
+  and `countContactMessagesSent`, the detail's `counts.messages_sent` (automation, broadcast and
+  team replies that reached `sent`, the Instagram app's included — CT10, AU-A13); the container
+  hands the fragments to the condition service as its `inbox` port, the count to the contact
+  service (`messagesSentCounter`) and the caller's membership lookup (`callerMembershipResolver`),
+  so `contact/` and `broadcast/` import no `instagram-*` folder.
 - **The rules every sub-domain follows** are fixed by the route review (`plans/routes-final.md`, rules
   K1–K10) and become invariants of this file as each sub-domain is built.
 

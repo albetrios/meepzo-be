@@ -233,7 +233,7 @@ export interface ContactBulkPieceSelection {
  *   every value first. A search page over {@link CONTACT_SEARCH_STATEMENT_TIMEOUT_MS} is cancelled
  *   (57014, S6).
  * - **Side effects:** reads `app.channel_accounts` (the account's public id), `app.automations` (her
- *   first automation), `app.automation_runs` (the open-run count) and
+ *   first automation), `app.automation_runs` (the open-run count and every run's count) and
  *   `app.automation_run_open_keys` (her newest open run's automation, through
  *   `contact-open-run.repository.ts`) — join-only uses inside the app domain; writes the three
  *   contact tables only.
@@ -694,6 +694,39 @@ export class ContactRepository {
       )
       .limit(1);
     return rows[0] ?? null;
+  }
+
+  /**
+   * How many runs each contact has stored, whatever their status (feat-audience CT10, CTC12 — the
+   * detail's and the export's `automations_triggered`): contact id → count; a contact with none is
+   * absent.
+   *
+   * @remarks
+   * One grouped `count(*)` over `app.automation_runs` by `(organization_id, contact_id)` — the
+   * leading columns of `idx_automation_runs_contact`, the index the detail's `open_run_count` reads
+   * too; no split key, so every month part is probed through its copy of the index. Read at
+   * request time from the stored rows, so the count shrinks as run parts are dropped (about 3–6
+   * months, AU-D13).
+   */
+  async countAutomationRunsByContact({
+    organizationId,
+    contactIds,
+  }: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, number>> {
+    if (contactIds.length === 0) return new Map();
+    const rows = await this.db()
+      .select({ contactId: automation_runs.contact_id, runCount: count() })
+      .from(automation_runs)
+      .where(
+        and(
+          eq(automation_runs.organization_id, organizationId),
+          inArray(automation_runs.contact_id, [...contactIds]),
+        ),
+      )
+      .groupBy(automation_runs.contact_id);
+    return new Map(rows.map((row) => [row.contactId, row.runCount]));
   }
 
   /**

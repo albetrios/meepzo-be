@@ -10,6 +10,8 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
@@ -238,5 +240,104 @@ describe('ContactRepository filtered reads over the activity row (database)', ()
       otherClient.release();
       lockingClient.release();
     }
+  });
+});
+
+/**
+ * The detail's and the export's `automations_triggered` (feat-audience CT10, CTC12): every stored
+ * run of each contact, whatever its status, counted by `(organization_id, contact_id)` in one
+ * batched read — a contact with none is absent, another organization's runs are never counted.
+ */
+describe('ContactRepository.countAutomationRunsByContact (database)', () => {
+  let organizationId: number;
+  let instagramAccountId: number;
+
+  beforeEach(async () => {
+    await cleanupDatabase();
+    const organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    organizationId = organization.id;
+    instagramAccountId = (await insertInstagramAccount({ organizationId })).id;
+  });
+
+  function repository(): ContactRepository {
+    return new ContactRepository(
+      drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase,
+    );
+  }
+
+  it('counts every stored run of each contact whatever its status, in one batched read', async () => {
+    const giveaway = await insertAutomation({ organizationId, instagramAccountId });
+    const priceReply = await insertAutomation({ organizationId, instagramAccountId });
+    const avery = await insertContact({ organizationId, instagramAccountId, username: 'avery' });
+    const jordan = await insertContact({ organizationId, instagramAccountId, username: 'jordan' });
+    const river = await insertContact({ organizationId, instagramAccountId, username: 'river' });
+    const ended = { waiting_for: null, waiting_since_at: null } as const;
+    // Avery: one open, one completed, one cancelled run — three.
+    await insertAutomationRun({ organizationId, automationId: giveaway.id, contactId: avery.id });
+    await insertAutomationRun({
+      organizationId,
+      automationId: giveaway.id,
+      contactId: avery.id,
+      ...ended,
+      status: 'completed',
+      current_step: 'messages',
+      completed_at: new Date(),
+    });
+    await insertAutomationRun({
+      organizationId,
+      automationId: priceReply.id,
+      contactId: avery.id,
+      ...ended,
+      status: 'cancelled',
+      cancel_reason: 'contact_excluded',
+      cancelled_at: new Date(),
+    });
+    // Jordan: one failed run.
+    await insertAutomationRun({
+      organizationId,
+      automationId: priceReply.id,
+      contactId: jordan.id,
+      ...ended,
+      status: 'failed',
+      failed_at: new Date(),
+    });
+    // River: none.
+
+    const counts = await repository().countAutomationRunsByContact({
+      organizationId,
+      contactIds: [avery.id, jordan.id, river.id],
+    });
+
+    expect(counts.get(avery.id)).toBe(3);
+    expect(counts.get(jordan.id)).toBe(1);
+    expect(counts.has(river.id)).toBe(false);
+  });
+
+  it("never counts another organization's runs, and reads nothing for no contacts", async () => {
+    const other = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    const otherAccount = await insertInstagramAccount({ organizationId: other.id });
+    const otherAutomation = await insertAutomation({
+      organizationId: other.id,
+      instagramAccountId: otherAccount.id,
+    });
+    const foreign = await insertContact({
+      organizationId: other.id,
+      instagramAccountId: otherAccount.id,
+    });
+    await insertAutomationRun({
+      organizationId: other.id,
+      automationId: otherAutomation.id,
+      contactId: foreign.id,
+    });
+
+    const counts = await repository().countAutomationRunsByContact({
+      organizationId,
+      contactIds: [foreign.id],
+    });
+
+    expect(counts.size).toBe(0);
+    expect(
+      (await repository().countAutomationRunsByContact({ organizationId, contactIds: [] })).size,
+    ).toBe(0);
   });
 });

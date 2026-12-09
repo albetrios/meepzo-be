@@ -830,6 +830,33 @@ export const contactDetailSchema = {
       properties: { id: { type: 'string' }, name: { type: 'string' } },
     },
     open_run_count: { type: 'integer', minimum: 0 },
+    // Her engagement counts (feat-audience CT10, AU-D13): integers, never null, read at request time
+    // from the stored rows — the detail and the PATCH answer only; open for a later link_clicks.
+    counts: {
+      type: 'object',
+      description:
+        'Read at request time from the stored rows, so messages_sent and automations_triggered shrink as those rows age out (messages after 12 months, runs after about 3–6 months).',
+      properties: {
+        messages_sent: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'Messages sent to her that reached sent: automation, broadcast and team replies, what the team typed in the Instagram app included; never her own. Counts the messages kept (12 months).',
+        },
+        comments: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Her lifetime comment count — the same number as comment_count.',
+        },
+        automations_triggered: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            'Every stored automation run of hers, whatever its status. Counts the runs kept (about 3–6 months).',
+        },
+      },
+      required: ['messages_sent', 'comments', 'automations_triggered'],
+    },
     instagram_conversation: {
       type: 'object',
       nullable: true,
@@ -851,6 +878,7 @@ export const contactDetailExample = {
   last_opening_message_at: '2026-11-21T09:01:00.000Z',
   first_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   open_run_count: 1,
+  counts: { messages_sent: 6, comments: 1, automations_triggered: 2 },
   instagram_conversation: {
     id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
     state: 'waiting_on_us',

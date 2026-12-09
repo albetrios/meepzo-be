@@ -137,7 +137,10 @@ import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { BroadcastFeatureCheck } from './sub-domains/broadcast/broadcast.types.js';
 import type { ChannelCommentHidePorts, ChannelSendingPorts } from './app.channel-ports.js';
-import { appContactInboxConditions } from './app-contact-inbox.repository.js';
+import {
+  appContactInboxConditions,
+  countContactMessagesSent,
+} from './app-contact-inbox.repository.js';
 import { InstagramSendLaneRepository } from './sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
@@ -811,6 +814,9 @@ function createContactServices({
       // `assignee=me`: the caller's active membership — the inbox's lookup (feat-audience CT4, CB2).
       callerMembershipResolver: (input) =>
         new InstagramConversationRepository().findActiveMembershipIdOfUser(input),
+      // The detail's `counts.messages_sent`: the inbox reader's count of the stored messages sent
+      // to her (feat-audience CT10, AU-A9).
+      messagesSentCounter: countContactMessagesSent,
       // Route 19's conversation summary (feat-instagram-inbox R7) — the inbox's reader (CTC12).
       conversationSummaryReader: (input) =>
         new InstagramConversationService(

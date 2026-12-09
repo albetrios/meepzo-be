@@ -151,6 +151,8 @@ describe('serializeContactDetail', () => {
         ...buildRow(),
         first_automation_name: 'Price reply',
         open_run_count: 2,
+        messages_sent: 14,
+        automations_triggered: 5,
         instagram_conversation_public_id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
         instagram_conversation_state: 'waiting_on_us',
         instagram_conversation_taken_by: 'team_member',
@@ -166,6 +168,7 @@ describe('serializeContactDetail', () => {
       last_opening_message_at: '2026-11-21T09:06:20.000Z',
       first_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Price reply' },
       open_run_count: 2,
+      counts: { messages_sent: 14, comments: 3, automations_triggered: 5 },
       current_automation: { id: CURRENT_AUTOMATION_PUBLIC_ID, name: 'Spring giveaway' },
       instagram_conversation: {
         id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
@@ -187,6 +190,8 @@ describe('serializeContactDetail', () => {
         }),
         first_automation_name: null,
         open_run_count: 0,
+        messages_sent: 0,
+        automations_triggered: 0,
         instagram_conversation_public_id: null,
         instagram_conversation_state: null,
         instagram_conversation_taken_by: null,
@@ -200,6 +205,29 @@ describe('serializeContactDetail', () => {
     expect(output.current_automation).toBeNull();
     expect(output.automations_paused_by_user_id).toBeNull();
     expect(output.instagram_conversation).toBeNull();
+  });
+
+  it('counts: the three integers always present — zeros, never null — and comments mirrors comment_count (feat-audience CT10, AU-A23)', () => {
+    const output = serializeContactDetail({
+      contact: {
+        ...buildRow({ comment_count: 0 }),
+        first_automation_name: 'Price reply',
+        open_run_count: 0,
+        messages_sent: 0,
+        automations_triggered: 0,
+        instagram_conversation_public_id: null,
+        instagram_conversation_state: null,
+        instagram_conversation_taken_by: null,
+        instagram_conversation_unread_count: null,
+        instagram_conversation_last_message_at: null,
+      },
+      automations_paused_by_user_public_id: null,
+      now,
+    });
+    expect(output.counts).toEqual({ messages_sent: 0, comments: 0, automations_triggered: 0 });
+    expect(output.counts.comments).toBe(output.comment_count);
+    // The Contact (list item) carries no counts — the detail and the PATCH answer only (CT10).
+    expect(serializeContact({ contact: buildRow(), now })).not.toHaveProperty('counts');
   });
 });
 

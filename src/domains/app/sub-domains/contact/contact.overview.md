@@ -60,8 +60,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   `ContactTagEventRecorder` (3.B, built by `contact-tag-event/` at ROUTE R11), the bulk queue port
   `ContactBulkActionQueue` (WC-36, ROUTE R46), and the inbox ports (feat-audience AU-A9):
   `ContactInboxConditionPort` (`has_unread`, `assignee` — the app-level inbox reader
-  `src/domains/app/app-contact-inbox.repository.ts`, handed to the condition service) and
-  `ContactCallerMembershipResolver` (`assignee=me`)
+  `src/domains/app/app-contact-inbox.repository.ts`, handed to the condition service),
+  `ContactCallerMembershipResolver` (`assignee=me`) and `ContactMessagesSentCounter` (the
+  detail's `counts.messages_sent`, the same reader's count)
 - `queues/contact-bulk-action.job.schema.ts`, `workers/contact-bulk-action.processor.ts` — the
   `contact-bulk-action` task (WC-36, R46): its job name, input (route 21's or the bulk erase's
   kind and selection — a delete's click time included — the acting user, the token, the piece number,
@@ -189,6 +190,16 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   (`automation_run_started_at DESC, automation_run_id DESC`, AU-A4), `null` without one — one
   lateral probe per row read. The detail's `open_run_count` keeps its own count over
   `app.automation_runs`.
+- **Engagement counts (feat-audience R6, CT10, AU-D13):** the detail and the PATCH answer — never
+  the list — carry `counts { messages_sent, comments, automations_triggered }`, integers, never
+  null, read at request time from the stored rows by `readEngagementCounts` (batched over contact
+  ids, so the export reuses it): `automations_triggered` = every stored run whatever its status
+  (`countAutomationRunsByContact`, on `idx_automation_runs_contact` beside `open_run_count`);
+  `messages_sent` = automation, broadcast and team replies that reached `sent`, what the team typed
+  in the Instagram app included (AU-A13), never hers — the app-level inbox reader's count through
+  the `messagesSentCounter` port; `comments` mirrors her `comment_count`, which stays on the
+  Contact (AU-A23). No counter column: the counts shrink as runs (about 3–6 months) and messages
+  (12 months) age out — accepted by AU-D13. The object stays open for a later `link_clicks`.
 - **One filter language (feat-audience R1, CT1–CT3, CT13, CT14):** `conditions` (route 18, and
   route 21's `filter.conditions`) is the segment condition tree as URL-encoded JSON text, 2–4,000
   characters, AND-ed with the flat filters; every flat filter is a twin condition of the same

@@ -50,6 +50,10 @@ export interface ContactDetailSerializableRow extends ContactSerializableRow {
   last_opening_message_at: Date | null;
   first_automation_name: string | null;
   open_run_count: number;
+  /** Messages sent to her (feat-audience CT10) — the inbox's count of its stored rows. */
+  messages_sent: number;
+  /** Her stored runs, every status (feat-audience CT10). */
+  automations_triggered: number;
   instagram_conversation_public_id: string | null;
   instagram_conversation_state: string | null;
   instagram_conversation_taken_by: string | null;
@@ -135,8 +139,10 @@ export function serializeContact({
  * @remarks
  * - **Algorithm:** {@link serializeContact}, then `note`, `automations_paused_by_user_id` (the
  *   caller-resolved `usr_…`), `last_opening_message_at`, `first_automation` (`{ id, name }` when the
- *   automation row is still there, else `null`), `open_run_count` and her Instagram conversation's
- *   summary (feat-instagram-inbox route 19; `null` before her first message).
+ *   automation row is still there, else `null`), `open_run_count`, `counts` (feat-audience CT10:
+ *   `messages_sent`, `comments` — her `comment_count` again, AU-A23 — and `automations_triggered`,
+ *   always the three integers) and her Instagram conversation's summary (feat-instagram-inbox route
+ *   19; `null` before her first message).
  * - **Failure modes:** none. **Side effects:** none.
  */
 export function serializeContactDetail({
@@ -159,6 +165,11 @@ export function serializeContactDetail({
         ? null
         : { id: contact.first_automation_public_id, name: contact.first_automation_name },
     open_run_count: contact.open_run_count,
+    counts: {
+      messages_sent: contact.messages_sent,
+      comments: contact.comment_count,
+      automations_triggered: contact.automations_triggered,
+    },
     instagram_conversation:
       contact.instagram_conversation_public_id === null
         ? null

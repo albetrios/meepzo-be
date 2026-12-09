@@ -161,6 +161,7 @@ describe('ContactService', () => {
     erase: ReturnType<typeof vi.fn>;
     findChannelAccountId: ReturnType<typeof vi.fn>;
     findDetailByPublicId: ReturnType<typeof vi.fn>;
+    countAutomationRunsByContact: ReturnType<typeof vi.fn>;
     updateOwnerFields: ReturnType<typeof vi.fn>;
     applyTagCountDeltas: ReturnType<typeof vi.fn>;
     countBulkSelection: ReturnType<typeof vi.fn>;
@@ -196,6 +197,8 @@ describe('ContactService', () => {
         instagram_conversation_unread_count: null,
         instagram_conversation_last_message_at: null,
       })),
+      // The detail's `counts.automations_triggered` (feat-audience CT10): no stored run.
+      countAutomationRunsByContact: vi.fn(async () => new Map<number, number>()),
       updateOwnerFields: vi.fn(),
       applyTagCountDeltas: vi.fn(),
       countBulkSelection: vi.fn(async () => 12),

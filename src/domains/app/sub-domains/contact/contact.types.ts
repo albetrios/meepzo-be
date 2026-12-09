@@ -84,8 +84,42 @@ export interface ContactDetailOutput extends ContactOutput {
   first_automation: { id: string; name: string } | null;
   /** Her `running` and `waiting` runs. */
   open_run_count: number;
+  /**
+   * Her engagement counts (feat-audience CT10, AU-D13): integers, never null, read at request time
+   * from the stored rows.
+   */
+  counts: ContactDetailCountsOutput;
   /** Her Instagram conversation's summary (feat-instagram-inbox route 19), `null` before one exists. */
   instagram_conversation: ContactInstagramConversationSummaryOutput | null;
+}
+
+/**
+ * The Contact detail's `counts` (feat-audience CT10, AU-D13): integers, never null, read at request
+ * time from the stored rows — so `messages_sent` and `automations_triggered` shrink as those rows
+ * age out (messages after 12 months, runs after about 3–6). The object stays open for a later
+ * `link_clicks`.
+ */
+export interface ContactDetailCountsOutput {
+  /**
+   * The messages sent to her that reached `sent`: automation, broadcast and team replies — what the
+   * team typed in the Instagram app included (AU-A13) — never her own; kept 12 months.
+   */
+  messages_sent: number;
+  /** Her lifetime comment count — the same number as the Contact's `comment_count` (AU-A23). */
+  comments: number;
+  /** Every stored run of hers, whatever its status; kept about 3–6 months. */
+  automations_triggered: number;
+}
+
+/**
+ * The two engagement counts read from stored rows for one contact (feat-audience CT10, CTC13) — the
+ * detail's and the export's; `comments` is her row's `comment_count`, so it is not read here.
+ */
+export interface ContactEngagementCounts {
+  /** Messages sent to her by an automation, a broadcast or the team (AU-D13, AU-A13). */
+  messagesSent: number;
+  /** Her stored runs, every status. */
+  automationsTriggered: number;
 }
 
 /** The Instagram conversation summary a contact detail carries (feat-instagram-inbox route 19). */
@@ -271,6 +305,17 @@ export type ContactCallerMembershipResolver = (input: {
   organizationId: number;
   userPublicId: string;
 }) => Promise<number | null>;
+
+/**
+ * Counts the messages sent to each contact (feat-audience CT10, AU-D13, AU-A13): the app-level inbox
+ * reader's join-only count over the stored conversation messages, wired by the app container
+ * (AU-A9). Answers contact id → count; a contact with none may be absent. Runs inside the caller's
+ * unit of work.
+ */
+export type ContactMessagesSentCounter = (input: {
+  organizationId: number;
+  contactIds: readonly number[];
+}) => Promise<ReadonlyMap<number, number>>;
 
 /**
  * A bulk selection as stored and queued (feat-audience CTC2, CB1): exactly one of the named ids or

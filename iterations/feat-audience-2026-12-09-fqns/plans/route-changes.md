@@ -19,8 +19,8 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | RC-9 | CHANGED (route 18) | GET | `/api/v1/app/contacts` | contact · read | list contacts — + `conditions` (the shared tree), `tags_match`, `followers_min`, `followers_max`, `is_in_automation`, `is_unread`, `assignee`, `is_window_open`, `is_followed_by_account`; each contact + `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:7–13, BRIEF.md:29; AU-D6, AU-D7, AU-D8 | R1: `conditions`; R2: `is_in_automation`, `current_automation`; R3: `is_unread`, `assignee`, `is_window_open`; R5: `tags_match`, `followers_min`, `followers_max` |
-| RC-10 | CHANGED (route 19) | GET | `/api/v1/app/contacts/{contact_id}` | contact · read | read one contact — + `counts`, `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:14, BRIEF.md:29; AU-D13 | R2: `current_automation` |
-| RC-11 | CHANGED (route 20) | PATCH | `/api/v1/app/contacts/{contact_id}` | contact · update | change a contact — + `properties`; answers the detail | BRIEF.md:18, BRIEF.md:29 | R2: `current_automation` in the answer |
+| RC-10 | CHANGED (route 19) | GET | `/api/v1/app/contacts/{contact_id}` | contact · read | read one contact — + `counts`, `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:14, BRIEF.md:29; AU-D13 | R2: `current_automation`; R6: `counts` |
+| RC-11 | CHANGED (route 20) | PATCH | `/api/v1/app/contacts/{contact_id}` | contact · update | change a contact — + `properties`; answers the detail | BRIEF.md:18, BRIEF.md:29 | R2: `current_automation` in the answer; R6: `counts` in the answer |
 
 ## Contact properties
 

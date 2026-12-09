@@ -54,6 +54,7 @@ import {
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import {
   insertInstagramConversation,
+  insertInstagramConversationMessage,
   readMembership,
 } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 import { captureLogLines } from '@/domains/app/__tests__/e2e/instagram-retention-erasure.helper.js';
@@ -1557,6 +1558,77 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
 
       expect(response.statusCode).toBe(200);
       expect(dataOf(response)).toMatchObject({ open_run_count: 0, current_automation: null });
+    });
+
+    it('carries counts on the detail and the PATCH answer: messages sent to her, comments = comment_count, every stored run (feat-audience CT10, AC-13)', async () => {
+      const automation = await insertAutomation({
+        organizationId: team.organization.id,
+        instagramAccountId: account.id,
+      });
+      const contact = await contactOfTeam({ comment_count: 4 });
+      // Two runs — one open, one completed: both triggered.
+      await insertAutomationRun({
+        organizationId: team.organization.id,
+        automationId: automation.id,
+        contactId: contact.id,
+      });
+      await insertAutomationRun({
+        organizationId: team.organization.id,
+        automationId: automation.id,
+        contactId: contact.id,
+        status: 'completed',
+        current_step: 'messages',
+        waiting_for: null,
+        waiting_since_at: null,
+        completed_at: new Date(),
+      });
+      // Two automation messages sent to her; her own message is not one.
+      const conversation = await insertInstagramConversation({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        contactId: contact.id,
+      });
+      for (const senderType of ['automation', 'automation', 'contact'] as const) {
+        await insertInstagramConversationMessage({ conversation, sentAt: new Date(), senderType });
+      }
+      // Nothing yet: zeros, never null.
+      const quiet = await contactOfTeam();
+
+      const opened = await injectAuthenticated(app, {
+        method: 'GET',
+        url: contactPath(contact.public_id),
+        token: team.viewerToken,
+      });
+      expect(opened.statusCode).toBe(200);
+      expect(dataOf(opened)).toMatchObject({
+        comment_count: 4,
+        open_run_count: 1,
+        counts: { messages_sent: 2, comments: 4, automations_triggered: 2 },
+      });
+
+      const updated = await update({
+        contactPublicId: contact.public_id,
+        payload: { note: 'Asked about sizes' },
+      });
+      expect(updated.statusCode).toBe(200);
+      expect(dataOf(updated).counts).toEqual({
+        messages_sent: 2,
+        comments: 4,
+        automations_triggered: 2,
+      });
+
+      const quietOpened = await injectAuthenticated(app, {
+        method: 'GET',
+        url: contactPath(quiet.public_id),
+        token: team.ownerToken,
+      });
+      expect(dataOf(quietOpened).counts).toEqual({
+        messages_sent: 0,
+        comments: 0,
+        automations_triggered: 0,
+      });
+      // The list carries no counts — the detail and the PATCH answer only (CT10).
+      expect(bodyOf(await list()).data[0]).not.toHaveProperty('counts');
     });
 
     it("answers 404 contact_not_found for another organization's or an erased contact", async () => {

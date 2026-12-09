@@ -83,11 +83,13 @@ import type {
   ContactCollectedValueResult,
   ContactDeleteInput,
   ContactDetailOutput,
+  ContactEngagementCounts,
   ContactFilter,
   ContactFilterSql,
   ContactErasureStep,
   ContactInteractionResult,
   ContactListQuery,
+  ContactMessagesSentCounter,
   ContactPageOutput,
   ContactPauseStep,
   ContactProfileInput,
@@ -135,7 +137,8 @@ const INBOUND_CHAT_MESSAGE_KINDS: ReadonlySet<RecordInboundContactEventInput['ki
  * Notes: every port is optional — a missing pause step or recorder does nothing; a missing queue
  * makes route 21 answer `503 contact_bulk_action_unavailable`; a missing audience filter throws on
  * the list and the bulk routes, and a missing membership resolver on `assignee=me` (wiring errors —
- * the app container always passes both).
+ * the app container always passes both); a missing messages-sent counter reads `0` (the app
+ * container always passes it).
  */
 export interface ContactServicePorts {
   /** Run in the commit that pauses her or records her opt-out (routes-final § 3.10, CTC4). */
@@ -169,6 +172,11 @@ export interface ContactServicePorts {
    * membership lookup, wired by the app container (AU-A9).
    */
   callerMembershipResolver?: ContactCallerMembershipResolver;
+  /**
+   * The detail's and the export's `messages_sent` (feat-audience CT10, CTC13) — the app-level inbox
+   * reader's count of the stored messages sent to her, wired by the app container (AU-A9).
+   */
+  messagesSentCounter?: ContactMessagesSentCounter;
 }
 
 /**
@@ -447,7 +455,8 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check, the detail read (her first automation's name and
-   * open-run count in the same statement), the pausing user's public id. Failure modes:
+   * open-run count in the same statement), her engagement counts (`readEngagementCounts`), the
+   * pausing user's public id. Failure modes:
    * `404 contact_not_found`, `404 team_organization_required`. Side effects: none.
    */
   async getContact({ scope, contactPublicId }: ContactDeleteInput): Promise<ContactDetailOutput> {
@@ -1494,6 +1503,46 @@ export class ContactService {
     return erased === null ? null : contact.tags;
   }
 
+  /**
+   * The engagement counts read from stored rows for each contact (feat-audience CT10, CTC13, AU-D13)
+   * — the detail's `counts` and, batched, the export's columns — inside the caller's unit of work.
+   *
+   * @remarks
+   * Algorithm: two grouped counts over the given contacts — her stored runs, every status
+   * (`ContactRepository.countAutomationRunsByContact`, `idx_automation_runs_contact`), and the
+   * messages sent to her through the `messagesSentCounter` port (the app-level inbox reader,
+   * AU-A9); every contact id given answers both, `0` when there is nothing (never null). Failure
+   * modes: a database error propagates to the caller's unit. Side effects: none — read only.
+   * Notes: read at request time, so both shrink as their rows age out (runs after about 3–6
+   * months, messages after 12 — accepted by AU-D13); `comments` is her row's `comment_count`, not
+   * read here (AU-A23).
+   */
+  async readEngagementCounts({
+    organizationId,
+    contactIds,
+  }: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, ContactEngagementCounts>> {
+    if (contactIds.length === 0) return new Map();
+    const runCounts = await this.contactRepository.countAutomationRunsByContact({
+      organizationId,
+      contactIds,
+    });
+    const messagesSent =
+      (await this.ports.messagesSentCounter?.({ organizationId, contactIds })) ??
+      new Map<number, number>();
+    return new Map(
+      contactIds.map((contactId) => [
+        contactId,
+        {
+          messagesSent: messagesSent.get(contactId) ?? 0,
+          automationsTriggered: runCounts.get(contactId) ?? 0,
+        },
+      ]),
+    );
+  }
+
   /** The Contact detail of a live contact, inside the caller's unit (`404 contact_not_found`). */
   private async readDetail({
     organizationId,
@@ -1507,6 +1556,11 @@ export class ContactService {
       contactPublicId,
     });
     if (row === null) throw contactNotFoundError();
+    const engagementCounts = await this.readEngagementCounts({
+      organizationId,
+      contactIds: [row.id],
+    });
+    const counts = engagementCounts.get(row.id);
     const conversation =
       (await this.ports.conversationSummaryReader?.({ organizationId, contactId: row.id })) ?? null;
     const pausedBy = row.automations_off_by_user_id;
@@ -1517,6 +1571,8 @@ export class ContactService {
     return serializeContactDetail({
       contact: {
         ...row,
+        messages_sent: counts?.messagesSent ?? 0,
+        automations_triggered: counts?.automationsTriggered ?? 0,
         instagram_conversation_public_id: conversation?.public_id ?? null,
         instagram_conversation_state: conversation?.state ?? null,
         instagram_conversation_taken_by: conversation?.taken_by ?? null,

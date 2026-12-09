@@ -7,7 +7,6 @@ import { assertTeamOrganizationForRead } from '@/domains/tenancy/sub-domains/org
 import type { ChannelAccountService } from '@/domains/app/sub-domains/channel-account/channel-account.service.js';
 import {
   type ChannelAccountEntitlementService,
-  readChannelAccountsMax,
   readEntitlementSnapshot,
 } from '@/domains/app/sub-domains/channel-account/channel-account-entitlement.util.js';
 import { instagramNotConnectedError } from '@/domains/app/sub-domains/instagram-account/instagram-account-error.util.js';
@@ -37,9 +36,8 @@ import type {
  *   lanes and today's counter row (S8); the all-accounts stop from the global row (outside the unit,
  *   maintenance scope); the later rows' parts through {@link InstagramSendingStatusSources}.
  * - Route 64: the team check; the month through its 10-second Redis copy (SN11) — its count only, no
- *   limit (change-flowdm-no-limits IS5); the active accounts; one entitlement resolve
- *   (change-plan-gates AP5) — `channel_accounts_max` (Free's 1 when it reads `null`, P39), the plan
- *   state and the trial end.
+ *   limit (change-flowdm-no-limits IS5); the active accounts, counted with no maximum (IS5); one
+ *   entitlement resolve (change-plan-gates AP5) — the plan state and the trial end.
  *
  * Failure modes: as above; a Redis failure falls through to Postgres.
  *
@@ -174,7 +172,7 @@ export class InstagramSendingService {
     });
     return serializeAppUsage({
       month,
-      accounts: { used: accountsUsed, maximum: readChannelAccountsMax(entitlement) },
+      accounts: { used: accountsUsed },
       planAccess: entitlement,
       hasLiveAccount: liveAccounts > 0,
       now: new Date(Date.now()),
@@ -183,7 +181,7 @@ export class InstagramSendingService {
 
   /**
    * Billing's plan-usage port (`EntitlementPlanUsagePort`, plan-gating close P271): this month's DMs
-   * and the channel accounts in the plan, for `GET /api/v1/billing/entitlements`.
+   * and the active channel accounts, for `GET /api/v1/billing/entitlements`.
    *
    * @remarks
    * Algorithm: the organization's row and its active-account count in one unit, then the month count

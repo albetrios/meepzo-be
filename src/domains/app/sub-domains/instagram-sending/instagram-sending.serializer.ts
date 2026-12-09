@@ -171,6 +171,8 @@ function dayOrNull(value: Date | null): string | null {
  * @remarks
  * - `direct_messages` is the month's count only — `used` and `resets_on`; no limit, no state and no
  *   month-limit notice (change-flowdm-no-limits IS5, D9).
+ * - `channel_accounts` is the active accounts' `used` only — no plan caps them, so no `maximum`
+ *   (change-flowdm-no-limits IS5).
  * - Notices, in this order: `payment_failed` during a lapsed paid plan's grace (`ends_on` the grace's end); `plan_ended`
  *   while read-only; `trial_ending` while the trial ends within
  *   {@link APP_USAGE_TRIAL_ENDING_NOTICE_DAYS} days; `being_set_up` while the organization has no
@@ -185,7 +187,7 @@ export function serializeAppUsage({
   now,
 }: {
   month: MessageMonthCountRead;
-  accounts: { used: number; maximum: number };
+  accounts: { used: number };
   planAccess: Pick<PlanAccess, 'state' | 'graceEndsAt' | 'trialEndsAt'>;
   /** Whether the organization has a not-revoked channel account (else `being_set_up`). */
   hasLiveAccount: boolean;

@@ -283,7 +283,6 @@ src/
     │   │   │   │   └── unit/
     │   │   │   │   │   ├── channel-account-capabilities.constants.unit.test.ts
     │   │   │   │   │   ├── channel-account-feature-check.service.unit.test.ts
-    │   │   │   │   │   ├── channel-account-plan-stop.util.unit.test.ts
     │   │   │   │   │   ├── channel-account.serializer.unit.test.ts
     │   │   │   │   │   ├── channel-account.service.unit.test.ts
     │   │   │   │   │   └── channel-account.validator.unit.test.ts
@@ -294,7 +293,6 @@ src/
     │   │   │   ├── channel-account-entitlement.util.ts
     │   │   │   ├── channel-account-error.util.ts
     │   │   │   ├── channel-account-plan-stop.service.ts
-    │   │   │   ├── channel-account-plan-stop.util.ts
     │   │   │   ├── channel-account.constants.ts
     │   │   │   ├── channel-account.controller.ts
     │   │   │   ├── channel-account.dto.ts
@@ -831,6 +829,7 @@ src/
     │   │   │   │   │   ├── instagram-fast-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-follow-ask-profile-link.db.unit.test.ts
     │   │   │   │   │   ├── instagram-owner-problem-email.unit.test.ts
+    │   │   │   │   │   ├── instagram-plan-change.processor.unit.test.ts
     │   │   │   │   │   ├── instagram-reply-lane.service.db.unit.test.ts
     │   │   │   │   │   ├── instagram-send-access.service.unit.test.ts
     │   │   │   │   │   ├── instagram-send-core.service.db.unit.test.ts

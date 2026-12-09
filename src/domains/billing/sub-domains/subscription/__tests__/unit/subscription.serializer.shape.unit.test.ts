@@ -113,6 +113,21 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
     expect(result).toHaveProperty('provider', 'stripe');
   });
 
+  it('change-flowdm-no-limits SB1: a scheduled change answers its plan and date only, never kept accounts', () => {
+    const result = SubscriptionSerializer.one(
+      makeRow({
+        scheduled_plan_public_id: 'pln_creatorcreatorcre',
+        scheduled_change_at: '2026-02-01T00:00:00.000Z',
+        // A pick a previous release stored stays on the row until the move applies; never answered.
+        downgrade_keep: ['cha_keptaccount00000000000'],
+      }),
+    );
+    expect(result.scheduled_change).toStrictEqual({
+      plan_id: 'pln_creatorcreatorcre',
+      change_at: '2026-02-01T00:00:00.000Z',
+    });
+  });
+
   it('SubscriptionSerializer.many preserves order and applies the strip-only projection per row', () => {
     const a = makeRow({ public_id: 'sub_a_publicpublicpub' });
     const b = makeRow({ public_id: 'sub_b_publicpublicpub', status: 'PAST_DUE' });

@@ -35,8 +35,11 @@ export const INSTAGRAM_PLAN_CHANGE_REASONS = [
 export type InstagramPlanChangeReason = (typeof INSTAGRAM_PLAN_CHANGE_REASONS)[number];
 
 /**
- * The `taskInput` of one plan change: why, and on a move down or a trial end the accounts the owner
- * kept (0–10 `cha_…`, BL6). Public ids only.
+ * The `taskInput` of one plan change: why. `keptChannelAccountPublicIds` (the accounts an owner kept
+ * on a move down, 0–10 `cha_…`, BL6) stays in the schema for release 1 only, accepted and ignored:
+ * every writer writes `null` and no plan holds an account over a count, but a job an old worker
+ * wrote with ids still parses, and an old worker still parses a new job (change-flowdm-no-limits
+ * IS9, D13). Public ids only.
  */
 export const instagramPlanChangeTaskInputSchema = z
   .object({

@@ -172,9 +172,10 @@ describe('billing audit trail — subscription changes reach the audit log', () 
           metadata: {
             subscription_public_id: subscription.public_id,
             plan_public_id: newPlan.public_id,
-            // feat-instagram-dm-sending BL10: a plan change says whether it waits for the period end.
+            // feat-instagram-dm-sending BL10: a plan change says whether it waits for the period end
+            // (no kept-account count since change-flowdm-no-limits SB1).
             ...(action === 'billing.subscription.change_plan'
-              ? { is_scheduled: false, scheduled_change_at: null, kept_channel_account_count: 0 }
+              ? { is_scheduled: false, scheduled_change_at: null }
               : {}),
           },
         }),
@@ -194,7 +195,7 @@ describe('billing audit trail — subscription changes reach the audit log', () 
             subscription_public_id: subscription.public_id,
             plan_public_id: newPlan.public_id,
             ...(action === 'billing.subscription.change_plan'
-              ? { is_scheduled: false, scheduled_change_at: null, kept_channel_account_count: 0 }
+              ? { is_scheduled: false, scheduled_change_at: null }
               : {}),
           },
         }),

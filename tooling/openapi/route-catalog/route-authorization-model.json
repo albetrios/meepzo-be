@@ -109,10 +109,6 @@
     "model": "organization",
     "verifyNoMutation": true
   },
-  "POST /api/v1/app/social/channel-accounts/:channel_account_id/activate": {
-    "model": "organization",
-    "verifyNoMutation": true
-  },
   "GET /api/v1/app/social/instagram/accounts/:channel_account_id/media": {
     "model": "organization"
   },

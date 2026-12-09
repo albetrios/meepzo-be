@@ -61,7 +61,6 @@ type SubscriptionBody = {
   scheduled_change: {
     plan_id: string;
     change_at: string;
-    keep_channel_account_ids: string[];
   } | null;
 };
 
@@ -88,8 +87,8 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /**
  * feat-instagram-dm-sending ROUTE row R24 — routes-final § 8.B: the 7-day no-card trial (route 102,
- * BL7, BL14, BL18), the move down at the period end with the kept accounts (route 103, BL5, BL6,
- * BL15), and the context's plan access and account count (route 108, BL16, BL24) — AC-11.4, AC-11.5,
+ * BL7, BL14, BL18), the move down at the period end — every account kept, a pick accepted and
+ * ignored since change-flowdm-no-limits SB1 (route 103, BL5, BL15), and the context's plan access and account count (route 108, BL16, BL24) — AC-11.4, AC-11.5,
  * AC-11.7, AC-10.2. Stripe is the payment-provider fake (the Stripe calls are contract-tested).
  */
 describe('Billing — the trial, the move down and the plan in the context (R24)', () => {
@@ -194,6 +193,15 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
   const subscriptionOf = (response: { json: () => unknown }) =>
     (response.json() as { data: SubscriptionBody }).data;
   const errorOf = (response: { json: () => unknown }) => (response.json() as ErrorBody).error;
+
+  /** The stored `downgrade_keep` of a subscription — written `null` since change-flowdm-no-limits SB1. */
+  async function downgradeKeepOf(subscriptionPublicId: string) {
+    const [row] = await getOperatorDatabase()
+      .select({ downgrade_keep: subscriptions.downgrade_keep })
+      .from(subscriptions)
+      .where(eq(subscriptions.public_id, subscriptionPublicId));
+    return row?.downgrade_keep;
+  }
 
   describe('route 102 — the 7-day no-card trial', () => {
     it('gives the plan at once with its end 7 days ahead, records every account and says so (AC-11.4)', async () => {
@@ -397,7 +405,7 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       return { ...plansCatalog, ...owned, subscription: subscriptionOf(created), accounts };
     }
 
-    it('a move down changes nothing until the period end and keeps the picked accounts (AC-11.7)', async () => {
+    it('a move down changes nothing until the period end; a pick is accepted and ignored (AC-11.7, SB1)', async () => {
       const { creator, studio, token, subscription, accounts } = await onStudio();
       const keep = [accounts[3]!.public_id, accounts[1]!.public_id];
 
@@ -409,11 +417,12 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       expect(moved.statusCode, moved.body).toBe(200);
       const body = subscriptionOf(moved);
       expect(body.plan_id).toBe(studio.public_id);
-      expect(body.scheduled_change).toEqual({
+      // change-flowdm-no-limits SB1: every account stays — no kept ids answered or stored.
+      expect(body.scheduled_change).toStrictEqual({
         plan_id: creator.public_id,
         change_at: subscription.current_period_end,
-        keep_channel_account_ids: keep,
       });
+      expect(await downgradeKeepOf(subscription.id)).toBeNull();
       expect(paymentProviderCalls).toContainEqual(
         expect.objectContaining({
           method: 'schedulePriceChangeAtPeriodEnd',
@@ -449,8 +458,11 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       expect(toFree.statusCode, toFree.body).toBe(200);
       expect(subscriptionOf(toFree)).toMatchObject({
         cancel_at_period_end: true,
-        scheduled_change: { plan_id: free.public_id, keep_channel_account_ids: [] },
+        scheduled_change: { plan_id: free.public_id },
       });
+      expect(subscriptionOf(toFree).scheduled_change).not.toHaveProperty(
+        'keep_channel_account_ids',
+      );
       expect(paymentProviderCalls).toContainEqual(
         expect.objectContaining({ method: 'cancelSubscriptionAtPeriodEnd' }),
       );
@@ -512,30 +524,14 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       ]);
     });
 
-    it('refuses kept accounts on a move up, beyond the new plan, or not this organization’s (400)', async () => {
+    it('accepts kept accounts beyond any limit or of another organization and ignores them; only the shape is checked (SB1, D13)', async () => {
       const { creator, studio, token, subscription, accounts } = await onStudio();
       const other = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
       const foreign = await insertChannelAccount({
         organizationId: other.id,
         providerAccountId: '178414555',
       });
-      const cases = [
-        { plan_id: studio.public_id, keep_channel_account_ids: [] },
-        {
-          plan_id: creator.public_id,
-          keep_channel_account_ids: accounts.map((account) => account.public_id),
-        },
-        { plan_id: creator.public_id, keep_channel_account_ids: [foreign.public_id] },
-      ];
-      for (const payload of cases) {
-        const refused = await post({
-          token,
-          path: `/billing/subscriptions/${subscription.id}/change-plan`,
-          payload,
-        });
-        expect(refused.statusCode, refused.body).toBe(400);
-        expect(errorOf(refused).errors?.[0]?.field).toBe('keep_channel_account_ids');
-      }
+      // Today's shape check stays (K4): a repeated id is still 400, before Stripe.
       const repeated = await post({
         token,
         path: `/billing/subscriptions/${subscription.id}/change-plan`,
@@ -546,8 +542,36 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       });
       expect(repeated.statusCode, repeated.body).toBe(400);
       expect(paymentProviderCalls).toEqual([]);
+
+      const moved = await post({
+        token,
+        path: `/billing/subscriptions/${subscription.id}/change-plan`,
+        payload: {
+          plan_id: creator.public_id,
+          keep_channel_account_ids: [
+            ...accounts.map((account) => account.public_id),
+            foreign.public_id,
+          ],
+        },
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(subscriptionOf(moved).scheduled_change).toStrictEqual({
+        plan_id: creator.public_id,
+        change_at: subscription.current_period_end,
+      });
+      expect(await downgradeKeepOf(subscription.id)).toBeNull();
+
+      // The same plan with a pick takes the move back — no longer a 400.
+      const released = await post({
+        token,
+        path: `/billing/subscriptions/${subscription.id}/change-plan`,
+        payload: { plan_id: studio.public_id, keep_channel_account_ids: [] },
+      });
+      expect(released.statusCode, released.body).toBe(200);
+      expect(subscriptionOf(released).scheduled_change).toBeNull();
     });
-    it('reads the new plan’s account limit with the organization’s overrides laid over it (P270)', async () => {
+
+    it('a live channel_accounts_max override a previous release stored limits nothing (SB1, ENC4)', async () => {
       const { organization, creator, token, subscription, accounts } = await onStudio();
       await getOperatorDatabase()
         .insert(organization_entitlement_overrides)
@@ -555,7 +579,7 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
           public_id: generatePublicId('organizationEntitlementOverride'),
           organization_id: organization.id,
           key: 'channel_accounts_max',
-          value: accounts.length,
+          value: 1,
           expires_at: null,
           reason: 'Agency deal',
         });
@@ -570,9 +594,10 @@ describe('Billing — the trial, the move down and the plan in the context (R24)
       });
 
       expect(moved.statusCode, moved.body).toBe(200);
-      expect(subscriptionOf(moved).scheduled_change?.keep_channel_account_ids).toHaveLength(
-        accounts.length,
-      );
+      expect(subscriptionOf(moved).scheduled_change).toStrictEqual({
+        plan_id: creator.public_id,
+        change_at: subscription.current_period_end,
+      });
     });
   });
 

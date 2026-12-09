@@ -2,7 +2,7 @@
  * Channel account bulk seeder — gives every demo team organization in the registry one connected
  * Instagram channel account (`app.channel_accounts`) through its seeded channel connection
  * (`channel-connection/seed/`), as a pick leaves it (feat-instagram-dm-sending MC7, CAC5): status
- * `connected`, in the plan, not paused. Its Instagram extension is the Instagram account seeder's.
+ * `connected`, no plan stop, not paused. Its Instagram extension is the Instagram account seeder's.
  *
  * Idempotency: the provider id is derived from the organization id (digits behind a `9`, never a
  * real Instagram id), so a re-run finds the same account; the insert is `ON CONFLICT DO NOTHING`.

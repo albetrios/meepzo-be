@@ -3,7 +3,6 @@ import {
   ENTITLEMENT_REGISTRY,
   type EntitlementKey,
   type EntitlementLimitKey,
-  type EntitlementOverrideLimitKey,
   type EntitlementSwitchKey,
 } from './entitlement.constants.js';
 import type {
@@ -35,9 +34,7 @@ function resolveKey({
   const { features } = planAccess;
   if (features === null) return registryDefault;
   const value =
-    entry.kind === 'switch'
-      ? (features.feature_switches[entry.key as EntitlementSwitchKey] ?? registryDefault.value)
-      : (features[entry.key as EntitlementOverrideLimitKey] ?? null);
+    features.feature_switches[entry.key as EntitlementSwitchKey] ?? registryDefault.value;
   let source: EntitlementSource = 'plan';
   if (overriddenKeys.has(entry.key)) source = 'override';
   else if (defaultedKeys.has(entry.key)) source = 'default';
@@ -49,14 +46,15 @@ function resolveKey({
  * the plan state, its dates, the plan, and every registry key's `{ value, source }`.
  *
  * @remarks
- * - **Algorithm:** walks `ENTITLEMENT_REGISTRY` in order. A switch or plan limit reads the plan
- *   access's `features` (the active overrides are already laid over them by `resolvePlanAccess`);
+ * - **Algorithm:** walks `ENTITLEMENT_REGISTRY` in order. A switch reads the plan access's
+ *   `features` (the active overrides are already laid over them by `resolvePlanAccess`);
  *   its source is `override` when an active override names the key, else `default` when the plan
  *   row lacked the switch (`planAccess.defaultedKeys`), else `plan` — the merge order override →
  *   plan → default. `seats` reads `planAccess.seatLimit` (the plan's included seats, from the same
  *   statement) with source `plan`. With no plan in the catalog (`features` `null`), every key reads
- *   its registry default with source `default` — switches off, limits `null` (no limit, as the
- *   entitlements read reports it today), and an active override has nothing to lie on.
+ *   its registry default with source `default` — switches off, seats `null` (no limit, as the
+ *   entitlements read reports it today), and an active override has nothing to lie on. The registry
+ *   holds no plan limit any more (change-flowdm-no-limits EN1): `seats` is its one limit key.
  * - **Failure modes:** none — pure.
  * - **Side effects:** none.
  * - **Notes:** an expired override is not in `planAccess.overrides` (filtered at read time), so its

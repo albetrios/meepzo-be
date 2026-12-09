@@ -73,7 +73,8 @@ type Catalog = Record<'free' | 'creator' | 'studio', { id: number; public_id: st
 /**
  * Flow — a move down at the period end (feat-instagram-dm-sending ROUTE row R58, AC-23.1–AC-23.11;
  * routes-final § 8.B BL5, BL6, BL8, § 8.D BL22, § 1B CA3, § 6 SNC7; WC-38; D57, P83). End to end over
- * the built code: route 103 (the move down and its kept accounts, the move up) by `fastify.inject`,
+ * the built code: route 103 (the move down — a pick accepted and ignored since change-flowdm-no-limits
+ * SB1, so a move down holds no account, CA3 — and the move up) by `fastify.inject`,
  * the Stripe webhook at the period end posted signed to route 107 and worked by the webhook job (the
  * event re-fetched from Stripe through nock), billing's `subscription.plan_state_changed` → the
  * app's handler (its task captured) → the plan-change task over the app's real services.
@@ -237,12 +238,12 @@ describe('Flow: a move down at the period end (R58)', () => {
     });
   }
 
-  it('Studio with 6 accounts moves to Creator keeping A, B and C: nothing changes until the period end, then the other 3 stop with plan_downgrade; moving up clears them (AC-23.1, AC-23.2, AC-23.10)', async () => {
+  it('Studio with 6 accounts moves to Creator: a pick is accepted and ignored, nothing changes until the period end, then every account keeps sending; moving up changes nothing (AC-23.1, change-flowdm-no-limits SB1, CA3)', async () => {
     const { subscriptionId, accounts } = await subscribeWithAccounts(catalog.studio.public_id, 6);
     const ids = accounts.map((account) => account.public_id);
     const changePlan = `/billing/subscriptions/${subscriptionId}/change-plan`;
 
-    // The owner first keeps D, E and F, then changes her mind before the period end (AC-23.2).
+    // The owner's old client still sends a pick, twice; both are accepted and ignored (SB1, D13).
     const first = await post(changePlan, {
       plan_id: catalog.creator.public_id,
       keep_channel_account_ids: ids.slice(3),
@@ -253,10 +254,11 @@ describe('Flow: a move down at the period end (R58)', () => {
       keep_channel_account_ids: ids.slice(0, 3),
     });
     expect(changed.statusCode, changed.body).toBe(200);
-    expect(
-      (changed.json() as { data: { scheduled_change: { keep_channel_account_ids: string[] } } })
-        .data.scheduled_change.keep_channel_account_ids,
-    ).toEqual(ids.slice(0, 3));
+    const scheduledChange = (
+      changed.json() as { data: { scheduled_change: Record<string, unknown> } }
+    ).data.scheduled_change;
+    expect(scheduledChange).toMatchObject({ plan_id: catalog.creator.public_id });
+    expect(scheduledChange).not.toHaveProperty('keep_channel_account_ids');
 
     // Until the period end nothing changes: every account sends, no plan change is handed over.
     expect(await planStops()).toEqual([null, null, null, null, null, null]);
@@ -267,38 +269,34 @@ describe('Flow: a move down at the period end (R58)', () => {
       status: 'active',
       priceId: 'price_creator_monthly',
     });
+    // The job keeps its old field one release, always null (IS9).
     expect(handedTasks).toEqual([
       expect.objectContaining({
         jobName: 'plan-change',
         organizationPublicId: team.organization.public_id,
-        taskInput: { change: 'moved_down', keptChannelAccountPublicIds: ids.slice(0, 3) },
+        taskInput: { change: 'moved_down', keptChannelAccountPublicIds: null },
       }),
     ]);
-    await expect(runHandedPlanChange('moved_down')).resolves.toMatchObject({ movedCount: 3 });
-    expect(await planStops()).toEqual([
-      null,
-      null,
-      null,
-      'plan_downgrade',
-      'plan_downgrade',
-      'plan_downgrade',
-    ]);
+    // A move down holds no account: all six keep sending.
+    await expect(runHandedPlanChange('moved_down')).resolves.toMatchObject({ movedCount: 0 });
+    expect(await planStops()).toEqual([null, null, null, null, null, null]);
     const lanes = await operatorQuery<{ state: string }[]>`
       SELECT state FROM app.instagram_send_lanes WHERE channel_account_id = ${accounts[5]!.channel_account_id}`;
-    expect(lanes.every((lane) => lane.state === 'stopped')).toBe(true);
+    expect(lanes.length).toBeGreaterThan(0);
+    expect(lanes.map((lane) => lane.state)).not.toContain('stopped');
 
-    // Moving up again clears every plan_downgrade at once (AC-23.10).
+    // Moving up again has no account to clear.
     handedTasks.length = 0;
     const up = await post(changePlan, { plan_id: catalog.studio.public_id });
     expect(up.statusCode, up.body).toBe(200);
     await expect(runHandedPlanChange('upgraded')).resolves.toMatchObject({
-      movedCount: 3,
-      wokenCount: 3,
+      movedCount: 0,
+      wokenCount: 0,
     });
     expect(await planStops()).toEqual([null, null, null, null, null, null]);
   });
 
-  it('with no choice the oldest-connected accounts stay (AC-23.2)', async () => {
+  it('with no pick every account stays too (AC-23.2, change-flowdm-no-limits CA3)', async () => {
     const { subscriptionId } = await subscribeWithAccounts(catalog.studio.public_id, 5);
     const moved = await post(`/billing/subscriptions/${subscriptionId}/change-plan`, {
       plan_id: catalog.creator.public_id,
@@ -310,12 +308,13 @@ describe('Flow: a move down at the period end (R58)', () => {
       priceId: 'price_creator_monthly',
     });
     await runHandedPlanChange('moved_down');
-    expect(await planStops()).toEqual([null, null, null, 'plan_downgrade', 'plan_downgrade']);
+    expect(await planStops()).toEqual([null, null, null, null, null]);
   });
 
-  it('Creator → Free: one account kept, broadcasts kept (change-plan-gates P13), the read failed, nothing deleted, one notice — and the month over the old Free 1,000 stops nothing (AC-23.5–AC-23.8, change-flowdm-no-limits IS1)', async () => {
+  it('Creator → Free: every account stays (a pick ignored), broadcasts kept (change-plan-gates P13), the read failed, nothing deleted, one notice — and the month over the old Free 1,000 stops nothing (AC-23.5–AC-23.8, change-flowdm-no-limits IS1, SB1, CA3)', async () => {
     const { subscriptionId, accounts } = await subscribeWithAccounts(catalog.creator.public_id, 2);
-    const [older, kept] = accounts as [TestAccount, TestAccount];
+    // `kept` is the account the automations run on; the pick names it and is ignored (SB1).
+    const [, kept] = accounts as [TestAccount, TestAccount];
     const steps = (extra: object) => ({
       hello: {
         on: true,
@@ -412,9 +411,8 @@ describe('Flow: a move down at the period end (R58)', () => {
     });
     const result = await runHandedPlanChange('moved_down');
 
-    // One account kept; the month count holds nothing on it (IS1).
-    expect(await planStops()).toEqual(['plan_downgrade', null]);
-    expect(older.public_id).not.toBe(kept.public_id);
+    // No account held (CA3); the month count holds nothing either (IS1).
+    expect(await planStops()).toEqual([null, null]);
     expect(result).toMatchObject({
       cancelledBroadcastCount: 0,
       failedBackfillCount: 1,
@@ -436,7 +434,7 @@ describe('Flow: a move down at the period end (R58)', () => {
     const reads = await operatorQuery<{ status: string; fail_reason: string | null }[]>`
       SELECT status, fail_reason FROM app.automation_backfills WHERE automation_id = ${guide.id}`;
     expect(reads).toEqual([{ status: 'failed', fail_reason: 'plan_feature_off' }]);
-    // … and the opening DM it already queued still goes (still waiting on the kept account).
+    // … and the opening DM it already queued still goes (still waiting on its account).
     const [queuedNow] = await operatorQuery<{ status: string }[]>`
       SELECT status FROM app.instagram_outgoing_messages WHERE public_id = ${queued.public_id}`;
     expect(queuedNow?.status).toBe('waiting');

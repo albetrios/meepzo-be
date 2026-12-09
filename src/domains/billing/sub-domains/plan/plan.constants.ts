@@ -70,5 +70,9 @@ export type PlanSwitchKey = (typeof PLAN_SWITCH_KEYS)[number];
  */
 export const PLAN_FEATURE_SWITCH_DEFAULT = false;
 
-/** The highest `channel_accounts_max` a plan row may carry (routes-final BL12). */
+/**
+ * The highest `channel_accounts_max` a plan row may carry (routes-final BL12) — it bounds only the
+ * write shape (`planFeaturesWriteSchema`) until release 2 strips the key: no read answers the key
+ * and no override sets it (change-flowdm-no-limits PL3, PLC4).
+ */
 export const PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT = 100;

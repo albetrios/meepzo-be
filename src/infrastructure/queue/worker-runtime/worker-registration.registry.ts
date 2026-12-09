@@ -200,13 +200,12 @@ export type WorkerQueueRegistrationDefinition = {
 };
 
 /**
- * The send claim's plan check (change-plan-gates JG2, P12): every message a job sends or starts
- * meets the account's plan stop (`channel_accounts_max`) at the claim — the job itself reads no plan.
- * The month is counted, never limited (change-flowdm-no-limits IS11).
+ * The send claim's plan declaration (change-plan-gates JG2, P12; change-flowdm-no-limits IS11):
+ * open — sending has no plan limit. The month is counted, never limited, and no plan caps the
+ * accounts; every message a job sends or starts still meets the account's plan stop at the claim
+ * (`plan_ended` while read-only) — the job itself reads no plan.
  */
-const SEND_CLAIM_PLAN_GATE: PlanGateDeclaration = {
-  gates: ['limit:channel_accounts_max'],
-};
+const SEND_CLAIM_PLAN_GATE: PlanGateDeclaration = { open: PLAN_GATE_OPEN_REASON.SENDING };
 
 /**
  * Default retention/cron worker: Postgres-bound, single concurrency, maintenance criticality,

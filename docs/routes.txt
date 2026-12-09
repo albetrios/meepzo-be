@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 253
+  Total routes: 252
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 106
+  Routes: 105
 ================================================================================
 
   — Sub Domains —
@@ -67,7 +67,6 @@ Legend:
   GET    /api/v1/app/social/channel-accounts                      200  -    team  PERM: channel-account:read
   GET    /api/v1/app/social/channel-accounts/:channel_account_id  200  -    team  PERM: channel-account:read
   DELETE /api/v1/app/social/channel-accounts/:channel_account_id  204  -    team  PERM: channel-account:manage
-  POST   /api/v1/app/social/channel-accounts/:channel_account_id/activate  200  req  team  PERM: channel-account:manage
   GET    /api/v1/app/social/channel-accounts/:channel_account_id/capabilities  200  -    team  PERM: channel-account:read
   POST   /api/v1/app/social/channel-accounts/:channel_account_id/pause  200  -    team  PERM: channel-account:manage
   POST   /api/v1/app/social/channel-accounts/:channel_account_id/resume  200  -    team  PERM: channel-account:manage
@@ -344,16 +343,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 253
+  Total routes    : 252
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 158
+  Perm-guarded    : 157
   Token-guarded   : 5
-  Team-only (O)   : 114
+  Team-only (O)   : 113
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (37) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (36) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -371,7 +370,6 @@ Legend:
     POST /api/v1/app/saved-replies
     POST /api/v1/app/segments
     POST /api/v1/app/segments/audience-count
-    POST /api/v1/app/social/channel-accounts/:channel_account_id/activate
     POST /api/v1/app/social/channel-connections/:channel_connection_id/accounts
     POST /api/v1/app/social/channel-connections/:provider/callback
     POST /api/v1/app/social/instagram/accounts/:channel_account_id/comments/:instagram_comment_id/replies

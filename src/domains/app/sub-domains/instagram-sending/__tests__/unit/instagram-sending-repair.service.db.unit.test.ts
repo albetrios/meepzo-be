@@ -476,7 +476,7 @@ describe('InstagramSendingRepairService (database)', () => {
       }),
   );
 
-  it('expires a waiting opening DM 7 days minus 30 minutes after its comment, expired behind a stored plan_limit (change-flowdm-no-limits IS7), plan_downgrade behind a move down, never twice (WC-15, AC-17.13)', async () => {
+  it('expires a waiting opening DM 7 days minus 30 minutes after its comment, expired also behind a stored plan_limit or plan_downgrade (change-flowdm-no-limits IS7), never twice (WC-15, AC-17.13)', async () => {
     const old = new Date(Date.now() - 7 * DAY);
     const opening = await insertInstagramOutgoingMessage({
       run,
@@ -533,7 +533,8 @@ describe('InstagramSendingRepairService (database)', () => {
       reason: 'expired',
     });
 
-    // Behind a move down's stop: its own reason `plan_downgrade` (P265).
+    // Behind a `plan_downgrade` left from before the deploy: plain `expired` too — the account cap is
+    // gone, so `plan_downgrade` is never written as a reason (change-flowdm-no-limits IS7).
     await operatorQuery`
       UPDATE app.channel_accounts SET plan_stop_reason = 'plan_downgrade', plan_stopped_at = now()
       WHERE id = ${account.channel_account_id}`;
@@ -559,7 +560,7 @@ describe('InstagramSendingRepairService (database)', () => {
     expect((await service.expireWaitingMessages(context())).done).toBe(1);
     expect(await messageOf(behindDowngrade.public_id)).toMatchObject({
       status: 'expired',
-      reason: 'plan_downgrade',
+      reason: 'expired',
     });
   });
 

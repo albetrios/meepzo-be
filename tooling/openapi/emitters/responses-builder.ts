@@ -100,12 +100,12 @@ const errorResponseSchema = {
         limit: {
           type: 'integer',
           description:
-            "The plan's limit a limit refusal hit — `plan_account_limit` (`channel_accounts_max`), `seat_limit_reached` (seats). Absent otherwise.",
+            "The plan's limit a limit refusal hit — `seat_limit_reached` (seats). Absent otherwise.",
         },
         used: {
           type: 'integer',
           description:
-            'How much of `limit` the organization uses before this write — beside `limit` on `plan_account_limit` and `seat_limit_reached`. Absent otherwise.',
+            'How much of `limit` the organization uses before this write — beside `limit` on `seat_limit_reached`. Absent otherwise.',
         },
         grace_ends_at: {
           type: ['string', 'null'],
@@ -116,7 +116,7 @@ const errorResponseSchema = {
         upgrade_required: {
           type: 'boolean',
           description:
-            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `plan_account_limit`, `seat_limit_reached`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature` / `limit`. Absent otherwise.',
+            '`true` when a plan change is what lifts the refusal (`plan_lacks_feature`, `seat_limit_reached`, `organization_read_only`); pick the plan from `GET /billing/plans` by `feature` / `limit`. Absent otherwise.',
         },
         missing_permissions: {
           type: 'array',
@@ -128,16 +128,6 @@ const errorResponseSchema = {
           type: 'string',
           description:
             'The business portfolio a reconnect expected — on `channel_connection_business_mismatch` (feat-meta-connect-flow CN3). Absent otherwise.',
-        },
-        plan_room: {
-          type: 'object',
-          properties: {
-            accounts_max: { type: 'integer' },
-            accounts_used: { type: 'integer' },
-            accounts_free: { type: 'integer' },
-          },
-          description:
-            "The plan's room for channel accounts — beside `limit` / `used` on `plan_account_limit` (feat-meta-connect-flow CN6). Absent otherwise.",
         },
         permission: {
           type: 'string',

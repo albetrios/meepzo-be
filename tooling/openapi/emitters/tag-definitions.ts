@@ -37,9 +37,9 @@ export function buildTagDefinitions(
     Webhook: 'Webhook endpoint management and delivery history',
     Upload: 'Pre-signed URL generation for file uploads',
     'Channel connection':
-      "The organization's provider logins — Meta's Unified Login for a business portfolio: start, finish, reconnect, pick its Instagram accounts under the plan's limit, list, read and disconnect the business, and Meta's deauthorize and data-deletion callbacks",
+      "The organization's provider logins — Meta's Unified Login for a business portfolio: start, finish, reconnect, pick any number of its Instagram accounts, list, read and disconnect the business, and Meta's deauthorize and data-deletion callbacks",
     'Channel account':
-      "The organization's connected accounts, whatever their channel (Instagram now): list, read, disconnect one, pause and resume its sending, and choose which accounts are active within the plan",
+      "The organization's connected accounts, whatever their channel (Instagram now): list, read, disconnect one, and pause and resume its sending",
     'Instagram account':
       "The organization's connected Instagram professional accounts — change their settings, and browse their posts and stories",
     'Instagram sending':

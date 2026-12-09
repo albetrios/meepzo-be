@@ -37,19 +37,19 @@ interface SubscriptionRow {
   /** BL5: the scheduled plan's public id (joined), `null` with no scheduled change. */
   scheduled_plan_public_id?: string | null;
   scheduled_change_at?: RowTimestamp | null;
-  /** BL6: the `cha_…` ids kept active after the move down. */
-  downgrade_keep?: string[] | null;
   created_at: RowTimestamp;
   updated_at: RowTimestamp;
 }
 
-/** The move down waiting for the period end (8.B.6), or `null`. */
+/**
+ * The move down waiting for the period end (8.B.6), or `null`. No kept accounts: a move down keeps
+ * every account (change-flowdm-no-limits SB1), so `keep_channel_account_ids` left the answer.
+ */
 function serializeScheduledChange(row: SubscriptionRow) {
   if (!(row.scheduled_plan_public_id && row.scheduled_change_at)) return null;
   return {
     plan_id: row.scheduled_plan_public_id,
     change_at: toIsoString(row.scheduled_change_at),
-    keep_channel_account_ids: row.downgrade_keep ?? [],
   };
 }
 

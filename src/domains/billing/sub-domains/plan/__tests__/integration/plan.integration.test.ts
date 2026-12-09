@@ -93,13 +93,16 @@ describe('Plan Sub-Domain — Integration', () => {
       expect(response.statusCode).toBe(200);
       const plans = (response.json() as { data: Array<Record<string, unknown>> }).data;
       expect(plans.map((plan) => plan.name)).toEqual(['Free', 'Creator', 'Studio']);
-      // As the plan read answers them: no month limit, audit_log off (change-flowdm-no-limits PL3, PL4).
+      // As the plan read answers them: no limit, audit_log off (change-flowdm-no-limits PL3, PL4).
       expect(plans.map((plan) => plan.features)).toEqual(
         [FREE_PLAN_FEATURES, CREATOR_PLAN_FEATURES, STUDIO_PLAN_FEATURES].map(
           (features) => parsePlanFeaturesWithDefaults(features).features,
         ),
       );
-      for (const plan of plans) expect(plan.features).not.toHaveProperty('message_month_limit');
+      for (const plan of plans) {
+        expect(plan.features).not.toHaveProperty('message_month_limit');
+        expect(plan.features).not.toHaveProperty('channel_accounts_max');
+      }
       expect(
         plans.map((plan) => [plan.price_monthly, plan.price_yearly, plan.price_yearly_per_month]),
       ).toEqual([

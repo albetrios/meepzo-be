@@ -42,8 +42,9 @@ export interface PlanStateSnapshot {
 
 /**
  * Payload of {@link SUBSCRIPTION_EVENT.PLAN_STATE_CHANGED} (BL8): the organization, why, the previous
- * and current state, the current typed features (so the app turns off exactly the switches the new
- * plan lacks, P83) and — on `moved_down` / `trial_ended` — the channel accounts the owner kept.
+ * and current state and the current typed features (so the app turns off exactly the switches the
+ * new plan lacks, P83). No kept channel accounts (change-flowdm-no-limits SB1, SW3): there is no
+ * account cap, so every account takes the organization's plan.
  */
 export interface PlanStateChangedPayload {
   organizationPublicId: string;
@@ -52,8 +53,6 @@ export interface PlanStateChangedPayload {
   current: PlanStateSnapshot;
   /** The current plan's typed features; `null` when the catalog has no Free plan. */
   features: PlanFeatures | null;
-  /** `cha_…` ids kept active (`moved_down` / `trial_ended`); `null` otherwise or when none was picked. */
-  kept_channel_account_public_ids: string[] | null;
   /**
    * What makes this change once (WC-59, ROUTE row R52): the plan-state check's findings name it — the
    * period end of a grace that ended, the subscription of a switched-off plan row — so the app's

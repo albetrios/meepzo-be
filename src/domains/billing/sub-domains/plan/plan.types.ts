@@ -20,17 +20,18 @@ const channelAccountsMaxSchema = z.number().int().min(1).max(PLAN_CHANNEL_ACCOUN
 
 /**
  * The typed `billing.plans.features` as every plan read sees it (routes-final BL12, P83;
- * change-flowdm-no-limits PL3, PL4): priority support, one on / off switch per key of
- * `PLAN_SWITCH_KEYS`, and the old `channel_accounts_max` when the row still carries it.
+ * change-flowdm-no-limits PL3, PL4): priority support and one on / off switch per key of
+ * `PLAN_SWITCH_KEYS` — no limit.
  *
  * @remarks
  * `.strict()` at both levels: an unknown key or a missing channel switch is a loud error, never a
  * silent default (the read fills every switch a row lacks with its default before this parse —
- * `parsePlanFeaturesWithDefaults`). The two limit keys are **optional** (change-flowdm-no-limits PL3,
- * D12): release 2 strips them from the stored rows while release-1 code still runs, so the read must
- * accept a row without them; each limit leaves this read once its last reader is gone.
- * `message_month_limit` is gone already (PLC3): a row that still carries it is checked as before and
- * the key is dropped from the parsed features, so no answer and no reader sees it. The core
+ * `parsePlanFeaturesWithDefaults`). The two old limit keys are **optional** (change-flowdm-no-limits
+ * PL3, D12): release 2 strips them from the stored rows while release-1 code still runs, so the read
+ * must accept a row without them. Both have left the read with their last reader
+ * (`message_month_limit` in PLC3, `channel_accounts_max` in PLC4): a row that still carries one is
+ * checked as before and the key is dropped from the parsed features, so no answer and no reader sees
+ * it. The core
  * switches (`audit_log`) are optional in the type too, because no release-1 row, seed or test plan
  * carries them (PL4): the plan read always fills them, and every reader treats a missing one as the
  * switch default, off. Writes use {@link planFeaturesWriteSchema}.
@@ -43,14 +44,21 @@ export const planFeaturesSchema = z
     feature_switches: z.object({ ...featureSwitchShape, ...optionalCoreSwitchShape }).strict(),
   })
   .strict()
-  .transform(({ message_month_limit: _retiredMessageMonthLimit, ...features }) => features);
+  .transform(
+    ({
+      message_month_limit: _retiredMessageMonthLimit,
+      channel_accounts_max: _retiredChannelAccountsMax,
+      ...features
+    }) => features,
+  );
 
 /** A plan's typed features as read — the output of {@link planFeaturesSchema}. */
 export type PlanFeatures = z.infer<typeof planFeaturesSchema>;
 
 /**
  * A plan's features as a stored row may carry them — the input of {@link planFeaturesSchema}: the
- * read's shape plus the stored `message_month_limit` it drops (change-flowdm-no-limits PL3). The
+ * read's shape plus the stored `message_month_limit` and `channel_accounts_max` it drops
+ * (change-flowdm-no-limits PL3). The
  * type of the `billing.plans.features` column; a row is only ever used after the plan read parses it.
  */
 export type PlanFeaturesStored = z.input<typeof planFeaturesSchema>;
@@ -61,8 +69,9 @@ export type PlanFeaturesStored = z.input<typeof planFeaturesSchema>;
  *
  * @remarks
  * Until release 2, `chk_plans_features` requires `message_month_limit` and `channel_accounts_max` in
- * every stored row, so the reference seed and the test plan factory write them (nothing reads them
- * once the limits are gone). No release-1 row writes a core switch: the code running before release 1
+ * every stored row, so the reference seed and the test plan factory write them — nothing reads them
+ * (change-flowdm-no-limits PLC3, PLC4); `PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT` bounds only this write
+ * shape. No release-1 row writes a core switch: the code running before release 1
  * reads `feature_switches` strictly and would refuse it. Parsed by the seed before every insert.
  */
 export const planFeaturesWriteSchema = z

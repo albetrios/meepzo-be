@@ -185,7 +185,7 @@ import { InstagramAccountMessageAccessService } from '@/domains/app/sub-domains/
  * Services exposed by the app domain container (mounted on `app.appDomain`): the channel connection
  * sub-domain — the connection service (routes 1–5, 40, 42 of feat-instagram-dm-sending § 1), the
  * token service (the one token path, MC9) and the usage service (Meta's usage per connection, MC19)
- * — the channel account sub-domain (routes 6–11, the one feature check, ROUTE row R5) — the
+ * — the channel account sub-domain (routes 6–10, the one feature check, ROUTE row R5) — the
  * Instagram account sub-domain — the account service (the guarded status change, the webhook
  * subscription steps), the settings
  * service (route 3), the media service (the post and story pickers, routes 5–6, and the stored
@@ -207,7 +207,7 @@ import { InstagramAccountMessageAccessService } from '@/domains/app/sub-domains/
  * The connection's token service is exposed for the Instagram workers that call Meta with an
  * account's connection token; the connection's token check and the account jobs read it through
  * the worker token repository (MC9). The connection reaches accounts through its account port — the channel
- * account service (`ChannelAccountService`, ROUTE row R5), which also serves routes 6–11 and the one
+ * account service (`ChannelAccountService`, ROUTE row R5), which also serves routes 6–10 and the one
  * feature check the go-live, settings, broadcasts and the engine call (CA11). The worker process builds
  * this container too (`createDomainContainers` → `appDomain`), for the account jobs' guarded status
  * change (IA9) and for Instagram webhook event processing (WH12–WH14), which drives the
@@ -1434,7 +1434,7 @@ function createAccountAndConnectionServices({
     settingsChannelAccountPort: createSettingsChannelAccountPort(() => channelAccountService),
     settingsLanePort: sending.instagramSendLaneService,
   });
-  // The channel account (1B, R5): routes 6–11, the feature check, the connection's account port —
+  // The channel account (1B, R5): routes 6–10, the feature check, the connection's account port —
   // lanes through 6 (R18), the plan stop `plan_ended` (R24) — the month stops no account
   // (change-flowdm-no-limits CA1).
   const channelAccountService = new ChannelAccountService(

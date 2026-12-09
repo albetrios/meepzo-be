@@ -80,13 +80,10 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
   it('names the plan as the source of every key the plan row carries', () => {
     const snapshot = buildEntitlementSnapshot({ planAccess: planAccess() });
     expect(snapshot.values.broadcasts).toEqual({ value: true, source: 'plan' });
-    expect(snapshot.values.channel_accounts_max).toEqual({
-      value: CREATOR_PLAN_FEATURES.channel_accounts_max,
-      source: 'plan',
-    });
     expect(snapshot.values.seats).toEqual({ value: 5, source: 'plan' });
-    // No month limit is read, though the stored row still carries one (change-flowdm-no-limits EN1).
+    // No plan limit is read, though the stored row still carries both (change-flowdm-no-limits EN1).
     expect(snapshot.values).not.toHaveProperty('message_month_limit');
+    expect(snapshot.values).not.toHaveProperty('channel_accounts_max');
     expect(snapshot).toMatchObject({
       state: 'active',
       graceEndsAt: null,
@@ -101,13 +98,11 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
       { key: 'email_ask', value: true, expiresAt: null },
       { key: 'mark_seen', value: true, expiresAt: new Date(NOW.getTime() + HOUR) },
       { key: 'audit_log', value: true, expiresAt: null },
-      { key: 'channel_accounts_max', value: 4, expiresAt: null },
     ]);
     const snapshot = buildEntitlementSnapshot({ planAccess: access });
     expect(snapshot.values.email_ask).toEqual({ value: true, source: 'override' });
     expect(snapshot.values.mark_seen).toEqual({ value: true, source: 'override' });
     expect(snapshot.values.audit_log).toEqual({ value: true, source: 'override' });
-    expect(snapshot.values.channel_accounts_max).toEqual({ value: 4, source: 'override' });
     expect(snapshot.values.phone_ask).toEqual({ value: false, source: 'plan' });
   });
 
@@ -143,7 +138,7 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
     }
   });
 
-  it('a features object without a switch or a limit reads the switch off and the limit null (change-flowdm-no-limits PL3)', () => {
+  it('a features object without a switch or a limit reads the switch off (change-flowdm-no-limits PL3)', () => {
     const { audit_log: _auditLog, ...creatorSwitches } = CREATOR_PLAN_FEATURES.feature_switches;
     const snapshot = buildEntitlementSnapshot({
       planAccess: planAccess({
@@ -154,8 +149,6 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
       }),
     });
     expect(snapshot.values.audit_log.value).toBe(false);
-    expect(snapshot.values.channel_accounts_max.value).toBeNull();
-    expect(limit({ snapshot, key: 'channel_accounts_max' })).toBeNull();
     expect(can({ snapshot, key: 'audit_log' })).toBe(false);
   });
 
@@ -166,16 +159,11 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
         { key: 'email_ask', value: true, expiresAt: expired },
         { key: 'mark_seen', value: true, expiresAt: expired },
         { key: 'audit_log', value: true, expiresAt: expired },
-        { key: 'channel_accounts_max', value: 9, expiresAt: expired },
       ]),
     });
     expect(snapshot.values.email_ask).toEqual({ value: false, source: 'plan' });
     expect(snapshot.values.mark_seen).toEqual({ value: false, source: 'default' });
     expect(snapshot.values.audit_log).toEqual({ value: false, source: 'default' });
-    expect(snapshot.values.channel_accounts_max).toEqual({
-      value: FREE_PLAN_FEATURES.channel_accounts_max,
-      source: 'plan',
-    });
   });
 
   it('with no plan in the catalog every key reads its registry default', () => {
@@ -190,7 +178,6 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
     for (const key of PLAN_SWITCH_KEYS) {
       expect(snapshot.values[key]).toEqual({ value: false, source: 'default' });
     }
-    expect(snapshot.values.channel_accounts_max).toEqual({ value: null, source: 'default' });
     expect(snapshot.values.seats).toEqual({ value: null, source: 'default' });
   });
 
@@ -201,12 +188,7 @@ describe('buildEntitlementSnapshot — merge order override → plan → default
 
   it('entitlementSources names every registry key in registry order', () => {
     const sources = entitlementSources(buildEntitlementSnapshot({ planAccess: resolveOnFree([]) }));
-    expect(Object.keys(sources)).toEqual([
-      ...PLAN_FEATURE_KEYS,
-      'audit_log',
-      'channel_accounts_max',
-      'seats',
-    ]);
+    expect(Object.keys(sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log', 'seats']);
     expect(sources.mark_seen).toBe('default');
     expect(sources.audit_log).toBe('default');
     expect(sources.seats).toBe('plan');
@@ -231,9 +213,6 @@ describe('can and limit (EN3)', () => {
 
   it('limit answers the ceiling, null for unlimited', () => {
     const snapshot = buildEntitlementSnapshot({ planAccess: planAccess({ seatLimit: null }) });
-    expect(limit({ snapshot, key: 'channel_accounts_max' })).toBe(
-      CREATOR_PLAN_FEATURES.channel_accounts_max,
-    );
     expect(limit({ snapshot, key: 'seats' })).toBeNull();
     expect(
       limit({ snapshot: buildEntitlementSnapshot({ planAccess: planAccess() }), key: 'seats' }),

@@ -46,8 +46,8 @@ export type CreateSubscriptionInput = z.infer<typeof CreateSubscriptionDto>;
 
 /**
  * Zod schema for `POST /api/v1/billing/subscriptions/:subscription_id/change-plan` — the target plan's
- * `public_id` and, on a move down, the channel accounts to keep active after the period end
- * (`keep_channel_account_ids`: 0–10 `cha_…` ids, no repeats — routes-final § 8.B BL6, BL15).
+ * `public_id`. `keep_channel_account_ids` (0–10 `cha_…` ids, no repeats) keeps today's shape check but
+ * is accepted and ignored: a move down keeps every account (change-flowdm-no-limits SB1, D13).
  */
 export const ChangePlanDto = z
   .object({

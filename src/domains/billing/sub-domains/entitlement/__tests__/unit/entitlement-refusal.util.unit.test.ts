@@ -15,8 +15,8 @@ function body(error: ForbiddenError | ConflictError) {
 
 /**
  * The one plan refusal builder (change-plan-gates EN5, ENC4, P7): each reason answers exactly the
- * body the code answers today, no plan id (P7). The month refusal left with the DM month limit
- * (change-flowdm-no-limits EN6).
+ * body the code answers today, no plan id (P7). The month refusal left with the DM month limit, the
+ * account refusal `plan_account_limit` with the account cap (change-flowdm-no-limits EN6).
  */
 describe('buildPlanRefusal (EN5)', () => {
   it('organization_read_only: 403 with grace_ends_at and upgrade_required', () => {
@@ -49,32 +49,6 @@ describe('buildPlanRefusal (EN5)', () => {
     });
   });
 
-  it('plan_account_limit: 409 with limit, used, upgrade_required and the plan room', () => {
-    const error = buildPlanRefusal({ reason: 'plan_account_limit', limit: 3, used: 3 });
-    expect(error).toBeInstanceOf(ConflictError);
-    expect(body(error)).toEqual({
-      statusCode: 409,
-      messageKey: 'errors:planAccountLimit',
-      messageParams: undefined,
-      reason: 'plan_account_limit',
-      fields: {
-        limit: 3,
-        used: 3,
-        upgrade_required: true,
-        plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0 },
-      },
-    });
-  });
-
-  it('plan_account_limit: the plan room never shows negative free room', () => {
-    const error = buildPlanRefusal({ reason: 'plan_account_limit', limit: 1, used: 3 });
-    expect(body(error).fields?.plan_room).toEqual({
-      accounts_max: 1,
-      accounts_used: 3,
-      accounts_free: 0,
-    });
-  });
-
   it('seat_limit_reached: 409 with the seat numbers in the message and the fields', () => {
     const error = buildPlanRefusal({ reason: 'seat_limit_reached', limit: 5, used: 5 });
     expect(error).toBeInstanceOf(ConflictError);
@@ -91,7 +65,6 @@ describe('buildPlanRefusal (EN5)', () => {
     const refusals = [
       buildPlanRefusal({ reason: 'organization_read_only', graceEndsAt: null }),
       buildPlanRefusal({ reason: 'plan_lacks_feature', feature: 'segments' }),
-      buildPlanRefusal({ reason: 'plan_account_limit', limit: 1, used: 1 }),
       buildPlanRefusal({ reason: 'seat_limit_reached', limit: 1, used: 1 }),
     ];
     for (const refusal of refusals) {

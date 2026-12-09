@@ -120,7 +120,6 @@ describe('Billing entitlement overrides (P270)', () => {
       active_organization: {
         plan_access: {
           features: {
-            channel_accounts_max: number;
             feature_switches: Record<string, boolean>;
           };
         };
@@ -132,11 +131,13 @@ describe('Billing entitlement overrides (P270)', () => {
     return getOperatorDatabase().select().from(audit_outbox).where(eq(audit_outbox.action, action));
   }
 
-  it('turns a feature on and a limit up over Free, in the one plan read, and lists them', async () => {
-    // A switch Free keeps off (only the three Creator-only ones since change-flowdm-no-limits PL1).
+  it('turns two features on over Free, in the one plan read, and lists them', async () => {
+    // Switches Free keeps off (only the three Creator-only ones since change-flowdm-no-limits PL1).
     const before = await planFeatures();
     expect(before.feature_switches.email_ask).toBe(false);
-    expect(before.channel_accounts_max).toBe(1);
+    expect(before.feature_switches.phone_ask).toBe(false);
+    // No account cap in the plan read (change-flowdm-no-limits PL3, PLC4).
+    expect(before).not.toHaveProperty('channel_accounts_max');
 
     const feature = await setOverride({ key: 'email_ask', value: true });
     expect(feature.statusCode, feature.body).toBe(200);
@@ -149,38 +150,36 @@ describe('Billing entitlement overrides (P270)', () => {
       reason: 'Support deal',
     });
     expect(dataOf<OverrideBody>(feature).id).toMatch(/^ovr_[a-z0-9]{21}$/);
-    const limit = await setOverride({
-      key: 'channel_accounts_max',
-      value: 3,
+    const second = await setOverride({
+      key: 'phone_ask',
+      value: true,
       expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    expect(limit.statusCode, limit.body).toBe(200);
+    expect(second.statusCode, second.body).toBe(200);
 
     const after = await planFeatures();
     expect(after.feature_switches.email_ask).toBe(true);
-    expect(after.channel_accounts_max).toBe(3);
+    expect(after.feature_switches.phone_ask).toBe(true);
     // Every other switch stays the plan's.
     expect(after.feature_switches.segments).toBe(before.feature_switches.segments);
 
     const listed = dataOf<OverrideBody[]>(await listOverrides());
-    expect(listed.map((override) => override.key)).toEqual(['channel_accounts_max', 'email_ask']);
+    expect(listed.map((override) => override.key)).toEqual(['email_ask', 'phone_ask']);
     // Both raised the features: the app is told as for an upgrade (BL8).
     expect(events.map((event) => event.change)).toEqual(['upgraded', 'upgraded']);
   });
 
-  it('replaces the live override of a key in place and lowers with moved_down', async () => {
-    const first = dataOf<OverrideBody>(
-      await setOverride({ key: 'channel_accounts_max', value: 5 }),
-    );
-    const second = await setOverride({ key: 'channel_accounts_max', value: 2, reason: 'Lowered' });
+  it('replaces the live override of a key in place and turns it off with moved_down', async () => {
+    const first = dataOf<OverrideBody>(await setOverride({ key: 'email_ask', value: true }));
+    const second = await setOverride({ key: 'email_ask', value: false, reason: 'Turned off' });
     expect(second.statusCode, second.body).toBe(200);
     expect(dataOf<OverrideBody>(second)).toMatchObject({
       id: first.id,
-      value: 2,
-      reason: 'Lowered',
+      value: false,
+      reason: 'Turned off',
     });
     expect(dataOf<OverrideBody[]>(await listOverrides())).toHaveLength(1);
-    expect((await planFeatures()).channel_accounts_max).toBe(2);
+    expect((await planFeatures()).feature_switches.email_ask).toBe(false);
     expect(events.map((event) => event.change)).toEqual(['upgraded', 'moved_down']);
   });
 
@@ -259,12 +258,12 @@ describe('Billing entitlement overrides (P270)', () => {
     });
   });
 
-  it('refuses a value of the wrong type, out of bounds or a past end with 400', async () => {
+  it('refuses a value that is not a boolean or a past end with 400 (change-flowdm-no-limits EN5)', async () => {
     for (const body of [
       { key: 'broadcasts', value: 3 },
-      { key: 'channel_accounts_max', value: true },
-      { key: 'channel_accounts_max', value: 0 },
-      { key: 'channel_accounts_max', value: 101 },
+      { key: 'broadcasts', value: 0 },
+      { key: 'broadcasts', value: 'true' },
+      { key: 'audit_log', value: 1 },
     ]) {
       const response = await setOverride(body);
       expect(response.statusCode, JSON.stringify(body)).toBe(400);
@@ -280,12 +279,34 @@ describe('Billing entitlement overrides (P270)', () => {
     expect(dataOf<OverrideBody[]>(await listOverrides())).toEqual([]);
   });
 
-  it('refuses the retired key message_month_limit with 400 on key, like any unknown key (change-flowdm-no-limits EN1, EN3)', async () => {
-    const response = await setOverride({ key: 'message_month_limit', value: 50_000 });
-    expect(response.statusCode, response.body).toBe(400);
-    const { error } = response.json() as { error: { errors?: { field: string }[] } };
-    expect(error.errors?.map((item) => item.field)).toContain('body.key');
+  it('refuses the retired keys message_month_limit and channel_accounts_max with 400 on key, like any unknown key (change-flowdm-no-limits EN1, EN3, EN5)', async () => {
+    for (const body of [
+      { key: 'message_month_limit', value: 50_000 },
+      { key: 'channel_accounts_max', value: 3 },
+      { key: 'channel_accounts_max', value: true },
+    ]) {
+      const response = await setOverride(body);
+      expect(response.statusCode, response.body).toBe(400);
+      const { error } = response.json() as { error: { errors?: { field: string }[] } };
+      expect(error.errors?.map((item) => item.field)).toContain('body.key');
+    }
     expect(dataOf<OverrideBody[]>(await listOverrides())).toEqual([]);
+  });
+
+  it('skips a live channel_accounts_max row the previous release wrote: the plan read still answers (change-flowdm-no-limits EN4)', async () => {
+    await getOperatorDatabase()
+      .insert(organization_entitlement_overrides)
+      .values({
+        public_id: generatePublicId('organizationEntitlementOverride'),
+        organization_id: team.organization.id,
+        key: 'channel_accounts_max',
+        value: 5,
+        expires_at: null,
+        reason: 'Written during the rollout',
+      });
+    const features = await planFeatures();
+    expect(features).not.toHaveProperty('channel_accounts_max');
+    expect(features.feature_switches.email_ask).toBe(false);
   });
 
   it('answers 404 for an unknown organization', async () => {

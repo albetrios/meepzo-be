@@ -223,13 +223,14 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
         previous: { state: 'active', plan_public_id: creator.public_id },
         current: { state: 'active', plan_public_id: free.public_id },
         features: parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES).features,
-        kept_channel_account_public_ids: null,
         change_key: null,
       },
     ]);
+    // change-flowdm-no-limits SW3: the event carries no kept accounts.
+    expect(planStateEvents[0]).not.toHaveProperty('kept_channel_account_public_ids');
   });
 
-  it('a scheduled move to Free ends at the period end on a local Free row with the kept accounts (BL22 case 2)', async () => {
+  it('a scheduled move to Free ends at the period end on a local Free row with no kept accounts (BL22 case 2, SW3)', async () => {
     const { free, creator } = await catalog();
     const periodEnd = new Date(Date.now() - 60_000);
     const { organization, providerSubscriptionId } = await organizationWithRow({
@@ -240,6 +241,7 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
         cancel_at_period_end: true,
         scheduled_plan_id: free.id,
         scheduled_change_at: periodEnd,
+        // A pick the previous release stored before change-flowdm-no-limits: never read any more.
         downgrade_keep: ['cha_keptaccount00000000000'],
       },
     });
@@ -264,11 +266,11 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
       change: 'moved_down',
       previous: { state: 'active', plan_public_id: creator.public_id },
       current: { state: 'active', plan_public_id: free.public_id },
-      kept_channel_account_public_ids: ['cha_keptaccount00000000000'],
     });
+    expect(planStateEvents[0]).not.toHaveProperty('kept_channel_account_public_ids');
   });
 
-  it("a paid schedule flip follows Stripe's price, clears the schedule and says moved_down with the kept accounts (BL22 case 3)", async () => {
+  it("a paid schedule flip follows Stripe's price, clears the schedule and says moved_down with no kept accounts (BL22 case 3, SW3)", async () => {
     const { creator, studio } = await catalog();
     const nextPeriodEnd = new Date(Date.now() + 30 * DAY);
     const { organization, providerSubscriptionId, subscriptionId } = await organizationWithRow({
@@ -278,6 +280,7 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
       extra: {
         scheduled_plan_id: creator.id,
         scheduled_change_at: new Date(Date.now() - 60_000),
+        // A pick the previous release stored: the flip still clears it, the event never carries it.
         downgrade_keep: ['cha_firstkept000000000000', 'cha_secondkept00000000000'],
       },
     });
@@ -310,9 +313,9 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
         previous: { state: 'active', plan_public_id: studio.public_id },
         current: { state: 'active', plan_public_id: creator.public_id },
         features: parsePlanFeaturesWithDefaults(CREATOR_PLAN_FEATURES).features,
-        kept_channel_account_public_ids: ['cha_firstkept000000000000', 'cha_secondkept00000000000'],
       }),
     ]);
+    expect(planStateEvents[0]).not.toHaveProperty('kept_channel_account_public_ids');
   });
 
   it('a cancelled paid plan ends at its period end with no grace and no Free row — plan_ended, read only (BL22 case 4, AC-11.9)', async () => {
@@ -343,8 +346,8 @@ describe('Stripe webhook — the plan-state cases (R26)', () => {
       change: 'plan_ended',
       previous: { state: 'active', plan_public_id: creator.public_id },
       current: { state: 'read_only' },
-      kept_channel_account_public_ids: null,
     });
+    expect(planStateEvents[0]).not.toHaveProperty('kept_channel_account_public_ids');
   });
 
   it('a plan state Stripe moved writes one billing.plan_state.changed audit row naming Stripe and its event; the event again writes none (plan-gating item 12)', async () => {

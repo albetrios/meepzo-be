@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { responseBodyContainsSecretFields } from '@/shared/utils/idempotency/idempotency-fingerprint.util.js';
 import {
-  serializeChannelAccountPlanRoom,
   serializeChannelConnection,
   serializeMetaAd,
   serializeMetaAdAccount,
@@ -96,18 +95,7 @@ describe('serializeChannelConnection', () => {
   });
 });
 
-describe('serializeChannelAccountPlanRoom', () => {
-  it('answers the free room, never below zero', () => {
-    expect(serializeChannelAccountPlanRoom({ accounts_max: 3, accounts_used: 1 })).toEqual({
-      accounts_max: 3,
-      accounts_used: 1,
-      accounts_free: 2,
-    });
-    expect(
-      serializeChannelAccountPlanRoom({ accounts_max: 1, accounts_used: 2 }).accounts_free,
-    ).toBe(0);
-  });
-
+describe('serializeMetaAdAccount and serializeMetaAd', () => {
   it("shapes the ad picker's ad account and ad (1.6) key for key", () => {
     expect(serializeMetaAdAccount({ adAccountId: '42', name: 'Shop', accountStatus: 1 })).toEqual({
       ad_account_id: '42',

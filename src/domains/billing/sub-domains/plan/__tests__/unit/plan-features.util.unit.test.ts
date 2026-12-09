@@ -7,13 +7,16 @@ import {
   FREE_PLAN_FEATURES,
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 
-/** Creator's stored features without the month limit the plan read drops (PL3). */
-const { message_month_limit: _storedMonthLimit, ...CREATOR_FEATURES_AS_READ } =
-  CREATOR_PLAN_FEATURES;
+/** Creator's stored features without the two limits the plan read drops (PL3, PLC3, PLC4). */
+const {
+  message_month_limit: _storedMonthLimit,
+  channel_accounts_max: _storedAccountsMax,
+  ...CREATOR_FEATURES_AS_READ
+} = CREATOR_PLAN_FEATURES;
 
 /** The plan's switch default on a plan row's read (change-plan-gates EN2, P19, P36). */
 describe('parsePlanFeaturesWithDefaults (P19)', () => {
-  it('parses a row that carries every switch, audit_log included, as stored but the month limit, nothing defaulted (change-flowdm-no-limits PL3, PL4)', () => {
+  it('parses a row that carries every switch, audit_log included, as stored but the two limits, nothing defaulted (change-flowdm-no-limits PL3, PL4)', () => {
     const everySwitch = {
       ...CREATOR_PLAN_FEATURES,
       feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, audit_log: true },

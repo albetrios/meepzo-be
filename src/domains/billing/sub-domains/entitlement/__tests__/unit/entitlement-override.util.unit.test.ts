@@ -22,22 +22,23 @@ const EARLIER = new Date('2026-11-25T12:00:00.000Z');
 
 /** The merge of per-organization overrides over the plan (plan-gating close, P270, BL12). */
 describe('entitlement overrides (P270)', () => {
-  it('lays a feature switch and a limit over the plan, leaving the rest', () => {
+  it('lays feature switches over the plan, leaving the rest', () => {
     const { features, active } = applyEntitlementOverrides({
       features: FREE_PLAN_FEATURES,
       overrides: [
         // A switch Free keeps off (only the three Creator-only ones, change-flowdm-no-limits PL1).
         { key: 'email_ask', value: true, expiresAt: null },
-        { key: 'channel_accounts_max', value: 4, expiresAt: LATER },
+        { key: 'phone_ask', value: true, expiresAt: LATER },
       ],
       now: NOW,
     });
     expect(features?.feature_switches.email_ask).toBe(true);
-    expect(features?.channel_accounts_max).toBe(4);
-    // The merge is parsed by the plan read, which drops the retired limit (change-flowdm-no-limits PL3).
+    expect(features?.feature_switches.phone_ask).toBe(true);
+    // The merge is parsed by the plan read, which drops both retired limits (change-flowdm-no-limits PL3).
     expect(features).not.toHaveProperty('message_month_limit');
+    expect(features).not.toHaveProperty('channel_accounts_max');
     expect(features?.feature_switches.segments).toBe(FREE_PLAN_FEATURES.feature_switches.segments);
-    expect(active.map((override) => override.key)).toEqual(['email_ask', 'channel_accounts_max']);
+    expect(active.map((override) => override.key)).toEqual(['email_ask', 'phone_ask']);
     // The plan's own object is never changed.
     expect(FREE_PLAN_FEATURES.feature_switches.email_ask).toBe(false);
   });
@@ -52,17 +53,14 @@ describe('entitlement overrides (P270)', () => {
     expect(FREE_PLAN_FEATURES.feature_switches.audit_log).toBeUndefined();
   });
 
-  it('can turn a plan feature off and a limit down', () => {
+  it('can turn a plan feature off', () => {
     const { features } = applyEntitlementOverrides({
       features: CREATOR_PLAN_FEATURES,
-      overrides: [
-        { key: 'broadcasts', value: false, expiresAt: null },
-        { key: 'channel_accounts_max', value: 1, expiresAt: null },
-      ],
+      overrides: [{ key: 'broadcasts', value: false, expiresAt: null }],
       now: NOW,
     });
     expect(features?.feature_switches.broadcasts).toBe(false);
-    expect(features?.channel_accounts_max).toBe(1);
+    expect(features?.feature_switches.segments).toBe(true);
   });
 
   it('skips an expired override (an end at or before now)', () => {
@@ -88,15 +86,15 @@ describe('entitlement overrides (P270)', () => {
     expect(result.active).toHaveLength(1);
   });
 
-  it('parses stored rows strictly: an unknown key or a wrong type throws (BL12)', () => {
+  it('parses stored rows strictly: an unknown key or a value that is not a boolean throws (BL12, change-flowdm-no-limits EN5)', () => {
     expect(
       parseEntitlementOverrides([
         { key: 'broadcasts', value: true, expires_at: null },
-        { key: 'channel_accounts_max', value: 3, expires_at: '2026-12-01T00:00:00+00:00' },
+        { key: 'email_ask', value: false, expires_at: '2026-12-01T00:00:00+00:00' },
       ]),
     ).toEqual([
       { key: 'broadcasts', value: true, expiresAt: null },
-      { key: 'channel_accounts_max', value: 3, expiresAt: new Date('2026-12-01T00:00:00.000Z') },
+      { key: 'email_ask', value: false, expiresAt: new Date('2026-12-01T00:00:00.000Z') },
     ]);
     expect(() =>
       parseEntitlementOverrides([{ key: 'has_priority_support', value: true, expires_at: null }]),
@@ -105,7 +103,7 @@ describe('entitlement overrides (P270)', () => {
       parseEntitlementOverrides([{ key: 'broadcasts', value: 1, expires_at: null }]),
     ).toThrow();
     expect(() =>
-      parseEntitlementOverrides([{ key: 'channel_accounts_max', value: 0, expires_at: null }]),
+      parseEntitlementOverrides([{ key: 'broadcasts', value: 'true', expires_at: null }]),
     ).toThrow();
   });
 
@@ -118,17 +116,22 @@ describe('entitlement overrides (P270)', () => {
     ).toThrow();
   });
 
-  it('skips a row with the retired key message_month_limit and logs its key, keeping the rest (change-flowdm-no-limits EN1, EN4)', () => {
+  it('skips a row with a retired key (message_month_limit, channel_accounts_max) and logs its key, keeping the rest (change-flowdm-no-limits EN1, EN4)', () => {
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     expect(
       parseEntitlementOverrides([
         { key: 'message_month_limit', value: 5000, expires_at: null },
+        { key: 'channel_accounts_max', value: 3, expires_at: '2026-12-01T00:00:00+00:00' },
         { key: 'broadcasts', value: true, expires_at: null },
       ]),
     ).toEqual([{ key: 'broadcasts', value: true, expiresAt: null }]);
-    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenCalledWith(
       { key: 'message_month_limit' },
+      'entitlement override with a retired key skipped',
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      { key: 'channel_accounts_max' },
       'entitlement override with a retired key skipped',
     );
   });
@@ -144,7 +147,7 @@ describe('entitlement overrides (P270)', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('names the plan change: moved_down when a switch goes off or a limit down, else upgraded', () => {
+  it('names the plan change: moved_down when a switch goes off, else upgraded', () => {
     const raised = applyEntitlementOverrides({
       features: FREE_PLAN_FEATURES,
       overrides: [{ key: 'email_ask', value: true, expiresAt: null }],
@@ -156,10 +159,6 @@ describe('entitlement overrides (P270)', () => {
     expect(entitlementOverridePlanChange({ previous: raised, current: FREE_PLAN_FEATURES })).toBe(
       'moved_down',
     );
-    const lowered = { ...CREATOR_PLAN_FEATURES, channel_accounts_max: 1 };
-    expect(
-      entitlementOverridePlanChange({ previous: CREATOR_PLAN_FEATURES, current: lowered }),
-    ).toBe('moved_down');
     expect(
       entitlementOverridePlanChange({ previous: FREE_PLAN_FEATURES, current: FREE_PLAN_FEATURES }),
     ).toBeNull();
@@ -182,19 +181,23 @@ describe('entitlement overrides (P270)', () => {
     ).toBe('moved_down');
   });
 
-  it('a limit present before and missing after reads as unlimited, never moved_down (change-flowdm-no-limits EN3)', () => {
+  it('never compares a limit: a stored limit lowered, gained or lost alone never reads moved_down (change-flowdm-no-limits EN1, EN5)', () => {
     const {
       message_month_limit: _messageMonthLimit,
       channel_accounts_max: _channelAccountsMax,
       ...withoutLimits
-    } = FREE_PLAN_FEATURES;
+    } = CREATOR_PLAN_FEATURES;
     const unlimited: PlanFeatures = withoutLimits;
+    const lowered = { ...CREATOR_PLAN_FEATURES, channel_accounts_max: 1 };
     expect(
-      entitlementOverridePlanChange({ previous: FREE_PLAN_FEATURES, current: unlimited }),
+      entitlementOverridePlanChange({ previous: CREATOR_PLAN_FEATURES, current: lowered }),
     ).toBe('upgraded');
     expect(
-      entitlementOverridePlanChange({ previous: unlimited, current: FREE_PLAN_FEATURES }),
-    ).toBe('moved_down');
+      entitlementOverridePlanChange({ previous: CREATOR_PLAN_FEATURES, current: unlimited }),
+    ).toBe('upgraded');
+    expect(
+      entitlementOverridePlanChange({ previous: unlimited, current: CREATOR_PLAN_FEATURES }),
+    ).toBe('upgraded');
   });
 
   it('resolvePlanAccess merges after the plan state: a lapsed paid plan reads Free plus the override', () => {

@@ -21,7 +21,7 @@ export function planRoutes(service: PlanService): FastifyPluginAsync {
         schema: {
           summary: 'List available plans',
           description:
-            'Returns the active plans, cheapest first, with prices (the yearly price also per month) and typed features: the connected-account limit, priority support and one on / off switch per feature. No authentication required.',
+            'Returns the active plans, cheapest first, with prices (the yearly price also per month) and typed features: priority support and one on / off switch per feature. No authentication required.',
           tags: ['Plan'],
         },
       },

@@ -30,8 +30,6 @@ export interface ChannelAccountSummaryOutput {
   channel_connection_id: string;
   is_paused: boolean;
   is_suspended: boolean;
-  /** `false` while the account is "not in your plan" (`plan_downgrade`, D57). */
-  is_in_plan: boolean;
   is_automation_enabled: boolean;
   /** Paused, suspended, plan-stopped or a lane stop holds it. */
   has_sending_stop: boolean;
@@ -81,7 +79,7 @@ export interface ChannelAccountCapabilitiesOutput {
   blockers: ChannelAccountBlockerOutput[];
 }
 
-/** The Channel account object of routes 7, 9–11 (routes-final § 1B.6). */
+/** The Channel account object of routes 7, 9 and 10 (routes-final § 1B.6). */
 export interface ChannelAccountOutput {
   id: string;
   channel: ChannelAccountChannel;
@@ -92,7 +90,6 @@ export interface ChannelAccountOutput {
   is_paused: boolean;
   paused_at: string | null;
   is_suspended: boolean;
-  is_in_plan: boolean;
   plan_stop_reason: ChannelAccountPlanStopReason | null;
   plan_stopped_at: string | null;
   active_stop: ChannelAccountActiveStopOutput | null;
@@ -114,7 +111,8 @@ export interface ChannelAccountPortScope {
 }
 
 /**
- * The lane steps of routes 8–11 and of the account's break (routes-final § 1B CA4, CA5, CA7–CA9) —
+ * The lane steps of routes 8–10, of the plan change and of the account's break (routes-final § 1B
+ * CA4, CA5, CA7–CA9) —
  * the port of sub-domain 6's lane service over `app.instagram_send_lanes`
  * (`InstagramSendLaneService`, ROUTE row R18), which the app container passes as the channel account
  * service's ninth constructor argument.
@@ -132,9 +130,8 @@ export interface ChannelAccountLanePort {
     },
   ): Promise<void>;
   /**
-   * After commit: each lane with no error stop gets one turn again (route 10's resume, route 11's
-   * activated account, route 12's limit change); a plan stop the account no longer holds is ended in
-   * the history.
+   * After commit: each lane with no error stop gets one turn again (route 10's resume, route 12's
+   * limit change); a plan stop the account no longer holds is ended in the history.
    */
   wakeLanes(options: ChannelAccountPortScope & { channelAccountId: number }): Promise<void>;
   /** The stop holding most of the account's lanes, or `null`, in the caller's unit (1B.6). */
@@ -156,10 +153,10 @@ export interface ChannelAccountLanePort {
 }
 
 /**
- * Which organization-wide plan stop an activated account takes instead of `plan_downgrade` (CA9):
- * `plan_ended` while the organization's plan ended (sub-domain 8, ROUTE row R24), else `null` —
- * `ChannelAccountPlanStopService` answers it; the month's DM count stops no account
- * (change-flowdm-no-limits CA1).
+ * The organization-wide plan stop every live account takes (CA3, CA9): `plan_ended` while the
+ * organization's plan ended (sub-domain 8, ROUTE row R24), else `null` —
+ * `ChannelAccountPlanStopService` answers it; the month's DM count and the account count stop no
+ * account (change-flowdm-no-limits CA1, CA3).
  */
 export interface ChannelAccountPlanStopPort {
   /**
@@ -191,7 +188,7 @@ export interface ChannelFeatureProblem {
   reason: ChannelFeatureRefusalReason;
 }
 
-/** What routes 8–11 did, for the controller's audit entry (CA10, AC-2.11). */
+/** What routes 8–10 did, for the controller's audit entry (CA10, AC-2.11). */
 export interface ChannelAccountChange {
   channelAccountPublicId: string;
   /** The changed field's value before the write. */
@@ -253,17 +250,13 @@ export interface ChannelAutomationPartProblem {
 }
 
 /**
- * What the plan change (WC-37, WC-38 — ROUTE row R52) asks of the organization's accounts: the
- * accounts the owner kept on a move down, and whether accounts "not in your plan" may come back (a
- * move up). The plan's account limit is read by the service (billing's plan read).
+ * What the plan change (WC-37, WC-38 — ROUTE row R52) asks of the organization's accounts: their
+ * plan stops put in line with the plan now. No pick of who stays — every plan connects any number
+ * of accounts (change-flowdm-no-limits CA3).
  */
 export interface ChannelAccountPlanStopsInput {
   /** The organization's job scope. */
   scope: OrganizationPrincipalDatabaseScope;
-  /** `cha_…` ids kept on a move down or a trial end (BL6) — `null` keeps the oldest connected. */
-  keptChannelAccountPublicIds: readonly string[] | null;
-  /** `true` on a move up (upgraded, resumed, trial started): `plan_downgrade` accounts fill the limit. */
-  mayActivate: boolean;
 }
 
 /** One account whose plan stop the plan change moved — its keys and the stop before and after. */

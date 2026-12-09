@@ -51,9 +51,10 @@ type TestAccount = Awaited<ReturnType<typeof insertInstagramAccount>>;
 /**
  * feat-instagram-dm-sending ROUTE row R52 — the plan change and the month wake (routes-final § 8
  * BL6, BL8, § 1B CA3, § 6 SN8, SNC7; WC-37, WC-38): the accounts' plan stops against real Postgres
- * and the app's real services, in the organization's job scope — a move down stops the accounts
- * over the new limit (the kept, else the oldest, stay) and turns off exactly the switches it lacks
- * (AC-9.11, AC-8.7); a move up clears `plan_downgrade` (AC-11.6) and no `plan_limit` is ever
+ * and the app's real services, in the organization's job scope — a move down holds no account (no
+ * plan caps the accounts, change-flowdm-no-limits CA3; an old job's kept accounts are ignored, IS9)
+ * and turns off exactly the switches it lacks (AC-9.11, AC-8.7); an account still held by
+ * `plan_downgrade` from before the deploy is released (AC-11.6) and no `plan_limit` is ever
  * re-derived — the month is counted, never limited (change-flowdm-no-limits IS6); a plan that ended
  * stops every account (AC-11.8, AC-11.9) and picking a plan wakes them (AC-11.10); the month wake
  * drains a held `plan_limit` any day of the month (release 1, change-flowdm-no-limits IS6).
@@ -159,28 +160,31 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     return row;
   }
 
-  it('a move down to Free keeps the oldest account and stops the others with plan_downgrade; a repeat changes nothing', async () => {
+  it('a move down to Free holds no account — three accounts stay live with no stop; a repeat changes nothing (change-flowdm-no-limits CA3)', async () => {
     const result = await run({ change: 'moved_down' });
 
-    expect(result).toMatchObject({ movedCount: 2, wokenCount: 0 });
-    expect(await stops()).toEqual([null, 'plan_downgrade', 'plan_downgrade']);
-    const history = await readStopRows(accounts[1]?.channel_account_id ?? 0);
-    expect(history).toEqual([
-      expect.objectContaining({ lane: 'all', reason: 'plan_downgrade', ended_at: null }),
-    ]);
+    expect(result).toMatchObject({ movedCount: 0, wokenCount: 0 });
+    expect(await stops()).toEqual([null, null, null]);
+    expect(await readStopRows(accounts[1]?.channel_account_id ?? 0)).toEqual([]);
     await expect(run({ change: 'moved_down' })).resolves.toMatchObject({ movedCount: 0 });
   });
 
-  it('a move down keeps the account the owner picked, not the oldest (BL6)', async () => {
-    await run({
+  it('an old job carrying kept accounts is accepted and ignored: the move down still holds no account (change-flowdm-no-limits IS9)', async () => {
+    const result = await run({
       change: 'moved_down',
       keptChannelAccountPublicIds: [accounts[2]?.public_id ?? ''],
     });
-    expect(await stops()).toEqual(['plan_downgrade', 'plan_downgrade', null]);
+    expect(result).toMatchObject({ movedCount: 0 });
+    expect(await stops()).toEqual([null, null, null]);
   });
 
-  it('a move up clears every plan_downgrade up to the new limit and wakes those accounts (AC-11.6)', async () => {
-    await run({ change: 'moved_down' });
+  it('a move up releases the accounts still held by plan_downgrade from before the deploy, ends their stop rows and wakes them (AC-11.6, change-flowdm-no-limits CA3)', async () => {
+    for (const account of [accounts[1], accounts[2]] as TestAccount[]) {
+      await setStop(account, 'plan_downgrade');
+      await operatorQuery`
+        INSERT INTO app.instagram_send_stops (organization_id, channel_account_id, lane, reason)
+        VALUES (${team.organization.id}, ${account.channel_account_id}, 'all', 'plan_downgrade')`;
+    }
     await subscribe(studio.id);
 
     const result = await run({ change: 'upgraded' });
@@ -190,6 +194,7 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     const history = await readStopRows(accounts[1]?.channel_account_id ?? 0);
     expect(history[0]).toMatchObject({ reason: 'plan_downgrade' });
     expect(history[0]?.ended_at).not.toBeNull();
+    await expect(run({ change: 'upgraded' })).resolves.toMatchObject({ movedCount: 0 });
   });
 
   it('a move up ends a held plan_limit whatever the month count — no plan_limit is re-derived (change-flowdm-no-limits IS6)', async () => {
@@ -249,8 +254,8 @@ describe('Instagram plan change (R52, WC-37, WC-38)', () => {
     expect(due.map((row) => row.organizationPublicId)).toEqual([team.organization.public_id]);
 
     await run({ change: 'backup' });
-    // Free never ends: the organization is on Free, one account in its plan.
-    expect(await stops()).toEqual([null, 'plan_downgrade', 'plan_downgrade']);
+    // Free never ends, and no plan holds an account over a count (change-flowdm-no-limits CA3).
+    expect(await stops()).toEqual([null, null, null]);
   });
 
   it('a held `plan_limit` ends at the next wake run, any day of the month, and the lanes wake (change-flowdm-no-limits IS6)', async () => {

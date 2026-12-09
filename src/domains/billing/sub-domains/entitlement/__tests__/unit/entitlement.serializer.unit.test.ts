@@ -87,20 +87,23 @@ describe('serializeEntitlements', () => {
     graceEndsAt: new Date('2026-12-10T00:00:00.000Z'),
     trialEndsAt: null,
     plan: { publicId: 'pln_creator', name: 'Creator' },
-    features: { ...CREATOR_READ.features, channel_accounts_max: 7 },
+    features: {
+      ...CREATOR_READ.features,
+      feature_switches: { ...CREATOR_READ.features.feature_switches, broadcasts: false },
+    },
     seatLimit: null,
     defaultedKeys: CREATOR_READ.defaultedKeys,
     overrides: [
       {
-        key: 'channel_accounts_max' as const,
-        value: 7,
+        key: 'broadcasts' as const,
+        value: false,
         expiresAt: new Date('2026-12-31T00:00:00.000Z'),
       },
     ],
     isPlanChoiceRequired: false,
   };
 
-  it('answers the limits from the merged features, the usage, the dates and the overrides — the DMs as a count, no limit (change-flowdm-no-limits EN7, D9)', () => {
+  it('answers the merged features, the usage, the dates and the overrides — the DMs and the channel accounts as a count, no limit (change-flowdm-no-limits EN7, D9)', () => {
     expect(
       serializeEntitlements({
         snapshot: buildEntitlementSnapshot({ planAccess }),
@@ -117,23 +120,25 @@ describe('serializeEntitlements', () => {
       features: planAccess.features,
       limits: {
         direct_messages: { used: 120, resets_on: '2026-12-01' },
-        channel_accounts: { used: 2, limit: 7 },
+        channel_accounts: { used: 2 },
         seats: { used: 4, limit: null },
       },
       trial_ends_at: null,
       grace_ends_at: '2026-12-10T00:00:00.000Z',
       is_plan_choice_required: false,
-      overrides: [{ key: 'channel_accounts_max', expires_at: '2026-12-31T00:00:00.000Z' }],
+      overrides: [{ key: 'broadcasts', expires_at: '2026-12-31T00:00:00.000Z' }],
       sources: {
         ...Object.fromEntries(PLAN_FEATURE_KEYS.map((key) => [key, 'plan'])),
+        broadcasts: 'override',
         audit_log: 'default',
-        channel_accounts_max: 'override',
         seats: 'plan',
       },
     });
-    // The stored Creator row still carries message_month_limit; the plan read drops it (PL3).
+    // The stored Creator row still carries both limits; the plan read drops them (PL3, PLC3, PLC4).
     expect(CREATOR_PLAN_FEATURES).toHaveProperty('message_month_limit');
+    expect(CREATOR_PLAN_FEATURES).toHaveProperty('channel_accounts_max');
     expect(planAccess.features).not.toHaveProperty('message_month_limit');
+    expect(planAccess.features).not.toHaveProperty('channel_accounts_max');
   });
 
   it('reports audit_log off from its default, in registry order after the channel switches (change-flowdm-no-limits EN2)', () => {
@@ -148,12 +153,7 @@ describe('serializeEntitlements', () => {
     });
     expect(output.features?.feature_switches.audit_log).toBe(false);
     expect(CREATOR_READ.defaultedKeys).toEqual(['audit_log']);
-    expect(Object.keys(output.sources)).toEqual([
-      ...PLAN_FEATURE_KEYS,
-      'audit_log',
-      'channel_accounts_max',
-      'seats',
-    ]);
+    expect(Object.keys(output.sources)).toEqual([...PLAN_FEATURE_KEYS, 'audit_log', 'seats']);
   });
 
   it("shapes Free's switches: only the three Creator-only ones off (change-flowdm-no-limits PL1)", () => {
@@ -197,11 +197,10 @@ describe('serializeEntitlements', () => {
     });
   });
 
-  it('reports no limit for a limit the plan row no longer carries (change-flowdm-no-limits PL3)', () => {
-    const { channel_accounts_max: _channelAccountsMax, ...withoutLimits } = CREATOR_READ.features;
+  it('answers the channel accounts used only, never a limit — there is no account cap (change-flowdm-no-limits EN7)', () => {
     const output = serializeEntitlements({
       snapshot: buildEntitlementSnapshot({
-        planAccess: { ...planAccess, features: withoutLimits, overrides: [] },
+        planAccess: { ...planAccess, features: CREATOR_READ.features, overrides: [] },
       }),
       usage: {
         directMessagesUsed: 5,
@@ -211,7 +210,10 @@ describe('serializeEntitlements', () => {
       seats_used: 1,
     });
     expect(output.limits.direct_messages).toEqual({ used: 5, resets_on: '2026-12-01' });
-    expect(output.limits.channel_accounts).toEqual({ used: 2, limit: null });
+    expect(output.limits.channel_accounts).toEqual({ used: 2 });
+    expect(output.limits.channel_accounts).not.toHaveProperty('limit');
+    expect(output.features).not.toHaveProperty('channel_accounts_max');
+    expect(output.sources).not.toHaveProperty('channel_accounts_max');
   });
 
   it('has no limits without a plan in the catalog', () => {
@@ -228,7 +230,7 @@ describe('serializeEntitlements', () => {
     });
     expect(output.plan).toBeNull();
     expect(output.limits.direct_messages).toEqual({ used: 0, resets_on: '2026-12-01' });
-    expect(output.limits.channel_accounts.limit).toBeNull();
+    expect(output.limits.channel_accounts).toEqual({ used: 0 });
     expect(new Set(Object.values(output.sources))).toEqual(new Set(['default']));
   });
 });

@@ -21,15 +21,15 @@ import {
 
 /**
  * `billing.organization_entitlement_overrides` — one organization's exception to its plan (plan-gating
- * close, P270): a feature switch turned on or off, or a limit raised or lowered, optionally until
- * `expires_at`, set by a global admin with a `reason`.
+ * close, P270): a feature switch turned on or off, optionally until `expires_at`, set by a global
+ * admin with a `reason`. (A plan limit was overridable too until change-flowdm-no-limits EN5.)
  *
  * @remarks
  * - **Keys:** `key` ∈ `ENTITLEMENT_OVERRIDE_STORED_KEYS` (`chk_…_key` — a fixed list that keeps a
  *   retired limit key until release 2, change-flowdm-no-limits EN3; the keys an admin may set are
- *   `ENTITLEMENT_OVERRIDE_KEYS`); `value` a JSON boolean (a feature
- *   switch) or a JSON number (a limit) — the exact type per key is the validator's and the merge's
- *   (`entitlement-override.util.ts`). At most one live (not deleted) row per organization and key
+ *   `ENTITLEMENT_OVERRIDE_KEYS`); `value` a JSON boolean (every settable key is a switch,
+ *   change-flowdm-no-limits EN5) — `chk_…_value` still allows a JSON number (a retired limit's row)
+ *   until release 2; the validator and the merge (`entitlement-override.util.ts`) take booleans only. At most one live (not deleted) row per organization and key
  *   (`idx_…_organization_key_live`); a set replaces it in place.
  * - **Merge:** read in the plan entitlement's one query (`SubscriptionRepository.findPlanAccessSubject`,
  *   BL2) and laid over the plan's features while `expires_at` is null or in the future.

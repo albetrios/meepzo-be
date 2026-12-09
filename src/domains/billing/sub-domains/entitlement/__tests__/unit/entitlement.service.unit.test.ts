@@ -50,10 +50,16 @@ function planAccess(values: Partial<PlanAccess> = {}): PlanAccess {
   };
 }
 
-/** Creator's features with `channel_accounts_max` overridden. */
-function withChannelAccounts(channelAccountsMax: number): PlanAccess {
+/**
+ * Creator's features with the `broadcasts` switch set — every override is a switch
+ * (change-flowdm-no-limits EN5).
+ */
+function withBroadcasts(isOn: boolean): PlanAccess {
   return planAccess({
-    features: { ...CREATOR_PLAN_FEATURES, channel_accounts_max: channelAccountsMax },
+    features: {
+      ...CREATOR_PLAN_FEATURES,
+      feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, broadcasts: isOn },
+    },
   });
 }
 
@@ -64,8 +70,8 @@ function overrideRow(
     id: 7,
     public_id: OVERRIDE_PUBLIC_ID,
     organization_id: ORGANIZATION_ID,
-    key: 'channel_accounts_max',
-    value: 5,
+    key: 'broadcasts',
+    value: true,
     expires_at: null,
     reason: 'Support deal',
     created_by_user_id: ADMIN_USER_ID,
@@ -113,8 +119,8 @@ function setup() {
 
 const setInput = {
   organization_id: ORGANIZATION_PUBLIC_ID,
-  key: 'channel_accounts_max' as const,
-  value: 7,
+  key: 'broadcasts' as const,
+  value: true,
   reason: 'Support deal',
 };
 
@@ -134,11 +140,14 @@ describe('EntitlementService', () => {
           seatLimit: 5,
           features: {
             ...CREATOR_PLAN_FEATURES,
-            channel_accounts_max: 9,
-            feature_switches: { ...CREATOR_PLAN_FEATURES.feature_switches, mark_seen: false },
+            feature_switches: {
+              ...CREATOR_PLAN_FEATURES.feature_switches,
+              mark_seen: false,
+              broadcasts: false,
+            },
           },
           defaultedKeys: ['mark_seen'],
-          overrides: [{ key: 'channel_accounts_max', value: 9, expiresAt: null }],
+          overrides: [{ key: 'broadcasts', value: false, expiresAt: null }],
         }),
       );
 
@@ -153,10 +162,12 @@ describe('EntitlementService', () => {
         trialEndsAt: null,
         plan: { publicId: 'pln_creator', name: 'Creator' },
       });
-      expect(snapshot.values.channel_accounts_max).toEqual({ value: 9, source: 'override' });
+      expect(snapshot.values.broadcasts).toEqual({ value: false, source: 'override' });
       expect(snapshot.values.mark_seen).toEqual({ value: false, source: 'default' });
-      expect(snapshot.values.broadcasts).toEqual({ value: true, source: 'plan' });
+      expect(snapshot.values.segments).toEqual({ value: true, source: 'plan' });
       expect(snapshot.values.seats).toEqual({ value: 5, source: 'plan' });
+      // No account cap is read (change-flowdm-no-limits EN1).
+      expect(snapshot.values).not.toHaveProperty('channel_accounts_max');
     });
   });
 
@@ -217,15 +228,16 @@ describe('EntitlementService', () => {
         plan: { id: 'pln_creator', name: 'Creator' },
         limits: {
           direct_messages: { used: 120, resets_on: '2026-12-01' },
-          channel_accounts: { used: 2, limit: CREATOR_PLAN_FEATURES.channel_accounts_max },
+          channel_accounts: { used: 2 },
           seats: { used: 4, limit: 5 },
         },
         grace_ends_at: '2026-12-10T00:00:00.000Z',
         overrides: [{ key: 'broadcasts', expires_at: null }],
         sources: { broadcasts: 'override', segments: 'plan', seats: 'plan' },
       });
-      // Sending has no month limit: the DMs answer their count only (change-flowdm-no-limits EN7).
+      // No month limit and no account cap: both answer their count only (change-flowdm-no-limits EN7).
       expect(entitlements.limits.direct_messages).not.toHaveProperty('limit');
+      expect(entitlements.limits.channel_accounts).toEqual({ used: 2 });
     });
 
     it('reads nothing used while the usage port is unwired, and logs it', async () => {
@@ -274,8 +286,8 @@ describe('EntitlementService', () => {
         overrideRow(),
         overrideRow({
           public_id: 'ovr_b1b2c3d4e5f6g7h8i9j0k',
-          key: 'broadcasts',
-          value: true,
+          key: 'segments',
+          value: false,
           expires_at: new Date('2020-01-01T00:00:00.000Z'),
         }),
       ]);
@@ -299,7 +311,7 @@ describe('EntitlementService', () => {
       expect(overrideRepository.listLive).toHaveBeenCalledExactlyOnceWith(ORGANIZATION_ID);
       expect(overrides).toMatchObject([
         { id: OVERRIDE_PUBLIC_ID, organization_id: ORGANIZATION_PUBLIC_ID, is_active: true },
-        { key: 'broadcasts', is_active: false, expires_at: '2020-01-01T00:00:00.000Z' },
+        { key: 'segments', is_active: false, expires_at: '2020-01-01T00:00:00.000Z' },
       ]);
     });
 
@@ -320,13 +332,13 @@ describe('EntitlementService', () => {
   });
 
   describe('setOverride', () => {
-    it('inserts a new key with the actor and announces an upgrade when a limit went up', async () => {
+    it('inserts a new key with the actor and announces an upgrade when a switch went on', async () => {
       const { service, overrideRepository, planAccessService } = setup();
-      const before = planAccess();
+      const before = withBroadcasts(false);
       planAccessService.getPlanAccess
         .mockResolvedValueOnce(before)
-        .mockResolvedValueOnce(withChannelAccounts(7));
-      overrideRepository.insert.mockResolvedValue(overrideRow({ value: 7 }));
+        .mockResolvedValueOnce(withBroadcasts(true));
+      overrideRepository.insert.mockResolvedValue(overrideRow({ value: true }));
 
       const change = await service.setOverride({
         input: { ...setInput, expires_at: '2027-01-01T00:00:00.000Z' },
@@ -335,13 +347,13 @@ describe('EntitlementService', () => {
 
       expect(overrideRepository.findLiveByKeyForUpdate).toHaveBeenCalledExactlyOnceWith({
         organizationId: ORGANIZATION_ID,
-        key: 'channel_accounts_max',
+        key: 'broadcasts',
       });
       expect(overrideRepository.insert).toHaveBeenCalledExactlyOnceWith({
         organizationId: ORGANIZATION_ID,
-        key: 'channel_accounts_max',
+        key: 'broadcasts',
         values: {
-          value: 7,
+          value: true,
           expiresAt: new Date('2027-01-01T00:00:00.000Z'),
           reason: 'Support deal',
           actorUserId: ADMIN_USER_ID,
@@ -357,34 +369,39 @@ describe('EntitlementService', () => {
       expect(change.override).toMatchObject({
         id: OVERRIDE_PUBLIC_ID,
         organization_id: ORGANIZATION_PUBLIC_ID,
-        value: 7,
+        value: true,
       });
     });
 
     it('updates the live override in place, keeps what it replaced and announces a move down', async () => {
       const { service, overrideRepository, planAccessService } = setup();
-      const existing = overrideRow({ value: 9 });
+      const existing = overrideRow({ value: true });
       overrideRepository.findLiveByKeyForUpdate.mockResolvedValue(existing);
-      overrideRepository.update.mockResolvedValue(overrideRow({ value: 2 }));
+      overrideRepository.update.mockResolvedValue(overrideRow({ value: false }));
       planAccessService.getPlanAccess
-        .mockResolvedValueOnce(withChannelAccounts(9))
-        .mockResolvedValueOnce(withChannelAccounts(2));
+        .mockResolvedValueOnce(withBroadcasts(true))
+        .mockResolvedValueOnce(withBroadcasts(false));
 
       const change = await service.setOverride({
-        input: { ...setInput, value: 2 },
+        input: { ...setInput, value: false },
         actorUserPublicId: ADMIN_USER_PUBLIC_ID,
       });
 
       expect(overrideRepository.update).toHaveBeenCalledExactlyOnceWith({
         id: existing.id,
-        values: { value: 2, expiresAt: null, reason: 'Support deal', actorUserId: ADMIN_USER_ID },
+        values: {
+          value: false,
+          expiresAt: null,
+          reason: 'Support deal',
+          actorUserId: ADMIN_USER_ID,
+        },
       });
       expect(overrideRepository.insert).not.toHaveBeenCalled();
       expect(planAccessService.emitPlanStateChanged).toHaveBeenCalledWith(
         expect.objectContaining({ change: 'moved_down' }),
       );
-      expect(change.override.value).toBe(2);
-      expect(change.previous).toMatchObject({ id: OVERRIDE_PUBLIC_ID, value: 9 });
+      expect(change.override.value).toBe(false);
+      expect(change.previous).toMatchObject({ id: OVERRIDE_PUBLIC_ID, value: true });
     });
 
     it('emits nothing when the features did not move', async () => {
@@ -442,12 +459,12 @@ describe('EntitlementService', () => {
       const { service, overrideRepository, planAccessService } = setup();
       const removedAt = new Date('2026-11-26T00:00:00.000Z');
       overrideRepository.softDeleteByPublicId.mockResolvedValue(
-        overrideRow({ value: 9, deleted_at: removedAt }),
+        overrideRow({ value: true, deleted_at: removedAt }),
       );
-      const before = withChannelAccounts(9);
+      const before = withBroadcasts(true);
       planAccessService.getPlanAccess
         .mockResolvedValueOnce(before)
-        .mockResolvedValueOnce(planAccess());
+        .mockResolvedValueOnce(withBroadcasts(false));
 
       const change = await service.removeOverride({
         entitlementOverridePublicId: OVERRIDE_PUBLIC_ID,
@@ -467,7 +484,11 @@ describe('EntitlementService', () => {
         change: 'moved_down',
         previous: before,
       });
-      expect(change.override).toMatchObject({ id: OVERRIDE_PUBLIC_ID, value: 9, is_active: false });
+      expect(change.override).toMatchObject({
+        id: OVERRIDE_PUBLIC_ID,
+        value: true,
+        is_active: false,
+      });
       expect(change.previous).toEqual(change.override);
     });
 

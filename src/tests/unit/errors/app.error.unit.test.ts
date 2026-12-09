@@ -46,16 +46,17 @@ describe('AppError', () => {
       upgrade_required: 'boolean',
       missing_permissions: 'string_list',
       expected_client_business_id: 'string',
-      plan_room: 'plan_room',
       permission: 'string',
       window_ends_at: 'timestamp_or_null',
       stop_reason: 'string',
     });
     expect([...APP_ERROR_FIELD_NAMES]).toEqual(Object.keys(APP_ERROR_FIELD_KINDS));
+    // change-flowdm-no-limits CC2: the account refusal's `plan_room` left with the account cap.
+    expect(APP_ERROR_FIELD_KINDS).not.toHaveProperty('plan_room');
   });
 
   it('P269: withFields carries the plan refusal fields', () => {
-    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit')
+    const error = new AppError('CONFLICT', 409, 'errors:seatLimitReached')
       .withFields({ limit: 3, used: 3 })
       .withFields({ upgrade_required: true, feature: 'broadcasts', grace_ends_at: null });
     expect(error.fields).toEqual({

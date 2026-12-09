@@ -113,7 +113,6 @@ const subscriptionRowWithPlanPublicId = {
   last_stripe_event_created_at: subscriptions.last_stripe_event_created_at,
   scheduled_plan_id: subscriptions.scheduled_plan_id,
   scheduled_change_at: subscriptions.scheduled_change_at,
-  downgrade_keep: subscriptions.downgrade_keep,
   /** The scheduled plan's public id (BL5), read through a sub-select — `null` with no scheduled change. */
   scheduled_plan_public_id: sql<
     string | null
@@ -833,7 +832,6 @@ export class SubscriptionRepository {
         billing_cycle: subscriptions.billing_cycle,
         trial_end: subscriptions.trial_end,
         scheduled_plan_id: subscriptions.scheduled_plan_id,
-        downgrade_keep: subscriptions.downgrade_keep,
       })
       .from(subscriptions)
       .where(eq(subscriptions.provider_subscription_id, provider_subscription_id))

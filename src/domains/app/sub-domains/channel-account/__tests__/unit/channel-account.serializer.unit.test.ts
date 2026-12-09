@@ -51,7 +51,6 @@ describe('serializeChannelAccountSummary (1B.6)', () => {
       channel_connection_id: 'chc_k7x9m2pqr4w8n1v3a1b2c',
       is_paused: false,
       is_suspended: false,
-      is_in_plan: true,
       is_automation_enabled: true,
       has_sending_stop: false,
       connected_at: CONNECTED_AT.toISOString(),
@@ -72,14 +71,15 @@ describe('serializeChannelAccountSummary (1B.6)', () => {
     });
   });
 
-  it('reads a plan_downgrade as "not in your plan" and any stop as a sending stop', () => {
+  it('reads any plan stop — a stored plan_downgrade too — as a sending stop, with no is_in_plan (change-flowdm-no-limits CA5)', () => {
     const output = serializeChannelAccountSummary({
       account: row({ plan_stop_reason: 'plan_downgrade', plan_stopped_at: CONNECTED_AT }),
       channel_connection_public_id: 'chc_x',
       profile_picture_url: null,
       has_lane_stop: false,
     });
-    expect(output).toMatchObject({ is_in_plan: false, has_sending_stop: true });
+    expect(output).toMatchObject({ has_sending_stop: true });
+    expect(output).not.toHaveProperty('is_in_plan');
   });
 });
 
@@ -119,11 +119,11 @@ describe('serializeChannelAccount (1B.6)', () => {
     expect(output).toMatchObject({
       is_paused: true,
       paused_at: CONNECTED_AT.toISOString(),
-      is_in_plan: true,
       plan_stop_reason: 'plan_limit',
       connected_by_user_id: 'usr_x',
     });
     expect(output).not.toHaveProperty('scopes');
     expect(output).not.toHaveProperty('access_expires_at');
+    expect(output).not.toHaveProperty('is_in_plan');
   });
 });

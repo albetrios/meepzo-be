@@ -46,7 +46,7 @@ iteration, not this one.
 | Item | Source | Result | Evidence |
 | --- | --- | --- | --- |
 | AC-19 Connecting accounts is never refused for a count on any plan (a Free organization can connect a second, fourth or eleventh account); no answer carries `plan_room` or `is_in_plan` | `intake-files/BRIEF.md:77`, `:19-20` | | |
-| AC-20 Changing plan takes no account picker: a request that sends `keep_channel_account_ids` (any value) gets the same result as one without it, for one release; the scheduled-change answer no longer carries the kept accounts | `intake-files/BRIEF.md:77`, `:20`; `plans/decisions.md` D13 | | |
+| AC-20 Changing plan takes no account picker: a request that sends `keep_channel_account_ids` (any well-formed value — a malformed one is still `400`, routes-final § 3.8) gets the same result as one without it, for one release; the scheduled-change answer no longer carries the kept accounts | `intake-files/BRIEF.md:77`, `:20`; `plans/decisions.md` D13 | | |
 | AC-21 A move down holds no account for a count (`plan_downgrade` is never written) and still turns off the features the new plan lacks, as today | `intake-files/BRIEF.md:20`; `plans/decisions.md` D21 | | |
 | AC-22 The "activate this held account" action is gone, from the API and from the route catalog | `plans/decisions.md` D13 | | |
 | AC-23 A plan change the old code queued with a list of accounts to keep still runs after the deploy and ignores the list | `plans/decisions.md` D12, D13 | | |

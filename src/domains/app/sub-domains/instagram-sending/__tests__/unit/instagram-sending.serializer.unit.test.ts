@@ -12,12 +12,13 @@ describe('serializeAppUsage', () => {
     (used) => {
       const usage = serializeAppUsage({
         month: { ...MONTH, used },
-        accounts: { used: 1, maximum: 1 },
+        accounts: { used: 1 },
         hasLiveAccount: true,
         planAccess: ACTIVE,
         now: NOW,
       });
       expect(usage.direct_messages).toEqual({ used, resets_on: '2026-12-01' });
+      expect(usage.channel_accounts).toEqual({ used: 1 });
       expect(usage.notices).toEqual([]);
     },
   );
@@ -25,7 +26,7 @@ describe('serializeAppUsage', () => {
   it('lists payment failed in a grace, plan ended while read-only and a trial that ends within 3 days', () => {
     const grace = serializeAppUsage({
       month: MONTH,
-      accounts: { used: 1, maximum: 3 },
+      accounts: { used: 1 },
       hasLiveAccount: true,
       planAccess: {
         state: 'grace',
@@ -37,7 +38,7 @@ describe('serializeAppUsage', () => {
     expect(grace.notices).toEqual([{ kind: 'payment_failed', ends_on: '2026-11-30' }]);
     const ended = serializeAppUsage({
       month: MONTH,
-      accounts: { used: 1, maximum: 3 },
+      accounts: { used: 1 },
       hasLiveAccount: true,
       planAccess: { state: 'read_only', graceEndsAt: null, trialEndsAt: null },
       now: NOW,
@@ -45,7 +46,7 @@ describe('serializeAppUsage', () => {
     expect(ended.notices).toEqual([{ kind: 'plan_ended', ends_on: null }]);
     const trial = serializeAppUsage({
       month: MONTH,
-      accounts: { used: 1, maximum: 3 },
+      accounts: { used: 1 },
       hasLiveAccount: true,
       planAccess: { ...ACTIVE, trialEndsAt: new Date('2026-11-26T10:00:00Z') },
       now: NOW,
@@ -53,7 +54,7 @@ describe('serializeAppUsage', () => {
     expect(trial.notices).toEqual([{ kind: 'trial_ending', ends_on: '2026-11-26' }]);
     const laterTrial = serializeAppUsage({
       month: MONTH,
-      accounts: { used: 1, maximum: 3 },
+      accounts: { used: 1 },
       hasLiveAccount: true,
       planAccess: { ...ACTIVE, trialEndsAt: new Date('2026-12-10T10:00:00Z') },
       now: NOW,
@@ -64,7 +65,7 @@ describe('serializeAppUsage', () => {
   it('shows being_set_up while the organization has no not-revoked account (R40, plan §46)', () => {
     const usage = serializeAppUsage({
       month: MONTH,
-      accounts: { used: 0, maximum: 1 },
+      accounts: { used: 0 },
       hasLiveAccount: false,
       planAccess: ACTIVE,
       now: NOW,

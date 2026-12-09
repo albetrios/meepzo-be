@@ -429,7 +429,7 @@ describe('Flow: a token error, the reconnect, the lanes waking (R60)', () => {
     nock.cleanAll();
     team = await createInstagramTeam();
     const plan = await createTestPlan({
-      features: { ...CREATOR_PLAN_FEATURES, channel_accounts_max: 6 },
+      features: CREATOR_PLAN_FEATURES,
       priceMonthly: '29.00',
       priceYearly: '276.00',
     });

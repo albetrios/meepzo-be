@@ -107,14 +107,15 @@ export interface AppUsageNoticeOutput {
 
 /**
  * Route 64's object — App usage (routes-final § 6.A.6): the month's DMs used and the day it starts
- * again — no limit and no state (change-flowdm-no-limits IS5, D9).
+ * again — no limit and no state — and the active channel accounts, with no maximum
+ * (change-flowdm-no-limits IS5, D9).
  */
 export interface AppUsageOutput {
   direct_messages: {
     used: number;
     resets_on: string;
   };
-  channel_accounts: { used: number; maximum: number };
+  channel_accounts: { used: number };
   notices: AppUsageNoticeOutput[];
 }
 

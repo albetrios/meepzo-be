@@ -23,14 +23,13 @@ export interface SubscriptionPublicState {
 
 /**
  * A Stripe-backed row before a webhook sync or cancel (routes-final § 8.D BL22): its public state
- * plus what decides the plan-state case — the trial end, the scheduled move down and its kept
- * accounts, and the billing cycle.
+ * plus what decides the plan-state case — the trial end, the scheduled move down and the billing
+ * cycle. No kept accounts: `downgrade_keep` is no longer read (change-flowdm-no-limits SW3).
  */
 export interface StripeSubscriptionPriorState extends SubscriptionPublicState {
   billing_cycle: string;
   trial_end: Date | null;
   scheduled_plan_id: number | null;
-  downgrade_keep: string[] | null;
 }
 
 /** Repository-level input for {@link SubscriptionRepository.create} — already-resolved numeric IDs. */
@@ -86,8 +85,11 @@ export interface SubscriptionUpdateData {
   scheduled_plan_id?: number | null;
   /** When the scheduled change applies (the period end); set exactly with `scheduled_plan_id`. */
   scheduled_change_at?: Date | null;
-  /** BL6: the `cha_…` ids kept active after the move down; set only with a scheduled change. */
-  downgrade_keep?: string[] | null;
+  /**
+   * BL6: the `cha_…` ids kept active after the move down — only ever written `null` since
+   * change-flowdm-no-limits SB1 (a move down keeps every account); the column goes in release 2.
+   */
+  downgrade_keep?: null;
   /**
    * REQ-4: purchased seat quantity, written by the Stripe webhook reconcile path from the
    * subscription item's `quantity`. Left unset by every other update path so a partial patch
@@ -188,7 +190,8 @@ export interface BillingChannelAccount {
 /**
  * The accounts port (routes-final § 8.10): billing never reads app tables — the app's channel account
  * service implements this and the composition roots wire it (`wireChannelAccounts`). Read by routes 102
- * (the trial's accounts), 103 (the kept accounts) and 108 (`channel_accounts_count`).
+ * (the trial's accounts) and 108 (`channel_accounts_count`); route 103 no longer checks kept accounts
+ * (change-flowdm-no-limits SB1).
  */
 export interface BillingChannelAccountsPort {
   /** The organization's not-revoked channel accounts, oldest connected first. */

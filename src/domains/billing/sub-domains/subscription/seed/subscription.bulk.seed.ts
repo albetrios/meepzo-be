@@ -11,7 +11,8 @@
  * feat-instagram-dm-sending (R24): a `TRIALING` live row also gets its `billing.trial_accounts` row (a
  * synthetic Instagram user id derived from the organization id — the table keeps a copied id, no key),
  * and an `ACTIVE` live row of every third organization carries a scheduled move down to the cheapest
- * plan at its period end (`scheduled_plan_id`, `scheduled_change_at`, `downgrade_keep` `[]`).
+ * plan at its period end (`scheduled_plan_id`, `scheduled_change_at`; `downgrade_keep` `null` — a move
+ * down keeps every account, change-flowdm-no-limits SB1).
  *
  * Idempotency: every bulk row carries a deterministic marker `provider_subscription_id` of the
  * form `sub_bulk_<organizationId>_<index>`. The seeder counts existing markers per organization and only
@@ -180,7 +181,7 @@ async function seedSubscriptionsForOrganization(options: {
         created_by_user_id: organization.ownerUserId,
         scheduled_plan_id: scheduledPlan?.id ?? null,
         scheduled_change_at: scheduledPlan ? window.current_period_end : null,
-        downgrade_keep: scheduledPlan ? [] : null,
+        downgrade_keep: null,
       })
       .returning({ id: subscriptions.id });
     if (status === 'TRIALING' && inserted) {

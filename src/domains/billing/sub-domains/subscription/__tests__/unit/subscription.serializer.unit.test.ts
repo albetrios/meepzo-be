@@ -78,15 +78,14 @@ describe('subscription.serializer', () => {
       seats_used: 1,
       scheduled_plan_public_id: 'pln_creatorcreatorcre',
       scheduled_change_at: new Date('2026-06-08T00:00:00.000Z'),
-      downgrade_keep: null,
       created_at: new Date('2026-06-01T00:00:00.000Z'),
       updated_at: new Date('2026-06-01T00:00:00.000Z'),
     });
     expect(out.is_trial).toBe(true);
-    expect(out.scheduled_change).toEqual({
+    // change-flowdm-no-limits SB1: a move down keeps every account — no kept ids in the answer.
+    expect(out.scheduled_change).toStrictEqual({
       plan_id: 'pln_creatorcreatorcre',
       change_at: '2026-06-08T00:00:00.000Z',
-      keep_channel_account_ids: [],
     });
   });
 });

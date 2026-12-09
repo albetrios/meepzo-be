@@ -86,7 +86,7 @@ export function subscriptionRoutes(service: SubscriptionService): FastifyPluginA
         schema: {
           summary: 'Change subscription plan',
           description:
-            "Changes the subscription's plan. A dearer plan applies at once with proration. A cheaper plan or Free waits for the period end (a Stripe subscription schedule; Free cancels at the period end) — the answer carries `scheduled_change`, and `keep_channel_account_ids` (0–10 of this organization's connected `cha_…` accounts, at most the new plan's limit) picks the accounts that stay active (none given: the oldest connected). The current plan again takes the scheduled move back. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
+            "Changes the subscription's plan. A dearer plan applies at once with proration. A cheaper plan or Free waits for the period end (a Stripe subscription schedule; Free cancels at the period end) — the answer carries `scheduled_change`. Every channel account stays on the new plan; a `keep_channel_account_ids` field is accepted and ignored. The current plan again takes the scheduled move back. Requires SUBSCRIPTION_MANAGE permission. Send an `X-Idempotency-Key` header (min 16 characters) on this write — the key is forwarded to Stripe when billing is configured. See docs/reference/reliability/idempotency.md.",
           tags: ['Subscription'],
           params: subscriptionIdParamsDto,
           body: ChangePlanDto,

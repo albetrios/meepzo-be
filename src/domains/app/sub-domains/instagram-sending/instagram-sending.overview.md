@@ -284,9 +284,10 @@ instagram_not_connected` for another organization's, a revoked or a non-Instagra
   billing's `subscription.plan_state_changed` into one `plan-change` task on `instagram-database-tasks` (job id
   `plan-change-<org>-<change>-<key>` — the plan-state check's findings carry their key, so a repeat is dropped);
   `workers/instagram-plan-change.processor.ts` (also the `month-wake` job) puts the accounts' plan stops in line with
-  the plan through `ChannelAccountService.applyOrganizationPlanStops` (over the limit → `plan_downgrade`, the kept and
-  then the oldest stay; a move up lets `plan_downgrade` back; every account in the plan takes the organization's own
-  stop — `plan_ended`, else none; no `plan_limit` is derived, change-flowdm-no-limits IS3), on a move down or a trial end cancels the scheduled and waiting
+  the plan through `ChannelAccountService.applyOrganizationPlanStops` (every live account takes the organization's own
+  stop — `plan_ended`, else none; no account is held over a count and no `plan_limit` is derived, so a stored
+  `plan_downgrade` or `plan_limit` ends — change-flowdm-no-limits CA3, IS3; the job's `keptChannelAccountPublicIds`
+  stays in its schema one release, written `null` and ignored, IS9), on a move down or a trial end cancels the scheduled and waiting
   broadcasts and fails the unfinished past-comment reads (`plan_feature_off`) when the new plan lacks the switch, tells
   the billing people once "Moved to Free: email and phone steps are off in N automations" when the new plan lacks
   either ask (`subscription.updated`, key `plan-moved-down:<plan>:<day>`; R58, AC-23.8), then

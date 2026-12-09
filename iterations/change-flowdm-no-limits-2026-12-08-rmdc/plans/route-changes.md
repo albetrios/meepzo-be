@@ -29,41 +29,41 @@ built truth is `docs/routes.txt`. Paths are under `/api/v1`. B1 adds no route. E
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | CHANGED — `features` drops `message_month_limit` and `channel_accounts_max`; Free shows the 4 switches on | GET | `/billing/plans` | public | listPlans | `BRIEF.md:12`, `:19`, `:21`; D13 | R1 part: Free's 4 switches on, `features.feature_switches.audit_log` (AS-BUILT R1); R2 part: `message_month_limit` dropped from `features` (AS-BUILT R2) |
-| RC-2 | CHANGED — as RC-1 | GET | `/billing/plans/{plan_id}` | public | getPlan | `BRIEF.md:12`, `:19`, `:21`; D13 | R1 part: as RC-1 (AS-BUILT R1); R2 part: as RC-1 (AS-BUILT R2) |
+| RC-1 | CHANGED — `features` drops `message_month_limit` and `channel_accounts_max`; Free shows the 4 switches on | GET | `/billing/plans` | public | listPlans | `BRIEF.md:12`, `:19`, `:21`; D13 | R1 part: Free's 4 switches on, `features.feature_switches.audit_log` (AS-BUILT R1); R2 part: `message_month_limit` dropped from `features` (AS-BUILT R2); R3 part: `GET /billing/plans` — `channel_accounts_max` dropped from `features` (AS-BUILT R3) |
+| RC-2 | CHANGED — as RC-1 | GET | `/billing/plans/{plan_id}` | public | getPlan | `BRIEF.md:12`, `:19`, `:21`; D13 | R1 part: as RC-1 (AS-BUILT R1); R2 part: as RC-1 (AS-BUILT R2); R3 part: `GET /billing/plans/{plan_id}` — as RC-1 (AS-BUILT R3) |
 
 ## Billing — entitlements
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-3 | CHANGED — drops `features.message_month_limit`, `features.channel_accounts_max`, `limits.direct_messages.limit`, `limits.channel_accounts`, `limits.seats` and their `sources`; keeps `limits.direct_messages.used` + `resets_on`; adds the `audit_log` switch (off) | GET | `/billing/entitlements` | subscription · read | readEntitlements | `BRIEF.md:12`, `:19`, `:25`, `:29`; D9, D26 | R1 part: `features.feature_switches.audit_log`, `sources.audit_log` (AS-BUILT R1); R2 part: `message_month_limit` out of features, sources and overrides; `limits.direct_messages` = `{used, resets_on}` (AS-BUILT R2) |
+| RC-3 | CHANGED — drops `features.message_month_limit`, `features.channel_accounts_max`, `limits.direct_messages.limit`, `limits.channel_accounts`, `limits.seats` and their `sources`; keeps `limits.direct_messages.used` + `resets_on`; adds the `audit_log` switch (off) | GET | `/billing/entitlements` | subscription · read | readEntitlements | `BRIEF.md:12`, `:19`, `:25`, `:29`; D9, D26 | R1 part: `features.feature_switches.audit_log`, `sources.audit_log` (AS-BUILT R1); R2 part: `message_month_limit` out of features, sources and overrides; `limits.direct_messages` = `{used, resets_on}` (AS-BUILT R2); R3 part: `GET /billing/entitlements` — `channel_accounts_max` out of features, sources and overrides; `limits.channel_accounts` = `{used}` (AS-BUILT R3) |
 | RC-4 | CHANGED — no override listed under the two removed limit keys (soft-deleted) | GET | `/billing/entitlement-overrides` | role · super_admin | listEntitlementOverrides | D12, D23 | R1: limit-key rows soft-deleted by migration `20261208175603` (AS-BUILT R1) |
-| RC-5 | CHANGED — refuses the keys `message_month_limit`, `channel_accounts_max`; accepts `audit_log` | POST | `/billing/entitlement-overrides` | role · super_admin | createEntitlementOverride | D16, D26 | R1 part: accepts `audit_log` (AS-BUILT R1); R2 part: `message_month_limit` refused 400 on `body.key` (AS-BUILT R2) |
+| RC-5 | CHANGED — refuses the keys `message_month_limit`, `channel_accounts_max`; accepts `audit_log` | POST | `/billing/entitlement-overrides` | role · super_admin | createEntitlementOverride | D16, D26 | R1 part: accepts `audit_log` (AS-BUILT R1); R2 part: `message_month_limit` refused 400 on `body.key` (AS-BUILT R2); R3 part: `POST /billing/entitlement-overrides` — `channel_accounts_max` refused 400 on `body.key`; `value` boolean only (AS-BUILT R3) |
 
 ## Billing — subscriptions
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | RC-6 | CHANGED — `is_trial` accepted and ignored; never starts a trial; one Stripe seat; answer drops `is_trial`, `seats_total`, `seats_used` | POST | `/billing/subscriptions` | subscription · manage | createSubscription | `BRIEF.md:27`, `:29`; D6, D13, D15 | — |
-| RC-7 | CHANGED — `keep_channel_account_ids` accepted and ignored; a move down keeps every account; a scheduled change carries one seat | POST | `/billing/subscriptions/{subscription_id}/change-plan` | subscription · manage | changePlan | `BRIEF.md:19`; D13, D15 | — |
-| RC-8 | CHANGED — answer drops `is_trial`, `seats_total`, `seats_used`, `scheduled_change.keep_channel_account_ids` | GET | `/billing/subscriptions` | subscription · read | listSubscriptions | D13 | — |
-| RC-9 | CHANGED — as RC-8 | GET | `/billing/subscriptions/{subscription_id}` | subscription · read | getSubscription | D13 | — |
-| RC-10 | CHANGED — as RC-8 | POST | `/billing/subscriptions/{subscription_id}/cancel` | subscription · manage | cancelSubscription | D13 | — |
-| RC-11 | CHANGED — as RC-8 | POST | `/billing/subscriptions/{subscription_id}/resume` | subscription · manage | resumeSubscription | D13 | — |
+| RC-7 | CHANGED — `keep_channel_account_ids` accepted and ignored; a move down keeps every account; a scheduled change carries one seat | POST | `/billing/subscriptions/{subscription_id}/change-plan` | subscription · manage | changePlan | `BRIEF.md:19`; D13, D15 | R3 part: `POST /billing/subscriptions/{subscription_id}/change-plan` — `keep_channel_account_ids` shape-checked and ignored, no service `400`; `downgrade_keep` written `null` (AS-BUILT R3) |
+| RC-8 | CHANGED — answer drops `is_trial`, `seats_total`, `seats_used`, `scheduled_change.keep_channel_account_ids` | GET | `/billing/subscriptions` | subscription · read | listSubscriptions | D13 | R3 part: `GET /billing/subscriptions` — `scheduled_change` = `{plan_id, change_at}`, no `keep_channel_account_ids` (AS-BUILT R3) |
+| RC-9 | CHANGED — as RC-8 | GET | `/billing/subscriptions/{subscription_id}` | subscription · read | getSubscription | D13 | R3 part: `GET /billing/subscriptions/{subscription_id}` — as RC-8 (AS-BUILT R3) |
+| RC-10 | CHANGED — as RC-8 | POST | `/billing/subscriptions/{subscription_id}/cancel` | subscription · manage | cancelSubscription | D13 | R3 part: `POST /billing/subscriptions/{subscription_id}/cancel` — as RC-8 (AS-BUILT R3) |
+| RC-11 | CHANGED — as RC-8 | POST | `/billing/subscriptions/{subscription_id}/resume` | subscription · manage | resumeSubscription | D13 | R3 part: `POST /billing/subscriptions/{subscription_id}/resume` — as RC-8 (AS-BUILT R3) |
 
 ## Billing — Stripe webhook
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-37 | CHANGED — Stripe-sent; a move down passes no kept accounts and the seat quantity is no longer copied; the answer to Stripe is unchanged | POST | `/billing/webhook` | public (Stripe signature) | handleWebhook | `BRIEF.md:20`, `:29`; D13, D15 | — |
+| RC-37 | CHANGED — Stripe-sent; a move down passes no kept accounts and the seat quantity is no longer copied; the answer to Stripe is unchanged | POST | `/billing/webhook` | public (Stripe signature) | handleWebhook | `BRIEF.md:20`, `:29`; D13, D15 | R3 part: `POST /billing/webhook` — the plan-change event carries no kept accounts; `downgrade_keep` not read, still cleared on the flip (AS-BUILT R3) |
 
 ## Auth — organization context
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-12 | CHANGED — `plan_access.features` drops the two limit keys (`trial_ends_at` stays until release 2) | GET | `/auth/me/context` | signed in | readContext | D13, D6 | R1 part: `plan_access.features.feature_switches.audit_log` (AS-BUILT R1); R2 part: `plan_access.features` without `message_month_limit` (AS-BUILT R2) |
-| RC-13 | CHANGED — as RC-12 | POST | `/auth/switch-to-organization` | signed in | switchToOrganization | D13 | R1 part: as RC-12 (AS-BUILT R1); R2 part: as RC-12 (AS-BUILT R2) |
-| RC-14 | CHANGED — as RC-12 | POST | `/auth/switch-to-personal` | signed in | switchToPersonal | D13 | R1 part: as RC-12 (AS-BUILT R1); R2 part: as RC-12 (AS-BUILT R2) |
+| RC-12 | CHANGED — `plan_access.features` drops the two limit keys (`trial_ends_at` stays until release 2) | GET | `/auth/me/context` | signed in | readContext | D13, D6 | R1 part: `plan_access.features.feature_switches.audit_log` (AS-BUILT R1); R2 part: `plan_access.features` without `message_month_limit` (AS-BUILT R2); R3 part: `GET /auth/me/context` — `plan_access.features` without `channel_accounts_max` (AS-BUILT R3) |
+| RC-13 | CHANGED — as RC-12 | POST | `/auth/switch-to-organization` | signed in | switchToOrganization | D13 | R1 part: as RC-12 (AS-BUILT R1); R2 part: as RC-12 (AS-BUILT R2); R3 part: `POST /auth/switch-to-organization` — as RC-12 (AS-BUILT R3) |
+| RC-14 | CHANGED — as RC-12 | POST | `/auth/switch-to-personal` | signed in | switchToPersonal | D13 | R1 part: as RC-12 (AS-BUILT R1); R2 part: as RC-12 (AS-BUILT R2); R3 part: `POST /auth/switch-to-personal` — as RC-12 (AS-BUILT R3) |
 
 ## Tenancy — memberships
 
@@ -86,28 +86,28 @@ personal workspaces and a granted override keep it (D16). The design is in `rout
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-19 | CHANGED — never refused for an account count; answer drops `plan_room`; plan gate `open` | POST | `/app/social/channel-connections/{channel_connection_id}/accounts` | channel-account · manage | pickAccounts | `BRIEF.md:19` | — |
-| RC-20 | CHANGED — answer drops `plan_room` | POST | `/app/social/channel-connections/{provider}/callback` | channel-account · manage | completeConnection | `BRIEF.md:19`; D13 | — |
-| RC-21 | CHANGED — `meta.plan_room` dropped | GET | `/app/social/channel-connections/{channel_connection_id}/shared-assets` | channel-account · read | listSharedAssets | D13 | — |
-| RC-22 | CHANGED — answer drops `plan_room` | GET | `/app/social/channel-connections/{provider}/connect-options` | channel-account · read | readConnectOptions | D13 | — |
+| RC-19 | CHANGED — never refused for an account count; answer drops `plan_room`; plan gate `open` | POST | `/app/social/channel-connections/{channel_connection_id}/accounts` | channel-account · manage | pickAccounts | `BRIEF.md:19` | `POST /app/social/channel-connections/{channel_connection_id}/accounts` — no count, no `409 plan_account_limit`, no `plan_room`; plan gate `open` (AS-BUILT R3) |
+| RC-20 | CHANGED — answer drops `plan_room` | POST | `/app/social/channel-connections/{provider}/callback` | channel-account · manage | completeConnection | `BRIEF.md:19`; D13 | `POST /app/social/channel-connections/{provider}/callback` — no `plan_room`; open reason reworded (AS-BUILT R3) |
+| RC-21 | CHANGED — `meta.plan_room` dropped | GET | `/app/social/channel-connections/{channel_connection_id}/shared-assets` | channel-account · read | listSharedAssets | D13 | `GET /app/social/channel-connections/{channel_connection_id}/shared-assets` — `meta` = `{is_complete}` (AS-BUILT R3) |
+| RC-22 | CHANGED — answer drops `plan_room` | GET | `/app/social/channel-connections/{provider}/connect-options` | channel-account · read | readConnectOptions | D13 | `GET /app/social/channel-connections/{provider}/connect-options` — no `plan_room` (AS-BUILT R3) |
 
 ## App — channel accounts
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-23 | **REMOVED** — no account is held back by a count, so there is nothing to swap in | POST | `/app/social/channel-accounts/{channel_account_id}/activate` | channel-account · manage | activateAccount | `BRIEF.md:19`; D13 | — |
-| RC-24 | CHANGED — answer drops `is_in_plan`; `plan_stop_reason` is never `plan_downgrade` or `plan_limit` | GET | `/app/social/channel-accounts` | channel-account · read | listAccounts | D13, D21 | R2 part: nothing writes `plan_limit`; held lanes drain at the next month wake (AS-BUILT R2) |
-| RC-25 | CHANGED — as RC-24 | GET | `/app/social/channel-accounts/{channel_account_id}` | channel-account · read | getAccount | D13, D21 | R2 part: as RC-24 (AS-BUILT R2) |
-| RC-26 | CHANGED — as RC-24 | POST | `/app/social/channel-accounts/{channel_account_id}/pause` | channel-account · manage | pauseAccount | D13 | R2 part: as RC-24 (AS-BUILT R2) |
-| RC-27 | CHANGED — as RC-24 | POST | `/app/social/channel-accounts/{channel_account_id}/resume` | channel-account · manage | resumeAccount | D13 | R2 part: as RC-24 (AS-BUILT R2) |
-| RC-28 | CHANGED — the `plan_limit` and `plan_downgrade` blockers never appear | GET | `/app/social/channel-accounts/{channel_account_id}/capabilities` | channel-account · read | readCapabilities | `BRIEF.md:12`, `:19` | — |
+| RC-23 | **REMOVED** — no account is held back by a count, so there is nothing to swap in | POST | `/app/social/channel-accounts/{channel_account_id}/activate` | channel-account · manage | activateAccount | `BRIEF.md:19`; D13 | removed (AS-BUILT R3) |
+| RC-24 | CHANGED — answer drops `is_in_plan`; `plan_stop_reason` is never `plan_downgrade` or `plan_limit` | GET | `/app/social/channel-accounts` | channel-account · read | listAccounts | D13, D21 | R2 part: nothing writes `plan_limit`; held lanes drain at the next month wake (AS-BUILT R2); R3 part: `GET /app/social/channel-accounts` — no `is_in_plan`; nothing writes `plan_downgrade` (AS-BUILT R3) |
+| RC-25 | CHANGED — as RC-24 | GET | `/app/social/channel-accounts/{channel_account_id}` | channel-account · read | getAccount | D13, D21 | R2 part: as RC-24 (AS-BUILT R2); R3 part: `GET /app/social/channel-accounts/{channel_account_id}` — as RC-24 (AS-BUILT R3) |
+| RC-26 | CHANGED — as RC-24 | POST | `/app/social/channel-accounts/{channel_account_id}/pause` | channel-account · manage | pauseAccount | D13 | R2 part: as RC-24 (AS-BUILT R2); R3 part: `POST /app/social/channel-accounts/{channel_account_id}/pause` — as RC-24 (AS-BUILT R3) |
+| RC-27 | CHANGED — as RC-24 | POST | `/app/social/channel-accounts/{channel_account_id}/resume` | channel-account · manage | resumeAccount | D13 | R2 part: as RC-24 (AS-BUILT R2); R3 part: `POST /app/social/channel-accounts/{channel_account_id}/resume` — as RC-24; open reason reworded (AS-BUILT R3) |
+| RC-28 | CHANGED — no new `plan_limit` or `plan_downgrade` blocker arises (nothing writes them); a stored one still shows, with fix `none` (routes-final CA6, D28) | GET | `/app/social/channel-accounts/{channel_account_id}/capabilities` | channel-account · read | readCapabilities | `BRIEF.md:12`, `:19` | `GET /app/social/channel-accounts/{channel_account_id}/capabilities` — `plan_limit`, `plan_downgrade` blockers kept with fix `none` (CA6, D28) (AS-BUILT R3) |
 
 ## App — Instagram sending
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-29 | CHANGED — `plan_stop.reason` is never `plan_limit` or `plan_downgrade` | GET | `/app/social/instagram/accounts/{channel_account_id}/sending-status` | instagram-account · read | readSendingStatus | `BRIEF.md:12`; D21 | R2 part: `plan_stop.reason` never newly `plan_limit` (AS-BUILT R2) |
-| RC-30 | CHANGED — `direct_messages` keeps `used` + `resets_on`, drops `limit` and `state`; notices drop `direct_message_limit_nearly` / `_reached`; `channel_accounts` drops `maximum` | GET | `/app/usage` | organization · read | readUsage | `BRIEF.md:12`, `:48`; D9, D13 | R2 part: `direct_messages` = `{used, resets_on}`, no limit notices; `channel_accounts.maximum` stays to R3 (AS-BUILT R2) |
+| RC-29 | CHANGED — `plan_stop.reason` is never `plan_limit` or `plan_downgrade` | GET | `/app/social/instagram/accounts/{channel_account_id}/sending-status` | instagram-account · read | readSendingStatus | `BRIEF.md:12`; D21 | R2 part: `plan_stop.reason` never newly `plan_limit` (AS-BUILT R2); R3 part: `GET /app/social/instagram/accounts/{channel_account_id}/sending-status` — `plan_stop.reason` never newly `plan_downgrade` (AS-BUILT R3) |
+| RC-30 | CHANGED — `direct_messages` keeps `used` + `resets_on`, drops `limit` and `state`; notices drop `direct_message_limit_nearly` / `_reached`; `channel_accounts` drops `maximum` | GET | `/app/usage` | organization · read | readUsage | `BRIEF.md:12`, `:48`; D9, D13 | R2 part: `direct_messages` = `{used, resets_on}`, no limit notices; `channel_accounts.maximum` stays to R3 (AS-BUILT R2); R3 part: `GET /app/usage` — `channel_accounts` = `{used}`, `maximum` dropped (AS-BUILT R3) |
 
 ## App — automations
 

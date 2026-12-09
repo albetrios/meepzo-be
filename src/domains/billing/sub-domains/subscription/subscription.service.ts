@@ -1,5 +1,4 @@
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '@/shared/errors/index.js';
-import { applyEntitlementOverrides } from '@/domains/billing/sub-domains/entitlement/entitlement-override.util.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -30,7 +29,6 @@ import { SubscriptionTrialService } from './subscription-trial.service.js';
 import {
   type ChangePlanDirection,
   CLEARED_SCHEDULED_CHANGE,
-  assertKeptChannelAccounts,
   decideChangePlanDirection,
   hasPlanStateChanged,
 } from './subscription-plan-change.util.js';
@@ -385,8 +383,8 @@ export class SubscriptionService {
    *
    * @remarks
    * - **Algorithm:** re-reads the entitlement ({@link getPlanAccess}); unchanged → nothing (a repeat is
-   *   a no-op). Otherwise one event with the previous and current `{ state, plan_public_id }`, the
-   *   current typed features (P83) and the kept accounts.
+   *   a no-op). Otherwise one event with the previous and current `{ state, plan_public_id }` and the
+   *   current typed features (P83) — no kept accounts (change-flowdm-no-limits SB1).
    * - **Failure modes:** a read failure propagates; handler failures are logged by the bus.
    * - **Side effects:** the app's handler enqueues its plan-change task (WC-38, sub-domain 6).
    * - **Notes:** call it **after** the write's commit (routes 102 and 103 call it once their unit has
@@ -400,7 +398,6 @@ export class SubscriptionService {
     organizationPublicId: string;
     change: PlanStateChange;
     previous: PlanAccess;
-    keptChannelAccountPublicIds?: string[] | null;
     /** Who moved the plan when no user did — the Stripe webhook passes its event. */
     systemActor?: PlanStateSystemActor;
   }): Promise<void> {
@@ -425,7 +422,6 @@ export class SubscriptionService {
           previous,
           current: currentSnapshot,
           features: current.features,
-          kept_channel_account_public_ids: options.keptChannelAccountPublicIds ?? null,
           change_key: null,
         },
       }),
@@ -481,7 +477,6 @@ export class SubscriptionService {
           previous: options.previous,
           current: currentSnapshot,
           features: current.features,
-          kept_channel_account_public_ids: null,
           change_key: options.changeKey,
         },
       }),
@@ -1564,22 +1559,23 @@ export class SubscriptionService {
   }
 
   /**
-   * Route 103: change plan — up at once, down at the period end with the accounts kept, or the same
-   * plan to take a scheduled move back (feat-instagram-dm-sending routes-final § 8.B BL5, BL6, BL15).
+   * Route 103: change plan — up at once, down at the period end, or the same plan to take a
+   * scheduled move back (feat-instagram-dm-sending routes-final § 8.B BL5, BL15).
    *
    * @remarks
    * - **Algorithm:** under the per-subscription Redis lock: (1) one organization unit reads the
    *   subscription, its plan and the target, and decides the direction
-   *   ({@link decideChangePlanDirection}); (2) a move down checks `keep_channel_account_ids` against the
-   *   accounts port and the new plan's `channel_accounts_max` ({@link assertKeptChannelAccounts}); (3)
-   *   Stripe, outside any unit; (4) one unit writes the row. **Up:** the price swaps at once (as built)
-   *   and any scheduled move is released; `PLAN_STATE_CHANGED` (`upgraded`) after commit. **Down:** a
-   *   paid target is a Stripe subscription schedule (P77), Free is `cancel_at_period_end`; the row
-   *   records `scheduled_plan_id`, `scheduled_change_at` (the period end, which a trial's end is) and
-   *   `downgrade_keep` — the entitlement does not move until the period end (8.D applies it, ROUTE row
-   *   R26). **Release:** the schedule (or Free's period-end cancel) is taken back and the three columns
-   *   cleared.
-   * - **Failure modes:** `400 keep_channel_account_ids`, `404`, `409 subscription_change_in_progress`,
+   *   ({@link decideChangePlanDirection}); (2) Stripe, outside any unit; (3) one unit writes the row.
+   *   `keep_channel_account_ids` is accepted (the DTO still checks its shape) and ignored
+   *   (change-flowdm-no-limits SB1, D13): there is no account cap, so a move down keeps every account.
+   *   **Up:** the price swaps at once (as built) and any scheduled move is released;
+   *   `PLAN_STATE_CHANGED` (`upgraded`) after commit. **Down:** a paid target is a Stripe
+   *   subscription schedule (P77), Free is `cancel_at_period_end`; the row records
+   *   `scheduled_plan_id` and `scheduled_change_at` (the period end, which a trial's end is), and
+   *   `downgrade_keep` `null` — the entitlement does not move until the period end (8.D applies it,
+   *   ROUTE row R26). **Release:** the schedule (or Free's period-end cancel) is taken back and the
+   *   three columns cleared.
+   * - **Failure modes:** `404`, `409 subscription_change_in_progress`,
    *   `422` (personal organization, terminal subscription, no price for the cycle, `subscription_required` — a paid
    *   plan from the local Free row, P503), `503` (Stripe);
    *   a failed write after an immediate price swap swaps the price back (as built).
@@ -1622,24 +1618,7 @@ export class SubscriptionService {
             targetPlan: subject.plan,
             billingCycle,
           });
-          if (parsed.keep_channel_account_ids !== undefined) {
-            assertKeptChannelAccounts({
-              keepChannelAccountIds: parsed.keep_channel_account_ids,
-              direction,
-              accounts:
-                direction === 'down' ? await this.listChannelAccounts(organization_public_id) : [],
-              // The organization's overrides in force apply over any plan (P270), so the new plan's
-              // account limit is read with them laid over it.
-              targetFeatures:
-                applyEntitlementOverrides({
-                  features: subject.plan.features,
-                  overrides: (
-                    await this.getPlanAccess({ organizationPublicId: organization_public_id })
-                  ).overrides,
-                  now: new Date(),
-                }).features ?? subject.plan.features,
-            });
-          }
+          // `keep_channel_account_ids` is accepted and ignored (change-flowdm-no-limits SB1, D13).
           const updated =
             direction === 'up'
               ? await this.changePlanNow({ scope, subject, billingCycle, idempotencyKey })
@@ -1648,7 +1627,6 @@ export class SubscriptionService {
                   subject,
                   direction,
                   billingCycle,
-                  keepChannelAccountIds: parsed.keep_channel_account_ids ?? null,
                   idempotencyKey,
                 });
           // REQ-4: a plan change can change the seat allowance and proration, so reconcile the
@@ -1825,22 +1803,21 @@ export class SubscriptionService {
    * Route 103 down or release (BL5, BL15). **Down:** a paid target is a Stripe subscription schedule
    * for the period end (P77), Free is Stripe's `cancel_at_period_end` (any schedule released first);
    * the row records `scheduled_plan_id`, `scheduled_change_at` (= `current_period_end`) and
-   * `downgrade_keep`. **Release:** the schedule (or Free's period-end cancel) is taken back and the
-   * three columns cleared. The entitlement does not move, so no plan-state event (AC-11.7).
+   * `downgrade_keep` `null` (no account is kept or held, change-flowdm-no-limits SB1). **Release:**
+   * the schedule (or Free's period-end cancel) is taken back and the three columns cleared. The
+   * entitlement does not move, so no plan-state event (AC-11.7).
    */
   private async scheduleOrReleasePlanChange({
     scope,
     subject,
     direction,
     billingCycle,
-    keepChannelAccountIds,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subject: ChangePlanSubject;
     direction: Exclude<ChangePlanDirection, 'up'>;
     billingCycle: 'monthly' | 'yearly';
-    keepChannelAccountIds: string[] | null;
     idempotencyKey: string | undefined;
   }) {
     const organization_public_id = scope.organizationPublicId;
@@ -1884,7 +1861,7 @@ export class SubscriptionService {
         ? {
             scheduled_plan_id: plan.id,
             scheduled_change_at: subscription.current_period_end,
-            downgrade_keep: keepChannelAccountIds,
+            downgrade_keep: null,
             cancel_at_period_end: isTargetFree,
           }
         : {

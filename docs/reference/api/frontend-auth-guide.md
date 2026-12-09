@@ -167,7 +167,7 @@ same settings carry `is_reduce_motion_enabled` (default `false`) — keep animat
         "grace_ends_at": "2026-10-31T09:30:00.000Z",
         "trial_ends_at": null,
         "plan": { "id": "pln_…", "name": "Creator" },
-        "features": { "message_month_limit": 10000, "channel_accounts_max": 3, "has_priority_support": false, "feature_switches": { "broadcasts": true } },
+        "features": { "has_priority_support": false, "feature_switches": { "broadcasts": true } },
         "is_plan_choice_required": false
       },
       "channel_accounts_count": 2
@@ -568,7 +568,6 @@ export interface Organization {
 }
 // source: src/domains/billing/sub-domains/plan/plan.types.ts → PlanFeatures
 export interface PlanFeatures {
-  channel_accounts_max?: number; // going away with the account cap; ignore it
   has_priority_support: boolean;
   feature_switches: Record<string, boolean>; // one switch per plan switch, `audit_log` included
 }

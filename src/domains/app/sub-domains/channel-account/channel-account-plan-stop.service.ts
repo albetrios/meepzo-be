@@ -14,8 +14,8 @@ import type {
 } from './channel-account.types.js';
 
 /**
- * The organization-wide plan stop an activated account takes instead of `plan_downgrade` (routes-final
- * § 1B CA9, `ChannelAccountPlanStopPort`): `plan_ended` while the organization's plan entitlement is
+ * The organization-wide plan stop every live account takes (routes-final § 1B CA3, CA9,
+ * `ChannelAccountPlanStopPort`): `plan_ended` while the organization's plan entitlement is
  * `read_only` (sub-domain 8 BL3 — a lapsed or cancelled paid plan; ROUTE row R24), else none.
  *
  * @remarks
@@ -25,8 +25,9 @@ import type {
  *   `null`, so the stop reads the plan once.
  * - **Failure modes:** a read failure propagates into the caller's unit.
  * - **Side effects:** none.
- * - **Notes:** the month's DM count no longer stops an account (change-flowdm-no-limits CA1) — no
- *   `plan_limit` is answered.
+ * - **Notes:** neither the month's DM count nor the account count stops an account any more
+ *   (change-flowdm-no-limits CA1, CA3) — no `plan_limit` is answered and no account is held as
+ *   `plan_downgrade`.
  */
 export class ChannelAccountPlanStopService implements ChannelAccountPlanStopPort {
   constructor(private readonly entitlementService: ChannelAccountEntitlementService) {}

@@ -46,10 +46,10 @@ export const RESOURCE_QUOTA_LOCK_NAMESPACE = {
    */
   AUTOMATION_NEXT_POST: 0x41_4e_58_50,
   /**
-   * Per-organization channel account limit, keyed by organization id. ASCII `CHAP`. The pick of
-   * a channel connection (feat-instagram-dm-sending routes-final § 1 MC7) counts the organization's
-   * not-revoked accounts and connects the picks under it, so two first connects never both pass
-   * the plan's `channel_accounts_max` (plan:L3553); route 11 takes it too (CA9, ROUTE row R5).
+   * Per-organization channel account lock, keyed by organization id. ASCII `CHAP`. Not a quota
+   * since change-flowdm-no-limits (no account cap, CC1, CA3): the pick of a channel connection
+   * (feat-instagram-dm-sending routes-final § 1 MC7) and the plan-stop pass of a plan change run
+   * under it, so they never interleave on one organization's accounts.
    */
   CHANNEL_ACCOUNT_LIMIT: 0x43_48_41_50,
   /**

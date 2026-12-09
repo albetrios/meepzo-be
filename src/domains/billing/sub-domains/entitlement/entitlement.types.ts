@@ -85,7 +85,11 @@ export interface EntitlementOverrideOutput {
   /** The organization's `org_…` id. */
   organization_id: string;
   key: EntitlementOverrideKey;
-  /** A boolean for a plan feature switch, an integer for a limit. */
+  /**
+   * A boolean — every settable key is a switch (change-flowdm-no-limits EN5). A number only on a
+   * row the previous release stored for a retired limit key during the rollout (EN4); the plan read
+   * skips such a row.
+   */
   value: boolean | number;
   /** ISO 8601; `null` = no end. */
   expires_at: string | null;
@@ -121,8 +125,11 @@ export interface EntitlementsOutput {
      * period's end with `BILLING_PERIOD_COUNTERS_ENABLED`.
      */
     direct_messages: { used: number; resets_on: string };
-    /** Channel accounts in the plan against `channel_accounts_max`. */
-    channel_accounts: EntitlementLimitOutput;
+    /**
+     * Channel accounts in the plan — the count only, there is no account cap
+     * (change-flowdm-no-limits EN7).
+     */
+    channel_accounts: { used: number };
     /** Members (active + invited) against the plan's seats (`null` = unlimited, D55). */
     seats: EntitlementLimitOutput;
   };
@@ -135,7 +142,7 @@ export interface EntitlementsOutput {
   overrides: { key: EntitlementOverrideKey; expires_at: string | null }[];
   /**
    * Where each registry key's value came from (change-plan-gates EN6): `override`, `plan` or
-   * `default` — the 12 switches (`audit_log` among them), `channel_accounts_max` and `seats`.
+   * `default` — the 12 switches (`audit_log` among them) and `seats`.
    */
   sources: EntitlementSourcesOutput;
 }

@@ -155,7 +155,7 @@ export class InstagramSendLaneRepository {
 
   /**
    * Each `stopped` or `sleeping` lane without an error stop gets a new turn now (route 10's resume,
-   * route 11's activated account, route 12's limit change, MC6's reconnect) — the fast lane `ready`
+   * a plan stop that ends, route 12's limit change, MC6's reconnect) — the fast lane `ready`
    * with no next run ({@link WOKEN_NEXT_RUN_AT}). A `working` lane keeps its turn; a lane with an
    * error stop stays stopped (AC-2.3).
    */

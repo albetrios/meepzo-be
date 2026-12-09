@@ -17,11 +17,15 @@ import {
   STUDIO_PLAN_FEATURES,
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 
-/** The features as the plan read answers them: the stored month limit dropped (PL3). */
+/** The features as the plan read answers them: both stored limits dropped (PL3, PLC3, PLC4). */
 function asRead<Features extends Partial<PlanFeaturesWrite>>(
   features: Features,
-): Omit<Features, 'message_month_limit'> {
-  const { message_month_limit: _storedMonthLimit, ...read } = features;
+): Omit<Features, 'message_month_limit' | 'channel_accounts_max'> {
+  const {
+    message_month_limit: _storedMonthLimit,
+    channel_accounts_max: _storedAccountsMax,
+    ...read
+  } = features;
   return read;
 }
 
@@ -90,20 +94,19 @@ describe('planFeaturesSchema (BL12, P83)', () => {
 
   it('accepts a row without either limit key (change-flowdm-no-limits PL3)', () => {
     const { message_month_limit: _limit, ...withoutMessageLimit } = FREE_PLAN_FEATURES;
-    const { channel_accounts_max: _accountsMax, ...withoutLimits } = withoutMessageLimit;
-    for (const features of [withoutMessageLimit, withoutLimits]) {
-      expect(planFeaturesSchema.parse(features)).toEqual(features);
+    const { channel_accounts_max: _accountsMax, ...withoutAccountsMax } = FREE_PLAN_FEATURES;
+    const { channel_accounts_max: _bothLimits, ...withoutLimits } = withoutMessageLimit;
+    for (const features of [withoutMessageLimit, withoutAccountsMax, withoutLimits]) {
+      expect(planFeaturesSchema.parse(features)).toEqual(asRead(features));
     }
+    expect(planFeaturesSchema.parse(withoutLimits)).toEqual(withoutLimits);
   });
 
-  it('accepts a stored message_month_limit and drops it from the parsed features (change-flowdm-no-limits PL3, PLC3)', () => {
-    const { channel_accounts_max: _accountsMax, ...withoutAccountsMax } = FREE_PLAN_FEATURES;
-    expect(planFeaturesSchema.parse(FREE_PLAN_FEATURES)).not.toHaveProperty('message_month_limit');
-    expect(planFeaturesSchema.parse(withoutAccountsMax)).toEqual(asRead(withoutAccountsMax));
-    expect(planFeaturesSchema.parse(FREE_PLAN_FEATURES)).toHaveProperty(
-      'channel_accounts_max',
-      FREE_PLAN_FEATURES.channel_accounts_max,
-    );
+  it('accepts the stored message_month_limit and channel_accounts_max and drops both from the parsed features (change-flowdm-no-limits PL3, PLC3, PLC4)', () => {
+    const parsed = planFeaturesSchema.parse(FREE_PLAN_FEATURES);
+    expect(parsed).not.toHaveProperty('message_month_limit');
+    expect(parsed).not.toHaveProperty('channel_accounts_max');
+    expect(Object.keys(parsed).sort()).toEqual(['feature_switches', 'has_priority_support']);
   });
 
   it('the write shape still requires both limit keys (change-flowdm-no-limits PL3)', () => {
@@ -147,7 +150,7 @@ describe('planFeaturesSchema (BL12, P83)', () => {
   });
 
   it('refuses a wrong type or an out-of-range limit', () => {
-    // The month limit is checked by the write shape the seed parses (PL3); the read no longer answers it.
+    // Both limits are checked by the write shape the seed parses (PL3); the read no longer answers them.
     expect(() =>
       planFeaturesWriteSchema.parse({ ...FREE_PLAN_FEATURES, message_month_limit: '1000' }),
     ).toThrow(ZodError);
@@ -155,10 +158,10 @@ describe('planFeaturesSchema (BL12, P83)', () => {
       planFeaturesWriteSchema.parse({ ...FREE_PLAN_FEATURES, message_month_limit: -1 }),
     ).toThrow(ZodError);
     expect(() =>
-      planFeaturesSchema.parse({ ...FREE_PLAN_FEATURES, channel_accounts_max: 0 }),
+      planFeaturesWriteSchema.parse({ ...FREE_PLAN_FEATURES, channel_accounts_max: 0 }),
     ).toThrow(ZodError);
     expect(() =>
-      planFeaturesSchema.parse({ ...FREE_PLAN_FEATURES, channel_accounts_max: 101 }),
+      planFeaturesWriteSchema.parse({ ...FREE_PLAN_FEATURES, channel_accounts_max: 101 }),
     ).toThrow(ZodError);
     expect(() =>
       planFeaturesSchema.parse({ ...FREE_PLAN_FEATURES, has_priority_support: 'no' }),
@@ -188,7 +191,7 @@ describe('planFeaturesSchema (BL12, P83)', () => {
   it('the repository read refuses a malformed row loudly (AC-11.2, read half)', () => {
     expect(() => parsePlanRow({ id: 1, features: { priority_support: true } })).toThrow(ZodError);
     // A well-formed row reads as stored, plus the core switch it lacks filled off (change-flowdm-no-limits PL4).
-    // The stored month limit is dropped (change-flowdm-no-limits PL3).
+    // The stored limits are dropped (change-flowdm-no-limits PL3).
     expect(parsePlanRow({ id: 1, features: CREATOR_PLAN_FEATURES })).toEqual({
       id: 1,
       features: {

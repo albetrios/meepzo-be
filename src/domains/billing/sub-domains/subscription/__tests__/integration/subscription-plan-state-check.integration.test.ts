@@ -302,10 +302,11 @@ describe('Subscription plan-state check (R52, WC-59)', () => {
         previous: { state: 'active', plan_public_id: growth.public_id },
         current: { state: 'active', plan_public_id: growth.public_id },
         features: parsePlanFeaturesWithDefaults(FREE_PLAN_FEATURES).features,
-        kept_channel_account_public_ids: null,
         change_key: row.public_id,
       }),
     ]);
+    // change-flowdm-no-limits SB1: the event carries no kept accounts.
+    expect(events[0]).not.toHaveProperty('kept_channel_account_public_ids');
     // Stripe untouched: the row is as it was.
     const [after] = await getOperatorDatabase()
       .select({ status: subscriptions.status, plan_id: subscriptions.plan_id })

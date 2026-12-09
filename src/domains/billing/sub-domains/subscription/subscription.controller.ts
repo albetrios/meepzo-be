@@ -167,7 +167,7 @@ export function createSubscriptionController(service: SubscriptionService) {
           idempotencyKey: readIdempotencyKey(request),
         }),
       );
-      // BL10: a move down names when it applies and how many accounts the owner kept.
+      // BL10: a move down names when it applies (no kept accounts — change-flowdm-no-limits SB1).
       await recordSubscriptionAuditEvent({
         request,
         auth,
@@ -177,8 +177,6 @@ export function createSubscriptionController(service: SubscriptionService) {
         metadata: {
           is_scheduled: subscription.scheduled_change !== null,
           scheduled_change_at: subscription.scheduled_change?.change_at ?? null,
-          kept_channel_account_count:
-            subscription.scheduled_change?.keep_channel_account_ids.length ?? 0,
         },
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });

@@ -7,3 +7,4 @@ conflicted files on lane A (be-kickoff-iteration › Parallel lanes, rule 9).
 | Row | Lane (worktree · branch) | Merged onto | Conflicts (file · sides · resolution · risk) | Re-run on lane A |
 | --- | --- | --- | --- | --- |
 | R5 | `/home/user/meepzo-be-lane-r5` · `lane/flowdm-r5` (built on R1 `8bd8c26`) | R2 `6363b95` | none — `git apply --3way` clean; `app.container.ts` also changed by R2, different hunks | typecheck; the R5 narrow set (unit, unit-db, global) — green |
+| R3 | `/home/user/meepzo-be-lane-r3` · `lane/flowdm-r3` (built on R2) | R5 `ac2ba35` | none — `git apply --3way` clean (3 files applied directly, no base needed); R5 and R3 both touch `app.container.ts`, different hunks | static gates; the R3 narrow set (unit + global, unit-db, e2e, integration, security) — green after one test fix (see AS-BUILT R3 Verification) |

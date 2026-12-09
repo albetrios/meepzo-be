@@ -37,13 +37,14 @@ export const ERROR_CODE_TO_SNAKE: Record<AppErrorCode, string> = {
  * - AT3: `tries_left` (the wrong-code tries left on this code) and `retry_after_seconds` (the wait of
  *   a `429`, beside the `Retry-After` header, so a browser app need not read headers);
  * - the plan refusal contract (plan-gating close, P269): `feature` (the plan feature key a
- *   `plan_lacks_feature` names), `limit` and `used` (`plan_account_limit`, `seat_limit_reached`),
+ *   `plan_lacks_feature` names), `limit` and `used` (`seat_limit_reached`),
  *   `grace_ends_at` (`organization_read_only`: when write access ended, ISO 8601 or `null`) and
  *   `upgrade_required` (`true` when a plan change is what lifts the refusal — the client picks the
  *   plan from `GET /billing/plans` by `feature` / `limit`).
  *
- * The month refusal's `resets_on` left with the DM month limit (change-flowdm-no-limits EN6): an
- * error body never carries it. A unit test pins this map; a new field is a contract change.
+ * The month refusal's `resets_on` left with the DM month limit and the account refusal's `plan_room`
+ * with the account cap (change-flowdm-no-limits EN6, CC2): an error body never carries either. A unit
+ * test pins this map; a new field is a contract change.
  */
 export const APP_ERROR_FIELD_KINDS = {
   tries_left: 'integer',
@@ -55,7 +56,6 @@ export const APP_ERROR_FIELD_KINDS = {
   upgrade_required: 'boolean',
   missing_permissions: 'string_list',
   expected_client_business_id: 'string',
-  plan_room: 'plan_room',
   permission: 'string',
   window_ends_at: 'timestamp_or_null',
   stop_reason: 'string',
@@ -74,8 +74,6 @@ interface AppErrorFieldValueByKind {
   boolean: boolean;
   /** A non-empty list of non-empty strings (feat-meta-connect-flow CN3: `missing_permissions`). */
   string_list: string[];
-  /** The plan's room for channel accounts (feat-meta-connect-flow CN6), as the success answers carry it. */
-  plan_room: { accounts_max: number; accounts_used: number; accounts_free: number };
 }
 
 /** The extra error-body fields set with {@link AppError.withFields} — see {@link APP_ERROR_FIELD_KINDS}. */

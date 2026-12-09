@@ -70,7 +70,7 @@ async function createErrorHandlerApp() {
       });
   });
   application.get('/plan-refusal-with-wrong-kinds', async () => {
-    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
+    const error = new AppError('CONFLICT', 409, 'errors:seatLimitReached', undefined, 'Limit');
     // A value of the wrong kind (only reachable around the type) is dropped, never sent.
     error.fields = {
       limit: 2.5,
@@ -78,16 +78,11 @@ async function createErrorHandlerApp() {
       feature: '',
       grace_ends_at: 'not a date',
       upgrade_required: 'yes',
-      // A retired name (change-flowdm-no-limits EN6: the month refusal's `resets_on`) is unknown now.
+      // Retired names are unknown now (change-flowdm-no-limits EN6: the month refusal's `resets_on`;
+      // CC2: the account refusal's `plan_room`).
       resets_on: '2026-12-01',
+      plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0 },
       unknown_field: 1,
-    } as unknown as NonNullable<AppError['fields']>;
-    throw error;
-  });
-  application.get('/plan-room-with-extra-key', async () => {
-    const error = new AppError('CONFLICT', 409, 'errors:planAccountLimit', undefined, 'Limit');
-    error.fields = {
-      plan_room: { accounts_max: 3, accounts_used: 3, accounts_free: 0, internal_id: 42 },
     } as unknown as NonNullable<AppError['fields']>;
     throw error;
   });
@@ -230,17 +225,8 @@ describe('error-handler.middleware', () => {
       expect(error[name]).toBeUndefined();
     }
     expect(error.resets_on).toBeUndefined();
+    expect(error.plan_room).toBeUndefined();
     expect(error.unknown_field).toBeUndefined();
-  });
-
-  it('sends a plan room with its three keys only (feat-meta-connect-flow CN6)', async () => {
-    application = await createErrorHandlerApp();
-    const response = await application.inject({ method: 'GET', url: '/plan-room-with-extra-key' });
-    expect(response.json().error.plan_room).toEqual({
-      accounts_max: 3,
-      accounts_used: 3,
-      accounts_free: 0,
-    });
   });
 
   it('AT3: never serializes the extra fields on a masked 5xx', async () => {

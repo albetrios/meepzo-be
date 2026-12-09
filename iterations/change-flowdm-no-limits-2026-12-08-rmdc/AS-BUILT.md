@@ -56,6 +56,7 @@ Baseline: none · KICKOFF.md approved 2026-12-08 (D35) · release 1 of 2 (D12)
 | R4 | `src/domains/app/sub-domains/instagram-webhook/queues/instagram-webhook.queue.ts`, `src/domains/app/sub-domains/instagram-webhook/workers/instagram-webhook-reclaim.processor.ts` | TSDoc: "the per-aggregate ordering pattern (be-workers-events)" instead of `subscriptionSeatSyncDeduplication`; the no-own-budget example is `reclaim-pending-user-data-exports` instead of `subscription-seat-reconcile` | both cited deleted seat-sync code (SBC3, K7) |
 | R6 | `src/domains/app/sub-domains/instagram-sending/__tests__/unit/message-month-count.trial-conversion.db.unit.test.ts` | `createQuotaPeriodReader` builds `SubscriptionService` with four arguments (the fifth, the trial service, is gone) | the service no longer takes `SubscriptionTrialService` — route 102 neither checks nor records a trial (SB5, SB6) |
 | R7 | `src/domains/app/sub-domains/instagram-sending/` — `workers/instagram-sending-repair.processor.ts`, `workers/instagram-sending-repair.constants.ts` (TSDoc of `INSTAGRAM_REPAIR_PLAN_STOPS_JOB_NAME`), `instagram-sending.constants.ts` (TSDoc of `INSTAGRAM_PLAN_STOP_BACKUP_MINUTES`), `instagram-sending.overview.md`; tests `__tests__/unit/instagram-sending-repair.month-wake-period.unit.test.ts`, `__tests__/integration/instagram-plan-change.integration.test.ts` | `repair-plan-stops` lists `plan_ended`, then `plan_downgrade` holders (each reason its own keyset pages, one budget) and adds one `plan-change` (`backup`) task per organization; the month wake moved into the same loop unchanged; doc lines; three unit cases (order and paging, one job id per organization, shared budget) and the integration case (release, stop row ended, lanes woken, second run a no-op) | ISC11 (IS12), CAC8 (CA7), ISC6 (IS6, loop only); D27 |
+| Close | `src/domains/app/sub-domains/instagram-sending/workers/instagram-sending-repair.processor.ts` | the per-reason paging loop R7 added moved into its own function, `addRepairTasksForReason`; same reasons, order, budget and counts | the SonarQube gate (S3776: cognitive complexity 24 > 15, from R7's second reason loop); D42 |
 
 ## Revisions to upcoming rows
 
@@ -73,6 +74,10 @@ None yet.
   move-down scheduling, which had the same assumption before this change); a per-run Stripe
   idempotency key for the reset; runbook notes; validator tests that the create and change-plan
   still refuse an unknown field (AC-48).
+  (4) the SonarQube gate's three issues, all from this change (D42): `EntitlementKey` and
+  `EntitlementOverrideKey` had become copies of `EntitlementSwitchKey` (R1, R4) and are replaced by it
+  in the six entitlement files; R7's second reason loop in the repair processor moved into its own
+  function (Developer A folder, table above).
 - Follow-ups for the next iteration: release 2 (opened at least 7 days after release 1 is live);
   the reported findings in `plans/pending-and-deferred.md` § 4.
 

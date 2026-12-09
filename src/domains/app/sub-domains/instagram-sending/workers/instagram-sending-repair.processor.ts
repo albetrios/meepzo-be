@@ -1,7 +1,10 @@
 import { UnrecoverableError } from 'bullmq';
 import { runGlobalRetentionWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
-import { CHANNEL_ACCOUNT_PLAN_STOP_REASON } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
+import {
+  CHANNEL_ACCOUNT_PLAN_STOP_REASON,
+  type ChannelAccountPlanStopReason,
+} from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { createRetentionChannelAccountRepository } from '@/domains/app/sub-domains/channel-account/channel-account.repository.js';
 import { enqueueInstagramDatabaseTask } from '@/domains/app/sub-domains/instagram-sending/queues/instagram-database-tasks.queue.js';
 import {
@@ -112,35 +115,58 @@ export async function runInstagramSendingRepairDuty({
   let addedCount = 0;
   let isBudgetSpent = false;
   for (const reason of reasons) {
-    let afterOrganizationId = 0;
-    for (;;) {
-      if (now() - startedAt >= INSTAGRAM_REPAIR_BUDGET_MILLISECONDS) {
-        isBudgetSpent = true;
-        break;
-      }
-      const rows = await inSlot(() =>
-        runGlobalRetentionWorkerJob((databaseHandle) =>
-          createRetentionChannelAccountRepository(databaseHandle).listOrganizationsHoldingPlanStop({
-            reason,
-            // Release 1 only (change-flowdm-no-limits IS6, D27): every `plan_limit` holder is handed
-            // to the wake task at once — nothing writes the stop any more, and the task ends it.
-            isMonthTurned: false,
-            afterOrganizationId,
-            limit: INSTAGRAM_REPAIR_PAGE_SIZE,
-          }),
-        ),
-      );
-      for (const row of rows) {
-        if (await addRepairTask({ isMonthWake, target: row })) addedCount += 1;
-      }
-      if (rows.length < INSTAGRAM_REPAIR_PAGE_SIZE) break;
-      afterOrganizationId = rows.at(-1)?.organizationId ?? afterOrganizationId;
-    }
+    const reasonRound = await addRepairTasksForReason({
+      reason,
+      isMonthWake,
+      isBudgetLeft: () => now() - startedAt < INSTAGRAM_REPAIR_BUDGET_MILLISECONDS,
+      inSlot,
+    });
+    addedCount += reasonRound.addedCount;
+    isBudgetSpent = reasonRound.isBudgetSpent;
     if (isBudgetSpent) break;
   }
   const result = { duty, addedCount, isBudgetSpent, roundMilliseconds: now() - startedAt };
   logger.info(result, 'app.instagram_repair.completed');
   return result;
+}
+
+/**
+ * Pages the organizations holding one plan-stop reason and adds each one's task, while the run's
+ * budget lasts; `isBudgetSpent` when it ran out before the last page.
+ */
+async function addRepairTasksForReason({
+  reason,
+  isMonthWake,
+  isBudgetLeft,
+  inSlot,
+}: {
+  reason: ChannelAccountPlanStopReason;
+  isMonthWake: boolean;
+  isBudgetLeft: () => boolean;
+  inSlot: <T>(callback: () => Promise<T>) => Promise<T>;
+}): Promise<{ addedCount: number; isBudgetSpent: boolean }> {
+  let addedCount = 0;
+  let afterOrganizationId = 0;
+  for (;;) {
+    if (!isBudgetLeft()) return { addedCount, isBudgetSpent: true };
+    const rows = await inSlot(() =>
+      runGlobalRetentionWorkerJob((databaseHandle) =>
+        createRetentionChannelAccountRepository(databaseHandle).listOrganizationsHoldingPlanStop({
+          reason,
+          // Release 1 only (change-flowdm-no-limits IS6, D27): every `plan_limit` holder is handed
+          // to the wake task at once — nothing writes the stop any more, and the task ends it.
+          isMonthTurned: false,
+          afterOrganizationId,
+          limit: INSTAGRAM_REPAIR_PAGE_SIZE,
+        }),
+      ),
+    );
+    for (const row of rows) {
+      if (await addRepairTask({ isMonthWake, target: row })) addedCount += 1;
+    }
+    if (rows.length < INSTAGRAM_REPAIR_PAGE_SIZE) return { addedCount, isBudgetSpent: false };
+    afterOrganizationId = rows.at(-1)?.organizationId ?? afterOrganizationId;
+  }
 }
 
 /** Adds one organization's task; `false` (logged) when the add failed. */

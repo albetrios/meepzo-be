@@ -1,9 +1,5 @@
 import type { PlanAccess } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
-import {
-  ENTITLEMENT_REGISTRY,
-  type EntitlementKey,
-  type EntitlementSwitchKey,
-} from './entitlement.constants.js';
+import { ENTITLEMENT_REGISTRY, type EntitlementSwitchKey } from './entitlement.constants.js';
 import type {
   EntitlementResolvedValue,
   EntitlementSnapshot,
@@ -104,5 +100,5 @@ export function can({
 export function entitlementSources(snapshot: EntitlementSnapshot): EntitlementSourcesOutput {
   return Object.fromEntries(
     ENTITLEMENT_REGISTRY.map((entry) => [entry.key, snapshot.values[entry.key].source]),
-  ) as Record<EntitlementKey, EntitlementSource>;
+  ) as Record<EntitlementSwitchKey, EntitlementSource>;
 }

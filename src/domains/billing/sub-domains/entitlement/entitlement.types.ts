@@ -3,11 +3,7 @@ import type {
   PlanAccess,
   PlanAccessState,
 } from '@/domains/billing/sub-domains/subscription/subscription.types.js';
-import type {
-  EntitlementKey,
-  EntitlementOverrideKey,
-  EntitlementSwitchKey,
-} from './entitlement.constants.js';
+import type { EntitlementSwitchKey } from './entitlement.constants.js';
 
 /**
  * One plan gate a write route declares (change-plan-gates RG1) — typed from the registry, so an
@@ -68,7 +64,7 @@ export interface EntitlementSnapshot {
 }
 
 /** The source of every registry key, keyed by key — `sources` on `GET /billing/entitlements` (EN6). */
-export type EntitlementSourcesOutput = Record<EntitlementKey, EntitlementSource>;
+export type EntitlementSourcesOutput = Record<EntitlementSwitchKey, EntitlementSource>;
 
 /**
  * Public body of one organization entitlement override (plan-gating close, P270) — the admin
@@ -79,7 +75,7 @@ export interface EntitlementOverrideOutput {
   id: string;
   /** The organization's `org_…` id. */
   organization_id: string;
-  key: EntitlementOverrideKey;
+  key: EntitlementSwitchKey;
   /**
    * A boolean — every settable key is a switch (change-flowdm-no-limits EN5). A number only on a
    * row the previous release stored for a retired limit key during the rollout (EN4); the plan read
@@ -125,7 +121,7 @@ export interface EntitlementsOutput {
   grace_ends_at: string | null;
   is_plan_choice_required: boolean;
   /** The overrides in force now (their keys are already in `features`). */
-  overrides: { key: EntitlementOverrideKey; expires_at: string | null }[];
+  overrides: { key: EntitlementSwitchKey; expires_at: string | null }[];
   /**
    * Where each registry key's value came from (change-plan-gates EN6): `override`, `plan` or
    * `default` — the 12 switches (`audit_log` among them); `seats` left with the seat limit

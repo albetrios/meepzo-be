@@ -1,5 +1,5 @@
 import type { OrganizationEntitlementOverrideRow } from './entitlement-override.schema.js';
-import type { EntitlementOverrideKey } from './entitlement.constants.js';
+import type { EntitlementSwitchKey } from './entitlement.constants.js';
 import { isEntitlementOverrideActive } from './entitlement-override.util.js';
 import { entitlementSources } from './entitlement-snapshot.util.js';
 import type {
@@ -25,7 +25,7 @@ export function serializeEntitlementOverride({
   return {
     id: row.public_id,
     organization_id: organization_public_id,
-    key: row.key as EntitlementOverrideKey,
+    key: row.key as EntitlementSwitchKey,
     value: row.value,
     expires_at: row.expires_at?.toISOString() ?? null,
     is_active:

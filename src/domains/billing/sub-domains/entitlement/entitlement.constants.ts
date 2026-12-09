@@ -65,14 +65,13 @@ const ENTITLEMENT_CORE_SWITCH_ENTRIES: ReadonlyArray<EntitlementRegistryEntry<Pl
     overridable: true,
   }));
 
-/** A switch key of the registry — any plan switch (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`). */
-export type EntitlementSwitchKey = PlanSwitchKey;
-
 /**
- * Any key of {@link ENTITLEMENT_REGISTRY} — every one a switch: the limit keys `message_month_limit`,
- * `channel_accounts_max` and `seats` left the registry (change-flowdm-no-limits EN1).
+ * A key of {@link ENTITLEMENT_REGISTRY}, and of {@link ENTITLEMENT_OVERRIDE_KEYS} — any plan switch
+ * (`PLAN_SWITCH_KEYS`: the channel features, then `audit_log`). Every registry key is a switch: the
+ * limit keys `message_month_limit`, `channel_accounts_max` and `seats` left the registry
+ * (change-flowdm-no-limits EN1, EN5).
  */
-export type EntitlementKey = EntitlementSwitchKey;
+export type EntitlementSwitchKey = PlanSwitchKey;
 
 /**
  * The entitlement key registry (change-plan-gates EN1, P17–P19, P21, P36): every key the code
@@ -88,7 +87,7 @@ export type EntitlementKey = EntitlementSwitchKey;
  * `plan/plan-features.util.ts`), and the override key lists below are derived from its
  * `overridable` entries.
  */
-export const ENTITLEMENT_REGISTRY: ReadonlyArray<EntitlementRegistryEntry<EntitlementKey>> = [
+export const ENTITLEMENT_REGISTRY: ReadonlyArray<EntitlementRegistryEntry<EntitlementSwitchKey>> = [
   ...ENTITLEMENT_SWITCH_ENTRIES,
   ...ENTITLEMENT_CORE_SWITCH_ENTRIES,
 ];
@@ -100,12 +99,6 @@ export const ENTITLEMENT_REGISTRY: ReadonlyArray<EntitlementRegistryEntry<Entitl
 export const ENTITLEMENT_SWITCH_KEYS: readonly EntitlementSwitchKey[] = ENTITLEMENT_REGISTRY.map(
   (entry) => entry.key,
 );
-
-/**
- * One of {@link ENTITLEMENT_OVERRIDE_KEYS}: a plan feature switch — the only kind since the limits
- * left the registry (change-flowdm-no-limits EN1, EN5).
- */
-export type EntitlementOverrideKey = EntitlementSwitchKey;
 
 /**
  * Every key an organization entitlement override may be set to (P270) — derived from the registry's
@@ -121,8 +114,8 @@ export type EntitlementOverrideKey = EntitlementSwitchKey;
 export const ENTITLEMENT_OVERRIDE_KEYS = ENTITLEMENT_REGISTRY.filter(
   (entry) => entry.overridable,
 ).map((entry) => entry.key) as unknown as readonly [
-  EntitlementOverrideKey,
-  ...EntitlementOverrideKey[],
+  EntitlementSwitchKey,
+  ...EntitlementSwitchKey[],
 ];
 
 /**

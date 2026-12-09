@@ -9,7 +9,7 @@ import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import {
   ENTITLEMENT_OVERRIDE_KEYS,
   ENTITLEMENT_OVERRIDE_RETIRED_KEYS,
-  type EntitlementOverrideKey,
+  type EntitlementSwitchKey,
 } from './entitlement.constants.js';
 
 /**
@@ -17,7 +17,7 @@ import {
  * switch, so the value is a boolean (change-flowdm-no-limits EN5).
  */
 export interface EntitlementOverrideEntry {
-  key: EntitlementOverrideKey;
+  key: EntitlementSwitchKey;
   value: boolean;
   /** `null` = no end. */
   expiresAt: Date | null;

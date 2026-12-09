@@ -88,7 +88,7 @@ After the rollout:
 | Item | Why open |
 | --- | --- |
 | Reviewed cells of `AS-BUILT.md` R1–R8, Status `done`, the freeze and the one push | rows ran without a stop (D36); they wait for the user's approval (D41) |
-| AMBER decisions made during the build (D37) | the user's go on parallel rows; D38 is confirmed (D40) |
+| AMBER decisions made during the build and Close (D37, D42) | D37 is the user's go on parallel rows; D42 fixed the SonarQube gate's three issues, one a refactor in a Developer A folder; D38 is confirmed (D40) |
 | `stripe.live.contract.test.ts` | needs a Stripe sandbox key; not run in this session |
 
 ## 4. Review and build findings reported, not fixed

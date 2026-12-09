@@ -341,6 +341,19 @@ function isReplyStepChanged({
   );
 }
 
+/** The warning text for two live automations sharing a keyword (T-D9): "any", none, or the keyword. */
+function keywordSharedMessageKey({
+  isKeywordBeforeAny,
+  keyword,
+}: {
+  isKeywordBeforeAny: boolean;
+  keyword: string | undefined;
+}): string {
+  if (isKeywordBeforeAny) return 'errors:automationWarnings.keywordSharedWithAny';
+  if (keyword === undefined) return 'errors:automationWarnings.keywordSharedWithoutKeyword';
+  return 'errors:automationWarnings.keywordShared';
+}
+
 /**
  * The automation service (feat-instagram-dm-sending routes-final § 4.A — routes 27–34): list one
  * account's automations, save drafts, read, save content, delete, go live, pause and duplicate, shared
@@ -2048,11 +2061,7 @@ export class AutomationService {
       const keyword = other.keywords.find((candidate) => own.has(candidate));
       // One side keyword-matched, the other "any": the keyword one answers first (T-D9).
       const isKeywordBeforeAny = isKeywordSpecific(automation) !== isKeywordSpecific(other);
-      const messageKey = isKeywordBeforeAny
-        ? 'errors:automationWarnings.keywordSharedWithAny'
-        : keyword === undefined
-          ? 'errors:automationWarnings.keywordSharedWithoutKeyword'
-          : 'errors:automationWarnings.keywordShared';
+      const messageKey = keywordSharedMessageKey({ isKeywordBeforeAny, keyword });
       const loser = winner === automation ? other : automation;
       return {
         reason: 'keyword_shared',

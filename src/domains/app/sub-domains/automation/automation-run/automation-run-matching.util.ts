@@ -167,15 +167,21 @@ export function automationKeywordMatchModeOf(
   return value === 'contains' || value === 'exact' || value === 'any' ? value : 'similar';
 }
 
+/** One character `exact` trims from a text's ends: white space, punctuation or a symbol (T-D12). */
+const EXACT_MATCH_EDGE_CHARACTER = /^[\s\p{P}\p{S}]$/u;
+
 /**
  * A text as `exact` compares it (feat-automation-triggers T-D12): lowercased, inner white space
  * collapsed to one space, white space, punctuation and symbols trimmed from both ends.
  */
 function normalizeForExactMatch(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/\s+/gu, ' ')
-    .replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, '');
+  const characters = Array.from(text.toLowerCase().replace(/\s+/gu, ' '));
+  let start = 0;
+  let end = characters.length;
+  // A linear trim, one character at a time — no backtracking on long runs of punctuation.
+  while (start < end && EXACT_MATCH_EDGE_CHARACTER.test(characters[start] as string)) start += 1;
+  while (end > start && EXACT_MATCH_EDGE_CHARACTER.test(characters[end - 1] as string)) end -= 1;
+  return characters.slice(start, end).join('');
 }
 
 /**

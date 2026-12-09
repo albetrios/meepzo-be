@@ -1,5 +1,7 @@
 # Routes final — feat-audience-2026-12-09-fqns
 
+**Route review final — 2026-12-09.** Every sub-domain is confirmed; the frontend may kick off on these routes.
+
 B3 "Audience": one filter language for the contact list and saved segments, the filters, counts, bulk delete, export
 and custom properties the Audience screen needs, and a broadcast setting that skips people who are in an automation
 (BRIEF.md:3-19). Backend only (AU-D1): meepzo-fe builds the Audience screen later from the frontend route map; the API
@@ -15,9 +17,9 @@ review of feat-instagram-dm-sending-2026-11-23-oxak ("oxak"). Every paginated li
 25) and `after` (cursor).
 
 Sources: `BRIEF.md:<line>` = `intake-files/BRIEF.md`; `AU-D1` … `AU-D23` (your answers) and `AU-A1` … `AU-A8` =
-`plans/decisions.md`; `AU-A9` … `AU-A27` (safe defaults still open), the ROUTE rows `R1` … `R13`, the background work
-`WC-n`, the acceptance criteria `AC-n` and the open conflicts `O1` … `O5` = the design spec this file is rendered from
-(§ n); `A` … `D` § n = the planning research notes (A filters, B the flow and the broadcast skip, C counts, permissions
+`plans/decisions.md`; `AU-A9` … `AU-A27` and the process points `AU-O1` … `AU-O5` (`O1` … `O5`) = `plans/decisions.md`; the ROUTE
+rows `R1` … `R13` = `KICKOFF.md`; the background work `WC-n` = `plans/worker-changes.md`; the acceptance criteria
+`AC-n` = `plans/acceptance.md`; a bare `§ n` = the planning design notes this file was drafted from; `A` … `D` § n = the planning research notes (A filters, B the flow and the broadcast skip, C counts, permissions
 and bulk delete, D export, properties and Meta). An id of an earlier iteration carries its name ("oxak BC17"). A path
 that does not start with `src/`, `migrations/`, `docs/` or `tooling/` is under `src/domains/app/sub-domains/`.
 
@@ -27,8 +29,8 @@ Each sub-domain builds on the ones above it. Both change existing folders; two n
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Contacts | `contact/` (folder root, 1.A Contacts) with `contact-property/` **(new, 1.B Contact properties)**, `contact-bulk-action/` (1.C Contact bulk actions), `contact-export/` **(new, 1.D Contact exports)** | `contacts` (+ `{contact_id}`, `bulk-actions`, `bulk-deletions`), `contact-properties`, `contact-exports` | 12 — RC-1 … RC-8 new, RC-9 … RC-12 changed | channel accounts; automations and their runs (read); the inbox (read through ports, AU-A9); the condition language of 2.B, reached only through the contacts' own `audienceFilter` port (AU-A1) | **rev 1 — nested sub-domains 1.A–1.D; awaiting your OK** |
-| 2 | Broadcasts | `broadcast/` (folder root, 2.A Broadcasts) with `broadcast-segment/` (2.B Broadcast segments), `broadcast-recipient/` (2.C Broadcast recipients) | `broadcasts` (+ `{broadcast_id}`, `cancel`, `send`), `segments` (+ `{segment_id}`, `audience-count`) | 10 — RC-13 … RC-22, all changed (12 paths: RC-21 is the three routes that only answer the Broadcast object) | 1 (contacts, their activity rows and property values; the open-run and chat-window fragments); automations (read) | **rev 1 — nested sub-domains 2.A–2.C; awaiting your OK** |
+| 1 | Contacts | `contact/` (folder root, 1.A Contacts) with `contact-property/` **(new, 1.B Contact properties)**, `contact-bulk-action/` (1.C Contact bulk actions), `contact-export/` **(new, 1.D Contact exports)** | `contacts` (+ `{contact_id}`, `bulk-actions`, `bulk-deletions`), `contact-properties`, `contact-exports` | 12 — RC-1 … RC-8 new, RC-9 … RC-12 changed | channel accounts; automations and their runs (read); the inbox (read through ports, AU-A9); the condition language of 2.B, reached only through the contacts' own `audienceFilter` port (AU-A1) | **rev 1 — nested sub-domains 1.A–1.D; confirmed 2026-12-09** |
+| 2 | Broadcasts | `broadcast/` (folder root, 2.A Broadcasts) with `broadcast-segment/` (2.B Broadcast segments), `broadcast-recipient/` (2.C Broadcast recipients) | `broadcasts` (+ `{broadcast_id}`, `cancel`, `send`), `segments` (+ `{segment_id}`, `audience-count`) | 10 — RC-13 … RC-22, all changed (12 paths: RC-21 is the three routes that only answer the Broadcast object) | 1 (contacts, their activity rows and property values; the open-run and chat-window fragments); automations (read) | **rev 1 — nested sub-domains 2.A–2.C; confirmed 2026-12-09** |
 
 Domain total: **8 new routes, 14 changed** (22 RC rows) — app routes 106 → 114, all routes 253 → 261
 (`docs/routes.txt:3` says 253 today). Against today: Contacts adds the five property routes (BRIEF.md:18), bulk
@@ -164,9 +166,9 @@ off.
 
 ---
 
-## 1. Contacts — rev 1 (2026-12-09) — nested sub-domains 1.A–1.D; awaiting your OK
+## 1. Contacts — rev 1 (2026-12-09) — nested sub-domains 1.A–1.D; confirmed 2026-12-09
 
-**Status: rev 1 — awaiting your OK.**
+**Status: rev 1 — confirmed 2026-12-09.**
 
 Code: the **`contact` sub-domain folder** — `src/domains/app/sub-domains/contact/` (the contact at the folder root) with
 `contact-property/` (new), `contact-bulk-action/` and `contact-export/` (new).
@@ -419,14 +421,14 @@ may strike them. Rows in lane order (R1 → R10 → R2 → R3 → R5 → R6 → 
 
 | Nested sub-domain | Folder (`src/domains/app/sub-domains/contact/…`) | Tables | Routes | Status |
 | --- | --- | --- | --- | --- |
-| 1.A Contacts | folder root | `app.contacts` (changed) | RC-9, RC-10, RC-11 | awaiting your OK |
-| 1.B Contact properties | `contact-property/` (new) | `app.contact_properties`, `app.contact_property_values` (new) | RC-1–RC-5 | awaiting your OK |
-| 1.C Contact bulk actions | `contact-bulk-action/` | `app.contact_bulk_actions` (changed) | RC-6, RC-12 | awaiting your OK |
-| 1.D Contact exports | `contact-export/` (new) | `app.contact_exports` (new); `contact:export` permission rows | RC-7, RC-8 | awaiting your OK |
+| 1.A Contacts | folder root | `app.contacts` (changed) | RC-9, RC-10, RC-11 | confirmed 2026-12-09 |
+| 1.B Contact properties | `contact-property/` (new) | `app.contact_properties`, `app.contact_property_values` (new) | RC-1–RC-5 | confirmed 2026-12-09 |
+| 1.C Contact bulk actions | `contact-bulk-action/` | `app.contact_bulk_actions` (changed) | RC-6, RC-12 | confirmed 2026-12-09 |
+| 1.D Contact exports | `contact-export/` (new) | `app.contact_exports` (new); `contact:export` permission rows | RC-7, RC-8 | confirmed 2026-12-09 |
 
 ---
 
-### 1.A Contacts — `contact/` (folder root) — awaiting your OK
+### 1.A Contacts — `contact/` (folder root) — confirmed 2026-12-09
 
 #### 1.A.1 Decisions
 
@@ -586,7 +588,7 @@ who paused her automations, `last_opening_message_at`, `first_automation`, `open
 
 ---
 
-### 1.B Contact properties — `contact/contact-property/` (new) — awaiting your OK
+### 1.B Contact properties — `contact/contact-property/` (new) — confirmed 2026-12-09
 
 #### 1.B.1 Decisions
 
@@ -757,7 +759,7 @@ The `property` condition, its operators, the reference lookup and `findPropertyU
 
 ---
 
-### 1.C Contact bulk actions — `contact/contact-bulk-action/` — awaiting your OK
+### 1.C Contact bulk actions — `contact/contact-bulk-action/` — confirmed 2026-12-09
 
 The nested folder holds the table, its types and repository; the two bulk routes are registered in the folder root's
 `contact.routes.ts` (as route 21 is today, `contact.routes.ts:87-106`), and the job runs from `contact/queues/` and
@@ -864,7 +866,7 @@ The route itself and the shared erase body are CTC17 and CTC16 (1.A.11).
 
 ---
 
-### 1.D Contact exports — `contact/contact-export/` (new) — awaiting your OK
+### 1.D Contact exports — `contact/contact-export/` (new) — confirmed 2026-12-09
 
 #### 1.D.1 Decisions
 
@@ -1010,7 +1012,7 @@ A failed build is not an error answer: RC-8 returns `status: failed` with `error
 `listExportPage` in the contact repository is CTC18 (1.A.11).
 
 
-## 2. Broadcasts — rev 1 (2026-12-09) — nested sub-domains 2.A–2.C; awaiting your OK
+## 2. Broadcasts — rev 1 (2026-12-09) — nested sub-domains 2.A–2.C; confirmed 2026-12-09
 
 Code: the **`broadcast` sub-domain folder** — `app/sub-domains/broadcast/` (the broadcast at the folder root) with
 `broadcast-segment/` (saved segments, the audience count and — new — the one condition language) and
@@ -1216,13 +1218,13 @@ OpenAPI tags unchanged (`Broadcasts`, and the segments' tag).
 
 | Nested sub-domain | Folder (`src/domains/app/sub-domains/broadcast/…`) | Tables | Routes | Status |
 | --- | --- | --- | --- | --- |
-| 2.A Broadcasts | folder root | `app.broadcasts` | RC-19 … RC-22 | awaiting your OK |
-| 2.B Broadcast segments | `broadcast-segment/` | `app.segments` (+ the four condition files) | RC-13 … RC-18 | awaiting your OK |
-| 2.C Broadcast recipients | `broadcast-recipient/` | `app.broadcast_recipients` | none — background work WC-1, WC-8 | awaiting your OK |
+| 2.A Broadcasts | folder root | `app.broadcasts` | RC-19 … RC-22 | confirmed 2026-12-09 |
+| 2.B Broadcast segments | `broadcast-segment/` | `app.segments` (+ the four condition files) | RC-13 … RC-18 | confirmed 2026-12-09 |
+| 2.C Broadcast recipients | `broadcast-recipient/` | `app.broadcast_recipients` | none — background work WC-1, WC-8 | confirmed 2026-12-09 |
 
 ---
 
-### 2.A Broadcasts — `broadcast/` (folder root) — awaiting your OK
+### 2.A Broadcasts — `broadcast/` (folder root) — confirmed 2026-12-09
 
 #### 2.A.1 Decisions
 
@@ -1337,7 +1339,7 @@ Tests are the row's own files (AU-D5); each is run only after you say yes.
 
 ---
 
-### 2.B Broadcast segments — `broadcast/broadcast-segment/` — awaiting your OK
+### 2.B Broadcast segments — `broadcast/broadcast-segment/` — confirmed 2026-12-09
 
 #### 2.B.1 Decisions
 
@@ -1507,7 +1509,7 @@ Tests are the row's own files (AU-D5); each is run only after you say yes. The t
 
 ---
 
-### 2.C Broadcast recipients — `broadcast/broadcast-recipient/` — awaiting your OK
+### 2.C Broadcast recipients — `broadcast/broadcast-recipient/` — confirmed 2026-12-09
 
 #### 2.C.1 Decisions
 

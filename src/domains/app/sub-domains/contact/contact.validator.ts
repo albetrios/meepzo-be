@@ -2,6 +2,7 @@ import { INTERNATIONAL_PHONE_NUMBER_PATTERN } from '@/shared/constants/record-fi
 import { parseWithSchema } from '@/shared/utils/validation/parse-with-schema.util.js';
 import { queryInstantRange } from '@/shared/utils/validation/record-fields.util.js';
 import {
+  type ContactAssignee,
   CONTACT_ACTIVITY_LIMIT_DEFAULT,
   CONTACT_EMAIL_MAX_LENGTH,
   CONTACT_EMAIL_PATTERN,
@@ -58,6 +59,9 @@ interface ParsedContactFilter {
   first_seen_to?: string | undefined;
   automation_id?: string | undefined;
   is_in_automation?: QueryFlagText | undefined;
+  is_unread?: QueryFlagText | undefined;
+  assignee?: ContactAssignee | undefined;
+  is_window_open?: QueryFlagText | undefined;
   conditions?: string | undefined;
 }
 
@@ -86,6 +90,9 @@ export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
     cameInVia: splitList(parsed.came_in_via),
     firstAutomationPublicId: parsed.first_automation_id,
     isInAutomation: readQueryFlag(parsed.is_in_automation),
+    isUnread: readQueryFlag(parsed.is_unread),
+    assignee: parsed.assignee,
+    isWindowOpen: readQueryFlag(parsed.is_window_open),
     conditionsText: parsed.conditions,
   };
 }
@@ -107,7 +114,8 @@ export function readStoredContactFilter(value: unknown): ContactFilter | null {
  * @remarks
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
  * `channel_account_id`, a `q` under 3 characters, a bad value (a flag other than `true` / `false`,
- * `is_in_automation` included), more than ten tags, an unknown way to start, `first_seen_from` not
+ * `is_in_automation`, `is_unread` and `is_window_open` included; an `assignee` other than `me` /
+ * `none`), more than ten tags, an unknown way to start, `first_seen_from` not
  * before `first_seen_to`, a malformed id, `conditions` outside 2–4,000 characters or an unknown
  * parameter. The `conditions` tree itself is parsed by the service.
  */

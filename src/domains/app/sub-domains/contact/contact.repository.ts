@@ -391,6 +391,9 @@ export class ContactRepository {
       came_in_via: query.cameInVia,
       first_automation_id: query.firstAutomationPublicId ?? null,
       is_in_automation: query.isInAutomation ?? null,
+      is_unread: query.isUnread ?? null,
+      assignee: query.assignee ?? null,
+      is_window_open: query.isWindowOpen ?? null,
       conditions: query.conditionsText ?? null,
     };
   }

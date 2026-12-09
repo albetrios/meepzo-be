@@ -72,6 +72,9 @@ vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
 
 const ORGANIZATION_PUBLIC_ID = 'org_a1b2c3d4e5f6g7h8i9j0k';
 const scope = PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId: ORGANIZATION_PUBLIC_ID });
+
+/** The list's caller (feat-audience CT4): the scope and a signed-in user. */
+const listCaller = { scope, userPublicId: 'usr_owner' };
 const databaseHandle = {} as WorkerDatabaseHandle;
 const now = new Date('2026-11-21T09:00:00.000Z');
 
@@ -138,6 +141,9 @@ const emptyListQuery: ContactListQuery = {
   cameInVia: [],
   firstAutomationPublicId: undefined,
   isInAutomation: undefined,
+  isUnread: undefined,
+  assignee: undefined,
+  isWindowOpen: undefined,
   conditionsText: undefined,
 };
 
@@ -256,7 +262,10 @@ describe('ContactService', () => {
     ] as const)(
       'sort %s order %s → %s %s (CT6)',
       async (sort, order, expectedSort, expectedOrder) => {
-        await service.listContacts({ scope, query: { ...emptyListQuery, sort, order } });
+        await service.listContacts({
+          caller: listCaller,
+          query: { ...emptyListQuery, sort, order },
+        });
 
         expect(repository.list).toHaveBeenCalledWith({
           organizationId: 7,
@@ -266,7 +275,7 @@ describe('ContactService', () => {
     );
 
     it('serializes every row with its account public id', async () => {
-      const page = await service.listContacts({ scope, query: emptyListQuery });
+      const page = await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(page.items).toEqual([
         expect.objectContaining({
@@ -285,13 +294,14 @@ describe('ContactService', () => {
         conditionsText: '{"op":"and","items":[{"field":"has_email","value":true}]}',
       };
 
-      await service.listContacts({ scope, query });
+      await service.listContacts({ caller: listCaller, query });
 
       expect(audienceFilter.buildContactFilterSql).toHaveBeenCalledWith({
         organizationId: 7,
         channelAccountId: 3,
         filter: query,
         field: 'querystring',
+        callerMembershipId: null,
       });
       expect(automationFilterResolver).not.toHaveBeenCalled();
       expect(repository.list).toHaveBeenCalledWith({
@@ -303,9 +313,9 @@ describe('ContactService', () => {
     it('never lists unfiltered when the port reads a request filter as unreadable (CB1)', async () => {
       audienceFilter.buildContactFilterSql.mockResolvedValue({ isReadable: false });
 
-      await expect(service.listContacts({ scope, query: emptyListQuery })).rejects.toThrow(
-        'unreadable',
-      );
+      await expect(
+        service.listContacts({ caller: listCaller, query: emptyListQuery }),
+      ).rejects.toThrow('unreadable');
       expect(repository.list).not.toHaveBeenCalled();
     });
 
@@ -314,7 +324,10 @@ describe('ContactService', () => {
       audienceFilter.buildContactFilterSql.mockRejectedValue(refusal);
 
       await expect(
-        service.listContacts({ scope, query: { ...emptyListQuery, conditionsText: '{nope' } }),
+        service.listContacts({
+          caller: listCaller,
+          query: { ...emptyListQuery, conditionsText: '{nope' },
+        }),
       ).rejects.toBe(refusal);
       expect(repository.list).not.toHaveBeenCalled();
     });
@@ -322,14 +335,14 @@ describe('ContactService', () => {
     it('answers an empty page for an account the organization does not have (CT2)', async () => {
       repository.findChannelAccountId.mockResolvedValue(null);
 
-      const page = await service.listContacts({ scope, query: emptyListQuery });
+      const page = await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(page).toEqual({ items: [], limit: 25, has_more: false, next_cursor: null, total: 0 });
       expect(repository.list).not.toHaveBeenCalled();
     });
 
     it('lists the named account by its internal id', async () => {
-      await service.listContacts({ scope, query: emptyListQuery });
+      await service.listContacts({ caller: listCaller, query: emptyListQuery });
 
       expect(repository.findChannelAccountId).toHaveBeenCalledWith({
         organizationId: 7,
@@ -345,7 +358,7 @@ describe('ContactService', () => {
       organization.type = 'PERSONAL';
 
       const error = await service
-        .listContacts({ scope, query: emptyListQuery })
+        .listContacts({ caller: listCaller, query: emptyListQuery })
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(NotFoundError);

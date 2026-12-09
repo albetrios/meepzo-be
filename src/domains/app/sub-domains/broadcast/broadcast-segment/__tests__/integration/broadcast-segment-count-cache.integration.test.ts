@@ -31,6 +31,9 @@ import {
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
+import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { insertInstagramConversation } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 
 const AUDIENCE_COUNT_PATH = testApiPath('/app/segments/audience-count');
 
@@ -245,6 +248,85 @@ describe('Segment count copy (route 82, BC14)', () => {
       matched: 2,
       is_counting: false,
     });
+  });
+
+  it('counts a tree of has_unread, window_open and in_automation right and caches it under its own hash (feat-audience R3, BSC6)', async () => {
+    const { team, account } = await teamWithContacts(2);
+    const organizationId = team.organization.id;
+    const channelAccountId = account.channel_account_id;
+    const automation = await insertAutomation({ organizationId, instagramAccountId: account.id });
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    /** A contact with an unread conversation or not, a window open or not, in a run or not. */
+    const addInboxContact = async ({
+      unreadCount,
+      isWindowOpen,
+      isInRun,
+    }: {
+      unreadCount: number;
+      isWindowOpen: boolean;
+      isInRun: boolean;
+    }) => {
+      const contact = await insertContact({
+        organizationId,
+        instagramAccountId: account.id,
+        last_direct_message_received_at: isWindowOpen ? anHourAgo : null,
+      });
+      await insertInstagramConversation({
+        organizationId,
+        channelAccountId,
+        contactId: contact.id,
+        unread_count: unreadCount,
+      });
+      if (isInRun) {
+        await insertAutomationRun({
+          organizationId,
+          automationId: automation.id,
+          contactId: contact.id,
+        });
+      }
+    };
+    await addInboxContact({ unreadCount: 2, isWindowOpen: true, isInRun: true });
+    await addInboxContact({ unreadCount: 2, isWindowOpen: true, isInRun: false });
+    await addInboxContact({ unreadCount: 2, isWindowOpen: false, isInRun: true });
+    await addInboxContact({ unreadCount: 0, isWindowOpen: true, isInRun: true });
+    const inboxConditions = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'has_unread', value: true },
+        { field: 'window_open', value: true },
+        { field: 'in_automation', value: true },
+      ],
+    });
+    // The two email contacts have no conversation, never wrote and are in no run.
+    const nobodyCounted = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'has_unread', value: false },
+        { field: 'window_open', value: false },
+        { field: 'in_automation', value: false },
+      ],
+    });
+
+    const counted = await count({ team, account, conditions: inboxConditions });
+    expect(counted.statusCode).toBe(200);
+    expect(matchedOf(counted)).toBe(1);
+    expect(matchedOf(await count({ team, account, conditions: nobodyCounted }))).toBe(2);
+
+    expect(hashConditions(inboxConditions)).not.toBe(hashConditions(nobodyCounted));
+    await warmCopy({ team, account, conditions: inboxConditions });
+    // Written straight to Postgres: the warm copy of this tree is served until its 60 s.
+    await addInboxContact({ unreadCount: 1, isWindowOpen: true, isInRun: true });
+    expect(matchedOf(await count({ team, account, conditions: inboxConditions }))).toBe(1);
+    // The same facts under another tree are another key: counted inline, the new contact included.
+    const reordered = segmentConditionsSchema.parse({
+      op: 'and',
+      items: [
+        { field: 'in_automation', value: true },
+        { field: 'window_open', value: true },
+        { field: 'has_unread', value: true },
+      ],
+    });
+    expect(matchedOf(await count({ team, account, conditions: reordered }))).toBe(2);
   });
 
   it("fills matched of a 'when her chat opens' broadcast from its own copy of the conditions (BC10, WC-39)", async () => {

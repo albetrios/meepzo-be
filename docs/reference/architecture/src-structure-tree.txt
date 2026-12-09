@@ -43,6 +43,7 @@ src/
     │   │   │   ├── events/
     │   │   │       └── worker/
     │   │   │       │   └── app-partition-upkeep.worker.unit.test.ts
+    │   │   │   ├── app-contact-inbox.repository.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.db.unit.test.ts
     │   │   │   ├── app-partition-upkeep.processor.unit.test.ts
     │   │   │   ├── app-query-plans.db.unit.test.ts
@@ -1119,6 +1120,7 @@ src/
     │   │   ├── app-partition-upkeep.worker.ts
     │   │   ├── app-table-clean-up.constants.ts
     │   │   └── app-table-clean-up.processor.ts
+    │   ├── app-contact-inbox.repository.ts
     │   ├── app-organization-active.repository.ts
     │   ├── app.channel-ports.ts
     │   ├── app.container.ts

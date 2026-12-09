@@ -128,6 +128,16 @@ export const CONTACT_USERNAME_MAX_LENGTH = 64;
 export const CONTACT_LIST_TAGS_FILTER_MAX_COUNT = 10;
 
 /**
+ * The contact list's `assignee` values (feat-audience CT4): `me` — her conversation is taken by the
+ * caller's active membership; `none` — nobody took it, or she has no conversation. A list and bulk
+ * filter only, never a segment condition (AU-D8: `me` depends on who is looking).
+ */
+export const CONTACT_ASSIGNEE_VALUES = ['me', 'none'] as const;
+
+/** One of {@link CONTACT_ASSIGNEE_VALUES}. */
+export type ContactAssignee = (typeof CONTACT_ASSIGNEE_VALUES)[number];
+
+/**
  * The event kinds that create or touch a contact (routes-final § 2.10): every one moves
  * `last_message_received_at`; every one but `comment` also moves `last_direct_message_received_at`
  * — the events that open Instagram's 24-hour messaging window (CT10).

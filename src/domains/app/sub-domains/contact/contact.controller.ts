@@ -35,7 +35,10 @@ function contactPublicIdOf(request: ContactRequest): string {
   return validatePublicIdParam({ value: request.params.contact_id, fieldName: 'contact_id' });
 }
 
-/** The caller of a write route: the verified organization scope and the acting user (`usr_…`). */
+/**
+ * The caller of a write route or of the list (its `assignee=me`, feat-audience CT4): the verified
+ * organization scope and the acting user (`usr_…`; empty for an API key).
+ */
 function contactCallerOf(request: FastifyRequest): ContactCaller {
   return {
     scope: requireOrganizationScope(request),
@@ -150,7 +153,7 @@ export function createContactController(service: ContactService) {
     ...createContactMessageHandlers(service),
     listContacts: async (request: FastifyRequest, _reply: FastifyReply) => {
       const page = await service.listContacts({
-        scope: requireOrganizationScope(request),
+        caller: contactCallerOf(request),
         query: validateListContactsQuery(request.query),
       });
       return paginatedResponse({

@@ -7,6 +7,7 @@ import type {
 import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/database/contexts/database-context.js';
 import type { WorkerDatabaseHandle } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import type {
+  ContactAssignee,
   ContactBulkActionKind,
   ContactInteractionKind,
   ContactPauseReason,
@@ -144,6 +145,21 @@ export interface ContactFilter {
   /** She holds an open run of any automation (`true`) or none (`false`) (feat-audience CT7). */
   isInAutomation: boolean | undefined;
   /**
+   * Her conversation has unread messages (`true`) or not (`false` — none unread, or no
+   * conversation) (feat-audience CT4).
+   */
+  isUnread: boolean | undefined;
+  /**
+   * Her conversation is taken by the caller's active membership (`me`) or by nobody (`none` — nobody
+   * took it, or she has no conversation) (feat-audience CT4). List and bulk filter only (AU-D8).
+   */
+  assignee: ContactAssignee | undefined;
+  /**
+   * Her chat window is open (`true`) or not (`false` — closed, or she never wrote)
+   * (feat-audience CT9).
+   */
+  isWindowOpen: boolean | undefined;
+  /**
    * The `conditions` query text as sent (feat-audience CT1): URL-decoded JSON, 2–4,000 characters,
    * parsed in the service; `undefined` = no tree. The cursor fingerprint folds it raw (CT14).
    */
@@ -200,8 +216,45 @@ export interface ContactAudienceFilterPort {
     channelAccountId: number;
     filter: ContactFilter;
     field: string | null;
+    /**
+     * The caller's active membership for `assignee=me` (feat-audience CT4, CB2) — the contact
+     * service resolves it through {@link ContactCallerMembershipResolver}; `null` (an API key, no
+     * membership) selects nobody. Read only when `filter.assignee` is `me`.
+     */
+    callerMembershipId?: number | null;
   }): Promise<ContactFilterSql>;
 }
+
+/**
+ * Who a conversation's `assignee` filter names (feat-audience CT4): a membership (`me`, resolved),
+ * or `none` — nobody took it, or she has no conversation.
+ */
+export type ContactInboxAssignee = { membershipId: number } | 'none';
+
+/**
+ * The inbox's facts as the condition language reaches them (feat-audience AU-A9, BSC6): join-only
+ * SQL fragments correlated to `app.contacts`, built by the app-level inbox reader
+ * (`app-contact-inbox.repository.ts`) and wired by the app container, so `contact/` and
+ * `broadcast/` import no channel's inbox.
+ *
+ * @remarks
+ * Notes: each fragment is a boolean that is never NULL — `false` for a contact with no conversation.
+ */
+export interface ContactInboxConditionPort {
+  /** `has_unread` / `is_unread`: her conversation has unread messages (`true`) or not (`false`). */
+  hasUnreadSql(value: boolean): ContactFilterWhere;
+  /** `assignee`: her conversation is taken by the membership, or by nobody (`none`). */
+  assigneeSql(assignee: ContactInboxAssignee): ContactFilterWhere;
+}
+
+/**
+ * Resolves the caller's active membership in the organization (feat-audience CT4, CB2) for
+ * `assignee=me`: `null` when the user holds none. Runs inside the caller's unit of work.
+ */
+export type ContactCallerMembershipResolver = (input: {
+  organizationId: number;
+  userPublicId: string;
+}) => Promise<number | null>;
 
 /**
  * A bulk selection as stored and queued (feat-audience CTC2, CB1): exactly one of the named ids or
@@ -362,12 +415,6 @@ export interface ContactProfileInput {
 export type ContactCollectedValueResult =
   | { outcome: 'saved'; contact: ContactRow }
   | { outcome: 'invalid' };
-
-/** Input of route 18's service call. */
-export interface ContactListInput {
-  scope: OrganizationPrincipalDatabaseScope;
-  query: ContactListQuery;
-}
 
 /** Input of route 23's (and route 19's) service call. */
 export interface ContactDeleteInput {

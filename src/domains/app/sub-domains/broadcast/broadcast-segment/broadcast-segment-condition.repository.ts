@@ -21,8 +21,13 @@ import {
 import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
-import type { ContactFilter } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type {
+  ContactFilter,
+  ContactInboxAssignee,
+  ContactInboxConditionPort,
+} from '@/domains/app/sub-domains/contact/contact.types.js';
 import { contactHoldsOpenRunSql } from '@/domains/app/sub-domains/contact/contact-open-run.repository.js';
+import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/contact-chat-window.repository.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import {
   automation_runs,
@@ -290,6 +295,37 @@ function inAutomationCondition(value: boolean): SQL {
 }
 
 /**
+ * Her chat window is open now (`true`) or not (`false`) — `window_open` (feat-audience R3, CT9), on
+ * the activity row's two times through the one window rule. The rule is `NULL` when both times are
+ * empty, so the open test is `coalesce(<open>, false)` and the negative `NOT coalesce(<open>,
+ * false)`: `false` includes a contact who never wrote.
+ */
+function windowOpenCondition(value: boolean): SQL {
+  const isOpen = sql`coalesce(${contactChatWindowOpenSql({
+    lastDirectMessageReceivedAt: sql`${contact_activities.last_direct_message_received_at}`,
+    adConversationStartedAt: sql`${contact_activities.ad_conversation_started_at}`,
+  })}, false)`;
+  return value ? isOpen : not(isOpen);
+}
+
+/**
+ * The inbox port a field needs (feat-audience AU-A9): the app container always wires it into the
+ * condition service, so a missing one is a wiring error — thrown, never read as "no condition".
+ */
+function requireInbox({
+  inbox,
+  field,
+}: {
+  inbox: ContactInboxConditionPort | undefined;
+  field: string;
+}): ContactInboxConditionPort {
+  if (inbox === undefined) {
+    throw new Error(`segment condition ${field} needs the inbox port, which is not wired`);
+  }
+  return inbox;
+}
+
+/**
  * One condition as SQL over the contact and her activity row (BC13), unwrapped: a comparison on a
  * NULL may answer NULL. The switch is exhaustive and its `default` throws, so an unknown field never
  * builds SQL that matches everyone (feat-audience BS4, AU-A2).
@@ -297,9 +333,11 @@ function inAutomationCondition(value: boolean): SQL {
 function conditionBodySql({
   condition,
   references,
+  inbox,
 }: {
   condition: SegmentCondition;
   references: ConditionReferences;
+  inbox: ContactInboxConditionPort | undefined;
 }): SQL | undefined {
   const { automationIds } = references;
   switch (condition.field) {
@@ -340,6 +378,10 @@ function conditionBodySql({
       return inArray(contacts.came_in_via, [...condition.values]);
     case 'in_automation':
       return inAutomationCondition(condition.value);
+    case 'has_unread':
+      return requireInbox({ inbox, field: condition.field }).hasUnreadSql(condition.value);
+    case 'window_open':
+      return windowOpenCondition(condition.value);
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -353,12 +395,14 @@ function conditionBodySql({
 function conditionSql({
   condition,
   references,
+  inbox,
 }: {
   condition: SegmentCondition;
   references: ConditionReferences;
+  inbox: ContactInboxConditionPort | undefined;
 }): SQL {
   // A comparison on a NULL time is NULL; inside NOT or OR that must read as "no match".
-  const built = conditionBodySql({ condition, references }) ?? sql`true`;
+  const built = conditionBodySql({ condition, references, inbox }) ?? sql`true`;
   return sql`coalesce(${built}, false)`;
 }
 
@@ -369,20 +413,25 @@ function conditionSql({
  * @remarks
  * Algorithm: each condition built by its field's builder and wrapped `coalesce(…, false)`; a group's
  * items joined by its operator. Failure modes: an unknown field, or an automation `references` does
- * not hold, throws — callers resolve first. Side effects: none. Notes: the inbox fragments (R3)
- * join this builder's input when that row lands.
+ * not hold, throws — callers resolve first; `has_unread` without the `inbox` port throws (a wiring
+ * error). Side effects: none. Notes: `has_unread` is the inbox port's fragment — the app-level
+ * inbox reader's join-only read of the conversations (feat-audience AU-A9), so this folder imports
+ * no channel's inbox.
  */
 export function buildConditionTreeSql({
   conditions,
   references,
+  inbox,
 }: {
   conditions: SegmentConditions | SegmentConditionGroup;
   references: ConditionReferences;
+  /** The inbox's fragments (`has_unread`) — the condition service's port. */
+  inbox?: ContactInboxConditionPort | undefined;
 }): SQL {
   const parts = conditions.items.map((item) =>
     'field' in item
-      ? conditionSql({ condition: item, references })
-      : buildConditionTreeSql({ conditions: item, references }),
+      ? conditionSql({ condition: item, references, inbox })
+      : buildConditionTreeSql({ conditions: item, references, inbox }),
   );
   return sql`(${sql.join(parts, sql.raw(conditions.op === 'and' ? ' AND ' : ' OR '))})`;
 }
@@ -397,20 +446,24 @@ export function buildConditionTreeSql({
  * activity row exists exactly while the contact is live, S5) — the exclusions AND
  * {@link buildConditionTreeSql}; the `automation` and `commented` fields read `app.automation_runs`
  * and `app.automation_comment_logs` through `EXISTS` / a counted sub-select keyed by the contact,
- * and `in_automation` probes `app.automation_run_open_keys` the same way (feat-audience R2).
- * Side effects: none. Notes: the segment count, the broadcast audience build and the "when her chat
- * opens" match read the same expression (through `BroadcastSegmentConditionService.buildAudienceSql`).
+ * `in_automation` probes `app.automation_run_open_keys` the same way (feat-audience R2), and
+ * `has_unread` the conversation through the `inbox` port (R3). Side effects: none. Notes: the
+ * segment count, the broadcast audience build and the "when her chat opens" match read the same
+ * expression (through `BroadcastSegmentConditionService.buildAudienceSql`).
  */
 export function buildSegmentAudienceCondition({
   organizationId,
   channelAccountId,
   conditions,
   references,
+  inbox,
 }: {
   organizationId: number;
   channelAccountId: number;
   conditions: SegmentConditions;
   references: ConditionReferences;
+  /** The inbox's fragments (`has_unread`) — the condition service's port. */
+  inbox?: ContactInboxConditionPort | undefined;
 }): SQL | undefined {
   return and(
     eq(contacts.organization_id, organizationId),
@@ -422,7 +475,7 @@ export function buildSegmentAudienceCondition({
       isNull(contact_activities.last_broadcast_at),
       lt(contact_activities.last_broadcast_at, hoursAgo(SEGMENT_BROADCAST_COOLDOWN_HOURS)),
     ),
-    buildConditionTreeSql({ conditions, references }),
+    buildConditionTreeSql({ conditions, references, inbox }),
   );
 }
 
@@ -430,9 +483,10 @@ export function buildSegmentAudienceCondition({
  * The contact list's flat filters as their twin conditions (feat-audience CT3, § 1.A.10): `tags`
  * (all), `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
  * `is_automations_paused`, `came_in_via`, `first_automation_id` (`came_in` · `first_automation`),
- * `first_seen_from` / `first_seen_to`, `automation_id` (`automation` · `ran`) and
- * `is_in_automation` (`in_automation`, R2). `q` stays the list's own; `conditions` is the tree
- * beside them. These internal twins never count toward the 20-condition cap.
+ * `first_seen_from` / `first_seen_to`, `automation_id` (`automation` · `ran`), `is_in_automation`
+ * (`in_automation`, R2), `is_unread` (`has_unread`) and `is_window_open` (`window_open`, R3). `q`
+ * and `assignee` stay the list's own (AU-D8 — `assignee` is never a condition); `conditions` is the
+ * tree beside them. These internal twins never count toward the 20-condition cap.
  */
 export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondition[] {
   const twins: SegmentCondition[] = [];
@@ -469,6 +523,10 @@ export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondi
   if (filter.isInAutomation !== undefined) {
     twins.push({ field: 'in_automation', value: filter.isInAutomation });
   }
+  if (filter.isUnread !== undefined) twins.push({ field: 'has_unread', value: filter.isUnread });
+  if (filter.isWindowOpen !== undefined) {
+    twins.push({ field: 'window_open', value: filter.isWindowOpen });
+  }
   return twins;
 }
 
@@ -480,18 +538,22 @@ export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondi
  *
  * @remarks
  * Failure modes: an automation `references` does not hold throws — the condition service answers an
- * empty page first. Side effects: none.
+ * empty page first; `is_unread` without the `inbox` port throws (a wiring error). Side effects:
+ * none.
  */
 export function contactFilterConditionsSql({
   filter,
   references,
+  inbox,
 }: {
   filter: ContactFilter;
   references: ConditionReferences;
+  /** The inbox's fragments (`has_unread`) — the condition service's port. */
+  inbox?: ContactInboxConditionPort | undefined;
 }): SQL | undefined {
   return and(
     ...contactFilterTwinConditions(filter).map((condition) =>
-      conditionBodySql({ condition, references }),
+      conditionBodySql({ condition, references, inbox }),
     ),
   );
 }
@@ -503,26 +565,36 @@ export function contactFilterConditionsSql({
 export type AudienceWhere = SQL | undefined;
 
 /**
- * The contact filter as one `WHERE` part (feat-audience CT1–CT3): the flat filters' twins
- * ({@link contactFilterConditionsSql}) AND the `conditions` tree ({@link buildConditionTreeSql}),
- * no audience exclusions (AU-D7).
+ * The contact filter as one `WHERE` part (feat-audience CT1–CT4): the flat filters' twins
+ * ({@link contactFilterConditionsSql}) AND the list-only `assignee` (the inbox port's fragment,
+ * CT4) AND the `conditions` tree ({@link buildConditionTreeSql}), no audience exclusions (AU-D7).
  *
  * @remarks
  * Failure modes: an automation `references` does not hold throws — the condition service resolves
- * first. Side effects: none.
+ * first; `is_unread`, `assignee` or a `has_unread` condition without the `inbox` port throws (a
+ * wiring error). Side effects: none.
  */
 export function buildContactFilterWhere({
   filter,
   conditions,
   references,
+  inbox,
+  assignee,
 }: {
   filter: ContactFilter;
   conditions: SegmentConditions | null;
   references: ConditionReferences;
+  /** The inbox's fragments (`has_unread`, `assignee`) — the condition service's port. */
+  inbox?: ContactInboxConditionPort | undefined;
+  /** `assignee` resolved (`me` → the caller's membership); `undefined` = no assignee filter. */
+  assignee?: ContactInboxAssignee | undefined;
 }): AudienceWhere {
   return and(
-    contactFilterConditionsSql({ filter, references }),
-    conditions === null ? undefined : buildConditionTreeSql({ conditions, references }),
+    contactFilterConditionsSql({ filter, references, inbox }),
+    assignee === undefined
+      ? undefined
+      : requireInbox({ inbox, field: 'assignee' }).assigneeSql(assignee),
+    conditions === null ? undefined : buildConditionTreeSql({ conditions, references, inbox }),
   );
 }
 

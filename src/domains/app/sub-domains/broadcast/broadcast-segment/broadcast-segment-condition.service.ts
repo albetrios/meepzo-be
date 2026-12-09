@@ -10,6 +10,8 @@ import type {
   ContactAudienceFilterPort,
   ContactFilter,
   ContactFilterSql,
+  ContactInboxAssignee,
+  ContactInboxConditionPort,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
   type SegmentConditions,
@@ -47,6 +49,35 @@ function foreignAutomationError(field: string): ValidationError {
   });
 }
 
+/**
+ * The `assignee` filter resolved (feat-audience CT4, CB2): `undefined` = no filter; `none`; `me` →
+ * the caller's membership, or `null` when the caller has none (an API key, a non-member) — the
+ * selection is then nobody.
+ */
+function resolveAssignee({
+  assignee,
+  callerMembershipId,
+}: {
+  assignee: ContactFilter['assignee'];
+  callerMembershipId: number | null;
+}): ContactInboxAssignee | null | undefined {
+  if (assignee === undefined || assignee === 'none') return assignee;
+  return callerMembershipId === null ? null : { membershipId: callerMembershipId };
+}
+
+/**
+ * The condition service's ports (feat-audience AU-A9): `inbox` — the inbox's join-only fragments
+ * (`has_unread`, `assignee`), the app-level inbox reader, wired by the app container.
+ *
+ * @remarks
+ * Notes: optional so a unit test that builds no inbox condition needs none; a tree or filter that
+ * needs it throws without it (a wiring error), never reads as "no condition". `broadcast/` imports
+ * no channel's inbox — the port is how it reaches one.
+ */
+export interface BroadcastSegmentConditionPorts {
+  inbox?: ContactInboxConditionPort;
+}
+
 /** The text parsed as JSON, or `undefined` when it is not JSON. */
 function parseJsonText(text: string): { value: unknown } | undefined {
   try {
@@ -73,10 +104,15 @@ function parseJsonText(text: string): { value: unknown } | undefined {
  *   automation (`errors:validation.segmentConditionsForeignId`); a stored tree that no longer reads
  *   answers `null` / not readable — the caller refuses, cancels or fails (2.B.10).
  * - **Side effects:** none — reads `app.automations` only.
- * - **Notes:** stateless; the app container builds one and hands it to the segment, broadcast and
+ * - **Notes:** holds no state but its ports — the `inbox` port builds `has_unread` and the list's
+ *   `assignee` (feat-audience AU-A9; a tree or filter that needs it throws without it, a wiring
+ *   error); the app container builds one with it and hands it to the segment, broadcast and
  *   recipient services and, as {@link ContactAudienceFilterPort}, to the contact service (AU-A1).
  */
 export class BroadcastSegmentConditionService implements ContactAudienceFilterPort {
+  /** Takes the ports (the app container wires `inbox`); none in a unit test that needs no inbox. */
+  constructor(private readonly ports: BroadcastSegmentConditionPorts = {}) {}
+
   /**
    * The request's `conditions` text as a tree (feat-audience CT1): JSON, then the strict schema.
    *
@@ -180,17 +216,20 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
       channelAccountId,
       conditions,
       references,
+      inbox: this.ports.inbox,
     });
   }
 
   /**
-   * The contact filter's SQL (the {@link ContactAudienceFilterPort}, feat-audience CT1–CT3, CB1):
-   * the flat filters built by their twins AND the `conditions` tree, no audience exclusions.
+   * The contact filter's SQL (the {@link ContactAudienceFilterPort}, feat-audience CT1–CT4, CB1,
+   * CB2): the flat filters built by their twins AND `assignee` AND the `conditions` tree, no
+   * audience exclusions.
    *
    * @remarks
    * - **Algorithm:** `conditions` parsed (request) or re-read (stored); the tree's and the twins'
-   *   automations resolved in one lookup; the twins AND the tree built by
-   *   {@link buildContactFilterWhere}.
+   *   automations resolved in one lookup; `assignee` resolved — `me` is `callerMembershipId` (the
+   *   contact service resolved it), `null` selects nobody (CT4); the twins AND `assignee` AND the
+   *   tree built by {@link buildContactFilterWhere} with the `inbox` port.
    * - **Failure modes:** with a `field` (a request): not JSON or a schema error → `400` at
    *   `<field>.conditions…`; a tree automation the account does not hold → `400` at
    *   `<field>.conditions`; a flat `automation_id` / `first_automation_id` it does not hold → an
@@ -203,11 +242,14 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
     channelAccountId,
     filter,
     field,
+    callerMembershipId = null,
   }: {
     organizationId: number;
     channelAccountId: number;
     filter: ContactFilter;
     field: string | null;
+    /** The caller's active membership for `assignee=me`; `null` = none (an API key, no member). */
+    callerMembershipId?: number | null;
   }): Promise<ContactFilterSql> {
     const conditionsField = field === null ? null : `${field}.conditions`;
     let tree: SegmentConditions | null = null;
@@ -238,9 +280,18 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
     if (!isTreeResolved && conditionsField !== null) throw foreignAutomationError(conditionsField);
     // A flat automation filter the account does not hold selects nobody (today's empty page).
     if (!isTwinResolved) return { isReadable: true, where: selectNobodyWhere() };
+    const assignee = resolveAssignee({ assignee: filter.assignee, callerMembershipId });
+    // `assignee=me` for a caller without a membership (an API key) selects nobody (CT4).
+    if (assignee === null) return { isReadable: true, where: selectNobodyWhere() };
     return {
       isReadable: true,
-      where: buildContactFilterWhere({ filter, conditions: tree, references: { automationIds } }),
+      where: buildContactFilterWhere({
+        filter,
+        conditions: tree,
+        references: { automationIds },
+        inbox: this.ports.inbox,
+        assignee,
+      }),
     };
   }
 }

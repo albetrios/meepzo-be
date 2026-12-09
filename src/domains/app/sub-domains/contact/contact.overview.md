@@ -57,8 +57,11 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   read saved through `recordContactProfile`, fix-instagram-automation-test-run ARC5)
 - `contact.types.ts` — the objects, the queries and bodies, and the hooks: `ContactErasureStep`,
   `ContactPauseStep` (CTC4), `ContactAutomationFilterResolver`, the tag-event port
-  `ContactTagEventRecorder` (3.B, built by `contact-tag-event/` at ROUTE R11) and the bulk queue port
-  `ContactBulkActionQueue` (WC-36, ROUTE R46)
+  `ContactTagEventRecorder` (3.B, built by `contact-tag-event/` at ROUTE R11), the bulk queue port
+  `ContactBulkActionQueue` (WC-36, ROUTE R46), and the inbox ports (feat-audience AU-A9):
+  `ContactInboxConditionPort` (`has_unread`, `assignee` — the app-level inbox reader
+  `src/domains/app/app-contact-inbox.repository.ts`, handed to the condition service) and
+  `ContactCallerMembershipResolver` (`assignee=me`)
 - `queues/contact-bulk-action.job.schema.ts`, `workers/contact-bulk-action.processor.ts` — the
   `contact-bulk-action` task (WC-36, R46): its job name, input (route 21's or the bulk erase's
   kind and selection — a delete's click time included — the acting user, the token, the piece number,
@@ -155,9 +158,20 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
 - **The list** searches username, full name, email and phone in one trigram expression led by the
   account (≥ 3 characters, every word, any case, a 2 s statement timeout — S6), filters by tags,
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
-  range, automation (`automation_id` — had a run of it) and "in a flow" (`is_in_automation` — holds
-  an open run, feat-audience CT7), and sorts by last message (default, newest first, on the activity
-  row's index), first seen or username (contacts without one last).
+  range, automation (`automation_id` — had a run of it), "in a flow" (`is_in_automation` — holds
+  an open run, feat-audience CT7) and the chat filters (`is_unread`, `assignee`, `is_window_open` —
+  feat-audience CT4, CT9), and sorts by last message (default, newest first, on the activity row's
+  index), first seen or username (contacts without one last).
+- **Chat filters (feat-audience R3, CT4, CT9, CB2):** `is_unread` and `is_window_open` are the twins
+  of the `has_unread` and `window_open` conditions; `assignee` (`me` | `none`) is list and bulk
+  filter only, never a condition (AU-D8). Their negatives include "no data": `is_unread=false` and
+  `assignee=none` include a contact with no conversation, `is_window_open=false` one who never wrote
+  (`NOT coalesce(<open>, false)` over `contactChatWindowOpenSql`). The conversation reads
+  (`has_unread`, `assignee`) come from the app-level inbox reader through `ContactInboxConditionPort`
+  — `contact/` imports no `instagram-*` folder. `assignee=me` is the caller's active membership,
+  resolved by the `callerMembershipResolver` port (the controller passes the caller to
+  `listContacts` and `startBulkAction`); an API key or a caller without a membership gets an empty
+  page, and a bulk filter's `me` is resolved on every piece for the action's acting user.
 - **In a flow (feat-audience R2, CT7, CT8):** an open run is a row in
   `app.automation_run_open_keys` (written and deleted with the run), probed on
   `idx_automation_run_open_keys_contact_started_run` (newest first, so no sort); `is_in_automation` and the `in_automation` condition are

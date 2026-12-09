@@ -129,7 +129,7 @@ const noBroadcastConditionSchema = z
   .strict();
 
 /**
- * A yes/no condition, the twin of a list flag (feat-audience § 2.B.3, rows 9–13 and 16): `{ field,
+ * A yes/no condition, the twin of a list flag (feat-audience § 2.B.3, rows 9–13 and 16–18): `{ field,
  * value }`.
  */
 function flagConditionSchema<Field extends string>(field: Field) {
@@ -200,6 +200,12 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   // `in_automation`: she holds an open run of any automation (`true`) or none (`false`) — the twin of
   // the list's `is_in_automation` (feat-audience § 2.B.3 row 16, R2).
   flagConditionSchema('in_automation'),
+  // `has_unread`: her conversation has unread messages (`true`) or not (`false` — none unread, or no
+  // conversation) — the twin of the list's `is_unread` (feat-audience § 2.B.3 row 17, R3).
+  flagConditionSchema('has_unread'),
+  // `window_open`: her chat window is open now (`true`) or not (`false` — closed, or she never
+  // wrote) — the twin of the list's `is_window_open` (feat-audience § 2.B.3 row 18, R3).
+  flagConditionSchema('window_open'),
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */

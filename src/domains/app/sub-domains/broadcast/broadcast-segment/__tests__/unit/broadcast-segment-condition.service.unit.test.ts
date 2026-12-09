@@ -40,6 +40,9 @@ function contactFilter(overrides: Partial<ContactFilter> = {}): ContactFilter {
     cameInVia: [],
     firstAutomationPublicId: undefined,
     isInAutomation: undefined,
+    isUnread: undefined,
+    assignee: undefined,
+    isWindowOpen: undefined,
     conditionsText: undefined,
     ...overrides,
   };

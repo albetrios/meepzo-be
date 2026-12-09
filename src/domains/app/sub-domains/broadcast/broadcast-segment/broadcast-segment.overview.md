@@ -32,8 +32,10 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
     filters as their twin conditions, and the account's automation lookup
   - `broadcast-segment-condition.service.ts` — `parseConditionsText`, `readStoredConditions`,
     `resolveConditionReferences`, `buildAudienceSql` and `buildContactFilterSql` (the contact
-    service's `ContactAudienceFilterPort`); the app container builds one and hands it to the segment,
-    broadcast, recipient and contact services
+    service's `ContactAudienceFilterPort` — the list's `assignee` resolved there, feat-audience CT4);
+    its one port, `inbox` (`ContactInboxConditionPort` — `has_unread` and `assignee`, the app-level
+    inbox reader `src/domains/app/app-contact-inbox.repository.ts`, AU-A9); the app container builds
+    one with it and hands it to the segment, broadcast, recipient and contact services
 - `broadcast-segment.dto.ts` — the route DTOs on the shared tree schema
 - `broadcast-segment.repository.ts` — the CRUD statements and the audience count of a built
   expression under its own 2 s statement timeout
@@ -48,14 +50,18 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; sixteen
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; eighteen
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
   `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
-  `came_in_via` and `in_automation` (holds an open run — the contact folder's open-run reader,
-  feat-audience R2); snake_case keys; strict (an unknown field or key is a `400`). A stored tree is
-  re-read with the same schema before any SQL: one that no longer reads is never read as "no
-  condition" (BS4).
+  `came_in_via`, `in_automation` (holds an open run — the contact folder's open-run reader,
+  feat-audience R2), `has_unread` (her conversation has unread messages — the inbox port's
+  fragment; `false` includes no conversation) and `window_open` (her chat window is open now —
+  `contactChatWindowOpenSql`; `false` includes never wrote, R3); `assignee` is never a field (it
+  depends on who is looking, AU-D8); snake_case keys; strict (an unknown field or key is a `400`).
+  A stored tree is re-read with the same schema before any SQL: one that no longer reads is never
+  read as "no condition" (BS4). A tree with `has_unread` built without the `inbox` port throws (a
+  wiring error).
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is
   the account's — deleted ones included — else `400` on `conditions`. Instagram media ids are kept as
   given: they are matched only against the account's own contacts' comment logs (P309).

@@ -5,6 +5,8 @@ import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import type { ContactFilter } from '@/domains/app/sub-domains/contact/contact.types.js';
 import { contactHadRunOfAutomation } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
+import { appContactInboxConditions } from '@/domains/app/app-contact-inbox.repository.js';
+import { insertInstagramConversation } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 import {
   type ConditionReferences,
   buildConditionTreeSql,
@@ -23,7 +25,7 @@ import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 
 /** A time `milliseconds` ago. */
@@ -47,6 +49,9 @@ function contactFilter(overrides: Partial<ContactFilter>): ContactFilter {
     cameInVia: [],
     firstAutomationPublicId: undefined,
     isInAutomation: undefined,
+    isUnread: undefined,
+    assignee: undefined,
+    isWindowOpen: undefined,
     conditionsText: undefined,
     ...overrides,
   };
@@ -63,7 +68,10 @@ function only(condition: SegmentCondition): SegmentConditions {
  * flat filter selected — the old expressions are written out here as they stood before R1 — the
  * tree builder leaves nobody out while the segment audience keeps its exclusions, an unknown field
  * throws, and `ran` reads every stored run while `started` reads the last 90 days. `in_automation`
- * (R2) selects the contacts holding an open run, and its flat twin `is_in_automation` the same set.
+ * (R2) selects the contacts holding an open run, and its flat twin `is_in_automation` the same set;
+ * `has_unread` and `window_open` (R3) select theirs — `false` includes the contacts with no
+ * conversation and the ones who never wrote — and their flat twins `is_unread` / `is_window_open`
+ * the same sets.
  */
 describe('broadcast-segment condition builders (database)', () => {
   let organizationId: number;
@@ -280,6 +288,80 @@ describe('broadcast-segment condition builders (database)', () => {
       ).toEqual(conditionSet);
     },
   );
+
+  it.each([true, false])(
+    'has_unread %s: unread messages in her conversation; false includes no conversation; the flat twin selects the same set (R3)',
+    async (value) => {
+      // Avery has two unread; blake read everything; gray and river have no conversation.
+      await insertInstagramConversation({
+        organizationId,
+        channelAccountId,
+        contactId: ids.avery ?? 0,
+        unread_count: 2,
+      });
+      await insertInstagramConversation({
+        organizationId,
+        channelAccountId,
+        contactId: ids.blake ?? 0,
+        unread_count: 0,
+      });
+
+      const conditionSet = await select(
+        buildConditionTreeSql({
+          conditions: only({ field: 'has_unread', value }),
+          references,
+          inbox: appContactInboxConditions,
+        }),
+      );
+      expect(conditionSet).toEqual(value ? ['avery'] : ['blake', 'gray', 'river']);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ isUnread: value }),
+            references,
+            inbox: appContactInboxConditions,
+          }),
+        ),
+      ).toEqual(conditionSet);
+    },
+  );
+
+  it.each([true, false])(
+    'window_open %s: the 24-hour and the 7-day ad window; false includes never wrote; the flat twin selects the same set (R3, CT9)',
+    async (value) => {
+      // Avery wrote an hour ago (24-hour window); blake wrote two days ago but started from an ad
+      // three days ago (7-day window); gray wrote two days ago (closed); river never wrote.
+      await operatorQuery`UPDATE app.contact_activities SET last_direct_message_received_at = ${ago(MILLISECONDS_PER_HOUR)}
+        WHERE contact_id = ${ids.avery ?? 0}`;
+      await operatorQuery`UPDATE app.contact_activities SET last_direct_message_received_at = ${ago(2 * MILLISECONDS_PER_DAY)},
+        ad_conversation_started_at = ${ago(3 * MILLISECONDS_PER_DAY)}
+        WHERE contact_id = ${ids.blake ?? 0}`;
+      await operatorQuery`UPDATE app.contact_activities SET last_direct_message_received_at = ${ago(2 * MILLISECONDS_PER_DAY)}
+        WHERE contact_id = ${ids.gray ?? 0}`;
+
+      const conditionSet = await select(
+        buildConditionTreeSql({ conditions: only({ field: 'window_open', value }), references }),
+      );
+      expect(conditionSet).toEqual(value ? ['avery', 'blake'] : ['gray', 'river']);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ isWindowOpen: value }),
+            references,
+          }),
+        ),
+      ).toEqual(conditionSet);
+    },
+  );
+
+  it('throws on has_unread without the inbox port instead of reading it as no condition (AU-A9)', () => {
+    expect(() =>
+      buildConditionTreeSql({
+        conditions: only({ field: 'has_unread', value: true }),
+        references,
+      }),
+    ).toThrow('inbox port');
+  });
 
   it('ran reads every stored run; started reads the last 90 days', async () => {
     const ran = only({ field: 'automation', automation_id: automationPublicId, state: 'ran' });

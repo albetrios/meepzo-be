@@ -9,6 +9,7 @@ import {
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import {
   CONTACT_ACTIVITY_LIMIT_MAX,
+  CONTACT_ASSIGNEE_VALUES,
   CONTACT_BULK_ACTIONS,
   CONTACT_BULK_ACTION_IDS_MAX_COUNT,
   CONTACT_CAME_IN_VIA_VALUES,
@@ -105,7 +106,38 @@ const isInAutomationFilterSchema = queryFlagSchema.meta({
     'true: contacts in an automation run still open (running or waiting); false: contacts in none.',
 });
 
-/** The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT7). */
+/**
+ * The `is_unread` flag (feat-audience CT4, CT9): `true` = her conversation has unread messages,
+ * `false` = none unread or no conversation.
+ */
+const isUnreadFilterSchema = queryFlagSchema.meta({
+  description:
+    'true: contacts whose conversation has unread messages; false: none unread, or no conversation.',
+});
+
+/**
+ * The `assignee` filter (feat-audience CT4): `me` = her conversation is taken by the caller's
+ * active membership (an API key or a caller without one gets nobody), `none` = nobody took it, or
+ * she has no conversation.
+ */
+const assigneeFilterSchema = z.enum(CONTACT_ASSIGNEE_VALUES).meta({
+  description:
+    "me: contacts whose conversation the caller took (an API key or a caller without a membership gets none); none: nobody took it, or no conversation. In a bulk action's filter, `me` is the user who started it.",
+});
+
+/**
+ * The `is_window_open` flag (feat-audience CT9): `true` = her chat window is open, `false` = closed
+ * or she never wrote.
+ */
+const isWindowOpenFilterSchema = queryFlagSchema.meta({
+  description:
+    'true: contacts whose chat window is open (they wrote in the last 24 hours, or started from an ad in the last 7 days); false: closed, or they never wrote.',
+});
+
+/**
+ * The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT4, CT7,
+ * CT9).
+ */
 const contactFilterShape = {
   q: contactSearchSchema.optional(),
   tags: contactTagsFilterSchema.optional(),
@@ -120,6 +152,9 @@ const contactFilterShape = {
   first_seen_to: instantSchema.optional(),
   automation_id: automationIdSchema.optional(),
   is_in_automation: isInAutomationFilterSchema.optional(),
+  is_unread: isUnreadFilterSchema.optional(),
+  assignee: assigneeFilterSchema.optional(),
+  is_window_open: isWindowOpenFilterSchema.optional(),
   conditions: contactConditionsSchema.optional(),
 };
 
@@ -141,7 +176,8 @@ function firstSeenRangeIsOrdered(value: {
  * (`last_message_received_at` — the default — `first_seen_at`, `username`), `order`, and the filters
  * `tags`, `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
  * `is_automations_paused`, `came_in_via`, `first_automation_id`, `first_seen_from` /
- * `first_seen_to`, `automation_id`, `is_in_automation` (feat-audience CT7) and `conditions`
+ * `first_seen_to`, `automation_id`, `is_in_automation` (feat-audience CT7), `is_unread`,
+ * `assignee` (`me` | `none`), `is_window_open` (feat-audience CT4, CT9) and `conditions`
  * (feat-audience CT1 — the condition tree as JSON text, AND-ed with the flat filters).
  *
  * @remarks

@@ -79,6 +79,7 @@ import type {
   ContactBulkActionPieceInput,
   ContactBulkActionPieceResult,
   ContactBulkActionQueue,
+  ContactCallerMembershipResolver,
   ContactCollectedValueResult,
   ContactDeleteInput,
   ContactDetailOutput,
@@ -86,7 +87,7 @@ import type {
   ContactFilterSql,
   ContactErasureStep,
   ContactInteractionResult,
-  ContactListInput,
+  ContactListQuery,
   ContactPageOutput,
   ContactPauseStep,
   ContactProfileInput,
@@ -133,7 +134,8 @@ const INBOUND_CHAT_MESSAGE_KINDS: ReadonlySet<RecordInboundContactEventInput['ki
  * @remarks
  * Notes: every port is optional — a missing pause step or recorder does nothing; a missing queue
  * makes route 21 answer `503 contact_bulk_action_unavailable`; a missing audience filter throws on
- * the list and the bulk routes (a wiring error — the app container always passes it).
+ * the list and the bulk routes, and a missing membership resolver on `assignee=me` (wiring errors —
+ * the app container always passes both).
  */
 export interface ContactServicePorts {
   /** Run in the commit that pauses her or records her opt-out (routes-final § 3.10, CTC4). */
@@ -162,6 +164,11 @@ export interface ContactServicePorts {
    * pieces' filter SQL — the segment folder's condition service, wired by the app container.
    */
   audienceFilter?: ContactAudienceFilterPort;
+  /**
+   * The caller's active membership for `assignee=me` (feat-audience CT4, CB2) — the inbox's
+   * membership lookup, wired by the app container (AU-A9).
+   */
+  callerMembershipResolver?: ContactCallerMembershipResolver;
 }
 
 /**
@@ -180,10 +187,12 @@ export interface ContactUpdateResult {
 }
 
 /**
- * The caller of a contact write route: its organization scope and user.
+ * The caller of a contact route that writes or filters by `assignee`: its organization scope and
+ * user.
  *
  * @remarks
- * Notes: the scope is the verified `org` claim; the user public id is empty for an API key.
+ * Notes: the scope is the verified `org` claim; the user public id is empty for an API key (the
+ * pause then names nobody, and `assignee=me` selects nobody — feat-audience CT4).
  */
 export interface ContactCaller {
   scope: OrganizationPrincipalDatabaseScope;
@@ -379,12 +388,21 @@ export class ContactService {
    * CT1–CT3): the flat filters by their twin conditions (an unknown `automation_id` or
    * `first_automation_id` → an empty page) AND the `conditions` tree, no audience exclusions; then
    * the repository list with `q` and the sort and order resolved (default
-   * `last_message_received_at`, newest first; `username` A→Z). Failure modes: `404
-   * team_organization_required` on a personal organization; `400` at `querystring.conditions…` (not
-   * JSON, a tree error, another account's automation); a search or a tree past the 2 s timeout fails
-   * the request (S6, CT13). Side effects: none.
+   * `last_message_received_at`, newest first; `username` A→Z). `assignee=me` (feat-audience CT4)
+   * resolves the caller's active membership through the membership resolver port — an API key or a
+   * caller without one gets an empty page. Failure modes: `404 team_organization_required` on a
+   * personal organization; `400` at `querystring.conditions…` (not JSON, a tree error, another
+   * account's automation); a search or a tree past the 2 s timeout fails the request (S6, CT13).
+   * Side effects: none.
    */
-  async listContacts({ scope, query }: ContactListInput): Promise<ContactPageOutput> {
+  async listContacts({
+    caller,
+    query,
+  }: {
+    caller: ContactCaller;
+    query: ContactListQuery;
+  }): Promise<ContactPageOutput> {
+    const { scope } = caller;
     return withAppDatabaseContext({
       scope,
       callback: async () => {
@@ -402,6 +420,7 @@ export class ContactService {
           channelAccountId,
           filter: query,
           field: 'querystring',
+          userPublicId: caller.userPublicId,
         });
         const sort = query.sort ?? CONTACT_DEFAULT_SORT;
         const page = await this.contactRepository.list({
@@ -879,7 +898,8 @@ export class ContactService {
    * @remarks
    * Algorithm: one unit of work — the team check (`422`); the account read back inside the
    * organization (`404 channel_account_not_found`); the filter built by the audience filter port as
-   * the list builds it (feat-audience CB1 — tree errors `400` at `body.filter.conditions…`); the live
+   * the list builds it (feat-audience CB1 — tree errors `400` at `body.filter.conditions…`;
+   * `assignee=me` is the caller's membership, CT4); the live
    * contacts the ids or the filter select counted up to 100,001 — more than 100,000 → `422
    * contact_bulk_too_many`; a delete also reads its click time `selectedAt` on the database clock
    * (CB5, AU-A21 — only contacts created by then are erased); then, after commit, the job enqueued
@@ -931,6 +951,7 @@ export class ContactService {
                     channelAccountId,
                     filter,
                     field: 'body.filter',
+                    userPublicId: caller.userPublicId,
                   }),
                   q: filter.q,
                 },
@@ -1002,8 +1023,9 @@ export class ContactService {
    * job's `bulkActionToken`, the action row locked `FOR UPDATE` (fix-dm-engine-hardening R11, CT1) —
    * no longer `running` → an empty last piece; its committed cursor replaces the job's, so a
    * resumed or repeated piece starts where the last commit ended and never redoes done work; the
-   * stored filter re-read strictly and built by the audience filter port (feat-audience CB1) — one
-   * that no longer reads, or names a reference that is gone, ends the row `failed` and touches
+   * stored filter re-read strictly and built by the audience filter port (feat-audience CB1;
+   * `assignee=me` resolved on every piece for the acting user, CB2 — an API key's selects nobody) —
+   * one that no longer reads, or names a reference that is gone, ends the row `failed` and touches
    * nobody (CBC3); the cursor's contact resolved (gone → from the start: every
    * change below is a no-op when already made); the piece locked in id order; then per contact —
    * `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as
@@ -1062,6 +1084,7 @@ export class ContactService {
           organizationId,
           channelAccountId,
           filter: input.filter,
+          actorUserPublicId: input.actorUserPublicId,
         });
         // A delete's click time: `undefined` for the tag and pause actions, `null` for a delete
         // without it — never erased without its snapshot (feat-audience CB5, AU-A21).
@@ -1228,16 +1251,20 @@ export class ContactService {
   /**
    * A bulk piece's stored filter (feat-audience CB1, CBC1): `null` = the named ids; otherwise the
    * wire filter re-read strictly and built by the audience filter port in stored mode — its SQL and
-   * `q`, or `unreadable` when it no longer parses or names a reference that is gone.
+   * `q`, or `unreadable` when it no longer parses or names a reference that is gone. `assignee=me`
+   * resolves on every piece for the action's acting user (CB2) — an API key's action selects nobody.
    */
   private async readStoredBulkFilter({
     organizationId,
     channelAccountId,
     filter,
+    actorUserPublicId,
   }: {
     organizationId: number;
     channelAccountId: number;
     filter: ContactBulkActionPieceInput['filter'];
+    /** `usr_…` of the user who started the action; empty for an API key. */
+    actorUserPublicId: string;
   }): Promise<ContactBulkFilterSql | null | 'unreadable'> {
     if (filter === null) return null;
     const read = readStoredContactFilter(filter);
@@ -1247,6 +1274,7 @@ export class ContactService {
       channelAccountId,
       filter: read,
       field: null,
+      userPublicId: actorUserPublicId,
     });
     return filterSql.isReadable ? { where: filterSql.where, q: read.q } : 'unreadable';
   }
@@ -1503,23 +1531,56 @@ export class ContactService {
 
   /**
    * The filter's SQL through the audience filter port (feat-audience CTC4), inside the caller's unit:
-   * `field` is the request path (`querystring`, `body.filter`) or `null` for a stored bulk filter.
-   * A missing port is a wiring error.
+   * `field` is the request path (`querystring`, `body.filter`) or `null` for a stored bulk filter;
+   * `assignee=me` first resolves `userPublicId`'s active membership (CT4, CB2). A missing port is a
+   * wiring error.
    */
-  private buildFilterSql({
+  private async buildFilterSql({
     organizationId,
     channelAccountId,
     filter,
     field,
+    userPublicId,
   }: {
     organizationId: number;
     channelAccountId: number;
     filter: ContactFilter;
     field: string | null;
+    /** `usr_…` of the caller (or the bulk action's acting user); empty for an API key. */
+    userPublicId: string;
   }): Promise<ContactFilterSql> {
     const port = this.ports.audienceFilter;
     if (port === undefined) throw new Error('contact: the audience filter port is not wired');
-    return port.buildContactFilterSql({ organizationId, channelAccountId, filter, field });
+    const callerMembershipId =
+      filter.assignee === 'me'
+        ? await this.findCallerMembershipId({ organizationId, userPublicId })
+        : null;
+    return port.buildContactFilterSql({
+      organizationId,
+      channelAccountId,
+      filter,
+      field,
+      callerMembershipId,
+    });
+  }
+
+  /**
+   * The caller's active membership for `assignee=me` (feat-audience CT4): `null` for an API key (no
+   * user) or a user without one. A missing resolver port is a wiring error.
+   */
+  private async findCallerMembershipId({
+    organizationId,
+    userPublicId,
+  }: {
+    organizationId: number;
+    userPublicId: string;
+  }): Promise<number | null> {
+    if (userPublicId === '') return null;
+    const resolver = this.ports.callerMembershipResolver;
+    if (resolver === undefined) {
+      throw new Error('contact: the caller membership resolver port is not wired');
+    }
+    return resolver({ organizationId, userPublicId });
   }
 
   /**
@@ -1532,6 +1593,8 @@ export class ContactService {
     channelAccountId: number;
     filter: ContactFilter;
     field: string;
+    /** `usr_…` of the caller; empty for an API key. */
+    userPublicId: string;
   }): Promise<ContactFilterWhere> {
     const filterSql = await this.buildFilterSql(options);
     if (!filterSql.isReadable) {

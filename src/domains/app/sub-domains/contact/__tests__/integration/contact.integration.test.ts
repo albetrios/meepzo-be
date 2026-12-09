@@ -18,7 +18,8 @@ import type { InstagramSendTicketContext } from '@/domains/app/sub-domains/insta
 import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { MILLISECONDS_PER_DAY } from '@/shared/constants/ttl.constants.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
-import { getOperatorDatabase } from '@/tests/helpers/operator-database.js';
+import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
+import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
 import { cleanupDatabase } from '@/tests/helpers/test-database.js';
 import {
@@ -51,6 +52,10 @@ import {
   insertAutomationRun,
   readRunRow,
 } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import {
+  insertInstagramConversation,
+  readMembership,
+} from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 import { captureLogLines } from '@/domains/app/__tests__/e2e/instagram-retention-erasure.helper.js';
 import { createInstagramContactProfileReadTaskHandler } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-contact-profile-read.processor.js';
 
@@ -514,6 +519,141 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         ]);
       });
 
+      describe('chat filters — is_unread, assignee, is_window_open (feat-audience CT4, CT9)', () => {
+        let mine: ContactFixtureRow;
+        let editors: ContactFixtureRow;
+        let untaken: ContactFixtureRow;
+        let appHeld: ContactFixtureRow;
+        let neverWrote: ContactFixtureRow;
+
+        beforeEach(async () => {
+          const organizationId = team.organization.id;
+          const ownerMembership = await readMembership({ organizationId, userId: team.owner.id });
+          const editorMembership = await readMembership({ organizationId, userId: team.editor.id });
+          const conversationOf = (
+            contact: ContactFixtureRow,
+            overrides: Omit<
+              Parameters<typeof insertInstagramConversation>[0],
+              'organizationId' | 'channelAccountId' | 'contactId'
+            >,
+          ) =>
+            insertInstagramConversation({
+              organizationId,
+              channelAccountId: account.channel_account_id,
+              contactId: contact.id,
+              ...overrides,
+            });
+          // Mine: two unread, taken by the owner; she wrote an hour ago (the 24-hour window).
+          mine = await contactOfTeam({
+            last_message_received_at: day(1),
+            last_direct_message_received_at: new Date(Date.now() - 60 * 60 * 1000),
+          });
+          await conversationOf(mine, {
+            unread_count: 2,
+            taken_by: 'team_member',
+            taken_by_membership_id: ownerMembership.id,
+            taken_at: new Date(),
+          });
+          // The Editor's: all read, taken by the Editor; she wrote three days ago but started from
+          // an ad two days ago (the 7-day ad window).
+          editors = await contactOfTeam({
+            last_message_received_at: day(2),
+            last_direct_message_received_at: day(3),
+          });
+          await operatorQuery`UPDATE app.contact_activities SET ad_conversation_started_at = ${day(2)}
+            WHERE contact_id = ${editors.id}`;
+          await conversationOf(editors, {
+            unread_count: 0,
+            taken_by: 'team_member',
+            taken_by_membership_id: editorMembership.id,
+            taken_at: new Date(),
+          });
+          // Untaken: one unread, nobody took it; she wrote two days ago (closed).
+          untaken = await contactOfTeam({
+            last_message_received_at: day(3),
+            last_direct_message_received_at: day(2),
+          });
+          await conversationOf(untaken, { unread_count: 1 });
+          // Held by the Instagram app: all read; she wrote 25 hours ago (closed).
+          appHeld = await contactOfTeam({
+            last_message_received_at: day(4),
+            last_direct_message_received_at: new Date(Date.now() - 25 * 60 * 60 * 1000),
+          });
+          await conversationOf(appHeld, {
+            unread_count: 0,
+            taken_by: 'instagram_app',
+            taken_at: new Date(),
+          });
+          // Never wrote: a commenter with no conversation and no chat window.
+          neverWrote = await contactOfTeam({ last_message_received_at: day(5) });
+        });
+
+        const publicIds = (...rows: ContactFixtureRow[]) => rows.map((row) => row.public_id);
+
+        it('is_unread: unread messages (true); none unread or no conversation (false)', async () => {
+          expect(await listedIds('is_unread=true')).toEqual(publicIds(mine, untaken));
+          expect(await listedIds('is_unread=false')).toEqual(
+            publicIds(editors, appHeld, neverWrote),
+          );
+        });
+
+        it("assignee=me lists the caller's taken conversations; none includes no conversation", async () => {
+          expect(await listedIds('assignee=me')).toEqual(publicIds(mine));
+          expect(await listedIds('assignee=me', team.editorToken)).toEqual(publicIds(editors));
+          expect(await listedIds('assignee=me', team.viewerToken)).toEqual([]);
+          // Nobody took it, or no conversation — the Instagram app holding it is not none.
+          expect(await listedIds('assignee=none')).toEqual(publicIds(untaken, neverWrote));
+          expect(await listedIds('assignee=none&is_unread=true')).toEqual(publicIds(untaken));
+        });
+
+        it('assignee=me gives an API key an empty page; the key lists the rest as a member does', async () => {
+          const minted = await injectAuthenticated(app, {
+            method: 'POST',
+            url: testApiPath('/tenancy/organization/api-keys'),
+            token: team.ownerToken,
+            payload: { name: 'contact-reader', scopes: [APP_PERMISSIONS.CONTACT_READ] },
+          });
+          expect(minted.statusCode, minted.body).toBe(200);
+          const rawKey = (minted.json() as { data: { raw_key: string } }).data.raw_key;
+          const listWithKey = (query: string) =>
+            app.inject({
+              method: 'GET',
+              url: `${CONTACTS_PATH}?channel_account_id=${account.public_id}&${query}`,
+              headers: { 'x-api-key': rawKey },
+            });
+
+          const mineForKey = await listWithKey('assignee=me');
+          expect(mineForKey.statusCode, mineForKey.body).toBe(200);
+          expect((mineForKey.json() as ListBody).data).toEqual([]);
+          const noneForKey = await listWithKey('assignee=none');
+          expect(noneForKey.statusCode).toBe(200);
+          expect((noneForKey.json() as ListBody).data.map((contact) => contact.id)).toEqual(
+            publicIds(untaken, neverWrote),
+          );
+        });
+
+        it('is_window_open: the 24-hour and the 7-day ad window (true); closed or never wrote (false)', async () => {
+          expect(await listedIds('is_window_open=true')).toEqual(publicIds(mine, editors));
+          expect(await listedIds('is_window_open=false')).toEqual(
+            publicIds(untaken, appHeld, neverWrote),
+          );
+          expect(await listedIds('is_window_open=false&is_unread=false')).toEqual(
+            publicIds(appHeld, neverWrote),
+          );
+        });
+
+        it('starts again at the first page when a cursor is reused under another chat filter (CT14)', async () => {
+          const first = await list({ query: 'assignee=none&limit=1' });
+          const after = bodyOf(first).meta.pagination.next;
+          expect(after).not.toBeNull();
+          const reused = await list({
+            query: `assignee=me&limit=1&after=${encodeURIComponent(after ?? '')}`,
+          });
+          expect(reused.statusCode).toBe(200);
+          expect(bodyOf(reused).data.map((contact) => contact.id)).toEqual(publicIds(mine));
+        });
+      });
+
       it('first_seen_from is inclusive and first_seen_to exclusive', async () => {
         const boundary = new Date('2026-11-10T00:00:00.000Z');
         const atStart = await contactOfTeam({ first_seen_at: boundary });
@@ -787,6 +927,65 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         expect(await listedIds(`tags=vip&${inFlow}`)).toEqual([]);
       });
 
+      it('has_unread and window_open: her conversation and her chat window, AND-ed with their flat twins (feat-audience R3, CT9)', async () => {
+        // Avery: three unread, wrote an hour ago. Blake: all read, started from an ad two days ago.
+        // Carmen: no conversation, never wrote.
+        await insertInstagramConversation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          contactId: avery.id,
+          unread_count: 3,
+        });
+        await insertInstagramConversation({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          contactId: blake.id,
+          unread_count: 0,
+        });
+        await operatorQuery`UPDATE app.contact_activities
+          SET last_direct_message_received_at = ${new Date(Date.now() - 60 * 60 * 1000)}
+          WHERE contact_id = ${avery.id}`;
+        await operatorQuery`UPDATE app.contact_activities SET ad_conversation_started_at = ${day(2)}
+          WHERE contact_id = ${blake.id}`;
+        const sorted = (...rows: ContactFixtureRow[]) => rows.map((row) => row.public_id).sort();
+        const cases: Array<[Record<string, unknown>, ContactFixtureRow[]]> = [
+          [{ field: 'has_unread', value: true }, [avery]],
+          [{ field: 'has_unread', value: false }, [blake, carmen]],
+          [{ field: 'window_open', value: true }, [avery, blake]],
+          [{ field: 'window_open', value: false }, [carmen]],
+        ];
+        for (const [condition, expected] of cases) {
+          expect(
+            (await listedIds(conditionsQuery(only(condition)))).sort(),
+            `${String(condition.field)} ${String(condition.value)}`,
+          ).toEqual(sorted(...expected));
+        }
+        const both = conditionsQuery({
+          op: 'and',
+          items: [
+            { field: 'has_unread', value: false },
+            { field: 'window_open', value: true },
+          ],
+        });
+        expect(await listedIds(both)).toEqual([blake.public_id]);
+        expect(await listedIds(`is_unread=true&${both}`)).toEqual([]);
+        expect(await listedIds(`is_window_open=true&is_unread=false&tags=buyer`)).toEqual([
+          blake.public_id,
+        ]);
+      });
+
+      it('refuses assignee as a condition field — it is list-only (feat-audience BS3, AU-D8)', async () => {
+        const response = await list({
+          query: conditionsQuery(only({ field: 'assignee', value: 'me' })),
+        });
+        expect(response.statusCode).toBe(400);
+        expect(
+          errorOf(response).errors?.some((item) =>
+            item.field.startsWith('querystring.conditions.items.0'),
+          ),
+        ).toBe(true);
+      });
+
       it('ANDs the tree with the flat filters', async () => {
         const vip = conditionsQuery(only({ field: 'tags', match: 'any', values: ['vip'] }));
         expect(await listedIds(`has_email=true&${vip}`)).toEqual([avery.public_id]);
@@ -948,6 +1147,9 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         ['came_in_via=carrier_pigeon', 'came_in_via'],
         ['is_opted_out=maybe', 'is_opted_out'],
         ['is_in_automation=yes', 'is_in_automation'],
+        ['is_unread=yes', 'is_unread'],
+        ['is_window_open=1', 'is_window_open'],
+        ['assignee=someone', 'assignee'],
         ['automation_id=con_k7x9m2pqr4w8n1v3a1b2c', 'automation_id'],
         ['tags=a,b,c,d,e,f,g,h,i,j,k', 'tags'],
         [
@@ -1604,6 +1806,61 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         });
         expect((await readContactRow(vip.id))?.automations_off_at).toBeInstanceOf(Date);
         expect((await readContactRow(other.id))?.automations_off_at).toBeNull();
+      } finally {
+        await tasks.obliterate({ force: true });
+        await tasks.close();
+      }
+    });
+
+    it("acts on the actor's own set for filter.assignee=me, read again in the piece (feat-audience CB2)", async () => {
+      const tasks = new Queue(INSTAGRAM_DATABASE_TASKS_QUEUE_NAME, {
+        connection: getBullMQConnectionOptions(),
+        prefix: getBullMQKeyPrefix(),
+      });
+      try {
+        await tasks.obliterate({ force: true });
+        const organizationId = team.organization.id;
+        const takenBy = async (userId: number) => {
+          const contact = await contactOfTeam();
+          await insertInstagramConversation({
+            organizationId,
+            channelAccountId: account.channel_account_id,
+            contactId: contact.id,
+            taken_by: 'team_member',
+            taken_by_membership_id: (await readMembership({ organizationId, userId })).id,
+            taken_at: new Date(),
+          });
+          return contact;
+        };
+        const ownersContact = await takenBy(team.owner.id);
+        const editorsContact = await takenBy(team.editor.id);
+
+        const response = await bulk({
+          payload: { action: 'add_tag', tag: 'mine', filter: { assignee: 'me' } },
+          token: team.editorToken,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(dataOf(response)).toEqual({ action: 'add_tag', matched_count: 1, is_queued: true });
+
+        const [job] = await tasks.getJobs(['waiting', 'prioritized']);
+        expect(job?.data).toMatchObject({
+          taskInput: { filter: { assignee: 'me' }, actorUserPublicId: team.editor.public_id },
+        });
+        const handler = app.appDomain.instagramSendWork.taskHandlers[CONTACT_BULK_ACTION_JOB_NAME];
+        const context: InstagramSendTicketContext = {
+          jobId: String(job?.id),
+          runInDatabaseSlot: (callback) => callback(),
+          returnTicket: async () => {
+            throw new Error('not returned');
+          },
+        };
+        await handler?.run({
+          organizationPublicId: team.organization.public_id,
+          taskInput: handler.inputSchema.parse(job?.data.taskInput),
+          context,
+        });
+        expect((await readContactRow(editorsContact.id))?.tags).toEqual(['mine']);
+        expect((await readContactRow(ownersContact.id))?.tags).toEqual([]);
       } finally {
         await tasks.obliterate({ force: true });
         await tasks.close();

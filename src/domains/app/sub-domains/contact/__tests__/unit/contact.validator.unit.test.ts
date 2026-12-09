@@ -144,6 +144,11 @@ describe('validateListContactsQuery (route 18)', () => {
     [{ first_seen_to: '2026-11-01T00:00:00' }, 'first_seen_to'],
     [{ automation_id: 'con_k7x9m2pqr4w8n1v3a1b2c' }, 'automation_id'],
     [{ automation_id: 'aut_short' }, 'automation_id'],
+    [{ is_unread: 'yes' }, 'is_unread'],
+    [{ is_window_open: '1' }, 'is_window_open'],
+    [{ assignee: 'someone' }, 'assignee'],
+    [{ assignee: 'ME' }, 'assignee'],
+    [{ assignee: 'mem_k7x9m2pqr4w8n1v3a1b2c' }, 'assignee'],
   ])('refuses %j naming %s', (query, field) => {
     expect(refusedFields(query)).toContain(field);
   });
@@ -156,6 +161,25 @@ describe('validateListContactsQuery (route 18)', () => {
     expect(listQuery({ automation_id: 'aut_k7x9m2pqr4w8n1v3a1b2c' }).automationPublicId).toBe(
       'aut_k7x9m2pqr4w8n1v3a1b2c',
     );
+  });
+
+  it.each([
+    ['me', 'true', 'false', { assignee: 'me', isUnread: true, isWindowOpen: false }],
+    ['none', 'false', 'true', { assignee: 'none', isUnread: false, isWindowOpen: true }],
+  ] as const)(
+    'reads assignee=%s, is_unread=%s and is_window_open=%s (feat-audience CT4, CT9)',
+    (assignee, isUnread, isWindowOpen, expected) => {
+      expect(
+        listQuery({ assignee, is_unread: isUnread, is_window_open: isWindowOpen }),
+      ).toMatchObject(expected);
+    },
+  );
+
+  it('leaves assignee, is_unread and is_window_open unset when absent', () => {
+    const query = listQuery();
+    expect(query.assignee).toBeUndefined();
+    expect(query.isUnread).toBeUndefined();
+    expect(query.isWindowOpen).toBeUndefined();
   });
 
   it('refuses the unknown parameters search and instagram_account_id (strict)', () => {
@@ -273,6 +297,28 @@ describe('validateContactBulkActionBody (route 21)', () => {
           action: 'add_tag',
           tag: 'vip',
           filter: { conditions: 'x'.repeat(4001) },
+        }),
+      ),
+    ).toContain('filter');
+  });
+
+  it('keeps assignee, is_unread and is_window_open in the filter as sent (feat-audience CB2)', () => {
+    const filter = { assignee: 'me', is_unread: 'true', is_window_open: 'false' };
+    expect(
+      validateContactBulkActionBody({
+        channel_account_id: ACCOUNT_ID,
+        action: 'add_tag',
+        tag: 'vip',
+        filter,
+      }).filter,
+    ).toEqual(filter);
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter: { assignee: 'everyone' },
         }),
       ),
     ).toContain('filter');

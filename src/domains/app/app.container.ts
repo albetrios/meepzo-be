@@ -137,6 +137,7 @@ import { BroadcastService } from './sub-domains/broadcast/broadcast.service.js';
 import { BroadcastRecipientService } from './sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import type { BroadcastFeatureCheck } from './sub-domains/broadcast/broadcast.types.js';
 import type { ChannelCommentHidePorts, ChannelSendingPorts } from './app.channel-ports.js';
+import { appContactInboxConditions } from './app-contact-inbox.repository.js';
 import { InstagramSendLaneRepository } from './sub-domains/instagram-sending/instagram-send-lane.repository.js';
 import { InstagramSendLaneService } from './sub-domains/instagram-sending/instagram-send-lane.service.js';
 import { InstagramSendStopRepository } from './sub-domains/instagram-sending/instagram-send-stop.repository.js';
@@ -406,11 +407,14 @@ function createInstagramAccountServices({
 }
 
 /**
- * The one condition language's service (feat-audience BS2, BSC4) — stateless, so one instance is
+ * The one condition language's service (feat-audience BS2, BSC4) — no state but its `inbox` port
+ * (the app-level inbox reader's `has_unread` and `assignee` fragments, AU-A9), so one instance is
  * shared: the segment, broadcast and recipient services take it, and the contact service as its
  * audience filter port (`ContactServicePorts.audienceFilter`, AU-A1).
  */
-const segmentConditionService = new BroadcastSegmentConditionService();
+const segmentConditionService = new BroadcastSegmentConditionService({
+  inbox: appContactInboxConditions,
+});
 
 /** No ticket work is built yet (ROUTE row R37): every ticket is logged and finished. */
 const NO_INSTAGRAM_SEND_WORK: InstagramSendWork = {
@@ -804,6 +808,9 @@ function createContactServices({
       runEventReader,
       // The list's, the bulk count's and the bulk pieces' filter SQL (feat-audience CTC4, AU-A1).
       audienceFilter: segmentConditionService,
+      // `assignee=me`: the caller's active membership — the inbox's lookup (feat-audience CT4, CB2).
+      callerMembershipResolver: (input) =>
+        new InstagramConversationRepository().findActiveMembershipIdOfUser(input),
       // Route 19's conversation summary (feat-instagram-inbox R7) — the inbox's reader (CTC12).
       conversationSummaryReader: (input) =>
         new InstagramConversationService(

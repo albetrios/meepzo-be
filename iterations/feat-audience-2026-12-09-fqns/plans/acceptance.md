@@ -1,0 +1,33 @@
+# Acceptance — feat-audience-2026-12-09-fqns
+
+Filled at the Close: Result `pass` (Evidence: test file › test name), `partial`, `open` or `deferred`.
+Source: `intake-files/BRIEF.md` (brief mode, from scratch); the decisions named in an item are rows of
+[decisions.md](decisions.md). Each item's feature is in `features/<feature>/story.md`.
+
+| Item | Source | Result | Evidence |
+| --- | --- | --- | --- |
+| AC-1 The same condition tree selects the same contacts on the contact list and as a saved segment (before the broadcast audience exclusions), for every one of the 21 fields; the list and the segment use one definition | BRIEF.md:7, BRIEF.md:34, BRIEF.md:44 | | |
+| AC-2 The list takes the tree as URL-encoded JSON of at most 4,000 characters; malformed JSON, an unknown field or key, a third level, a 21st condition, or another account's automation or property is refused with a field error on the conditions; every existing list filter still works and combines with it with AND (AU-D6) | BRIEF.md:7 | | |
+| AC-3 Under a tree the list includes opted-out, paused and recently broadcast contacts; broadcasts keep their own exclusions (AU-D7) | BRIEF.md:7, BRIEF.md:44 | | |
+| AC-4 "Select all matching" bulk actions (tag, pause, delete) and the export act on exactly the set the list shows, for every filter; a stored filter that no longer reads ends the action or the export failed and never acts on a wider set (AU-D9) | BRIEF.md:16, BRIEF.md:17, BRIEF.md:44 | | |
+| AC-5 `is_in_automation` true or false filters by "holds an open run"; each listed contact and the contact detail carry `current_automation` — the automation of her newest open run — or nothing; segments accept the condition `in_automation` (AU-A4) | BRIEF.md:8, BRIEF.md:45 | | |
+| AC-6 `is_unread`, `assignee` (`me` or `none`) and `is_window_open` filter the contact list with the conversation list's meaning (no conversation counts as not unread and unassigned); the inbox tables are joined only, never changed, and the contact and broadcast areas take no dependency on the inbox areas | BRIEF.md:11, BRIEF.md:45 | | |
+| AC-7 Segments accept `has_unread`, `window_open` and `in_automation`; their audience count and its cache are right for trees that use them | BRIEF.md:9, BRIEF.md:46 | | |
+| AC-8 `followers_min` and `followers_max` filter inclusively; a contact whose followers are unknown never matches; a minimum above the maximum is refused | BRIEF.md:12, BRIEF.md:45 | | |
+| AC-9 `tags_match` all, any or none with `tags` filters the list (all by default — today's behaviour); a tag mode without tags is refused | BRIEF.md:13, BRIEF.md:45 | | |
+| AC-10 A broadcast sent now or scheduled with `skip_in_automation` records each matched contact holding an open run at the audience build as skipped `in_automation`, sends her nothing and counts her in matched and skipped; with the flag off she is sent to as today; a "when the chat opens" broadcast behaves as today whatever the flag; the sending lane is unchanged (AU-D10, AU-D11) | BRIEF.md:10, BRIEF.md:36, BRIEF.md:47 | | |
+| AC-11 The segment audience count returns `skipped_in_automation` — the open-run part of "can receive now" — and nothing while it is still counting | BRIEF.md:10, BRIEF.md:47 | | |
+| AC-12 `skip_in_automation` is on by default for a new broadcast; after the change existing drafts are on and every other broadcast off; changing it once the broadcast has left draft is refused with `broadcast_not_draft` (AU-D12) | BRIEF.md:10 | | |
+| AC-13 The contact detail, and the answer to a contact change, return `counts` with `messages_sent`, `comments` and `automations_triggered` as whole numbers read from the stored rows (AU-D13) | BRIEF.md:14, BRIEF.md:48 | | |
+| AC-14 Bulk delete (Owner, Admin) erases the chosen contacts exactly like the single delete, keeps the tag counts right and writes one audit entry (AU-D15) | BRIEF.md:16, BRIEF.md:49 | | |
+| AC-15 The bulk tag action behaves as before for its four actions and refuses a delete action | BRIEF.md:16, BRIEF.md:37, BRIEF.md:49 | | |
+| AC-16 An export (Owner, Admin, `contact:export`) builds the CSV in the background with the AU-D16 columns and at most 100,000 rows, marked truncated beyond; the requester's status read returns a fresh link valid 15 minutes; the file is gone after 24 hours; nobody else can read it (AU-D16, AU-D17, AU-D18) | BRIEF.md:17, BRIEF.md:50 | | |
+| AC-17 Segments are gated by `contact:read` (list, read, count) and `contact:update` (create, change, delete): Viewers read, Editors manage (AU-D14) | BRIEF.md:15, BRIEF.md:51 | | |
+| AC-18 Custom properties (at most 20 per account; text, number, yes-no, date, one-of list) can be created, changed and deleted (their values go with them; refused while a saved segment uses one), set on a contact with a typed check, filtered on the list and in segments, and read on the contact (AU-D19, AU-D20, AU-D21) | BRIEF.md:18, BRIEF.md:52 | | |
+| AC-19 `is_followed_by_account` is stored from the profile read (new contacts and later reads), filtered, returned on the contact and never blanked when Meta says nothing; the Meta field is proved with a recorded sample answer and its live behaviour flagged — or the job is parked with the reason (AU-D23) | BRIEF.md:19, BRIEF.md:53 | | |
+| AC-20 Nothing changes in the automation, automation-run, sending, conversation, Instagram-account, channel-connection (except AU-D23's profile field), account-health, notify or upload areas; the automation validator is unchanged | BRIEF.md:33, BRIEF.md:61 | | |
+| AC-21 Property definitions, property values and exports are organization-scoped with forced row-level security that checks reads and writes; the isolation tests prove another organization can neither read nor write them | BRIEF.md:38, BRIEF.md:52 | | |
+| AC-22 New and changed routes keep the API contract: the `contacts` name, snake_case fields and parameters, prefixed public identifiers, the existing method-to-status policy and only registered error codes | BRIEF.md:39 | | |
+| AC-23 A stored tree never matches everyone: an unknown field never builds a query; a send with an unreadable stored tree is refused (`broadcast_incomplete`) and an audience build cancels the broadcast `audience_invalid` (AU-A2) | BRIEF.md:34 | | |
+| AC-24 The other developer's "clicked a link" condition and `counts.link_clicks` fit without a breaking change | BRIEF.md:7, BRIEF.md:14, BRIEF.md:40 | | |
+| AC-25 Each work item's own tests pass, run after the owner's yes; the route catalog, OpenAPI and the locale keys (English, Spanish) are updated; the Close gates pass (AU-D5) | BRIEF.md:54 | | |

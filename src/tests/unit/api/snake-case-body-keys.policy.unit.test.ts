@@ -55,10 +55,15 @@ const EXEMPT_KEYS_BY_FILE: Record<string, ReadonlySet<string>> = {
   // route 31 (feat-instagram-dm-sending R13) — configures the schema, never a query key itself.
   'src/domains/app/sub-domains/automation/automation.dto.ts': new Set(['isReasonOptional']),
   // The options of `buildAutomationLinkUrl` (R13, AU17) and its call — read to build the
-  // snake_case `link_url`, never emitted as response keys.
+  // snake_case `link_url`, never emitted as response keys; the options of the effective match mode
+  // and window-state helpers (feat-automation-triggers), read to build `keyword_match` and
+  // `window_state`.
   'src/domains/app/sub-domains/automation/automation.serializer.ts': new Set([
     'triggerType',
     'refCode',
+    'keywordMatch',
+    'activeStartsAt',
+    'activeEndsAt',
   ]),
 };
 

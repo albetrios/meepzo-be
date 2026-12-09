@@ -33,7 +33,10 @@ webhook, plan-state change or audit row follows.
 ## Before you run it
 
 1. The release-1 deploy (ROUTE R4, the quantity-1 create) is live in the environment. Run earlier,
-   a subscription created in between still bills the member count and needs a second run.
+   a subscription created in between still bills the member count and needs a second run. Run it
+   **straight after the deploy** (D39): a move up changes only the price, so until the reset runs a
+   subscription created before release 1 that moves up is prorated at its old quantity × the new
+   price. Finance decides any credit for that window (D15).
 2. The environment's `STRIPE_SECRET_KEY` and `DATABASE_MAINTENANCE_URL` are set (the script stops,
    exit 1, without the key).
 
@@ -56,7 +59,10 @@ webhook, plan-state change or audit row follows.
    `result=set` or `result=failed` with the Stripe message; one failure does not stop the others, and
    any failure exits 1.
 4. **Failures:** fix the cause (for example a subscription Stripe will not update in its status),
-   then run `--apply` again — it takes only what is still above one seat.
+   then run `--apply` again — it takes only what is still above one seat. A subscription still
+   `incomplete` (its first payment not made) may be refused (unverified): run again once it is
+   `active`, or once Stripe has expired it (`incomplete_expired`, 23 hours after creation), which
+   the reset then leaves alone.
 5. **Check:** run the dry run once more; it must print `0 subscription(s) above 1 seat` (and only the
    `[several_items]` ones, if any, handled by hand). Record the list and the result in the
    iteration's `AS-BUILT.md` (acceptance AC-38, AC-39).

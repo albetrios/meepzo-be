@@ -155,6 +155,7 @@ import {
   createAutomationDto,
   duplicateAutomationBodyDto,
   emptyAutomationActionDto,
+  draftKeywordTestDto,
   keywordTestAutomationDto,
   pauseAutomationDto,
   updateAutomationDto,
@@ -282,6 +283,7 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   'POST /api/v1/app/automations/{automation_id}/pause': pauseAutomationDto,
   'POST /api/v1/app/automations/{automation_id}/duplicate': duplicateAutomationBodyDto,
   'POST /api/v1/app/automations/{automation_id}/keyword-test': keywordTestAutomationDto,
+  'POST /api/v1/app/automations/keyword-test': draftKeywordTestDto,
   'POST /api/v1/app/automations/{automation_id}/restore': emptyAutomationActionDto,
   // The past-comments read's start (DM-sending routes-final § 4.C.8, route 38): its days.
   'POST /api/v1/app/automations/{automation_id}/backfills': startAutomationBackfillDto,

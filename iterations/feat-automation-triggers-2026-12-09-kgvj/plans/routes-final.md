@@ -190,7 +190,7 @@ None.
 | `target_scope` | unchanged type (`varchar(10)`) | `chk_automations_target_scope` widened to `from_post` |
 
 Backfill (same migration, one `UPDATE`): `cardinality(keywords) > 0` → `similar`; no keywords and `trigger_type` in the
-"any" triggers (`comment`, `live_comment`, `ad_comment`, `story_reply`, `shared_post`) → `any`; else the default.
+"any" triggers (`comment`, `live_comment`, `ad_comment`, `story_reply`, `shared_post`) → read as `any` by the code (erratum: rev 1 stored `any`; dropped by T-D37); else the default.
 No new index: matching reads the per-account live rows through `idx_automations_live_triggers` and filters in memory
 (tens of rows per account). RLS unchanged (FORCE, organization-scoped).
 

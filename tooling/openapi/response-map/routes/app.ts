@@ -404,6 +404,11 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     schema: wrapSuccess(schemas.automationKeywordTestSchema, schemas.automationKeywordTestExample),
     example: null,
   },
+  'POST /api/v1/app/automations/keyword-test': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.automationKeywordTestSchema, schemas.automationKeywordTestExample),
+    example: null,
+  },
   'POST /api/v1/app/automations/{automation_id}/backfills': {
     statusCode: 200,
     schema: wrapSuccess(schemas.automationBackfillSchema, schemas.automationBackfillExample),

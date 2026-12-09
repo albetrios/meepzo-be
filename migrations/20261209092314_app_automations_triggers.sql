@@ -20,9 +20,11 @@
 --                                        needs its post, its publish time and no end (AT7)
 --
 -- Back-fill (T-D7): every automation keeps the matching it had. With keywords → similar (the one
--- rule before this iteration: substring, then one letter off); without keywords on a way to start
--- that took none as "any" (comment, live_comment, ad_comment, story_reply, shared_post) → any; the
--- rest keeps the default. app.automations is FORCE RLS, so the write sits between NO FORCE and
+-- rule before this iteration: substring, then one letter off); the rest keeps the default. A row
+-- without keywords on a way to start that took none as "any" (comment, live_comment, ad_comment,
+-- story_reply, shared_post) is not filled: the code reads it as any whatever is stored (T-D31), and
+-- a stored any would let the previous release add keywords that the new matcher then ignores
+-- (T-D37). One fill statement, as the NO FORCE bracket asks. app.automations is FORCE RLS, so the write sits between NO FORCE and
 -- FORCE ROW LEVEL SECURITY (the owner's own write; every policy stays as built). No trigger stamps
 -- updated_at, so an open editor's expected_updated_at is untouched.
 --
@@ -40,8 +42,6 @@ ALTER TABLE app.automations ADD COLUMN IF NOT EXISTS active_ends_at TIMESTAMPTZ;
 ALTER TABLE app.automations NO FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 UPDATE app.automations SET keyword_match = 'similar' WHERE cardinality(keywords) > 0 AND keyword_match = 'contains';
---> statement-breakpoint
-UPDATE app.automations SET keyword_match = 'any' WHERE cardinality(keywords) = 0 AND trigger_type IN ('comment', 'live_comment', 'ad_comment', 'story_reply', 'shared_post') AND keyword_match = 'contains';
 --> statement-breakpoint
 ALTER TABLE app.automations FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint

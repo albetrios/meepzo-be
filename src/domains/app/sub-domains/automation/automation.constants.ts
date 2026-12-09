@@ -1,4 +1,5 @@
 import { RECORD_SHORT_TEXT_MAX_LENGTH } from '@/shared/constants/record-fields.constants.js';
+import { MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
 
 /**
  * Every value of `app.automations.status` (feat-instagram-dm-sending routes-final § 4 AU3, D28):
@@ -94,7 +95,7 @@ export const AUTOMATION_KEYWORD_MATCH_TRIGGER_TYPES: readonly AutomationTriggerT
  * The shortest window go-live accepts (feat-automation-triggers AT6, `window_too_short`): for the
  * active window and for `between`.
  */
-export const AUTOMATION_WINDOW_MIN_MILLISECONDS = 60 * 60 * 1000;
+export const AUTOMATION_WINDOW_MIN_MILLISECONDS = MILLISECONDS_PER_HOUR;
 
 /** Where an automation stands against its active window (AT5): read-time only, never stored. */
 export const AUTOMATION_WINDOW_STATES = ['upcoming', 'active', 'ended'] as const;

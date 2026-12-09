@@ -63,6 +63,11 @@ export interface ContactOutput {
   last_broadcast_at: string | null;
   /** Her last DM, story reply or tap + 24 h − 15 min is still ahead. */
   is_chat_open: boolean;
+  /**
+   * The automation of her newest open run (`running` or `waiting`) — `{ id: aut_…, name }` — or
+   * `null` when she is in no automation (feat-audience CT8, AU-A4).
+   */
+  current_automation: { id: string; name: string } | null;
   created_at: string;
   updated_at: string;
 }
@@ -136,6 +141,8 @@ export interface ContactFilter {
   cameInVia: readonly string[];
   /** `aut_…` of her first run's automation (CT12); an unknown one gives an empty page. */
   firstAutomationPublicId: string | undefined;
+  /** She holds an open run of any automation (`true`) or none (`false`) (feat-audience CT7). */
+  isInAutomation: boolean | undefined;
   /**
    * The `conditions` query text as sent (feat-audience CT1): URL-decoded JSON, 2–4,000 characters,
    * parsed in the service; `undefined` = no tree. The cursor fingerprint folds it raw (CT14).

@@ -128,7 +128,10 @@ const noBroadcastConditionSchema = z
   .object({ field: z.literal('no_broadcast'), days: daysSchema })
   .strict();
 
-/** A yes/no twin of a list flag (feat-audience § 2.B.3, rows 9–13): `{ field, value }`. */
+/**
+ * A yes/no condition, the twin of a list flag (feat-audience § 2.B.3, rows 9–13 and 16): `{ field,
+ * value }`.
+ */
 function flagConditionSchema<Field extends string>(field: Field) {
   return z.object({ field: z.literal(field), value: z.boolean() }).strict();
 }
@@ -194,6 +197,9 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   flagConditionSchema('automations_paused'),
   firstSeenConditionSchema,
   cameInViaConditionSchema,
+  // `in_automation`: she holds an open run of any automation (`true`) or none (`false`) — the twin of
+  // the list's `is_in_automation` (feat-audience § 2.B.3 row 16, R2).
+  flagConditionSchema('in_automation'),
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */

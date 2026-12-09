@@ -46,6 +46,7 @@ function contactFilter(overrides: Partial<ContactFilter>): ContactFilter {
     isAutomationsPaused: undefined,
     cameInVia: [],
     firstAutomationPublicId: undefined,
+    isInAutomation: undefined,
     conditionsText: undefined,
     ...overrides,
   };
@@ -61,7 +62,8 @@ function only(condition: SegmentCondition): SegmentConditions {
  * BS3, BSC3; AU-D7; AC-1): each twin of a contact list flat filter selects exactly the set the old
  * flat filter selected — the old expressions are written out here as they stood before R1 — the
  * tree builder leaves nobody out while the segment audience keeps its exclusions, an unknown field
- * throws, and `ran` reads every stored run while `started` reads the last 90 days.
+ * throws, and `ran` reads every stored run while `started` reads the last 90 days. `in_automation`
+ * (R2) selects the contacts holding an open run, and its flat twin `is_in_automation` the same set.
  */
 describe('broadcast-segment condition builders (database)', () => {
   let organizationId: number;
@@ -257,6 +259,27 @@ describe('broadcast-segment condition builders (database)', () => {
   it('automation_id: any stored run of the automation (ran, no lookback)', async () => {
     await expectSameSet({ automationPublicId }, contactHadRunOfAutomation(automationId));
   });
+
+  it.each([true, false])(
+    'in_automation %s: an open run of any automation, never an ended one; the flat twin selects the same set (R2)',
+    async (value) => {
+      // Gray is waiting in a run (an open key); avery's and blake's runs have ended.
+      await insertAutomationRun({ organizationId, automationId, contactId: ids.gray ?? 0 });
+
+      const conditionSet = await select(
+        buildConditionTreeSql({ conditions: only({ field: 'in_automation', value }), references }),
+      );
+      expect(conditionSet).toEqual(value ? ['gray'] : ['avery', 'blake', 'river']);
+      expect(
+        await select(
+          contactFilterConditionsSql({
+            filter: contactFilter({ isInAutomation: value }),
+            references,
+          }),
+        ),
+      ).toEqual(conditionSet);
+    },
+  );
 
   it('ran reads every stored run; started reads the last 90 days', async () => {
     const ran = only({ field: 'automation', automation_id: automationPublicId, state: 'ran' });

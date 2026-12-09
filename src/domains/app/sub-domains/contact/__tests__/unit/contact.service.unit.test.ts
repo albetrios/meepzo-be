@@ -137,6 +137,7 @@ const emptyListQuery: ContactListQuery = {
   isAutomationsPaused: undefined,
   cameInVia: [],
   firstAutomationPublicId: undefined,
+  isInAutomation: undefined,
   conditionsText: undefined,
 };
 
@@ -234,6 +235,8 @@ describe('ContactService', () => {
             ...contactRow(),
             channel_account_public_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
             first_automation_public_id: null,
+            current_automation_public_id: null,
+            current_automation_name: null,
             cursor_created_at: '2026-11-21T09:00:00.000000Z',
           } satisfies ContactListRow,
         ],

@@ -460,6 +460,60 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         },
       );
 
+      it('is_in_automation: an open run of any automation (true) or none (false); current_automation names the newest open run (feat-audience CT7, CT8)', async () => {
+        const priceReply = await insertAutomation({
+          organizationId: team.organization.id,
+          instagramAccountId: account.id,
+          name: 'Price reply',
+        });
+        const giveaway = await insertAutomation({
+          organizationId: team.organization.id,
+          instagramAccountId: account.id,
+          name: 'Spring giveaway',
+        });
+        const inFlow = await contactOfTeam({ last_message_received_at: day(1) });
+        const finished = await contactOfTeam({ last_message_received_at: day(2) });
+        const never = await contactOfTeam({ last_message_received_at: day(3) });
+        // In two flows: the older run of Price reply, the newer of Spring giveaway (both open).
+        const twoDaysAgo = day(2);
+        await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: priceReply.id,
+          contactId: inFlow.id,
+          started_at: twoDaysAgo,
+          trigger_occurred_at: twoDaysAgo,
+        });
+        await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: giveaway.id,
+          contactId: inFlow.id,
+        });
+        // A run that ended is not a flow she is in.
+        await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: priceReply.id,
+          contactId: finished.id,
+          status: 'completed',
+          current_step: 'messages',
+          waiting_for: null,
+          waiting_since_at: null,
+          completed_at: new Date(),
+        });
+
+        expect(await listedIds('is_in_automation=true')).toEqual([inFlow.public_id]);
+        expect(await listedIds('is_in_automation=false')).toEqual([
+          finished.public_id,
+          never.public_id,
+        ]);
+        expect(
+          bodyOf(await list()).data.map((contact) => [contact.id, contact.current_automation]),
+        ).toEqual([
+          [inFlow.public_id, { id: giveaway.public_id, name: 'Spring giveaway' }],
+          [finished.public_id, null],
+          [never.public_id, null],
+        ]);
+      });
+
       it('first_seen_from is inclusive and first_seen_to exclusive', async () => {
         const boundary = new Date('2026-11-10T00:00:00.000Z');
         const atStart = await contactOfTeam({ first_seen_at: boundary });
@@ -710,6 +764,29 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         }
       });
 
+      it('in_automation: holds an open run, AND-ed with the flat twin and filters (feat-audience R2, AC-7)', async () => {
+        const giveaway = await insertAutomation({
+          organizationId: team.organization.id,
+          instagramAccountId: account.id,
+        });
+        // Blake is waiting in a run; Avery's run has ended.
+        await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: giveaway.id,
+          contactId: blake.id,
+        });
+        const inFlow = conditionsQuery(only({ field: 'in_automation', value: true }));
+        const notInFlow = conditionsQuery(only({ field: 'in_automation', value: false }));
+
+        expect(await listedIds(inFlow)).toEqual([blake.public_id]);
+        expect((await listedIds(notInFlow)).sort()).toEqual(
+          [avery.public_id, carmen.public_id].sort(),
+        );
+        expect(await listedIds(`is_in_automation=true&${inFlow}`)).toEqual([blake.public_id]);
+        expect(await listedIds(`is_in_automation=false&${inFlow}`)).toEqual([]);
+        expect(await listedIds(`tags=vip&${inFlow}`)).toEqual([]);
+      });
+
       it('ANDs the tree with the flat filters', async () => {
         const vip = conditionsQuery(only({ field: 'tags', match: 'any', values: ['vip'] }));
         expect(await listedIds(`has_email=true&${vip}`)).toEqual([avery.public_id]);
@@ -773,6 +850,11 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           '21 conditions',
           { op: 'and', items: Array(21).fill({ field: 'has_email', value: true }) },
           'querystring.conditions.items',
+        ],
+        [
+          'an in_automation value that is not a boolean',
+          only({ field: 'in_automation', value: 'yes' }),
+          'querystring.conditions.items.0',
         ],
         [
           'first_seen from not before to',
@@ -865,6 +947,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         ['first_seen_from=2026-11-10', 'first_seen_from'],
         ['came_in_via=carrier_pigeon', 'came_in_via'],
         ['is_opted_out=maybe', 'is_opted_out'],
+        ['is_in_automation=yes', 'is_in_automation'],
         ['automation_id=con_k7x9m2pqr4w8n1v3a1b2c', 'automation_id'],
         ['tags=a,b,c,d,e,f,g,h,i,j,k', 'tags'],
         [
@@ -1076,7 +1159,7 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
   }
 
   describe('GET /app/contacts/{contact_id} (route 19)', () => {
-    it('opens one contact with her note, pause, first automation and open runs (AC-5.3)', async () => {
+    it('opens one contact with her note, pause, first automation, open runs and current automation (AC-5.3, feat-audience CT8)', async () => {
       const automation = await insertAutomation({
         organizationId: team.organization.id,
         instagramAccountId: account.id,
@@ -1120,9 +1203,37 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
           first_automation: { id: automation.public_id, name: automation.name },
           came_in_via: 'comment',
           open_run_count: 1,
+          current_automation: { id: automation.public_id, name: automation.name },
           instagram_conversation: null,
         });
       }
+    });
+
+    it('shows current_automation null without an open run — an ended run does not count (feat-audience CT8)', async () => {
+      const automation = await insertAutomation({
+        organizationId: team.organization.id,
+        instagramAccountId: account.id,
+      });
+      const contact = await contactOfTeam();
+      await insertAutomationRun({
+        organizationId: team.organization.id,
+        automationId: automation.id,
+        contactId: contact.id,
+        status: 'completed',
+        current_step: 'messages',
+        waiting_for: null,
+        waiting_since_at: null,
+        completed_at: new Date(),
+      });
+
+      const response = await injectAuthenticated(app, {
+        method: 'GET',
+        url: contactPath(contact.public_id),
+        token: team.ownerToken,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(dataOf(response)).toMatchObject({ open_run_count: 0, current_automation: null });
     });
 
     it("answers 404 contact_not_found for another organization's or an erased contact", async () => {

@@ -48,11 +48,12 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; fifteen
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; sixteen
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
   `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
-  `came_in_via`; snake_case keys; strict (an unknown field or key is a `400`). A stored tree is
+  `came_in_via` and `in_automation` (holds an open run — the contact folder's open-run reader,
+  feat-audience R2); snake_case keys; strict (an unknown field or key is a `400`). A stored tree is
   re-read with the same schema before any SQL: one that no longer reads is never read as "no
   condition" (BS4).
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is

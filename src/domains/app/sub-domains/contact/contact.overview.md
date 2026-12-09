@@ -35,10 +35,16 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   broadcast's chat-open, a segment's last comment)
 - `contact-tag-count.schema.ts` — `app.contact_tag_counts` (S7): live contacts per account and tag
 - `contact.repository.ts` — the list (the filter's SQL built by the audience filter port, search,
-  both under the 2 s timeout, keyset sorts, a capped total over the activity join), the detail read,
+  both under the 2 s timeout, keyset sorts, a capped total over the activity join), the detail read
+  (both with her current automation through the open-run reader's lateral join),
   the locks, the owner's writes, the bulk selection count, the tag counts,
   the anonymising erase and the worker writes; `createWorkerContactRepository(databaseHandle)` for
   jobs
+- `contact-open-run.repository.ts` — the one open-run reader (feat-audience CT7, CT8, CTC8):
+  `contactHoldsOpenRunSql` (an `EXISTS` on `app.automation_run_open_keys`, the `in_automation`
+  condition's builder and the broadcast skip's) and `newestOpenRunAutomationJoin` (a lateral
+  subquery: the automation of her newest open run); read-only join use of the automation folder's
+  tables
 - `contact.service.ts` — routes 18–23 and the operations of 3.A.10: `recordContactInteraction`,
   `recordContactProfile`, `recordContactEmail`, `recordContactPhone`, `addContactTags`,
   `recordContactMessageSent`, `recordContactOptOut` / `clearContactOptOut`, `recordContactComment`,
@@ -149,8 +155,17 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
 - **The list** searches username, full name, email and phone in one trigram expression led by the
   account (≥ 3 characters, every word, any case, a 2 s statement timeout — S6), filters by tags,
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
-  range and automation (`automation_id` — had a run of it), and sorts by last message (default,
-  newest first, on the activity row's index), first seen or username (contacts without one last).
+  range, automation (`automation_id` — had a run of it) and "in a flow" (`is_in_automation` — holds
+  an open run, feat-audience CT7), and sorts by last message (default, newest first, on the activity
+  row's index), first seen or username (contacts without one last).
+- **In a flow (feat-audience R2, CT7, CT8):** an open run is a row in
+  `app.automation_run_open_keys` (written and deleted with the run), probed on
+  `idx_automation_run_open_keys_contact_started_run` (newest first, so no sort); `is_in_automation` and the `in_automation` condition are
+  one builder (`contactHoldsOpenRunSql`), and every Contact (list and detail) carries
+  `current_automation` — `{ id, name }` of the automation of her newest open run
+  (`automation_run_started_at DESC, automation_run_id DESC`, AU-A4), `null` without one — one
+  lateral probe per row read. The detail's `open_run_count` keeps its own count over
+  `app.automation_runs`.
 - **One filter language (feat-audience R1, CT1–CT3, CT13, CT14):** `conditions` (route 18, and
   route 21's `filter.conditions`) is the segment condition tree as URL-encoded JSON text, 2–4,000
   characters, AND-ed with the flat filters; every flat filter is a twin condition of the same

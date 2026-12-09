@@ -46,6 +46,7 @@ import { organizations } from '@/domains/tenancy/sub-domains/organization/organi
 import { contact_activities } from './contact-activity.schema.js';
 import { contact_tag_counts } from './contact-tag-count.schema.js';
 import { contact_tag_count_deltas } from './contact-tag-count-delta.schema.js';
+import { newestOpenRunAutomationJoin } from './contact-open-run.repository.js';
 import { env } from '@/shared/config/env.config.js';
 import type { ContactFilter, ContactRepositoryListQuery } from './contact.types.js';
 
@@ -81,6 +82,15 @@ const FIRST_AUTOMATION_JOIN = and(
   eq(automations.id, contacts.first_automation_id),
 );
 
+/**
+ * The automation of her newest open run (feat-audience CT8) — read through the left lateral join of
+ * {@link newestOpenRunAutomationJoin}; both `null` when she holds no open run.
+ */
+const CURRENT_AUTOMATION_COLUMNS = {
+  current_automation_public_id: newestOpenRunAutomationJoin.public_id,
+  current_automation_name: newestOpenRunAutomationJoin.name,
+};
+
 /** The contact's account (for its public id). */
 const CONTACT_CHANNEL_ACCOUNT_JOIN = and(
   eq(channel_accounts.organization_id, contacts.organization_id),
@@ -97,12 +107,19 @@ export type ContactActivityRecord = typeof contact_activities.$inferSelect;
 export type ContactRow = ContactRecord &
   Omit<ContactActivityRecord, 'id' | 'contact_id' | 'organization_id' | 'channel_account_id'>;
 
-/** A contact as the routes show it: the row, its account's and first automation's public ids. */
+/**
+ * A contact as the routes show it: the row, its account's and first automation's public ids, and
+ * the automation of her newest open run (feat-audience CT8).
+ */
 export type ContactViewRow = ContactRow & {
   /** `cha_…` of the contact's account. */
   channel_account_public_id: string;
   /** `aut_…` of her first run's automation, or `null`. */
   first_automation_public_id: string | null;
+  /** `aut_…` of her newest open run's automation, or `null` when she holds no open run. */
+  current_automation_public_id: string | null;
+  /** That automation's name, or `null`. */
+  current_automation_name: string | null;
 };
 
 /** A contact list row: the view row and the cursor timestamp. */
@@ -216,8 +233,10 @@ export interface ContactBulkPieceSelection {
  *   every value first. A search page over {@link CONTACT_SEARCH_STATEMENT_TIMEOUT_MS} is cancelled
  *   (57014, S6).
  * - **Side effects:** reads `app.channel_accounts` (the account's public id), `app.automations` (her
- *   first automation) and `app.automation_runs` (the automation filter, the open-run count) —
- *   join-only uses inside the app domain; writes the three contact tables only.
+ *   first automation), `app.automation_runs` (the open-run count) and
+ *   `app.automation_run_open_keys` (her newest open run's automation, through
+ *   `contact-open-run.repository.ts`) — join-only uses inside the app domain; writes the three
+ *   contact tables only.
  * - **Notes:** HTTP paths run inside the caller's `withAppDatabaseContext`; event processing binds
  *   its job's handle through {@link createWorkerContactRepository}.
  */
@@ -315,6 +334,7 @@ export class ContactRepository {
         ...CONTACT_ROW_COLUMNS,
         channel_account_public_id: channel_accounts.public_id,
         first_automation_public_id: automations.public_id,
+        ...CURRENT_AUTOMATION_COLUMNS,
         // The time sorts keyset on their own column; the username sort on created_at (unused).
         cursor_created_at: cursorTimestampSelection(
           query.sort === 'username' ? contacts.created_at : sortColumn,
@@ -324,6 +344,8 @@ export class ContactRepository {
       .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
       .innerJoin(channel_accounts, CONTACT_CHANNEL_ACCOUNT_JOIN)
       .leftJoin(automations, FIRST_AUTOMATION_JOIN)
+      // One probe of her open keys per page row (feat-audience CT8).
+      .leftJoinLateral(newestOpenRunAutomationJoin, sql`true`)
       .where(
         and(
           where,
@@ -368,6 +390,7 @@ export class ContactRepository {
       is_automations_paused: query.isAutomationsPaused ?? null,
       came_in_via: query.cameInVia,
       first_automation_id: query.firstAutomationPublicId ?? null,
+      is_in_automation: query.isInAutomation ?? null,
       conditions: query.conditionsText ?? null,
     };
   }
@@ -620,8 +643,9 @@ export class ContactRepository {
 
   /**
    * The organization's live contact with this public id as the routes show it (route 19, CT13): the
-   * view row, her first automation's name and how many of her runs are open. `null` when absent,
-   * another organization's or erased.
+   * view row — the automation of her newest open run included (feat-audience CT8) — her first
+   * automation's name and how many of her runs are open. `null` when absent, another
+   * organization's or erased.
    */
   async findDetailByPublicId({
     organizationId,
@@ -647,11 +671,13 @@ export class ContactRepository {
         first_automation_public_id: automations.public_id,
         first_automation_name: automations.name,
         open_run_count: sql<number>`(${openRunCount})::integer`,
+        ...CURRENT_AUTOMATION_COLUMNS,
       })
       .from(contacts)
       .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
       .innerJoin(channel_accounts, CONTACT_CHANNEL_ACCOUNT_JOIN)
       .leftJoin(automations, FIRST_AUTOMATION_JOIN)
+      .leftJoinLateral(newestOpenRunAutomationJoin, sql`true`)
       .where(
         and(
           eq(contacts.organization_id, organizationId),

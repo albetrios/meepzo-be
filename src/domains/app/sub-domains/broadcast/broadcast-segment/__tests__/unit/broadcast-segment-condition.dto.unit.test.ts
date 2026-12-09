@@ -16,8 +16,9 @@ const AUTOMATION_ID = publicIdPlaceholderFor('automation');
 const CAME_IN_VIA = SEGMENT_CAME_IN_VIA_VALUES[0] ?? 'comment';
 
 /**
- * One valid condition of every field R1 builds (feat-audience § 2.B.3, BS3): the eight segment
- * fields, the seven twins of the contact list's flat filters, and the automation state `ran`.
+ * One valid condition of every field R1 and R2 build (feat-audience § 2.B.3, BS3): the eight segment
+ * fields, the seven twins of the contact list's flat filters, the automation state `ran`, and
+ * `in_automation` (R2).
  */
 const EVERY_FIELD = [
   { field: 'tags', match: 'any', values: ['vip'] },
@@ -41,6 +42,8 @@ const EVERY_FIELD = [
   { field: 'first_seen', from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' },
   { field: 'first_seen', from: '2026-11-01T00:00:00.000Z' },
   { field: 'came_in_via', values: [CAME_IN_VIA] },
+  { field: 'in_automation', value: true },
+  { field: 'in_automation', value: false },
 ] as const;
 
 /** A one-level `and` tree of these conditions. */
@@ -87,13 +90,13 @@ function treeWithJsonLength(length: number): unknown {
 }
 
 /**
- * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2; AU-A9–AU-A12):
- * every R1 field's shape, strict fields and keys, two levels at most, 20 conditions in all, the
- * 4,000-character cap on a write body, and the `first_seen` order.
+ * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2, BSC6;
+ * AU-A9–AU-A12): every R1 and R2 field's shape, strict fields and keys, two levels at most, 20
+ * conditions in all, the 4,000-character cap on a write body, and the `first_seen` order.
  */
 describe('broadcast-segment condition schema', () => {
-  it('names the fifteen fields R1 builds', () => {
-    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(15);
+  it('names the sixteen fields R1 and R2 build', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(16);
     expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
       new Set(SEGMENT_CONDITION_FIELDS),
     );
@@ -109,9 +112,11 @@ describe('broadcast-segment condition schema', () => {
   );
 
   it('accepts every field together in one write body', () => {
-    expect(segmentConditionsBodySchema.safeParse(tree(EVERY_FIELD.slice(0, 20))).success).toBe(
-      true,
-    );
+    const onePerField = [
+      ...new Map(EVERY_FIELD.map((condition) => [condition.field, condition])).values(),
+    ];
+    expect(onePerField).toHaveLength(SEGMENT_CONDITION_FIELDS.length);
+    expect(segmentConditionsBodySchema.safeParse(tree(onePerField)).success).toBe(true);
   });
 
   it.each([
@@ -124,6 +129,17 @@ describe('broadcast-segment condition schema', () => {
     ['an unknown key on a twin', { field: 'has_email', value: true, extra: true }, 'items.0'],
     ['a twin value that is not a boolean', { field: 'opted_out', value: 'yes' }, 'items.0'],
     ['a twin without its value', { field: 'has_phone' }, 'items.0'],
+    [
+      'an in_automation value that is not a boolean',
+      { field: 'in_automation', value: 'yes' },
+      'items.0',
+    ],
+    ['in_automation without its value', { field: 'in_automation' }, 'items.0'],
+    [
+      'an unknown key on in_automation',
+      { field: 'in_automation', value: true, automation_id: AUTOMATION_ID },
+      'items.0',
+    ],
     ['an unknown way in', { field: 'came_in_via', values: ['carrier_pigeon'] }, 'items.0.values.0'],
     ['no ways in', { field: 'came_in_via', values: [] }, 'items.0.values'],
     [

@@ -22,6 +22,7 @@ import { buildContainsLikePattern } from '@/shared/utils/http/list-query.util.js
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import type { ContactFilter } from '@/domains/app/sub-domains/contact/contact.types.js';
+import { contactHoldsOpenRunSql } from '@/domains/app/sub-domains/contact/contact-open-run.repository.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import {
   automation_runs,
@@ -277,6 +278,18 @@ function firstSeenCondition(
 }
 
 /**
+ * She holds an open run of any automation (`true`) or none (`false`) — `in_automation` (feat-audience
+ * R2), on the contact folder's one open-run fragment, the definition the broadcast skip reuses.
+ */
+function inAutomationCondition(value: boolean): SQL {
+  const holdsOpenRun = contactHoldsOpenRunSql({
+    organizationId: contacts.organization_id,
+    contactId: contacts.id,
+  });
+  return value ? holdsOpenRun : not(holdsOpenRun);
+}
+
+/**
  * One condition as SQL over the contact and her activity row (BC13), unwrapped: a comparison on a
  * NULL may answer NULL. The switch is exhaustive and its `default` throws, so an unknown field never
  * builds SQL that matches everyone (feat-audience BS4, AU-A2).
@@ -325,6 +338,8 @@ function conditionBodySql({
       return firstSeenCondition(condition);
     case 'came_in_via':
       return inArray(contacts.came_in_via, [...condition.values]);
+    case 'in_automation':
+      return inAutomationCondition(condition.value);
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -381,7 +396,8 @@ export function buildConditionTreeSql({
  * Algorithm: one boolean expression over `app.contacts` inner-joined to its activity row (the
  * activity row exists exactly while the contact is live, S5) — the exclusions AND
  * {@link buildConditionTreeSql}; the `automation` and `commented` fields read `app.automation_runs`
- * and `app.automation_comment_logs` through `EXISTS` / a counted sub-select keyed by the contact.
+ * and `app.automation_comment_logs` through `EXISTS` / a counted sub-select keyed by the contact,
+ * and `in_automation` probes `app.automation_run_open_keys` the same way (feat-audience R2).
  * Side effects: none. Notes: the segment count, the broadcast audience build and the "when her chat
  * opens" match read the same expression (through `BroadcastSegmentConditionService.buildAudienceSql`).
  */
@@ -414,9 +430,9 @@ export function buildSegmentAudienceCondition({
  * The contact list's flat filters as their twin conditions (feat-audience CT3, § 1.A.10): `tags`
  * (all), `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
  * `is_automations_paused`, `came_in_via`, `first_automation_id` (`came_in` · `first_automation`),
- * `first_seen_from` / `first_seen_to` and `automation_id` (`automation` · `ran`). `q` stays the
- * list's own; `conditions` is the tree beside them. These internal twins never count toward the
- * 20-condition cap.
+ * `first_seen_from` / `first_seen_to`, `automation_id` (`automation` · `ran`) and
+ * `is_in_automation` (`in_automation`, R2). `q` stays the list's own; `conditions` is the tree
+ * beside them. These internal twins never count toward the 20-condition cap.
  */
 export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondition[] {
   const twins: SegmentCondition[] = [];
@@ -449,6 +465,9 @@ export function contactFilterTwinConditions(filter: ContactFilter): SegmentCondi
   }
   if (filter.automationPublicId !== undefined) {
     twins.push({ field: 'automation', automation_id: filter.automationPublicId, state: 'ran' });
+  }
+  if (filter.isInAutomation !== undefined) {
+    twins.push({ field: 'in_automation', value: filter.isInAutomation });
   }
   return twins;
 }

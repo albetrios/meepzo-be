@@ -96,7 +96,16 @@ const contactConditionsSchema = z
     description: `The condition tree of segments as URL-encoded JSON, 2–${CONDITIONS_MAX_CHARACTERS} characters, AND-ed with the other filters; no audience exclusions apply (the route describes the tree).`,
   });
 
-/** The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1). */
+/**
+ * The `is_in_automation` flag (feat-audience CT7): `true` = she holds an open run of any automation
+ * (running or waiting), `false` = none.
+ */
+const isInAutomationFilterSchema = queryFlagSchema.meta({
+  description:
+    'true: contacts in an automation run still open (running or waiting); false: contacts in none.',
+});
+
+/** The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1, CT7). */
 const contactFilterShape = {
   q: contactSearchSchema.optional(),
   tags: contactTagsFilterSchema.optional(),
@@ -110,6 +119,7 @@ const contactFilterShape = {
   first_seen_from: instantSchema.optional(),
   first_seen_to: instantSchema.optional(),
   automation_id: automationIdSchema.optional(),
+  is_in_automation: isInAutomationFilterSchema.optional(),
   conditions: contactConditionsSchema.optional(),
 };
 
@@ -131,8 +141,8 @@ function firstSeenRangeIsOrdered(value: {
  * (`last_message_received_at` — the default — `first_seen_at`, `username`), `order`, and the filters
  * `tags`, `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
  * `is_automations_paused`, `came_in_via`, `first_automation_id`, `first_seen_from` /
- * `first_seen_to`, `automation_id` and `conditions` (feat-audience CT1 — the condition tree as JSON
- * text, AND-ed with the flat filters).
+ * `first_seen_to`, `automation_id`, `is_in_automation` (feat-audience CT7) and `conditions`
+ * (feat-audience CT1 — the condition tree as JSON text, AND-ed with the flat filters).
  *
  * @remarks
  * - `sort` and `order` stay optional (a defaulted param serializes as `required` in OpenAPI); the

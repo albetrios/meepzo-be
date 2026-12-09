@@ -38,6 +38,10 @@ export interface ContactSerializableRow {
   channel_account_public_id: string;
   /** `aut_…` of her first run's automation, or `null`. */
   first_automation_public_id: string | null;
+  /** `aut_…` of her newest open run's automation, or `null` when she holds none (feat-audience CT8). */
+  current_automation_public_id: string | null;
+  /** That automation's name, or `null`. */
+  current_automation_name: string | null;
 }
 
 /** The detail's extra columns (CT13). */
@@ -65,7 +69,9 @@ function isoOrNull(value: Date | null): string | null {
  * @remarks
  * - **Algorithm:** names every key (no row spread): `id` from `public_id`, `channel_account_id` the
  *   account's `cha_…`, `first_automation_id` the automation's `aut_…`; the two pauses as a flag and
- *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`.
+ *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`;
+ *   `current_automation` the `{ id, name }` of her newest open run's automation, `null` without one
+ *   (feat-audience CT8).
  * - **Failure modes:** none — a pure mapping; only live rows reach it, so `instagram_user_id` is set
  *   (an empty string stands in otherwise).
  * - **Side effects:** none.
@@ -114,6 +120,10 @@ export function serializeContact({
     last_story_activity_at: isoOrNull(contact.last_story_activity_at),
     last_broadcast_at: isoOrNull(contact.last_broadcast_at),
     is_chat_open: (contactRowChatWindowEndsAt(contact)?.getTime() ?? 0) > now.getTime(),
+    current_automation:
+      contact.current_automation_public_id === null || contact.current_automation_name === null
+        ? null
+        : { id: contact.current_automation_public_id, name: contact.current_automation_name },
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };

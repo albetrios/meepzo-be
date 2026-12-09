@@ -145,9 +145,9 @@ erDiagram
   }
 ```
 
-## R2, R3, R5, R6 — no table change (Lane A)
+## R2, R3, R5, R6 — no table change; R2 replaces one index (Lane A)
 
-- **R2 "in a flow":** reads the open-run keys (`app.automation_run_open_keys`); the stored tree gains `in_automation`.
+- **R2 "in a flow":** reads the open-run keys (`app.automation_run_open_keys`); the stored tree gains `in_automation`. **Index (built, AU-D26):** Developer A's `idx_automation_run_open_keys_contact (organization_id, contact_id)` → `idx_automation_run_open_keys_contact_started_run (organization_id, contact_id, automation_run_started_at DESC, automation_run_id DESC)` — so the newest open run is read with no sort; no column or row change (migration `20261209100320`, built and dropped CONCURRENTLY).
 - **R3 chat filters:** reads the conversation (unread count, who took it) and the activity row (whether the chat window is open) by join only; the stored tree gains `has_unread` and `window_open`.
 - **R5 followers and tag modes:** reads the contact's existing follower count and tags; the stored tree gains `followers`.
 - **R6 engagement counts:** read at request time from the stored runs, the sent messages and today's comment count (AU-D13) — no counter field.

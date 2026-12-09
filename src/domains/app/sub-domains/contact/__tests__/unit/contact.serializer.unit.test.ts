@@ -10,6 +10,8 @@ import type { ContactViewRow } from '@/domains/app/sub-domains/contact/contact.r
 
 const ACCOUNT_PUBLIC_ID = 'cha_k7x9m2pqr4w8n1v3a1b2c';
 const AUTOMATION_PUBLIC_ID = 'aut_k7x9m2pqr4w8n1v3a1b2c';
+/** The automation of her newest open run (feat-audience CT8). */
+const CURRENT_AUTOMATION_PUBLIC_ID = 'aut_q2w8e4r6t1y3u5i7o9p0a';
 const firstSeen = new Date('2026-11-20T08:00:00.000Z');
 const lastMessage = new Date('2026-11-21T09:06:20.000Z');
 /** One hour after her last DM — her chat is open. */
@@ -57,6 +59,8 @@ function buildRow(overrides: Partial<ContactViewRow> = {}): ContactViewRow {
     updated_at: lastMessage,
     channel_account_public_id: ACCOUNT_PUBLIC_ID,
     first_automation_public_id: AUTOMATION_PUBLIC_ID,
+    current_automation_public_id: CURRENT_AUTOMATION_PUBLIC_ID,
+    current_automation_name: 'Spring giveaway',
     ...overrides,
   };
 }
@@ -96,6 +100,7 @@ describe('serializeContact', () => {
       last_story_activity_at: null,
       last_broadcast_at: null,
       is_chat_open: true,
+      current_automation: { id: CURRENT_AUTOMATION_PUBLIC_ID, name: 'Spring giveaway' },
       created_at: '2026-11-20T08:00:00.000Z',
       updated_at: '2026-11-21T09:06:20.000Z',
     });
@@ -114,6 +119,18 @@ describe('serializeContact', () => {
     ).toBe(false);
   });
 
+  it('current_automation: { id, name } of her newest open run, null without one (feat-audience CT8)', () => {
+    expect(serializeContact({ contact: buildRow(), now }).current_automation).toEqual({
+      id: CURRENT_AUTOMATION_PUBLIC_ID,
+      name: 'Spring giveaway',
+    });
+    const withoutOpenRun = serializeContact({
+      contact: buildRow({ current_automation_public_id: null, current_automation_name: null }),
+      now,
+    });
+    expect(withoutOpenRun).toHaveProperty('current_automation', null);
+  });
+
   it('never returns the internal ids, the note or deleted_at, and copies the tags', () => {
     const row = buildRow();
     const output = serializeContact({ contact: row, now });
@@ -128,7 +145,7 @@ describe('serializeContact', () => {
 });
 
 describe('serializeContactDetail', () => {
-  it('adds the note, who paused her, the opening message, her first automation and open runs', () => {
+  it('adds the note, who paused her, the opening message, her first automation and open runs, and keeps current_automation', () => {
     const output = serializeContactDetail({
       contact: {
         ...buildRow(),
@@ -149,6 +166,7 @@ describe('serializeContactDetail', () => {
       last_opening_message_at: '2026-11-21T09:06:20.000Z',
       first_automation: { id: AUTOMATION_PUBLIC_ID, name: 'Price reply' },
       open_run_count: 2,
+      current_automation: { id: CURRENT_AUTOMATION_PUBLIC_ID, name: 'Spring giveaway' },
       instagram_conversation: {
         id: 'igcv_q2w8e4r6t1y3u5i7o9p0a',
         state: 'waiting_on_us',
@@ -159,10 +177,14 @@ describe('serializeContactDetail', () => {
     });
   });
 
-  it('shows no first automation once it is gone', () => {
+  it('shows no first automation once it is gone, and no current automation without an open run', () => {
     const output = serializeContactDetail({
       contact: {
-        ...buildRow({ first_automation_public_id: null }),
+        ...buildRow({
+          first_automation_public_id: null,
+          current_automation_public_id: null,
+          current_automation_name: null,
+        }),
         first_automation_name: null,
         open_run_count: 0,
         instagram_conversation_public_id: null,
@@ -175,6 +197,7 @@ describe('serializeContactDetail', () => {
       now,
     });
     expect(output.first_automation).toBeNull();
+    expect(output.current_automation).toBeNull();
     expect(output.automations_paused_by_user_id).toBeNull();
     expect(output.instagram_conversation).toBeNull();
   });

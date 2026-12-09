@@ -52,8 +52,9 @@ export const SEGMENT_BROADCAST_COOLDOWN_HOURS = 24;
 
 /**
  * The condition fields (feat-audience § 2.B.3): today's eight, then the seven twins of the contact
- * list's flat filters (R1). Later rows add theirs (`in_automation`, `has_unread`, `window_open`,
- * `followers`, `followed_by_account`, `property`) — one member of the union and one `case` each.
+ * list's flat filters (R1), then `in_automation` (R2). Later rows add theirs (`has_unread`,
+ * `window_open`, `followers`, `followed_by_account`, `property`) — one member of the union and one
+ * `case` each.
  */
 export const SEGMENT_CONDITION_FIELDS = [
   'tags',
@@ -71,6 +72,7 @@ export const SEGMENT_CONDITION_FIELDS = [
   'automations_paused',
   'first_seen',
   'came_in_via',
+  'in_automation',
 ] as const;
 
 /** One of {@link SEGMENT_CONDITION_FIELDS}. */
@@ -125,4 +127,4 @@ export const SEGMENT_DETAILS_HAS = ['email', 'phone', 'neither', 'follows_accoun
  * The conditions as every route's description names them (BC12, feat-audience BSC1) — the segment
  * routes, the broadcast routes and the contact list.
  */
-export const CONDITIONS_DESCRIPTION = `conditions is a group { op: ${SEGMENT_GROUP_OPERATORS.join(' | ')}, items } of conditions and groups of conditions — at most 2 levels, ${SEGMENT_CONDITIONS_MAX_COUNT} conditions in all and ${CONDITIONS_MAX_CHARACTERS.toLocaleString('en-US')} characters of JSON; each condition is one of tags (match ${SEGMENT_TAG_MATCHES.join(', ')} of values), automation (automation_id and state ${SEGMENT_AUTOMATION_STATES.filter((state) => state !== 'ran').join(', ')} — got_message with message_number — over runs of the last ${SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS} days, or ran: any stored run), came_in (via ${SEGMENT_CAME_IN_VIAS.join(', ')}; first_automation with value an automation id, ref with an optional value), commented (post a media id or any, optional days, keyword, at_least), active (one of last_message_within_hours, last_message_within_days, first_seen_within_days), details (has ${SEGMENT_DETAILS_HAS.join(', ')}), story_activity (days), no_broadcast (days), ${SEGMENT_FLAG_CONDITION_FIELDS.join(', ')} (value true or false; follows_account never checked matches neither), first_seen (from and / or to, from before to, to exclusive) and came_in_via (values: one or more of ${SEGMENT_CAME_IN_VIA_VALUES.join(', ')}). An unknown field or key answers 400; an automation id that is not this account's answers 400.`;
+export const CONDITIONS_DESCRIPTION = `conditions is a group { op: ${SEGMENT_GROUP_OPERATORS.join(' | ')}, items } of conditions and groups of conditions — at most 2 levels, ${SEGMENT_CONDITIONS_MAX_COUNT} conditions in all and ${CONDITIONS_MAX_CHARACTERS.toLocaleString('en-US')} characters of JSON; each condition is one of tags (match ${SEGMENT_TAG_MATCHES.join(', ')} of values), automation (automation_id and state ${SEGMENT_AUTOMATION_STATES.filter((state) => state !== 'ran').join(', ')} — got_message with message_number — over runs of the last ${SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS} days, or ran: any stored run), came_in (via ${SEGMENT_CAME_IN_VIAS.join(', ')}; first_automation with value an automation id, ref with an optional value), commented (post a media id or any, optional days, keyword, at_least), active (one of last_message_within_hours, last_message_within_days, first_seen_within_days), details (has ${SEGMENT_DETAILS_HAS.join(', ')}), story_activity (days), no_broadcast (days), ${SEGMENT_FLAG_CONDITION_FIELDS.join(', ')} (value true or false; follows_account never checked matches neither), first_seen (from and / or to, from before to, to exclusive), came_in_via (values: one or more of ${SEGMENT_CAME_IN_VIA_VALUES.join(', ')}) and in_automation (value true: in an automation run still open — running or waiting; false: in none). An unknown field or key answers 400; an automation id that is not this account's answers 400.`;

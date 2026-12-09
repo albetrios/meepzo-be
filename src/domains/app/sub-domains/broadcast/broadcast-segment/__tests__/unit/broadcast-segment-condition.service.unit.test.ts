@@ -39,6 +39,7 @@ function contactFilter(overrides: Partial<ContactFilter> = {}): ContactFilter {
     isAutomationsPaused: undefined,
     cameInVia: [],
     firstAutomationPublicId: undefined,
+    isInAutomation: undefined,
     conditionsText: undefined,
     ...overrides,
   };

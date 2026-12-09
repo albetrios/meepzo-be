@@ -57,6 +57,7 @@ interface ParsedContactFilter {
   first_seen_from?: string | undefined;
   first_seen_to?: string | undefined;
   automation_id?: string | undefined;
+  is_in_automation?: QueryFlagText | undefined;
   conditions?: string | undefined;
 }
 
@@ -84,6 +85,7 @@ export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
     isAutomationsPaused: readQueryFlag(parsed.is_automations_paused),
     cameInVia: splitList(parsed.came_in_via),
     firstAutomationPublicId: parsed.first_automation_id,
+    isInAutomation: readQueryFlag(parsed.is_in_automation),
     conditionsText: parsed.conditions,
   };
 }
@@ -104,9 +106,10 @@ export function readStoredContactFilter(value: unknown): ContactFilter | null {
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
- * `channel_account_id`, a `q` under 3 characters, a bad value, more than ten tags, an unknown way to
- * start, `first_seen_from` not before `first_seen_to`, a malformed id, `conditions` outside 2–4,000
- * characters or an unknown parameter. The `conditions` tree itself is parsed by the service.
+ * `channel_account_id`, a `q` under 3 characters, a bad value (a flag other than `true` / `false`,
+ * `is_in_automation` included), more than ten tags, an unknown way to start, `first_seen_from` not
+ * before `first_seen_to`, a malformed id, `conditions` outside 2–4,000 characters or an unknown
+ * parameter. The `conditions` tree itself is parsed by the service.
  */
 export function validateListContactsQuery(data: unknown): ContactListQuery {
   const parsed = parseWithSchema({ schema: listContactsQueryDto, data });

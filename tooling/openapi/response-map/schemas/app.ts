@@ -763,6 +763,12 @@ const contactProperties = {
   last_story_activity_at: { type: 'string', format: 'date-time', nullable: true },
   last_broadcast_at: { type: 'string', format: 'date-time', nullable: true },
   is_chat_open: { type: 'boolean' },
+  // The automation of her newest open run (running or waiting), null in none (feat-audience CT8).
+  current_automation: {
+    type: 'object',
+    nullable: true,
+    properties: { id: { type: 'string' }, name: { type: 'string' } },
+  },
   created_at: { type: 'string', format: 'date-time' },
   updated_at: { type: 'string', format: 'date-time' },
 };
@@ -805,6 +811,7 @@ export const contactExample = {
   last_story_activity_at: null,
   last_broadcast_at: null,
   is_chat_open: true,
+  current_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
   created_at: '2026-11-21T09:00:00.000Z',
   updated_at: '2026-11-21T09:06:30.000Z',
 };

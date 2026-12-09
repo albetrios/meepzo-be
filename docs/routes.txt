@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 252
+  Total routes: 253
 ================================================================================
 
 Legend:
@@ -173,7 +173,7 @@ Legend:
 
 ================================================================================
   DOMAIN: BILLING (/api/v1/billing)
-  Routes: 19
+  Routes: 20
 ================================================================================
 
   — Sub Domains —
@@ -193,6 +193,7 @@ Legend:
   GET    /api/v1/billing/subscriptions/:subscription_id           200  -    both  PERM: subscription:read
   POST   /api/v1/billing/subscriptions/:subscription_id/cancel    200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/subscriptions/:subscription_id/change-plan  200  req  team  PERM: subscription:manage
+  GET    /api/v1/billing/subscriptions/:subscription_id/change-plan/preview  200  -    team  PERM: subscription:manage
   GET    /api/v1/billing/subscriptions/:subscription_id/payment-setup  200  -    both  PERM: subscription:read
   POST   /api/v1/billing/subscriptions/:subscription_id/resume    200  req  team  PERM: subscription:manage
   POST   /api/v1/billing/webhook                                  200  -    both  PUBLIC
@@ -343,13 +344,13 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 252
+  Total routes    : 253
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 157
+  Perm-guarded    : 158
   Token-guarded   : 5
-  Team-only (O)   : 113
+  Team-only (O)   : 114
 
 ================================================================================
   IDEMPOTENCY-REQUIRED WRITES (36) — X-Idempotency-Key required

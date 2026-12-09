@@ -414,6 +414,22 @@ describe('Security: object-ownership BOLA matrix', () => {
       expect(res.statusCode).toBe(404);
     });
 
+    it("member of organization A GET organization B's subscription change-plan preview → 404", async () => {
+      const fixture = await seedTwoOrganizationsWithSubscriptions();
+      const tokenScopedToOrgA = await generateTestToken({
+        userId: fixture.userA.public_id,
+        organizationPublicId: fixture.organizationA.public_id,
+      });
+      const res = await injectAuthenticated(app, {
+        method: 'GET',
+        url: testApiPath(
+          `/billing/subscriptions/${fixture.subscriptionInB.public_id}/change-plan/preview?plan_id=${fixture.plan.public_id}`,
+        ),
+        token: tokenScopedToOrgA,
+      });
+      expect(res.statusCode).toBe(404);
+    });
+
     it('baseline: member GET own organization subscription → 200', async () => {
       const fixture = await seedTwoOrganizationsWithSubscriptions();
       const tokenScopedToOrgA = await generateTestToken({

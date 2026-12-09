@@ -527,6 +527,13 @@ export class StripeWebhookService {
       providerSubscriptionId,
     });
     const resolvedPlanId = matchedPlanForCreate?.id;
+    // change-billing-and-team WC-1, D10: the interval follows Stripe's price — the interval of the
+    // `billing.plan_prices` row that holds it, in any currency (stored upper-case).
+    const resolvedBillingCycle = matchedPlanForCreate
+      ? resolveBillingCycleForStripePrice({
+          matchedPrice: matchedPlanForCreate.matchedPrice,
+        }).toUpperCase()
+      : undefined;
 
     // The customer-visible state before the sync: the same-second reconciliation can re-apply what
     // an HTTP mutation already wrote (and announced), and that must not emit a second event.
@@ -534,10 +541,11 @@ export class StripeWebhookService {
       providerSubscriptionId,
       repositoryOverride: subscriptionRepository,
     });
-    // § 8.D BL22 case 3: Stripe's schedule flipped the price to the scheduled plan — the three
-    // schedule columns clear in the same write.
+    // § 8.D BL22 case 3: Stripe's schedule flipped the price to the scheduled plan and interval —
+    // the schedule columns (the scheduled interval too) clear in the same write.
     const isScheduledMove =
-      previous !== null && isScheduledMoveApplied({ before: previous, resolvedPlanId });
+      previous !== null &&
+      isScheduledMoveApplied({ before: previous, resolvedPlanId, resolvedBillingCycle });
     const planStateBefore = await this.readPlanStateBefore({
       stripeEventId,
       previous,
@@ -556,6 +564,7 @@ export class StripeWebhookService {
         current_period_start: periodStart,
         current_period_end: periodEnd,
         plan_id: resolvedPlanId,
+        billing_cycle: resolvedBillingCycle,
         ...(isScheduledMove ? CLEARED_SCHEDULED_CHANGE : {}),
       }),
       stripe_event_created_at: stripeEventCreatedAt,

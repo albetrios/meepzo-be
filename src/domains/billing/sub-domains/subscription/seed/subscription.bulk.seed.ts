@@ -191,6 +191,8 @@ async function seedSubscriptionsForOrganization(options: {
         created_by_user_id: organization.ownerUserId,
         scheduled_plan_id: scheduledPlan?.id ?? null,
         scheduled_change_at: scheduledPlan ? window.current_period_end : null,
+        // A move down on the row's own interval (change-billing-and-team D10).
+        scheduled_billing_cycle: scheduledPlan ? window.billing_cycle : null,
         downgrade_keep: null,
       })
       .returning({ id: subscriptions.id });

@@ -16,6 +16,7 @@ import {
   updateStripeSubscription,
   scheduleStripeSubscriptionPriceChange,
   releaseStripeSubscriptionSchedule,
+  previewStripeSubscriptionPriceChange,
   detachStripePaymentMethod,
   setStripeCustomerDefaultPaymentMethod,
 } from '@/infrastructure/payment/stripe.client.js';
@@ -258,6 +259,26 @@ export class StripePaymentProvider implements PaymentProvider {
       );
     } catch (error) {
       logger.error({ error }, 'stripe.subscription.schedule_change.failed');
+      throw toPaymentProviderFailure(error);
+    }
+  }
+
+  async previewPriceChange({
+    providerSubscriptionId,
+    providerPriceId,
+  }: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number } | null> {
+    if (!isStripeConfigured()) return null;
+    try {
+      const invoice = await previewStripeSubscriptionPriceChange({
+        subscriptionId: providerSubscriptionId,
+        priceId: providerPriceId,
+      });
+      return { amountDueInMinorUnits: invoice.amount_due };
+    } catch (error) {
+      logger.error({ error }, 'stripe.subscription.preview_change.failed');
       throw toPaymentProviderFailure(error);
     }
   }

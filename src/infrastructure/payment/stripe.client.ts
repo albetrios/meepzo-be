@@ -556,6 +556,55 @@ export async function releaseStripeSubscriptionSchedule(options: {
 }
 
 /**
+ * Previews the invoice a subscription's price swap would make now, without making it — the change
+ * preview of change-billing-and-team (routes-final § 3, D9): Stripe's `invoices.createPreview` with
+ * the subscription's line item moved to `priceId`, prorated as {@link updateStripeSubscription}'s
+ * swap is (Stripe's default proration, dated now).
+ *
+ * @remarks
+ * - **Algorithm:** retrieves the subscription for its line item, then asks for the preview with
+ *   that item on the new price. A swap that changes the interval (monthly → yearly) restarts the
+ *   billing period, so the preview is the invoice Stripe makes at once — the unused time credited.
+ * - **Failure modes:** a Stripe error is rethrown for the caller's mapping; a subscription with no
+ *   line item is an `Error`.
+ * - **Side effects:** none — a read and a preview (`createPreview` is a POST that creates nothing),
+ *   so no idempotency key; the preview is bounded by `STRIPE_HTTP_TIMEOUT_MS`, not retried by the SDK.
+ */
+export async function previewStripeSubscriptionPriceChange(options: {
+  subscriptionId: string;
+  priceId: string;
+  requestId?: string;
+}): Promise<Stripe.Invoice> {
+  return outboundCall(
+    buildOutboundCallOptions({
+      name: 'stripe',
+      requestId: options.requestId,
+      enforceAbortTimeout: false,
+      rethrowIf: (error) => error instanceof Stripe.errors.StripeError,
+      operation: async () => {
+        const stripe = getStripeClient();
+        const subscription = await stripe.subscriptions.retrieve(options.subscriptionId);
+        const itemId = subscription.items.data[0]?.id;
+        if (!itemId) {
+          throw new Error(`stripe.subscription.${options.subscriptionId}: no item to preview`);
+        }
+        return stripe.invoices.createPreview(
+          {
+            subscription: options.subscriptionId,
+            subscription_details: {
+              items: [{ id: itemId, price: options.priceId }],
+              proration_behavior: 'create_prorations',
+              proration_date: Math.floor(Date.now() / 1000),
+            },
+          },
+          { timeout: env.STRIPE_HTTP_TIMEOUT_MS, maxNetworkRetries: 0 },
+        );
+      },
+    }),
+  );
+}
+
+/**
  * Sets the quantity of a Stripe subscription's primary line item, with no proration — the one-off
  * quantity reset's write for a subscription with no schedule (change-flowdm-no-limits SB11, D15:
  * `pnpm ops:stripe:quantity-reset --apply`, its only caller). Retrieves the subscription first so

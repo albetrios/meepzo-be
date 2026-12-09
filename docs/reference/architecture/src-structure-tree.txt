@@ -1572,6 +1572,7 @@ src/
     │   │   │   ├── __tests__/
     │   │   │       ├── integration/
     │   │   │       │   ├── subscription-happy.integration.test.ts
+    │   │   │       │   ├── subscription-interval-switch.integration.test.ts
     │   │   │       │   ├── subscription-lifecycle.integration.test.ts
     │   │   │       │   ├── subscription-payment-method.integration.test.ts
     │   │   │       │   ├── subscription-plan-state-check.integration.test.ts
@@ -1588,6 +1589,7 @@ src/
     │   │   │       │   ├── subscription-plan-state.util.unit.test.ts
     │   │   │       │   ├── subscription-quota-period.db.unit.test.ts
     │   │   │       │   ├── subscription-routes-rate-limit.policy.unit.test.ts
+    │   │   │       │   ├── subscription-scheduled-billing-cycle.db.unit.test.ts
     │   │   │       │   ├── subscription-trial.service.unit.test.ts
     │   │   │       │   ├── subscription.controller.auth-matrix.unit.test.ts
     │   │   │       │   ├── subscription.controller.unit.test.ts
@@ -3106,6 +3108,7 @@ src/
     │   │   │   ├── customer.create.response.json
     │   │   │   ├── customer.retrieve.default-pm.response.json
     │   │   │   ├── customer.update.default-pm.response.json
+    │   │   │   ├── invoice.create-preview.response.json
     │   │   │   ├── invoices.list.response.json
     │   │   │   ├── payment-method.detach.response.json
     │   │   │   ├── payment-method.retrieve.response.json

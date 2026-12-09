@@ -8,6 +8,7 @@ import {
   createStripeSubscription,
   getStripeCustomer,
   listRecentStripeEvents,
+  previewStripeSubscriptionPriceChange,
   releaseStripeSubscriptionSchedule,
   scheduleStripeSubscriptionPriceChange,
   resumeStripeSubscription,
@@ -23,6 +24,9 @@ import customerCreateRequestSubset from './fixtures/stripe/customer.create.reque
   type: 'json',
 };
 import customerCreateFixtureResponse from './fixtures/stripe/customer.create.response.json' with {
+  type: 'json',
+};
+import invoiceCreatePreviewFixtureResponse from './fixtures/stripe/invoice.create-preview.response.json' with {
   type: 'json',
 };
 import subscriptionCancelFixtureResponse from './fixtures/stripe/subscription.cancel.response.json' with {
@@ -56,6 +60,7 @@ import {
 import { registerThirdPartyContractTestIsolationHooks } from './helpers/register-contract-test-hooks.js';
 import {
   StripeCustomerApiResponseContractSchema,
+  StripeInvoicePreviewResponseContractSchema,
   StripeSubscriptionApiResponseContractSchema,
 } from './schemas/stripe.schemas.js';
 
@@ -313,6 +318,77 @@ describe('Stripe outbound SDK contract (`stripe.client`)', () => {
 
     StripeSubscriptionApiResponseContractSchema.parse(patchedStripeSubscriptionOutbound);
     expect(patchedStripeSubscriptionOutbound.id).toBe(subscriptionRetrieveFixtureResponse.id);
+  });
+
+  test('previewStripeSubscriptionPriceChange asks for the invoice of the item moved to the new price, prorated now, and maps the amount due (change-billing-and-team SB3)', async () => {
+    const subscriptionId = subscriptionRetrieveFixtureResponse.id;
+    const itemId = subscriptionRetrieveFixtureResponse.items.data[0]!.id;
+    const secondsBefore = Math.floor(Date.now() / 1000);
+    let prorationDate = 0;
+
+    nock(stripeOutboundApiHostname)
+      .get((requestPath) => requestPath.startsWith(`/v1/subscriptions/${subscriptionId}`))
+      .matchHeader('authorization', /^Bearer /)
+      .reply(200, subscriptionRetrieveFixtureResponse);
+    nock(stripeOutboundApiHostname)
+      .post('/v1/invoices/create_preview', (encodedOutboundBodyUnknown) => {
+        assertStripeEncodedFormContainsExpectedFields({
+          stripeOutboundRequestBody: encodedOutboundBodyUnknown,
+          expectedStripeFields: {
+            subscription: subscriptionId,
+            // The existing line item moves to the new price — never a second item.
+            'subscription_details[items][0][id]': itemId,
+            'subscription_details[items][0][price]': 'price_fixture_contract_plan_b',
+            'subscription_details[proration_behavior]': 'create_prorations',
+          },
+        });
+        prorationDate = Number(
+          decodeStripeEncodedForm(encodedOutboundBodyUnknown)[
+            'subscription_details[proration_date]'
+          ],
+        );
+        return true;
+      })
+      .matchHeader('authorization', /^Bearer /)
+      .reply(200, invoiceCreatePreviewFixtureResponse);
+
+    const invoice = await previewStripeSubscriptionPriceChange({
+      subscriptionId,
+      priceId: 'price_fixture_contract_plan_b',
+    });
+
+    StripeInvoicePreviewResponseContractSchema.parse(invoice);
+    expect(invoice.amount_due).toBe(invoiceCreatePreviewFixtureResponse.amount_due);
+    // Prorated as of now, the moment the swap would happen.
+    expect(prorationDate).toBeGreaterThanOrEqual(secondsBefore);
+    expect(prorationDate).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+  });
+
+  test('previewStripeSubscriptionPriceChange surfaces a provider 5xx after one attempt — the preview is never retried', async () => {
+    const subscriptionId = subscriptionRetrieveFixtureResponse.id;
+    let previewCalls = 0;
+    nock(stripeOutboundApiHostname)
+      .get((requestPath) => requestPath.startsWith(`/v1/subscriptions/${subscriptionId}`))
+      .reply(200, subscriptionRetrieveFixtureResponse);
+    nock(stripeOutboundApiHostname)
+      .post('/v1/invoices/create_preview')
+      .reply(() => {
+        previewCalls += 1;
+        return [
+          503,
+          { error: { type: 'api_error', message: 'Temporary provider outage' } },
+          { 'stripe-should-retry': 'true' },
+        ];
+      });
+
+    const error = await previewStripeSubscriptionPriceChange({
+      subscriptionId,
+      priceId: 'price_fixture_contract_plan_b',
+    }).catch((failure: unknown) => failure);
+
+    expect(error).toBeInstanceOf(Stripe.errors.StripeAPIError);
+    expect(toClientFacingStripeError(error)?.statusCode).toBe(503);
+    expect(previewCalls).toBe(1);
   });
 
   test('updateStripeSubscriptionQuantity sets the existing item to one seat with no proration, under the reset’s key (change-flowdm-no-limits SB11)', async () => {

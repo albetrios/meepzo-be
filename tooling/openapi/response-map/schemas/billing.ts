@@ -128,12 +128,17 @@ export const subscriptionSchema = {
       type: 'object',
       nullable: true,
       description:
-        'A move to a smaller plan waiting for the period end (null when none): the plan it moves to and when. Every channel account stays.',
+        'A change waiting for the period end (null when none) — a move to a smaller plan, or yearly → monthly at the end of the paid year: the plan and the billing interval it moves to, and when. Every channel account stays.',
       properties: {
         plan_id: { type: 'string' },
+        billing_cycle: {
+          type: 'string',
+          enum: ['monthly', 'yearly'],
+          description: 'The billing interval the change moves to.',
+        },
         change_at: { type: 'string', format: 'date-time' },
       },
-      required: ['plan_id', 'change_at'],
+      required: ['plan_id', 'billing_cycle', 'change_at'],
     },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
@@ -153,10 +158,65 @@ export const subscriptionExample = {
   is_trial: false,
   scheduled_change: {
     plan_id: 'pln_k2m8q4r6t1v3x5z7a1b2c',
+    billing_cycle: 'monthly',
     change_at: '2026-03-01T00:00:00.000Z',
   },
   created_at: '2026-01-15T10:30:00.000Z',
   updated_at: '2026-02-01T00:00:00.000Z',
+};
+
+// ── Change preview (change-billing-and-team routes-final § 3.6, D9) ──
+export const changePlanPreviewSchema = {
+  type: 'object',
+  description:
+    'What change-plan would do with this plan and interval — nothing is changed. Amounts are two-place decimal strings in the workspace currency.',
+  properties: {
+    plan_id: { type: 'string', description: 'The target plan.' },
+    billing_cycle: {
+      type: 'string',
+      enum: ['monthly', 'yearly'],
+      description: 'The billing interval the change moves to.',
+    },
+    currency: { type: 'string', enum: ['INR', 'USD'], description: 'The workspace currency.' },
+    direction: {
+      type: 'string',
+      enum: ['up', 'down', 'release'],
+      description:
+        '`up`: applies at once; `down`: waits for the period end; `release`: the current plan and interval again — takes a scheduled change back.',
+    },
+    takes_effect: { type: 'string', enum: ['now', 'period_end'] },
+    takes_effect_at: { type: 'string', format: 'date-time' },
+    amount_due_now: {
+      type: 'string',
+      description:
+        'What is charged at once — a monthly → yearly move, prorated, as Stripe previews it; `0.00` when nothing is (a move down, a take-back, or a move up on the same interval, whose prorated difference Stripe adds to the next invoice).',
+    },
+    recurring_amount: {
+      type: 'string',
+      description: "The target plan's price per interval (`0.00` for Free).",
+    },
+  },
+  required: [
+    'plan_id',
+    'billing_cycle',
+    'currency',
+    'direction',
+    'takes_effect',
+    'takes_effect_at',
+    'amount_due_now',
+    'recurring_amount',
+  ],
+};
+
+export const changePlanPreviewExample = {
+  plan_id: 'pln_j5h8t3rwy6m1k9n2a1b2c',
+  billing_cycle: 'yearly',
+  currency: 'INR',
+  direction: 'up',
+  takes_effect: 'now',
+  takes_effect_at: '2026-02-10T09:15:00.000Z',
+  amount_due_now: '22163.00',
+  recurring_amount: '23988.00',
 };
 
 // ── Stripe webhook acknowledgement (protocol-owned 200) ──

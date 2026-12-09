@@ -86,6 +86,16 @@ export interface PaymentProvider {
     idempotencyKey?: string | undefined;
   }): Promise<void>;
 
+  /**
+   * The provider's preview of {@link updateSubscriptionPrice} made now, without making it
+   * (change-billing-and-team D9): what the swap charges at once, in the currency's minor unit
+   * (cents, paise). `null` when the provider is not configured. Changes nothing.
+   */
+  previewPriceChange(options: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number } | null>;
+
   /** Takes back a scheduled price change, if any (BL5, BL15); the current price and period stay. */
   releaseScheduledPriceChange(options: {
     providerSubscriptionId: string;

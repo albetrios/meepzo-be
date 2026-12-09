@@ -180,6 +180,9 @@
     "model": "organization",
     "verifyNoMutation": true
   },
+  "GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview": {
+    "model": "organization"
+  },
   "POST /api/v1/billing/subscriptions/:subscription_id/resume": {
     "model": "organization",
     "verifyNoMutation": true

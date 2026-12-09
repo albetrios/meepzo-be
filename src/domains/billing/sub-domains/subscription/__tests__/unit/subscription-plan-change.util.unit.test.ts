@@ -122,6 +122,79 @@ describe('route 103 — the change-plan direction (routes-final § 8.B BL15)', (
   });
 });
 
+describe('route 103 — an interval switch decides first (change-billing-and-team D7, D8)', () => {
+  const decide = ({
+    currentPlan,
+    targetPlan,
+    billingCycle,
+    targetBillingCycle,
+  }: {
+    currentPlan: typeof CREATOR;
+    targetPlan: typeof CREATOR;
+    billingCycle: 'monthly' | 'yearly';
+    targetBillingCycle: 'monthly' | 'yearly';
+  }) =>
+    decideChangePlanDirection({
+      currentPlan,
+      targetPlan,
+      currency: 'USD',
+      billingCycle,
+      targetBillingCycle,
+    });
+
+  it('monthly → yearly is up, on the same plan, a dearer one or a cheaper one', () => {
+    for (const targetPlan of [CREATOR, STUDIO, FREE]) {
+      expect(
+        decide({
+          currentPlan: CREATOR,
+          targetPlan,
+          billingCycle: 'monthly',
+          targetBillingCycle: 'yearly',
+        }),
+      ).toBe('up');
+    }
+  });
+
+  it('yearly → monthly is down, even onto a dearer plan or off a switched-off one', () => {
+    for (const [currentPlan, targetPlan] of [
+      [CREATOR, CREATOR],
+      [CREATOR, STUDIO],
+      [GROWTH, CREATOR],
+    ] as const) {
+      expect(
+        decide({ currentPlan, targetPlan, billingCycle: 'yearly', targetBillingCycle: 'monthly' }),
+      ).toBe('down');
+    }
+  });
+
+  it('the same interval keeps the price rule, and the current plan and interval again releases', () => {
+    expect(
+      decide({
+        currentPlan: CREATOR,
+        targetPlan: STUDIO,
+        billingCycle: 'yearly',
+        targetBillingCycle: 'yearly',
+      }),
+    ).toBe('up');
+    expect(
+      decide({
+        currentPlan: STUDIO,
+        targetPlan: CREATOR,
+        billingCycle: 'yearly',
+        targetBillingCycle: 'yearly',
+      }),
+    ).toBe('down');
+    expect(
+      decide({
+        currentPlan: CREATOR,
+        targetPlan: CREATOR,
+        billingCycle: 'yearly',
+        targetBillingCycle: 'yearly',
+      }),
+    ).toBe('release');
+  });
+});
+
 describe('route 103 — no kept accounts (change-flowdm-no-limits SB1)', () => {
   it('has no picker check: a move down keeps every account', async () => {
     const planChangeUtil = await import(
@@ -130,10 +203,11 @@ describe('route 103 — no kept accounts (change-flowdm-no-limits SB1)', () => {
     expect(planChangeUtil).not.toHaveProperty('assertKeptChannelAccounts');
   });
 
-  it('clears the three schedule columns, `downgrade_keep` to null', () => {
+  it('clears the schedule columns — the scheduled interval too (change-billing-and-team D10) — and `downgrade_keep` to null', () => {
     expect(CLEARED_SCHEDULED_CHANGE).toEqual({
       scheduled_plan_id: null,
       scheduled_change_at: null,
+      scheduled_billing_cycle: null,
       downgrade_keep: null,
     });
   });

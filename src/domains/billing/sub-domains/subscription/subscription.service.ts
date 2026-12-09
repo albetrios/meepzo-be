@@ -22,7 +22,6 @@ import {
   recordSystemPlanStateChange,
 } from './subscription-plan-state-audit.util.js';
 import {
-  type ChangePlanDirection,
   CLEARED_SCHEDULED_CHANGE,
   decideChangePlanDirection,
   hasPlanStateChanged,
@@ -58,6 +57,7 @@ import { assertTeamOrganization } from '@/domains/tenancy/sub-domains/organizati
 import {
   type PlanRecord,
   type PlanService,
+  findActivePlanPrice,
   isPaidPlan,
   supportsPlanBillingCycle,
 } from '@/domains/billing/sub-domains/plan/plan.service.js';
@@ -66,6 +66,7 @@ import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
   BillingChannelAccountsPort,
+  ChangePlanPreview,
   PlanAccess,
   StripeSubscriptionOrderingState,
   SubscriptionCreateData,
@@ -98,6 +99,7 @@ import {
 
 import {
   validateChangePlan,
+  validateChangePlanPreviewQuery,
   validateCreateSubscription,
   validateListInvoicesQuery,
 } from './subscription.validator.js';
@@ -147,8 +149,19 @@ function assertProviderPriceForStripeBackedPlanChange({
   providerPriceId: string | null | undefined;
 }): void {
   if (providerSubscriptionId && !providerPriceId) {
-    throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+    throw planNotAvailableForBillingCycleError();
   }
+}
+
+/**
+ * The 422 for a plan with no price for the interval asked for — none offered (Free has no yearly),
+ * or none at Stripe in the workspace currency (routes-final § 3.9; reason
+ * `plan_not_available_for_billing_cycle`).
+ */
+function planNotAvailableForBillingCycleError(): UnprocessableEntityError {
+  return new UnprocessableEntityError('errors:planNotAvailableForBillingCycle').withReason(
+    'plan_not_available_for_billing_cycle',
+  );
 }
 
 /**
@@ -180,6 +193,16 @@ function hasScheduledChange(subscription: { scheduled_plan_id: number | null }):
 
 /** Route 103's subject, read in one organization unit (`readChangePlanSubject`). */
 type ChangePlanSubject = Awaited<ReturnType<SubscriptionService['readChangePlanSubject']>>;
+
+/** A stored interval (`MONTHLY` | `YEARLY`) as the wire and the price pick name it (K3). */
+function toWireBillingCycle(storedBillingCycle: string): 'monthly' | 'yearly' {
+  return storedBillingCycle === 'YEARLY' ? 'yearly' : 'monthly';
+}
+
+/** An interval as `billing.subscriptions` stores it (`chk_subs_cycle`). */
+function toStoredBillingCycle(billingCycle: 'monthly' | 'yearly'): 'MONTHLY' | 'YEARLY' {
+  return billingCycle === 'yearly' ? 'YEARLY' : 'MONTHLY';
+}
 
 /**
  * The first period of a new subscription: one month or one year — never a trial (no new trial
@@ -918,7 +941,7 @@ export class SubscriptionService {
           billingCycle: parsed.billing_cycle,
         })
       ) {
-        throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+        throw planNotAvailableForBillingCycleError();
       }
 
       const now = new Date();
@@ -950,7 +973,7 @@ export class SubscriptionService {
         values: omitUndefined({
           organization_id: organization.id,
           plan_id: plan.id,
-          billing_cycle: parsed.billing_cycle.toUpperCase() as 'MONTHLY' | 'YEARLY',
+          billing_cycle: toStoredBillingCycle(parsed.billing_cycle),
           // Stripe's create response is authoritative: zero-price or already-paid
           // subscriptions may be ACTIVE despite default_incomplete. Preserve unpaid
           // INCOMPLETE, without relying on an older creation event to reconcile a row
@@ -1105,7 +1128,7 @@ export class SubscriptionService {
         assertTeamOrganization({ organization, capability: 'BILLING' });
         const plan = await this.planService.requireActivePlanByPublicId(parsed.plan_id);
         if (!supportsPlanBillingCycle({ plan, billingCycle: parsed.billing_cycle })) {
-          throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+          throw planNotAvailableForBillingCycleError();
         }
         // Reject before the Stripe call when a non-terminal subscription already
         // exists, so a duplicate request never churns the payment provider — except the local
@@ -1180,27 +1203,31 @@ export class SubscriptionService {
   }
 
   /**
-   * Route 103: change plan — up at once, down at the period end, or the same plan to take a
-   * scheduled move back (feat-instagram-dm-sending routes-final § 8.B BL5, BL15).
+   * Route 103: change plan — up at once, down at the period end, or the current plan and interval
+   * again to take a scheduled move back (feat-instagram-dm-sending routes-final § 8.B BL5, BL15);
+   * it also moves the billing interval (change-billing-and-team routes-final § 3, D7, D8).
    *
    * @remarks
    * - **Algorithm:** under the per-subscription Redis lock: (1) one organization unit reads the
    *   subscription, its plan and the target, and decides the direction
-   *   ({@link decideChangePlanDirection}, both plans compared in the workspace's currency —
-   *   change-billing-and-team K2); (2) Stripe, outside any unit, at the target's price in that
-   *   currency; (3) one unit writes the row.
+   *   ({@link decideChangePlanDirection}: an interval change first — monthly → yearly `up`, yearly →
+   *   monthly `down` — then both plans compared in the workspace's currency, change-billing-and-team
+   *   K2); (2) Stripe, outside any unit, at the target's price in that currency for the target
+   *   interval (`billing_cycle`, default the subscription's own); (3) one unit writes the row.
    *   `keep_channel_account_ids` is accepted (the DTO still checks its shape) and ignored
    *   (change-flowdm-no-limits SB1, D13): there is no account cap, so a move down keeps every account.
-   *   **Up:** the price swaps at once (as built) and any scheduled move is released;
-   *   `PLAN_STATE_CHANGED` (`upgraded`) after commit. **Down:** a paid target is a Stripe
-   *   subscription schedule (P77), Free is `cancel_at_period_end`; the row records
-   *   `scheduled_plan_id` and `scheduled_change_at` (the period end, which a trial's end is), and
-   *   `downgrade_keep` `null` — the entitlement does not move until the period end (8.D applies it,
-   *   ROUTE row R26). **Release:** the schedule (or Free's period-end cancel) is taken back and the
-   *   three columns cleared.
+   *   **Up:** the price swaps at once (as built — a monthly → yearly swap restarts the period, so
+   *   Stripe invoices it at once, prorated) and any scheduled move is released; the row takes the
+   *   plan and the interval; `PLAN_STATE_CHANGED` (`upgraded`) after commit. **Down:** a paid target
+   *   is a Stripe subscription schedule (P77), Free is `cancel_at_period_end`; the row records
+   *   `scheduled_plan_id`, `scheduled_billing_cycle` and `scheduled_change_at` (the period end, which
+   *   a trial's end is), and `downgrade_keep` `null` — the entitlement does not move until the period
+   *   end (8.D applies it, ROUTE row R26). **Release:** the schedule (or Free's period-end cancel) is
+   *   taken back and the scheduled columns cleared.
    * - **Failure modes:** `404`, `409 subscription_change_in_progress`,
-   *   `422` (personal organization, terminal subscription, no price for the cycle, `subscription_required` — a paid
-   *   plan from the local Free row, P503), `503` (Stripe);
+   *   `422` (personal organization, terminal subscription, `plan_not_available_for_billing_cycle` —
+   *   no price for the interval, or none at Stripe in the workspace currency —, `subscription_required`
+   *   — a paid plan from the local Free row, P503), `503` (Stripe);
    *   a failed write after an immediate price swap swaps the price back (as built).
    * - **Side effects:** Stripe (price, schedule or period-end cancel); one row update; the resource and
    *   plan-state events. The member suspension on downgrade is gone (BL9 — plans carry no seats).
@@ -1232,30 +1259,13 @@ export class SubscriptionService {
             scope,
             subscription_public_id,
             targetPlanPublicId: parsed.plan_id,
-          });
-          const billingCycle =
-            subject.subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
-          // The currency charged: the workspace's own (change-billing-and-team K2) — both plans are
-          // compared and priced in it.
-          const currency: PlanPriceCurrency = subject.organization.currency;
-          const direction = decideChangePlanDirection({
-            currentPlan: subject.previousPlan,
-            targetPlan: subject.plan,
-            currency,
-            billingCycle,
+            requestedBillingCycle: parsed.billing_cycle,
           });
           // `keep_channel_account_ids` is accepted and ignored (change-flowdm-no-limits SB1, D13).
           // No seat sync after it: Stripe's quantity stays 1 (change-flowdm-no-limits SB3).
-          return direction === 'up'
-            ? await this.changePlanNow({ scope, subject, currency, billingCycle, idempotencyKey })
-            : await this.scheduleOrReleasePlanChange({
-                scope,
-                subject,
-                direction,
-                currency,
-                billingCycle,
-                idempotencyKey,
-              });
+          return subject.direction === 'up'
+            ? await this.changePlanNow({ scope, subject, idempotencyKey })
+            : await this.scheduleOrReleasePlanChange({ scope, subject, idempotencyKey });
         },
       });
     } catch (error) {
@@ -1268,19 +1278,109 @@ export class SubscriptionService {
     }
   }
 
-  /** Route 103's reads in one organization unit: the team check, the target plan, the subscription. */
+  /**
+   * The change preview (change-billing-and-team routes-final § 3, SB3, D9): what route 103 would do
+   * with this plan and interval — the direction, when it takes effect, what is charged at once and
+   * the new price per interval — without doing it.
+   *
+   * @remarks
+   * - **Algorithm:** route 103's own reads and decision ({@link readChangePlanSubject}, the same
+   *   checks and the same direction); then, outside any unit, the amount due now: a move up that
+   *   changes the interval (monthly → yearly) asks the payment provider for the invoice the swap
+   *   makes at once (`previewPriceChange`, the unused time credited). Every other change is charged
+   *   nothing at once: a move down or a take-back waits for or cancels a period-end change, and a
+   *   move up on the same interval keeps today's rule — the provider adds the prorated difference to
+   *   the next renewal invoice (D7). A local-only subscription is charged nothing. `recurring_amount`
+   *   is the target's price for the interval in the workspace currency (`0.00` for Free).
+   * - **Failure modes:** route 103's: `404`, `422` (personal organization, terminal subscription,
+   *   `plan_not_available_for_billing_cycle`, `subscription_required`), `503` (Stripe). No lock: it
+   *   writes nothing, so a preview never waits for a change in progress.
+   * - **Side effects:** none — no row, no event, no Stripe write; at most one provider preview read.
+   */
+  async previewChangePlan({
+    scope,
+    subscription_public_id,
+    query,
+  }: {
+    scope: OrganizationPrincipalDatabaseScope;
+    subscription_public_id: string;
+    query: unknown;
+  }): Promise<ChangePlanPreview> {
+    const parsed = validateChangePlanPreviewQuery(query);
+    const subject = await this.readChangePlanSubject({
+      scope,
+      subscription_public_id,
+      targetPlanPublicId: parsed.plan_id,
+      requestedBillingCycle: parsed.billing_cycle,
+    });
+    const { plan, subscription, currency, targetBillingCycle, direction } = subject;
+    const providerPriceId = this.paymentProvider.getProviderPriceId({
+      plan,
+      currency,
+      billingCycle: targetBillingCycle,
+    });
+    // Route 103 refuses a Stripe-backed change to a plan with no Stripe price here (audit H2).
+    if (direction === 'up' || (direction === 'down' && isPaidPlan({ plan }))) {
+      assertProviderPriceForStripeBackedPlanChange({
+        providerSubscriptionId: subscription.provider_subscription_id,
+        providerPriceId,
+      });
+    }
+    const takesEffectAtPeriodEnd = direction === 'down';
+    return {
+      planPublicId: plan.public_id,
+      billingCycle: targetBillingCycle,
+      currency,
+      direction,
+      takesEffect: takesEffectAtPeriodEnd ? 'period_end' : 'now',
+      takesEffectAt: takesEffectAtPeriodEnd ? subscription.current_period_end : new Date(),
+      amountDueNowInMinorUnits: await this.previewAmountDueNow({ subject, providerPriceId }),
+      recurringAmount:
+        findActivePlanPrice({ plan, currency, billingCycle: targetBillingCycle })?.amount ?? '0.00',
+    };
+  }
+
+  /**
+   * What route 103's change charges at once (D9): the provider's preview for a move up that changes
+   * the interval on a Stripe-backed subscription — the one change Stripe invoices at once — else `0`.
+   */
+  private async previewAmountDueNow({
+    subject,
+    providerPriceId,
+  }: {
+    subject: ChangePlanSubject;
+    providerPriceId: string | null;
+  }): Promise<number> {
+    const { subscription, direction, billingCycle, targetBillingCycle } = subject;
+    const providerSubscriptionId = subscription.provider_subscription_id;
+    if (direction !== 'up' || targetBillingCycle === billingCycle) return 0;
+    if (!(providerSubscriptionId && providerPriceId)) return 0;
+    const preview = await this.paymentProvider.previewPriceChange({
+      providerSubscriptionId,
+      providerPriceId,
+    });
+    return preview?.amountDueInMinorUnits ?? 0;
+  }
+
+  /**
+   * Route 103's reads in one organization unit — the team check, the target plan, the subscription
+   * — and its decision: the workspace currency, the interval today and the one asked for, and the
+   * direction ({@link decideChangePlanDirection}). The change preview reads the same.
+   */
   private async readChangePlanSubject({
     scope,
     subscription_public_id,
     targetPlanPublicId,
+    requestedBillingCycle,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subscription_public_id: string;
     targetPlanPublicId: string;
+    requestedBillingCycle: 'monthly' | 'yearly' | undefined;
   }) {
     // Read before the unit: no provider call inside a database context (not even a local one).
     const isProviderConfigured = this.paymentProvider.isConfigured();
-    return withAppDatabaseContext({
+    const read = await withAppDatabaseContext({
       scope,
       callback: async () => {
         const organization = await this.organizationService.requireOrganizationByPublicId(
@@ -1295,13 +1395,11 @@ export class SubscriptionService {
           organization.id,
         );
         if (!subscription) throw new NotFoundError('Subscription');
-        if (
-          !supportsPlanBillingCycle({
-            plan,
-            billingCycle: subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly',
-          })
-        ) {
-          throw new UnprocessableEntityError('errors:planNotAvailableForBillingCycle');
+        // The interval asked for, else the subscription's own (change-billing-and-team § 3.8).
+        const billingCycle = toWireBillingCycle(subscription.billing_cycle);
+        const targetBillingCycle = requestedBillingCycle ?? billingCycle;
+        if (!supportsPlanBillingCycle({ plan, billingCycle: targetBillingCycle })) {
+          throw planNotAvailableForBillingCycleError();
         }
         // sec-new-B1: terminal subscriptions cannot have their plan changed
         if (TERMINAL_STATUSES.has(subscription.status)) {
@@ -1322,38 +1420,45 @@ export class SubscriptionService {
             'subscription_required',
           );
         }
-        return { organization, plan, subscription, previousPlan };
+        return { organization, plan, subscription, previousPlan, billingCycle, targetBillingCycle };
       },
     });
+    // The currency charged: the workspace's own (change-billing-and-team K2) — both plans are
+    // compared and priced in it.
+    const currency: PlanPriceCurrency = read.organization.currency;
+    const direction = decideChangePlanDirection({
+      currentPlan: read.previousPlan,
+      targetPlan: read.plan,
+      currency,
+      billingCycle: read.billingCycle,
+      targetBillingCycle: read.targetBillingCycle,
+    });
+    return { ...read, currency, direction };
   }
 
   /**
    * Route 103 up (BL15, as built): the Stripe price swaps at once with proration, any scheduled move
-   * down is released first, the row takes the new plan and drops the scheduled change;
+   * down is released first, the row takes the new plan and interval and drops the scheduled change;
    * `PLAN_STATE_CHANGED` (`upgraded`) after commit. A failed write swaps the Stripe price back.
    */
   private async changePlanNow({
     scope,
     subject,
-    currency,
-    billingCycle,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subject: ChangePlanSubject;
-    currency: PlanPriceCurrency;
-    billingCycle: 'monthly' | 'yearly';
     idempotencyKey: string | undefined;
   }) {
     const organization_public_id = scope.organizationPublicId;
-    const { organization, plan, subscription, previousPlan } = subject;
+    const { organization, plan, subscription, previousPlan, currency } = subject;
     const previousAccess = await this.getPlanAccess({
       organizationPublicId: organization_public_id,
     });
     const providerPriceId = this.paymentProvider.getProviderPriceId({
       plan,
       currency,
-      billingCycle,
+      billingCycle: subject.targetBillingCycle,
     });
     let providerPlanUpdated = false;
 
@@ -1394,8 +1499,10 @@ export class SubscriptionService {
         subscription_public_id: subscription.public_id,
         data: {
           // The billing period is Stripe's (synced by the webhook): a plan change does not move it,
-          // and writing back this request's snapshot could rewind a renewal synced meanwhile.
+          // and writing back this request's snapshot could rewind a renewal synced meanwhile. The
+          // interval is the one asked for (change-billing-and-team D7); the webhook confirms it.
           plan_id: plan.id,
+          billing_cycle: toStoredBillingCycle(subject.targetBillingCycle),
           ...CLEARED_SCHEDULED_CHANGE,
           ...(isScheduledFreeCancel(subscription) ? { cancel_at_period_end: false } : {}),
         },
@@ -1411,7 +1518,7 @@ export class SubscriptionService {
         const previousProviderPriceId = this.paymentProvider.getProviderPriceId({
           plan: previousPlan,
           currency,
-          billingCycle,
+          billingCycle: subject.billingCycle,
         });
         if (previousProviderPriceId) {
           await this.paymentProvider.compensatePlanChange({
@@ -1426,35 +1533,31 @@ export class SubscriptionService {
 
   /**
    * Route 103 down or release (BL5, BL15). **Down:** a paid target is a Stripe subscription schedule
-   * for the period end (P77), Free is Stripe's `cancel_at_period_end` (any schedule released first);
-   * the row records `scheduled_plan_id`, `scheduled_change_at` (= `current_period_end`) and
-   * `downgrade_keep` `null` (no account is kept or held, change-flowdm-no-limits SB1). **Release:**
-   * the schedule (or Free's period-end cancel) is taken back and the three columns cleared. The
-   * entitlement does not move, so no plan-state event (AC-11.7).
+   * for the period end (P77) at its price for the target interval, Free is Stripe's
+   * `cancel_at_period_end` (any schedule released first); the row records `scheduled_plan_id`,
+   * `scheduled_billing_cycle` (change-billing-and-team D7, D10), `scheduled_change_at`
+   * (= `current_period_end`) and `downgrade_keep` `null` (no account is kept or held,
+   * change-flowdm-no-limits SB1). **Release:** the schedule (or Free's period-end cancel) is taken
+   * back and the scheduled columns cleared. The entitlement does not move, so no plan-state event
+   * (AC-11.7).
    */
   private async scheduleOrReleasePlanChange({
     scope,
     subject,
-    direction,
-    currency,
-    billingCycle,
     idempotencyKey,
   }: {
     scope: OrganizationPrincipalDatabaseScope;
     subject: ChangePlanSubject;
-    direction: Exclude<ChangePlanDirection, 'up'>;
-    currency: PlanPriceCurrency;
-    billingCycle: 'monthly' | 'yearly';
     idempotencyKey: string | undefined;
   }) {
     const organization_public_id = scope.organizationPublicId;
-    const { organization, plan, subscription } = subject;
+    const { organization, plan, subscription, direction, currency, targetBillingCycle } = subject;
     const providerSubscriptionId = subscription.provider_subscription_id;
     const isTargetFree = !isPaidPlan({ plan });
     const providerPriceId = this.paymentProvider.getProviderPriceId({
       plan,
       currency,
-      billingCycle,
+      billingCycle: targetBillingCycle,
     });
     if (direction === 'down' && !isTargetFree) {
       assertProviderPriceForStripeBackedPlanChange({ providerSubscriptionId, providerPriceId });
@@ -1492,6 +1595,7 @@ export class SubscriptionService {
         ? {
             scheduled_plan_id: plan.id,
             scheduled_change_at: subscription.current_period_end,
+            scheduled_billing_cycle: toStoredBillingCycle(targetBillingCycle),
             downgrade_keep: null,
             cancel_at_period_end: isTargetFree,
           }

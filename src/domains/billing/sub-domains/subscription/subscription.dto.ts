@@ -32,6 +32,9 @@ export const paymentMethodIdParamsDto = z
 /** Body of `POST /billing/payment-methods/:payment_method_id/default` (route 106): none — absent, `null` or `{}`. */
 export const emptyPaymentMethodBodyDto = z.object({}).strict().nullish();
 
+/** The billing interval on the wire — lowercase (change-billing-and-team K3); stored upper-case. */
+const billingCycleDto = z.enum(['monthly', 'yearly']);
+
 /**
  * Zod schema for `POST /api/v1/billing/subscriptions` request body (routes-final § 8.B BL14).
  * `is_trial` (a boolean) keeps today's shape check but is accepted and ignored for one release: no
@@ -40,7 +43,7 @@ export const emptyPaymentMethodBodyDto = z.object({}).strict().nullish();
 export const CreateSubscriptionDto = z
   .object({
     plan_id: trimmedString().max(255),
-    billing_cycle: z.enum(['monthly', 'yearly']),
+    billing_cycle: billingCycleDto,
     is_trial: z.boolean().optional(),
   })
   .strict();
@@ -50,12 +53,15 @@ export type CreateSubscriptionInput = z.infer<typeof CreateSubscriptionDto>;
 
 /**
  * Zod schema for `POST /api/v1/billing/subscriptions/:subscription_id/change-plan` — the target plan's
- * `public_id`. `keep_channel_account_ids` (0–10 `cha_…` ids, no repeats) keeps today's shape check but
- * is accepted and ignored: a move down keeps every account (change-flowdm-no-limits SB1, D13).
+ * `public_id` and, optionally, the interval to move to (`billing_cycle`, default the subscription's
+ * own — change-billing-and-team routes-final § 3.8). `keep_channel_account_ids` (0–10 `cha_…` ids, no
+ * repeats) keeps today's shape check but is accepted and ignored: a move down keeps every account
+ * (change-flowdm-no-limits SB1, D13).
  */
 export const ChangePlanDto = z
   .object({
     plan_id: trimmedString().max(255),
+    billing_cycle: billingCycleDto.optional(),
     keep_channel_account_ids: z
       .array(
         z.string().regex(publicIdPatternFor('channelAccount'), 'errors:validation.invalidPublicId'),
@@ -70,6 +76,21 @@ export const ChangePlanDto = z
 
 /** Inferred input type from {@link ChangePlanDto}. */
 export type ChangePlanInput = z.infer<typeof ChangePlanDto>;
+
+/**
+ * Zod schema for the `GET /api/v1/billing/subscriptions/:subscription_id/change-plan/preview` query
+ * (change-billing-and-team routes-final § 3.8): the target plan's `public_id` and, optionally, the
+ * interval to move to (default the subscription's own) — change-plan's body without the ignored field.
+ */
+export const changePlanPreviewQueryDto = z
+  .object({
+    plan_id: trimmedString().max(255),
+    billing_cycle: billingCycleDto.optional(),
+  })
+  .strict();
+
+/** Validated query inferred from {@link changePlanPreviewQueryDto}. */
+export type ChangePlanPreviewQueryInput = z.infer<typeof changePlanPreviewQueryDto>;
 
 /**
  * Zod schema for the `GET /api/v1/billing/invoices` cursor pagination query. Invoices are proxied

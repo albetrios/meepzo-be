@@ -104,6 +104,7 @@ function buildService() {
     compensatePlanChange: vi.fn().mockResolvedValue(undefined),
     schedulePriceChangeAtPeriodEnd: vi.fn().mockResolvedValue(undefined),
     releaseScheduledPriceChange: vi.fn().mockResolvedValue(undefined),
+    previewPriceChange: vi.fn().mockResolvedValue(null),
     detachPaymentMethod: vi.fn().mockResolvedValue(undefined),
     setDefaultPaymentMethod: vi.fn().mockResolvedValue(undefined),
   } satisfies PaymentProvider;

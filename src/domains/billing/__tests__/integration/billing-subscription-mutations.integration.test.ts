@@ -223,19 +223,42 @@ describe('Billing Subscription Mutations — Integration', () => {
       expect(response.statusCode, response.body).toBe(400);
     });
 
-    it('should return 400 when the body carries a billing_cycle (no cross-cycle change)', async () => {
-      // ChangePlanDto is strict and accepts only plan_id: a cycle switch is not a plan change.
-      const { subscription, token } = await createBillingMutationContext();
-      const newPlan = await createTestPlan({ name: 'Cross Cycle Plan' });
+    it('should return 400 when billing_cycle is neither monthly nor yearly', async () => {
+      const { subscription, plan, token } = await createBillingMutationContext();
 
       const response = await injectAuthenticated(app, {
         method: 'POST',
         url: testApiPath(`/billing/subscriptions/${subscription.public_id}/change-plan`),
         token,
-        payload: { plan_id: newPlan.public_id, billing_cycle: 'yearly' },
+        payload: { plan_id: plan.public_id, billing_cycle: 'weekly' },
         headers: { 'x-idempotency-key': generatePublicId('subscription') },
       });
       expect(response.statusCode, response.body).toBe(400);
+    });
+
+    it('moves a monthly subscription to yearly on the same plan at once and answers the yearly interval (change-billing-and-team SB2, AC-5)', async () => {
+      // A cycle switch is a change-plan since change-billing-and-team D7: monthly → yearly is up.
+      const { subscription, plan, token } = await createBillingMutationContext();
+
+      const response = await injectAuthenticated(app, {
+        method: 'POST',
+        url: testApiPath(`/billing/subscriptions/${subscription.public_id}/change-plan`),
+        token,
+        payload: { plan_id: plan.public_id, billing_cycle: 'yearly' },
+        headers: { 'x-idempotency-key': generatePublicId('subscription') },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(subscriptions)
+        .where(eq(subscriptions.id, subscription.id));
+      expect(row).toMatchObject({
+        plan_id: plan.id,
+        billing_cycle: 'YEARLY',
+        scheduled_plan_id: null,
+        scheduled_billing_cycle: null,
+      });
     });
 
     it('should change the plan and return 200 with a valid X-Idempotency-Key', async () => {

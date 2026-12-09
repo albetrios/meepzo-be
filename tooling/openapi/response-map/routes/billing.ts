@@ -67,6 +67,11 @@ export const billingRouteResponses: Record<string, ResponseDefinition> = {
     }),
     example: null,
   },
+  'GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.changePlanPreviewSchema, schemas.changePlanPreviewExample),
+    example: null,
+  },
   'POST /api/v1/billing/subscriptions/{subscription_id}/cancel': {
     statusCode: 200,
     schema: wrapSuccess(schemas.subscriptionSchema, {

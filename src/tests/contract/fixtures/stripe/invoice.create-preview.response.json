@@ -1,0 +1,34 @@
+{
+  "id": "upcoming_in_fixture_contract_preview",
+  "object": "invoice",
+  "customer": "cus_fixture_contract_aa",
+  "subscription": "sub_fixture_contract_update",
+  "status": "draft",
+  "currency": "usd",
+  "amount_due": 22163,
+  "amount_paid": 0,
+  "amount_remaining": 22163,
+  "subtotal": 22163,
+  "total": 22163,
+  "created": 1765274400,
+  "lines": {
+    "object": "list",
+    "has_more": false,
+    "data": [
+      {
+        "id": "il_fixture_contract_unused_time",
+        "object": "line_item",
+        "amount": -2437,
+        "currency": "usd",
+        "description": "Unused time on Plan A after 09 Dec 2026"
+      },
+      {
+        "id": "il_fixture_contract_remaining_time",
+        "object": "line_item",
+        "amount": 24600,
+        "currency": "usd",
+        "description": "1 × Plan B (at $276.00 / year)"
+      }
+    ]
+  }
+}

@@ -47,6 +47,7 @@ The catalog's `O` column (backed by [`route-organization-scope.json`](../../../t
 | Set up payment method | `POST /api/v1/billing/payment-methods/setup` | `BILLING` |
 | Create subscription | `POST /api/v1/billing/subscriptions` | `BILLING` |
 | Change plan | `POST /api/v1/billing/subscriptions/{subscription_id}/change-plan` | `BILLING` |
+| Preview a plan or interval change | `GET /api/v1/billing/subscriptions/{subscription_id}/change-plan/preview` | `BILLING` |
 | Cancel subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/cancel` | `BILLING` |
 | Resume subscription | `POST /api/v1/billing/subscriptions/{subscription_id}/resume` | `BILLING` |
 

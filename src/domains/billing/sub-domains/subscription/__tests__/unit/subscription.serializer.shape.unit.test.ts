@@ -102,7 +102,7 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
     expect(result).toHaveProperty('provider', 'stripe');
   });
 
-  it('change-flowdm-no-limits SB1: a scheduled change answers its plan and date only, never kept accounts', () => {
+  it('change-flowdm-no-limits SB1: a scheduled change answers its plan, interval (change-billing-and-team SB4) and date only, never kept accounts', () => {
     const result = SubscriptionSerializer.one(
       makeRow({
         scheduled_plan_public_id: 'pln_creatorcreatorcre',
@@ -113,6 +113,7 @@ describe('subscription.serializer shape (sec-T #17 strip-only regression-guard)'
     );
     expect(result.scheduled_change).toStrictEqual({
       plan_id: 'pln_creatorcreatorcre',
+      billing_cycle: 'monthly',
       change_at: '2026-02-01T00:00:00.000Z',
     });
   });

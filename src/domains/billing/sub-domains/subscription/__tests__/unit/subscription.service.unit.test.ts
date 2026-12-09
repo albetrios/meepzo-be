@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Stripe from 'stripe';
 
 /** What the Stripe client rethrows when Stripe itself is failing — the provider maps it to a 503. */
@@ -64,6 +64,8 @@ const stripeMocks = vi.hoisted(() => ({
   resumeStripeSubscription: vi.fn().mockResolvedValue({ id: 'sub_stripe' }),
   scheduleStripeSubscriptionPriceChange: vi.fn().mockResolvedValue({ id: 'sub_sched' }),
   releaseStripeSubscriptionSchedule: vi.fn().mockResolvedValue(false),
+  // The invoice a monthly → yearly swap makes at once (change-billing-and-team SB3), in paise/cents.
+  previewStripeSubscriptionPriceChange: vi.fn().mockResolvedValue({ amount_due: 2216300 }),
 }));
 
 vi.mock('@/infrastructure/payment/stripe.client.js', () => stripeMocks);
@@ -998,6 +1000,357 @@ describe('SubscriptionService', () => {
         subscriptionId: 'sub_stripe',
         options: expect.objectContaining({ priceId: 'price_inr_monthly' }),
       });
+    });
+  });
+
+  describe('the interval switch and its preview (change-billing-and-team SB2, SB3, D7–D9)', () => {
+    /** {@link plan} with a Stripe price on both USD intervals. */
+    const pricedPlan = withStripePrices({
+      base: plan,
+      monthly: 'price_monthly',
+      yearly: 'price_yearly',
+    });
+    /** A Stripe-backed row already on {@link pricedPlan}. */
+    const rowOnPlan = ({
+      billingCycle,
+      extra = {},
+    }: {
+      billingCycle: 'MONTHLY' | 'YEARLY';
+      extra?: Record<string, unknown>;
+    }) => ({
+      ...subscriptionRow,
+      plan_id: pricedPlan.id,
+      billing_cycle: billingCycle,
+      provider_subscription_id: 'sub_stripe',
+      ...extra,
+    });
+    const lastUpdatePayload = () =>
+      vi.mocked(repository.update).mock.calls.at(-1)![2] as Record<string, unknown>;
+
+    beforeEach(() => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(pricedPlan as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(pricedPlan as never);
+    });
+
+    afterEach(() => {
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValue(plan as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValue(previousPlan as never);
+    });
+
+    it('monthly → yearly on the same plan swaps to the yearly price now, with the forwarded key, and writes the interval (AC-5)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+
+      await service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+        idempotencyKey: 'idem-yearly',
+      });
+
+      expect(stripeMocks.updateStripeSubscription).toHaveBeenCalledWith({
+        subscriptionId: 'sub_stripe',
+        options: expect.objectContaining({
+          priceId: 'price_yearly',
+          idempotencyKey: 'sub-change-plan:org_public:idem-yearly',
+        }),
+      });
+      expect(stripeMocks.scheduleStripeSubscriptionPriceChange).not.toHaveBeenCalled();
+      expect(lastUpdatePayload()).toMatchObject({
+        plan_id: pricedPlan.id,
+        billing_cycle: 'YEARLY',
+        scheduled_plan_id: null,
+        scheduled_billing_cycle: null,
+      });
+    });
+
+    it('yearly → monthly schedules the monthly price at the period end and records the plan and interval (AC-6)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'YEARLY' }) as never,
+      );
+
+      await service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
+        idempotencyKey: 'idem-monthly',
+      });
+
+      expect(stripeMocks.updateStripeSubscription).not.toHaveBeenCalled();
+      expect(stripeMocks.scheduleStripeSubscriptionPriceChange).toHaveBeenCalledExactlyOnceWith({
+        subscriptionId: 'sub_stripe',
+        priceId: 'price_monthly',
+        quantity: STRIPE_SUBSCRIPTION_QUANTITY,
+        idempotencyKey: 'sub-move-down:org_public:idem-monthly',
+      });
+      expect(lastUpdatePayload()).toMatchObject({
+        scheduled_plan_id: pricedPlan.id,
+        scheduled_billing_cycle: 'MONTHLY',
+        scheduled_change_at: subscriptionRow.current_period_end,
+      });
+      // The paid year runs on: neither the plan nor the interval moves now.
+      expect(lastUpdatePayload()).not.toHaveProperty('billing_cycle');
+      expect(lastUpdatePayload()).not.toHaveProperty('plan_id');
+    });
+
+    it('the current plan and interval again takes the scheduled change back (AC-7, D8)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({
+          billingCycle: 'YEARLY',
+          extra: {
+            scheduled_plan_id: pricedPlan.id,
+            scheduled_billing_cycle: 'MONTHLY',
+            scheduled_change_at: subscriptionRow.current_period_end,
+          },
+        }) as never,
+      );
+
+      await service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+      });
+
+      expect(stripeMocks.releaseStripeSubscriptionSchedule).toHaveBeenCalledOnce();
+      expect(stripeMocks.updateStripeSubscription).not.toHaveBeenCalled();
+      expect(stripeMocks.scheduleStripeSubscriptionPriceChange).not.toHaveBeenCalled();
+      expect(lastUpdatePayload()).toMatchObject({
+        scheduled_plan_id: null,
+        scheduled_billing_cycle: null,
+        scheduled_change_at: null,
+      });
+    });
+
+    it('an INR workspace switches to the INR yearly price', async () => {
+      vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce(
+        indianOrganization as never,
+      );
+      const inrPlan = {
+        ...plan,
+        prices: buildTestPlanPrices({
+          currency: 'INR',
+          priceMonthly: '2499.00',
+          priceYearly: '23988.00',
+          stripePriceMonthlyId: 'price_inr_monthly',
+          stripePriceYearlyId: 'price_inr_yearly',
+        }),
+      };
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(inrPlan as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce(inrPlan as never);
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+
+      await service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+      });
+
+      expect(stripeMocks.updateStripeSubscription).toHaveBeenCalledWith({
+        subscriptionId: 'sub_stripe',
+        options: expect.objectContaining({ priceId: 'price_inr_yearly' }),
+      });
+    });
+
+    it('refuses 422 plan_not_available_for_billing_cycle when the target has no price for the interval — before Stripe', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+      // Free: monthly only.
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
+        ...plan,
+        prices: [],
+      } as never);
+
+      await expect(
+        service.changePlan({
+          scope,
+          subscription_public_id: 'sub_public',
+          body: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        message: 'errors:planNotAvailableForBillingCycle',
+        reason: 'plan_not_available_for_billing_cycle',
+      });
+      expect(stripeMocks.updateStripeSubscription).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('the preview of monthly → yearly asks Stripe for the invoice it makes now and changes nothing (AC-8)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+
+      const preview = await service.previewChangePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        query: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+      });
+
+      expect(stripeMocks.previewStripeSubscriptionPriceChange).toHaveBeenCalledExactlyOnceWith({
+        subscriptionId: 'sub_stripe',
+        priceId: 'price_yearly',
+      });
+      expect(preview).toMatchObject({
+        planPublicId: 'plan_public',
+        billingCycle: 'yearly',
+        currency: 'USD',
+        direction: 'up',
+        takesEffect: 'now',
+        amountDueNowInMinorUnits: 2216300,
+        recurringAmount: '100.00',
+      });
+      expect(redisLockMocks.withRedisLock).not.toHaveBeenCalled();
+      expect(stripeMocks.updateStripeSubscription).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('the preview of yearly → monthly is down at the period end, charges nothing now and asks Stripe nothing', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'YEARLY' }) as never,
+      );
+
+      const preview = await service.previewChangePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        query: { plan_id: 'plan_public', billing_cycle: 'monthly' },
+      });
+
+      expect(preview).toMatchObject({
+        billingCycle: 'monthly',
+        direction: 'down',
+        takesEffect: 'period_end',
+        takesEffectAt: subscriptionRow.current_period_end,
+        amountDueNowInMinorUnits: 0,
+        recurringAmount: '10.00',
+      });
+      expect(stripeMocks.previewStripeSubscriptionPriceChange).not.toHaveBeenCalled();
+    });
+
+    it('the preview of a move up on the same interval charges nothing now — the difference goes on the next invoice (D7)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue({
+        ...rowOnPlan({ billingCycle: 'MONTHLY' }),
+        plan_id: previousPlan.id,
+      } as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce(
+        previousPlan as never,
+      );
+
+      const preview = await service.previewChangePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        query: { plan_id: 'plan_public' },
+      });
+
+      expect(preview).toMatchObject({
+        billingCycle: 'monthly',
+        direction: 'up',
+        takesEffect: 'now',
+        amountDueNowInMinorUnits: 0,
+        recurringAmount: '10.00',
+      });
+      expect(stripeMocks.previewStripeSubscriptionPriceChange).not.toHaveBeenCalled();
+    });
+
+    it('the preview of the current plan and interval is a release that charges nothing', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'YEARLY' }) as never,
+      );
+
+      const preview = await service.previewChangePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        query: { plan_id: 'plan_public' },
+      });
+
+      expect(preview).toMatchObject({
+        billingCycle: 'yearly',
+        direction: 'release',
+        takesEffect: 'now',
+        amountDueNowInMinorUnits: 0,
+        recurringAmount: '100.00',
+      });
+    });
+
+    it('the preview prices an INR workspace in INR', async () => {
+      vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce(
+        indianOrganization as never,
+      );
+      const inrPlan = {
+        ...plan,
+        prices: buildTestPlanPrices({
+          currency: 'INR',
+          priceMonthly: '2499.00',
+          priceYearly: '23988.00',
+          stripePriceMonthlyId: 'price_inr_monthly',
+          stripePriceYearlyId: 'price_inr_yearly',
+        }),
+      };
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(inrPlan as never);
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce(inrPlan as never);
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+
+      const preview = await service.previewChangePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        query: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+      });
+
+      expect(stripeMocks.previewStripeSubscriptionPriceChange).toHaveBeenCalledWith({
+        subscriptionId: 'sub_stripe',
+        priceId: 'price_inr_yearly',
+      });
+      expect(preview).toMatchObject({ currency: 'INR', recurringAmount: '23988.00' });
+    });
+
+    it('the preview refuses what change-plan refuses: no price for the interval (422) and a missing subscription (404)', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
+        ...plan,
+        prices: [],
+      } as never);
+      await expect(
+        service.previewChangePlan({
+          scope,
+          subscription_public_id: 'sub_public',
+          query: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+        }),
+      ).rejects.toMatchObject({ statusCode: 422, reason: 'plan_not_available_for_billing_cycle' });
+
+      vi.mocked(repository.findByPublicId).mockResolvedValueOnce(null);
+      await expect(
+        service.previewChangePlan({
+          scope,
+          subscription_public_id: 'missing',
+          query: { plan_id: 'plan_public' },
+        }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect(stripeMocks.previewStripeSubscriptionPriceChange).not.toHaveBeenCalled();
+    });
+
+    it('a Stripe outage during the preview is a 503', async () => {
+      vi.mocked(repository.findByPublicId).mockResolvedValue(
+        rowOnPlan({ billingCycle: 'MONTHLY' }) as never,
+      );
+      stripeMocks.previewStripeSubscriptionPriceChange.mockRejectedValueOnce(
+        stripeOutage('stripe preview failed'),
+      );
+
+      await expect(
+        service.previewChangePlan({
+          scope,
+          subscription_public_id: 'sub_public',
+          query: { plan_id: 'plan_public', billing_cycle: 'yearly' },
+        }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableError);
     });
   });
 

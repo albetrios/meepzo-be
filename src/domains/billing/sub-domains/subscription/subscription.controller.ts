@@ -13,7 +13,7 @@ import {
   recordScopedAuditEvent,
 } from '@/shared/utils/infrastructure/audit-request-context.util.js';
 import type { SubscriptionService } from './subscription.service.js';
-import { SubscriptionSerializer } from './subscription.serializer.js';
+import { SubscriptionSerializer, serializeChangePlanPreview } from './subscription.serializer.js';
 
 function readIdempotencyKey(request: FastifyRequest): string | undefined {
   return typeof request.headers['x-idempotency-key'] === 'string'
@@ -78,7 +78,7 @@ async function recordPaymentMethodAuditEvent(options: {
 
 /**
  * Builds organization-scoped subscription handlers (list / get / create /
- * update / change-plan / cancel / resume). The active organization is resolved
+ * update / change-plan and its preview / cancel / resume). The active organization is resolved
  * from the signed `org` token claim via `requireOrganizationScope(request)`; handlers
  * that take a `subscription_id` path param validate it (sec-B10); externally
  * mutating routes also require the `X-Idempotency-Key` header before delegating
@@ -172,6 +172,25 @@ export function createSubscriptionController(service: SubscriptionService) {
         },
       });
       return successResponse({ data: subscription, request_id: getRequestIdentifier(request) });
+    },
+    // Route SB3 (change-billing-and-team D9): a read — no idempotency key, no audit event.
+    previewChangePlan: async (
+      request: FastifyRequest<{ Params: { subscription_id: string } }>,
+      _reply: FastifyReply,
+    ) => {
+      requirePrincipal(request);
+      const preview = await service.previewChangePlan({
+        scope: requireOrganizationScope(request),
+        subscription_public_id: validatePublicIdParam({
+          value: request.params.subscription_id,
+          fieldName: 'subscription_id',
+        }),
+        query: request.query,
+      });
+      return successResponse({
+        data: serializeChangePlanPreview(preview),
+        request_id: getRequestIdentifier(request),
+      });
     },
     cancelSubscription: async (
       request: FastifyRequest<{ Params: { subscription_id: string } }>,

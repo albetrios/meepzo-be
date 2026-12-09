@@ -112,6 +112,10 @@ function materializeOrganizationScopedPath(
   ) {
     return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
   }
+  // The change preview names its target plan (change-billing-and-team SB3).
+  if (route.method === 'GET' && route.path.endsWith('/change-plan/preview')) {
+    return `${path}?plan_id=${publicIdPlaceholderFor('plan')}`;
+  }
   // The inbox's changes poll needs its cursor (feat-instagram-inbox route 157).
   if (route.method === 'GET' && route.path.endsWith('/social/instagram/conversations/changes')) {
     return `${path}?since=2026-11-27T00:00:00.000Z`;

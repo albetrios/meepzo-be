@@ -1753,6 +1753,7 @@ Table billing.subscriptions {
   provider_customer_id varchar(255)
   provider_subscription_id varchar(255)
   public_id varchar(28) [not null]
+  scheduled_billing_cycle varchar(20)
   scheduled_change_at timestamptz
   scheduled_plan_id bigint
   seats int

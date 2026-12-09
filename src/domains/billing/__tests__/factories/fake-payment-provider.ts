@@ -23,6 +23,7 @@ export type PaymentProviderCall =
       providerPriceId: string;
     }
   | { method: 'releaseScheduledPriceChange'; providerSubscriptionId: string }
+  | { method: 'previewPriceChange'; providerSubscriptionId: string; providerPriceId: string }
   | { method: 'detachPaymentMethod'; paymentMethodId: string }
   | {
       method: 'setDefaultPaymentMethod';
@@ -44,6 +45,12 @@ export type PaymentProviderCall =
       providerSubscriptionId: string;
       previousProviderPriceId: string;
     };
+
+/**
+ * What {@link FakePaymentProvider.previewPriceChange} answers is charged at once, in the minor unit
+ * (4,200 → `42.00`) — a fixed amount a test can tell from the plan prices.
+ */
+export const FAKE_PREVIEW_AMOUNT_DUE_IN_MINOR_UNITS = 4200;
 
 /** Every call made to any {@link FakePaymentProvider} since the last {@link resetPaymentProviderCalls}. */
 export const paymentProviderCalls: PaymentProviderCall[] = [];
@@ -156,6 +163,21 @@ export class FakePaymentProvider implements PaymentProvider {
       providerSubscriptionId,
       providerPriceId,
     });
+  }
+
+  async previewPriceChange({
+    providerSubscriptionId,
+    providerPriceId,
+  }: {
+    providerSubscriptionId: string;
+    providerPriceId: string;
+  }): Promise<{ amountDueInMinorUnits: number }> {
+    paymentProviderCalls.push({
+      method: 'previewPriceChange',
+      providerSubscriptionId,
+      providerPriceId,
+    });
+    return { amountDueInMinorUnits: FAKE_PREVIEW_AMOUNT_DUE_IN_MINOR_UNITS };
   }
 
   async releaseScheduledPriceChange({

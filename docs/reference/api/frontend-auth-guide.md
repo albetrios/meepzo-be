@@ -565,7 +565,7 @@ export interface Organization {
   logo_url: string | null;
   logo_color: 'sky' | 'lavender' | 'sage' | 'peach' | 'slate'; // the tile colour without a logo
   timezone: string;             // IANA time zone
-  currency: string;             // always `INR` at launch
+  currency: 'INR' | 'USD';      // fixed when the organization is created (India → INR, else USD)
   created_at: string;           // ISO-8601
   updated_at: string;
 }

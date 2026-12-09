@@ -12,7 +12,11 @@ import {
 } from '@/infrastructure/database/contexts/database-context.js';
 import type { AuthSessionRepository } from './auth-session.repository.js';
 import type { AuthSessionCreateData, AuthSessionNetworkUpdate } from './auth-session.types.js';
-import { NO_SESSION_PLACE_LOOKUP, type SessionPlaceLookup } from './session-place.js';
+import {
+  NO_SESSION_PLACE_LOOKUP,
+  type SessionPlace,
+  type SessionPlaceLookup,
+} from './session-place.js';
 import type { TrustedDeviceService } from '@/domains/auth/sub-domains/auth-trusted-device/auth-trusted-device.service.js';
 import {
   getCachedSessionTokenValid,
@@ -56,7 +60,9 @@ function refreshHashesEqual({ left, right }: { left: string; right: string }): b
  *   revokes the user's entire session family, not just the targeted session.
  * - **Place:** a new session, and a refresh from a new IP, store the IP's city and country from
  *   the injected {@link SessionPlaceLookup} (a local file, routes-final § 10.D AT18); no file or no
- *   match leaves both null.
+ *   match leaves both null. {@link AuthSessionService.findPlace} answers the same lookup to the
+ *   organization create, which reads the new workspace's currency from the country
+ *   (change-billing-and-team D3).
  * - **Notes:** {@link verifyActiveAccessToken} is hot-pathed by the auth
  *   middleware and uses a 60-second Redis cache to amortise DB round-trips.
  */
@@ -68,11 +74,21 @@ export class AuthSessionService {
     private readonly sessionPlaceLookup: SessionPlaceLookup = NO_SESSION_PLACE_LOOKUP,
   ) {}
 
+  /**
+   * The place of an IP address in the offline IP-to-place file (routes-final § 10.D AT18) — null
+   * when the file has no match or there is no file; never throws, never calls out. The organization
+   * create reads the workspace currency from it too (change-billing-and-team D3): the composition
+   * roots wire this service into the organization service, so both share the one lookup.
+   */
+  findPlace(ipAddress: string): SessionPlace | null {
+    return this.sessionPlaceLookup.findPlace(ipAddress);
+  }
+
   /** The place columns for an IP address — both null when the place file has no match or there is no file. */
   private placeOf(
     ipAddress: string,
   ): Pick<AuthSessionNetworkUpdate, 'place_city' | 'place_country'> {
-    const place = this.sessionPlaceLookup.findPlace(ipAddress);
+    const place = this.findPlace(ipAddress);
     return {
       place_city: place?.place_city ?? null,
       place_country: place?.place_country ?? null,

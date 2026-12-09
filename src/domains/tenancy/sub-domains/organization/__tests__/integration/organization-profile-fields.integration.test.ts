@@ -4,7 +4,8 @@ import { operatorQuery } from '@/tests/helpers/operator-database.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import {
-  ORGANIZATION_CURRENCY,
+  ORGANIZATION_CURRENCIES,
+  ORGANIZATION_DEFAULT_CURRENCY,
   ORGANIZATION_DEFAULT_TIMEZONE,
 } from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
 
@@ -12,9 +13,10 @@ import {
 const CHECK_VIOLATION = '23514';
 
 /**
- * The organization profile on `tenancy.organizations` (launch ROUTE #1): the column defaults match
- * the constants the services read, and every CHECK rejects what it should. Fixtures and
- * assertions run on the operator connection, so the suite holds in the RLS-role lane too.
+ * The organization profile on `tenancy.organizations` (launch ROUTE #1; the currency since
+ * change-billing-and-team D3): the column defaults match the constants the services read, and every
+ * CHECK rejects what it should. Fixtures and assertions run on the operator connection, so the suite
+ * holds in the RLS-role lane too.
  */
 describe('Integration: organization profile fields', () => {
   let organizationId: number;
@@ -26,21 +28,29 @@ describe('Integration: organization profile fields', () => {
     organizationId = organization.id;
   });
 
-  it('gives a new organization the launch profile', async () => {
+  it('gives a new organization the default profile — the currency USD', async () => {
     const [row] = await operatorQuery<
       { timezone: string; currency: string }[]
     >`SELECT timezone, currency FROM tenancy.organizations WHERE id = ${organizationId}`;
 
     expect(row).toEqual({
       timezone: ORGANIZATION_DEFAULT_TIMEZONE,
-      currency: ORGANIZATION_CURRENCY,
+      currency: ORGANIZATION_DEFAULT_CURRENCY,
     });
+    expect(ORGANIZATION_DEFAULT_CURRENCY).toBe('USD');
+  });
+
+  it.each(ORGANIZATION_CURRENCIES)('accepts the currency %s', async (currency) => {
+    const [row] = await operatorQuery<{ currency: string }[]>`
+      UPDATE tenancy.organizations SET currency = ${currency} WHERE id = ${organizationId}
+      RETURNING currency`;
+    expect(row?.currency).toBe(currency);
   });
 
   it.each([
     [
-      'a currency other than INR',
-      `UPDATE tenancy.organizations SET currency = 'USD' WHERE id = $1`,
+      'a currency other than INR or USD',
+      `UPDATE tenancy.organizations SET currency = 'EUR' WHERE id = $1`,
     ],
   ])('rejects %s on the organization', async (_case, statement) => {
     await expect(operatorQuery.unsafe(statement, [organizationId])).rejects.toMatchObject({

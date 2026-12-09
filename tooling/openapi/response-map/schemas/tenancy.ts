@@ -37,7 +37,13 @@ export const organizationSchema = {
       example: 'lavender',
     },
     timezone: { type: 'string', example: 'Asia/Kolkata' },
-    currency: { type: 'string', example: 'INR' },
+    currency: {
+      type: 'string',
+      enum: ['INR', 'USD'],
+      description:
+        'The currency it is shown prices and billed in — set by the server once, when it is created, from the country of the address it was created from (India → INR, anywhere else or unknown → USD; a personal organization is USD). Never written by a client and never changed. Possible values: INR | USD',
+      example: 'INR',
+    },
     created_at: { type: 'string', format: 'date-time' },
     updated_at: { type: 'string', format: 'date-time' },
   },

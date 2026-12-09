@@ -84,10 +84,16 @@ describe('createOrganizationController', () => {
   it('createOrganization returns 200', async () => {
     const reply = mockReply();
     await controller.createOrganization(
-      mockRequest({ body: { name: 'Acme', slug: 'acme' } }),
+      mockRequest({ body: { name: 'Acme', slug: 'acme' }, ip: '203.0.113.7' }),
       reply,
     );
-    expect(service.create).toHaveBeenCalled();
+    // The request's address reaches the service: its country picks the currency
+    // (change-billing-and-team D3).
+    expect(service.create).toHaveBeenCalledWith({
+      body: { name: 'Acme', slug: 'acme' },
+      owner_user_public_id: userPublicId,
+      ip_address: '203.0.113.7',
+    });
     // The controller no longer sets an explicit status: the uniform method-status policy
     // (POST -> 200) owns the code, so the handler must leave reply.code untouched.
     expect(reply.code).not.toHaveBeenCalled();

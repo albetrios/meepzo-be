@@ -74,7 +74,10 @@ const organization = {
   stripe_customer_id: null,
   name: 'Org',
   slug: 'org',
+  currency: 'USD' as const,
 };
+/** The same workspace created from India (change-billing-and-team D3): it is charged in INR. */
+const indianOrganization = { ...organization, currency: 'INR' as const };
 const plan = {
   id: 2,
   public_id: 'plan_public',
@@ -884,6 +887,118 @@ describe('SubscriptionService', () => {
         priceId: 'price_yearly',
       }),
     );
+  });
+
+  describe('the workspace currency picks the price (change-billing-and-team SB1, K2)', () => {
+    /** {@link plan} priced in USD and INR, each interval with its own Stripe price. */
+    const planInBothCurrencies = {
+      ...plan,
+      prices: [
+        ...buildTestPlanPrices({
+          priceMonthly: '10.00',
+          priceYearly: '100.00',
+          stripePriceMonthlyId: 'price_usd_monthly',
+          stripePriceYearlyId: 'price_usd_yearly',
+        }),
+        ...buildTestPlanPrices({
+          currency: 'INR',
+          priceMonthly: '850.00',
+          priceYearly: '8500.00',
+          stripePriceMonthlyId: 'price_inr_monthly',
+          stripePriceYearlyId: 'price_inr_yearly',
+        }),
+      ],
+    };
+
+    it.each([
+      { workspace: organization, cycle: 'monthly', priceId: 'price_usd_monthly' },
+      { workspace: organization, cycle: 'yearly', priceId: 'price_usd_yearly' },
+      { workspace: indianOrganization, cycle: 'monthly', priceId: 'price_inr_monthly' },
+      { workspace: indianOrganization, cycle: 'yearly', priceId: 'price_inr_yearly' },
+    ])(
+      'create charges a $workspace.currency workspace the $cycle $workspace.currency price',
+      async ({ workspace, cycle, priceId }) => {
+        stripeMocks.isStripeConfigured.mockReturnValue(true);
+        vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce(
+          workspace as never,
+        );
+        vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(
+          planInBothCurrencies as never,
+        );
+
+        await service.create({
+          scope,
+          body: { plan_id: 'plan_public', billing_cycle: cycle },
+          created_by_user_public_id: 'user_public',
+        });
+
+        expect(stripeMocks.createStripeSubscription).toHaveBeenCalledWith(
+          expect.objectContaining({ priceId }),
+        );
+      },
+    );
+
+    it('create refuses an INR workspace 422 when the plan has no INR provider price — never the USD one', async () => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce(
+        indianOrganization as never,
+      );
+      // Priced in INR (D2) but no Stripe price for it yet; the USD row has one.
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce({
+        ...plan,
+        prices: [
+          ...buildTestPlanPrices({ priceMonthly: '10.00', stripePriceMonthlyId: 'price_usd' }),
+          ...buildTestPlanPrices({ currency: 'INR', priceMonthly: '850.00' }),
+        ],
+      } as never);
+
+      await expect(
+        service.create({
+          scope,
+          body: { plan_id: 'plan_public', billing_cycle: 'monthly' },
+          created_by_user_public_id: 'user_public',
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        message: 'errors:planNotAvailableForBillingCycle',
+      });
+      expect(stripeMocks.createStripeCustomer).not.toHaveBeenCalled();
+      expect(stripeMocks.createStripeSubscription).not.toHaveBeenCalled();
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('changePlan swaps an INR workspace to the target plan INR price', async () => {
+      stripeMocks.isStripeConfigured.mockReturnValue(true);
+      vi.mocked(organizationService.requireOrganizationByPublicId).mockResolvedValueOnce(
+        indianOrganization as never,
+      );
+      vi.mocked(repository.findByPublicId).mockResolvedValue({
+        ...subscriptionRow,
+        provider_subscription_id: 'sub_stripe',
+      } as never);
+      vi.mocked(planService.requireActivePlanByPublicId).mockResolvedValueOnce(
+        planInBothCurrencies as never,
+      );
+      // The current plan, cheaper in INR too: the change is a move up, so the price swaps now.
+      vi.mocked(planService.requirePlanRecordByInternalId).mockResolvedValueOnce({
+        ...previousPlan,
+        prices: [
+          ...previousPlan.prices,
+          ...buildTestPlanPrices({ currency: 'INR', priceMonthly: '400.00' }),
+        ],
+      } as never);
+
+      await service.changePlan({
+        scope,
+        subscription_public_id: 'sub_public',
+        body: { plan_id: 'plan_public' },
+      });
+
+      expect(stripeMocks.updateStripeSubscription).toHaveBeenCalledWith({
+        subscriptionId: 'sub_stripe',
+        options: expect.objectContaining({ priceId: 'price_inr_monthly' }),
+      });
+    });
   });
 
   it('create rejects a configured Stripe plan without a price id as 422, before any mutation', async () => {

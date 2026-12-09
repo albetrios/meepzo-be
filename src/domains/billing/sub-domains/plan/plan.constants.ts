@@ -1,3 +1,8 @@
+import {
+  ORGANIZATION_CURRENCIES,
+  type OrganizationCurrency,
+} from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
+
 /**
  * The plan switches that are PRO (plan:L2088, P83): on for Creator and Studio, off on Free except
  * `broadcasts` and `segments` (on for Free since change-plan-gates P13). "PRO" is a label for these
@@ -79,12 +84,13 @@ export const PLAN_CHANNEL_ACCOUNTS_MAX_LIMIT = 100;
 
 /**
  * The currencies a plan is priced in (`billing.plan_prices.currency`, change-billing-and-team D1,
- * D2), in the order the plan read lists them: INR before USD.
+ * D2), in the order the plan read lists them: INR before USD — the workspace currencies
+ * (`ORGANIZATION_CURRENCIES`, D3), one list, since a workspace is charged in its own currency (K2).
  */
-export const PLAN_PRICE_CURRENCIES = ['INR', 'USD'] as const;
+export const PLAN_PRICE_CURRENCIES = ORGANIZATION_CURRENCIES;
 
-/** One of {@link PLAN_PRICE_CURRENCIES}. */
-export type PlanPriceCurrency = (typeof PLAN_PRICE_CURRENCIES)[number];
+/** One of {@link PLAN_PRICE_CURRENCIES} — the same union as the workspace currency. */
+export type PlanPriceCurrency = OrganizationCurrency;
 
 /**
  * The billing intervals a plan is priced on, stored upper-case as `billing.subscriptions` stores
@@ -98,11 +104,11 @@ export type PlanPriceBillingCycle = (typeof PLAN_PRICE_BILLING_CYCLES)[number];
 
 /**
  * The currency of the plan read's single price fields (`price_monthly`, `price_yearly`,
- * `currency` — kept USD for compatibility, D6) and of every subscribe and change-plan price pick.
+ * `currency` — kept USD for compatibility, D6) and of the seeds' plan ordering.
  *
  * @remarks
  * Every caller that picks a price passes a currency down to `getProviderPriceId` and the change-plan
- * comparison; today each passes this constant. The workspace currency replaces it at the subscribe
- * and change-plan callers (change-billing-and-team row R2); the plan read keeps it.
+ * comparison. Subscribe and change-plan pass the workspace's own currency
+ * (`tenancy.organizations.currency`, change-billing-and-team R2, K2); the plan read keeps this one.
  */
 export const DEFAULT_PLAN_PRICE_CURRENCY: PlanPriceCurrency = 'USD';

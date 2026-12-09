@@ -61,10 +61,7 @@ import {
   isPaidPlan,
   supportsPlanBillingCycle,
 } from '@/domains/billing/sub-domains/plan/plan.service.js';
-import {
-  DEFAULT_PLAN_PRICE_CURRENCY,
-  type PlanPriceCurrency,
-} from '@/domains/billing/sub-domains/plan/plan.constants.js';
+import type { PlanPriceCurrency } from '@/domains/billing/sub-domains/plan/plan.constants.js';
 import type { PaymentProvider } from './payment-provider.port.js';
 import type { SubscriptionRepository } from './subscription.repository.js';
 import type {
@@ -866,11 +863,15 @@ export class SubscriptionService {
    * - **Algorithm:** under the per-organization Redis lock: (1) one organization unit: the team
    *   check, no live subscription (a local Free row is replaced by a paid plan in the create commit,
    *   P502), the plan and its cycle; (2) the entitlement before (for `PLAN_STATE_CHANGED`); (3) Stripe,
-   *   outside any unit — a paid subscription, `INCOMPLETE` until its first payment; (4) one unit: the
+   *   outside any unit — a paid subscription at the plan's price in the workspace's currency
+   *   (`organization.currency`, change-billing-and-team SB1) for the chosen interval, `INCOMPLETE`
+   *   until its first payment; (4) one unit: the
    *   row (Stripe's status, or `ACTIVE` when Stripe is switched off — SB7, D20); (5) after commit,
    *   `PLAN_STATE_CHANGED` (`resumed` / `upgraded` when the entitlement moved).
    * - **Failure modes:** as built (`409 subscription_already_exists` / `subscription_create_in_progress`,
-   *   `422`, `503`); a failed write cancels the Stripe subscription it made.
+   *   `422` — `plan_not_available_for_billing_cycle` also when the plan has no provider price in the
+   *   workspace's currency for the interval, `503`); a failed write cancels the Stripe subscription it
+   *   made.
    * - **Side effects:** Stripe customer and subscription; one subscription row; the resource and
    *   plan-state events. No `billing.trial_accounts` row (SB6, D17).
    * - **Notes:** a trial started before release 1 still runs and ends as before (SB9, D6).
@@ -904,8 +905,9 @@ export class SubscriptionService {
       const previousAccess = await this.getPlanAccess({
         organizationPublicId: organization_public_id,
       });
-      // The currency charged: the default one until the workspace currency (change-billing-and-team R2).
-      const currency: PlanPriceCurrency = DEFAULT_PLAN_PRICE_CURRENCY;
+      // The currency charged: the workspace's own, fixed at its creation (change-billing-and-team
+      // SB1, K2) — the price row is the plan's in that currency for the chosen interval.
+      const currency: PlanPriceCurrency = organization.currency;
       // A configured provider cannot bill a cycle without a price: same 422 as changePlan,
       // raised before any Stripe call.
       if (
@@ -1184,7 +1186,9 @@ export class SubscriptionService {
    * @remarks
    * - **Algorithm:** under the per-subscription Redis lock: (1) one organization unit reads the
    *   subscription, its plan and the target, and decides the direction
-   *   ({@link decideChangePlanDirection}); (2) Stripe, outside any unit; (3) one unit writes the row.
+   *   ({@link decideChangePlanDirection}, both plans compared in the workspace's currency —
+   *   change-billing-and-team K2); (2) Stripe, outside any unit, at the target's price in that
+   *   currency; (3) one unit writes the row.
    *   `keep_channel_account_ids` is accepted (the DTO still checks its shape) and ignored
    *   (change-flowdm-no-limits SB1, D13): there is no account cap, so a move down keeps every account.
    *   **Up:** the price swaps at once (as built) and any scheduled move is released;
@@ -1231,9 +1235,9 @@ export class SubscriptionService {
           });
           const billingCycle =
             subject.subscription.billing_cycle === 'YEARLY' ? 'yearly' : 'monthly';
-          // The currency charged: the default one until the workspace currency
-          // (change-billing-and-team R2) — both plans are compared and priced in it.
-          const currency: PlanPriceCurrency = DEFAULT_PLAN_PRICE_CURRENCY;
+          // The currency charged: the workspace's own (change-billing-and-team K2) — both plans are
+          // compared and priced in it.
+          const currency: PlanPriceCurrency = subject.organization.currency;
           const direction = decideChangePlanDirection({
             currentPlan: subject.previousPlan,
             targetPlan: subject.plan,

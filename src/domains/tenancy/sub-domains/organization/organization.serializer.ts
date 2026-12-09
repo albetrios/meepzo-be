@@ -1,4 +1,4 @@
-import type { OrganizationLogoColor } from './organization.constants.js';
+import type { OrganizationCurrency, OrganizationLogoColor } from './organization.constants.js';
 import type { OrganizationOutput } from './organization.types.js';
 
 /**
@@ -18,7 +18,7 @@ export function serializeOrganization(row: {
   logo_url: string | null;
   logo_color: OrganizationLogoColor;
   timezone: string;
-  currency: string;
+  currency: OrganizationCurrency;
   created_at: Date;
   updated_at: Date;
 }): OrganizationOutput {

@@ -278,4 +278,27 @@ describe('team organization provisioning (database)', () => {
 
     expect(roleRows.map((row) => row.name)).toEqual(['Owner']);
   });
+
+  it('stores the currency the create picked; a personal organization takes USD (change-billing-and-team D3)', async () => {
+    const owner = await createTestUser();
+
+    const indian = await provisionOrganizationWithOwner({
+      name: 'Acme India',
+      slug: 'acme-india-currency',
+      type: 'TEAM',
+      ownerUserId: owner.id,
+      currency: 'INR',
+    });
+    const unplaced = await provisionOrganizationWithOwner({
+      name: 'Acme Elsewhere',
+      slug: 'acme-elsewhere-currency',
+      type: 'TEAM',
+      ownerUserId: owner.id,
+    });
+    const personal = await provisionPersonalOrganization({ ownerUserId: owner.id });
+
+    expect(indian.organization.currency).toBe('INR');
+    expect(unplaced.organization.currency).toBe('USD');
+    expect(personal.organization.currency).toBe('USD');
+  });
 });

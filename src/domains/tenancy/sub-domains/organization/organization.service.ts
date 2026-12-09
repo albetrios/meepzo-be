@@ -51,10 +51,13 @@ import {
 import { generateRandomLowercaseAlphanumeric } from '@/shared/utils/identity/public-id.util.js';
 import { slugFromText } from '@/shared/utils/validation/validation.util.js';
 import {
+  INDIA_COUNTRY_CODE,
+  ORGANIZATION_DEFAULT_CURRENCY,
   ORGANIZATION_SLUG_FALLBACK,
   ORGANIZATION_SLUG_MAX_ATTEMPTS,
   ORGANIZATION_SLUG_MAX_LENGTH,
   ORGANIZATION_SLUG_SUFFIX_LENGTH,
+  type OrganizationCurrency,
 } from './organization.constants.js';
 import { omitUndefined } from '@/shared/utils/validation/omit-undefined.util.js';
 import type { UploadService } from '@/domains/upload/upload.service.js';
@@ -173,6 +176,44 @@ export type OrganizationCountsPort = {
 };
 
 /**
+ * The place of an IP address, as far as the organization create needs it: the country (an ISO
+ * 3166-1 alpha-2 code) or nothing (change-billing-and-team D3, routes-final § 2.8).
+ *
+ * @remarks
+ * - **Algorithm:** declared here as a minimal interface (not an import of the auth domain's
+ *   service) so tenancy depends on no auth code, as auth already depends on tenancy. The auth
+ *   session service fits it as it is (`findPlace` over the one offline IP-to-place lookup the auth
+ *   container builds — the file sign-in already reads) and is wired at boot
+ *   ({@link OrganizationService.wirePlaceLookup}).
+ * - **Failure modes:** never throws — an unknown or private address, or no file, answers null (or a
+ *   null country).
+ * - **Side effects:** none — an in-process read of a local file (loaded once, on the first lookup).
+ * - **Notes:** never calls an outside service, so it adds no network call to the create.
+ */
+export type OrganizationPlaceLookupPort = {
+  findPlace(ipAddress: string): { place_country: string | null } | null;
+};
+
+/** The lookup an unwired service uses: every address is unknown, so every currency is the default. */
+const NO_ORGANIZATION_PLACE_LOOKUP: OrganizationPlaceLookupPort = { findPlace: () => null };
+
+/**
+ * The fields of an organization row billing reads ({@link OrganizationBillingContext}) — the one
+ * shape every billing-context reader answers.
+ */
+function toOrganizationBillingContext(organization: Organization): OrganizationBillingContext {
+  return {
+    id: organization.id,
+    public_id: organization.public_id,
+    name: organization.name,
+    slug: organization.slug,
+    type: organization.type,
+    stripe_customer_id: organization.stripe_customer_id,
+    currency: organization.currency,
+  };
+}
+
+/**
  * What {@link OrganizationService.delete} did on the way — for the caller's audit entry.
  *
  * @remarks
@@ -242,6 +283,7 @@ export type OrganizationOffboardingDependencies = {
 export class OrganizationService {
   private offboardingDependencies: OrganizationOffboardingDependencies | null = null;
   private organizationCounts: OrganizationCountsPort | null = null;
+  private placeLookup: OrganizationPlaceLookupPort = NO_ORGANIZATION_PLACE_LOOKUP;
   /** Public reference for composition-root assertions; populated at boot via wireOffboardingUploadService. */
   public offboardingUploadService: UploadService | null = null;
 
@@ -264,6 +306,27 @@ export class OrganizationService {
    */
   wireOrganizationCounts(organizationCounts: OrganizationCountsPort): void {
     this.organizationCounts = organizationCounts;
+  }
+
+  /**
+   * Wires the IP-to-place lookup the create reads the currency from (change-billing-and-team D3) —
+   * at boot, with the auth session service, which answers the one lookup sign-in uses (the tenancy
+   * container is built before auth's). Unwired, every new organization takes
+   * {@link ORGANIZATION_DEFAULT_CURRENCY}.
+   */
+  wirePlaceLookup(placeLookup: OrganizationPlaceLookupPort): void {
+    this.placeLookup = placeLookup;
+  }
+
+  /**
+   * The currency a team organization created from `ipAddress` trades in (change-billing-and-team D3,
+   * routes-final § 2.10): India → `INR`; any other country, an unknown or private address, no
+   * address or no lookup file → {@link ORGANIZATION_DEFAULT_CURRENCY}.
+   */
+  private currencyForAddress(ipAddress: string | undefined): OrganizationCurrency {
+    if (ipAddress === undefined) return ORGANIZATION_DEFAULT_CURRENCY;
+    const countryCode = this.placeLookup.findPlace(ipAddress)?.place_country ?? null;
+    return countryCode === INDIA_COUNTRY_CODE ? 'INR' : ORGANIZATION_DEFAULT_CURRENCY;
   }
 
   /**
@@ -373,15 +436,9 @@ export class OrganizationService {
   }
 
   async requireOrganizationByPublicId(public_id: string): Promise<OrganizationBillingContext> {
-    const organization = await this.requireOrganizationRecordByPublicId(public_id);
-    return {
-      id: organization.id,
-      public_id: organization.public_id,
-      name: organization.name,
-      slug: organization.slug,
-      type: organization.type,
-      stripe_customer_id: organization.stripe_customer_id,
-    };
+    const organization = await this.repository.findByPublicId(public_id);
+    if (!organization) throw new NotFoundError('Organization');
+    return toOrganizationBillingContext(organization);
   }
 
   /**
@@ -423,12 +480,7 @@ export class OrganizationService {
     const organization = await this.repository.findByPublicId(public_id);
     if (!organization) throw new NotFoundError('Organization');
     return {
-      id: organization.id,
-      public_id: organization.public_id,
-      name: organization.name,
-      slug: organization.slug,
-      type: organization.type,
-      stripe_customer_id: organization.stripe_customer_id,
+      ...toOrganizationBillingContext(organization),
       owner_user_id: organization.owner_user_id,
     };
   }
@@ -467,28 +519,12 @@ export class OrganizationService {
     identifier: number,
   ): Promise<OrganizationBillingContext | null> {
     const organization = await this.repository.findById(identifier);
-    if (!organization) return null;
-    return {
-      id: organization.id,
-      public_id: organization.public_id,
-      name: organization.name,
-      slug: organization.slug,
-      type: organization.type,
-      stripe_customer_id: organization.stripe_customer_id,
-    };
+    return organization ? toOrganizationBillingContext(organization) : null;
   }
 
   async findOrganizationByPublicId(public_id: string): Promise<OrganizationBillingContext | null> {
     const organization = await this.repository.findByPublicId(public_id);
-    if (!organization) return null;
-    return {
-      id: organization.id,
-      public_id: organization.public_id,
-      name: organization.name,
-      slug: organization.slug,
-      type: organization.type,
-      stripe_customer_id: organization.stripe_customer_id,
-    };
+    return organization ? toOrganizationBillingContext(organization) : null;
   }
 
   async resolveUserInternalIdByPublicId(
@@ -725,9 +761,12 @@ export class OrganizationService {
   async create({
     body,
     owner_user_public_id,
+    ip_address,
   }: {
     body: unknown;
     owner_user_public_id: string;
+    /** The address the request came from: its country picks the currency (D3). */
+    ip_address?: string | undefined;
   }): Promise<OrganizationOutput> {
     // Capability gate: this endpoint only ever provisions a TEAM organization (personal organizations are
     // auto-provisioned, never created here). Enforce what `/users/me` advertises — in a
@@ -737,6 +776,8 @@ export class OrganizationService {
       throw new ForbiddenError('errors:teamOrganizationsDisabled');
     }
     const parsed = validateCreateOrganization(body);
+    // Fixed here for good (D4): the provider bills one customer in one currency.
+    const currency = this.currencyForAddress(ip_address);
     /**
      * The quota count and the slug check read under the user's identity
      * (`organizations_user_discovery`, read-only); the INSERT itself runs in the new
@@ -784,6 +825,7 @@ export class OrganizationService {
               type: 'TEAM',
               ownerUserId: ownerId,
               logoColor: parsed.logo_color,
+              currency,
             });
             return await this.toOrganizationOutput(organization);
           } catch (error) {

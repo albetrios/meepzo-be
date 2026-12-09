@@ -23,7 +23,11 @@ import {
 } from '@/domains/tenancy/sub-domains/organization/organization.repository.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import type { Organization } from '@/domains/tenancy/sub-domains/organization/organization.types.js';
-import type { OrganizationLogoColor } from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
+import {
+  ORGANIZATION_DEFAULT_CURRENCY,
+  type OrganizationCurrency,
+  type OrganizationLogoColor,
+} from '@/domains/tenancy/sub-domains/organization/organization.constants.js';
 import { invalidateOrganizationPermissions } from '@/domains/tenancy/sub-domains/permission/permission-cache.service.js';
 import {
   MAINTENANCE_SCOPE,
@@ -292,6 +296,12 @@ export interface ProvisionOrganizationInput {
   ownerUserId: number;
   /** The chosen tile colour; absent → the name's colour ({@link organizationLogoColorFromName}). */
   logoColor?: OrganizationLogoColor | undefined;
+  /**
+   * The currency, fixed here for good (change-billing-and-team D3, D4) — the service picks it from
+   * the creating address's country; absent → {@link ORGANIZATION_DEFAULT_CURRENCY} (a personal
+   * organization).
+   */
+  currency?: OrganizationCurrency | undefined;
 }
 
 /** Result of {@link provisionOrganizationWithOwner}. */
@@ -386,6 +396,7 @@ async function provisionOrganization(
           slug: input.slug,
           type: input.type,
           logo_color: input.logoColor ?? organizationLogoColorFromName(input.name),
+          currency: input.currency ?? ORGANIZATION_DEFAULT_CURRENCY,
           owner_user_id: input.ownerUserId,
           created_by_user_id: input.ownerUserId,
           updated_by_user_id: input.ownerUserId,

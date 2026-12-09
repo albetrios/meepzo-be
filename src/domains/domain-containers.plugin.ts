@@ -63,6 +63,13 @@ async function registerDomainContainers(application: FastifyInstance): Promise<v
     application.appDomain.channelAccountService,
   );
 
+  // change-billing-and-team D3: a new workspace's currency comes from the country of the address it
+  // is created from — read through the auth session service's IP-to-place lookup (the one sign-in
+  // uses, built once by the auth container), wired here because tenancy is built before auth.
+  application.tenancyDomain.organizationService.wirePlaceLookup(
+    application.authDomain.authSessionService,
+  );
+
   application.tenancyDomain.organizationService.wireOffboardingUploadService({
     uploadService: application.uploadDomain.uploadService,
     subscriptionService: application.billingDomain.subscriptionService,

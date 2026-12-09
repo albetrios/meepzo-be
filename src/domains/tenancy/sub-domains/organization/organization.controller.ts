@@ -47,7 +47,13 @@ export function createOrganizationController({
     },
     createOrganization: async (request: FastifyRequest, _reply: FastifyReply) => {
       const auth = requireAuth(request);
-      const data = await service.create({ body: request.body, owner_user_public_id: auth.userId });
+      // The request's address picks the currency (change-billing-and-team D3): the service reads its
+      // country from the IP-to-place file sign-in uses.
+      const data = await service.create({
+        body: request.body,
+        owner_user_public_id: auth.userId,
+        ip_address: request.ip,
+      });
       // Recorded in the new organization's own log, so its admins can see who created it.
       await recordScopedAuditEvent({
         request,

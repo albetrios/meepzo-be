@@ -37,6 +37,13 @@ import {
 import { automation_comment_logs } from '@/domains/app/sub-domains/automation/automation-run/automation-comment-log.schema.js';
 import { AUTOMATION_RUN_OPEN_STATUSES } from '@/domains/app/sub-domains/automation/automation-run/automation-run.constants.js';
 import {
+  contact_properties,
+  contact_property_values,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.schema.js';
+import type { ContactPropertyType } from '@/domains/app/sub-domains/contact/contact-property/contact-property.constants.js';
+import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
+import { BROADCAST_CANCELLABLE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
+import {
   SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS,
   SEGMENT_BROADCAST_COOLDOWN_HOURS,
 } from './broadcast-segment-condition.constants.js';
@@ -44,7 +51,9 @@ import type {
   SegmentCondition,
   SegmentConditionGroup,
   SegmentConditions,
+  SegmentPropertyCondition,
 } from './broadcast-segment-condition.dto.js';
+import { segments } from './broadcast-segment.schema.js';
 
 /**
  * The automations a tree names, as internal ids by public id (`aut_…`) — the builder reads runs by
@@ -53,12 +62,29 @@ import type {
  */
 export type SegmentAutomationIds = ReadonlyMap<string, number>;
 
+/** One custom property a tree names, as the `property` builder reads it (feat-audience R7). */
+export interface SegmentPropertyReference {
+  /** The internal id — the values are read by it. */
+  id: number;
+  propertyType: ContactPropertyType;
+  /** A `one_of` property's option values; empty for every other type. */
+  optionValues: readonly string[];
+}
+
 /**
- * Everything a tree names, resolved for the account (feat-audience BS6): today its automations;
- * the property row (R7) adds the account's properties here.
+ * The custom properties a tree names, by public id (`cprop_…`). The caller resolves every id the
+ * tree names first; building SQL from a map that misses one throws, as for automations.
+ */
+export type SegmentPropertyReferences = ReadonlyMap<string, SegmentPropertyReference>;
+
+/**
+ * Everything a tree names, resolved for the account (feat-audience BS6): its automations and its
+ * custom properties (R7 — absent when the tree names none).
  */
 export interface ConditionReferences {
   automationIds: SegmentAutomationIds;
+  /** The account's properties the tree names (`property`, R7); absent = none named. */
+  properties?: SegmentPropertyReferences | undefined;
 }
 
 /** `now()` less `days` days. */
@@ -332,6 +358,208 @@ function windowOpenCondition(value: boolean): SQL {
 }
 
 /**
+ * The property a `property` condition names. Every caller resolves the tree's properties first and
+ * refuses (or reads the tree as not readable) when one is missing, so a miss here is a caller's
+ * bug — it throws rather than read a gone property as "no value" (its negatives would match
+ * everyone).
+ */
+function propertyOf({
+  properties,
+  publicId,
+}: {
+  properties: SegmentPropertyReferences | undefined;
+  publicId: string;
+}): SegmentPropertyReference {
+  const property = properties?.get(publicId);
+  if (property === undefined) {
+    throw new Error(`segment condition names property ${publicId}, which did not resolve`);
+  }
+  return property;
+}
+
+/** A value key the condition service checked is missing or of the wrong type — a caller's bug. */
+function unfitPropertyCondition(condition: SegmentPropertyCondition): Error {
+  return new Error(
+    `segment condition property ${condition.property_id} · ${condition.operator} has no fitting value`,
+  );
+}
+
+/** The condition's `value` as a trimmed text (`text` · `is`, `is_not`, `contains`). */
+function textValueOf(condition: SegmentPropertyCondition): string {
+  if (typeof condition.value !== 'string') throw unfitPropertyCondition(condition);
+  return condition.value.trim();
+}
+
+/** The condition's `value` as a number (`number`'s comparisons). */
+function numberValueOf(condition: SegmentPropertyCondition): number {
+  if (typeof condition.value !== 'number') throw unfitPropertyCondition(condition);
+  return condition.value;
+}
+
+/** A required number or date key of a `between` (`min` / `max`, `from` / `to`). */
+function requiredKey<Value>({
+  condition,
+  value,
+}: {
+  condition: SegmentPropertyCondition;
+  value: Value | undefined;
+}): Value {
+  if (value === undefined) throw unfitPropertyCondition(condition);
+  return value;
+}
+
+/**
+ * Her value of one property exists, with `predicate` — the primary-key probe of
+ * `app.contact_property_values` `(organization_id, contact_id, contact_property_id)` (feat-audience
+ * § 2.B.3 row 21).
+ */
+function propertyValueExists({
+  propertyId,
+  predicate,
+}: {
+  propertyId: number;
+  predicate?: SQL | undefined;
+}): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${contact_property_values}
+    WHERE ${contact_property_values.organization_id} = ${contacts.organization_id}
+      AND ${contact_property_values.contact_id} = ${contacts.id}
+      AND ${contact_property_values.contact_property_id} = ${propertyId}
+      ${predicate === undefined ? sql`` : sql`AND ${predicate}`}
+  )`;
+}
+
+/** Her number value compared with `value` (`numeric(18,4)`, the value sent as numeric text). */
+function numberCompare({
+  operator,
+  value,
+}: {
+  operator: '=' | '>' | '>=' | '<' | '<=';
+  value: number;
+}): SQL {
+  return sql`${contact_property_values.value_number} ${sql.raw(operator)} ${String(value)}::numeric`;
+}
+
+/** Her date value compared with `value` (`YYYY-MM-DD`). */
+function dateCompare({
+  operator,
+  value,
+}: {
+  operator: '=' | '>' | '>=' | '<' | '<=';
+  value: string;
+}): SQL {
+  return sql`${contact_property_values.value_date} ${sql.raw(operator)} ${value}::date`;
+}
+
+/**
+ * The `property` condition (feat-audience § 1.B.10, § 2.B.3 row 21, AU-D20): each operator a probe
+ * of her value of the property — `is_set` her value exists; `text` `is` exact (the value trimmed, as
+ * values are stored), `contains` any case; `number` and `date` comparisons, `between` inclusive;
+ * `within_last_days` from `current_date` less `days` up to today; `one_of` among the option values.
+ * Every negative — `is_not`, `not_equals`, `is_none_of`, `is_not_set` — is `NOT` its positive's
+ * probe, so it includes contacts with no value. An operator that does not fit the type, or a missing
+ * value key, throws: the condition service checks both first.
+ */
+function propertyCondition({
+  condition,
+  properties,
+}: {
+  condition: SegmentPropertyCondition;
+  properties: SegmentPropertyReferences | undefined;
+}): SQL {
+  const property = propertyOf({ properties, publicId: condition.property_id });
+  const exists = (predicate?: SQL): SQL =>
+    propertyValueExists({ propertyId: property.id, predicate });
+  const type = property.propertyType;
+  switch (condition.operator) {
+    case 'is_set':
+      return exists();
+    case 'is_not_set':
+      return not(exists());
+    case 'is':
+      if (type === 'yes_no') {
+        if (typeof condition.value !== 'boolean') throw unfitPropertyCondition(condition);
+        return exists(eq(contact_property_values.is_yes, condition.value));
+      }
+      return exists(eq(contact_property_values.value_text, textValueOf(condition)));
+    case 'is_not':
+      return not(exists(eq(contact_property_values.value_text, textValueOf(condition))));
+    case 'contains':
+      return exists(
+        ilike(contact_property_values.value_text, buildContainsLikePattern(textValueOf(condition))),
+      );
+    case 'equals':
+      return exists(numberCompare({ operator: '=', value: numberValueOf(condition) }));
+    case 'not_equals':
+      return not(exists(numberCompare({ operator: '=', value: numberValueOf(condition) })));
+    case 'greater_than':
+      return exists(numberCompare({ operator: '>', value: numberValueOf(condition) }));
+    case 'at_least':
+      return exists(numberCompare({ operator: '>=', value: numberValueOf(condition) }));
+    case 'less_than':
+      return exists(numberCompare({ operator: '<', value: numberValueOf(condition) }));
+    case 'at_most':
+      return exists(numberCompare({ operator: '<=', value: numberValueOf(condition) }));
+    case 'between':
+      if (type === 'number') {
+        return exists(
+          and(
+            numberCompare({
+              operator: '>=',
+              value: requiredKey({ condition, value: condition.min }),
+            }),
+            numberCompare({
+              operator: '<=',
+              value: requiredKey({ condition, value: condition.max }),
+            }),
+          ),
+        );
+      }
+      return exists(
+        and(
+          dateCompare({ operator: '>=', value: requiredKey({ condition, value: condition.from }) }),
+          dateCompare({ operator: '<=', value: requiredKey({ condition, value: condition.to }) }),
+        ),
+      );
+    case 'on':
+    case 'before':
+    case 'after': {
+      if (typeof condition.value !== 'string') throw unfitPropertyCondition(condition);
+      const operator = { on: '=', before: '<', after: '>' } as const;
+      return exists(
+        dateCompare({ operator: operator[condition.operator], value: condition.value }),
+      );
+    }
+    case 'within_last_days': {
+      const days = requiredKey({ condition, value: condition.days });
+      return exists(
+        sql`${contact_property_values.value_date} BETWEEN current_date - ${days}::int AND current_date`,
+      );
+    }
+    case 'is_any_of':
+      return exists(
+        inArray(contact_property_values.value_option, [
+          ...requiredKey({ condition, value: condition.values }),
+        ]),
+      );
+    case 'is_none_of':
+      return not(
+        exists(
+          inArray(contact_property_values.value_option, [
+            ...requiredKey({ condition, value: condition.values }),
+          ]),
+        ),
+      );
+    default: {
+      const unknownOperator: never = condition.operator;
+      throw new Error(
+        `segment condition property operator ${String(unknownOperator)} has no builder`,
+      );
+    }
+  }
+}
+
+/**
  * The inbox port a field needs (feat-audience AU-A9): the app container always wires it into the
  * condition service, so a missing one is a wiring error — thrown, never read as "no condition".
  */
@@ -409,6 +637,8 @@ function conditionBodySql({
       return followersCondition(condition);
     case 'followed_by_account':
       return followedByAccountCondition(condition.value);
+    case 'property':
+      return propertyCondition({ condition, properties: references.properties });
     default: {
       const unknownCondition: never = condition;
       throw new Error(
@@ -659,16 +889,33 @@ export function segmentAutomationPublicIds(
   return [...ids];
 }
 
+/** Every custom property public id (`cprop_…`) a tree names — the `property` field (feat-audience R7). */
+export function segmentPropertyPublicIds(
+  conditions: SegmentConditions | SegmentConditionGroup,
+): string[] {
+  const ids = new Set<string>();
+  const visit = (item: SegmentConditions['items'][number]): void => {
+    if (!('field' in item)) {
+      for (const inner of item.items) visit(inner);
+      return;
+    }
+    if (item.field === 'property') ids.add(item.property_id);
+  };
+  for (const item of conditions.items) visit(item);
+  return [...ids];
+}
+
 /**
  * The reference lookups of the one condition language (feat-audience BS2, BSC3): the account's
- * automations a tree names.
+ * automations and custom properties a tree names, and the saved trees that name a property (R7).
  *
  * @remarks
  * - **Algorithm:** every statement names the organization and the channel account, so tenant
  *   isolation does not rest on RLS alone.
  * - **Failure modes:** none of its own; database errors propagate to the caller's unit.
- * - **Side effects:** reads `app.automations` (keyed by `channel_account_id` since ROUTE row R13) —
- *   a join-only use inside the app domain.
+ * - **Side effects:** reads `app.automations` (keyed by `channel_account_id` since ROUTE row R13),
+ *   `app.contact_properties` (a write's lookup takes `FOR SHARE`), `app.segments` and
+ *   `app.broadcasts` — join-only uses inside the app domain.
  * - **Notes:** HTTP paths run inside the caller's `withAppDatabaseContext`; a worker passes its
  *   job's handle.
  */
@@ -709,5 +956,99 @@ export class BroadcastSegmentConditionRepository {
         ),
       );
     return new Map(rows.map((row) => [row.public_id, row.id]));
+  }
+
+  /**
+   * The account's custom properties among `propertyPublicIds`, by public id (feat-audience R7): the
+   * internal id, the type and a `one_of`'s option values. An id of another account or organization
+   * is absent. With `lockForShare`, the rows found are locked `FOR SHARE` in id order — a write
+   * that saves a tree naming them then serializes with the property's delete and option change
+   * (which take `FOR UPDATE` and read the saved trees after it, CP8, CP9).
+   */
+  async findAccountProperties({
+    organizationId,
+    channelAccountId,
+    propertyPublicIds,
+    lockForShare = false,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    propertyPublicIds: readonly string[];
+    lockForShare?: boolean;
+  }): Promise<Map<string, SegmentPropertyReference>> {
+    if (propertyPublicIds.length === 0) return new Map();
+    const query = this.db()
+      .select({
+        id: contact_properties.id,
+        public_id: contact_properties.public_id,
+        property_type: contact_properties.property_type,
+        options: contact_properties.options,
+      })
+      .from(contact_properties)
+      .where(
+        and(
+          eq(contact_properties.organization_id, organizationId),
+          eq(contact_properties.channel_account_id, channelAccountId),
+          inArray(contact_properties.public_id, [...propertyPublicIds]),
+        ),
+      )
+      .orderBy(contact_properties.id);
+    const rows = lockForShare ? await query.for('share') : await query;
+    return new Map(
+      rows.map((row) => [
+        row.public_id,
+        {
+          id: row.id,
+          propertyType: row.property_type,
+          optionValues: (row.options ?? []).map((option) => option.value),
+        },
+      ]),
+    );
+  }
+
+  /**
+   * The stored condition trees of the account that name one property (CP8, CP9, AU-A16): its live
+   * saved segments' and its live broadcasts' — every status but `done` and `cancelled`, not deleted,
+   * with conditions of their own. Answers the trees as stored (raw JSON); empty when none names it.
+   */
+  async findConditionsNamingProperty({
+    organizationId,
+    channelAccountId,
+    contactPropertyPublicId,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    contactPropertyPublicId: string;
+  }): Promise<unknown[]> {
+    const namesProperty = (conditions: SQL): SQL =>
+      sql`jsonb_path_exists(${conditions}, ${'$.** ? (@.property_id == $id)'}::jsonpath, jsonb_build_object('id', ${contactPropertyPublicId}::text))`;
+    const segmentRows = await this.db()
+      .select({ conditions: segments.conditions })
+      .from(segments)
+      .where(
+        and(
+          eq(segments.organization_id, organizationId),
+          eq(segments.channel_account_id, channelAccountId),
+          isNull(segments.deleted_at),
+          namesProperty(sql`${segments.conditions}`),
+        ),
+      );
+    const broadcastRows = await this.db()
+      .select({ conditions: broadcasts.conditions })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.organization_id, organizationId),
+          eq(broadcasts.channel_account_id, channelAccountId),
+          isNull(broadcasts.deleted_at),
+          inArray(broadcasts.status, [...BROADCAST_CANCELLABLE_STATUSES]),
+          isNotNull(broadcasts.conditions),
+          namesProperty(sql`${broadcasts.conditions}`),
+        ),
+      );
+    return [
+      ...segmentRows.map((row) => row.conditions as unknown),
+      ...broadcastRows.map((row) => row.conditions as unknown),
+    ];
   }
 }

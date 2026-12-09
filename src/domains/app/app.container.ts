@@ -97,6 +97,8 @@ import {
 } from './sub-domains/instagram-webhook/workers/instagram-past-comment-read.processor.js';
 import { ContactTagEventRepository } from './sub-domains/contact/contact-tag-event/contact-tag-event.repository.js';
 import { ContactTagEventService } from './sub-domains/contact/contact-tag-event/contact-tag-event.service.js';
+import { ContactPropertyRepository } from './sub-domains/contact/contact-property/contact-property.repository.js';
+import { ContactPropertyService } from './sub-domains/contact/contact-property/contact-property.service.js';
 import { ContactRepository } from './sub-domains/contact/contact.repository.js';
 import { ContactService } from './sub-domains/contact/contact.service.js';
 import type {
@@ -248,6 +250,11 @@ export type AppContainer = {
   contactService: ContactService;
   /** The contact tag events (3.B): the tag-event recorder and the erase step; intake reads at R38. */
   contactTagEventService: ContactTagEventService;
+  /**
+   * The contacts' custom properties (feat-audience § 1.B, ROUTE row R7): routes RC-1 … RC-5 and the
+   * contact's `properties` (list, detail, PATCH).
+   */
+  contactPropertyService: ContactPropertyService;
   instagramWebhookEventService: InstagramWebhookEventService;
   instagramWebhookService: InstagramWebhookService;
   automationService: AutomationService;
@@ -737,6 +744,7 @@ function createContactServices({
 }): {
   contactService: ContactService;
   contactTagEventService: ContactTagEventService;
+  contactPropertyService: ContactPropertyService;
   contactErasureSteps: ContactErasureStep[];
 } {
   // Tag events hand over to Instagram intake's `intake-tag-events` jobs after the tag commit (WC-4,
@@ -744,6 +752,13 @@ function createContactServices({
   const contactTagEventService = new ContactTagEventService(new ContactTagEventRepository(), {
     intakeQueue: { enqueueContactTagEventIntake: enqueueInstagramTagEventIntake },
   });
+  // The custom properties (feat-audience § 1.B, R7): their delete and option removal ask the one
+  // condition language which saved segments and live broadcasts name them (CP8, CP9, AU-A16).
+  const contactPropertyService = new ContactPropertyService(
+    new ContactPropertyRepository(),
+    organizationService,
+    { usageReader: segmentConditionService },
+  );
   const contactErasureSteps: ContactErasureStep[] = [
     (input) => contactTagEventService.deleteContactTagEvents(input),
     // Her team-inbox conversation, its messages, notes and copied files (feat-instagram-inbox CV11).
@@ -833,9 +848,11 @@ function createContactServices({
         }),
       // Route 2 of feat-never-silent: her recent traces (TR5).
       automationTraceReader: (input) => new AutomationTraceService().traceContact(input),
+      // Her custom property values on the list, the detail and the PATCH (feat-audience CTC15).
+      propertyValues: contactPropertyService,
     },
   );
-  return { contactService, contactTagEventService, contactErasureSteps };
+  return { contactService, contactTagEventService, contactPropertyService, contactErasureSteps };
 }
 
 /**
@@ -922,15 +939,16 @@ function createAutomationServices({
       },
     },
   );
-  const { contactService, contactTagEventService, contactErasureSteps } = createContactServices({
-    organizationService,
-    automationService,
-    cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
-    channelSendingPorts,
-    runEventReader: (input) => automationRunService.listContactRunEvents(input),
-    broadcastRecipientService,
-    conversationErasureService,
-  });
+  const { contactService, contactTagEventService, contactPropertyService, contactErasureSteps } =
+    createContactServices({
+      organizationService,
+      automationService,
+      cancelContactOpenRuns: (input) => automationRunService.cancelContactOpenRuns(input),
+      channelSendingPorts,
+      runEventReader: (input) => automationRunService.listContactRunEvents(input),
+      broadcastRecipientService,
+      conversationErasureService,
+    });
   // The run engine (sub-domain 4.B, R14): the intake calls its entry points; it saves every step
   // as a waiting message through the channel's sending port (AU35 — the shared record, filled per
   // channel by its sending sub-domain, Instagram's at R19–R20) and writes contacts through 3.
@@ -973,6 +991,7 @@ function createAutomationServices({
     automationReplyStateService,
     contactService,
     contactTagEventService,
+    contactPropertyService,
     automationRunService,
   };
 }

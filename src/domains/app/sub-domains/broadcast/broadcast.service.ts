@@ -501,9 +501,10 @@ export class BroadcastService {
    * @remarks
    * Algorithm: a unit in the job's scope reads the broadcast (gone, or no longer
    * `waiting_for_chats` → nothing), re-reads its copy of the tree strictly (one that no longer reads
-   * → nothing, logged — feat-audience BS4) and resolves its automations through
-   * `resolveBroadcastAutomationsOrCancel` (one no longer there → the broadcast `cancelled` ·
-   * `automation_gone`, its people told, nothing counted — fix-broadcast-missing-automation B-08); a
+   * → nothing, logged — feat-audience BS4) and resolves its automations and custom properties
+   * through `resolveBroadcastAutomationsOrCancel` (an automation no longer there → the broadcast
+   * `cancelled` · `automation_gone`, a property → `audience_invalid` (AU-D30), its people told,
+   * nothing counted — fix-broadcast-missing-automation B-08); a
    * second unit counts under the background count's 30 s statement timeout and sets
    * `matched` only while the broadcast still waits for chats. Answers the number set, or `null`.
    * Failure modes: a count past 30 s is logged and answers `null` (`matched` stays 0); other database
@@ -754,8 +755,8 @@ export class BroadcastService {
    * The draft's completeness at send (BC10): 1–3 messages, a live audience whose conditions still
    * read strictly (else `conditions` · `conditions_invalid` — feat-audience BC4) and name only live
    * automations (a deleted one is refused like a missing one — fix-broadcast-missing-automation
-   * B-08), every file usable — else `422 broadcast_incomplete` with `errors[]`; answers the copy of
-   * its conditions.
+   * B-08) and existing custom properties (a gone one → `conditions_invalid`, AU-D30), every file
+   * usable — else `422 broadcast_incomplete` with `errors[]`; answers the copy of its conditions.
    */
   private async requireCompleteDraft({
     scope,
@@ -810,18 +811,19 @@ export class BroadcastService {
         reason: 'conditions_invalid',
         messageKey: 'errors:broadcastProblems.conditions_invalid',
       });
-    } else if (
-      !(await this.areConditionAutomationsLive({
+    } else {
+      const problem = await this.conditionReferenceProblem({
         organizationId: locked.organization_id,
         channelAccountId: locked.channel_account_id,
         conditions,
-      }))
-    ) {
-      items.push({
-        field: 'conditions',
-        reason: 'automation_deleted',
-        messageKey: 'errors:broadcastProblems.automation_deleted',
       });
+      if (problem !== null) {
+        items.push({
+          field: 'conditions',
+          reason: problem,
+          messageKey: `errors:broadcastProblems.${problem}`,
+        });
+      }
     }
     if (items.length > 0 || conditions === null) {
       throw new UnprocessableEntityError('errors:broadcastIncomplete')
@@ -916,12 +918,14 @@ export class BroadcastService {
   }
 
   /**
-   * Whether every automation the conditions name is a live (not deleted) automation of the account —
-   * Send's check (fix-broadcast-missing-automation B-08). A draft may keep a deleted one (its runs
-   * stay, BC12); the send refuses it, so no audience is built against an automation that can be
-   * purged before the build.
+   * Send's reference check: `automation_deleted` when an automation the conditions name is not a
+   * live (not deleted) automation of the account (fix-broadcast-missing-automation B-08 — a draft
+   * may keep a deleted one, its runs stay, BC12; the send refuses it, so no audience is built
+   * against an automation that can be purged before the build); else `conditions_invalid` when a
+   * custom property they name is gone (feat-audience AU-D30 — the tree no longer resolves); else
+   * `null`.
    */
-  private async areConditionAutomationsLive({
+  private async conditionReferenceProblem({
     organizationId,
     channelAccountId,
     conditions,
@@ -929,15 +933,17 @@ export class BroadcastService {
     organizationId: number;
     channelAccountId: number;
     conditions: SegmentConditions;
-  }): Promise<boolean> {
-    const { missingAutomationPublicIds } = await this.conditionService.resolveConditionReferences({
-      organizationId,
-      channelAccountId,
-      conditions,
-      field: null,
-      liveOnly: true,
-    });
-    return missingAutomationPublicIds.length === 0;
+  }): Promise<'automation_deleted' | 'conditions_invalid' | null> {
+    const { missingAutomationPublicIds, missingPropertyPublicIds } =
+      await this.conditionService.resolveConditionReferences({
+        organizationId,
+        channelAccountId,
+        conditions,
+        field: null,
+        liveOnly: true,
+      });
+    if (missingAutomationPublicIds.length > 0) return 'automation_deleted';
+    return missingPropertyPublicIds.length > 0 ? 'conditions_invalid' : null;
   }
 
   /** The acting user's internal id, or `null` for an API key. */

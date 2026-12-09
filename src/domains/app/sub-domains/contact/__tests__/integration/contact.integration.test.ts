@@ -59,6 +59,11 @@ import {
 } from '@/domains/app/sub-domains/instagram-conversation/__tests__/factories/instagram-conversation.factory.js';
 import { captureLogLines } from '@/domains/app/__tests__/e2e/instagram-retention-erasure.helper.js';
 import { createInstagramContactProfileReadTaskHandler } from '@/domains/app/sub-domains/instagram-webhook/workers/instagram-contact-profile-read.processor.js';
+import {
+  insertContactProperty,
+  insertContactPropertyValue,
+  readValuesOfContact,
+} from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 
 /**
  * Routes 18–23 of the contacts (routes-final § 3.A, ROUTE R10; launch R8) over HTTP: the list of one
@@ -1332,6 +1337,136 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       });
     });
 
+    describe('custom properties — properties on the list and the property condition (feat-audience CT15, § 1.B.10, R7)', () => {
+      const conditionsQuery = (tree: unknown): string =>
+        `conditions=${encodeURIComponent(JSON.stringify(tree))}`;
+
+      it('carries each contact her set values by key — {} for none — and filters by a property condition of each type', async () => {
+        const property = async (
+          key: string,
+          propertyType: 'text' | 'number' | 'yes_no' | 'date' | 'one_of',
+          createdAt: Date,
+        ) =>
+          insertContactProperty({
+            organizationId: team.organization.id,
+            channelAccountId: account.channel_account_id,
+            key,
+            label: key,
+            propertyType,
+            createdAt,
+          });
+        const color = await property('color', 'text', day(5));
+        const size = await property('shoe_size', 'number', day(4));
+        const vip = await property('vip', 'yes_no', day(3));
+        const birthday = await property('birthday', 'date', day(2));
+        const plan = await property('plan', 'one_of', day(1));
+        const avery = await contactOfTeam({ username: 'avery' });
+        const blake = await contactOfTeam({ username: 'blake' });
+        const casey = await contactOfTeam({ username: 'casey' });
+        const set = (
+          contactId: number,
+          entries: Array<[typeof color, string | number | boolean]>,
+        ) =>
+          Promise.all(
+            entries.map(([target, value]) =>
+              insertContactPropertyValue({
+                organizationId: team.organization.id,
+                contactId,
+                property: target,
+                value,
+              }),
+            ),
+          );
+        await set(avery.id, [
+          [color, 'Red'],
+          [size, 42.5],
+          [vip, true],
+          [birthday, '1994-05-17'],
+          [plan, 'gold'],
+        ]);
+        await set(blake.id, [
+          [size, 38],
+          [vip, false],
+        ]);
+
+        const listed = bodyOf(await list({ query: 'limit=100' })).data;
+        const propertiesOf = Object.fromEntries(
+          listed.map((contact) => [contact.id, contact.properties]),
+        );
+        expect(propertiesOf[avery.public_id]).toEqual({
+          color: 'Red',
+          shoe_size: 42.5,
+          vip: true,
+          birthday: '1994-05-17',
+          plan: 'gold',
+        });
+        expect(propertiesOf[blake.public_id]).toEqual({ shoe_size: 38, vip: false });
+        expect(propertiesOf[casey.public_id]).toEqual({});
+
+        const only = (property: typeof color, condition: Record<string, unknown>) => ({
+          op: 'and',
+          items: [{ field: 'property', property_id: property.public_id, ...condition }],
+        });
+        const sorted = (ids: string[]) => [...ids].sort();
+        expect(
+          await listedIds(conditionsQuery(only(color, { operator: 'contains', value: 'RE' }))),
+        ).toEqual([avery.public_id]);
+        expect(
+          sorted(await listedIds(conditionsQuery(only(size, { operator: 'at_least', value: 38 })))),
+        ).toEqual(sorted([avery.public_id, blake.public_id]));
+        expect(
+          sorted(await listedIds(conditionsQuery(only(vip, { operator: 'is_not_set' })))),
+        ).toEqual([casey.public_id]);
+        expect(
+          await listedIds(
+            conditionsQuery(
+              only(birthday, { operator: 'between', from: '1990-01-01', to: '1999-12-31' }),
+            ),
+          ),
+        ).toEqual([avery.public_id]);
+        expect(
+          sorted(
+            await listedIds(
+              conditionsQuery(only(plan, { operator: 'is_none_of', values: ['gold'] })),
+            ),
+          ),
+        ).toEqual(sorted([blake.public_id, casey.public_id]));
+      });
+
+      it("refuses a property of another account, an operator its type does not take and an unknown option with 400 at the condition's key", async () => {
+        const otherAccount = await insertInstagramAccount({ organizationId: team.organization.id });
+        const foreign = await insertContactProperty({
+          organizationId: team.organization.id,
+          channelAccountId: otherAccount.channel_account_id,
+        });
+        const plan = await insertContactProperty({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          propertyType: 'one_of',
+        });
+        for (const [condition, field] of [
+          [
+            { property_id: foreign.public_id, operator: 'is_set' },
+            'querystring.conditions.items.0.property_id',
+          ],
+          [
+            { property_id: plan.public_id, operator: 'contains', value: 'gold' },
+            'querystring.conditions.items.0.operator',
+          ],
+          [
+            { property_id: plan.public_id, operator: 'is_any_of', values: ['platinum'] },
+            'querystring.conditions.items.0.values.0',
+          ],
+        ] as const) {
+          const response = await list({
+            query: conditionsQuery({ op: 'and', items: [{ field: 'property', ...condition }] }),
+          });
+          expect(response.statusCode, response.body).toBe(400);
+          expect(errorOf(response).errors?.map((item) => item.field)).toEqual([field]);
+        }
+      });
+    });
+
     describe('400 on a bad query (2.9)', () => {
       it.each([
         ['limit=0', 'limit'],
@@ -1460,6 +1595,27 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
         },
       ]);
       expect(JSON.stringify(audit)).not.toContain('jordan');
+    });
+
+    it('deletes her custom property values with the erase (feat-audience CT12, CP12)', async () => {
+      const contact = await contactOfTeam();
+      const vip = await insertContactProperty({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        propertyType: 'yes_no',
+      });
+      await insertContactPropertyValue({
+        organizationId: team.organization.id,
+        contactId: contact.id,
+        property: vip,
+        value: true,
+      });
+
+      expect((await erase({ contactPublicId: contact.public_id })).statusCode).toBe(204);
+
+      expect(
+        await readValuesOfContact({ organizationId: team.organization.id, contactId: contact.id }),
+      ).toEqual([]);
     });
 
     it('lets an Admin erase too', async () => {
@@ -1719,6 +1875,37 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       expect(bodyOf(await list()).data[0]).not.toHaveProperty('counts');
     });
 
+    it('carries her custom property values by key on the detail, {} for none (feat-audience CT15)', async () => {
+      const contact = await contactOfTeam();
+      const bare = await contactOfTeam();
+      const size = await insertContactProperty({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+        key: 'shoe_size',
+        propertyType: 'number',
+      });
+      await insertContactPropertyValue({
+        organizationId: team.organization.id,
+        contactId: contact.id,
+        property: size,
+        value: 41,
+      });
+
+      const opened = await injectAuthenticated(app, {
+        method: 'GET',
+        url: contactPath(contact.public_id),
+        token: team.viewerToken,
+      });
+      expect(opened.statusCode).toBe(200);
+      expect(dataOf(opened).properties).toEqual({ shoe_size: 41 });
+      const openedBare = await injectAuthenticated(app, {
+        method: 'GET',
+        url: contactPath(bare.public_id),
+        token: team.viewerToken,
+      });
+      expect(dataOf(openedBare).properties).toEqual({});
+    });
+
     it("answers 404 contact_not_found for another organization's or an erased contact", async () => {
       const otherTeam = await createInstagramTeam();
       const otherAccount = await insertInstagramAccount({
@@ -1841,6 +2028,180 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       ]);
       expect((await erase({ contactPublicId: contact.public_id })).statusCode).toBe(204);
       expect(await tagEvents()).toEqual([]);
+    });
+
+    describe('properties (feat-audience CT16, CP6, CTC15)', () => {
+      /** One property of the team's account. */
+      function propertyOfTeam(
+        key: string,
+        propertyType: 'text' | 'number' | 'yes_no' | 'date' | 'one_of',
+      ) {
+        return insertContactProperty({
+          organizationId: team.organization.id,
+          channelAccountId: account.channel_account_id,
+          key,
+          label: key,
+          propertyType,
+        });
+      }
+
+      it('sets a value of every type, clears with null, answers them on the detail and audits the field name only', async () => {
+        await propertyOfTeam('color', 'text');
+        await propertyOfTeam('shoe_size', 'number');
+        await propertyOfTeam('vip', 'yes_no');
+        await propertyOfTeam('birthday', 'date');
+        await propertyOfTeam('plan', 'one_of');
+        const contact = await contactOfTeam();
+
+        const saved = await update({
+          contactPublicId: contact.public_id,
+          payload: {
+            properties: {
+              color: '  Red  ',
+              shoe_size: 42.25,
+              vip: true,
+              birthday: '1994-05-17',
+              plan: 'gold',
+            },
+          },
+        });
+        expect(saved.statusCode, saved.body).toBe(200);
+        expect(dataOf(saved).properties).toEqual({
+          color: 'Red',
+          shoe_size: 42.25,
+          vip: true,
+          birthday: '1994-05-17',
+          plan: 'gold',
+        });
+        // A value change bumps her updated_at, so expected_updated_at guards the values too.
+        expect(new Date(String(dataOf(saved).updated_at)).getTime()).toBeGreaterThan(
+          contact.updated_at.getTime(),
+        );
+
+        const cleared = await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { color: null, plan: null, vip: false } },
+        });
+        expect(cleared.statusCode, cleared.body).toBe(200);
+        expect(dataOf(cleared).properties).toEqual({
+          shoe_size: 42.25,
+          vip: false,
+          birthday: '1994-05-17',
+        });
+
+        const audit = await readStagedAuditRows({
+          organizationPublicId: team.organization.public_id,
+          action: 'app.contact.update',
+        });
+        expect(audit).toHaveLength(2);
+        expect(audit[0]?.metadata).toMatchObject({ changed_fields: ['properties'] });
+        expect(JSON.stringify(audit)).not.toContain('1994-05-17');
+      });
+
+      it('changes nothing when every value sent is the stored one', async () => {
+        await propertyOfTeam('shoe_size', 'number');
+        const contact = await contactOfTeam();
+        await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { shoe_size: 40 } },
+        });
+        const repeat = await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { shoe_size: 40 } },
+        });
+        expect(repeat.statusCode).toBe(200);
+        const audit = await readStagedAuditRows({
+          organizationPublicId: team.organization.public_id,
+          action: 'app.contact.update',
+        });
+        expect(audit).toHaveLength(1);
+      });
+
+      it('refuses a key her account does not have with 422 contact_property_not_found, naming each key', async () => {
+        const otherAccount = await insertInstagramAccount({ organizationId: team.organization.id });
+        await insertContactProperty({
+          organizationId: team.organization.id,
+          channelAccountId: otherAccount.channel_account_id,
+          key: 'elsewhere',
+        });
+        await propertyOfTeam('shoe_size', 'number');
+        const contact = await contactOfTeam();
+
+        const response = await update({
+          contactPublicId: contact.public_id,
+          payload: { properties: { shoe_size: 40, elsewhere: 'x', nope: 1 } },
+        });
+
+        expect(response.statusCode).toBe(422);
+        expect(errorOf(response).reason).toBe('contact_property_not_found');
+        expect(
+          errorOf(response)
+            .errors?.map((item) => item.field)
+            .sort(),
+        ).toEqual(['body.properties.elsewhere', 'body.properties.nope']);
+        expect(
+          await readValuesOfContact({
+            organizationId: team.organization.id,
+            contactId: contact.id,
+          }),
+        ).toEqual([]);
+      });
+
+      it('refuses every value that does not fit its definition with 422 contact_property_value_invalid, writing none', async () => {
+        await propertyOfTeam('color', 'text');
+        await propertyOfTeam('shoe_size', 'number');
+        await propertyOfTeam('vip', 'yes_no');
+        await propertyOfTeam('birthday', 'date');
+        await propertyOfTeam('plan', 'one_of');
+        const contact = await contactOfTeam();
+
+        const response = await update({
+          contactPublicId: contact.public_id,
+          payload: {
+            properties: {
+              color: 'x'.repeat(501),
+              shoe_size: 1.23456,
+              vip: 'yes',
+              birthday: '2026-02-30',
+              plan: 'platinum',
+            },
+          },
+        });
+
+        expect(response.statusCode).toBe(422);
+        expect(errorOf(response).reason).toBe('contact_property_value_invalid');
+        expect(
+          errorOf(response)
+            .errors?.map((item) => item.field)
+            .sort(),
+        ).toEqual([
+          'body.properties.birthday',
+          'body.properties.color',
+          'body.properties.plan',
+          'body.properties.shoe_size',
+          'body.properties.vip',
+        ]);
+        expect(
+          await readValuesOfContact({
+            organizationId: team.organization.id,
+            contactId: contact.id,
+          }),
+        ).toEqual([]);
+      });
+
+      it('refuses an empty properties object and more than 20 keys with 400', async () => {
+        const contact = await contactOfTeam();
+        const tooMany = Object.fromEntries(
+          Array.from({ length: 21 }, (_, index) => [`field_${index}`, 1]),
+        );
+        for (const properties of [{}, tooMany]) {
+          const response = await update({
+            contactPublicId: contact.public_id,
+            payload: { properties },
+          });
+          expect(response.statusCode).toBe(400);
+        }
+      });
     });
 
     it('refuses a 51st tag with 422 contact_tag_limit', async () => {

@@ -9,20 +9,22 @@ import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadca
 import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 
 /**
- * The automations a sent broadcast's copy of the conditions names, resolved for its audience — or,
- * when one no longer resolves, the broadcast cancelled and its people told
- * (fix-broadcast-missing-automation B-08).
+ * The automations and custom properties a sent broadcast's copy of the conditions names, resolved
+ * for its audience — or, when one no longer resolves, the broadcast cancelled and its people told
+ * (fix-broadcast-missing-automation B-08; a custom property, feat-audience AU-D30).
  *
  * @remarks
  * - **Algorithm:** the conditions' references resolved against the account by the one condition
  *   service (`resolveConditionReferences`, feat-audience BS2 — automations, deleted ones included:
- *   their runs stay, BC12). Every id resolved → the references, for the audience SQL. One missing
- *   (purged after its deletion, between the send and this read) → `cancelForAudienceProblem`
- *   (`scheduled` · `sending` · `waiting_for_chats` → `cancelled` · `automation_gone`) and, only when
- *   this call moved the row, one
- *   `broadcast.stopped` notice (`automation_problem` kind: the automation editors, in-app and email,
- *   plus whoever made it), keyed `broadcast-stopped:<brc_…>`; answers `null` — build, match and
- *   count nothing.
+ *   their runs stay, BC12; custom properties, CP8). Every id resolved → the references, for the
+ *   audience SQL. One automation missing (purged after its deletion, between the send and this
+ *   read) → `cancelForAudienceProblem` (`scheduled` · `sending` · `waiting_for_chats` → `cancelled`
+ *   · `automation_gone`); else one custom property missing (deleted since the send, AU-D30) → the
+ *   same cancel · `audience_invalid` (the tree no longer resolves; no reason of its own). Only when
+ *   this call moved the row, one `broadcast.stopped` notice (`automation_problem` kind: the
+ *   automation editors, in-app and email, plus whoever made it), keyed `broadcast-stopped:<brc_…>`,
+ *   its copy naming what went (`broadcastStopped` / `broadcastStoppedPropertyGone`); answers `null`
+ *   — build, match and count nothing.
  * - **Failure modes:** a read or cancel error propagates and rolls the caller's unit back (its job
  *   or event retries; the guarded cancel keeps the retry once). The notice runs in a savepoint
  *   (`withSavepoint`): a failed notice is logged (`app.broadcast.stopped_notice_failed`) and never
@@ -57,7 +59,7 @@ export async function resolveBroadcastAutomationsOrCancel({
   /** The copy of the conditions, already re-read strictly (`readStoredConditions`). */
   conditions: SegmentConditions;
 }): Promise<ConditionReferences | null> {
-  const { references, missingAutomationPublicIds: missing } =
+  const { references, missingAutomationPublicIds, missingPropertyPublicIds } =
     await conditionService.resolveConditionReferences({
       databaseHandle,
       organizationId,
@@ -65,31 +67,43 @@ export async function resolveBroadcastAutomationsOrCancel({
       conditions,
       field: null,
     });
-  if (missing.length === 0) return references;
+  if (missingAutomationPublicIds.length === 0 && missingPropertyPublicIds.length === 0) {
+    return references;
+  }
+  // A gone automation keeps its own reason; a gone custom property is a tree that no longer
+  // resolves (feat-audience AU-D30).
+  const isAutomationGone = missingAutomationPublicIds.length > 0;
+  const reason = isAutomationGone ? 'automation_gone' : 'audience_invalid';
   const cancelled = await new BroadcastRepository(databaseHandle).cancelForAudienceProblem({
     organizationId,
     broadcastId,
-    reason: 'automation_gone',
+    reason,
   });
   if (cancelled === null) return null;
   logger.warn(
     {
       organizationPublicId: cancelled.organizationPublicId,
       broadcastPublicId: cancelled.broadcastPublicId,
-      missingAutomationPublicIds: missing,
+      missingAutomationPublicIds,
+      missingPropertyPublicIds,
     },
-    'app.broadcast.cancelled_automation_gone',
+    isAutomationGone
+      ? 'app.broadcast.cancelled_automation_gone'
+      : 'app.broadcast.cancelled_property_gone',
   );
   try {
     await withSavepoint(() =>
       notifyOrganizationKind({
         scope,
         type: 'broadcast.stopped',
-        copy: { key: 'broadcastStopped', values: { broadcastName: cancelled.name } },
+        copy: {
+          key: isAutomationGone ? 'broadcastStopped' : 'broadcastStoppedPropertyGone',
+          values: { broadcastName: cancelled.name },
+        },
         dedupeKey: `broadcast-stopped:${cancelled.broadcastPublicId}`,
         actionPath: `/broadcasts/${cancelled.broadcastPublicId}`,
         subjectUserId: cancelled.createdByUserId,
-        data: { reason: 'automation_gone', broadcast_id: cancelled.broadcastPublicId },
+        data: { reason, broadcast_id: cancelled.broadcastPublicId },
       }),
     );
   } catch (error) {
@@ -117,8 +131,9 @@ export async function resolveBroadcastAutomationsOrCancel({
  * - **Side effects:** the broadcast's status, `cancelled_at` and `cancel_reason`, in the caller's
  *   unit; one warning log (`app.broadcast.cancelled_audience_invalid`) when this call moved it.
  * - **Notes:** no notice is sent — the owner sees the reason on the broadcast (feat-audience WC-1);
- *   a gone automation keeps {@link resolveBroadcastAutomationsOrCancel}'s `automation_gone` and its
- *   notice. Answers whether this call cancelled it.
+ *   a gone automation (`automation_gone`) or custom property (`audience_invalid`, AU-D30) is
+ *   {@link resolveBroadcastAutomationsOrCancel}'s, with its notice. Answers whether this call
+ *   cancelled it.
  */
 export async function cancelBroadcastForInvalidAudience({
   databaseHandle,

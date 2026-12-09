@@ -75,8 +75,41 @@ export interface ContactOutput {
    * `null` when she is in no automation (feat-audience CT8, AU-A4).
    */
   current_automation: { id: string; name: string } | null;
+  /**
+   * Her custom property values (feat-audience CT15, AU-D19): only the set ones, keyed by the
+   * property's `key`, each as stored — a text, a number, a boolean, a `YYYY-MM-DD` date or a one-of
+   * option's `value`; `{}` when none is set.
+   */
+  properties: Record<string, ContactPropertyValueOutput>;
   created_at: string;
   updated_at: string;
+}
+
+/** One custom property value as the Contact shows it (feat-audience CT15). */
+export type ContactPropertyValueOutput = string | number | boolean;
+
+/**
+ * The contact's custom property values (feat-audience CTC15, CT15, CT16) — the property service
+ * (`contact/contact-property/`), wired by the app container, so the contact folder never imports it.
+ */
+export interface ContactPropertyValuesPort {
+  /** Every set value of the given contacts, by contact id then property key; a contact with none is absent. */
+  listValuesForContacts(input: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, Readonly<Record<string, ContactPropertyValueOutput>>>>;
+  /**
+   * Writes and clears her values in the caller's unit (`null` clears): `422
+   * contact_property_not_found` for a key her account does not have, `422
+   * contact_property_value_invalid` for a value its definition refuses; answers the keys changed.
+   */
+  setContactValues(input: {
+    organizationId: number;
+    channelAccountId: number;
+    contactId: number;
+    values: Readonly<Record<string, unknown>>;
+    updatedByUserId: number | null;
+  }): Promise<{ changedKeys: string[] }>;
 }
 
 /** The Contact detail object (routes 19, 20): the Contact plus the owner-only fields (CT13). */
@@ -677,6 +710,8 @@ export interface ContactUpdateInput {
   addTags: readonly string[];
   removeTags: readonly string[];
   isAutomationsPaused: boolean | undefined;
+  /** `<key>` → the value as sent, `null` clears (feat-audience CT16); absent = unchanged. */
+  properties?: Readonly<Record<string, unknown>> | undefined;
   expectedUpdatedAt: Date | undefined;
 }
 

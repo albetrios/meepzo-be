@@ -772,6 +772,14 @@ const contactProperties = {
     nullable: true,
     properties: { id: { type: 'string' }, name: { type: 'string' } },
   },
+  // Her custom property values by key, only the set ones — a text, number, boolean, YYYY-MM-DD
+  // date or one-of option value (feat-audience CT15).
+  properties: {
+    type: 'object',
+    additionalProperties: {
+      oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+    },
+  },
   created_at: { type: 'string', format: 'date-time' },
   updated_at: { type: 'string', format: 'date-time' },
 };
@@ -816,6 +824,7 @@ export const contactExample = {
   last_broadcast_at: null,
   is_chat_open: true,
   current_automation: { id: 'aut_m4q8x2k9p7r3n1v5a1b2c', name: 'Price reply' },
+  properties: { shoe_size: 42, vip: true, plan: 'gold', birthday: '1994-05-17' },
   created_at: '2026-11-21T09:00:00.000Z',
   updated_at: '2026-11-21T09:06:30.000Z',
 };
@@ -1932,6 +1941,43 @@ export const savedReplyExample = {
   last_used_at: '2026-11-27T09:15:00.000Z',
   created_at: '2026-11-20T10:00:00.000Z',
   updated_at: '2026-11-24T10:00:00.000Z',
+};
+
+// ── Contact property (feat-audience routes-final § 1.B.6) ──
+// Mirrors serializeContactProperty key for key.
+export const contactPropertySchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    channel_account_id: { type: 'string' },
+    key: { type: 'string' },
+    label: { type: 'string' },
+    type: { type: 'string', enum: ['text', 'number', 'yes_no', 'date', 'one_of'] },
+    options: {
+      type: 'array',
+      nullable: true,
+      items: {
+        type: 'object',
+        properties: { value: { type: 'string' }, label: { type: 'string' } },
+      },
+    },
+    created_at: { type: 'string', format: 'date-time' },
+    updated_at: { type: 'string', format: 'date-time' },
+  },
+};
+
+export const contactPropertyExample = {
+  id: 'cprop_t3m8q1x6k2r9w4n7v5a1b',
+  channel_account_id: 'cha_k7x9m2pqr4w8n1v3a1b2c',
+  key: 'plan',
+  label: 'Plan',
+  type: 'one_of',
+  options: [
+    { value: 'gold', label: 'Gold' },
+    { value: 'silver', label: 'Silver' },
+  ],
+  created_at: '2026-12-09T10:00:00.000Z',
+  updated_at: '2026-12-09T10:00:00.000Z',
 };
 
 // Mirrors serializeSegmentAudienceCount (route 82, BC14; feat-audience BS5 — skipped_in_automation,

@@ -23,6 +23,17 @@ import {
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import {
+  type ContactPropertyFixtureRow,
+  insertContactProperty,
+  insertContactPropertyValue,
+} from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
+import {
+  PRINCIPAL_SCOPE,
+  withAppDatabaseContext,
+} from '@/infrastructure/database/contexts/database-context.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
 import { createTestUser } from '@/tests/factories/user.factory.js';
 import { getOperatorDatabase, operatorQuery } from '@/tests/helpers/operator-database.js';
@@ -79,9 +90,14 @@ function only(condition: SegmentCondition): SegmentConditions {
  * and the flat `tags` + `tags_match` and `followers_min` / `followers_max` select what their
  * conditions select. `followed_by_account` (R8) selects the contacts the account follows or not —
  * a never-read contact matches neither — and its flat twin `is_followed_by_account` the same set.
+ * `property` (R7) selects by her value of one custom property with every operator of every type —
+ * each negative includes the contacts with no value — and throws on a property that did not
+ * resolve; the usage read finds the live segments and the broadcasts that are not done or
+ * cancelled naming a property, and the option values they list.
  */
 describe('broadcast-segment condition builders (database)', () => {
   let organizationId: number;
+  let organizationPublicId: string;
   let channelAccountId: number;
   let automationPublicId: string;
   let automationId: number;
@@ -93,6 +109,7 @@ describe('broadcast-segment condition builders (database)', () => {
     await cleanupDatabase();
     const organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
     organizationId = organization.id;
+    organizationPublicId = organization.public_id;
     const account = await insertInstagramAccount({ organizationId });
     channelAccountId = account.channel_account_id;
     const automation = await insertAutomation({ organizationId, instagramAccountId: account.id });
@@ -525,5 +542,270 @@ describe('broadcast-segment condition builders (database)', () => {
     } as unknown as SegmentConditions;
 
     expect(() => buildConditionTreeSql({ conditions: unknown, references })).toThrow('zodiac');
+  });
+
+  describe('property (feat-audience § 1.B.10, § 2.B.3 row 21, R7)', () => {
+    const properties: Record<
+      'color' | 'size' | 'vip' | 'birthday' | 'plan',
+      ContactPropertyFixtureRow
+    > = {} as never;
+    /** `YYYY-MM-DD` ten days ago (UTC, as the database's `current_date`). */
+    const tenDaysAgo = new Date(Date.now() - 10 * MILLISECONDS_PER_DAY).toISOString().slice(0, 10);
+
+    beforeEach(async () => {
+      for (const [key, propertyType] of [
+        ['color', 'text'],
+        ['size', 'number'],
+        ['vip', 'yes_no'],
+        ['birthday', 'date'],
+        ['plan', 'one_of'],
+      ] as const) {
+        properties[key] = await insertContactProperty({
+          organizationId,
+          channelAccountId,
+          key,
+          label: key,
+          propertyType,
+        });
+      }
+      // Avery, blake and river hold values; gray holds none.
+      const values: Array<[string, keyof typeof properties, string | number | boolean]> = [
+        ['avery', 'color', 'Red Wine'],
+        ['avery', 'size', 42],
+        ['avery', 'vip', true],
+        ['avery', 'birthday', tenDaysAgo],
+        ['avery', 'plan', 'gold'],
+        ['blake', 'color', 'blue'],
+        ['blake', 'size', 38.5],
+        ['blake', 'vip', false],
+        ['blake', 'birthday', '1994-05-17'],
+        ['blake', 'plan', 'silver'],
+        ['river', 'color', 'Redwood'],
+        ['river', 'size', 0],
+        ['river', 'birthday', '2000-01-01'],
+        ['river', 'plan', 'bronze'],
+      ];
+      for (const [name, key, value] of values) {
+        await insertContactPropertyValue({
+          organizationId,
+          contactId: ids[name] ?? 0,
+          property: properties[key],
+          value,
+        });
+      }
+      references = {
+        ...references,
+        properties: new Map(
+          Object.values(properties).map((property) => [
+            property.public_id,
+            {
+              id: property.id,
+              propertyType: property.property_type,
+              optionValues: (property.options ?? []).map((option) => option.value),
+            },
+          ]),
+        ),
+      };
+    });
+
+    /** The contacts one `property` condition on `key` selects. */
+    function selectByProperty(
+      key: keyof typeof properties,
+      condition: Record<string, unknown>,
+    ): Promise<string[]> {
+      return select(
+        buildConditionTreeSql({
+          conditions: only({
+            field: 'property',
+            property_id: properties[key].public_id,
+            ...condition,
+          } as unknown as SegmentCondition),
+          references,
+        }),
+      );
+    }
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['is (exact, trimmed)', { operator: 'is', value: '  Red Wine ' }, ['avery']],
+      ['is (case counts)', { operator: 'is', value: 'red wine' }, []],
+      [
+        'is_not (with no value)',
+        { operator: 'is_not', value: 'Red Wine' },
+        ['blake', 'gray', 'river'],
+      ],
+      ['contains (any case)', { operator: 'contains', value: 'RED' }, ['avery', 'river']],
+      ['contains (a wildcard is a character)', { operator: 'contains', value: '%' }, []],
+      ['is_set', { operator: 'is_set' }, ['avery', 'blake', 'river']],
+      ['is_not_set', { operator: 'is_not_set' }, ['gray']],
+    ])('text %s', async (_label, condition, expected) => {
+      expect(await selectByProperty('color', condition)).toEqual(expected);
+    });
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['equals', { operator: 'equals', value: 42 }, ['avery']],
+      [
+        'not_equals (with no value)',
+        { operator: 'not_equals', value: 42 },
+        ['blake', 'gray', 'river'],
+      ],
+      ['greater_than', { operator: 'greater_than', value: 38.5 }, ['avery']],
+      ['at_least', { operator: 'at_least', value: 38.5 }, ['avery', 'blake']],
+      ['less_than', { operator: 'less_than', value: 38.5 }, ['river']],
+      ['at_most', { operator: 'at_most', value: 38.5 }, ['blake', 'river']],
+      ['between (inclusive)', { operator: 'between', min: 0, max: 38.5 }, ['blake', 'river']],
+      ['is_set', { operator: 'is_set' }, ['avery', 'blake', 'river']],
+      ['is_not_set', { operator: 'is_not_set' }, ['gray']],
+    ])('number %s', async (_label, condition, expected) => {
+      expect(await selectByProperty('size', condition)).toEqual(expected);
+    });
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['is true', { operator: 'is', value: true }, ['avery']],
+      ['is false', { operator: 'is', value: false }, ['blake']],
+      ['is_set', { operator: 'is_set' }, ['avery', 'blake']],
+      ['is_not_set', { operator: 'is_not_set' }, ['gray', 'river']],
+    ])('yes_no %s', async (_label, condition, expected) => {
+      expect(await selectByProperty('vip', condition)).toEqual(expected);
+    });
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['on', { operator: 'on', value: '1994-05-17' }, ['blake']],
+      ['before', { operator: 'before', value: '2000-01-01' }, ['blake']],
+      ['after', { operator: 'after', value: '2000-01-01' }, ['avery']],
+      [
+        'between (inclusive)',
+        { operator: 'between', from: '1994-05-17', to: '2000-01-01' },
+        ['blake', 'river'],
+      ],
+      ['within_last_days', { operator: 'within_last_days', days: 30 }, ['avery']],
+      ['within_last_days (shorter)', { operator: 'within_last_days', days: 5 }, []],
+      ['is_not_set', { operator: 'is_not_set' }, ['gray']],
+    ])('date %s', async (_label, condition, expected) => {
+      expect(await selectByProperty('birthday', condition)).toEqual(expected);
+    });
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['is_any_of', { operator: 'is_any_of', values: ['gold', 'silver'] }, ['avery', 'blake']],
+      [
+        'is_none_of (with no value)',
+        { operator: 'is_none_of', values: ['gold'] },
+        ['blake', 'gray', 'river'],
+      ],
+      ['is_set', { operator: 'is_set' }, ['avery', 'blake', 'river']],
+    ])('one_of %s', async (_label, condition, expected) => {
+      expect(await selectByProperty('plan', condition)).toEqual(expected);
+    });
+
+    it('throws on a property that did not resolve instead of reading it as no value', () => {
+      expect(() =>
+        buildConditionTreeSql({
+          conditions: only({
+            field: 'property',
+            property_id: generatePublicId('contactProperty'),
+            operator: 'is_not_set',
+          } as SegmentCondition),
+          references,
+        }),
+      ).toThrow('did not resolve');
+    });
+
+    describe('the usage read (CP8, CP9, AU-A16, AU-A17)', () => {
+      /** A tree naming the plan property with `is_any_of` of `values`. */
+      const naming = (values: string[]) =>
+        JSON.stringify({
+          op: 'and',
+          items: [
+            {
+              field: 'property',
+              property_id: properties.plan.public_id,
+              operator: 'is_any_of',
+              values,
+            },
+          ],
+        });
+
+      function usage() {
+        return withAppDatabaseContext({
+          scope: PRINCIPAL_SCOPE.VERIFIED({ organizationPublicId }),
+          callback: (databaseHandle) =>
+            new BroadcastSegmentConditionService().findPropertyUsage({
+              databaseHandle,
+              organizationId,
+              channelAccountId,
+              contactPropertyPublicId: properties.plan.public_id,
+            }),
+        });
+      }
+
+      async function insertSegment({
+        conditions,
+        accountId = channelAccountId,
+        deletedAt = null,
+      }: {
+        conditions: string;
+        accountId?: number;
+        deletedAt?: Date | null;
+      }) {
+        await operatorQuery`
+          INSERT INTO app.segments (public_id, organization_id, channel_account_id, name, conditions, deleted_at)
+          VALUES (${generatePublicId('segment')}, ${organizationId}, ${accountId}, 'Named',
+            ${conditions}::jsonb, ${deletedAt})`;
+      }
+
+      async function insertBroadcast({
+        conditions,
+        status,
+      }: {
+        conditions: string;
+        status: 'draft' | 'scheduled' | 'sending' | 'waiting_for_chats' | 'done' | 'cancelled';
+      }) {
+        const scheduledAt =
+          status === 'scheduled' ? new Date(Date.now() + MILLISECONDS_PER_DAY) : null;
+        const cancelledAt = status === 'cancelled' ? new Date() : null;
+        await operatorQuery`
+          INSERT INTO app.broadcasts
+            (public_id, organization_id, channel_account_id, name, status, mode, scheduled_at,
+             conditions, messages, cancelled_at, cancel_reason)
+          VALUES (${generatePublicId('broadcast')}, ${organizationId}, ${channelAccountId}, 'Drop',
+            ${status}, ${status === 'scheduled' ? 'scheduled' : 'now'}, ${scheduledAt},
+            ${conditions}::jsonb, ${JSON.stringify([{ kind: 'text', wait_minutes: 0, text: 'Hi' }])}::jsonb,
+            ${cancelledAt}, ${cancelledAt === null ? null : 'owner'})`;
+      }
+
+      it('answers not named when nothing live names it: a deleted segment, a done or cancelled broadcast, another account', async () => {
+        const otherAccount = await insertInstagramAccount({ organizationId });
+        await insertSegment({ conditions: naming(['gold']), deletedAt: new Date() });
+        await insertSegment({
+          conditions: naming(['gold']),
+          accountId: otherAccount.channel_account_id,
+        });
+        await insertBroadcast({ conditions: naming(['gold']), status: 'done' });
+        await insertBroadcast({ conditions: naming(['gold']), status: 'cancelled' });
+        // A live segment naming another property.
+        await insertSegment({
+          conditions: JSON.stringify({
+            op: 'and',
+            items: [
+              { field: 'property', property_id: properties.size.public_id, operator: 'is_set' },
+            ],
+          }),
+        });
+        expect(await usage()).toEqual({ isNamed: false, namedOptionValues: [] });
+      });
+
+      it('finds a live segment and every broadcast that is not done or cancelled, with the option values they list', async () => {
+        await insertSegment({ conditions: naming(['gold']) });
+        expect(await usage()).toEqual({ isNamed: true, namedOptionValues: ['gold'] });
+        for (const status of ['draft', 'scheduled', 'sending', 'waiting_for_chats'] as const) {
+          await insertBroadcast({
+            conditions: naming([status === 'draft' ? 'silver' : 'gold']),
+            status,
+          });
+        }
+        const found = await usage();
+        expect(found.isNamed).toBe(true);
+        expect([...found.namedOptionValues].sort()).toEqual(['gold', 'silver']);
+      });
+    });
   });
 });

@@ -51,7 +51,7 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 ## Key invariants
 
 - The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
-  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; twenty
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; twenty-one
   fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
   `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
   `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
@@ -62,14 +62,21 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
   `max`, both inclusive, `min` not above `max`; an unknown follower count never matches — the twin
   of `followers_min` / `followers_max`, R5) and `followed_by_account` (the account follows her —
   `contacts.is_followed_by_account`; a never-read contact matches neither value — the twin of
-  `is_followed_by_account`, R8); the `tags` field's `match` is also the contact list's
+  `is_followed_by_account`, R8) and `property` (one of the account's custom properties by an operator of its
+  type — a primary-key probe of `app.contact_property_values`; every negative includes contacts with no value;
+  only inside a tree, no flat twin — feat-audience § 1.B.10, R7); the `tags` field's `match` is also the contact list's
   `tags_match` (default `all`); `assignee` is never a field (it
   depends on who is looking, AU-D8); snake_case keys; strict (an unknown field or key is a `400`).
   A stored tree is re-read with the same schema before any SQL: one that no longer reads is never
   read as "no condition" (BS4). A tree with `has_unread` built without the `inbox` port throws (a
   wiring error).
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is
-  the account's — deleted ones included — else `400` on `conditions`. Instagram media ids are kept as
+  the account's — deleted ones included — else `400` on `conditions`. Every property it names
+  (`cprop_…`) is the account's, and its operator and values fit the property's type, else `400` at
+  `conditions.items.<i>….<key>` (feat-audience R7); a save takes `FOR SHARE` on the properties it
+  names, so a property's delete or option removal sees the saved segment and answers `409
+  contact_property_in_use` (`findPropertyUsage`, which also reads the broadcasts that are not done
+  or cancelled). Instagram media ids are kept as
   given: they are matched only against the account's own contacts' comment logs (P309).
 - Always left out of an audience: opted out, paused (`automations_off_at`), deleted, and anyone who
   got a broadcast in the last 24 hours. "Can receive now" adds her open chat — her last direct

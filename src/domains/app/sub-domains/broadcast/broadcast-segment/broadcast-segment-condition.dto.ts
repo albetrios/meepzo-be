@@ -20,6 +20,9 @@ import {
   SEGMENT_LOOKBACK_MAX_DAYS,
   SEGMENT_LOOKBACK_MAX_HOURS,
   SEGMENT_MESSAGE_NUMBER_MAX,
+  SEGMENT_PROPERTY_OPERATORS,
+  SEGMENT_PROPERTY_VALUES_MAX_COUNT,
+  SEGMENT_PROPERTY_WITHIN_LAST_DAYS_MAX,
   SEGMENT_TAG_MATCHES,
   SEGMENT_TAG_VALUES_MAX_COUNT,
 } from './broadcast-segment-condition.constants.js';
@@ -203,6 +206,31 @@ const followersConditionSchema = z
   });
 
 /**
+ * `property`: one of the account's custom properties (`cprop_…`) by an operator and its value keys
+ * (feat-audience § 1.B.10, § 2.B.3 row 21, R7): `value` (a text, number, boolean or `YYYY-MM-DD`
+ * date), `values` (1–50 option values), `min` / `max` (a number `between`), `from` / `to` (a date
+ * `between`) or `days` (`within_last_days`, 1–3,650). Only the shape is checked here — the
+ * property's type is known only after the reference lookup, so the condition service checks that
+ * the operator and the keys fit it (a `400`).
+ */
+const propertyConditionSchema = z
+  .object({
+    field: z.literal('property'),
+    property_id: z
+      .string()
+      .regex(publicIdPatternFor('contactProperty'), 'errors:validation.invalidPublicId'),
+    operator: z.enum(SEGMENT_PROPERTY_OPERATORS),
+    value: z.union([z.string(), z.number(), z.boolean()]).optional(),
+    values: z.array(z.string()).min(1).max(SEGMENT_PROPERTY_VALUES_MAX_COUNT).optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    days: z.number().int().min(1).max(SEGMENT_PROPERTY_WITHIN_LAST_DAYS_MAX).optional(),
+  })
+  .strict();
+
+/**
  * One condition of the tree — one of the fields of {@link SEGMENT_CONDITION_FIELDS} (BC12,
  * feat-audience § 2.B.3). Every member is strict: an unknown key is a `400`, and an unknown field
  * matches no member (BS4).
@@ -237,6 +265,7 @@ export const segmentConditionSchema = z.discriminatedUnion('field', [
   // profile was never read matches neither — the twin of the list's `is_followed_by_account`
   // (feat-audience § 2.B.3 row 20, R8).
   flagConditionSchema('followed_by_account'),
+  propertyConditionSchema,
 ]);
 
 /** A second-level group: conditions only — a group inside it would be a third level (BC12). */
@@ -273,8 +302,8 @@ const conditionTreeSchema = z
  * The audience conditions (BC12, feat-audience BS3) — ONE schema for segments, broadcasts' one-off
  * conditions and the contact list's `conditions`: a group `{ op: 'and' | 'or', items }` whose items
  * are conditions or groups of conditions — at most 2 levels and at most 20 conditions in all. Keys
- * are snake_case; ids inside are public ids (`aut_…`) or Instagram media ids, checked to be the
- * account's by the condition service (a `400`). Stored trees are re-read with it (BS4).
+ * are snake_case; ids inside are public ids (`aut_…`, `cprop_…`) or Instagram media ids, checked to
+ * be the account's by the condition service (a `400`). Stored trees are re-read with it (BS4).
  */
 export const segmentConditionsSchema = conditionTreeSchema.meta({
   description: `A group { op: and | or, items } of conditions and groups of conditions — at most 2 levels and ${SEGMENT_CONDITIONS_MAX_COUNT} conditions in all.`,
@@ -301,3 +330,6 @@ export type SegmentCondition = z.infer<typeof segmentConditionSchema>;
 
 /** A parsed second-level group of the tree. */
 export type SegmentConditionGroup = z.infer<typeof innerGroupSchema>;
+
+/** A parsed `property` condition (feat-audience R7). */
+export type SegmentPropertyCondition = Extract<SegmentCondition, { field: 'property' }>;

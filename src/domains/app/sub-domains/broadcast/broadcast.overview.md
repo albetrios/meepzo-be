@@ -89,6 +89,14 @@ end hook reaches "when her chat opens" — never one the check mints (the princi
 policy). The segment SQL never reads a missing
 automation as id `0`: `automationIdOf` throws.
 
+A custom property named in the conditions takes the same path (feat-audience AU-D30). Its delete is
+refused while a live segment or an unfinished broadcast names it (CP8), so only a race reaches a
+gone one. Route 75 then refuses the send with an `errors[]` item `conditions` ·
+`conditions_invalid`. After the send, `resolveBroadcastAutomationsOrCancel` cancels the broadcast
+`cancelled` · `audience_invalid` and sends the same `broadcast.stopped` notice, whose copy
+(`broadcastStoppedPropertyGone`) names a deleted custom property. A gone automation keeps
+`automation_gone` when both are gone. The background segment count counts nothing.
+
 The broadcast's copy of the conditions is re-read strictly before any SQL (feat-audience BS4, BCC2,
 WC-1, WC-8): route 75 refuses a draft whose stored tree no longer reads (`422`, an `errors[]` item
 `conditions` · `conditions_invalid`); the audience piece cancels a `sending` broadcast whose copy no

@@ -93,6 +93,8 @@ import type {
   ContactPageOutput,
   ContactPauseStep,
   ContactProfileInput,
+  ContactPropertyValueOutput,
+  ContactPropertyValuesPort,
   ContactConversationSummaryReader,
   ContactRunEventReader,
   ContactSendState,
@@ -177,6 +179,12 @@ export interface ContactServicePorts {
    * reader's count of the stored messages sent to her, wired by the app container (AU-A9).
    */
   messagesSentCounter?: ContactMessagesSentCounter;
+  /**
+   * Her custom property values (feat-audience CTC15, CT15, CT16): the list's and the detail's
+   * `properties` and the PATCH's writes — the property service, wired by the app container. Without
+   * it every contact shows `properties: {}` and a PATCH `properties` is a wiring error.
+   */
+  propertyValues?: ContactPropertyValuesPort;
 }
 
 /**
@@ -401,7 +409,8 @@ export class ContactService {
    * CT1–CT3): the flat filters by their twin conditions (an unknown `automation_id` or
    * `first_automation_id` → an empty page) AND the `conditions` tree, no audience exclusions; then
    * the repository list with `q` and the sort and order resolved (default
-   * `last_message_received_at`, newest first; `username` A→Z). `assignee=me` (feat-audience CT4)
+   * `last_message_received_at`, newest first; `username` A→Z), and the page's set custom property
+   * values in one more query (feat-audience CT15). `assignee=me` (feat-audience CT4)
    * resolves the caller's active membership through the membership resolver port — an API key or a
    * caller without one gets an empty page. Failure modes: `404 team_organization_required` on a
    * personal organization; `400` at `querystring.conditions…` (not JSON, a tree error, another
@@ -446,10 +455,16 @@ export class ContactService {
             channelAccountId,
           },
         });
+        const propertyValues = await this.readPropertyValues({
+          organizationId: organization.id,
+          contactIds: page.items.map((row) => row.id),
+        });
         const now = new Date();
         return {
           ...page,
-          items: page.items.map((row) => serializeContact({ contact: row, now })),
+          items: page.items.map((row) =>
+            serializeContact({ contact: row, now, properties: propertyValues.get(row.id) }),
+          ),
         };
       },
     });
@@ -461,7 +476,7 @@ export class ContactService {
    * @remarks
    * Algorithm: one unit of work — the team check, the detail read (her first automation's name and
    * open-run count in the same statement), her engagement counts (`readEngagementCounts`), the
-   * pausing user's public id. Failure modes:
+   * pausing user's public id, her set custom property values (feat-audience CT15). Failure modes:
    * `404 contact_not_found`, `404 team_organization_required`. Side effects: none.
    */
   async getContact({ scope, contactPublicId }: ContactDeleteInput): Promise<ContactDetailOutput> {
@@ -793,8 +808,8 @@ export class ContactService {
   }
 
   /**
-   * The owner's change of one contact (route 20, CT5, D46, D71): note, tags, pause — in one commit
-   * with its tag counts, tag events and pause steps.
+   * The owner's change of one contact (route 20, CT5, D46, D71, feat-audience CT16): note, tags,
+   * pause, custom property values — in one commit with its tag counts, tag events and pause steps.
    *
    * @remarks
    * Algorithm: one unit of work — the team check (`422`); the live contact locked `FOR NO KEY
@@ -802,10 +817,14 @@ export class ContactService {
    * record_changed`; the tags removed then added (a held tag is not added twice, an absent one not
    * removed), more than 50 → `422 contact_tag_limit`; the note; the pause — on: `automations_off_at`
    * now and the user, then each pause step with `contact_excluded`; off: both cleared, nothing
-   * restarted. A change writes the row once, moves the tag counts (S7) and hands one event per tag
-   * change to the tag-event port (3.B, `source` `owner`). A body that changes nothing writes
-   * nothing. Failure modes: as listed; a step that throws rolls everything back. Side effects: the
-   * contact, the counts, the steps' and the port's writes.
+   * restarted; `properties` through the property port (feat-audience CT16 — her account's
+   * properties locked `FOR SHARE`, `422 contact_property_not_found` for an unknown key, then `422
+   * contact_property_value_invalid` for a value its definition refuses, `null` clears; a changed
+   * value names `properties` in the changed fields). A change writes the row once, moves the tag
+   * counts (S7) and hands one event per tag change to the tag-event port (3.B, `source` `owner`). A
+   * body that changes nothing writes nothing. Failure modes: as listed; a step that throws rolls
+   * everything back. Side effects: the contact, the counts, the values, the steps' and the port's
+   * writes.
    */
   async updateContact({
     caller,
@@ -873,6 +892,9 @@ export class ContactService {
           pauseChange = 'resume';
         }
         if (pauseChange !== null) changedFields.push('is_automations_paused');
+        if (await this.writePropertyValues({ caller, contact, values: input.properties })) {
+          changedFields.push('properties');
+        }
         if (changedFields.length > 0) {
           await this.contactRepository.updateOwnerFields({
             organizationId,
@@ -1573,6 +1595,7 @@ export class ContactService {
       pausedBy === null
         ? new Map<number, string>()
         : await this.organizationService.resolveUserPublicIdsByInternalIds([pausedBy]);
+    const propertyValues = await this.readPropertyValues({ organizationId, contactIds: [row.id] });
     return serializeContactDetail({
       contact: {
         ...row,
@@ -1587,7 +1610,58 @@ export class ContactService {
       automations_paused_by_user_public_id:
         pausedBy === null ? null : (userPublicIds.get(pausedBy) ?? null),
       now: new Date(),
+      properties: propertyValues.get(row.id),
     });
+  }
+
+  /**
+   * The contacts' set custom property values through the property port (feat-audience CT15) — one
+   * query for the whole page; an empty map without contacts or without the port (a unit test).
+   */
+  private async readPropertyValues({
+    organizationId,
+    contactIds,
+  }: {
+    organizationId: number;
+    contactIds: readonly number[];
+  }): Promise<ReadonlyMap<number, Readonly<Record<string, ContactPropertyValueOutput>>>> {
+    if (contactIds.length === 0 || this.ports.propertyValues === undefined) return new Map();
+    return this.ports.propertyValues.listValuesForContacts({ organizationId, contactIds });
+  }
+
+  /**
+   * Route 20's `properties` (feat-audience CT16) through the property port, in the caller's unit:
+   * `true` when a value changed; nothing is read when none was sent.
+   */
+  private async writePropertyValues({
+    caller,
+    contact,
+    values,
+  }: {
+    caller: ContactCaller;
+    /** The live contact, locked by the caller. */
+    contact: ContactRow;
+    values: ContactUpdateInput['properties'];
+  }): Promise<boolean> {
+    if (values === undefined) return false;
+    const { changedKeys } = await this.requirePropertyValues().setContactValues({
+      organizationId: contact.organization_id,
+      channelAccountId: contact.channel_account_id,
+      contactId: contact.id,
+      values,
+      updatedByUserId: await this.organizationService.resolveUserInternalIdByPublicId(
+        caller.userPublicId,
+      ),
+    });
+    return changedKeys.length > 0;
+  }
+
+  /** The property port for a PATCH `properties` (feat-audience CT16); a missing port is a wiring error. */
+  private requirePropertyValues(): ContactPropertyValuesPort {
+    if (this.ports.propertyValues === undefined) {
+      throw new Error('contact: the property values port is not wired');
+    }
+    return this.ports.propertyValues;
   }
 
   /**

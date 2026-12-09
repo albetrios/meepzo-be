@@ -8,6 +8,7 @@ import {
   CONDITIONS_MAX_CHARACTERS,
   SEGMENT_CAME_IN_VIA_VALUES,
   SEGMENT_CONDITION_FIELDS,
+  SEGMENT_CONDITIONS_MAX_COUNT,
   SEGMENT_TAG_VALUES_MAX_COUNT,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
 import {
@@ -16,13 +17,16 @@ import {
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 
 const AUTOMATION_ID = publicIdPlaceholderFor('automation');
+const PROPERTY_ID = publicIdPlaceholderFor('contactProperty');
 const CAME_IN_VIA = SEGMENT_CAME_IN_VIA_VALUES[0] ?? 'comment';
 
 /**
- * One valid condition of every field R1, R2, R3, R5 and R8 build (feat-audience § 2.B.3, BS3): the
- * eight segment fields, the seven twins of the contact list's flat filters, the automation state
- * `ran`, `in_automation` (R2), `has_unread` and `window_open` (R3), `followers` (R5) — a range,
- * either end alone, and the two ends equal — and `followed_by_account` (R8).
+ * One valid condition of every field R1, R2, R3, R5, R8 and R7 build (feat-audience § 2.B.3, BS3):
+ * the eight segment fields, the seven twins of the contact list's flat filters, the automation
+ * state `ran`, `in_automation` (R2), `has_unread` and `window_open` (R3), `followers` (R5) — a
+ * range, either end alone, and the two ends equal — `followed_by_account` (R8) and `property` (R7)
+ * in each of its shapes: no value, `value` as text / number / boolean / date, `values`, `min` and
+ * `max`, `from` and `to`, `days`.
  */
 const EVERY_FIELD = [
   { field: 'tags', match: 'any', values: ['vip'] },
@@ -58,6 +62,21 @@ const EVERY_FIELD = [
   { field: 'followers', min: 250, max: 250 },
   { field: 'followed_by_account', value: true },
   { field: 'followed_by_account', value: false },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'is_set' },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'contains', value: 'red' },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'at_least', value: 42.5 },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'is', value: true },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'before', value: '2026-12-09' },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'is_none_of', values: ['gold'] },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'between', min: 1, max: 10 },
+  {
+    field: 'property',
+    property_id: PROPERTY_ID,
+    operator: 'between',
+    from: '2026-01-01',
+    to: '2026-12-31',
+  },
+  { field: 'property', property_id: PROPERTY_ID, operator: 'within_last_days', days: 30 },
   { field: 'tags', match: 'all', values: ['vip', 'giveaway'] },
   { field: 'tags', match: 'none', values: ['vip'] },
 ] as const;
@@ -107,13 +126,14 @@ function treeWithJsonLength(length: number): unknown {
 
 /**
  * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2, BSC6;
- * AU-A9–AU-A12): every R1, R2, R3, R5 and R8 field's shape, strict fields and keys, `assignee` never
- * a field (AU-D8), two levels at most, 20 conditions in all, the 4,000-character cap on a write
- * body, the `first_seen` order and the `followers` range (R5).
+ * AU-A9–AU-A12): every R1, R2, R3, R5, R8 and R7 field's shape, strict fields and keys, `assignee`
+ * never a field (AU-D8), two levels at most, 20 conditions in all, the 4,000-character cap on a
+ * write body, the `first_seen` order, the `followers` range (R5), and the `property` shape (R7 —
+ * its fit to the property's type is the condition service's check).
  */
 describe('broadcast-segment condition schema', () => {
-  it('names the twenty fields R1, R2, R3, R5 and R8 build', () => {
-    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(20);
+  it('names the twenty-one fields R1, R2, R3, R5, R8 and R7 build', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(21);
     expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
       new Set(SEGMENT_CONDITION_FIELDS),
     );
@@ -128,12 +148,20 @@ describe('broadcast-segment condition schema', () => {
     },
   );
 
-  it('accepts every field together in one write body', () => {
+  // Twenty-one fields, twenty conditions in all (BS3): every field fits a write body beside nineteen
+  // others — the first twenty fields in one body, the last twenty in another.
+  it('accepts every field in a write body of twenty, the cap', () => {
     const onePerField = [
       ...new Map(EVERY_FIELD.map((condition) => [condition.field, condition])).values(),
     ];
     expect(onePerField).toHaveLength(SEGMENT_CONDITION_FIELDS.length);
-    expect(segmentConditionsBodySchema.safeParse(tree(onePerField)).success).toBe(true);
+    for (const body of [
+      onePerField.slice(0, SEGMENT_CONDITIONS_MAX_COUNT),
+      onePerField.slice(-SEGMENT_CONDITIONS_MAX_COUNT),
+    ]) {
+      expect(body).toHaveLength(SEGMENT_CONDITIONS_MAX_COUNT);
+      expect(segmentConditionsBodySchema.safeParse(tree(body)).success).toBe(true);
+    }
   });
 
   it.each([
@@ -213,6 +241,43 @@ describe('broadcast-segment condition schema', () => {
       'a followed_by_account value of null',
       { field: 'followed_by_account', value: null },
       'items.0',
+    ],
+    [
+      'a malformed property id',
+      { field: 'property', property_id: 'cprop_1', operator: 'is_set' },
+      'items.0.property_id',
+    ],
+    [
+      "another entity's id as the property",
+      { field: 'property', property_id: AUTOMATION_ID, operator: 'is_set' },
+      'items.0.property_id',
+    ],
+    // An unknown operator is a wrong value of an enum: zod reports it on the condition itself.
+    [
+      'an unknown property operator',
+      { field: 'property', property_id: PROPERTY_ID, operator: 'starts_with', value: 'a' },
+      'items.0',
+    ],
+    ['a property without its operator', { field: 'property', property_id: PROPERTY_ID }, 'items.0'],
+    [
+      'an unknown key on property',
+      { field: 'property', property_id: PROPERTY_ID, operator: 'is_set', key: 'size' },
+      'items.0',
+    ],
+    [
+      'an empty values list',
+      { field: 'property', property_id: PROPERTY_ID, operator: 'is_any_of', values: [] },
+      'items.0.values',
+    ],
+    [
+      'days past ten years',
+      { field: 'property', property_id: PROPERTY_ID, operator: 'within_last_days', days: 3651 },
+      'items.0.days',
+    ],
+    [
+      'zero days',
+      { field: 'property', property_id: PROPERTY_ID, operator: 'within_last_days', days: 0 },
+      'items.0.days',
     ],
   ])('refuses %s', (_label, condition, path) => {
     expect(refusal(tree([condition])).map((issue) => issue.path)).toContain(path);

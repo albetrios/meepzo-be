@@ -13,32 +13,55 @@ import type {
   ContactInboxAssignee,
   ContactInboxConditionPort,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type {
+  ContactPropertyUsage,
+  ContactPropertyUsageReader,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.types.js';
+import { readContactPropertyValue } from '@/domains/app/sub-domains/contact/contact-property/contact-property.validator.js';
 import {
+  SEGMENT_PROPERTY_CONTAINS_MAX_LENGTH,
+  SEGMENT_PROPERTY_OPERATORS_BY_TYPE,
+  type SegmentPropertyOperator,
+} from './broadcast-segment-condition.constants.js';
+import {
+  type SegmentConditionGroup,
   type SegmentConditions,
+  type SegmentPropertyCondition,
   segmentConditionsSchema,
 } from './broadcast-segment-condition.dto.js';
 import {
   type AudienceWhere,
   BroadcastSegmentConditionRepository,
   type ConditionReferences,
+  type SegmentPropertyReference,
+  type SegmentPropertyReferences,
   buildContactFilterWhere,
   buildSegmentAudienceCondition,
   contactFilterTwinConditions,
   segmentAutomationPublicIds,
+  segmentPropertyPublicIds,
   selectNobodyWhere,
 } from './broadcast-segment-condition.repository.js';
 
 /**
  * What {@link BroadcastSegmentConditionService.resolveConditionReferences} answers: the references
- * the account holds, and the automation ids it does not (empty when every one resolved).
+ * the account holds, and the automation and custom property ids it does not (empty when every one
+ * resolved).
  *
  * @remarks
  * Notes: a caller that named a request field never sees a missing id — it was refused with a `400`.
+ * A stored tree with either list non-empty is invalid (feat-audience AU-D30): the send refuses it,
+ * the audience build cancels the broadcast, the background count counts nothing.
  */
 export interface ConditionReferenceResolution {
   references: ConditionReferences;
   /** The `aut_…` the tree names that the account does not hold (or, with `liveOnly`, deleted ones). */
   missingAutomationPublicIds: readonly string[];
+  /**
+   * The `cprop_…` the tree names that the account does not hold, or whose condition no longer fits
+   * the property (feat-audience R7) — empty when every one resolved and fits.
+   */
+  missingPropertyPublicIds: readonly string[];
 }
 
 /** `400` at `field` — an automation the conditions name is not this account's (BC12, BS6). */
@@ -47,6 +70,240 @@ function foreignAutomationError(field: string): ValidationError {
     field,
     messageKey: 'errors:validation.segmentConditionsForeignId',
   });
+}
+
+/** The value keys a `property` condition may carry (feat-audience § 1.B.10). */
+const PROPERTY_VALUE_KEYS = ['value', 'values', 'min', 'max', 'from', 'to', 'days'] as const;
+
+/** One of {@link PROPERTY_VALUE_KEYS}. */
+type PropertyValueKey = (typeof PROPERTY_VALUE_KEYS)[number];
+
+/** The value keys one operator takes on one type (feat-audience § 1.B.10): exactly these. */
+function propertyValueKeysOf({
+  propertyType,
+  operator,
+}: {
+  propertyType: SegmentPropertyReference['propertyType'];
+  operator: SegmentPropertyOperator;
+}): readonly PropertyValueKey[] {
+  switch (operator) {
+    case 'is_set':
+    case 'is_not_set':
+      return [];
+    case 'between':
+      return propertyType === 'number' ? ['min', 'max'] : ['from', 'to'];
+    case 'within_last_days':
+      return ['days'];
+    case 'is_any_of':
+    case 'is_none_of':
+      return ['values'];
+    default:
+      return ['value'];
+  }
+}
+
+/** One problem of one `property` condition: the property it names and the `errors[]` item. */
+interface PropertyConditionIssue {
+  propertyPublicId: string;
+  item: ValidationErrorItem;
+}
+
+/** The checks of one value key — the item when the value does not fit, else `undefined`. */
+function propertyValueIssue({
+  property,
+  condition,
+  key,
+  path,
+}: {
+  property: SegmentPropertyReference;
+  condition: SegmentPropertyCondition;
+  key: PropertyValueKey;
+  path: string;
+}): ValidationErrorItem | undefined {
+  const field = `${path}.${key}`;
+  if (key === 'days') return undefined;
+  if (key === 'values') {
+    const values = condition.values ?? [];
+    const unknown = values.findIndex((value) => !property.optionValues.includes(value));
+    if (unknown >= 0) {
+      return {
+        field: `${field}.${unknown}`,
+        messageKey: 'errors:validation.contactPropertyValueOption',
+      };
+    }
+    return new Set(values).size === values.length
+      ? undefined
+      : { field, messageKey: 'errors:validation.eachValueOnce' };
+  }
+  if (condition.operator === 'contains') {
+    const text = typeof condition.value === 'string' ? condition.value.trim() : '';
+    const characters = Array.from(text).length;
+    return characters >= 1 && characters <= SEGMENT_PROPERTY_CONTAINS_MAX_LENGTH
+      ? undefined
+      : {
+          field,
+          messageKey: 'errors:validation.contactPropertyValueText',
+          messageParams: { max: SEGMENT_PROPERTY_CONTAINS_MAX_LENGTH },
+        };
+  }
+  const reading = readContactPropertyValue({
+    propertyType: property.propertyType,
+    // `one_of` reads `values` above, so no option list is needed here.
+    options: null,
+    value: condition[key],
+  });
+  if (reading.isValid) return undefined;
+  return {
+    field,
+    messageKey: reading.messageKey,
+    ...(reading.messageParams === undefined ? {} : { messageParams: reading.messageParams }),
+  };
+}
+
+/** A `between`'s start above its end → the item at the start key, else `undefined`. */
+function propertyRangeIssue({
+  condition,
+  path,
+}: {
+  condition: SegmentPropertyCondition;
+  path: string;
+}): ValidationErrorItem | undefined {
+  const isNumberUnordered =
+    condition.min !== undefined && condition.max !== undefined && condition.min > condition.max;
+  const isDateUnordered =
+    condition.from !== undefined && condition.to !== undefined && condition.from > condition.to;
+  if (!(isNumberUnordered || isDateUnordered)) return undefined;
+  return {
+    field: `${path}.${isNumberUnordered ? 'min' : 'from'}`,
+    messageKey: 'errors:validation.rangeStartBeforeEnd',
+  };
+}
+
+/**
+ * The problems of one `property` condition against the account's properties (feat-audience
+ * § 1.B.10): a property the account does not hold (`conditionsForeignProperty`), an operator its
+ * type does not take or a value key the operator does not (`conditionsPropertyOperator`), then each
+ * value against the property's definition — the contact `PATCH`'s value check (CP6); `contains` 1–100
+ * characters; an option value not among the options; a `between` whose start is past its end.
+ */
+function propertyConditionIssues({
+  condition,
+  properties,
+  path,
+}: {
+  condition: SegmentPropertyCondition;
+  properties: SegmentPropertyReferences;
+  path: string;
+}): ValidationErrorItem[] {
+  const property = properties.get(condition.property_id);
+  if (property === undefined) {
+    return [
+      { field: `${path}.property_id`, messageKey: 'errors:validation.conditionsForeignProperty' },
+    ];
+  }
+  const operators: readonly SegmentPropertyOperator[] =
+    SEGMENT_PROPERTY_OPERATORS_BY_TYPE[property.propertyType];
+  if (!operators.includes(condition.operator)) {
+    return [
+      { field: `${path}.operator`, messageKey: 'errors:validation.conditionsPropertyOperator' },
+    ];
+  }
+  const keys = propertyValueKeysOf({
+    propertyType: property.propertyType,
+    operator: condition.operator,
+  });
+  const keyIssues: ValidationErrorItem[] = PROPERTY_VALUE_KEYS.filter(
+    (key) => keys.includes(key) !== (condition[key] !== undefined),
+  ).map((key) => ({
+    field: `${path}.${key}`,
+    messageKey: 'errors:validation.conditionsPropertyOperator',
+  }));
+  if (keyIssues.length > 0) return keyIssues;
+  const valueIssues = keys
+    .map((key) => propertyValueIssue({ property, condition, key, path }))
+    .filter((issue) => issue !== undefined);
+  if (valueIssues.length > 0) return valueIssues;
+  const rangeIssue = propertyRangeIssue({ condition, path });
+  return rangeIssue === undefined ? [] : [rangeIssue];
+}
+
+/**
+ * Every `property` condition's problems in a tree (feat-audience R7), each item at
+ * `<field>.items.<i>[.items.<j>].<key>` — empty when every property resolves and every condition
+ * fits its type.
+ */
+function treePropertyIssues({
+  conditions,
+  properties,
+  field,
+}: {
+  conditions: SegmentConditions;
+  properties: SegmentPropertyReferences;
+  field: string;
+}): PropertyConditionIssue[] {
+  const issues: PropertyConditionIssue[] = [];
+  const visit = ({
+    group,
+    path,
+  }: {
+    group: SegmentConditions | SegmentConditionGroup;
+    path: string;
+  }): void => {
+    group.items.forEach((item, index) => {
+      const itemPath = `${path}.items.${index}`;
+      if (!('field' in item)) {
+        visit({ group: item, path: itemPath });
+        return;
+      }
+      if (item.field !== 'property') return;
+      for (const issue of propertyConditionIssues({
+        condition: item,
+        properties,
+        path: itemPath,
+      })) {
+        issues.push({ propertyPublicId: item.property_id, item: issue });
+      }
+    });
+  };
+  visit({ group: conditions, path: field });
+  return issues;
+}
+
+/** `400` with every `property` problem of a request tree (feat-audience R7). */
+function propertyIssuesError(issues: readonly PropertyConditionIssue[]): ValidationError {
+  return new ValidationError(
+    DEFAULT_INVALID_INPUT_ERROR_KEY,
+    undefined,
+    undefined,
+    issues.map((issue) => issue.item),
+  );
+}
+
+/**
+ * The option values a stored tree's `property` conditions name for one property (CP9) — the raw
+ * JSON walked as stored, so a tree that no longer parses is still read.
+ */
+function collectNamedOptionValues({
+  node,
+  contactPropertyPublicId,
+  into,
+}: {
+  node: unknown;
+  contactPropertyPublicId: string;
+  into: Set<string>;
+}): void {
+  if (typeof node !== 'object' || node === null) return;
+  const record = node as Record<string, unknown>;
+  if (Array.isArray(record.items)) {
+    for (const item of record.items)
+      collectNamedOptionValues({ node: item, contactPropertyPublicId, into });
+    return;
+  }
+  if (record.field !== 'property' || record.property_id !== contactPropertyPublicId) return;
+  if (!Array.isArray(record.values)) return;
+  for (const value of record.values) {
+    if (typeof value === 'string') into.add(value);
+  }
 }
 
 /**
@@ -96,20 +353,24 @@ function parseJsonText(text: string): { value: unknown } | undefined {
  * @remarks
  * - **Algorithm:** a tree is parsed strictly ({@link segmentConditionsSchema}: an unknown field or
  *   key, a third level, a 21st condition → `400`); a stored tree is re-read with the same schema
- *   (BS4); every reference it names (`aut_…`) is resolved for the account in one lookup (BS6); the
+ *   (BS4); every reference it names (`aut_…`, `cprop_…`) is resolved for the account (BS6); the
  *   SQL comes from the condition repository's builders, whose field switch throws on an unknown
  *   field (AU-A2).
  * - **Failure modes:** `400` (`ValidationError`) on a request's malformed JSON
  *   (`errors:validation.conditionsNotJson`), a schema error at `<field>.<path>`, or a foreign
  *   automation (`errors:validation.segmentConditionsForeignId`); a stored tree that no longer reads
  *   answers `null` / not readable — the caller refuses, cancels or fails (2.B.10).
- * - **Side effects:** none — reads `app.automations` only.
+ * - **Side effects:** none but a write's share locks on the properties it names — reads
+ *   `app.automations`, `app.contact_properties`, and for a property's usage `app.segments` and
+ *   `app.broadcasts`.
  * - **Notes:** holds no state but its ports — the `inbox` port builds `has_unread` and the list's
  *   `assignee` (feat-audience AU-A9; a tree or filter that needs it throws without it, a wiring
  *   error); the app container builds one with it and hands it to the segment, broadcast and
  *   recipient services and, as {@link ContactAudienceFilterPort}, to the contact service (AU-A1).
  */
-export class BroadcastSegmentConditionService implements ContactAudienceFilterPort {
+export class BroadcastSegmentConditionService
+  implements ContactAudienceFilterPort, ContactPropertyUsageReader
+{
   /** Takes the ports (the app container wires `inbox`); none in a unit test that needs no inbox. */
   constructor(private readonly ports: BroadcastSegmentConditionPorts = {}) {}
 
@@ -152,13 +413,21 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
 
   /**
    * The references a tree names, resolved for the account (BS6): its automations (deleted ones
-   * too — their runs stay; with `liveOnly`, live ones only — the send's check).
+   * too — their runs stay; with `liveOnly`, live ones only — the send's check) and its custom
+   * properties (feat-audience R7).
    *
    * @remarks
-   * Algorithm: one lookup of every `aut_…` the tree names. Failure modes: with a `field`, one the
-   * account does not hold → `400` at that field (`errors:validation.segmentConditionsForeignId`);
-   * without one (a stored tree), it is answered in `missingAutomationPublicIds`. Side effects: none.
-   * Notes: `databaseHandle` is a worker's open unit; omitted inside a request-scoped context.
+   * Algorithm: one lookup of every `aut_…` the tree names, one of every `cprop_…` — with a `field`
+   * (a tree a write saves) the property rows locked `FOR SHARE`, so the save serializes with the
+   * property's delete and option change (CP8, CP9) — then each `property` condition checked against
+   * its property's type (§ 1.B.10). Failure modes: with a `field`, an automation the account does
+   * not hold → `400` at that field (`errors:validation.segmentConditionsForeignId`); a property it
+   * does not hold, an operator or a value key its type does not take, or a value its definition
+   * refuses → `400` at `<field>.items.<i>….<key>` (`conditionsForeignProperty`,
+   * `conditionsPropertyOperator`, the value's message). Without one (a stored tree), they are
+   * answered in `missingAutomationPublicIds` / `missingPropertyPublicIds`. Side effects: the share
+   * locks, in the caller's unit. Notes: `databaseHandle` is a worker's open unit; omitted inside a
+   * request-scoped context.
    */
   async resolveConditionReferences({
     databaseHandle,
@@ -176,10 +445,9 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
     field: string | null;
     liveOnly?: boolean;
   }): Promise<ConditionReferenceResolution> {
+    const repository = new BroadcastSegmentConditionRepository(databaseHandle);
     const publicIds = segmentAutomationPublicIds(conditions);
-    const automationIds = await new BroadcastSegmentConditionRepository(
-      databaseHandle,
-    ).findAccountAutomationIds({
+    const automationIds = await repository.findAccountAutomationIds({
       organizationId,
       channelAccountId,
       automationPublicIds: publicIds,
@@ -189,7 +457,60 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
     if (field !== null && missingAutomationPublicIds.length > 0) {
       throw foreignAutomationError(field);
     }
-    return { references: { automationIds }, missingAutomationPublicIds };
+    const propertyPublicIds = segmentPropertyPublicIds(conditions);
+    // A tree naming no property reads nothing more.
+    const properties: SegmentPropertyReferences =
+      propertyPublicIds.length === 0
+        ? new Map()
+        : await repository.findAccountProperties({
+            organizationId,
+            channelAccountId,
+            propertyPublicIds,
+            lockForShare: field !== null,
+          });
+    const propertyIssues =
+      propertyPublicIds.length === 0
+        ? []
+        : treePropertyIssues({ conditions, properties, field: field ?? 'conditions' });
+    if (field !== null && propertyIssues.length > 0) throw propertyIssuesError(propertyIssues);
+    return {
+      references: { automationIds, properties },
+      missingAutomationPublicIds,
+      missingPropertyPublicIds: [...new Set(propertyIssues.map((issue) => issue.propertyPublicId))],
+    };
+  }
+
+  /**
+   * Where one custom property is named (the {@link ContactPropertyUsageReader}, feat-audience CP8,
+   * CP9, AU-A16, AU-A17): whether a live saved segment or a broadcast that is not done or cancelled
+   * names it in its conditions, and the option values those trees' `is_any_of` / `is_none_of` list.
+   *
+   * @remarks
+   * Algorithm: the account's stored trees naming the property (`jsonb_path_exists` on its id), then
+   * each walked as stored for the option values. Failure modes: database errors propagate to the
+   * caller's unit. Side effects: none — reads `app.segments` and `app.broadcasts`. Notes: the
+   * property's delete and option change call it after locking the property `FOR UPDATE`; a tree
+   * saved meanwhile took `FOR SHARE` on it ({@link resolveConditionReferences}), so it is seen.
+   */
+  async findPropertyUsage({
+    databaseHandle,
+    organizationId,
+    channelAccountId,
+    contactPropertyPublicId,
+  }: {
+    databaseHandle?: RequestScopedPostgresDatabase | undefined;
+    organizationId: number;
+    channelAccountId: number;
+    contactPropertyPublicId: string;
+  }): Promise<ContactPropertyUsage> {
+    const trees = await new BroadcastSegmentConditionRepository(
+      databaseHandle,
+    ).findConditionsNamingProperty({ organizationId, channelAccountId, contactPropertyPublicId });
+    const namedOptionValues = new Set<string>();
+    for (const tree of trees) {
+      collectNamedOptionValues({ node: tree, contactPropertyPublicId, into: namedOptionValues });
+    }
+    return { isNamed: trees.length > 0, namedOptionValues: [...namedOptionValues] };
   }
 
   /**
@@ -227,14 +548,18 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
    *
    * @remarks
    * - **Algorithm:** `conditions` parsed (request) or re-read (stored); the tree's and the twins'
-   *   automations resolved in one lookup; `assignee` resolved — `me` is `callerMembershipId` (the
-   *   contact service resolved it), `null` selects nobody (CT4); the twins AND `assignee` AND the
-   *   tree built by {@link buildContactFilterWhere} with the `inbox` port.
+   *   automations resolved in one lookup, the tree's custom properties in another (feat-audience
+   *   R7, no lock — the list only reads) and each `property` condition checked against its type;
+   *   `assignee` resolved — `me` is `callerMembershipId` (the contact service resolved it), `null`
+   *   selects nobody (CT4); the twins AND `assignee` AND the tree built by
+   *   {@link buildContactFilterWhere} with the `inbox` port.
    * - **Failure modes:** with a `field` (a request): not JSON or a schema error → `400` at
    *   `<field>.conditions…`; a tree automation the account does not hold → `400` at
-   *   `<field>.conditions`; a flat `automation_id` / `first_automation_id` it does not hold → an
-   *   empty selection (today's rule). With `field` `null` (a stored bulk filter): any of these →
-   *   not readable — the caller fails the action, never widens it (CB1).
+   *   `<field>.conditions`; a property it does not hold, or an operator or value that does not fit
+   *   its type → `400` at `<field>.conditions.items.<i>….<key>`; a flat `automation_id` /
+   *   `first_automation_id` it does not hold → an empty selection (today's rule). With `field`
+   *   `null` (a stored bulk filter): any of these → not readable — the caller fails the action,
+   *   never widens it (CB1).
    * - **Side effects:** none.
    */
   async buildContactFilterSql({
@@ -278,6 +603,14 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
       return { isReadable: false };
     }
     if (!isTreeResolved && conditionsField !== null) throw foreignAutomationError(conditionsField);
+    const properties = await this.resolveFilterProperties({
+      organizationId,
+      channelAccountId,
+      tree,
+      conditionsField,
+    });
+    // A stored filter whose property is gone or no longer fits fails, never widens (CB1).
+    if (properties === null) return { isReadable: false };
     // A flat automation filter the account does not hold selects nobody (today's empty page).
     if (!isTwinResolved) return { isReadable: true, where: selectNobodyWhere() };
     const assignee = resolveAssignee({ assignee: filter.assignee, callerMembershipId });
@@ -288,10 +621,45 @@ export class BroadcastSegmentConditionService implements ContactAudienceFilterPo
       where: buildContactFilterWhere({
         filter,
         conditions: tree,
-        references: { automationIds },
+        references: { automationIds, properties },
         inbox: this.ports.inbox,
         assignee,
       }),
     };
+  }
+
+  /**
+   * The contact filter tree's custom properties (feat-audience R7), read without a lock (the list
+   * only reads), each `property` condition checked against its type: the references, `null` for a
+   * stored filter with a gone or unfitting property, or a `400` for a request's.
+   */
+  private async resolveFilterProperties({
+    organizationId,
+    channelAccountId,
+    tree,
+    conditionsField,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    tree: SegmentConditions | null;
+    /** `<field>.conditions` of a request; `null` for a stored filter. */
+    conditionsField: string | null;
+  }): Promise<SegmentPropertyReferences | null> {
+    const propertyPublicIds = tree === null ? [] : segmentPropertyPublicIds(tree);
+    // A tree naming no property (or no tree) reads nothing more.
+    if (tree === null || propertyPublicIds.length === 0) return new Map();
+    const properties = await new BroadcastSegmentConditionRepository().findAccountProperties({
+      organizationId,
+      channelAccountId,
+      propertyPublicIds,
+    });
+    const issues = treePropertyIssues({
+      conditions: tree,
+      properties,
+      field: conditionsField ?? 'conditions',
+    });
+    if (issues.length === 0) return properties;
+    if (conditionsField === null) return null;
+    throw propertyIssuesError(issues);
   }
 }

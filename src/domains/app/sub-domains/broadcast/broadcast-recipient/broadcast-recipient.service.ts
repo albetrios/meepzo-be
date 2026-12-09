@@ -210,7 +210,8 @@ export class BroadcastRecipientService {
    * last piece; the cursor's contact resolved (its public id → id; gone → from the start); its copy
    * of the conditions re-read strictly through the condition service (feat-audience BRC1, BS4 — one
    * that no longer reads cancels the broadcast `audience_invalid` and builds nothing, BC5) and
-   * resolved against the account's automations (one gone → `automation_gone`, B-08); the audience
+   * resolved against the account's automations (one gone → `automation_gone`, B-08) and custom
+   * properties (one gone → `audience_invalid`, feat-audience AU-D30); the audience
    * SQL built by the condition service; the piece read with each contact's open-run mark (the
    * contact folder's one definition, `contactHoldsOpenRunSql` — BR4), split by the flag, inserted on
    * conflict (`insertWaiting`, `insertSkipped`), the messages saved for the waiting ones, the numbers
@@ -298,7 +299,8 @@ export class BroadcastRecipientService {
       broadcastId: broadcast.id,
       conditions,
     });
-    // An automation it names is gone: cancelled and told (B-08) — build nothing more.
+    // An automation or custom property it names is gone: cancelled and told (B-08, AU-D30) —
+    // build nothing more.
     if (references === null) return stopped;
     const contacts = await repository.listAudiencePiece({
       where: this.conditionService.buildAudienceSql({
@@ -483,7 +485,8 @@ export class BroadcastRecipientService {
         broadcastId: broadcast.id,
         conditions,
       });
-      // An automation it names is gone: cancelled and told (B-08) — she is not added.
+      // An automation or custom property it names is gone: cancelled and told (B-08, AU-D30) —
+      // she is not added.
       if (references === null) continue;
       const [match] = await repository.listAudiencePiece({
         where: this.conditionService.buildAudienceSql({

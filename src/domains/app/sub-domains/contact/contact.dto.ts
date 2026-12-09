@@ -26,6 +26,7 @@ import {
   CONDITIONS_MAX_CHARACTERS,
   SEGMENT_TAG_MATCHES,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
+import { CONTACT_PROPERTY_VALUES_MAX_PER_UPDATE } from './contact-property/contact-property.constants.js';
 
 /** A yes/no query flag, as every list reads one (`true` / `false`). */
 const queryFlagSchema = z.enum(['true', 'false']);
@@ -289,9 +290,29 @@ const contactTagSchema = z
 const contactTagListSchema = z.array(contactTagSchema).min(1).max(CONTACT_TAG_CHANGE_MAX_COUNT);
 
 /**
- * Body of `PATCH /app/contacts/{contact_id}` (route 20, CT5): at least one of `note` (1–2,000
- * characters, `null` clears), `add_tags` / `remove_tags` (1–20 each, no tag in both) and
- * `is_automations_paused`; optional `expected_updated_at` (→ `409 record_changed`). Strict.
+ * The PATCH `properties` (feat-audience CT16): 1–20 entries `{ <key>: value | null }`. Only the
+ * count is a shape rule here — each key is looked up in her account's properties (unknown → `422
+ * contact_property_not_found`) and each value checked against its definition (CP6 → `422
+ * contact_property_value_invalid`) by the property service; `null` deletes the value.
+ */
+const contactPropertyValuesSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (values) => {
+      const count = Object.keys(values).length;
+      return count >= 1 && count <= CONTACT_PROPERTY_VALUES_MAX_PER_UPDATE;
+    },
+    { message: 'errors:validation.contactPropertiesCount' },
+  )
+  .meta({
+    description: `1–${CONTACT_PROPERTY_VALUES_MAX_PER_UPDATE} entries { <key>: value | null } — a text, number, yes/no (boolean), date (YYYY-MM-DD) or option value as the property's type takes it; null deletes the value.`,
+  });
+
+/**
+ * Body of `PATCH /app/contacts/{contact_id}` (route 20, CT5, feat-audience CT16): at least one of
+ * `note` (1–2,000 characters, `null` clears), `add_tags` / `remove_tags` (1–20 each, no tag in
+ * both), `is_automations_paused` and `properties` (1–20 values by property key, `null` deletes);
+ * optional `expected_updated_at` (→ `409 record_changed`). Strict.
  */
 export const updateContactBodyDto = z
   .object({
@@ -299,6 +320,7 @@ export const updateContactBodyDto = z
     add_tags: contactTagListSchema.optional(),
     remove_tags: contactTagListSchema.optional(),
     is_automations_paused: z.boolean().optional(),
+    properties: contactPropertyValuesSchema.optional(),
     expected_updated_at: expectedUpdatedAtSchema,
   })
   .strict()
@@ -307,7 +329,8 @@ export const updateContactBodyDto = z
       value.note !== undefined ||
       value.add_tags !== undefined ||
       value.remove_tags !== undefined ||
-      value.is_automations_paused !== undefined,
+      value.is_automations_paused !== undefined ||
+      value.properties !== undefined,
     { message: 'errors:validation.sendAtLeastOneField' },
   )
   .refine(

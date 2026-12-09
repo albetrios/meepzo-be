@@ -11,6 +11,7 @@ import { instagramAccountHealthRoutes } from './sub-domains/instagram-account/in
 import { instagramInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-insight.routes.js';
 import { instagramStoryInsightRoutes } from './sub-domains/instagram-account/instagram-insight/instagram-story-insight/instagram-story-insight.routes.js';
 import { channelConnectionMetaCallbackRoutes } from './sub-domains/channel-connection/channel-connection-meta-callback.routes.js';
+import { contactPropertyRoutes } from './sub-domains/contact/contact-property/contact-property.routes.js';
 import { contactRoutes } from './sub-domains/contact/contact.routes.js';
 import { instagramWebhookRoutes } from './sub-domains/instagram-webhook/instagram-webhook.routes.js';
 import { automationRoutes } from './sub-domains/automation/automation.routes.js';
@@ -69,6 +70,7 @@ export const appRoutesPlugin: FastifyPluginAsync = async (app) => {
   await app.register(instagramStoryInsightRoutes(appDomain.instagramStoryInsightService));
   await app.register(instagramSendingRoutes(appDomain.instagramSendingService));
   await app.register(contactRoutes(appDomain.contactService));
+  await app.register(contactPropertyRoutes(appDomain.contactPropertyService));
   await app.register(
     automationRoutes({
       automationService: appDomain.automationService,

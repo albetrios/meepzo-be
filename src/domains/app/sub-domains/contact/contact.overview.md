@@ -23,7 +23,10 @@ retries her failed messages (25–26, `…/failed-messages/summary` · `/retry`)
 sending port (`ChannelSendingPorts`, 6.B) and the run engine's reader (`ContactRunEventReader`),
 ROUTE row R19. Her erase cancels her waiting messages (`contact_deleted`) and a pause or opt-out
 skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag change is an event in the nested
-[contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11).
+[contact tag events](contact-tag-event/contact-tag-event.overview.md) (3.B, ROUTE row R11). Her custom property
+values (`properties`) are the nested [contact properties](contact-property/contact-property.overview.md)'
+(feat-audience § 1.B, ROUTE row R7): shown on the list and the detail, set and cleared by route 20, deleted by her
+erase.
 
 ## Layout
 
@@ -71,6 +74,10 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   channel
 - `contact-tag-event/` — nested: `app.contact_tag_events`, one row per tag change written in its
   commit, handed to intake after it; no routes
+- `contact-property/` — nested: `app.contact_properties` and `app.contact_property_values`, routes RC-1 … RC-5
+  (feat-audience § 1.B, R7); the contact service reads and writes her values through
+  `ContactServicePorts.propertyValues` (`ContactPropertyValuesPort`, the property service — CT15, CT16), and the
+  erase deletes them
 - `contact-bulk-action/` — nested persistence part (fix-dm-engine-hardening R11, CT1–CT2, D16):
   `app.contact_bulk_actions` (schema, repository, types), the row a bulk action resumes from; no
   routes and no service — the contact service writes it, the resume duty reads it
@@ -113,7 +120,10 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   account's tag count (S7) and goes to the tag-event port in the same commit; a pause sets
   `automations_off_at` and the user and runs every `ContactPauseStep` with `contact_excluded` (4.B's
   `cancelContactOpenRuns` now; 6's waiting-message skip at its row); switching it off restarts
-  nothing (AC-5.9). `expected_updated_at` older → `409 record_changed`. Her opt-out is never a route
+  nothing (AC-5.9); `properties` (1–20 by key, `null` clears) go through the property port in the same
+  commit — an unknown key `422 contact_property_not_found`, a refused value `422
+  contact_property_value_invalid` (feat-audience CT16). `expected_updated_at` older → `409 record_changed`. Her
+  opt-out is never a route
   field (AC-5.10): intake sets it through `recordContactOptOut`, which runs the same steps with
   `opted_out`.
 - **The bulk action (route 21, CT7):** ids (1–500) or a filter (stored and queued as sent; each

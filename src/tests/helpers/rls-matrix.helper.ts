@@ -53,6 +53,10 @@ import { contact_tag_count_deltas } from '@/domains/app/sub-domains/contact/cont
 import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { instagram_unmatched_echoes } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-unmatched-echo.schema.js';
 import { contact_tag_events } from '@/domains/app/sub-domains/contact/contact-tag-event/contact-tag-event.schema.js';
+import {
+  contact_properties,
+  contact_property_values,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { automation_counts } from '@/domains/app/sub-domains/automation/automation-count.schema.js';
 import { automation_reply_states } from '@/domains/app/sub-domains/automation/automation-reply-state.schema.js';
@@ -971,6 +975,39 @@ export async function seedRlsMatrixFixtures(): Promise<RlsTenantFixture> {
   rowIdsByTable.set(
     tableKey({ schemaName: 'app', tableName: 'contact_tag_events' }),
     contactTagEventIds,
+  );
+
+  // Custom contact properties (feat-audience R7): one property of each organization's account and
+  // its contact's value. The value table has no `id`, so only the property joins the CRUD matrix —
+  // the values' isolation is proven in `contact-rls.security.test.ts`.
+  const contactPropertyIds = { organizationA: 0, organizationB: 0 };
+  for (const [side, organization] of [
+    ['organizationA', organizationA],
+    ['organizationB', organizationB],
+  ] as const) {
+    const [property] = await database
+      .insert(contact_properties)
+      .values({
+        public_id: generatePublicId('contactProperty'),
+        organization_id: organization.id,
+        channel_account_id: channelAccountIds[side],
+        property_key: 'shoe_size',
+        label: 'Shoe size',
+        property_type: 'number',
+      })
+      .returning();
+    contactPropertyIds[side] = property!.id;
+    await database.insert(contact_property_values).values({
+      organization_id: organization.id,
+      contact_id: contactIds[side],
+      contact_property_id: property!.id,
+      property_type: 'number',
+      value_number: '42',
+    });
+  }
+  rowIdsByTable.set(
+    tableKey({ schemaName: 'app', tableName: 'contact_properties' }),
+    contactPropertyIds,
   );
 
   // The team inbox (feat-instagram-inbox R2): one conversation per organization's contact.

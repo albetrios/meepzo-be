@@ -534,8 +534,9 @@ export class BroadcastSegmentService {
    * @remarks
    * Algorithm: one unit in the job's scope — the account read back (gone → nothing), the `segments`
    * switch asked again (a plan moved down since the ask → nothing, P76), the tree's automations
-   * resolved (one no longer the account's → nothing), the count under
-   * {@link SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS}; then `store`. Answers the count, or `null`
+   * and custom properties resolved (one no longer the account's → nothing; properties since
+   * feat-audience AU-D30), the count under {@link SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS};
+   * then `store`. Answers the count, or `null`
    * when nothing was counted. Failure modes: a count past 30 s is logged and answers `null` — the
    * client's next ask counts again (scale review S19: the heavy count never holds a place longer);
    * other database errors propagate. Side effects: none besides `store`.
@@ -578,14 +579,17 @@ export class BroadcastSegmentService {
       count = await withAppDatabaseContext({
         scope,
         callback: async () => {
-          const { references, missingAutomationPublicIds } =
+          const { references, missingAutomationPublicIds, missingPropertyPublicIds } =
             await this.conditionService.resolveConditionReferences({
               organizationId,
               channelAccountId: account.id,
               conditions,
               field: null,
             });
-          if (missingAutomationPublicIds.length > 0) return null;
+          // An automation or custom property it names is gone: nothing counted (AU-D30).
+          if (missingAutomationPublicIds.length > 0 || missingPropertyPublicIds.length > 0) {
+            return null;
+          }
           return this.segmentRepository.countAudience({
             where: this.conditionService.buildAudienceSql({
               organizationId,

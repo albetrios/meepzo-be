@@ -533,6 +533,35 @@ export const appRouteResponses: Record<string, ResponseDefinition> = {
     example: null,
   },
 
+  // ── Contact properties (feat-audience routes-final § 1.B, RC-1 … RC-5) ──
+  'GET /api/v1/app/contact-properties': {
+    statusCode: 200,
+    schema: wrapSuccess({ type: 'array', items: schemas.contactPropertySchema }, [
+      schemas.contactPropertyExample,
+    ]),
+    example: null,
+  },
+  'POST /api/v1/app/contact-properties': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'GET /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'PATCH /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 200,
+    schema: wrapSuccess(schemas.contactPropertySchema, schemas.contactPropertyExample),
+    example: null,
+  },
+  'DELETE /api/v1/app/contact-properties/{contact_property_id}': {
+    statusCode: 204,
+    schema: null,
+    example: null,
+  },
+
   // ── Instagram conversations (feat-instagram-inbox routes-final § 2.A, routes 155–162) ──
   'GET /api/v1/app/social/instagram/conversations': {
     statusCode: 200,

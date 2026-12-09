@@ -67,8 +67,8 @@ export const BROADCAST_STATUS_BY_MODE: Readonly<Record<BroadcastMode, BroadcastS
  * K12, BC5: the resume and end duties) — or an automation its conditions name no longer there
  * (purged after its deletion: the audience build, the "when her chat opens" match and the matched
  * count — fix-broadcast-missing-automation B-08), or its stored conditions that no longer read
- * (`audience_invalid` — the audience build's strict re-read, feat-audience BC5; never a wider
- * audience).
+ * or name a custom property since deleted (`audience_invalid` — the audience build's strict
+ * re-read, feat-audience BC5, AU-D30; never a wider audience).
  */
 export const BROADCAST_CANCEL_REASONS = [
   'owner',

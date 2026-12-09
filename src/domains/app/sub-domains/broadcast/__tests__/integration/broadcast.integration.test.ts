@@ -28,6 +28,7 @@ import {
   type InstagramTeamFixture,
 } from '@/domains/app/sub-domains/instagram-account/__tests__/factories/instagram-account.factory.js';
 import { insertInstagramAccount } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import { insertContactProperty } from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 import {
   completeAutomationSteps,
   insertAutomation,
@@ -543,6 +544,33 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       expect(errorOf(refused).reason).toBe('broadcast_incomplete');
       expect(errorOf(refused).errors).toEqual([
         expect.objectContaining({ field: 'conditions', reason: 'automation_deleted' }),
+      ]);
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
+    });
+
+    it('refuses the send with 422 broadcast_incomplete naming conditions when a condition names a deleted custom property (feat-audience AU-D30)', async () => {
+      const property = await insertContactProperty({
+        organizationId: team.organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      const draft = await createBroadcast({
+        messages: [TEXT_MESSAGE],
+        conditions: {
+          op: 'and',
+          items: [{ field: 'property', property_id: property.public_id, operator: 'is_set' }],
+        },
+      });
+      // Deleted after the draft was saved — past RC-5's in-use refusal (a race).
+      await operatorQuery`DELETE FROM app.contact_properties WHERE id = ${property.id}`;
+      const refused = await send(draft.id);
+      expect(refused.statusCode).toBe(422);
+      expect(errorOf(refused).reason).toBe('broadcast_incomplete');
+      expect(errorOf(refused).errors).toEqual([
+        expect.objectContaining({ field: 'conditions', reason: 'conditions_invalid' }),
       ]);
       const read = await injectAuthenticated(app, {
         url: broadcastPath(draft.id),

@@ -20,6 +20,8 @@ import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broa
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
+import { contact_properties } from '@/domains/app/sub-domains/contact/contact-property/contact-property.schema.js';
+import { insertContactProperty } from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 import {
   insertContact,
   insertInstagramAccount,
@@ -51,6 +53,9 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
  * the "when her chat opens" match and the waiting broadcast's matched count each cancel the
  * broadcast (`cancelled` · `automation_gone`), build and count nothing, and tell the automation
  * editors once (`broadcast.stopped`). Every unit runs in the organization's job scope.
+ *
+ * A custom property its conditions name that is gone takes the same path (feat-audience AU-D30):
+ * `cancelled` · `audience_invalid`, nothing built or counted, one notice naming the property.
  */
 
 const HOUR = 60 * 60 * 1000;
@@ -282,5 +287,119 @@ describe('a broadcast whose automation is gone (B-08)', () => {
       matched: 0,
     });
     expectOneStoppedNotice(broadcast.public_id);
+  });
+
+  describe('a custom property its conditions name is gone (feat-audience AU-D30)', () => {
+    beforeEach(async () => {
+      // The property existed at Send, then was deleted (only a race passes RC-5's in-use refusal).
+      const property = await insertContactProperty({
+        organizationId: organization.id,
+        channelAccountId: account.channel_account_id,
+      });
+      // "Not set" matches both contacts if the gone property were read as no value.
+      goneConditions = {
+        op: 'and',
+        items: [{ field: 'property', property_id: property.public_id, operator: 'is_not_set' }],
+      };
+      await getOperatorDatabase()
+        .delete(contact_properties)
+        .where(eq(contact_properties.id, property.id));
+    });
+
+    function expectOnePropertyGoneNotice(broadcastPublicId: string): void {
+      expect(notifyOrganizationKindMock).toHaveBeenCalledTimes(1);
+      expect(notifyOrganizationKindMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'broadcast.stopped',
+          copy: expect.objectContaining({ key: 'broadcastStoppedPropertyGone' }),
+          data: { reason: 'audience_invalid', broadcast_id: broadcastPublicId },
+        }),
+      );
+    }
+
+    it('the audience piece cancels the broadcast · audience_invalid, sends nothing and tells once', async () => {
+      const broadcast = await insertBroadcast('sending');
+      const { port, saved } = recordingPort();
+      const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+      const buildPiece = () =>
+        inUnit((databaseHandle) =>
+          service.buildAudiencePiece({
+            scope: scope(),
+            databaseHandle,
+            broadcastPublicId: broadcast.public_id,
+            afterContactPublicId: null,
+          }),
+        );
+
+      expect(await buildPiece()).toMatchObject({ createdCount: 0, isLastPiece: true });
+      expect(await readBroadcast(broadcast.id)).toMatchObject({
+        status: 'cancelled',
+        cancel_reason: 'audience_invalid',
+        matched: 0,
+      });
+      expect(await countRecipients(broadcast.id)).toBe(0);
+      expect(saved).toHaveLength(0);
+      expectOnePropertyGoneNotice(broadcast.public_id);
+
+      expect(await buildPiece()).toMatchObject({ createdCount: 0, isLastPiece: true });
+      expect(notifyOrganizationKindMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('"when her chat opens" does not add her and cancels the broadcast · audience_invalid', async () => {
+      const broadcast = await insertBroadcast('waiting_for_chats');
+      const [contact] = await getOperatorDatabase().select().from(contacts).limit(1);
+      const { port, saved } = recordingPort();
+      const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+
+      expect(
+        await inUnit((databaseHandle) =>
+          service.handleChatOpened({
+            scope: scope(),
+            databaseHandle,
+            organizationId: organization.id,
+            channelAccountId: account.channel_account_id,
+            contactId: contact!.id,
+            isOwnerChatting: false,
+          }),
+        ),
+      ).toBe(0);
+      expect(await countRecipients(broadcast.id)).toBe(0);
+      expect(saved).toHaveLength(0);
+      expect(await readBroadcast(broadcast.id)).toMatchObject({
+        status: 'cancelled',
+        cancel_reason: 'audience_invalid',
+      });
+      expectOnePropertyGoneNotice(broadcast.public_id);
+    });
+
+    it("the waiting broadcast's matched count cancels it · audience_invalid and counts nothing", async () => {
+      const broadcast = await insertBroadcast('waiting_for_chats');
+      const organizationService = {
+        requireOrganizationByPublicId: async () => ({ id: organization.id }),
+      } as unknown as OrganizationService;
+      const service = new BroadcastService(
+        new BroadcastRepository(),
+        new BroadcastSegmentRepository(),
+        new BroadcastSegmentConditionService(),
+        organizationService,
+        async () => {
+          throw new Error('not used');
+        },
+        async () => ({ isAllowed: true as const }),
+      );
+
+      expect(
+        await service.countWaitingBroadcastMatched({
+          scope: scope(),
+          broadcastPublicId: broadcast.public_id,
+        }),
+      ).toBeNull();
+      expect(await readBroadcast(broadcast.id)).toMatchObject({
+        status: 'cancelled',
+        cancel_reason: 'audience_invalid',
+        matched: 0,
+      });
+      expectOnePropertyGoneNotice(broadcast.public_id);
+    });
   });
 });

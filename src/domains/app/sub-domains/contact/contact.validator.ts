@@ -144,12 +144,14 @@ export function validateListContactsQuery(data: unknown): ContactListQuery {
 
 /**
  * Parses route 20's body (CT5) with the strict {@link updateContactBodyDto}: the note (`null`
- * clears), the tags to add and remove (normalised, repeats dropped), the pause and the optional
- * `expected_updated_at`.
+ * clears), the tags to add and remove (normalised, repeats dropped), the pause, the property values
+ * as sent (feat-audience CT16 — checked against their definitions by the property service) and the
+ * optional `expected_updated_at`.
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on an empty body, a note over 2,000 characters, more than
- * 20 tags, a tag over 50 characters, a tag in both lists or an unknown field.
+ * 20 tags, a tag over 50 characters, a tag in both lists, `properties` with no entry or more than
+ * 20, or an unknown field.
  */
 export function validateUpdateContactBody(data: unknown): ContactUpdateInput {
   const parsed = parseWithSchema({ schema: updateContactBodyDto, data });
@@ -158,6 +160,7 @@ export function validateUpdateContactBody(data: unknown): ContactUpdateInput {
     addTags: [...new Set(parsed.add_tags ?? [])],
     removeTags: [...new Set(parsed.remove_tags ?? [])],
     isAutomationsPaused: parsed.is_automations_paused,
+    properties: parsed.properties,
     expectedUpdatedAt:
       parsed.expected_updated_at === undefined ? undefined : new Date(parsed.expected_updated_at),
   };

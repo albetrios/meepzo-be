@@ -105,6 +105,11 @@ export const PUBLIC_ID_PREFIXES = {
   organizationEntitlementOverride: 'ovr',
   /** One health problem episode (`app.health_problems`, feat-automation-health HP1). */
   healthProblem: 'hlpr',
+  /**
+   * One custom property a channel account defines for its contacts (`app.contact_properties`,
+   * feat-audience CP1, AU-D22).
+   */
+  contactProperty: 'cprop',
 } as const;
 
 /** Entity keys of {@link PUBLIC_ID_PREFIXES}. */
@@ -190,6 +195,7 @@ export const PARAM_NAME_TO_ENTITY = {
   channel_account_id: 'channelAccount',
   segment_id: 'segment',
   saved_reply_id: 'savedReply',
+  contact_property_id: 'contactProperty',
   broadcast_id: 'broadcast',
   instagram_conversation_id: 'instagramConversation',
   instagram_conversation_message_id: 'instagramConversationMessage',

@@ -44,6 +44,7 @@ import { CONTACT_SEARCH_STATEMENT_TIMEOUT_MS } from './contact.constants.js';
 import { contacts } from './contact.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { contact_activities } from './contact-activity.schema.js';
+import { contact_property_values } from './contact-property/contact-property.schema.js';
 import { contact_tag_counts } from './contact-tag-count.schema.js';
 import { contact_tag_count_deltas } from './contact-tag-count-delta.schema.js';
 import { newestOpenRunAutomationJoin } from './contact-open-run.repository.js';
@@ -800,8 +801,10 @@ export class ContactRepository {
    * — the provider id, username, full name, picture, followers, the follow status, whether the
    * account follows her (feat-audience CT12), email and phone with their times, tags, the note, the
    * opt-out, the pause and the came-in ref — and her activity
-   * row deleted (her activity is personal data too). `first_automation_id`, `came_in_via` and
-   * `channel` stay. Returns the erased row, or `null` when it was already erased.
+   * row and her custom property values deleted (her activity and her values are personal data too;
+   * the contact row stays, so the values' foreign-key cascade never fires — feat-audience CT12,
+   * CP12). `first_automation_id`, `came_in_via` and `channel` stay. Returns the erased row, or
+   * `null` when it was already erased.
    */
   async erase({ organizationId, contactId }: ContactKey): Promise<ContactRecord | null> {
     const rows = await this.db()
@@ -840,6 +843,14 @@ export class ContactRepository {
           and(
             eq(contact_activities.organization_id, organizationId),
             eq(contact_activities.contact_id, contactId),
+          ),
+        );
+      await this.db()
+        .delete(contact_property_values)
+        .where(
+          and(
+            eq(contact_property_values.organization_id, organizationId),
+            eq(contact_property_values.contact_id, contactId),
           ),
         );
     }

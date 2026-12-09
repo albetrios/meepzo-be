@@ -1,6 +1,6 @@
 ================================================================================
   ROUTE CATALOG — Meepzo Backend
-  Total routes: 254
+  Total routes: 259
 ================================================================================
 
 Legend:
@@ -13,7 +13,7 @@ Legend:
 
 ================================================================================
   DOMAIN: APP (/api/v1/app)
-  Routes: 107
+  Routes: 112
 ================================================================================
 
   — Sub Domains —
@@ -41,6 +41,11 @@ Legend:
   DELETE /api/v1/app/broadcasts/:broadcast_id                     204  -    team  PERM: automation:delete
   POST   /api/v1/app/broadcasts/:broadcast_id/cancel              200  req  team  PERM: automation:update
   POST   /api/v1/app/broadcasts/:broadcast_id/send                200  req  team  PERM: automation:update
+  GET    /api/v1/app/contact-properties                           200  -    team  PERM: contact:read
+  POST   /api/v1/app/contact-properties                           200  req  team  PERM: contact:update
+  GET    /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:read
+  PATCH  /api/v1/app/contact-properties/:contact_property_id      200  -    team  PERM: contact:update
+  DELETE /api/v1/app/contact-properties/:contact_property_id      204  -    team  PERM: contact:update
   GET    /api/v1/app/contact-tags                                 200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts                                     200  -    team  PERM: contact:read
   GET    /api/v1/app/contacts/:contact_id                         200  -    team  PERM: contact:read
@@ -345,16 +350,16 @@ Legend:
   SUMMARY
 ================================================================================
 
-  Total routes    : 254
+  Total routes    : 259
   Public          : 23
   Authenticated   : 55
   Role-guarded    : 12
-  Perm-guarded    : 159
+  Perm-guarded    : 164
   Token-guarded   : 5
-  Team-only (O)   : 115
+  Team-only (O)   : 120
 
 ================================================================================
-  IDEMPOTENCY-REQUIRED WRITES (38) — X-Idempotency-Key required
+  IDEMPOTENCY-REQUIRED WRITES (39) — X-Idempotency-Key required
 ================================================================================
 
   Routes flagged I = req reject a missing or reused key (422); every other write
@@ -367,6 +372,7 @@ Legend:
     POST /api/v1/app/broadcasts
     POST /api/v1/app/broadcasts/:broadcast_id/cancel
     POST /api/v1/app/broadcasts/:broadcast_id/send
+    POST /api/v1/app/contact-properties
     POST /api/v1/app/contacts/:contact_id/failed-messages/retry
     POST /api/v1/app/contacts/bulk-actions
     POST /api/v1/app/contacts/bulk-deletions

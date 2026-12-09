@@ -92,6 +92,14 @@ const RUNTIME_COVERAGE: Readonly<Record<string, string>> = {
     'cross-organization-mutation: saved reply PATCH',
   'DELETE /api/v1/app/saved-replies/:saved_reply_id':
     'cross-organization-mutation: saved reply DELETE',
+  // feat-audience R7: contact-property.integration.test.ts reads, changes and deletes another
+  // organization's property → 404 contact_property_not_found, and reads the row back unchanged.
+  'GET /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-resource: contact property',
+  'PATCH /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-mutation: contact property PATCH',
+  'DELETE /api/v1/app/contact-properties/:contact_property_id':
+    'cross-organization-mutation: contact property DELETE',
   // feat-instagram-dm-sending R22: broadcast.integration.test.ts reads, edits, sends, cancels and
   // deletes another organization's broadcast → 404 broadcast_not_found, and reads the row back
   // unchanged.

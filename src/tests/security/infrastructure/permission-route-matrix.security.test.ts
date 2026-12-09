@@ -108,10 +108,11 @@ function materializeOrganizationScopedPath(
   if (route.method === 'GET' && route.path.endsWith('/:channel_connection_id/ads')) {
     return `${path}?ad_account_id=1234567890123`;
   }
-  // The contact list and the tag list name their channel account (feat-instagram-dm-sending CT2).
+  // The contact list and the tag list name their channel account (feat-instagram-dm-sending CT2),
+  // and so does the contact property list (feat-audience RC-1).
   if (
     route.method === 'GET' &&
-    /\/app\/(contacts|contact-tags|segments|broadcasts)$/.test(route.path)
+    /\/app\/(contacts|contact-tags|contact-properties|segments|broadcasts)$/.test(route.path)
   ) {
     return `${path}?channel_account_id=${publicIdPlaceholderFor('channelAccount')}`;
   }
@@ -148,6 +149,14 @@ const APP_WRITE_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> = {
     conditions: { op: 'and', items: [{ field: 'details', has: 'email' }] },
   },
   'PATCH /segments/:segment_id': { name: 'Matrix segment renamed' },
+  // The contact property writes (feat-audience RC-2, RC-4): a number property, a relabel.
+  'POST /contact-properties': {
+    channel_account_id: publicIdPlaceholderFor('channelAccount'),
+    key: 'shoe_size',
+    label: 'Shoe size',
+    type: 'number',
+  },
+  'PATCH /contact-properties/:contact_property_id': { label: 'Matrix property renamed' },
   // The saved-reply writes (feat-instagram-inbox R10, routes 171, 173).
   'POST /saved-replies': { title: 'Matrix saved reply', text: 'Thanks {first_name}!' },
   'PATCH /saved-replies/:saved_reply_id': { title: 'Matrix saved reply renamed' },

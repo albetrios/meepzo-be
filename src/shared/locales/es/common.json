@@ -25,6 +25,8 @@
     "broadcastDoneMessage": "{{broadcastName}} terminó: {{sentCount}} enviados, {{skippedCount}} omitidos, {{replyCount}} respuestas.",
     "broadcastStoppedTitle": "Difusión detenida",
     "broadcastStoppedMessage": "{{broadcastName}} se detuvo: se eliminó una automatización de las condiciones de su audiencia. Ábrela para ver quién ya la recibió y envía una nueva.",
+    "broadcastStoppedPropertyGoneTitle": "Difusión detenida",
+    "broadcastStoppedPropertyGoneMessage": "{{broadcastName}} se detuvo: se eliminó una propiedad personalizada de las condiciones de su audiencia. Ábrela para ver quién ya la recibió y envía una nueva.",
     "automationBackfillDoneTitle": "Comentarios anteriores listos",
     "automationBackfillDoneMessage": "{{automationName}} terminó de leer comentarios anteriores: {{found}} encontrados, {{matched}} coincidieron, {{queuedCount}} respuestas en cola.",
     "billingTrialEndingTitle": "Tu prueba termina pronto",

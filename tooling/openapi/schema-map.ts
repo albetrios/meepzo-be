@@ -28,6 +28,10 @@ import {
   updateSavedReplyBodyDto,
 } from '@/domains/app/sub-domains/saved-reply/saved-reply.dto.js';
 import {
+  createContactPropertyBodyDto,
+  updateContactPropertyBodyDto,
+} from '@/domains/app/sub-domains/contact/contact-property/contact-property.dto.js';
+import {
   emptyInstagramConversationActionBodyDto,
   markInstagramConversationReadBodyDto,
   updateInstagramConversationBodyDto,
@@ -294,6 +298,8 @@ export const routeSchemaMap: Record<string, ZodTypeAny> = {
   // App: saved replies (feat-instagram-inbox routes-final § 3.8, routes 171 and 173).
   'POST /api/v1/app/saved-replies': createSavedReplyBodyDto,
   'PATCH /api/v1/app/saved-replies/{saved_reply_id}': updateSavedReplyBodyDto,
+  'POST /api/v1/app/contact-properties': createContactPropertyBodyDto,
+  'PATCH /api/v1/app/contact-properties/{contact_property_id}': updateContactPropertyBodyDto,
   // App: Instagram conversations (feat-instagram-inbox routes-final § 2.A.8, routes 159–162).
   'PATCH /api/v1/app/social/instagram/conversations/{instagram_conversation_id}':
     updateInstagramConversationBodyDto,

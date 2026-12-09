@@ -85,6 +85,7 @@ describe('serializeContact', () => {
       phone: '+15550100123',
       phone_collected_at: '2026-11-21T09:06:20.000Z',
       tags: ['giveaway', 'vip'],
+      properties: {},
       is_opted_out: false,
       opted_out_at: null,
       is_automations_paused: true,

@@ -7,9 +7,16 @@ import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.rep
 import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import type { ContactRepositoryListQuery } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
+  eraseContactRow,
   insertContact,
   insertInstagramAccount,
 } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
+import {
+  insertContactProperty,
+  insertContactPropertyValue,
+  readValuesOfContact,
+  readValuesOfProperty,
+} from '@/domains/app/sub-domains/contact/contact-property/__tests__/factories/contact-property.factory.js';
 import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__/factories/automation.factory.js';
 import { insertAutomationRun } from '@/domains/app/sub-domains/automation/automation-run/__tests__/factories/automation-run.factory.js';
 import { createTestOrganization } from '@/tests/factories/organization.factory.js';
@@ -341,5 +348,64 @@ describe('ContactRepository.countAutomationRunsByContact (database)', () => {
     expect(
       (await repository().countAutomationRunsByContact({ organizationId, contactIds: [] })).size,
     ).toBe(0);
+  });
+});
+
+/**
+ * The erase against the database (feat-audience CT12, CP12, ROUTE row R7): her custom property values
+ * are deleted in the erase's own unit — the single and the bulk delete share it — and every other
+ * contact's values and the property itself stay.
+ */
+describe('ContactRepository.erase — custom property values (database)', () => {
+  it('deletes her property values and keeps the others and the property', async () => {
+    await cleanupDatabase();
+    const organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    const account = await insertInstagramAccount({ organizationId: organization.id });
+    const size = await insertContactProperty({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      propertyType: 'number',
+    });
+    const plan = await insertContactProperty({
+      organizationId: organization.id,
+      channelAccountId: account.channel_account_id,
+      propertyType: 'one_of',
+    });
+    const erased = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+    });
+    const kept = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+    });
+    for (const contactId of [erased.id, kept.id]) {
+      await insertContactPropertyValue({
+        organizationId: organization.id,
+        contactId,
+        property: size,
+        value: 42,
+      });
+      await insertContactPropertyValue({
+        organizationId: organization.id,
+        contactId,
+        property: plan,
+        value: 'gold',
+      });
+    }
+
+    await eraseContactRow({
+      organizationPublicId: organization.public_id,
+      organizationId: organization.id,
+      contactId: erased.id,
+    });
+
+    expect(
+      await readValuesOfContact({ organizationId: organization.id, contactId: erased.id }),
+    ).toEqual([]);
+    expect(
+      await readValuesOfContact({ organizationId: organization.id, contactId: kept.id }),
+    ).toHaveLength(2);
+    expect(await readValuesOfProperty(size.id)).toHaveLength(1);
   });
 });

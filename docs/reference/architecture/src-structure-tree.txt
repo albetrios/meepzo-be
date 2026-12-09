@@ -425,6 +425,29 @@ src/
     │   │   │   │   ├── contact-bulk-action.repository.ts
     │   │   │   │   ├── contact-bulk-action.schema.ts
     │   │   │   │   └── contact-bulk-action.types.ts
+    │   │   │   ├── contact-property/
+    │   │   │   │   ├── __tests__/
+    │   │   │   │   │   ├── factories/
+    │   │   │   │   │   │   └── contact-property.factory.ts
+    │   │   │   │   │   ├── integration/
+    │   │   │   │   │   │   └── contact-property.integration.test.ts
+    │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── contact-property.repository.db.unit.test.ts
+    │   │   │   │   │   │   └── contact-property.validator.unit.test.ts
+    │   │   │   │   ├── seed/
+    │   │   │   │   │   ├── contact-property.bulk.seed.ts
+    │   │   │   │   │   └── index.ts
+    │   │   │   │   ├── contact-property.constants.ts
+    │   │   │   │   ├── contact-property.controller.ts
+    │   │   │   │   ├── contact-property.dto.ts
+    │   │   │   │   ├── contact-property.overview.md
+    │   │   │   │   ├── contact-property.repository.ts
+    │   │   │   │   ├── contact-property.routes.ts
+    │   │   │   │   ├── contact-property.schema.ts
+    │   │   │   │   ├── contact-property.serializer.ts
+    │   │   │   │   ├── contact-property.service.ts
+    │   │   │   │   ├── contact-property.types.ts
+    │   │   │   │   └── contact-property.validator.ts
     │   │   │   ├── contact-tag-event/
     │   │   │   │   ├── __tests__/
     │   │   │   │   │   └── unit/

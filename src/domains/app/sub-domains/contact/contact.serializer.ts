@@ -1,5 +1,10 @@
 import { contactRowChatWindowEndsAt } from './contact-chat-window.util.js';
-import type { ContactDetailOutput, ContactOutput, ContactTagCountOutput } from './contact.types.js';
+import type {
+  ContactDetailOutput,
+  ContactOutput,
+  ContactPropertyValueOutput,
+  ContactTagCountOutput,
+} from './contact.types.js';
 
 /** The columns the Contact object reads: the contact's, its activity row's and two public ids. */
 export interface ContactSerializableRow {
@@ -77,7 +82,8 @@ function isoOrNull(value: Date | null): string | null {
  *   account's `cha_…`, `first_automation_id` the automation's `aut_…`; the two pauses as a flag and
  *   a time; `is_chat_open` when her last DM, story reply or tap plus 24 h − 15 min is after `now`;
  *   `current_automation` the `{ id, name }` of her newest open run's automation, `null` without one
- *   (feat-audience CT8).
+ *   (feat-audience CT8); `properties` her set custom property values by key, as read by the caller
+ *   (feat-audience CT15 — `{}` when none is set or none is passed).
  * - **Failure modes:** none — a pure mapping; only live rows reach it, so `instagram_user_id` is set
  *   (an empty string stands in otherwise).
  * - **Side effects:** none.
@@ -87,10 +93,13 @@ function isoOrNull(value: Date | null): string | null {
 export function serializeContact({
   contact,
   now,
+  properties = {},
 }: {
   contact: ContactSerializableRow;
   /** The time `is_chat_open` is judged at. */
   now: Date;
+  /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
+  properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactOutput {
   const lastDirect = contact.last_direct_message_received_at;
   return {
@@ -131,6 +140,7 @@ export function serializeContact({
       contact.current_automation_public_id === null || contact.current_automation_name === null
         ? null
         : { id: contact.current_automation_public_id, name: contact.current_automation_name },
+    properties: { ...properties },
     created_at: contact.created_at.toISOString(),
     updated_at: contact.updated_at.toISOString(),
   };
@@ -152,14 +162,17 @@ export function serializeContactDetail({
   contact,
   automations_paused_by_user_public_id,
   now,
+  properties = {},
 }: {
   contact: ContactDetailSerializableRow;
   /** `usr_…` of who paused her, or `null`. */
   automations_paused_by_user_public_id: string | null;
   now: Date;
+  /** Her set custom property values by key (feat-audience CT15); none = `{}`. */
+  properties?: Readonly<Record<string, ContactPropertyValueOutput>> | undefined;
 }): ContactDetailOutput {
   return {
-    ...serializeContact({ contact, now }),
+    ...serializeContact({ contact, now, properties }),
     note: contact.note,
     automations_paused_by_user_id: automations_paused_by_user_public_id,
     last_opening_message_at: isoOrNull(contact.last_opening_message_at),

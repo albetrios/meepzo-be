@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { generate as generateTotpCode } from 'otplib';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { testApiPath } from '@/tests/helpers/test-api-prefix.helper.js';
 import { createTestApp } from '@/tests/helpers/test-app.js';
@@ -170,11 +170,18 @@ describe('trusted devices and the 2FA sign-in step (routes 126, 144, 145)', () =
     return { token };
   }
 
+  /** The person's live devices, as the list route defines them: not revoked and not expired. */
   async function liveTrustedDevices(userId: number) {
     return getOperatorDatabase()
       .select()
       .from(trusted_devices)
-      .where(and(eq(trusted_devices.user_id, userId), isNull(trusted_devices.revoked_at)));
+      .where(
+        and(
+          eq(trusted_devices.user_id, userId),
+          isNull(trusted_devices.revoked_at),
+          gt(trusted_devices.expires_at, new Date()),
+        ),
+      );
   }
 
   it('AC-13.8: a trusted browser skips the 2FA code; the session has no proved second factor', async () => {

@@ -117,7 +117,7 @@ sub-domains in route-review order, then the cross-cutting flow, then acceptance.
 | R6 | Email change (§ 5, EMC ids): routes 13–15, the `email_change` code kind (`db-changes.md` Stage 2, no migration), its 3 mails (WC-1) | sub-domain | R2 | `/be-build-requirement` (+ be-route-complete, be-worker-complete for the mail kinds) | AC-11–AC-15 | Claude | done |
 | R7 | Organization API keys (§ 6, AKC ids): routes 16–17 — strong re-sign-in, optional `scopes`, `scopes` in the answer | sub-domain | — | `/be-build-requirement` (+ be-route-complete, be-idempotency-guard) | AC-9, AC-10 | Claude | done |
 | R8 | Cross-cutting flow: the K3 strong-gate matrix in the security suite, the passkey re-sign-in → device revoke → email change flow, the route catalog and OpenAPI, the audit catalog, en / es parity | flow | R1–R7 | `/be-build-requirement` (+ be-routes-sync, be-i18n-message-guard) | AC-19 | Claude | done |
-| R9 | Acceptance and Close: `plans/acceptance.md`, `AS-BUILT.md` summary, `plans/frontend-route-map.md`, the test report | acceptance | R8 | be-kickoff-iteration › Close | AC-1–AC-20 | Claude | open |
+| R9 | Acceptance and Close: `plans/acceptance.md`, `AS-BUILT.md` summary, `plans/frontend-route-map.md`, the test report | acceptance | R8 | be-kickoff-iteration › Close | AC-1–AC-20 | Claude | done |
 
 **Parallel lanes** (only under a `/goal` or the owner's go; workers never share a file):
 

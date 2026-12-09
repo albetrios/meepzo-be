@@ -60,7 +60,7 @@ All rows: [`plans/decisions.md`](plans/decisions.md).
 | R8 | Story repost — dispatch marks a shared story; run engine offers it to `story_repost` first — spec AT10; checklist ATC6–ATC8 | flow | R3 | `/be-build-requirement` | A-10 | Claude | done |
 | R9 | Untested lists — remove the six entries; keep `live_comment`, `mention` — checklist ATC3 | flow | R6, R8 | `/be-build-requirement` | A-11 | Claude | done |
 | R10 | Docs and copy — route text, OpenAPI (`en`, `es`), locales, `docs/routes.txt`, overviews, seeds — checklist ATC2, ATC11 | flow | R2–R9 | `/be-routes-sync` + be-change-completeness-guard | A-12 | Claude | done |
-| R11 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R10 | be-kickoff-iteration › Close | A-1–A-12 | Claude | open |
+| R11 | Acceptance and Close — `plans/acceptance.md`, the Close gates, the frontend route map, the test report | flow | R1–R10 | be-kickoff-iteration › Close | A-1–A-12 | Claude | done |
 
 ## 6. Requirements index
 

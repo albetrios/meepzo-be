@@ -87,7 +87,7 @@ After the rollout:
 
 | Item | Why open |
 | --- | --- |
-| The pull request from `change/flowdm-no-limits` to `main` | the user opens it (D44): the branch is reviewed (R1–R8 at Close), frozen and pushed once; no PR is created from the session. The AMBER decisions are settled: D37 is the user's go, D38 confirmed (D40), D42 accepted (D43) |
+| The pull request from `feat/flowdm-no-limits` to `main` (D45) | the user opens it (D44): the branch is reviewed (R1–R8 at Close), frozen and pushed once; no PR is created from the session. The AMBER decisions are settled: D37 is the user's go, D38 confirmed (D40), D42 accepted (D43) |
 | `stripe.live.contract.test.ts` | needs a Stripe sandbox key; not run in this session |
 
 ## 4. Review and build findings reported, not fixed

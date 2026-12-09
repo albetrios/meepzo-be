@@ -7,7 +7,7 @@
 | Topic | flowdm-no-limits |
 | Owner | Claude |
 | Opened | 2026-12-08 |
-| Branch | change/flowdm-no-limits |
+| Branch | feat/flowdm-no-limits |
 | Baseline | none |
 | Status | frozen |
 | Summary | Remove the DM, account and seat limits and the free trial; set the plan features and plan text to the owner's decisions (release 1 of 2) |

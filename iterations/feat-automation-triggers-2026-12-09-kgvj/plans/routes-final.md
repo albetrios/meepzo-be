@@ -1,6 +1,6 @@
 # Flowdm API — final routes, sub-domain by sub-domain (feat-automation-triggers)
 
-Status: **rev 1 — awaiting your OK** (sub-domain 1).
+**Route review final — 2026-12-09.** Every sub-domain is confirmed; the frontend may kick off on these routes.
 
 Started from `feat/automation-triggers` at A1's frozen tip `2d6f7e2` (2026-12-09). One sub-domain changes: the
 automation. Every decision says what the code does today, so it reads before → after.
@@ -14,7 +14,7 @@ Paths are under `/api/v1/app`; `{automation_id}` is a public id (`aut_…`); **G
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes changed | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Automations | `automation/` (+ `automation/automation-run/` matcher, `instagram-webhook/` reading, `instagram-sending/` untested lists — code only) | `automations` (+ `go-live`, `duplicate`, `keyword-test`, **`keyword-test` without an id**) | 8 (1 new, 7 changed) | channel accounts, Instagram media, A1 | rev 1 — awaiting your OK |
+| 1 | Automations | `automation/` (+ `automation/automation-run/` matcher, `instagram-webhook/` reading, `instagram-sending/` untested lists — code only) | `automations` (+ `go-live`, `duplicate`, `keyword-test`, **`keyword-test` without an id**) | 8 (1 new, 7 changed) | channel accounts, Instagram media, A1 | final (rev 1, confirmed 2026-12-09) |
 
 Domain total: **1 new route** (draft keyword test) and **7 changed** (create, change, list, read, go-live, saved keyword
 test, duplicate); nothing removed.
@@ -50,7 +50,7 @@ Developer A's folders (plan v5 § 4).
 
 ---
 
-## 1. Automations — rev 1, awaiting your OK — nested sub-domain 1.A
+## 1. Automations — final (rev 1, confirmed 2026-12-09) — nested sub-domain 1.A
 
 Code: the **`automation` sub-domain folder** — `app/sub-domains/automation/` (the automation at the folder root), plus
 code-only changes in `automation/automation-run/` (the matcher), `instagram-webhook/` (classifier, dispatch, intake) and
@@ -154,11 +154,11 @@ Every route can answer the errors in 1.5; each route's own errors are in 1.A.9.
 
 | Nested sub-domain | Folder (`src/domains/app/sub-domains/automation/…`) | Tables | Routes | Status |
 | --- | --- | --- | --- | --- |
-| 1.A Automations | folder root (+ `automation-run/` matcher; `instagram-webhook/`; `instagram-sending/`) | `app.automations` | 1–8 | rev 1 — awaiting your OK |
+| 1.A Automations | folder root (+ `automation-run/` matcher; `instagram-webhook/`; `instagram-sending/`) | `app.automations` | 1–8 | final (rev 1, confirmed 2026-12-09) |
 
 ---
 
-### 1.A Automations — `automation/` (folder root) — rev 1, awaiting your OK
+### 1.A Automations — `automation/` (folder root) — final (rev 1, confirmed 2026-12-09)
 
 #### 1.A.1 Decisions
 

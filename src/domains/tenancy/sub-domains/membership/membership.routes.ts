@@ -135,7 +135,7 @@ export function membershipRoutes(deps: MembershipRoutesDeps): FastifyPluginAsync
         schema: {
           summary: 'Update membership',
           description:
-            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and roles cannot change. expected_updated_at refuses a stale save. Requires membership:update.",
+            "Changes a live member's status (active or suspended), roles (role_ids, main first — replaces the list) and staff profile; an ended member takes display_name only. The owner's status and main role cannot change (403 owner_membership_fixed); the owner may set their own extra roles. Any other member cannot change their own roles (403 own_role_fixed) — sending their current roles unchanged with other fields passes. expected_updated_at refuses a stale save. Requires membership:update.",
           tags: ['Membership'],
           params: membershipIdParamsDto,
           body: updateMembershipDto,

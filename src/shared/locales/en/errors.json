@@ -181,6 +181,7 @@
   "ownerCannotLeave": "Organization owner cannot leave; transfer ownership first",
   "ownerCannotBeRemoved": "The organization owner cannot be removed; transfer ownership first",
   "ownerMembershipCannotBeModified": "The organization owner's status and main role cannot change; transfer ownership first",
+  "cannotChangeOwnRole": "You can't change your own role. Ask another admin.",
   "onlyOwnerCanTransfer": "Only the organization owner can transfer ownership",
   "onlyOwnerCanDeleteOrganization": "Only the organization owner can delete the organization",
   "onlyOwnerCanChangeOrganizationStatus": "Only the organization owner can change the organization's status",

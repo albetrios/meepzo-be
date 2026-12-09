@@ -562,6 +562,131 @@ describe('MembershipService', () => {
     expect(membershipRepository.update).toHaveBeenCalled();
   });
 
+  // change-billing-and-team D11: a member cannot change their own roles; the owner is exempt.
+  describe('update — own roles (D11)', () => {
+    const viewer = { id: 7, public_id: 'viewer_public', name: 'Viewer' };
+    const doctor = { id: 6, public_id: 'doctor_public', name: 'Doctor' };
+    const nurse = { id: 8, public_id: 'nurse_public', name: 'Nurse' };
+
+    it('refuses a member changing their own main role with reason own_role_fixed', async () => {
+      // The caller (user 10) is the member (membershipRow.user_id 10, main role 2).
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValueOnce(
+        viewer as never,
+      );
+      await expect(
+        service.update({
+          scope: asScope('org_public'),
+          membership_public_id: 'mem_public',
+          body: { role_ids: ['viewer_public'] },
+          updated_by_user_public_id: 'self_public',
+        }),
+      ).rejects.toMatchObject({
+        messageKey: 'errors:cannotChangeOwnRole',
+        reason: 'own_role_fixed',
+        statusCode: 403,
+      });
+      expect(membershipRepository.update).not.toHaveBeenCalled();
+      expect(membershipAdditionalRolesRepository.replaceForMembership).not.toHaveBeenCalled();
+    });
+
+    it('refuses a member adding an extra role to themselves', async () => {
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization)
+        .mockResolvedValueOnce(role as never)
+        .mockResolvedValueOnce(doctor as never);
+      await expect(
+        service.update({
+          scope: asScope('org_public'),
+          membership_public_id: 'mem_public',
+          body: { role_ids: ['role_public', 'doctor_public'] },
+          updated_by_user_public_id: 'self_public',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+      expect(membershipRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('lets a member send their current roles back with a profile edit (extra roles in any order)', async () => {
+      vi.mocked(membershipAdditionalRolesRepository.listRoleIdsForMembership).mockResolvedValueOnce(
+        [doctor.id, nurse.id],
+      );
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization)
+        .mockResolvedValueOnce(role as never)
+        .mockResolvedValueOnce(nurse as never)
+        .mockResolvedValueOnce(doctor as never);
+      await service.update({
+        scope: asScope('org_public'),
+        membership_public_id: 'mem_public',
+        body: { role_ids: ['role_public', 'nurse_public', 'doctor_public'], tone: 'mint' },
+        updated_by_user_public_id: 'self_public',
+      });
+      expect(membershipRepository.update).toHaveBeenCalledWith(
+        'mem_public',
+        organization.id,
+        expect.objectContaining({ role_id: role.id }),
+        10,
+      );
+    });
+
+    it('lets the owner set their own extra roles (D81 (4))', async () => {
+      vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(99);
+      vi.mocked(membershipRepository.findAnyByPublicId).mockResolvedValue({
+        ...membershipRow,
+        user_id: 99,
+        role_id: role.id,
+      } as never);
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization)
+        .mockResolvedValueOnce(role as never)
+        .mockResolvedValueOnce(doctor as never);
+      await service.update({
+        scope: asScope('org_public'),
+        membership_public_id: 'owner_mem',
+        body: { role_ids: ['role_public', 'doctor_public'] },
+        updated_by_user_public_id: 'owner_public',
+      });
+      expect(membershipAdditionalRolesRepository.replaceForMembership).toHaveBeenCalledWith(
+        expect.objectContaining({ role_ids: [doctor.id] }),
+      );
+    });
+
+    it("still changes another member's roles", async () => {
+      vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(11);
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValueOnce(
+        viewer as never,
+      );
+      await service.update({
+        scope: asScope('org_public'),
+        membership_public_id: 'mem_public',
+        body: { role_ids: ['viewer_public'] },
+        updated_by_user_public_id: 'admin_public',
+      });
+      expect(membershipRepository.update).toHaveBeenCalledWith(
+        'mem_public',
+        organization.id,
+        expect.objectContaining({ role_id: viewer.id }),
+        11,
+      );
+    });
+
+    it('never refuses an API key (no acting user — not a member)', async () => {
+      vi.mocked(organizationService.resolveUserInternalIdByPublicId).mockResolvedValue(null);
+      vi.mocked(memberRoleService.requireRoleRecordForOrganization).mockResolvedValueOnce(
+        viewer as never,
+      );
+      await service.update({
+        scope: asScope('org_public'),
+        membership_public_id: 'mem_public',
+        body: { role_ids: ['viewer_public'] },
+        updated_by_user_public_id: undefined,
+        options: { callerApiKeyScopes: ['membership:update'] },
+      });
+      expect(membershipRepository.update).toHaveBeenCalledWith(
+        'mem_public',
+        organization.id,
+        expect.objectContaining({ role_id: viewer.id }),
+        null,
+      );
+    });
+  });
+
   describe('revokeInvitation (launch §2.C route 9)', () => {
     const invitedRow = { ...membershipRow, status: 'invited', joined_at: null };
 

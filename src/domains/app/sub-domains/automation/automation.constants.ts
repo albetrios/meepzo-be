@@ -63,6 +63,45 @@ export const AUTOMATION_ANY_KEYWORD_TRIGGER_TYPES: readonly AutomationTriggerTyp
   'shared_post',
 ];
 
+/**
+ * Every value of `app.automations.keyword_match` (feat-automation-triggers AT4, T-D7): `contains` —
+ * a keyword appears in the text; `exact` — the whole text is a keyword (case, outer punctuation
+ * and spacing ignored, T-D12); `similar` — `contains`, or one letter off on words of
+ * five or more letters (the rule before this iteration);
+ * `any` — every text, keywords ignored. Mirrors `chk_automations_keyword_match`.
+ */
+export const AUTOMATION_KEYWORD_MATCHES = ['contains', 'exact', 'similar', 'any'] as const;
+
+/** One value of {@link AUTOMATION_KEYWORD_MATCHES}. */
+export type AutomationKeywordMatchMode = (typeof AUTOMATION_KEYWORD_MATCHES)[number];
+
+/** The match mode a new automation starts with (T-D7). */
+export const AUTOMATION_DEFAULT_KEYWORD_MATCH: AutomationKeywordMatchMode = 'contains';
+
+/**
+ * The ways to start whose matcher reads keywords and so `keyword_match` (T-D15): the comment
+ * kinds, a keyword DM, a story reply and a shared post. Every other type stores the default and
+ * ignores it.
+ */
+export const AUTOMATION_KEYWORD_MATCH_TRIGGER_TYPES: readonly AutomationTriggerType[] = [
+  ...AUTOMATION_COMMENT_TRIGGER_TYPES,
+  'dm_keyword',
+  'story_reply',
+  'shared_post',
+];
+
+/**
+ * The shortest window go-live accepts (feat-automation-triggers AT6, `window_too_short`): for the
+ * active window and for `between`.
+ */
+export const AUTOMATION_WINDOW_MIN_MILLISECONDS = 60 * 60 * 1000;
+
+/** Where an automation stands against its active window (AT5): read-time only, never stored. */
+export const AUTOMATION_WINDOW_STATES = ['upcoming', 'active', 'ended'] as const;
+
+/** One value of {@link AUTOMATION_WINDOW_STATES}. */
+export type AutomationWindowState = (typeof AUTOMATION_WINDOW_STATES)[number];
+
 /** The most `keyword_shared` warnings one save or go-live returns (AL6) — an account holds few live automations. */
 export const AUTOMATION_KEYWORD_SHARED_WARNINGS_MAX_COUNT = 10;
 
@@ -95,10 +134,17 @@ export const AUTOMATION_CATCH_ALL_TRIGGER_TYPES: readonly AutomationTriggerType[
 
 /**
  * Every value of `app.automations.target_scope` (AU8, D39): any post or story, one `specific` one,
- * the `next` post published after go-live, or posts published `between` two dates. Mirrors
+ * the `next` post published after go-live, posts published `between` two dates, or one post and
+ * every post published after it (`from_post`, feat-automation-triggers AT7). Mirrors
  * `chk_automations_target_scope`.
  */
-export const AUTOMATION_TARGET_SCOPES = ['any', 'specific', 'next', 'between'] as const;
+export const AUTOMATION_TARGET_SCOPES = [
+  'any',
+  'specific',
+  'next',
+  'between',
+  'from_post',
+] as const;
 
 /** One value of {@link AUTOMATION_TARGET_SCOPES}. */
 export type AutomationTargetScope = (typeof AUTOMATION_TARGET_SCOPES)[number];
@@ -107,8 +153,9 @@ export type AutomationTargetScope = (typeof AUTOMATION_TARGET_SCOPES)[number];
 export const AUTOMATION_TARGET_SCOPES_BY_TRIGGER_TYPE: Readonly<
   Partial<Record<AutomationTriggerType, readonly AutomationTargetScope[]>>
 > = {
-  comment: ['any', 'specific', 'next', 'between'],
-  story_reply: ['any', 'specific'],
+  comment: ['any', 'specific', 'next', 'between', 'from_post'],
+  // feat-automation-triggers AT5: stories published between two dates.
+  story_reply: ['any', 'specific', 'between'],
   shared_post: ['any', 'specific'],
 };
 

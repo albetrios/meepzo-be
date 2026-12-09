@@ -32,6 +32,7 @@ import {
   AUTOMATION_ALSO_START_FROM_VALUES,
   AUTOMATION_CHANNELS,
   AUTOMATION_DEFAULT_REPLY_MODES,
+  AUTOMATION_KEYWORD_MATCHES,
   AUTOMATION_KEYWORDS_MAX_COUNT,
   AUTOMATION_MESSAGES_MAX_COUNT,
   AUTOMATION_NAME_MAX_LENGTH,
@@ -87,6 +88,16 @@ const automationColumns = {
   next_post_linked_at: timestamp('next_post_linked_at', { withTimezone: true }),
   /** Trimmed, lowercased, deduplicated. */
   keywords: text('keywords').array().notNull().default([]),
+  /**
+   * How the keywords match — `contains` · `exact` · `similar` · `any` (feat-automation-triggers
+   * AT4); read only for the keyword ways to start. Rows saved before it: `similar` with keywords,
+   * `any` without them on a trigger that took none as "any", else `contains`.
+   */
+  keyword_match: varchar('keyword_match', { length: 10 }).notNull().default('contains'),
+  /** Runs start from here (AT5); compared with the event's time. Empty = no start. */
+  active_starts_at: timestamp('active_starts_at', { withTimezone: true }),
+  /** Runs stop here (AT5); the automation stays `live`. Empty = no end. */
+  active_ends_at: timestamp('active_ends_at', { withTimezone: true }),
   ref_code: varchar('ref_code', { length: 64 }),
   starter_questions: text('starter_questions').array().notNull().default([]),
   ad_id: varchar('ad_id', { length: INSTAGRAM_ID_MAX_LENGTH }),
@@ -290,6 +301,11 @@ function automationTargetChecks(table: AutomationTableColumns) {
     ),
     check('chk_automations_target_dates', sql`${table.target_ends_at} > ${table.target_starts_at}`),
     check(
+      'chk_automations_keyword_match',
+      sql`${table.keyword_match} IN (${sqlLiteralList(AUTOMATION_KEYWORD_MATCHES)})`,
+    ),
+    check('chk_automations_active_dates', sql`${table.active_ends_at} > ${table.active_starts_at}`),
+    check(
       'chk_automations_next_post_linked',
       sql`(${table.next_post_status} IS NOT DISTINCT FROM 'linked') = (${table.next_post_linked_at} IS NOT NULL)`,
     ),
@@ -384,22 +400,22 @@ function automationLiveChecks(table: AutomationTableColumns) {
         table,
         rule: sql`(${table.trigger_type} <> 'ref_link' OR ${table.ref_code} IS NOT NULL)
         AND (${table.trigger_type} <> 'starter_question' OR cardinality(${table.starter_questions}) BETWEEN 1 AND ${sqlLiteral(AUTOMATION_STARTER_QUESTIONS_MAX_COUNT)})
-        AND (${table.trigger_type} NOT IN ('ad_comment', 'ad_message') OR ${table.ad_id} IS NOT NULL)
         AND (${table.trigger_type} NOT IN ('tag_added', 'tag_removed') OR ${table.trigger_tag} IS NOT NULL)
         AND (${table.trigger_type} <> 'default_reply' OR ${table.default_reply_mode} IS NOT NULL)
-        AND (${table.trigger_type} <> 'dm_keyword' OR cardinality(${table.keywords}) >= 1)`,
+        AND (${table.trigger_type} <> 'dm_keyword' OR ${table.keyword_match} = 'any' OR cardinality(${table.keywords}) >= 1)`,
       }),
     ),
     check(
       'chk_automations_live_target',
       liveRule({
         table,
-        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific'))
+        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific') OR (${table.trigger_type} = 'story_reply' AND ${table.target_scope} = 'between'))
         AND (${table.trigger_type} IN ('comment', 'story_reply', 'shared_post') OR ${table.target_scope} = 'any')
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} = 'story_reply' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL))
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} <> 'story_reply' OR (${table.target_instagram_story_id} IS NOT NULL AND ${table.target_instagram_media_id} IS NULL))
         AND (${table.target_scope} NOT IN ('any', 'between') OR (${table.target_instagram_media_id} IS NULL AND ${table.target_instagram_story_id} IS NULL))
-        AND (${table.target_scope} <> 'next' OR ${table.target_instagram_story_id} IS NULL)`,
+        AND (${table.target_scope} <> 'next' OR ${table.target_instagram_story_id} IS NULL)
+        AND (${table.target_scope} <> 'from_post' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL AND ${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))`,
       }),
     ),
     check(

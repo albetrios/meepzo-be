@@ -50,7 +50,7 @@ All rows: [`plans/decisions.md`](plans/decisions.md).
 
 | # | Work item | Kind | Depends on | Skill/driver | Acceptance | Assignee | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | Schema — `app.automations`: `keyword_match` (+ backfill), `active_starts_at`, `active_ends_at`, `target_scope` `from_post`; the checks — spec [`routes-final.md` § 1.A.3](plans/routes-final.md); checklist ATC1 | table | — | `/be-build-requirement` (CHANGE table) | A-1, A-3, A-5 (data part) | Claude | open |
+| R1 | Schema — `app.automations`: `keyword_match` (+ backfill), `active_starts_at`, `active_ends_at`, `target_scope` `from_post`; the checks — spec [`routes-final.md` § 1.A.3](plans/routes-final.md); checklist ATC1 | table | — | `/be-build-requirement` (CHANGE table) | A-1, A-3, A-5 (data part) | Claude | done |
 | R2 | Match modes — constants, DTO, validator (keywords unless `any`), serializer, matcher (`contains` / `exact` / `similar` / `any`, keyword before `any`), saved keyword test, clash warning by mode — spec AT4, AT9, AT12; checklist ATC4–ATC6, ATC9, ATC10 | sub-domain | R1 | `/be-build-requirement` | A-1, A-2, A-9 | Claude | open |
 | R3 | Active window — fields, `window_state`, the window filter on every matcher path (live events, catch-up, past comments) by event time, `story_reply` `between` — spec AT5; checklist ATC4–ATC8 | sub-domain | R1 | `/be-build-requirement` | A-3 | Claude | open |
 | R4 | Window checks — `window_order`, `window_too_short`, `window_ended` at go-live and live save — spec AT6; checklist ATC5 | sub-domain | R3 | `/be-build-requirement` | A-4 | Claude | open |

@@ -9,7 +9,7 @@
 | Opened | 2026-12-09 |
 | Branch | feat/automation-triggers |
 | Baseline | none |
-| Status | ready-for-approval |
+| Status | implementing |
 | Summary | Keyword match modes, date windows on every trigger, "this post and newer", any ad and boosted posts, a draft keyword test, story repost, and the untested list |
 | Drop placed | 2026-12-09 |
 | Drop source | /tmp/claude-0/s/323152759992/scratchpad/a2-brief/BRIEF.md |
@@ -21,3 +21,5 @@
 ## History
 
 - 2026-12-09 · planning → ready-for-approval · — · rudra-tank-albetrios
+- 2026-12-09 · ready-for-approval → approved · — · rudra-tank-albetrios
+- 2026-12-09 · approved → implementing · — · rudra-tank-albetrios

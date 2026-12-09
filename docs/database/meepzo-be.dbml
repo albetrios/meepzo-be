@@ -331,6 +331,8 @@ Note app.automation_runs {
 }
 
 Table app.automations {
+  active_ends_at timestamptz
+  active_starts_at timestamptz
   ad_id varchar(64)
   also_start_from text [not null]
   AND 
@@ -353,6 +355,7 @@ Table app.automations {
   is_public_reply_enabled boolean [not null]
   is_public_reply_mention_enabled boolean [not null]
   is_reply_like_person_enabled boolean [not null]
+  keyword_match varchar(10) [not null]
   keywords text [not null]
   last_delivered_at timestamptz
   last_failed_at timestamptz

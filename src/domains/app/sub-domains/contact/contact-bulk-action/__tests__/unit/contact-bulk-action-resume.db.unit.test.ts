@@ -23,6 +23,8 @@ import type {
   ContactTagChangeEvent,
 } from '@/domains/app/sub-domains/contact/contact.types.js';
 import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
+import { createWorkerContactBulkActionRepository } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.repository.js';
+import { runOrganizationScopedWorkerJob } from '@/infrastructure/queue/worker-runtime/worker-processor.util.js';
 import {
   type ContactBulkActionTaskInput,
   contactBulkActionCursorJobId,
@@ -587,6 +589,34 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     });
     const [row] = await readActions();
     expect(row).toMatchObject({ action: 'delete', status: 'running' });
+    expect(row!.selected_contact_ids?.map(Number)).toEqual(contacts.map((contact) => contact.id));
+  });
+
+  it('keeps a delete running when its first piece commits before the duty fails it — the fail is guarded on nothing done (AU-D37)', async () => {
+    const contacts = await leads(3);
+    await startLeadDeletion();
+    // The duty listed it as never started past its deadline; its first piece commits before the
+    // duty's fail runs (the fail re-checks the row after the piece's lock is released).
+    await runPiece(firstPieceOf(queued[0]!));
+    await backdateStart(CONTACT_BULK_DELETE_START_DEADLINE_SECONDS + 60);
+    const [beforeFail] = await readActions();
+
+    const isFailed = await slot(() =>
+      runOrganizationScopedWorkerJob({
+        job: { organizationPublicId: organization.public_id },
+        processor: (databaseHandle) =>
+          createWorkerContactBulkActionRepository(databaseHandle).markFailed({
+            organizationId: organization.id,
+            bulkActionId: beforeFail!.id,
+            requireNeverStarted: true,
+          }),
+      }),
+    );
+
+    expect(isFailed).toBe(false);
+    const [row] = await readActions();
+    expect(row).toMatchObject({ action: 'delete', status: 'running', finished_at: null });
+    expect(row!.done_count).toBeGreaterThan(0);
     expect(row!.selected_contact_ids?.map(Number)).toEqual(contacts.map((contact) => contact.id));
   });
 

@@ -18,12 +18,16 @@ routes: it is read only through the broadcast's numbers (`matched`, `sent`, `ski
   (CASCADE) and the contact (RESTRICT), the account copy, `status`, `reason`, `version_number`,
   `sent_at`, `replied_at`; the unique once-per-person key, the status, contact and age indexes; RLS
   with the sweep arm in `USING`
-- `broadcast-recipient.repository.ts` — the audience piece's read (BC13's audience expression plus
-  "her chat is open now"), the insert on conflict, each status move as one guarded `UPDATE`, and the
-  parent broadcast's numbers moved in the same commit
+- `broadcast-recipient.repository.ts` — the audience piece's read (the audience expression the
+  condition service builds — BC13 — plus "her chat is open now", feat-audience BRC1), the insert on
+  conflict, each status move as one guarded `UPDATE`, and the parent broadcast's numbers moved in the
+  same commit
 - `broadcast-recipient.service.ts` — `BroadcastRecipientService`: the audience piece, the "when her
   chat opens" row, `recordMessageResult`, the skips (her erasure or pause, a cancel's piece) and her
-  first reply; the piece and the "chat opens" row first resolve the conditions' automations through
+  first reply; the piece and the "chat opens" row first re-read the broadcast's copy of the
+  conditions strictly through the condition service (feat-audience BS4, BRC3) — the piece cancels a
+  broadcast whose copy no longer reads (`audience_invalid`, WC-1), the "chat opens" row passes it
+  over with a warning (WC-8) — then resolve the conditions' automations through
   `resolveBroadcastAutomationsOrCancel` — a purged one cancels the broadcast (`automation_gone`)
   and nothing is added (fix-broadcast-missing-automation)
 - `broadcast-recipient-button-payload.util.ts` — `<brc_…>::<igm_…>`, the payload of a broadcast

@@ -1,4 +1,4 @@
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { BroadcastMessages } from './broadcast.dto.js';
 import type { BroadcastOutput } from './broadcast.types.js';
 

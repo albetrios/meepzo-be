@@ -141,7 +141,11 @@ export class ContactBulkActionRepository {
       );
   }
 
-  /** The resume duty's `failed` (K12): a running action of an organization that is no longer active. */
+  /**
+   * Ends a running action `failed`: the resume duty's, for an organization that is no longer active
+   * (K12), and a piece's, for a stored filter that no longer reads or names a gone reference
+   * (feat-audience CBC3). Answers whether this call moved it.
+   */
   async markFailed({
     organizationId,
     bulkActionId,

@@ -33,8 +33,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   one row per live contact, fillfactor 70, three indexes (the list's "last message" sort, a
   broadcast's chat-open, a segment's last comment)
 - `contact-tag-count.schema.ts` — `app.contact_tag_counts` (S7): live contacts per account and tag
-- `contact.repository.ts` — the list (filters, search under its 2 s timeout, keyset sorts, capped
-  total), the detail read, the locks, the owner's writes, the bulk selection count, the tag counts,
+- `contact.repository.ts` — the list (the filter's SQL built by the audience filter port, search,
+  both under the 2 s timeout, keyset sorts, a capped total over the activity join), the detail read,
+  the locks, the owner's writes, the bulk selection count, the tag counts,
   the anonymising erase and the worker writes; `createWorkerContactRepository(databaseHandle)` for
   jobs
 - `contact.service.ts` — routes 18–23 and the operations of 3.A.10: `recordContactInteraction`,
@@ -103,7 +104,9 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   nothing (AC-5.9). `expected_updated_at` older → `409 record_changed`. Her opt-out is never a route
   field (AC-5.10): intake sets it through `recordContactOptOut`, which runs the same steps with
   `opted_out`.
-- **The bulk action (route 21, CT7):** ids (1–500) or a filter, the matches counted up to 100,000
+- **The bulk action (route 21, CT7):** ids (1–500) or a filter (stored and queued as sent; each
+  piece re-reads it strictly and fails the action rather than widen it — feat-audience CB1, CBC3),
+  the matches counted up to 100,000
   (`422 contact_bulk_too_many`), then one job through `ContactBulkActionQueue` and `200` with
   `is_queued: true`. The job works 500 contacts a piece, one commit each, each changed as on route 20
   (the tag count, a tag event, the pause steps); a re-run writes nothing twice (R46). Without the port
@@ -137,6 +140,16 @@ skips them (`contact_excluded` · `opted_out`) in the same commit. Every tag cha
   email, phone, follow status, opt-out, pause, how she came in, her first automation, first-seen
   range and automation (`automation_id` — had a run of it), and sorts by last message (default,
   newest first, on the activity row's index), first seen or username (contacts without one last).
+- **One filter language (feat-audience R1, CT1–CT3, CT13, CT14):** `conditions` (route 18, and
+  route 21's `filter.conditions`) is the segment condition tree as URL-encoded JSON text, 2–4,000
+  characters, AND-ed with the flat filters; every flat filter is a twin condition of the same
+  language, so one builder serves the list, the bulk action and a segment. The contact service
+  reaches it only through `ContactAudienceFilterPort` (the app container wires the segment folder's
+  `BroadcastSegmentConditionService`): a bad tree answers `400` at `querystring.conditions…` /
+  `body.filter.conditions…`, an automation the account does not hold in the tree `400` at the same
+  field, a flat `automation_id` / `first_automation_id` it does not hold an empty page. No audience
+  exclusions: opted-out and paused contacts are still listed. The cursor fingerprint folds the raw
+  `conditions` text, so a cursor never crosses trees; a tree past the 2 s timeout answers `504`.
 - **The follow status is Meta's last answer** (fix-instagram-automation-test-run CT1, AR5):
   `is_following_account` + `follow_checked_at` are written through `recordContactProfile` by the
   profile read (when Meta said true / false) and by a run's follow check (`following` /

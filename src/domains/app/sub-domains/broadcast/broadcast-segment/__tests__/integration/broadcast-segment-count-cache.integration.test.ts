@@ -9,7 +9,7 @@ import {
   FREE_PLAN_FEATURES,
 } from '@/domains/billing/sub-domains/plan/seed/plan.reference.seed.js';
 import { createTestSubscription } from '@/domains/billing/__tests__/factories/subscription.factory.js';
-import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { hashConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
 import { runSegmentCountTask } from '@/domains/app/sub-domains/broadcast/broadcast-segment/workers/broadcast-segment-count.processor.js';
 import { createTestPlan } from '@/tests/factories/plan.factory.js';

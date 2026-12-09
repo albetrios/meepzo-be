@@ -497,6 +497,27 @@ describe('Broadcast routes (list, draft, open, edit, delete, send, cancel)', () 
       expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
     });
 
+    it('refuses the send with 422 broadcast_incomplete naming conditions when the stored tree no longer reads (feat-audience BS4, BCC2)', async () => {
+      const draft = await createCompleteDraft();
+      // A field this build no longer knows (a rollback): planted past the route's own validation.
+      const unreadable = JSON.stringify({ op: 'and', items: [{ field: 'zodiac', sign: 'leo' }] });
+      await operatorQuery`
+        UPDATE app.broadcasts SET conditions = ${unreadable}::jsonb WHERE public_id = ${draft.id}`;
+
+      const refused = await send(draft.id);
+
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(errorOf(refused).reason).toBe('broadcast_incomplete');
+      expect(errorOf(refused).errors).toEqual([
+        expect.objectContaining({ field: 'conditions', reason: 'conditions_invalid' }),
+      ]);
+      const read = await injectAuthenticated(app, {
+        url: broadcastPath(draft.id),
+        token: team.ownerToken,
+      });
+      expect(dataOf<BroadcastAnswer>(read).status).toBe('draft');
+    });
+
     it('refuses the send on a broken account and at the month limit with 409', async () => {
       const broadcast = await createCompleteDraft();
       await operatorQuery`

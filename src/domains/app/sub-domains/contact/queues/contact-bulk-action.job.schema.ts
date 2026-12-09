@@ -21,23 +21,13 @@ function publicIdSchema(entity: PublicIdEntity) {
 }
 
 /**
- * The list filters as the job carries them (route 21's `filter`, validated at the route; dates as
- * text). Unknown keys are dropped, not refused.
+ * The list filter as the job carries it (feat-audience CB1): route 21's `filter` verbatim — the wire
+ * shape, snake_case — unchecked here, so a filter that no longer reads reaches the piece, which
+ * re-reads it strictly (`readStoredContactFilter`) and fails the action (CBC3). Checked here, a
+ * stored filter a rollback no longer knows would be dead-lettered before the piece ran and resumed
+ * forever from its row.
  */
-const contactBulkActionFilterJobSchema = z.object({
-  q: z.string().max(200).optional(),
-  tags: z.array(z.string().max(50)).max(10),
-  hasEmail: z.boolean().optional(),
-  hasPhone: z.boolean().optional(),
-  isFollowingAccount: z.boolean().optional(),
-  firstSeenFrom: z.coerce.date().optional(),
-  firstSeenTo: z.coerce.date().optional(),
-  automationPublicId: publicIdSchema('automation').optional(),
-  isOptedOut: z.boolean().optional(),
-  isAutomationsPaused: z.boolean().optional(),
-  cameInVia: z.array(z.string().max(30)).max(20),
-  firstAutomationPublicId: publicIdSchema('automation').optional(),
-});
+const contactBulkActionFilterJobSchema = z.record(z.string(), z.unknown());
 
 /**
  * The `taskInput` of one bulk piece (WC-36): route 21's action and selection, the acting user, the
@@ -114,33 +104,16 @@ export function contactBulkActionResumeJobKeys({
   };
 }
 
-/** The contact service's piece input from the job's input (the filter's optional fields kept as given). */
+/** The contact service's piece input from the job's input (the filter passed on verbatim — CB1). */
 export function toContactBulkActionPieceInput(
   taskInput: ContactBulkActionTaskInput,
 ): ContactBulkActionPieceInput {
-  const { filter } = taskInput;
   return {
     channelAccountPublicId: taskInput.channelAccountPublicId,
     action: taskInput.action,
     tag: taskInput.tag,
     contactPublicIds: taskInput.contactPublicIds,
-    filter:
-      filter === null
-        ? null
-        : {
-            q: filter.q,
-            tags: filter.tags,
-            hasEmail: filter.hasEmail,
-            hasPhone: filter.hasPhone,
-            isFollowingAccount: filter.isFollowingAccount,
-            firstSeenFrom: filter.firstSeenFrom,
-            firstSeenTo: filter.firstSeenTo,
-            automationPublicId: filter.automationPublicId,
-            isOptedOut: filter.isOptedOut,
-            isAutomationsPaused: filter.isAutomationsPaused,
-            cameInVia: filter.cameInVia,
-            firstAutomationPublicId: filter.firstAutomationPublicId,
-          },
+    filter: taskInput.filter,
     actorUserPublicId: taskInput.actorUserPublicId,
     afterContactPublicId: taskInput.afterContactPublicId,
     bulkActionToken: taskInput.bulkActionToken,

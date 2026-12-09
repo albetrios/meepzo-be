@@ -50,6 +50,8 @@ import {
   type ContactSortField,
 } from './contact.constants.js';
 import {
+  type ContactBulkFilterSql,
+  type ContactFilterWhere,
   type ContactProfileValues,
   type ContactRepository,
   type ContactRow,
@@ -69,7 +71,7 @@ import type {
   ContactAutomationFilterResolver,
   ContactAutomationOutcomeReader,
   ContactAutomationTraceReader,
-  ContactBulkActionFilter,
+  ContactAudienceFilterPort,
   ContactBulkActionInput,
   ContactBulkActionOutput,
   ContactBulkActionPieceInput,
@@ -78,6 +80,8 @@ import type {
   ContactCollectedValueResult,
   ContactDeleteInput,
   ContactDetailOutput,
+  ContactFilter,
+  ContactFilterSql,
   ContactErasureStep,
   ContactInteractionResult,
   ContactListInput,
@@ -101,6 +105,8 @@ import {
   mergeContactTags,
   normalizeContactEmail,
   normalizeContactPhone,
+  readContactFilter,
+  readStoredContactFilter,
 } from './contact.validator.js';
 import { ContactBulkActionRepository } from './contact-bulk-action/contact-bulk-action.repository.js';
 import { INSTAGRAM_ID_REGEX } from '@/shared/constants/instagram.constants.js';
@@ -124,7 +130,8 @@ const INBOUND_CHAT_MESSAGE_KINDS: ReadonlySet<RecordInboundContactEventInput['ki
  *
  * @remarks
  * Notes: every port is optional — a missing pause step or recorder does nothing; a missing queue
- * makes route 21 answer `503 contact_bulk_action_unavailable`.
+ * makes route 21 answer `503 contact_bulk_action_unavailable`; a missing audience filter throws on
+ * the list and the bulk routes (a wiring error — the app container always passes it).
  */
 export interface ContactServicePorts {
   /** Run in the commit that pauses her or records her opt-out (routes-final § 3.10, CTC4). */
@@ -148,6 +155,11 @@ export interface ContactServicePorts {
   automationOutcomeReader?: ContactAutomationOutcomeReader;
   /** Route 2's read of feat-never-silent (TR5) — the automation trace. */
   automationTraceReader?: ContactAutomationTraceReader;
+  /**
+   * The one condition language (feat-audience CTC4): the list's, the bulk count's and the bulk
+   * pieces' filter SQL — the segment folder's condition service, wired by the app container.
+   */
+  audienceFilter?: ContactAudienceFilterPort;
 }
 
 /**
@@ -350,11 +362,14 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check; the account read back inside the organization
-   * (an unknown one → an empty page); the `automation_id` and `first_automation_id` filters
-   * resolved through the automation sub-domain (none → an empty page); then the repository list with
-   * the sort and order resolved (default `last_message_received_at`, newest first; `username` A→Z).
-   * Failure modes: `404 team_organization_required` on a personal organization; a search past its
-   * 2 s timeout fails the request (S6). Side effects: none.
+   * (an unknown one → an empty page); the filter built by the audience filter port (feat-audience
+   * CT1–CT3): the flat filters by their twin conditions (an unknown `automation_id` or
+   * `first_automation_id` → an empty page) AND the `conditions` tree, no audience exclusions; then
+   * the repository list with `q` and the sort and order resolved (default
+   * `last_message_received_at`, newest first; `username` A→Z). Failure modes: `404
+   * team_organization_required` on a personal organization; `400` at `querystring.conditions…` (not
+   * JSON, a tree error, another account's automation); a search or a tree past the 2 s timeout fails
+   * the request (S6, CT13). Side effects: none.
    */
   async listContacts({ scope, query }: ContactListInput): Promise<ContactPageOutput> {
     return withAppDatabaseContext({
@@ -369,17 +384,18 @@ export class ContactService {
           channelAccountPublicId: query.channelAccountPublicId,
         });
         if (channelAccountId === null) return emptyContactPage(query.limit);
-        const filterIds = await this.resolveFilterAutomations({
-          scope,
+        const filterWhere = await this.buildRequestFilterWhere({
           organizationId: organization.id,
+          channelAccountId,
           filter: query,
+          field: 'querystring',
         });
         const sort = query.sort ?? CONTACT_DEFAULT_SORT;
         const page = await this.contactRepository.list({
           organizationId: organization.id,
           query: {
             ...query,
-            ...filterIds,
+            filterWhere,
             sort,
             order: query.order ?? defaultContactOrder(sort),
             channelAccountId,
@@ -848,10 +864,11 @@ export class ContactService {
    *
    * @remarks
    * Algorithm: one unit of work — the team check (`422`); the account read back inside the
-   * organization (`404 channel_account_not_found`); the filter's automation ids resolved; the live
+   * organization (`404 channel_account_not_found`); the filter built by the audience filter port as
+   * the list builds it (feat-audience CB1 — tree errors `400` at `body.filter.conditions…`); the live
    * contacts the ids or the filter select counted up to 100,001 — more than 100,000 → `422
    * contact_bulk_too_many`; then, after commit, the job enqueued through the bulk-action port with the
-   * organization's and account's public ids, the action and the selection. The job works in pieces of
+   * organization's and account's public ids, the action and the selection — the filter as sent. The job works in pieces of
    * 500 ({@link applyBulkActionPiece}, WC-36, R46). With `RESUME_SWEEPS_ENABLED`
    * (fix-dm-engine-hardening R11, CT1) the unit also writes the action's `app.contact_bulk_actions`
    * row under a fresh random token, and the first piece is enqueued under that token after the
@@ -884,22 +901,23 @@ export class ContactService {
           channelAccountPublicId: input.channelAccountPublicId,
         });
         if (channelAccountId === null) throw channelAccountNotFoundError();
-        const filter =
-          input.filter === null
-            ? null
-            : {
-                ...input.filter,
-                ...(await this.resolveFilterAutomations({
-                  scope: caller.scope,
-                  organizationId: organization.id,
-                  filter: input.filter,
-                })),
-              };
+        const filter = input.filter === null ? null : readContactFilter(input.filter);
         const count = await this.contactRepository.countBulkSelection({
           organizationId: organization.id,
           channelAccountId,
           contactPublicIds: input.contactPublicIds,
-          filter,
+          filter:
+            filter === null
+              ? null
+              : {
+                  where: await this.buildRequestFilterWhere({
+                    organizationId: organization.id,
+                    channelAccountId,
+                    filter,
+                    field: 'body.filter',
+                  }),
+                  q: filter.q,
+                },
           cap: CONTACT_BULK_ACTION_MATCH_MAX_COUNT + 1,
         });
         if (bulkActionToken !== undefined) {
@@ -958,7 +976,9 @@ export class ContactService {
    * job's `bulkActionToken`, the action row locked `FOR UPDATE` (fix-dm-engine-hardening R11, CT1) —
    * no longer `running` → an empty last piece; its committed cursor replaces the job's, so a
    * resumed or repeated piece starts where the last commit ended and never redoes done work; the
-   * filter's automation ids resolved; the cursor's contact resolved (gone → from the start: every
+   * stored filter re-read strictly and built by the audience filter port (feat-audience CB1) — one
+   * that no longer reads, or names a reference that is gone, ends the row `failed` and touches
+   * nobody (CBC3); the cursor's contact resolved (gone → from the start: every
    * change below is a no-op when already made); the piece locked in id order; then per contact —
    * `add_tag` (not held and under {@link CONTACT_TAGS_MAX_COUNT}; a contact at the limit is left as
    * she is), `remove_tag` (held), `pause_automations` (not paused: the pause, the acting user, every
@@ -1008,17 +1028,27 @@ export class ContactService {
         }
         const afterContactPublicId =
           bulkAction === null ? input.afterContactPublicId : bulkAction.cursor;
-        const filter =
-          input.filter === null
-            ? null
-            : {
-                ...input.filter,
-                ...(await this.resolveFilterAutomations({
-                  scope,
-                  organizationId,
-                  filter: input.filter,
-                })),
-              };
+        const storedFilter = await this.readStoredBulkFilter({
+          organizationId,
+          channelAccountId,
+          filter: input.filter,
+        });
+        if (storedFilter === 'unreadable') {
+          // The stored filter no longer reads, or names a reference that is gone: the action fails,
+          // nobody is touched — never a wider set (feat-audience CB1, CBC3).
+          if (bulkAction !== null) {
+            await this.bulkActionRepository.markFailed({
+              organizationId,
+              bulkActionId: bulkAction.id,
+            });
+          }
+          return {
+            changedCount: 0,
+            lastContactPublicId: afterContactPublicId,
+            isLastPiece: true,
+            isFilterUnreadable: true,
+          };
+        }
         const afterContactId =
           afterContactPublicId === null
             ? 0
@@ -1030,7 +1060,7 @@ export class ContactService {
           organizationId,
           channelAccountId,
           contactPublicIds: input.contactPublicIds,
-          filter,
+          filter: storedFilter,
           afterContactId,
           limit: CONTACT_BULK_ACTION_PIECE_SIZE,
         });
@@ -1058,6 +1088,32 @@ export class ContactService {
         return result;
       },
     });
+  }
+
+  /**
+   * A bulk piece's stored filter (feat-audience CB1, CBC1): `null` = the named ids; otherwise the
+   * wire filter re-read strictly and built by the audience filter port in stored mode — its SQL and
+   * `q`, or `unreadable` when it no longer parses or names a reference that is gone.
+   */
+  private async readStoredBulkFilter({
+    organizationId,
+    channelAccountId,
+    filter,
+  }: {
+    organizationId: number;
+    channelAccountId: number;
+    filter: ContactBulkActionPieceInput['filter'];
+  }): Promise<ContactBulkFilterSql | null | 'unreadable'> {
+    if (filter === null) return null;
+    const read = readStoredContactFilter(filter);
+    if (read === null) return 'unreadable';
+    const filterSql = await this.buildFilterSql({
+      organizationId,
+      channelAccountId,
+      filter: read,
+      field: null,
+    });
+    return filterSql.isReadable ? { where: filterSql.where, q: read.q } : 'unreadable';
   }
 
   /** One bulk piece's changes inside its unit (WC-36): each contact as on route 20; how many changed. */
@@ -1292,27 +1348,43 @@ export class ContactService {
     });
   }
 
-  /** The `automation_id` and `first_automation_id` filters as internal ids (CT5, CT12). */
-  private async resolveFilterAutomations({
-    scope,
+  /**
+   * The filter's SQL through the audience filter port (feat-audience CTC4), inside the caller's unit:
+   * `field` is the request path (`querystring`, `body.filter`) or `null` for a stored bulk filter.
+   * A missing port is a wiring error.
+   */
+  private buildFilterSql({
     organizationId,
+    channelAccountId,
     filter,
+    field,
   }: {
-    scope: OrganizationPrincipalDatabaseScope;
     organizationId: number;
-    filter: Pick<ContactBulkActionFilter, 'automationPublicId' | 'firstAutomationPublicId'>;
-  }): Promise<{
-    automationId: number | null | undefined;
-    firstAutomationId: number | null | undefined;
-  }> {
-    const resolve = async (automationPublicId: string | undefined) =>
-      automationPublicId === undefined
-        ? undefined
-        : this.automationFilterResolver({ scope, organizationId, automationPublicId });
-    return {
-      automationId: await resolve(filter.automationPublicId),
-      firstAutomationId: await resolve(filter.firstAutomationPublicId),
-    };
+    channelAccountId: number;
+    filter: ContactFilter;
+    field: string | null;
+  }): Promise<ContactFilterSql> {
+    const port = this.ports.audienceFilter;
+    if (port === undefined) throw new Error('contact: the audience filter port is not wired');
+    return port.buildContactFilterSql({ organizationId, channelAccountId, filter, field });
+  }
+
+  /**
+   * A request's filter as its `WHERE` part (`undefined` = no filter): the port answers a bad tree or
+   * a foreign reference with a 400 at `field`, so an unreadable answer here is a wiring error —
+   * thrown, never read as "no filter" (the selection never widens, feat-audience CB1).
+   */
+  private async buildRequestFilterWhere(options: {
+    organizationId: number;
+    channelAccountId: number;
+    filter: ContactFilter;
+    field: string;
+  }): Promise<ContactFilterWhere> {
+    const filterSql = await this.buildFilterSql(options);
+    if (!filterSql.isReadable) {
+      throw new Error('contact: the audience filter port read a request filter as unreadable');
+    }
+    return filterSql.where;
   }
 
   /**

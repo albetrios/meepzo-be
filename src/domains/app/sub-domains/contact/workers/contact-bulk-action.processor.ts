@@ -16,7 +16,10 @@ import {
  *   the next piece (`pieceNumber + 1`, the cursor from this piece) after the commit.
  * - **Failure modes:** a database error propagates (the task's one attempt, then the dead letter —
  *   committed pieces stay, a replay re-runs this piece and writes nothing twice); an add error of
- *   the next piece propagates too, so the dead letter keeps the chain's place.
+ *   the next piece propagates too, so the dead letter keeps the chain's place. A stored filter that
+ *   no longer reads, or names a reference that is gone, ends the action row `failed` in the piece's
+ *   unit and touches nobody (feat-audience CB1, CBC3) — logged
+ *   (`app.contact.bulk_action.filter_unreadable`), no next piece.
  * - **Side effects:** the piece's contacts, tag counts, tag events and pause steps; the next job.
  * - **Notes:** channel-neutral — the app container wraps it as an Instagram task handler (S19), so
  *   `contact/` imports no channel (CTC12).
@@ -48,6 +51,20 @@ export async function runContactBulkActionPiece({
       input: toContactBulkActionPieceInput(taskInput),
     }),
   );
+  if (piece.isFilterUnreadable === true) {
+    // The stored filter no longer reads (or names a gone reference): the row ended `failed`, nobody
+    // was touched, no next piece (feat-audience CBC3).
+    logger.warn(
+      {
+        organizationPublicId,
+        channelAccountPublicId: taskInput.channelAccountPublicId,
+        action: taskInput.action,
+        pieceNumber: taskInput.pieceNumber,
+      },
+      'app.contact.bulk_action.filter_unreadable',
+    );
+    return;
+  }
   logger.info(
     {
       organizationPublicId,

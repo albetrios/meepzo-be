@@ -4,14 +4,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '@/infrastructure/database/connection.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { MILLISECONDS_PER_DAY, MILLISECONDS_PER_HOUR } from '@/shared/constants/ttl.constants.js';
+import { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import {
-  BroadcastSegmentRepository,
+  BroadcastSegmentConditionRepository,
+  buildSegmentAudienceCondition,
   type SegmentAutomationIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.repository.js';
 import type {
   SegmentCondition,
   SegmentConditions,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import {
   insertContact,
   insertInstagramAccount,
@@ -39,15 +41,16 @@ function only(condition: SegmentCondition): SegmentConditions {
 }
 
 /**
- * The audience builder against the database (routes-final § 7.B, BC12, BC13; BCC8): each of the
- * eight condition fields against seeded contacts, the always-left-out rules (opted out, paused,
- * deleted, a broadcast in the last 24 hours), the open-window count, groups, and the automation
- * check of the tree's ids.
+ * The audience count against the database (routes-final § 7.B, BC12, BC13; BCC8), after the
+ * feat-audience split (BSC1–BSC3): the builders moved to the condition repository and the segment
+ * repository counts the expression it is given — today's numbers for each of the eight segment
+ * fields against seeded contacts, the always-left-out rules (opted out, paused, deleted, a broadcast
+ * in the last 24 hours), the open-window count, groups, and the automation check of the tree's ids.
  */
 describe('BroadcastSegmentRepository audience (database)', () => {
-  const repository = new BroadcastSegmentRepository(
-    drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase,
-  );
+  const databaseHandle = drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase;
+  const repository = new BroadcastSegmentRepository(databaseHandle);
+  const conditionRepository = new BroadcastSegmentConditionRepository(databaseHandle);
   let organizationId: number;
   let channelAccountId: number;
   let instagramAccountId: number;
@@ -140,10 +143,12 @@ describe('BroadcastSegmentRepository audience (database)', () => {
     conditions: SegmentConditions,
   ): Promise<{ matched: number; canReceiveNow: number }> {
     const result = await repository.countAudience({
-      organizationId,
-      channelAccountId,
-      conditions,
-      automationIds,
+      where: buildSegmentAudienceCondition({
+        organizationId,
+        channelAccountId,
+        conditions,
+        references: { automationIds },
+      }),
     });
     return { matched: result.matched, canReceiveNow: result.canReceiveNow };
   }
@@ -251,7 +256,7 @@ describe('BroadcastSegmentRepository audience (database)', () => {
   it("resolves only the account's automations (another account's id is absent)", async () => {
     const other = await insertInstagramAccount({ organizationId });
     const foreign = await insertAutomation({ organizationId, instagramAccountId: other.id });
-    const found = await repository.findAccountAutomationIds({
+    const found = await conditionRepository.findAccountAutomationIds({
       organizationId,
       channelAccountId,
       automationPublicIds: [automationPublicId, foreign.public_id],
@@ -279,13 +284,13 @@ describe('BroadcastSegmentRepository audience (database)', () => {
       .set({ deleted_at: new Date() })
       .where(eq(automations.id, deleted.id));
     const publicIds = [automationPublicId, deleted.public_id];
-    const byDefault = await repository.findAccountAutomationIds({
+    const byDefault = await conditionRepository.findAccountAutomationIds({
       organizationId,
       channelAccountId,
       automationPublicIds: publicIds,
     });
     expect([...byDefault.keys()].sort()).toEqual([...publicIds].sort());
-    const liveOnly = await repository.findAccountAutomationIds({
+    const liveOnly = await conditionRepository.findAccountAutomationIds({
       organizationId,
       channelAccountId,
       automationPublicIds: publicIds,

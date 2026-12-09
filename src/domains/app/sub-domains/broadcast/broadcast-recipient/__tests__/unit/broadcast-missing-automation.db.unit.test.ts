@@ -14,8 +14,9 @@ import { insertAutomation } from '@/domains/app/sub-domains/automation/__tests__
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import { BroadcastService } from '@/domains/app/sub-domains/broadcast/broadcast.service.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
 import { contacts } from '@/domains/app/sub-domains/contact/contact.schema.js';
@@ -261,6 +262,7 @@ describe('a broadcast whose automation is gone (B-08)', () => {
     const service = new BroadcastService(
       new BroadcastRepository(),
       new BroadcastSegmentRepository(),
+      new BroadcastSegmentConditionService(),
       organizationService,
       async () => {
         throw new Error('not used');

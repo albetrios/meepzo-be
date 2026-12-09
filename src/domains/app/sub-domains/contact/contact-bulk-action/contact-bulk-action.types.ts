@@ -1,4 +1,4 @@
-import type { ContactBulkActionFilter } from '@/domains/app/sub-domains/contact/contact.types.js';
+import type { ContactSelection } from '@/domains/app/sub-domains/contact/contact.types.js';
 
 /** The states of a bulk action row (fix-dm-engine-hardening R11, routes-final § 4.3). */
 export const CONTACT_BULK_ACTION_STATUSES = ['running', 'done', 'failed'] as const;
@@ -13,13 +13,12 @@ export type ContactBulkActionStatus = (typeof CONTACT_BULK_ACTION_STATUSES)[numb
 export const CONTACT_BULK_ACTION_RESUME_AFTER_SECONDS = 120;
 
 /**
- * What `app.contact_bulk_actions.selection` holds: exactly one of the ids or the filter, as route
- * 21 validated them (dates as ISO text once stored).
+ * What `app.contact_bulk_actions.selection` holds (feat-audience CBC2): the contact selection —
+ * exactly one of the ids or route 21's `filter` as sent (the wire shape), re-read strictly by every
+ * piece. A row written before feat-audience R1 (the old camelCase filter) no longer reads and fails
+ * (AU-A25).
  */
-export interface ContactBulkActionSelection {
-  contactPublicIds: readonly string[] | null;
-  filter: ContactBulkActionFilter | null;
-}
+export type ContactBulkActionSelection = ContactSelection;
 
 /**
  * One running action the resume duty found stalled (CT2), with its organization's state (K12) and

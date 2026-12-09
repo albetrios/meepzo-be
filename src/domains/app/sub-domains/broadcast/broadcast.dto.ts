@@ -7,7 +7,7 @@ import {
 } from '@/shared/utils/validation/record-fields.util.js';
 import { trimmedStringMinMax } from '@/shared/utils/validation/validation.util.js';
 import { automationMessageSchema } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
-import { segmentConditionsSchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import { segmentConditionsBodySchema } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import {
   BROADCAST_MESSAGES_MAX_BYTES,
   BROADCAST_MESSAGES_MAX_COUNT,
@@ -98,7 +98,7 @@ export const createBroadcastBodyDto = z
     channel_account_id: channelAccountIdSchema,
     name: broadcastNameSchema,
     segment_id: segmentIdSchema.nullish(),
-    conditions: segmentConditionsSchema.nullish(),
+    conditions: segmentConditionsBodySchema.nullish(),
     messages: broadcastMessagesSchema.optional(),
     start_automation_id: automationIdSchema.nullish(),
   })
@@ -120,7 +120,7 @@ export const updateBroadcastBodyDto = z
   .object({
     name: broadcastNameSchema.optional(),
     segment_id: segmentIdSchema.nullish(),
-    conditions: segmentConditionsSchema.nullish(),
+    conditions: segmentConditionsBodySchema.nullish(),
     messages: broadcastMessagesSchema.optional(),
     start_automation_id: automationIdSchema.nullish(),
     expected_updated_at: expectedUpdatedAtSchema,

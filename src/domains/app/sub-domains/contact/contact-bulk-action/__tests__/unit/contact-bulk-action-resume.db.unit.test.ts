@@ -13,8 +13,9 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import type { ContactFilterBody } from '@/domains/app/sub-domains/contact/contact.dto.js';
 import type {
-  ContactBulkActionFilter,
   ContactBulkActionJobInput,
   ContactBulkActionResumeInput,
   ContactTagChangeEvent,
@@ -103,6 +104,7 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
         },
       },
       bulkActionQueue,
+      audienceFilter: new BroadcastSegmentConditionService(),
     });
   }
 
@@ -110,21 +112,8 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     env.RESUME_SWEEPS_ENABLED = enabled;
   });
 
-  /** Route 21's filter "tagged lead" with every other filter unset. */
-  const leadFilter = (): ContactBulkActionFilter => ({
-    q: undefined,
-    tags: ['lead'],
-    hasEmail: undefined,
-    hasPhone: undefined,
-    isFollowingAccount: undefined,
-    firstSeenFrom: undefined,
-    firstSeenTo: undefined,
-    automationPublicId: undefined,
-    isOptedOut: undefined,
-    isAutomationsPaused: undefined,
-    cameInVia: [],
-    firstAutomationPublicId: undefined,
-  });
+  /** Route 21's filter "tagged lead" as sent (the wire shape, stored verbatim — feat-audience CB1). */
+  const leadFilter = (): ContactFilterBody => ({ tags: 'lead' });
 
   const caller = () => ({
     scope: PRINCIPAL_SCOPE.JOB({ organizationPublicId: organization.public_id }),
@@ -225,7 +214,7 @@ describe('contact bulk action row and resume (database, AC-8)', () => {
     });
     expect(row!.selection).toEqual({
       contactPublicIds: null,
-      filter: { tags: ['lead'], cameInVia: [] },
+      filter: { tags: 'lead' },
     });
     expect(contactBulkActionCursorJobId(first)).toBe(`contact-bulk-${first.bulkActionToken}-start`);
   });

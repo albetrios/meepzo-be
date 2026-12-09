@@ -20,21 +20,41 @@ Access (feat-audience routes-final § 2.B BS1, AU-D14): `contact:read` lists, op
 - `broadcast-segment.schema.ts` — `app.segments`: the composite key to the channel account
   (CASCADE), `channel`, `name`, `conditions` (jsonb object), creator and editor, soft delete; two list
   indexes led by the account, the tombstone index for the purge; RLS with the sweep arm in `USING`
-- `broadcast-segment.dto.ts` — `segmentConditionsSchema` (BC12 — one schema for segments and a
-  broadcast's one-off conditions) and the route DTOs
-- `broadcast-segment.repository.ts` — the CRUD statements and the audience builder
-  (`buildSegmentAudienceCondition`, BC13) with the count under its own 2 s statement timeout
+- The one condition language (feat-audience routes-final § 2.B, ROUTE row R1 — every caller that
+  filters contacts reads these four files, so a field means one thing everywhere):
+  - `broadcast-segment-condition.constants.ts` — the field list `SEGMENT_CONDITION_FIELDS`, every
+    value list and cap, and `CONDITIONS_DESCRIPTION` (the routes' shared description)
+  - `broadcast-segment-condition.dto.ts` — the strict tree: `segmentConditionsSchema` (a stored tree's
+    re-read) and `segmentConditionsBodySchema` (a write body: the same plus 4,000 characters of JSON)
+  - `broadcast-segment-condition.repository.ts` — one builder per field behind an exhaustive switch
+    (an unknown field throws), `buildConditionTreeSql` (no exclusions — the contact list),
+    `buildSegmentAudienceCondition` (the exclusions and the tree, BC13), the contact list's flat
+    filters as their twin conditions, and the account's automation lookup
+  - `broadcast-segment-condition.service.ts` — `parseConditionsText`, `readStoredConditions`,
+    `resolveConditionReferences`, `buildAudienceSql` and `buildContactFilterSql` (the contact
+    service's `ContactAudienceFilterPort`); the app container builds one and hands it to the segment,
+    broadcast, recipient and contact services
+- `broadcast-segment.dto.ts` — the route DTOs on the shared tree schema
+- `broadcast-segment.repository.ts` — the CRUD statements and the audience count of a built
+  expression under its own 2 s statement timeout
 - `broadcast-segment.service.ts` — team-only guards, the `segments` feature check, the automation
-  check of a tree's ids, `409 record_changed`, the count and its background path
+  check of a tree's ids (through the condition service), `409 record_changed`, the count and its
+  background path
 - `broadcast-segment.controller.ts`, `broadcast-segment.routes.ts`, `broadcast-segment.validator.ts`,
   `broadcast-segment.serializer.ts`, `broadcast-segment.types.ts`, `broadcast-segment.constants.ts`
+  (the name cap, the count timeouts, the sort fields)
 - `seed/` — three segments per seeded live account (one deleted)
 
 ## Key invariants
 
-- The tree (BC12): a group `{ op: and | or, items }` of conditions and groups of conditions — at most
-  2 levels and 20 conditions; eight fields — `tags`, `automation`, `came_in`, `commented`, `active`,
-  `details`, `story_activity`, `no_broadcast`; snake_case keys; strict (an unknown key is a `400`).
+- The tree (BC12, feat-audience BS3): a group `{ op: and | or, items }` of conditions and groups of
+  conditions — at most 2 levels, 20 conditions and, on a write, 4,000 characters of JSON; fifteen
+  fields — `tags`, `automation` (with the state `ran`: any stored run, no lookback), `came_in`,
+  `commented`, `active`, `details`, `story_activity`, `no_broadcast`, and the contact list's twins
+  `has_email`, `has_phone`, `follows_account`, `opted_out`, `automations_paused`, `first_seen`,
+  `came_in_via`; snake_case keys; strict (an unknown field or key is a `400`). A stored tree is
+  re-read with the same schema before any SQL: one that no longer reads is never read as "no
+  condition" (BS4).
 - Every automation a tree names (`aut_…`, the `automation` field and `came_in.first_automation`) is
   the account's — deleted ones included — else `400` on `conditions`. Instagram media ids are kept as
   given: they are matched only against the account's own contacts' comment logs (P309).
@@ -77,6 +97,7 @@ and `app.segment.delete`.
 
 ## Policy constants
 
-`SEGMENT_CONDITIONS_MAX_COUNT` (20), `SEGMENT_AUDIENCE_COUNT_STATEMENT_TIMEOUT_MS` (2000),
+`SEGMENT_CONDITIONS_MAX_COUNT` (20), `CONDITIONS_MAX_CHARACTERS` (4000),
 `SEGMENT_AUTOMATION_RUN_LOOKBACK_DAYS` (90), `SEGMENT_BROADCAST_COOLDOWN_HOURS` (24) — in
+`broadcast-segment-condition.constants.ts`; `SEGMENT_AUDIENCE_COUNT_STATEMENT_TIMEOUT_MS` (2000) — in
 `broadcast-segment.constants.ts`.

@@ -16,13 +16,15 @@ broadcast lane (R45).
 
 ## Layout
 
-- `broadcast-segment/` — saved audiences of one account (`app.segments`), the audience builder and
-  the audience count — [Broadcast segment](broadcast-segment/broadcast-segment.overview.md)
+- `broadcast-segment/` — saved audiences of one account (`app.segments`), the audience count and
+  the one condition language every contact filter reads (`broadcast-segment-condition.*`,
+  feat-audience R1) — [Broadcast segment](broadcast-segment/broadcast-segment.overview.md)
 - the folder root — the broadcast itself: `broadcast.schema.ts` (`app.broadcasts`, prefix `brc_`),
   `broadcast.repository.ts` (the list, the reads, each status move as one guarded `UPDATE`, the
   segment delete's draft step), `broadcast.service.ts` (`BroadcastService` — draft, edit, send,
   cancel, delete), `broadcast-automation-check.service.ts` (`resolveBroadcastAutomationsOrCancel`
-  — the conditions' automations, or the `automation_gone` cancel and its notice), DTOs (the automation's message schema and the segment condition tree reused),
+  — the conditions' automations, or the `automation_gone` cancel and its notice;
+  `cancelBroadcastForInvalidAudience` — the `audience_invalid` cancel), DTOs (the automation's message schema and the segment condition tree reused),
   validator (each message's own automation checks), serializer, controller (the five audit
   actions), routes 70–76, `seed/`
 - `broadcast-recipient/` — who a broadcast goes to and what happened (`app.broadcast_recipients`,
@@ -61,7 +63,7 @@ stateDiagram-v2
   waiting_for_chats --> done: end duty at ends_at (R47)
   draft --> cancelled: route 76
   scheduled --> cancelled: route 76 or plan_feature_off
-  sending --> cancelled: route 76, organization_off (R12) or automation_gone
+  sending --> cancelled: route 76, organization_off (R12), automation_gone or audience_invalid
   waiting_for_chats --> cancelled: route 76, plan_feature_off or automation_gone
 ```
 
@@ -77,7 +79,7 @@ Route 75 refuses a draft whose conditions name a deleted automation (`422`, an `
 `resolveBroadcastAutomationsOrCancel` (`broadcast-automation-check.service.ts`) runs before the
 audience piece, the "when her chat opens" match and the waiting broadcast's matched count. When an
 automation was purged since the send, the broadcast becomes `cancelled` · `automation_gone`
-(`cancelForAutomationGone`, a guarded `UPDATE` from an active status). Nothing more is built or
+(`cancelForAudienceProblem`, a guarded `UPDATE` from an active status). Nothing more is built or
 matched, and the automation editors get one `broadcast.stopped` notice (`automation_problem` kind,
 in-app and email, keyed `broadcast-stopped:<brc_…>`, sent in a savepoint so a failed notice is
 logged and never undoes the cancel or the webhook intake around it). The notice carries the caller's
@@ -85,6 +87,14 @@ own scope — the job's, or the delete route's request scope when an automation 
 end hook reaches "when her chat opens" — never one the check mints (the principal-scope minting
 policy). The segment SQL never reads a missing
 automation as id `0`: `automationIdOf` throws.
+
+The broadcast's copy of the conditions is re-read strictly before any SQL (feat-audience BS4, BCC2,
+WC-1, WC-8): route 75 refuses a draft whose stored tree no longer reads (`422`, an `errors[]` item
+`conditions` · `conditions_invalid`); the audience piece cancels a `sending` broadcast whose copy no
+longer reads as `cancelled` · `audience_invalid` (`cancelBroadcastForInvalidAudience`, the same
+guarded `UPDATE`, a warning and no notice — the owner sees the reason on the broadcast); the "when
+her chat opens" match passes such a broadcast over with a warning (the end duty ends it at its end
+time), and the waiting broadcast's matched count answers nothing for it.
 
 With `RESUME_SWEEPS_ENABLED` (fix-dm-engine-hardening R12, BC1, BC2, BC5) the broadcast row is the
 audience build's outbox: each piece commits `audience_cursor` / `audience_piece_at` with its

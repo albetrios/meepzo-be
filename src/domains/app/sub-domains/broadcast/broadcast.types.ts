@@ -5,7 +5,7 @@ import type {
   AutomationChannelAccount,
   ChannelFeatureCheckResult,
 } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { BroadcastMode, BroadcastSortField } from './broadcast.constants.js';
 import type { BroadcastMessages } from './broadcast.dto.js';
 

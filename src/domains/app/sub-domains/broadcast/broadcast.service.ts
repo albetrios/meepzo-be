@@ -14,11 +14,9 @@ import type { EntitlementSnapshot } from '@/domains/billing/sub-domains/entitlem
 import { CHANNEL_CAPABILITIES } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import type { AutomationChannelAccount } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import { listAutomationUploads } from '@/domains/app/sub-domains/automation/automation.validator.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
-import {
-  type BroadcastSegmentRepository,
-  segmentAutomationPublicIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
+import type { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import type { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import {
   ConflictError,
   NotFoundError,
@@ -125,12 +123,14 @@ function jsonTextOf(value: unknown): string {
  *   editing a draft, cancelling and deleting stay open, so drafts survive a move down (D57). The
  *   read-only plan guard (`403 organization_read_only`) is route 75's pre-handler.
  * - The audience is a live segment of the account (`segment_id`) or one-off conditions (BC8) — every
- *   automation they name the account's (`400`); the button's `start_automation_id` a live automation
- *   of the account (`400`). Each message's own checks are the validator's (`400`).
+ *   automation they name the account's (`400`, through the one condition service, feat-audience
+ *   BS2); the button's `start_automation_id` a live automation of the account (`400`). Each
+ *   message's own checks are the validator's (`400`).
  * - Every write locks the row (`FOR UPDATE`) and moves it with one guarded statement (BC9); the send
  *   (BC10) checks, in one unit under the lock, the status, the account, the month limit and
- *   completeness (`422 broadcast_incomplete` naming `messages` or `audience`), takes the copy of the
- *   conditions, and moves the draft. After the commit the send queue (R46) adds the audience task
+ *   completeness (`422 broadcast_incomplete` naming `messages`, `audience` or `conditions` — the
+ *   copied tree re-read strictly, feat-audience BC4), takes the copy of the conditions, and moves
+ *   the draft. After the commit the send queue (R46) adds the audience task
  *   (`now`) or the matched count (`when_chat_opens`).
  *
  * Failure modes: `404 broadcast_not_found`, `404 instagram_not_connected` (71), `400` on a field,
@@ -147,6 +147,7 @@ export class BroadcastService {
   constructor(
     private readonly broadcastRepository: BroadcastRepository,
     private readonly segmentRepository: BroadcastSegmentRepository,
+    private readonly conditionService: BroadcastSegmentConditionService,
     private readonly organizationService: OrganizationService,
     private readonly accountRead: BroadcastAccountRead,
     private readonly featureCheck: BroadcastFeatureCheck,
@@ -498,7 +499,8 @@ export class BroadcastService {
    *
    * @remarks
    * Algorithm: a unit in the job's scope reads the broadcast (gone, or no longer
-   * `waiting_for_chats` → nothing) and its tree's automations through
+   * `waiting_for_chats` → nothing), re-reads its copy of the tree strictly (one that no longer reads
+   * → nothing, logged — feat-audience BS4) and resolves its automations through
    * `resolveBroadcastAutomationsOrCancel` (one no longer there → the broadcast `cancelled` ·
    * `automation_gone`, its people told, nothing counted — fix-broadcast-missing-automation B-08); a
    * second unit counts under the background count's 30 s statement timeout and sets
@@ -531,21 +533,33 @@ export class BroadcastService {
           ) {
             return null;
           }
-          const conditions = broadcast.conditions;
+          const conditions = this.conditionService.readStoredConditions(broadcast.conditions);
+          if (conditions === null) {
+            // Its copy no longer reads (feat-audience BS4): counted as nothing — the "chat opens"
+            // match passes it over and the end duty ends it at its end time.
+            logger.warn(
+              { organizationPublicId: scope.organizationPublicId, broadcastPublicId },
+              'app.broadcast.matched_count_conditions_unreadable',
+            );
+            return null;
+          }
           // An automation it names is gone: cancelled and told, nothing counted (B-08, P-D13).
-          const automationIds = await resolveBroadcastAutomationsOrCancel({
+          const references = await resolveBroadcastAutomationsOrCancel({
             scope,
+            conditionService: this.conditionService,
             organizationId: organization.id,
             channelAccountId: broadcast.channel_account_id,
             broadcastId: broadcast.id,
             conditions,
           });
-          if (automationIds === null) return null;
+          if (references === null) return null;
           const count = await this.segmentRepository.countAudience({
-            organizationId: organization.id,
-            channelAccountId: broadcast.channel_account_id,
-            conditions,
-            automationIds,
+            where: this.conditionService.buildAudienceSql({
+              organizationId: organization.id,
+              channelAccountId: broadcast.channel_account_id,
+              conditions,
+              references,
+            }),
             statementTimeoutMilliseconds: SEGMENT_BACKGROUND_COUNT_STATEMENT_TIMEOUT_MS,
           });
           const isSet = await this.broadcastRepository.setWaitingMatched({
@@ -736,8 +750,9 @@ export class BroadcastService {
   }
 
   /**
-   * The draft's completeness at send (BC10): 1–3 messages, a live audience whose conditions name
-   * only live automations (a deleted one is refused like a missing one — fix-broadcast-missing-automation
+   * The draft's completeness at send (BC10): 1–3 messages, a live audience whose conditions still
+   * read strictly (else `conditions` · `conditions_invalid` — feat-audience BC4) and name only live
+   * automations (a deleted one is refused like a missing one — fix-broadcast-missing-automation
    * B-08), every file usable — else `422 broadcast_incomplete` with `errors[]`; answers the copy of
    * its conditions.
    */
@@ -769,19 +784,30 @@ export class BroadcastService {
         });
       }
     }
-    let conditions = locked.conditions;
+    let storedConditions: unknown = locked.conditions;
     if (locked.segment_id !== null && locked.segment_public_id !== null) {
       const segment = await this.segmentRepository.findLiveByPublicId({
         organizationId: locked.organization_id,
         segmentPublicId: locked.segment_public_id,
       });
-      conditions = segment?.conditions ?? null;
+      storedConditions = segment?.conditions ?? null;
     }
-    if (conditions === null) {
+    // The copied tree re-read strictly (feat-audience BC4, BS4): one that no longer reads is refused.
+    const conditions =
+      storedConditions === null
+        ? null
+        : this.conditionService.readStoredConditions(storedConditions);
+    if (storedConditions === null) {
       items.push({
         field: 'audience',
         reason: 'missing',
         messageKey: 'errors:broadcastProblems.audience_missing',
+      });
+    } else if (conditions === null) {
+      items.push({
+        field: 'conditions',
+        reason: 'conditions_invalid',
+        messageKey: 'errors:broadcastProblems.conditions_invalid',
       });
     } else if (
       !(await this.areConditionAutomationsLive({
@@ -878,18 +904,12 @@ export class BroadcastService {
     channelAccountId: number;
     conditions: SegmentConditions;
   }): Promise<void> {
-    const publicIds = segmentAutomationPublicIds(conditions);
-    const found = await this.segmentRepository.findAccountAutomationIds({
+    await this.conditionService.resolveConditionReferences({
       organizationId,
       channelAccountId,
-      automationPublicIds: publicIds,
+      conditions,
+      field: 'conditions',
     });
-    if (publicIds.some((publicId) => !found.has(publicId))) {
-      throw fieldValidationError({
-        field: 'conditions',
-        messageKey: 'errors:validation.segmentConditionsForeignId',
-      });
-    }
   }
 
   /**
@@ -907,14 +927,14 @@ export class BroadcastService {
     channelAccountId: number;
     conditions: SegmentConditions;
   }): Promise<boolean> {
-    const publicIds = segmentAutomationPublicIds(conditions);
-    const live = await this.segmentRepository.findAccountAutomationIds({
+    const { missingAutomationPublicIds } = await this.conditionService.resolveConditionReferences({
       organizationId,
       channelAccountId,
-      automationPublicIds: publicIds,
+      conditions,
+      field: null,
       liveOnly: true,
     });
-    return publicIds.every((publicId) => live.has(publicId));
+    return missingAutomationPublicIds.length === 0;
   }
 
   /** The acting user's internal id, or `null` for an API key. */

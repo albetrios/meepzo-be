@@ -628,6 +628,231 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
       });
     });
 
+    describe('conditions — the one condition language (feat-audience CT1–CT3, CT13, CT14)', () => {
+      /** `conditions=` with the tree as URL-encoded JSON. */
+      const conditionsQuery = (tree: unknown): string =>
+        `conditions=${encodeURIComponent(typeof tree === 'string' ? tree : JSON.stringify(tree))}`;
+      /** A one-condition `and` tree. */
+      const only = (condition: Record<string, unknown>) => ({ op: 'and', items: [condition] });
+
+      let avery: ContactFixtureRow;
+      let blake: ContactFixtureRow;
+      let carmen: ContactFixtureRow;
+      let automationPublicId: string;
+
+      beforeEach(async () => {
+        const automation = await insertAutomation({
+          organizationId: team.organization.id,
+          instagramAccountId: account.id,
+        });
+        automationPublicId = automation.public_id;
+        // Avery: vip, an email, came in by a comment to the automation, active, three comments,
+        // a story reply yesterday, never broadcast to, a run of the automation.
+        avery = await contactOfTeam({
+          username: 'avery',
+          tags: ['vip'],
+          email: 'avery@example.com',
+          email_collected_at: new Date(),
+          came_in_via: 'comment',
+          first_automation_id: automation.id,
+          last_message_received_at: new Date(Date.now() - 60 * 60 * 1000),
+          comment_count: 3,
+          last_story_activity_at: day(1),
+        });
+        await insertAutomationRun({
+          organizationId: team.organization.id,
+          automationId: automation.id,
+          contactId: avery.id,
+          status: 'completed',
+          current_step: 'messages',
+          waiting_for: null,
+          waiting_since_at: null,
+          completed_at: new Date(),
+        });
+        // Blake: a buyer through the "spring" ref link, quiet for ten days, a broadcast 3 days ago.
+        blake = await contactOfTeam({
+          username: 'blake',
+          tags: ['buyer'],
+          came_in_via: 'ref_link',
+          came_in_ref: 'spring',
+          last_message_received_at: day(10),
+          last_broadcast_at: day(3),
+        });
+        // Carmen: vip, opted out and paused, a broadcast an hour ago — a segment leaves her out,
+        // the contact list never does (AU-D7).
+        carmen = await contactOfTeam({
+          username: 'carmen',
+          tags: ['vip'],
+          opted_out_at: new Date(),
+          automations_off_at: new Date(),
+          last_message_received_at: day(20),
+          last_broadcast_at: new Date(Date.now() - 60 * 60 * 1000),
+        });
+      });
+
+      it("matches each of today's segment fields (AC-1)", async () => {
+        const cases: Array<[Record<string, unknown>, ContactFixtureRow[]]> = [
+          [{ field: 'tags', match: 'any', values: ['vip'] }, [avery, carmen]],
+          [{ field: 'automation', automation_id: automationPublicId, state: 'started' }, [avery]],
+          [{ field: 'came_in', via: 'ref', value: 'spring' }, [blake]],
+          [{ field: 'commented', post: 'any', at_least: 2 }, [avery]],
+          [{ field: 'active', last_message_within_days: 5 }, [avery]],
+          [{ field: 'details', has: 'email' }, [avery]],
+          [{ field: 'story_activity', days: 7 }, [avery]],
+          [{ field: 'no_broadcast', days: 2 }, [avery, blake]],
+        ];
+        for (const [condition, expected] of cases) {
+          expect(
+            (await listedIds(conditionsQuery(only(condition)))).sort(),
+            condition.field as string,
+          ).toEqual(expected.map((contact) => contact.public_id).sort());
+        }
+      });
+
+      it('ANDs the tree with the flat filters', async () => {
+        const vip = conditionsQuery(only({ field: 'tags', match: 'any', values: ['vip'] }));
+        expect(await listedIds(`has_email=true&${vip}`)).toEqual([avery.public_id]);
+        expect(await listedIds(`is_opted_out=true&${vip}`)).toEqual([carmen.public_id]);
+        expect(await listedIds(`tags=buyer&${vip}`)).toEqual([]);
+      });
+
+      it('still lists opted-out and paused contacts — no audience exclusions (AU-D7)', async () => {
+        const listed = await listedIds(
+          conditionsQuery(only({ field: 'automations_paused', value: true })),
+        );
+        expect(listed).toEqual([carmen.public_id]);
+      });
+
+      it('carries the first-page total over an activity-row condition (CT13)', async () => {
+        const quiet = conditionsQuery(only({ field: 'no_broadcast', days: 2 }));
+        const first = bodyOf(await list({ query: `limit=1&${quiet}` }));
+        expect(first.data).toHaveLength(1);
+        expect(first.meta.pagination.estimated_total).toBe(2);
+      });
+
+      it('restarts at the first page when a cursor is reused under other conditions (CT14)', async () => {
+        const quiet = only({ field: 'no_broadcast', days: 2 });
+        const first = bodyOf(await list({ query: `limit=1&${conditionsQuery(quiet)}` }));
+        expect(first.data[0]?.id).toBe(avery.public_id);
+        // The same set, other text: the cursor of the first tree does not carry over.
+        const regrouped = conditionsQuery({ op: 'or', items: [quiet] });
+        const reused = bodyOf(
+          await list({
+            query: `limit=1&${regrouped}&after=${encodeURIComponent(first.meta.pagination.next as string)}`,
+          }),
+        );
+        expect(reused.data[0]?.id).toBe(avery.public_id);
+      });
+
+      it.each([
+        ['under 2 characters', 'x', 'querystring.conditions'],
+        ['over 4,000 characters', 'x'.repeat(4001), 'querystring.conditions'],
+        ['not JSON', '{"op":', 'querystring.conditions'],
+        [
+          'an unknown key on the tree',
+          { op: 'and', items: [{ field: 'has_email', value: true }], extra: 1 },
+          'querystring.conditions',
+        ],
+        [
+          'an unknown field',
+          only({ field: 'zodiac', sign: 'leo' }),
+          'querystring.conditions.items.0',
+        ],
+        [
+          'an unknown key on a condition',
+          only({ field: 'has_email', value: true, extra: 1 }),
+          'querystring.conditions.items.0',
+        ],
+        [
+          'a third level',
+          { op: 'and', items: [{ op: 'or', items: [only({ field: 'has_email', value: true })] }] },
+          'querystring.conditions.items.0',
+        ],
+        [
+          '21 conditions',
+          { op: 'and', items: Array(21).fill({ field: 'has_email', value: true }) },
+          'querystring.conditions.items',
+        ],
+        [
+          'first_seen from not before to',
+          only({ field: 'first_seen', from: '2026-11-12T00:00:00Z', to: '2026-11-10T00:00:00Z' }),
+          'querystring.conditions.items.0.from',
+        ],
+      ])('refuses %s with 400 naming %s', async (_label, tree, field) => {
+        const response = await list({ query: conditionsQuery(tree) });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(errorOf(response).errors?.map((item) => item.field)).toContain(field);
+      });
+
+      it("refuses an automation that is not this account's with 400 at querystring.conditions", async () => {
+        const otherAccount = await insertInstagramAccount({ organizationId: team.organization.id });
+        const foreign = await insertAutomation({
+          organizationId: team.organization.id,
+          instagramAccountId: otherAccount.id,
+        });
+        const response = await list({
+          query: conditionsQuery(
+            only({ field: 'automation', automation_id: foreign.public_id, state: 'ran' }),
+          ),
+        });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(errorOf(response).errors?.map((item) => item.field)).toEqual([
+          'querystring.conditions',
+        ]);
+      });
+
+      it('counts a bulk action with filter.conditions as the list totals it; a bad tree is a 400 at body.filter.conditions (CB1)', async () => {
+        const tasks = new Queue(INSTAGRAM_DATABASE_TASKS_QUEUE_NAME, {
+          connection: getBullMQConnectionOptions(),
+          prefix: getBullMQKeyPrefix(),
+        });
+        try {
+          await tasks.obliterate({ force: true });
+          const conditions = JSON.stringify(only({ field: 'no_broadcast', days: 2 }));
+          const listed = bodyOf(
+            await list({ query: `limit=1&conditions=${encodeURIComponent(conditions)}` }),
+          );
+
+          const started = await injectAuthenticated(app, {
+            method: 'POST',
+            url: CONTACT_BULK_ACTIONS_PATH,
+            token: team.ownerToken,
+            payload: {
+              channel_account_id: account.public_id,
+              action: 'add_tag',
+              tag: 'quiet',
+              filter: { conditions },
+            },
+            headers: { 'x-idempotency-key': `bulk-${randomUUID()}` },
+          });
+          expect(started.statusCode, started.body).toBe(200);
+          expect(dataOf(started)).toMatchObject({
+            matched_count: listed.meta.pagination.estimated_total,
+          });
+
+          const refused = await injectAuthenticated(app, {
+            method: 'POST',
+            url: CONTACT_BULK_ACTIONS_PATH,
+            token: team.ownerToken,
+            payload: {
+              channel_account_id: account.public_id,
+              action: 'add_tag',
+              tag: 'quiet',
+              filter: { conditions: '{"op":' },
+            },
+            headers: { 'x-idempotency-key': `bulk-${randomUUID()}` },
+          });
+          expect(refused.statusCode, refused.body).toBe(400);
+          expect(errorOf(refused).errors?.map((item) => item.field)).toEqual([
+            'body.filter.conditions',
+          ]);
+        } finally {
+          await tasks.obliterate({ force: true });
+          await tasks.close();
+        }
+      });
+    });
+
     describe('400 on a bad query (2.9)', () => {
       it.each([
         ['limit=0', 'limit'],
@@ -1245,7 +1470,8 @@ describe('Contact routes (list, open, update, bulk, tags, erase)', () => {
             channelAccountPublicId: account.public_id,
             action: 'pause_automations',
             contactPublicIds: null,
-            filter: { tags: ['vip'] },
+            // Route 21's filter as sent: stored and queued verbatim (feat-audience CB1).
+            filter: { tags: 'vip' },
             afterContactPublicId: null,
           },
         });

@@ -1,4 +1,7 @@
-import { countSegmentConditions, type SegmentConditions } from './broadcast-segment.dto.js';
+import {
+  countSegmentConditions,
+  type SegmentConditions,
+} from './broadcast-segment-condition.dto.js';
 import type {
   SegmentAudienceCount,
   SegmentAudienceCountOutput,

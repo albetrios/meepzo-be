@@ -12,6 +12,7 @@ import type {
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import { InstagramOutgoingMessageService } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/instagram-outgoing-message.service.js';
 import { readInstagramOutgoingMessages } from '@/domains/app/sub-domains/instagram-sending/instagram-outgoing-message/__tests__/factories/instagram-outgoing-message.factory.js';
 import {
@@ -91,10 +92,12 @@ describe('BroadcastRecipientService (database)', () => {
     status = 'sending',
     mode = 'now',
     messageCount = 1,
+    conditions = { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
   }: {
     status?: 'sending' | 'waiting_for_chats' | 'cancelled';
     mode?: 'now' | 'when_chat_opens';
     messageCount?: number;
+    conditions?: SegmentConditions;
   } = {}) {
     const [row] = await getOperatorDatabase()
       .insert(broadcasts)
@@ -105,7 +108,7 @@ describe('BroadcastRecipientService (database)', () => {
         name: 'Drop',
         status,
         mode,
-        conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
+        conditions,
         messages: Array.from({ length: messageCount }, (_, index) => ({
           kind: 'text' as const,
           wait_minutes: index === 0 ? 0 : 5,
@@ -473,6 +476,44 @@ describe('BroadcastRecipientService (database)', () => {
       expect(await readBroadcast(broadcast.id)).toMatchObject({ skipped: 0, matched: 0 });
       expect(await open()).toBe('unchanged');
       expect(saved.map((input) => input.messageNumber)).toEqual([1, 1]);
+    });
+
+    it('passes over a waiting broadcast whose stored conditions no longer read and matches the next one (feat-audience WC-8)', async () => {
+      const contact = await lead();
+      // The older one carries a field this build no longer knows (a rollback).
+      const unreadable = await insertBroadcast({
+        status: 'waiting_for_chats',
+        mode: 'when_chat_opens',
+        conditions: {
+          op: 'and',
+          items: [{ field: 'zodiac', sign: 'leo' }],
+        } as unknown as SegmentConditions,
+      });
+      const readable = await insertBroadcast({
+        status: 'waiting_for_chats',
+        mode: 'when_chat_opens',
+      });
+      const { port } = recordingPort();
+      const service = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+
+      const added = await inUnit((databaseHandle) =>
+        service.handleChatOpened({
+          databaseHandle,
+          scope: scope(),
+          organizationId: organization.id,
+          channelAccountId: account.channel_account_id,
+          contactId: contact.id,
+          isOwnerChatting: false,
+        }),
+      );
+
+      expect(added).toBe(1);
+      expect(await readRecipients(unreadable.id)).toEqual([]);
+      expect(await readRecipients(readable.id)).toEqual([
+        expect.objectContaining({ contact_id: contact.id, status: 'waiting' }),
+      ]);
+      // Passed over, never cancelled by her message: the end duty ends it at its end time.
+      expect((await readBroadcast(unreadable.id)).status).toBe('waiting_for_chats');
     });
 
     it("skips her waiting recipients at her erasure and a cancel's piece, and counts her first reply once", async () => {

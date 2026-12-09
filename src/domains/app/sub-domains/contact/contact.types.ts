@@ -12,7 +12,8 @@ import type {
   ContactPauseReason,
   ContactSortField,
 } from './contact.constants.js';
-import type { ContactRow } from './contact.repository.js';
+import type { ContactFilterWhere, ContactRow } from './contact.repository.js';
+import type { ContactFilterBody } from './contact.dto.js';
 
 /**
  * The Contact object (routes-final § 3.A.6, route 18): its public id, its channel account's public id,
@@ -105,13 +106,13 @@ export interface ContactBulkActionOutput {
   is_queued: true;
 }
 
-/** The contact list's parsed query (route 9, routes-final § 2.8) as the service reads it. */
-export interface ContactListQuery {
-  limit: number;
-  after: string | undefined;
+/**
+ * The contact list's filters as the service reads them (route 18 and route 21's `filter`,
+ * feat-audience CT1, CT3): the flat filters, each built by its twin condition, and the raw
+ * `conditions` text — the one condition language, parsed through the audience filter port.
+ */
+export interface ContactFilter {
   q: string | undefined;
-  sort: ContactSortField | undefined;
-  order: 'asc' | 'desc' | undefined;
   /** Every one must be held (`tags @> …`); empty = no tag filter. */
   tags: readonly string[];
   hasEmail: boolean | undefined;
@@ -122,8 +123,6 @@ export interface ContactListQuery {
   firstSeenFrom: Date | undefined;
   /** Exclusive upper bound on `first_seen_at`. */
   firstSeenTo: Date | undefined;
-  /** `cha_…` — the account whose contacts are listed (CT2, required); an unknown one gives an empty page. */
-  channelAccountPublicId: string;
   /** `aut_…` — the contacts that had a run of this automation (CT5); an unknown one gives an empty page. */
   automationPublicId: string | undefined;
   /** Opted out (`true`) or not (`false`) (CT12). */
@@ -134,22 +133,75 @@ export interface ContactListQuery {
   cameInVia: readonly string[];
   /** `aut_…` of her first run's automation (CT12); an unknown one gives an empty page. */
   firstAutomationPublicId: string | undefined;
+  /**
+   * The `conditions` query text as sent (feat-audience CT1): URL-decoded JSON, 2–4,000 characters,
+   * parsed in the service; `undefined` = no tree. The cursor fingerprint folds it raw (CT14).
+   */
+  conditionsText: string | undefined;
 }
 
-/** What the repository's list takes: the query with the sort and order already resolved. */
+/** The contact list's parsed query (route 9, routes-final § 2.8) as the service reads it. */
+export interface ContactListQuery extends ContactFilter {
+  limit: number;
+  after: string | undefined;
+  sort: ContactSortField | undefined;
+  order: 'asc' | 'desc' | undefined;
+  /** `cha_…` — the account whose contacts are listed (CT2, required); an unknown one gives an empty page. */
+  channelAccountPublicId: string;
+}
+
+/**
+ * What the repository's list takes: the query with the sort and order resolved, and the filter's
+ * SQL built by the audience filter port (feat-audience CTC5) — the repository adds only `q`.
+ */
 export interface ContactRepositoryListQuery
   extends Omit<ContactListQuery, 'sort' | 'order' | 'channelAccountPublicId'> {
   sort: ContactSortField;
   order: 'asc' | 'desc';
   /** The internal id of the listed account (the service resolved `channelAccountPublicId`). */
   channelAccountId: number;
-  /** As `automationId`, for `firstAutomationPublicId`. */
-  firstAutomationId: number | null | undefined;
-  /**
-   * The internal id `automationPublicId` names (CT5): `undefined` = no automation filter; `null` =
-   * no such automation in the organization, so the page is empty.
-   */
-  automationId: number | null | undefined;
+  /** The flat filters and the `conditions` tree as SQL (the port's); `undefined` = no filter. */
+  filterWhere: ContactFilterWhere;
+}
+
+/**
+ * The contact filter as SQL (the {@link ContactAudienceFilterPort}'s answer): readable with its
+ * `WHERE` part (`undefined` = no filter; an unknown flat automation reads `false`), or — a stored
+ * bulk filter only — not readable: it no longer parses or names a reference that is gone, so the
+ * action fails and never widens (feat-audience CB1).
+ */
+export type ContactFilterSql =
+  | { isReadable: true; where: ContactFilterWhere }
+  | { isReadable: false };
+
+/**
+ * The one condition language, as the contact service reaches it (feat-audience BS2, AU-A1): the
+ * condition service of the segment folder implements it and the app container wires it, so
+ * `contact/` imports none of the tree's schemas, builders or services.
+ *
+ * @remarks
+ * Notes: `field` is the request path the filter was sent at (`querystring`, `body.filter`) — tree
+ * errors answer `400` at `<field>.conditions.<path>` — or `null` for a stored filter (a bulk piece).
+ * It runs inside the caller's unit of work.
+ */
+export interface ContactAudienceFilterPort {
+  buildContactFilterSql(input: {
+    organizationId: number;
+    channelAccountId: number;
+    filter: ContactFilter;
+    field: string | null;
+  }): Promise<ContactFilterSql>;
+}
+
+/**
+ * A bulk selection as stored and queued (feat-audience CTC2, CB1): exactly one of the named ids or
+ * the request's `filter` verbatim — the wire shape, snake_case — re-read strictly by every piece.
+ */
+export interface ContactSelection {
+  contactPublicIds: readonly string[] | null;
+  filter: ContactFilterBody | null;
+  /** When the selection was made (ISO) — the contacts that existed at the click (a later row's). */
+  selectedAt?: string;
 }
 
 /** One page of contacts as the service returns it to the controller. */
@@ -377,8 +429,8 @@ export interface ContactBulkActionJobInput {
   tag: string | null;
   /** Exactly one of the two selections. */
   contactPublicIds: readonly string[] | null;
-  /** The list filters (route 18's, without sort and paging), as validated. */
-  filter: ContactBulkActionFilter | null;
+  /** The list filters (route 18's, without sort and paging) as sent — the wire shape (CB1). */
+  filter: ContactFilterBody | null;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /**
@@ -409,7 +461,11 @@ export interface ContactBulkActionPieceInput {
   action: ContactBulkAction;
   tag: string | null;
   contactPublicIds: readonly string[] | null;
-  filter: ContactBulkActionFilter | null;
+  /**
+   * The stored filter as the job carries it — unchecked; the piece re-reads it strictly and a filter
+   * that no longer reads fails the action (feat-audience CB1, CBC3).
+   */
+  filter: Readonly<Record<string, unknown>> | null;
   /** The acting user's public id — the pause's `automations_off_by_user_id`. */
   actorUserPublicId: string;
   /** The contact the previous piece ended on (`con_…`); `null` for the first piece. */
@@ -427,13 +483,12 @@ export interface ContactBulkActionPieceResult {
   /** The last contact the piece read (`con_…`) — the next piece's cursor. */
   lastContactPublicId: string | null;
   isLastPiece: boolean;
+  /**
+   * True when the stored filter no longer reads (feat-audience CBC3): no contact was touched and the
+   * action row, if any, ended `failed`.
+   */
+  isFilterUnreadable?: boolean;
 }
-
-/** The list filters a bulk action may select by (route 21's `filter`, CT7). */
-export type ContactBulkActionFilter = Omit<
-  ContactListQuery,
-  'limit' | 'after' | 'sort' | 'order' | 'channelAccountPublicId'
->;
 
 /**
  * The bulk-action queue port (CT7, WC-36): enqueues the first `contact-bulk-action` job on the
@@ -483,7 +538,8 @@ export interface ContactBulkActionInput {
   action: ContactBulkAction;
   tag: string | null;
   contactPublicIds: readonly string[] | null;
-  filter: ContactBulkActionFilter | null;
+  /** Route 21's `filter` as sent — the wire shape, stored and queued verbatim (CB1). */
+  filter: ContactFilterBody | null;
 }
 
 /**

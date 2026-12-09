@@ -112,6 +112,14 @@ describe('validateListContactsQuery (route 18)', () => {
     });
   });
 
+  it("reads conditions as its text, 2 to 4,000 characters; the tree is the service's (CT1)", () => {
+    expect(listQuery({ conditions: '{}' }).conditionsText).toBe('{}');
+    expect(listQuery({ conditions: 'x'.repeat(4000) }).conditionsText).toHaveLength(4000);
+    expect(listQuery().conditionsText).toBeUndefined();
+    expect(refusedFields({ conditions: 'x' })).toEqual(['conditions']);
+    expect(refusedFields({ conditions: 'x'.repeat(4001) })).toEqual(['conditions']);
+  });
+
   it.each(['last_message_received_at', 'first_seen_at', 'username'])('accepts sort=%s', (sort) => {
     expect(listQuery({ sort }).sort).toBe(sort);
   });
@@ -244,7 +252,30 @@ describe('validateContactBulkActionBody (route 21)', () => {
       filter: { tags: 'vip', is_opted_out: 'false' },
     });
     expect(paused.tag).toBeNull();
-    expect(paused.filter).toMatchObject({ tags: ['vip'], isOptedOut: false });
+    // The filter as sent: stored and queued verbatim, re-read in each piece (feat-audience CB1).
+    expect(paused.filter).toEqual({ tags: 'vip', is_opted_out: 'false' });
+  });
+
+  it('accepts conditions in the filter, within the list query bounds (feat-audience CB1)', () => {
+    const conditions = '{"op":"and","items":[{"field":"has_email","value":true}]}';
+    expect(
+      validateContactBulkActionBody({
+        channel_account_id: ACCOUNT_ID,
+        action: 'add_tag',
+        tag: 'vip',
+        filter: { tags: 'lead', conditions },
+      }).filter,
+    ).toEqual({ tags: 'lead', conditions });
+    expect(
+      refusedFieldsOf(() =>
+        validateContactBulkActionBody({
+          channel_account_id: ACCOUNT_ID,
+          action: 'add_tag',
+          tag: 'vip',
+          filter: { conditions: 'x'.repeat(4001) },
+        }),
+      ),
+    ).toContain('filter');
   });
 
   it.each([

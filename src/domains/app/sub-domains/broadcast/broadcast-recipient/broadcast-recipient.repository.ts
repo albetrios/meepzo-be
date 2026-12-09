@@ -16,11 +16,6 @@ import { contactChatWindowOpenSql } from '@/domains/app/sub-domains/contact/cont
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { automation_run_open_keys } from '@/domains/app/sub-domains/automation/automation-run/automation-run-open-key.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
-import {
-  buildSegmentAudienceCondition,
-  type SegmentAutomationIds,
-} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
 import type { BroadcastRecipientStatus } from './broadcast-recipient.constants.js';
 import { broadcast_recipients } from './broadcast-recipient.schema.js';
 
@@ -87,8 +82,9 @@ function recipientKey({
  * @remarks
  * - **Algorithm:** every statement names `organization_id` (tenant isolation does not rest on RLS
  *   alone); the status moves are `UPDATE … WHERE status = <from>`, so a repeat changes nothing. The
- *   audience piece reads 500 contacts by id after a cursor over BC13's audience expression
- *   (`buildSegmentAudienceCondition`) plus "her chat is open now" (24 hours less 15 minutes).
+ *   audience piece reads 500 contacts by id after a cursor over BC13's audience expression (built by
+ *   the condition service, feat-audience BRC1) plus "her chat is open now" (24 hours less 15
+ *   minutes).
  * - **Failure modes:** none of its own; database errors roll the caller's commit back.
  * - **Side effects:** writes `app.broadcast_recipients` and the parent's numbers on
  *   `app.broadcasts` (its aggregate child, 7.C BC17); reads `app.contacts` and
@@ -310,21 +306,17 @@ export class BroadcastRecipientRepository {
 
   /**
    * One piece of a broadcast's audience (WC-40): up to `limit` contacts (id and public id) after
-   * `afterContactId`, in id order, that match the copy of its conditions, are not left out (BC13, 7.10) and whose chat
-   * is open now.
+   * `afterContactId`, in id order, that `where` matches — the audience SQL the condition service
+   * built from the copy of its conditions, its exclusions included (BC13, 7.10; feat-audience BRC1) —
+   * and whose chat is open now.
    */
   async listAudiencePiece({
-    organizationId,
-    channelAccountId,
-    conditions,
-    automationIds,
+    where,
     afterContactId,
     limit,
   }: {
-    organizationId: number;
-    channelAccountId: number;
-    conditions: SegmentConditions;
-    automationIds: SegmentAutomationIds;
+    /** `BroadcastSegmentConditionService.buildAudienceSql` — the account, the exclusions and the tree. */
+    where: SQL | undefined;
     afterContactId: number;
     limit: number;
   }): Promise<Array<{ id: number; public_id: string }>> {
@@ -343,18 +335,7 @@ export class BroadcastRecipientRepository {
           eq(contact_activities.contact_id, contacts.id),
         ),
       )
-      .where(
-        and(
-          buildSegmentAudienceCondition({
-            organizationId,
-            channelAccountId,
-            conditions,
-            automationIds,
-          }),
-          gt(contacts.id, afterContactId),
-          chatOpen,
-        ),
-      )
+      .where(and(where, gt(contacts.id, afterContactId), chatOpen))
       .orderBy(asc(contacts.id))
       .limit(limit);
   }

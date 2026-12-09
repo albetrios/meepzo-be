@@ -20,7 +20,7 @@ import { channel_accounts } from '@/domains/app/sub-domains/channel-account/chan
 import { CHANNEL_ACCOUNT_CHANNELS } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
 import { segments } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.schema.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import type { AutomationMessage } from '@/domains/app/sub-domains/automation/automation-steps.dto.js';
 import {
   BROADCAST_CANCEL_REASONS,

@@ -2,7 +2,7 @@ import type { OrganizationPrincipalDatabaseScope } from '@/infrastructure/databa
 import type { ChannelFeature } from '@/domains/app/sub-domains/channel-account/channel-account-capabilities.constants.js';
 import type { ChannelFeatureCheckResult } from '@/domains/app/sub-domains/channel-account/channel-account.types.js';
 import type { SegmentSortField } from './broadcast-segment.constants.js';
-import type { SegmentConditions } from './broadcast-segment.dto.js';
+import type { SegmentConditions } from './broadcast-segment-condition.dto.js';
 
 /** Route 77's query as the service reads it (7.B.8). */
 export interface SegmentListQuery {

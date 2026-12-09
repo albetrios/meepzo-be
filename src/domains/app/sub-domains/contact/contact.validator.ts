@@ -13,13 +13,14 @@ import {
   contactActivityQueryDto,
   contactAutomationOutcomesQueryDto,
   contactBulkActionBodyDto,
+  contactBulkFilterSchema,
   listContactTagsQueryDto,
   listContactsQueryDto,
   updateContactBodyDto,
 } from './contact.dto.js';
 import type {
-  ContactBulkActionFilter,
   ContactBulkActionInput,
+  ContactFilter,
   ContactListQuery,
   ContactUpdateInput,
 } from './contact.types.js';
@@ -55,6 +56,7 @@ interface ParsedContactFilter {
   first_seen_from?: string | undefined;
   first_seen_to?: string | undefined;
   automation_id?: string | undefined;
+  conditions?: string | undefined;
 }
 
 /** A comma-separated list, each entry trimmed, repeats dropped; absent → empty. */
@@ -62,8 +64,11 @@ function splitList(value: string | undefined): string[] {
   return value === undefined ? [] : [...new Set(value.split(',').map((entry) => entry.trim()))];
 }
 
-/** The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates. */
-function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter {
+/**
+ * The parsed filters as the service reads them (CT12): lists split, flags as booleans, dates, and
+ * the raw `conditions` text (feat-audience CTC3) — the service parses it through the audience port.
+ */
+export function readContactFilter(parsed: ParsedContactFilter): ContactFilter {
   const firstSeen = queryInstantRange({ from: parsed.first_seen_from, to: parsed.first_seen_to });
   return {
     q: parsed.q,
@@ -78,7 +83,18 @@ function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter
     isAutomationsPaused: readQueryFlag(parsed.is_automations_paused),
     cameInVia: splitList(parsed.came_in_via),
     firstAutomationPublicId: parsed.first_automation_id,
+    conditionsText: parsed.conditions,
   };
+}
+
+/**
+ * A stored bulk filter (the wire shape the job and `app.contact_bulk_actions.selection` carry,
+ * feat-audience CB1) re-read strictly with {@link contactBulkFilterSchema}, or `null` when it no
+ * longer parses — an unknown key after a rollback fails the action instead of widening it.
+ */
+export function readStoredContactFilter(value: unknown): ContactFilter | null {
+  const result = contactBulkFilterSchema.safeParse(value);
+  return result.success ? readContactFilter(result.data) : null;
 }
 
 /**
@@ -88,7 +104,8 @@ function readContactFilter(parsed: ParsedContactFilter): ContactBulkActionFilter
  * @remarks
  * Failure modes: `ValidationError` (`400`, `errors[].field` the parameter) on a missing or malformed
  * `channel_account_id`, a `q` under 3 characters, a bad value, more than ten tags, an unknown way to
- * start, `first_seen_from` not before `first_seen_to`, a malformed id or an unknown parameter.
+ * start, `first_seen_from` not before `first_seen_to`, a malformed id, `conditions` outside 2–4,000
+ * characters or an unknown parameter. The `conditions` tree itself is parsed by the service.
  */
 export function validateListContactsQuery(data: unknown): ContactListQuery {
   const parsed = parseWithSchema({ schema: listContactsQueryDto, data });
@@ -124,7 +141,8 @@ export function validateUpdateContactBody(data: unknown): ContactUpdateInput {
 }
 
 /**
- * Parses route 21's body (CT7, P66) with the strict {@link contactBulkActionBodyDto}.
+ * Parses route 21's body (CT7, P66) with the strict {@link contactBulkActionBodyDto}; the `filter`
+ * is kept as sent — the wire shape the job and the action row carry (feat-audience CB1).
  *
  * @remarks
  * Failure modes: `ValidationError` (`400`) on both or neither of `contact_ids` and `filter`, more
@@ -138,7 +156,7 @@ export function validateContactBulkActionBody(data: unknown): ContactBulkActionI
     action: parsed.action,
     tag: parsed.tag ?? null,
     contactPublicIds: parsed.contact_ids ?? null,
-    filter: parsed.filter === undefined ? null : readContactFilter(parsed.filter),
+    filter: parsed.filter ?? null,
   };
 }
 

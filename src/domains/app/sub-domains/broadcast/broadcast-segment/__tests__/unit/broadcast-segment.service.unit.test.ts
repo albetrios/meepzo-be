@@ -4,11 +4,12 @@ import type { OrganizationService } from '@/domains/tenancy/sub-domains/organiza
 import { ForbiddenError, ServiceUnavailableError, ValidationError } from '@/shared/errors/index.js';
 import type { BroadcastSegmentRepository } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastSegmentService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import type {
   SegmentBackgroundCountPort,
   SegmentFeatureCheck,
 } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.types.js';
-import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment.dto.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 
 vi.mock('@/infrastructure/database/contexts/database-context.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -21,6 +22,24 @@ vi.mock('@/infrastructure/database/contexts/database-context.js', async (importO
     ),
   };
 });
+
+// The condition service's reference lookup reads no database here: the account holds none of the
+// automations a tree names (feat-audience BS6 — the one lookup).
+const conditionLookup = vi.hoisted(() => ({
+  findAccountAutomationIds: vi.fn(async () => new Map<string, number>()),
+}));
+vi.mock(
+  '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.repository.js',
+  async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+      ...actual,
+      BroadcastSegmentConditionRepository: class {
+        findAccountAutomationIds = conditionLookup.findAccountAutomationIds;
+      },
+    };
+  },
+);
 
 vi.mock('@/shared/utils/infrastructure/logger.util.js', () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -50,7 +69,6 @@ function statementTimeout(): Error {
 describe('BroadcastSegmentService', () => {
   let repository: {
     findChannelAccount: ReturnType<typeof vi.fn>;
-    findAccountAutomationIds: ReturnType<typeof vi.fn>;
     countAudience: ReturnType<typeof vi.fn>;
     insert: ReturnType<typeof vi.fn>;
   };
@@ -68,7 +86,6 @@ describe('BroadcastSegmentService', () => {
         public_id: ACCOUNT_PUBLIC_ID,
         channel: 'instagram',
       })),
-      findAccountAutomationIds: vi.fn(async () => new Map()),
       countAudience: vi.fn(async () => ({
         matched: 5,
         canReceiveNow: 2,
@@ -82,6 +99,7 @@ describe('BroadcastSegmentService', () => {
   function service(backgroundCount?: SegmentBackgroundCountPort): BroadcastSegmentService {
     return new BroadcastSegmentService(
       repository as unknown as BroadcastSegmentRepository,
+      new BroadcastSegmentConditionService(),
       organizationService,
       featureCheck as unknown as SegmentFeatureCheck,
       backgroundCount === undefined ? {} : { backgroundCount },
@@ -115,6 +133,12 @@ describe('BroadcastSegmentService', () => {
       },
     });
     await expect(refused).rejects.toBeInstanceOf(ValidationError);
+    await expect(refused).rejects.toMatchObject({
+      errors: [{ field: 'conditions', messageKey: 'errors:validation.segmentConditionsForeignId' }],
+    });
+    expect(conditionLookup.findAccountAutomationIds).toHaveBeenCalledWith(
+      expect.objectContaining({ automationPublicIds: [AUTOMATION_PUBLIC_ID] }),
+    );
     expect(repository.insert).not.toHaveBeenCalled();
   });
 

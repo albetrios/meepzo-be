@@ -231,6 +231,9 @@ src/
     │   │   │   │   │   │   ├── broadcast-segment-count-once.integration.test.ts
     │   │   │   │   │   │   └── broadcast-segment.integration.test.ts
     │   │   │   │   │   └── unit/
+    │   │   │   │   │   │   ├── broadcast-segment-condition.dto.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-condition.repository.db.unit.test.ts
+    │   │   │   │   │   │   ├── broadcast-segment-condition.service.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.repository.db.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.serializer.unit.test.ts
     │   │   │   │   │   │   ├── broadcast-segment.service.unit.test.ts
@@ -242,6 +245,10 @@ src/
     │   │   │   │   │   └── index.ts
     │   │   │   │   ├── workers/
     │   │   │   │   │   └── broadcast-segment-count.processor.ts
+    │   │   │   │   ├── broadcast-segment-condition.constants.ts
+    │   │   │   │   ├── broadcast-segment-condition.dto.ts
+    │   │   │   │   ├── broadcast-segment-condition.repository.ts
+    │   │   │   │   ├── broadcast-segment-condition.service.ts
     │   │   │   │   ├── broadcast-segment-count.cache.ts
     │   │   │   │   ├── broadcast-segment.constants.ts
     │   │   │   │   ├── broadcast-segment.controller.ts

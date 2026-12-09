@@ -1,6 +1,6 @@
 # Route changes — feat-audience-2026-12-09-fqns
 
-MODE brief · Baseline none · Intake hash `9024149e1fe1` · 2026-12-09 · drafted from the design spec (§ 3 Routes) and `plans/decisions.md`; the route review (`plans/routes-final.md`) has not run yet. "Route 18" and similar are the route numbers of today's routes in the earlier route review the research cites.
+MODE brief · Baseline none · Intake hash `9024149e1fe1` · 2026-12-09 · drafted from the design spec (§ 3 Routes) and `plans/decisions.md`; the route review (`plans/routes-final.md`, final 2026-12-09) states each route in full; the `Built` column records each row's build. "Route 18" and similar are the route numbers of today's routes in the earlier route review the research cites.
 
 | Area | NEW | CHANGED | REMOVED |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-9 | CHANGED (route 18) | GET | `/api/v1/app/contacts` | contact · read | list contacts — + `conditions` (the shared tree), `tags_match`, `followers_min`, `followers_max`, `is_in_automation`, `is_unread`, `assignee`, `is_window_open`, `is_followed_by_account`; each contact + `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:7–13, BRIEF.md:29; AU-D6, AU-D7, AU-D8 | — |
+| RC-9 | CHANGED (route 18) | GET | `/api/v1/app/contacts` | contact · read | list contacts — + `conditions` (the shared tree), `tags_match`, `followers_min`, `followers_max`, `is_in_automation`, `is_unread`, `assignee`, `is_window_open`, `is_followed_by_account`; each contact + `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:7–13, BRIEF.md:29; AU-D6, AU-D7, AU-D8 | R1: `conditions` |
 | RC-10 | CHANGED (route 19) | GET | `/api/v1/app/contacts/{contact_id}` | contact · read | read one contact — + `counts`, `current_automation`, `is_followed_by_account`, `properties` | BRIEF.md:14, BRIEF.md:29; AU-D13 | — |
 | RC-11 | CHANGED (route 20) | PATCH | `/api/v1/app/contacts/{contact_id}` | contact · update | change a contact — + `properties`; answers the detail | BRIEF.md:18, BRIEF.md:29 | — |
 
@@ -37,7 +37,7 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | RC-6 | NEW | POST | `/api/v1/app/contacts/bulk-deletions` | contact · delete | delete many contacts — 1 to 500 contact ids or a filter (the list filter, `conditions` included) of up to 100,000 contacts; erased like the single delete, in the background; idempotency key required | BRIEF.md:16; AU-D15 | — |
-| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 | — |
+| RC-12 | CHANGED (route 21) | POST | `/api/v1/app/contacts/bulk-actions` | contact · update | the bulk tag and pause actions — the filter takes every new list filter, `conditions` included; the four actions unchanged | BRIEF.md:37; AU-D9 | R1: filter kept as sent + `conditions`, re-read strictly |
 
 ## Contact exports
 
@@ -50,21 +50,21 @@ Every route is under `/api/v1/app`, for team organizations only, with a token or
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-19 | CHANGED | POST | `/api/v1/app/broadcasts` | automation · create | create a broadcast — + `skip_in_automation`; its own `conditions` take the 21 fields | BRIEF.md:10; AU-D12 | — |
-| RC-20 | CHANGED (route 73) | PATCH | `/api/v1/app/broadcasts/{broadcast_id}` | automation · update | change a draft broadcast — + `skip_in_automation` | BRIEF.md:10; AU-D12 | — |
-| RC-21 | CHANGED | GET, GET, POST | `/api/v1/app/broadcasts`, `/api/v1/app/broadcasts/{broadcast_id}`, `/api/v1/app/broadcasts/{broadcast_id}/cancel` | automation · read (the two reads), automation · update (cancel) | the Broadcast object in their answers — + `skip_in_automation`; a new cancel reason | AU-D12, AU-A12 | — |
-| RC-22 | CHANGED (route 75) | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | automation · update | send a broadcast — the stored audience is read again strictly before it is used | BRIEF.md:34; AU-A2, AU-D10, AU-D11 | — |
+| RC-19 | CHANGED | POST | `/api/v1/app/broadcasts` | automation · create | create a broadcast — + `skip_in_automation`; its own `conditions` take the 21 fields | BRIEF.md:10; AU-D12 | R1: stored tree re-read strictly, `conditions_invalid` |
+| RC-20 | CHANGED (route 73) | PATCH | `/api/v1/app/broadcasts/{broadcast_id}` | automation · update | change a draft broadcast — + `skip_in_automation` | BRIEF.md:10; AU-D12 | R1: stored tree re-read strictly, `conditions_invalid` |
+| RC-21 | CHANGED | GET, GET, POST | `/api/v1/app/broadcasts`, `/api/v1/app/broadcasts/{broadcast_id}`, `/api/v1/app/broadcasts/{broadcast_id}/cancel` | automation · read (the two reads), automation · update (cancel) | the Broadcast object in their answers — + `skip_in_automation`; a new cancel reason | AU-D12, AU-A12 | R1: stored tree re-read strictly, `conditions_invalid` |
+| RC-22 | CHANGED (route 75) | POST | `/api/v1/app/broadcasts/{broadcast_id}/send` | automation · update | send a broadcast — the stored audience is read again strictly before it is used | BRIEF.md:34; AU-A2, AU-D10, AU-D11 | R1: stored tree re-read strictly, `conditions_invalid` |
 
 ## Broadcast segments
 
 | # | Change | Method | Path | Access | Operation | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RC-13 | CHANGED | GET | `/api/v1/app/segments` | contact · read (was automation · read) | list segments | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
-| RC-14 | CHANGED (route 78) | POST | `/api/v1/app/segments` | contact · update (was automation · create) | create a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9) |
-| RC-15 | CHANGED | GET | `/api/v1/app/segments/{segment_id}` | contact · read (was automation · read) | read one segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
-| RC-16 | CHANGED (route 80) | PATCH | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · update) | change a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9) |
-| RC-17 | CHANGED | DELETE | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · delete) | delete a segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
-| RC-18 | CHANGED (route 82) | POST | `/api/v1/app/segments/audience-count` | contact · read (was automation · read) | count an audience — + `skipped_in_automation`; the 21 condition fields | BRIEF.md:10, BRIEF.md:15, BRIEF.md:47; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9) |
+| RC-13 | CHANGED | GET | `/api/v1/app/segments` | contact · read (was automation · read) | list segments | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
+| RC-14 | CHANGED (route 78) | POST | `/api/v1/app/segments` | contact · update (was automation · create) | create a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
+| RC-15 | CHANGED | GET | `/api/v1/app/segments/{segment_id}` | contact · read (was automation · read) | read one segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
+| RC-16 | CHANGED (route 80) | PATCH | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · update) | change a segment — the 21 condition fields | BRIEF.md:9, BRIEF.md:15; AU-D14, AU-D20 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
+| RC-17 | CHANGED | DELETE | `/api/v1/app/segments/{segment_id}` | contact · update (was automation · delete) | delete a segment | BRIEF.md:15; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
+| RC-18 | CHANGED (route 82) | POST | `/api/v1/app/segments/audience-count` | contact · read (was automation · read) | count an audience — + `skipped_in_automation`; the 21 condition fields | BRIEF.md:10, BRIEF.md:15, BRIEF.md:47; AU-D14 | R9: gate → `contact:*` (AS-BUILT R9); R1: the 15-field tree, 4,000-character cap |
 
 ## Before → after
 

@@ -20,6 +20,7 @@ import {
   CONTACT_TAG_LIST_MAX_COUNT,
   CONTACT_TAG_MAX_LENGTH,
 } from './contact.constants.js';
+import { CONDITIONS_MAX_CHARACTERS } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
 
 /** A yes/no query flag, as every list reads one (`true` / `false`). */
 const queryFlagSchema = z.enum(['true', 'false']);
@@ -82,7 +83,20 @@ const contactSearchSchema = z
     description: `Username, full name, email or phone — at least ${CONTACT_SEARCH_MIN_LENGTH} characters, any case, every word anywhere.`,
   });
 
-/** The filters route 18 and route 21's `filter` share (CT7, CT12). */
+/**
+ * The `conditions` tree as raw text (feat-audience CT1): URL-encoded JSON of 2–4,000 characters,
+ * parsed in the service through the audience filter port — raw, so the route's parse and the
+ * controller's see the same string.
+ */
+const contactConditionsSchema = z
+  .string()
+  .min(2)
+  .max(CONDITIONS_MAX_CHARACTERS, 'errors:validation.conditionsTooLong')
+  .meta({
+    description: `The condition tree of segments as URL-encoded JSON, 2–${CONDITIONS_MAX_CHARACTERS} characters, AND-ed with the other filters; no audience exclusions apply (the route describes the tree).`,
+  });
+
+/** The filters route 18 and route 21's `filter` share (CT7, CT12, feat-audience CT1). */
 const contactFilterShape = {
   q: contactSearchSchema.optional(),
   tags: contactTagsFilterSchema.optional(),
@@ -96,6 +110,7 @@ const contactFilterShape = {
   first_seen_from: instantSchema.optional(),
   first_seen_to: instantSchema.optional(),
   automation_id: automationIdSchema.optional(),
+  conditions: contactConditionsSchema.optional(),
 };
 
 /** `first_seen_from` must come before `first_seen_to` (`to` is exclusive). */
@@ -116,7 +131,8 @@ function firstSeenRangeIsOrdered(value: {
  * (`last_message_received_at` — the default — `first_seen_at`, `username`), `order`, and the filters
  * `tags`, `has_email`, `has_phone`, `is_following_account`, `is_opted_out`,
  * `is_automations_paused`, `came_in_via`, `first_automation_id`, `first_seen_from` /
- * `first_seen_to` and `automation_id`.
+ * `first_seen_to`, `automation_id` and `conditions` (feat-audience CT1 — the condition tree as JSON
+ * text, AND-ed with the flat filters).
  *
  * @remarks
  * - `sort` and `order` stay optional (a defaulted param serializes as `required` in OpenAPI); the
@@ -185,14 +201,21 @@ export const updateContactBodyDto = z
 /** The parsed body of {@link updateContactBodyDto}. */
 export type UpdateContactBodyInput = z.infer<typeof updateContactBodyDto>;
 
-/** Route 21's `filter`: route 18's filters without the account, sort and paging (CT7). */
-const contactBulkFilterSchema = z
+/**
+ * Route 21's `filter`: route 18's filters without the account, sort and paging (CT7) — `conditions`
+ * included (feat-audience CB1). Strict: the bulk pieces re-read the stored filter with it, so a key
+ * a rollback no longer knows fails the action instead of widening it.
+ */
+export const contactBulkFilterSchema = z
   .object(contactFilterShape)
   .strict()
   .refine(firstSeenRangeIsOrdered, {
     path: ['first_seen_from'],
     message: 'errors:validation.rangeStartBeforeEnd',
   });
+
+/** Route 21's `filter` as sent and stored — the wire shape, snake_case (feat-audience CTC2). */
+export type ContactFilterBody = z.infer<typeof contactBulkFilterSchema>;
 
 /**
  * Body of `POST /app/contacts/bulk-actions` (route 21, CT7, P66): `channel_account_id`, `action`,

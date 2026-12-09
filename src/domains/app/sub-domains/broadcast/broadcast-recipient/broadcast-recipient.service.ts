@@ -8,7 +8,12 @@ import type {
 } from '@/domains/app/app.channel-ports.js';
 import type { ChannelAccountChannel } from '@/domains/app/sub-domains/channel-account/channel-account.constants.js';
 import { uploadPublicIdsOf } from '@/domains/app/sub-domains/automation/automation-run/automation-run-step.util.js';
-import { resolveBroadcastAutomationsOrCancel } from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
+import {
+  cancelBroadcastForInvalidAudience,
+  resolveBroadcastAutomationsOrCancel,
+} from '@/domains/app/sub-domains/broadcast/broadcast-automation-check.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import { logger } from '@/shared/utils/infrastructure/logger.util.js';
 import { BROADCAST_ACTIVE_STATUSES } from '@/domains/app/sub-domains/broadcast/broadcast.constants.js';
 import { BroadcastRepository } from '@/domains/app/sub-domains/broadcast/broadcast.repository.js';
 import {
@@ -76,12 +81,22 @@ function countByBroadcast(broadcastIds: readonly number[]): Map<number, number> 
  *   empty — a broadcast message has no versions (BC8 reuses the message list, which has none).
  */
 export class BroadcastRecipientService {
+  /** The one condition language (feat-audience BS2): the strict re-read, the references, the SQL. */
+  private readonly conditionService: BroadcastSegmentConditionService;
+
   constructor(
     private readonly options: {
       /** One sending port per channel (AU35) — the app container's record, shared with the engine. */
       sendingPorts: ChannelSendingPorts;
+      /**
+       * The condition service the app container shares (feat-audience BRC1); absent (a unit test), a
+       * fresh one — it is stateless.
+       */
+      conditionService?: BroadcastSegmentConditionService;
     },
-  ) {}
+  ) {
+    this.conditionService = options.conditionService ?? new BroadcastSegmentConditionService();
+  }
 
   /** The port of the broadcast's channel — a channel without one is a wiring error. */
   private portOf(broadcast: BroadcastRecipientParentRow): ChannelSendingPort {
@@ -187,15 +202,19 @@ export class BroadcastRecipientService {
    * @remarks
    * Algorithm: the broadcast locked by public id; not `sending` (cancelled, done, deleted) → an empty
    * last piece; the cursor's contact resolved (its public id → id; gone → from the start); its copy
-   * of the conditions resolved against the account's automations; the piece read, inserted on
+   * of the conditions re-read strictly through the condition service (feat-audience BRC1, BS4 — one
+   * that no longer reads cancels the broadcast `audience_invalid` and builds nothing, BC5) and
+   * resolved against the account's automations (one gone → `automation_gone`, B-08); the audience
+   * SQL built by the condition service; the piece read, inserted on
    * conflict, the messages saved, the numbers moved; a short piece is the last — the "audience
    * built" mark (7.A.10) set in the same commit (R46). With `RESUME_SWEEPS_ENABLED`
    * (fix-dm-engine-hardening R12, BC1) the row is the outbox: a broadcast already built gives an
    * empty last piece; once a piece has committed, the row's `audience_cursor` replaces the job's (a
    * resumed or repeated piece starts where the last commit ended and redoes nothing); the piece
    * commits `audience_cursor` and `audience_piece_at` with its recipients. Failure modes: no sending
-   * port for its channel throws. Side effects: recipients, messages, `matched`, `skipped`,
-   * `audience_built_at`; with the flag, `audience_cursor` and `audience_piece_at`.
+   * port for its channel throws; an unreadable tree or a gone automation cancels the broadcast and
+   * answers an empty last piece. Side effects: recipients, messages, `matched`, `skipped`,
+   * `audience_built_at`; with the flag, `audience_cursor` and `audience_piece_at`; the cancel.
    */
   async buildAudiencePiece({
     databaseHandle,
@@ -239,29 +258,42 @@ export class BroadcastRecipientService {
             organizationId: broadcast.organization_id,
             contactPublicId: startAfterContactPublicId,
           })) ?? 0);
-    const automationIds = await resolveBroadcastAutomationsOrCancel({
+    const stopped = {
+      createdCount: 0,
+      skippedCount: 0,
+      lastContactPublicId: startAfterContactPublicId,
+      isLastPiece: true,
+      channelAccount: null,
+    };
+    // Its copy of the conditions re-read strictly (feat-audience BS4): one that no longer reads
+    // cancels the broadcast `audience_invalid` — never a wider audience (BC5).
+    const conditions = this.conditionService.readStoredConditions(broadcast.conditions);
+    if (conditions === null) {
+      await cancelBroadcastForInvalidAudience({
+        databaseHandle,
+        organizationId: broadcast.organization_id,
+        broadcastId: broadcast.id,
+      });
+      return stopped;
+    }
+    const references = await resolveBroadcastAutomationsOrCancel({
       databaseHandle,
       scope,
+      conditionService: this.conditionService,
       organizationId: broadcast.organization_id,
       channelAccountId: broadcast.channel_account_id,
       broadcastId: broadcast.id,
-      conditions: broadcast.conditions,
+      conditions,
     });
-    if (automationIds === null) {
-      // An automation it names is gone: cancelled and told (B-08) — build nothing more.
-      return {
-        createdCount: 0,
-        skippedCount: 0,
-        lastContactPublicId: startAfterContactPublicId,
-        isLastPiece: true,
-        channelAccount: null,
-      };
-    }
+    // An automation it names is gone: cancelled and told (B-08) — build nothing more.
+    if (references === null) return stopped;
     const contacts = await repository.listAudiencePiece({
-      organizationId: broadcast.organization_id,
-      channelAccountId: broadcast.channel_account_id,
-      conditions: broadcast.conditions,
-      automationIds,
+      where: this.conditionService.buildAudienceSql({
+        organizationId: broadcast.organization_id,
+        channelAccountId: broadcast.channel_account_id,
+        conditions,
+        references,
+      }),
       afterContactId,
       limit: BROADCAST_AUDIENCE_PIECE_SIZE,
     });
@@ -370,8 +402,10 @@ export class BroadcastRecipientService {
    *
    * @remarks
    * Algorithm: the three holds first (the owner's chat, an open-run key, a waiting recipient of
-   * hers), then the waiting broadcasts oldest first, each matched by the audience read over her one
-   * contact, until one takes her (the 24-hour gap holds the others for now). Failure modes: no sending
+   * hers), then the waiting broadcasts oldest first — each one's copy of the tree re-read strictly
+   * (one that no longer reads is passed over with a warning, feat-audience WC-8) — each matched by
+   * the audience read over her one contact, until one takes her (the 24-hour gap holds the others
+   * for now). Failure modes: no sending
    * port throws (the event's unit rolls back and intake retries). Side effects: recipients, their
    * message 1, the broadcasts' `skipped`.
    */
@@ -402,21 +436,34 @@ export class BroadcastRecipientService {
     });
     for (const broadcast of waiting) {
       if (broadcast.conditions === null) continue;
-      const automationIds = await resolveBroadcastAutomationsOrCancel({
+      const conditions = this.conditionService.readStoredConditions(broadcast.conditions);
+      if (conditions === null) {
+        // Its copy no longer reads (feat-audience BS4, WC-8): passed over — never her message's
+        // failure; the end duty ends it at its end time. She may match the next one.
+        logger.warn(
+          { organizationId, broadcastId: broadcast.id },
+          'app.broadcast.chat_opened_conditions_unreadable',
+        );
+        continue;
+      }
+      const references = await resolveBroadcastAutomationsOrCancel({
         databaseHandle,
         scope,
+        conditionService: this.conditionService,
         organizationId,
         channelAccountId,
         broadcastId: broadcast.id,
-        conditions: broadcast.conditions,
+        conditions,
       });
       // An automation it names is gone: cancelled and told (B-08) — she is not added.
-      if (automationIds === null) continue;
+      if (references === null) continue;
       const [match] = await repository.listAudiencePiece({
-        organizationId,
-        channelAccountId,
-        conditions: broadcast.conditions,
-        automationIds,
+        where: this.conditionService.buildAudienceSql({
+          organizationId,
+          channelAccountId,
+          conditions,
+          references,
+        }),
         afterContactId: contactId - 1,
         limit: 1,
       });

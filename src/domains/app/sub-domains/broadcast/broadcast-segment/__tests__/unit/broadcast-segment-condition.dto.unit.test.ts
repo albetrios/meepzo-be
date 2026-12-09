@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { publicIdPlaceholderFor } from '@/shared/utils/identity/public-id.util.js';
+import { CONTACT_TAG_MAX_LENGTH } from '@/domains/app/sub-domains/contact/contact.constants.js';
+import {
+  CONDITIONS_MAX_CHARACTERS,
+  SEGMENT_CAME_IN_VIA_VALUES,
+  SEGMENT_CONDITION_FIELDS,
+  SEGMENT_TAG_VALUES_MAX_COUNT,
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.constants.js';
+import {
+  segmentConditionsBodySchema,
+  segmentConditionsSchema,
+} from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
+
+const AUTOMATION_ID = publicIdPlaceholderFor('automation');
+const CAME_IN_VIA = SEGMENT_CAME_IN_VIA_VALUES[0] ?? 'comment';
+
+/**
+ * One valid condition of every field R1 builds (feat-audience § 2.B.3, BS3): the eight segment
+ * fields, the seven twins of the contact list's flat filters, and the automation state `ran`.
+ */
+const EVERY_FIELD = [
+  { field: 'tags', match: 'any', values: ['vip'] },
+  { field: 'automation', automation_id: AUTOMATION_ID, state: 'finished' },
+  { field: 'automation', automation_id: AUTOMATION_ID, state: 'got_message', message_number: 2 },
+  { field: 'automation', automation_id: AUTOMATION_ID, state: 'ran' },
+  { field: 'came_in', via: 'first_automation', value: AUTOMATION_ID },
+  { field: 'came_in', via: 'ref', value: 'spring' },
+  { field: 'came_in', via: 'ad' },
+  { field: 'commented', post: '18030000000000001', days: 7, keyword: 'price', at_least: 2 },
+  { field: 'commented', post: 'any' },
+  { field: 'active', last_message_within_hours: 24 },
+  { field: 'details', has: 'neither' },
+  { field: 'story_activity', days: 30 },
+  { field: 'no_broadcast', days: 7 },
+  { field: 'has_email', value: true },
+  { field: 'has_phone', value: false },
+  { field: 'follows_account', value: true },
+  { field: 'opted_out', value: false },
+  { field: 'automations_paused', value: true },
+  { field: 'first_seen', from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' },
+  { field: 'first_seen', from: '2026-11-01T00:00:00.000Z' },
+  { field: 'came_in_via', values: [CAME_IN_VIA] },
+] as const;
+
+/** A one-level `and` tree of these conditions. */
+function tree(items: readonly unknown[]): unknown {
+  return { op: 'and', items };
+}
+
+/** The issue paths (joined with `.`) and messages of a refused parse of the stored schema. */
+function refusal(value: unknown): Array<{ path: string; message: string }> {
+  const result = segmentConditionsSchema.safeParse(value);
+  expect(result.success).toBe(false);
+  return (result.error?.issues ?? []).map((issue) => ({
+    path: issue.path.map(String).join('.'),
+    message: issue.message,
+  }));
+}
+
+/**
+ * A tree of `tags` conditions whose JSON is exactly `length` characters: full 50-character tags,
+ * then two tags sized to land on the length (each JSON character is counted once).
+ */
+function treeWithJsonLength(length: number): unknown {
+  const fullTag = 'x'.repeat(CONTACT_TAG_MAX_LENGTH);
+  const build = (fullCount: number, tail: readonly [string, string]) => {
+    const values = [...Array<string>(fullCount).fill(fullTag), ...tail];
+    const items = [];
+    for (let start = 0; start < values.length; start += SEGMENT_TAG_VALUES_MAX_COUNT) {
+      items.push({
+        field: 'tags',
+        match: 'any',
+        values: values.slice(start, start + SEGMENT_TAG_VALUES_MAX_COUNT),
+      });
+    }
+    return { op: 'and', items };
+  };
+  const sizeOf = (value: unknown): number => JSON.stringify(value).length;
+  let fullCount = 0;
+  while (sizeOf(build(fullCount + 1, ['', ''])) <= length - 2) fullCount += 1;
+  const rest = length - sizeOf(build(fullCount, ['', '']));
+  const first = Math.min(CONTACT_TAG_MAX_LENGTH, rest - 1);
+  const built = build(fullCount, ['y'.repeat(first), 'z'.repeat(rest - first)]);
+  expect(sizeOf(built)).toBe(length);
+  return built;
+}
+
+/**
+ * The one condition language's schema (feat-audience routes-final § 2.B BS3, BSC2; AU-A9–AU-A12):
+ * every R1 field's shape, strict fields and keys, two levels at most, 20 conditions in all, the
+ * 4,000-character cap on a write body, and the `first_seen` order.
+ */
+describe('broadcast-segment condition schema', () => {
+  it('names the fifteen fields R1 builds', () => {
+    expect(SEGMENT_CONDITION_FIELDS).toHaveLength(15);
+    expect(new Set(EVERY_FIELD.map((condition) => condition.field))).toEqual(
+      new Set(SEGMENT_CONDITION_FIELDS),
+    );
+  });
+
+  it.each(EVERY_FIELD.map((condition) => [condition.field, condition] as const))(
+    'accepts a %s condition as written',
+    (_field, condition) => {
+      const result = segmentConditionsSchema.safeParse(tree([condition]));
+      expect(result.success).toBe(true);
+      expect(result.data?.items[0]).toEqual(condition);
+    },
+  );
+
+  it('accepts every field together in one write body', () => {
+    expect(segmentConditionsBodySchema.safeParse(tree(EVERY_FIELD.slice(0, 20))).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ['an unknown field', { field: 'birthday', days: 1 }, 'items.0'],
+    [
+      'an unknown key on a segment field',
+      { field: 'details', has: 'email', extra: true },
+      'items.0',
+    ],
+    ['an unknown key on a twin', { field: 'has_email', value: true, extra: true }, 'items.0'],
+    ['a twin value that is not a boolean', { field: 'opted_out', value: 'yes' }, 'items.0'],
+    ['a twin without its value', { field: 'has_phone' }, 'items.0'],
+    ['an unknown way in', { field: 'came_in_via', values: ['carrier_pigeon'] }, 'items.0.values.0'],
+    ['no ways in', { field: 'came_in_via', values: [] }, 'items.0.values'],
+    [
+      'an unknown automation state',
+      { field: 'automation', automation_id: AUTOMATION_ID, state: 'ever' },
+      'items.0',
+    ],
+    [
+      'got_message without its number',
+      { field: 'automation', automation_id: AUTOMATION_ID, state: 'got_message' },
+      'items.0.message_number',
+    ],
+    [
+      'a number on ran',
+      { field: 'automation', automation_id: AUTOMATION_ID, state: 'ran', message_number: 1 },
+      'items.0.message_number',
+    ],
+    [
+      'a malformed automation id',
+      { field: 'automation', automation_id: 'aut_1', state: 'ran' },
+      'items.0.automation_id',
+    ],
+    ['a malformed first_seen time', { field: 'first_seen', from: 'yesterday' }, 'items.0.from'],
+  ])('refuses %s', (_label, condition, path) => {
+    expect(refusal(tree([condition])).map((issue) => issue.path)).toContain(path);
+  });
+
+  it('refuses an unknown key on the tree and on a group', () => {
+    expect(
+      refusal({ ...(tree([{ field: 'has_email', value: true }]) as object), extra: 1 }),
+    ).toEqual([expect.objectContaining({ path: '' })]);
+    expect(
+      refusal(tree([{ op: 'or', items: [{ field: 'has_email', value: true }], extra: 1 }])).map(
+        (issue) => issue.path,
+      ),
+    ).toContain('items.0');
+  });
+
+  it('accepts a second level and refuses a third (AU-A10)', () => {
+    const inner = { op: 'or', items: [{ field: 'has_email', value: true }] };
+    expect(segmentConditionsSchema.safeParse(tree([inner])).success).toBe(true);
+    const third = {
+      op: 'or',
+      items: [{ op: 'and', items: [{ field: 'has_email', value: true }] }],
+    };
+    expect(refusal(tree([third])).length).toBeGreaterThan(0);
+  });
+
+  it('accepts 20 conditions and refuses 21, counted over every group (AU-A10)', () => {
+    const condition = { field: 'opted_out', value: false };
+    const twenty = {
+      op: 'and',
+      items: [{ op: 'or', items: Array(10).fill(condition) }, ...Array(10).fill(condition)],
+    };
+    expect(segmentConditionsSchema.safeParse(twenty).success).toBe(true);
+    const twentyOne = { ...twenty, items: [...twenty.items, condition] };
+    expect(refusal(twentyOne)).toEqual([
+      { path: 'items', message: 'errors:validation.segmentConditionsTooMany' },
+    ]);
+  });
+
+  it('caps a write body at 4,000 characters of JSON; a stored tree is re-read uncapped (AU-A11)', () => {
+    const atCap = treeWithJsonLength(CONDITIONS_MAX_CHARACTERS);
+    const overCap = treeWithJsonLength(CONDITIONS_MAX_CHARACTERS + 1);
+
+    expect(segmentConditionsBodySchema.safeParse(atCap).success).toBe(true);
+    const refused = segmentConditionsBodySchema.safeParse(overCap);
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues.map((issue) => issue.message)).toEqual([
+      'errors:validation.conditionsTooLong',
+    ]);
+    expect(segmentConditionsSchema.safeParse(overCap).success).toBe(true);
+  });
+
+  it('first_seen needs from or to, and from before to (to exclusive)', () => {
+    expect(refusal(tree([{ field: 'first_seen' }]))).toEqual([
+      { path: 'items.0', message: 'errors:validation.sendAtLeastOneField' },
+    ]);
+    const sameInstant = '2026-11-01T00:00:00.000Z';
+    expect(refusal(tree([{ field: 'first_seen', from: sameInstant, to: sameInstant }]))).toEqual([
+      { path: 'items.0.from', message: 'errors:validation.rangeStartBeforeEnd' },
+    ]);
+    expect(
+      refusal(
+        tree([
+          { field: 'first_seen', from: '2026-12-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' },
+        ]),
+      ),
+    ).toEqual([{ path: 'items.0.from', message: 'errors:validation.rangeStartBeforeEnd' }]);
+  });
+});

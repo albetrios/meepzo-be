@@ -14,6 +14,7 @@ import type { ChannelSendingPort } from '@/domains/app/app.channel-ports.js';
 import { broadcasts } from '@/domains/app/sub-domains/broadcast/broadcast.schema.js';
 import { broadcast_recipients } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.schema.js';
 import { BroadcastRecipientService } from '@/domains/app/sub-domains/broadcast/broadcast-recipient/broadcast-recipient.service.js';
+import type { SegmentConditions } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.dto.js';
 import {
   type BroadcastAudienceTaskInput,
   broadcastAudienceJobId,
@@ -38,7 +39,9 @@ const HOUR = 60 * 60 * 1000;
  * The `broadcast-audience` task (routes-final § 7.C BCC9; WC-40, P214 — ROUTE row R46): piece after
  * piece, each committed alone, chained from the last contact of the one before; the lane woken
  * after each piece that made recipients; the "audience built" mark (7.A.10) set by the last piece
- * only; a replayed piece makes no second row. Every unit runs in the organization's job scope.
+ * only; a replayed piece makes no second row; a stored copy of the conditions that no longer reads
+ * cancels the broadcast `audience_invalid` (feat-audience BS4, BRC1, WC-1). Every unit runs in the
+ * organization's job scope.
  */
 describe('broadcast-audience task (database, AC-9.5)', () => {
   let organization: { id: number; public_id: string };
@@ -66,7 +69,12 @@ describe('broadcast-audience task (database, AC-9.5)', () => {
     },
   };
 
-  async function insertSendingBroadcast() {
+  async function insertSendingBroadcast(
+    conditions: SegmentConditions = {
+      op: 'and',
+      items: [{ field: 'tags', match: 'any', values: ['lead'] }],
+    },
+  ) {
     const [row] = await getOperatorDatabase()
       .insert(broadcasts)
       .values({
@@ -76,7 +84,7 @@ describe('broadcast-audience task (database, AC-9.5)', () => {
         name: 'Drop',
         status: 'sending',
         mode: 'now',
-        conditions: { op: 'and', items: [{ field: 'tags', match: 'any', values: ['lead'] }] },
+        conditions,
         messages: [{ kind: 'text' as const, wait_minutes: 0, text: 'Hello' }],
         started_at: new Date(),
       })
@@ -174,5 +182,53 @@ describe('broadcast-audience task (database, AC-9.5)', () => {
     });
     expect(replayWakes).toEqual([]);
     expect((await readBroadcast(broadcast.id)).matched).toBe(3);
+  });
+
+  it('cancels the broadcast audience_invalid when its stored conditions no longer read, adding nobody (WC-1)', async () => {
+    const contact = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      tags: ['lead'],
+      last_direct_message_received_at: new Date(Date.now() - HOUR),
+    });
+    // A field this build no longer knows (a rollback): never read as "no condition" (BC5).
+    const broadcast = await insertSendingBroadcast({
+      op: 'and',
+      items: [{ field: 'zodiac', sign: 'leo' }],
+    } as unknown as SegmentConditions);
+    const recipientService = new BroadcastRecipientService({ sendingPorts: { instagram: port } });
+    const wakes: number[] = [];
+    const jobIds: string[] = [];
+
+    await runBroadcastAudiencePiece({
+      recipientService,
+      organizationPublicId: organization.public_id,
+      taskInput: broadcastAudienceTaskInputSchema.parse({
+        broadcastPublicId: broadcast.public_id,
+        channelAccountPublicId: account.public_id,
+        pieceNumber: 1,
+        afterContactPublicId: null,
+      }),
+      runInDatabaseSlot: (callback) => callback(),
+      wakeSending: async (input) => {
+        wakes.push(input.channelAccountId);
+      },
+      enqueuePiece: async ({ taskInput }) => {
+        jobIds.push(broadcastAudienceJobId(taskInput));
+      },
+    });
+
+    expect(await readBroadcast(broadcast.id)).toMatchObject({
+      status: 'cancelled',
+      cancel_reason: 'audience_invalid',
+    });
+    expect((await readBroadcast(broadcast.id)).cancelled_at).toBeInstanceOf(Date);
+    expect(jobIds).toEqual([]);
+    expect(wakes).toEqual([]);
+    const recipients = await getOperatorDatabase()
+      .select()
+      .from(broadcast_recipients)
+      .where(eq(broadcast_recipients.contact_id, contact.id));
+    expect(recipients).toEqual([]);
   });
 });

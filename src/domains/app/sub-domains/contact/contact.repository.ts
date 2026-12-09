@@ -1,6 +1,5 @@
 import {
   and,
-  arrayContains,
   asc,
   count,
   desc,
@@ -9,9 +8,7 @@ import {
   gt,
   gte,
   inArray,
-  isNotNull,
   isNull,
-  lt,
   lte,
   or,
   sql,
@@ -42,10 +39,7 @@ import {
 } from '@/shared/utils/http/list-query.util.js';
 import { channel_accounts } from '@/domains/app/sub-domains/channel-account/channel-account.schema.js';
 import { automations } from '@/domains/app/sub-domains/automation/automation.schema.js';
-import {
-  automation_runs,
-  contactHadRunOfAutomation,
-} from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
+import { automation_runs } from '@/domains/app/sub-domains/automation/automation-run/automation-run.schema.js';
 import { CONTACT_SEARCH_STATEMENT_TIMEOUT_MS } from './contact.constants.js';
 import { contacts } from './contact.schema.js';
 import { organizations } from '@/domains/tenancy/sub-domains/organization/organization.schema.js';
@@ -53,7 +47,7 @@ import { contact_activities } from './contact-activity.schema.js';
 import { contact_tag_counts } from './contact-tag-count.schema.js';
 import { contact_tag_count_deltas } from './contact-tag-count-delta.schema.js';
 import { env } from '@/shared/config/env.config.js';
-import type { ContactBulkActionFilter, ContactRepositoryListQuery } from './contact.types.js';
+import type { ContactFilter, ContactRepositoryListQuery } from './contact.types.js';
 
 /** `updated_at` for every change of a contact — never before the row's `created_at`. */
 const contactUpdatedAtTimestamp = databaseUpdatedAtTimestamp(contacts.created_at);
@@ -175,28 +169,21 @@ const CONTACT_SEARCH_EXPRESSION = sql`(coalesce(${contacts.username}, '') || ' '
 /** The live-contact guard every write carries: an erased contact is never changed (CT2). */
 const LIVE_CONTACT = isNull(contacts.deleted_at);
 
-/** An internal-id filter: `undefined` adds nothing; `null` (unknown public id) matches nothing. */
-function internalIdFilter(
-  value: number | null | undefined,
-  condition: (id: number) => SQL | undefined,
-): SQL | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return sql`false`;
-  return condition(value);
-}
+/**
+ * The contact filter's `WHERE` part (`undefined` = no filter) as the audience filter port builds it
+ * (feat-audience CTC4) — named here so the contact types and service carry it without importing the
+ * query builder.
+ */
+export type ContactFilterWhere = SQL | undefined;
 
-/** A yes/no filter on a nullable time: `true` = set, `false` = empty, `undefined` = no filter. */
-function presenceFilter(column: AnyNullableColumn, wanted: boolean | undefined): SQL | undefined {
-  if (wanted === undefined) return undefined;
-  return wanted ? isNotNull(column) : isNull(column);
+/**
+ * A bulk selection's filter as the repository takes it (feat-audience CTC5): the flat filters and
+ * the condition tree as SQL (the audience filter port's), and the list's own `q`.
+ */
+export interface ContactBulkFilterSql {
+  where: ContactFilterWhere;
+  q: string | undefined;
 }
-
-/** The nullable contact columns {@link presenceFilter} reads. */
-type AnyNullableColumn =
-  | typeof contacts.email
-  | typeof contacts.phone
-  | typeof contacts.opted_out_at
-  | typeof contacts.automations_off_at;
 
 /**
  * Drizzle access to `app.contacts`, its 1:1 `app.contact_activities` and the per-account
@@ -269,7 +256,8 @@ export class ContactRepository {
       eq(contacts.organization_id, organizationId),
       eq(contacts.channel_account_id, query.channelAccountId),
       LIVE_CONTACT,
-      ...this.filterConditions(query),
+      query.filterWhere,
+      this.searchCondition(query.q),
     );
     const sortColumn = {
       last_message_received_at: contact_activities.last_message_received_at,
@@ -303,7 +291,8 @@ export class ContactRepository {
         },
         after: query.after,
       });
-    if (query.q !== undefined) {
+    // The search and the condition tree run under the 2 s timeout (S6, feat-audience CT13).
+    if (query.q !== undefined || query.conditionsText !== undefined) {
       await this.db().execute(
         sql`SET LOCAL statement_timeout = ${sql.raw(String(CONTACT_SEARCH_STATEMENT_TIMEOUT_MS))}`,
       );
@@ -339,13 +328,21 @@ export class ContactRepository {
     });
     const total =
       query.after === undefined
-        ? await countWithCap({ database: this.db(), table: contacts, where })
+        ? await countWithCap({
+            database: this.db(),
+            table: contacts,
+            where,
+            joins: [{ table: contact_activities, on: CONTACT_ACTIVITY_JOIN }],
+          })
         : null;
     return { ...page, total };
   }
 
-  /** The filters' values for the cursor fingerprint (a cursor never crosses filter sets). */
-  private filterFingerprintParts(query: ContactBulkActionFilter): Record<string, unknown> {
+  /**
+   * The filters' values for the cursor fingerprint (a cursor never crosses filter sets): every flat
+   * filter and the raw `conditions` text (feat-audience CT14).
+   */
+  private filterFingerprintParts(query: ContactFilter): Record<string, unknown> {
     return {
       tags: query.tags,
       has_email: query.hasEmail ?? null,
@@ -358,42 +355,22 @@ export class ContactRepository {
       is_automations_paused: query.isAutomationsPaused ?? null,
       came_in_via: query.cameInVia,
       first_automation_id: query.firstAutomationPublicId ?? null,
+      conditions: query.conditionsText ?? null,
     };
   }
 
-  /** The list's (and the bulk filter's) conditions over the contact row; an absent filter adds none. */
-  private filterConditions(
-    query: ContactBulkActionFilter & {
-      automationId: number | null | undefined;
-      firstAutomationId: number | null | undefined;
-    },
-  ): (SQL | undefined)[] {
-    return [
-      query.tags.length === 0 ? undefined : arrayContains(contacts.tags, [...query.tags]),
-      presenceFilter(contacts.email, query.hasEmail),
-      presenceFilter(contacts.phone, query.hasPhone),
-      // Never checked (null) matches neither value.
-      query.isFollowingAccount === undefined
-        ? undefined
-        : eq(contacts.is_following_account, query.isFollowingAccount),
-      query.firstSeenFrom === undefined
-        ? undefined
-        : gte(contacts.first_seen_at, query.firstSeenFrom),
-      query.firstSeenTo === undefined ? undefined : lt(contacts.first_seen_at, query.firstSeenTo),
-      presenceFilter(contacts.opted_out_at, query.isOptedOut),
-      presenceFilter(contacts.automations_off_at, query.isAutomationsPaused),
-      query.cameInVia.length === 0
-        ? undefined
-        : inArray(contacts.came_in_via, [...query.cameInVia]),
-      internalIdFilter(query.firstAutomationId, (id) => eq(contacts.first_automation_id, id)),
-      internalIdFilter(query.automationId, contactHadRunOfAutomation),
-      buildSearchCondition({ columns: [CONTACT_SEARCH_EXPRESSION], q: query.q, everyWord: true }),
-    ];
+  /**
+   * The list's own filter, `q` over the trigram expression (S6) — the only filter left here: the
+   * others are the condition language's, built by the audience filter port (feat-audience CT3).
+   */
+  private searchCondition(q: string | undefined): SQL | undefined {
+    return buildSearchCondition({ columns: [CONTACT_SEARCH_EXPRESSION], q, everyWord: true });
   }
 
   /**
    * How many live contacts of one account a bulk action selects (route 21, CT7), counted up to
-   * `cap`: the named ids (`con_…`), or every match of the filter.
+   * `cap`: the named ids (`con_…`), or every match of the filter — its SQL built by the audience
+   * filter port, and `q` — over the contact and her activity row (feat-audience CT13).
    */
   async countBulkSelection({
     organizationId,
@@ -405,12 +382,7 @@ export class ContactRepository {
     organizationId: number;
     channelAccountId: number;
     contactPublicIds: readonly string[] | null;
-    filter:
-      | (ContactBulkActionFilter & {
-          automationId: number | null | undefined;
-          firstAutomationId: number | null | undefined;
-        })
-      | null;
+    filter: ContactBulkFilterSql | null;
     cap: number;
   }): Promise<number> {
     const where = and(
@@ -418,16 +390,26 @@ export class ContactRepository {
       eq(contacts.channel_account_id, channelAccountId),
       LIVE_CONTACT,
       contactPublicIds === null ? undefined : inArray(contacts.public_id, [...contactPublicIds]),
-      ...(filter === null ? [] : this.filterConditions(filter)),
+      filter?.where,
+      this.searchCondition(filter?.q),
     );
-    return countWithCap({ database: this.db(), table: contacts, where, cap });
+    return countWithCap({
+      database: this.db(),
+      table: contacts,
+      where,
+      cap,
+      joins: [{ table: contact_activities, on: CONTACT_ACTIVITY_JOIN }],
+    });
   }
 
   /**
    * One piece of a bulk action (WC-36, CT7): up to `limit` live contacts of the account after the
    * cursor's id, in id order, selected by the named ids or the filter as {@link countBulkSelection}
-   * counts them, locked `FOR NO KEY UPDATE` for the piece's commit (the contact lock first — the
-   * lock order).
+   * counts them — joined to her activity row, which a condition may read — and locks those contact
+   * rows `FOR NO KEY UPDATE` for the piece's commit (the contact lock first — the lock order; the
+   * activity row is read, never locked — feat-audience CT13). The joined pick is a subquery and the
+   * outer lock reads `app.contacts` alone: Postgres refuses a schema-qualified `FOR … OF` (the
+   * conversation repository's pattern).
    */
   async lockBulkPiece({
     organizationId,
@@ -440,15 +422,29 @@ export class ContactRepository {
     organizationId: number;
     channelAccountId: number;
     contactPublicIds: readonly string[] | null;
-    filter:
-      | (ContactBulkActionFilter & {
-          automationId: number | null | undefined;
-          firstAutomationId: number | null | undefined;
-        })
-      | null;
+    filter: ContactBulkFilterSql | null;
     afterContactId: number;
     limit: number;
   }): Promise<Array<Pick<ContactRow, 'id' | 'public_id' | 'tags' | 'automations_off_at'>>> {
+    const pickedIds = this.db()
+      .select({ id: contacts.id })
+      .from(contacts)
+      .innerJoin(contact_activities, CONTACT_ACTIVITY_JOIN)
+      .where(
+        and(
+          eq(contacts.organization_id, organizationId),
+          eq(contacts.channel_account_id, channelAccountId),
+          LIVE_CONTACT,
+          gt(contacts.id, afterContactId),
+          contactPublicIds === null
+            ? undefined
+            : inArray(contacts.public_id, [...contactPublicIds]),
+          filter?.where,
+          this.searchCondition(filter?.q),
+        ),
+      )
+      .orderBy(asc(contacts.id))
+      .limit(limit);
     return this.db()
       .select({
         id: contacts.id,
@@ -460,17 +456,11 @@ export class ContactRepository {
       .where(
         and(
           eq(contacts.organization_id, organizationId),
-          eq(contacts.channel_account_id, channelAccountId),
           LIVE_CONTACT,
-          gt(contacts.id, afterContactId),
-          contactPublicIds === null
-            ? undefined
-            : inArray(contacts.public_id, [...contactPublicIds]),
-          ...(filter === null ? [] : this.filterConditions(filter)),
+          inArray(contacts.id, pickedIds),
         ),
       )
       .orderBy(asc(contacts.id))
-      .limit(limit)
       .for('no key update');
   }
 

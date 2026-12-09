@@ -121,6 +121,7 @@ import { AutomationBackfillService } from './sub-domains/automation/automation-b
 import { AutomationRunService } from './sub-domains/automation/automation-run/automation-run.service.js';
 import { BroadcastSegmentRepository } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.repository.js';
 import { BroadcastSegmentService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment.service.js';
+import { BroadcastSegmentConditionService } from './sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
 import { InstagramConversationRepository } from './sub-domains/instagram-conversation/instagram-conversation.repository.js';
 import { InstagramConversationService } from './sub-domains/instagram-conversation/instagram-conversation.service.js';
 import { SavedReplyRepository } from './sub-domains/saved-reply/saved-reply.repository.js';
@@ -404,6 +405,13 @@ function createInstagramAccountServices({
   };
 }
 
+/**
+ * The one condition language's service (feat-audience BS2, BSC4) — stateless, so one instance is
+ * shared: the segment, broadcast and recipient services take it, and the contact service as its
+ * audience filter port (`ContactServicePorts.audienceFilter`, AU-A1).
+ */
+const segmentConditionService = new BroadcastSegmentConditionService();
+
 /** No ticket work is built yet (ROUTE row R37): every ticket is logged and finished. */
 const NO_INSTAGRAM_SEND_WORK: InstagramSendWork = {
   laneTurn: null,
@@ -438,6 +446,7 @@ function createBroadcastServices({
   const broadcastService = new BroadcastService(
     new BroadcastRepository(),
     segmentRepository,
+    segmentConditionService,
     organizationService,
     (input) => channelAccountService.readAutomationAccount(input),
     featureCheck,
@@ -446,6 +455,7 @@ function createBroadcastServices({
   );
   const broadcastSegmentService = new BroadcastSegmentService(
     segmentRepository,
+    segmentConditionService,
     organizationService,
     featureCheck,
     {
@@ -792,6 +802,8 @@ function createContactServices({
       bulkActionQueue: contactBulkActionQueue,
       sendingPorts: channelSendingPorts,
       runEventReader,
+      // The list's, the bulk count's and the bulk pieces' filter SQL (feat-audience CTC4, AU-A1).
+      audienceFilter: segmentConditionService,
       // Route 19's conversation summary (feat-instagram-inbox R7) — the inbox's reader (CTC12).
       conversationSummaryReader: (input) =>
         new InstagramConversationService(
@@ -1033,6 +1045,7 @@ function createChannelSendingServices(late: {
   const channelSendingPorts: ChannelSendingPorts = { instagram: instagramOutgoingMessageService };
   const broadcastRecipientService = new BroadcastRecipientService({
     sendingPorts: channelSendingPorts,
+    conditionService: segmentConditionService,
   });
   return { instagramOutgoingMessageService, channelSendingPorts, broadcastRecipientService };
 }

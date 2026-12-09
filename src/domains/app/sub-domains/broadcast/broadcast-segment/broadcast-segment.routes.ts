@@ -13,10 +13,7 @@ import {
   updateSegmentBodyDto,
 } from './broadcast-segment.dto.js';
 import { PLAN_GATE_OPEN_REASON } from '@/domains/billing/sub-domains/entitlement/entitlement.constants.js';
-
-/** The conditions as every route's description names them (BC12). */
-const CONDITIONS_DESCRIPTION =
-  "conditions is a group { op: and | or, items } of conditions and groups of conditions — at most 2 levels and 20 conditions in all; each condition is one of tags (match any, all or none of values), automation (automation_id and state started, finished, in_progress, never, tapped_hello or got_message with message_number, over runs of the last 90 days), came_in (via first_automation with value an automation id, ref with an optional value, starter_question, ad, story_mention, first_message), commented (post a media id or any, optional days, keyword, at_least), active (one of last_message_within_hours, last_message_within_days, first_seen_within_days), details (has email, phone, neither or follows_account), story_activity (days) and no_broadcast (days). An automation id that is not this account's answers 400.";
+import { CONDITIONS_DESCRIPTION } from './broadcast-segment-condition.constants.js';
 
 /**
  * Returns the Fastify plugin that registers the segment routes (routes-final § 7.B, routes 77–82),

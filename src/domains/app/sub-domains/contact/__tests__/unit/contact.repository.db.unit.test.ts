@@ -1,8 +1,10 @@
+import { isNotNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '@/infrastructure/database/connection.js';
 import type { RequestScopedPostgresDatabase } from '@/infrastructure/database/contexts/database-context-runtime.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
+import { contact_activities } from '@/domains/app/sub-domains/contact/contact-activity.schema.js';
 import type { ContactRepositoryListQuery } from '@/domains/app/sub-domains/contact/contact.types.js';
 import {
   insertContact,
@@ -63,12 +65,12 @@ describe('ContactRepository.list (database)', () => {
         firstSeenTo: undefined,
         channelAccountId,
         automationPublicId: undefined,
-        automationId: undefined,
         isOptedOut: undefined,
         isAutomationsPaused: undefined,
         cameInVia: [],
         firstAutomationPublicId: undefined,
-        firstAutomationId: undefined,
+        conditionsText: undefined,
+        filterWhere: undefined,
         ...query,
       },
     });
@@ -110,5 +112,117 @@ describe('ContactRepository.list (database)', () => {
 
     expect(plan).toContain(indexName);
     expect(plan).not.toMatch(/\bSort\b/);
+  });
+});
+
+/**
+ * The filtered reads that join the activity row (feat-audience CT13, CTC5): the first page's capped
+ * total counts over the same join the page reads, and a bulk piece locks the contact rows only —
+ * the activity row it reads for a condition stays free for event processing.
+ */
+describe('ContactRepository filtered reads over the activity row (database)', () => {
+  let organizationId: number;
+  let channelAccountId: number;
+  let instagramAccountId: number;
+
+  beforeEach(async () => {
+    await cleanupDatabase();
+    const organization = await createTestOrganization({ ownerUserId: (await createTestUser()).id });
+    organizationId = organization.id;
+    const account = await insertInstagramAccount({ organizationId });
+    channelAccountId = account.channel_account_id;
+    instagramAccountId = account.id;
+  });
+
+  it('counts the first page total over the activity join a condition reads', async () => {
+    const messagedAt = new Date();
+    for (const username of ['messaged', 'also_messaged']) {
+      await insertContact({
+        organizationId,
+        instagramAccountId,
+        username,
+        last_direct_message_received_at: messagedAt,
+      });
+    }
+    // Only commented: no direct message on her activity row.
+    await insertContact({ organizationId, instagramAccountId, username: 'commented' });
+
+    const page = await new ContactRepository(
+      drizzle({ client: pool }) as unknown as RequestScopedPostgresDatabase,
+    ).list({
+      organizationId,
+      query: {
+        limit: 1,
+        after: undefined,
+        q: undefined,
+        sort: 'first_seen_at',
+        order: 'desc',
+        tags: [],
+        hasEmail: undefined,
+        hasPhone: undefined,
+        isFollowingAccount: undefined,
+        firstSeenFrom: undefined,
+        firstSeenTo: undefined,
+        channelAccountId,
+        automationPublicId: undefined,
+        isOptedOut: undefined,
+        isAutomationsPaused: undefined,
+        cameInVia: [],
+        firstAutomationPublicId: undefined,
+        conditionsText: '{"op":"and","items":[]}',
+        filterWhere: isNotNull(contact_activities.last_direct_message_received_at),
+      },
+    });
+
+    expect(page.items).toHaveLength(1);
+    expect(page.total).toBe(2);
+  });
+
+  it('locks the selected contact rows only, never their activity rows', async () => {
+    const contact = await insertContact({
+      organizationId,
+      instagramAccountId,
+      username: 'avery',
+      last_direct_message_received_at: new Date(),
+    });
+    const lockingClient = await pool.connect();
+    const otherClient = await pool.connect();
+    try {
+      await lockingClient.query('BEGIN');
+      const locked = await new ContactRepository(
+        drizzle({ client: lockingClient }) as unknown as RequestScopedPostgresDatabase,
+      ).lockBulkPiece({
+        organizationId,
+        channelAccountId,
+        contactPublicIds: null,
+        filter: {
+          where: isNotNull(contact_activities.last_direct_message_received_at),
+          q: undefined,
+        },
+        afterContactId: 0,
+        limit: 10,
+      });
+      expect(locked.map((row) => row.id)).toEqual([contact.id]);
+
+      await otherClient.query('BEGIN');
+      // The activity row is free: event processing may write her times while the piece holds her.
+      await expect(
+        otherClient.query(
+          'SELECT contact_id FROM app.contact_activities WHERE contact_id = $1 FOR UPDATE NOWAIT',
+          [contact.id],
+        ),
+      ).resolves.toMatchObject({ rowCount: 1 });
+      // The contact row is held until the piece commits.
+      await expect(
+        otherClient.query('SELECT id FROM app.contacts WHERE id = $1 FOR UPDATE NOWAIT', [
+          contact.id,
+        ]),
+      ).rejects.toMatchObject({ code: '55P03' });
+    } finally {
+      await otherClient.query('ROLLBACK');
+      await lockingClient.query('ROLLBACK');
+      otherClient.release();
+      lockingClient.release();
+    }
   });
 });

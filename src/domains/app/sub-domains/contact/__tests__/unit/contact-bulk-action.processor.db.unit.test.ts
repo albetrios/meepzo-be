@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { foldPendingTagCountDeltas } from '@/domains/app/sub-domains/contact/__tests__/factories/contact.factory.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Pieces of 2 instead of 500, so a handful of contacts spans several pieces (WC-36).
 vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importOriginal) => ({
@@ -8,9 +8,14 @@ vi.mock('@/domains/app/sub-domains/contact/contact.constants.js', async (importO
   CONTACT_BULK_ACTION_PIECE_SIZE: 2,
 }));
 
+import { env } from '@/shared/config/env.config.js';
+import { generatePublicId } from '@/shared/utils/identity/public-id.util.js';
 import type { OrganizationService } from '@/domains/tenancy/sub-domains/organization/organization.service.js';
+import { BroadcastSegmentConditionService } from '@/domains/app/sub-domains/broadcast/broadcast-segment/broadcast-segment-condition.service.js';
+import type { ContactFilterBody } from '@/domains/app/sub-domains/contact/contact.dto.js';
 import { ContactRepository } from '@/domains/app/sub-domains/contact/contact.repository.js';
 import { ContactService } from '@/domains/app/sub-domains/contact/contact.service.js';
+import { contact_bulk_actions } from '@/domains/app/sub-domains/contact/contact-bulk-action/contact-bulk-action.schema.js';
 import { contact_tag_counts } from '@/domains/app/sub-domains/contact/contact-tag-count.schema.js';
 import type {
   ContactPauseStepInput,
@@ -36,8 +41,11 @@ import { cleanupDatabase } from '@/tests/helpers/test-database.js';
  * The bulk contact change (routes-final § 3.A CT7, CTC7; WC-36, P66 — ROUTE row R46): the
  * `contact-bulk-action` task works the selection in pieces, one commit each, chaining the next
  * piece; each contact changes as on route 20 (the tag count, one tag event, the pause steps) and a
- * re-run writes nothing twice. Every statement runs in the job's organization scope, so the suite
- * also holds under `pnpm test:rls-role`.
+ * re-run writes nothing twice. The stored filter is route 21's wire filter, re-read strictly in
+ * each piece and built by the one condition language (feat-audience CB1, CBC1–CBC3): a piece acts on
+ * exactly the filtered set, and a filter that no longer reads ends the row `failed`, touching nobody.
+ * Every statement runs in the job's organization scope, so the suite also holds under
+ * `pnpm test:rls-role`.
  */
 describe('contact-bulk-action task (database, AC-5.6)', () => {
   let organization: { id: number; public_id: string; type: string };
@@ -73,8 +81,14 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
             pauses.push(input);
           },
         ],
+        audienceFilter: new BroadcastSegmentConditionService(),
       },
     );
+  });
+
+  const resumeSweeps = env.RESUME_SWEEPS_ENABLED;
+  afterEach(() => {
+    env.RESUME_SWEEPS_ENABLED = resumeSweeps;
   });
 
   const slot = <T>(callback: () => Promise<T>) => callback();
@@ -108,7 +122,7 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
       action: 'add_tag',
       tag: 'vip',
       contactPublicIds: null,
-      filter: { tags: [], cameInVia: [] },
+      filter: {},
       actorUserPublicId: '',
       afterContactPublicId: null,
       ...overrides,
@@ -146,7 +160,7 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
       tags: ['other'],
     });
 
-    const jobIds = await runChain(firstPiece({ filter: { tags: ['lead'], cameInVia: [] } }));
+    const jobIds = await runChain(firstPiece({ filter: { tags: 'lead' } }));
 
     // 5 matches in pieces of 2: pieces 2 and 3 were chained (the third is the short, last one).
     expect(jobIds).toEqual(['contact-bulk-aaaaaaaabbbbbbbb-2', 'contact-bulk-aaaaaaaabbbbbbbb-3']);
@@ -159,7 +173,7 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
     expect(events.every((event) => event.kind === 'added' && event.source === 'owner')).toBe(true);
 
     // A re-run (a replayed piece or the whole chain again) finds the tag in place.
-    await runChain(firstPiece({ filter: { tags: ['lead'], cameInVia: [] } }));
+    await runChain(firstPiece({ filter: { tags: 'lead' } }));
     expect(await readTagCount('vip')).toBe(5);
     expect(events).toHaveLength(5);
   });
@@ -228,5 +242,114 @@ describe('contact-bulk-action task (database, AC-5.6)', () => {
     expect(
       await runChain(firstPiece({ channelAccountPublicId: 'cha_zzzzzzzzzzzzzzzzzzzzz' })),
     ).toEqual([]);
+  });
+
+  it('acts on exactly the filtered set: the flat filters AND the conditions tree (CB1)', async () => {
+    const withEmail = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      tags: ['lead'],
+      email: 'avery@example.com',
+      email_collected_at: new Date(),
+    });
+    const withoutEmail = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      tags: ['lead'],
+    });
+    const otherWithEmail = await insertContact({
+      organizationId: organization.id,
+      instagramAccountId: account.id,
+      tags: ['other'],
+      email: 'blake@example.com',
+      email_collected_at: new Date(),
+    });
+    const filter: ContactFilterBody = {
+      tags: 'lead',
+      conditions: JSON.stringify({ op: 'and', items: [{ field: 'has_email', value: true }] }),
+    };
+
+    await runChain(firstPiece({ filter }));
+
+    expect((await readContactRow(withEmail.id))?.tags).toEqual(['lead', 'vip']);
+    expect((await readContactRow(withoutEmail.id))?.tags).toEqual(['lead']);
+    expect((await readContactRow(otherWithEmail.id))?.tags).toEqual(['other']);
+    expect(events).toHaveLength(1);
+  });
+
+  describe('a stored filter that no longer reads (CBC3)', () => {
+    const TOKEN = 'ccccccccdddddddd';
+
+    /** The running action row a piece of `filter` works (the flag on, so the piece reads its row). */
+    async function insertRunningAction(filter: Record<string, unknown>): Promise<void> {
+      env.RESUME_SWEEPS_ENABLED = true;
+      await getOperatorDatabase()
+        .insert(contact_bulk_actions)
+        .values({
+          organization_id: organization.id,
+          channel_account_id: account.channel_account_id,
+          token: TOKEN,
+          action: 'add_tag',
+          tag: 'vip',
+          selection: { contactPublicIds: null, filter: filter as ContactFilterBody },
+          actor_user_public_id: null,
+        });
+    }
+
+    async function readAction() {
+      const [row] = await getOperatorDatabase()
+        .select()
+        .from(contact_bulk_actions)
+        .where(eq(contact_bulk_actions.organization_id, organization.id));
+      return row;
+    }
+
+    it.each([
+      ['an unknown key', { tags: 'lead', no_such_filter: true }],
+      ['an unknown condition field', { conditions: '{"op":"and","items":[{"field":"nope"}]}' }],
+      ['a tree that is not JSON', { conditions: '{"op":' }],
+    ])('ends the row failed on %s and touches nobody', async (_label, filter) => {
+      const lead = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+        tags: ['lead'],
+      });
+      await insertRunningAction(filter);
+
+      const jobIds = await runChain(firstPiece({ bulkActionToken: TOKEN, filter }));
+
+      expect(jobIds).toEqual([]);
+      expect((await readContactRow(lead.id))?.tags).toEqual(['lead']);
+      expect(events).toEqual([]);
+      expect(await readAction()).toMatchObject({ status: 'failed', done_count: 0 });
+      expect((await readAction())?.finished_at).not.toBeNull();
+    });
+
+    it.each([
+      ['the flat automation_id', (automationId: string) => ({ automation_id: automationId })],
+      [
+        "the tree's automation",
+        (automationId: string) => ({
+          conditions: JSON.stringify({
+            op: 'and',
+            items: [{ field: 'automation', automation_id: automationId, state: 'ran' }],
+          }),
+        }),
+      ],
+    ])('ends the row failed when %s is gone, touching nobody', async (_label, filterOf) => {
+      const contact = await insertContact({
+        organizationId: organization.id,
+        instagramAccountId: account.id,
+      });
+      const filter = filterOf(generatePublicId('automation'));
+      await insertRunningAction(filter);
+
+      const jobIds = await runChain(firstPiece({ bulkActionToken: TOKEN, filter }));
+
+      expect(jobIds).toEqual([]);
+      expect((await readContactRow(contact.id))?.tags).toEqual([]);
+      expect(events).toEqual([]);
+      expect(await readAction()).toMatchObject({ status: 'failed', done_count: 0 });
+    });
   });
 });

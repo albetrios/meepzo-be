@@ -122,6 +122,8 @@
     "segmentConditionsTooMany": "A segment holds at most 20 conditions",
     "segmentAudienceSelection": "Send either segment_id or conditions, not both",
     "segmentConditionsForeignId": "An automation in the conditions is not one of this account's",
+    "conditionsNotJson": "The conditions are not valid JSON",
+    "conditionsTooLong": "The conditions are too long (at most 4,000 characters of JSON)",
     "segmentOfAnotherAccount": "This segment belongs to another account",
     "automationTriggerTypeGroup": "The way to start can only change within its group.",
     "automationStepsTooLarge": "The steps are too large (at most 64 KB).",
@@ -404,7 +406,8 @@
     "messages_missing": "Add at least one message.",
     "audience_missing": "Choose who gets it: a segment or conditions.",
     "file_not_usable": "This file is not uploaded or cannot be sent.",
-    "automation_deleted": "An automation in these conditions was deleted. Remove it or pick another."
+    "automation_deleted": "An automation in these conditions was deleted. Remove it or pick another.",
+    "conditions_invalid": "These conditions can no longer be read. Edit them or pick another segment."
   },
   "invalidEmailOrPassword": "Invalid email or password",
   "passwordAuthNotEnabled": "Password auth not enabled",

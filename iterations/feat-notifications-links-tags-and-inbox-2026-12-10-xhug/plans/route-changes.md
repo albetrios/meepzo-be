@@ -17,16 +17,16 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-1 | NEW | GET | `/l/{tracked_link_code}` (outside `/api/v1`, a registered contract exception — [L-D29](decisions.md)) | public, no sign-in, rate-limited per IP | redirect to the stored URL, record the click | `BRIEF.md:12`, `:73`, `:75` |
+| RC-1 | NEW | GET | `/l/{tracked_link_code}` (outside `/api/v1`, a registered contract exception — [L-D29](decisions.md)) | public, no sign-in; over 300 / min per IP redirects without recording, 429 past 3,000 / min | redirect (302) to the stored URL, record the click | `BRIEF.md:12`, `:73`, `:75` |
 
 ## Tags
 
 | # | Change | Method | Path | Access | Operation | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| RC-2 | CHANGED | GET | `/api/v1/app/contact-tags` | contact · read | list tags — adds `id`, `color` | `BRIEF.md:26` |
+| RC-2 | CHANGED | GET | `/api/v1/app/contact-tags` | contact · read | list tags — adds `id`, `name`, `color`, `updated_at`, `used_by` (`tag` kept as alias) | `BRIEF.md:26` |
 | RC-3 | NEW | PATCH | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update | rename and/or recolour; rename into an existing name merges (target keeps id + colour); warns when in use | `BRIEF.md:26`, `:85` |
 | RC-4 | NEW | POST | `/api/v1/app/contact-tags/merge` | contact · update | merge 2+ tags into one; warns when in use | `BRIEF.md:26` |
-| RC-5 | NEW | DELETE | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · delete | remove the tag from every contact; warns when in use | `BRIEF.md:26` |
+| RC-5 | NEW | DELETE | `/api/v1/app/contact-tags/{contact_tag_id}` | contact · update (CG10) | remove the tag from every contact; warns when in use | `BRIEF.md:26` |
 
 ## Inbox
 
@@ -55,7 +55,7 @@ Proposals — kickoff confirms each route when it builds it; the built truth is 
 
 | # | Route | What changes | Before | After | Why |
 | --- | --- | --- | --- | --- | --- |
-| RC-2 | `GET /api/v1/app/contact-tags` | output | `{ tag, contact_count }` per tag | adds `id`, `color` | L-D12 |
+| RC-2 | `GET /api/v1/app/contact-tags` | output | `{ tag, contact_count }` per tag | adds `id`, `name`, `color`, `updated_at`, `used_by`; `tag` kept | L-D12, CG8 |
 | RC-6 | `GET …/conversations/{instagram_conversation_id}/messages` | output | kind, text, attachments, status; a tap shows only its title | adds `content` for our sent messages and `tap_payload` for taps | `BRIEF.md:31`, `:35` |
 | RC-8–10 | segments | input | 21 → this branch's conditions | adds `clicked_link` (automation or broadcast + time window) | `BRIEF.md:21` |
 | RC-11 | contacts | output | no `counts` on this branch | `counts: { link_clicks }` | `BRIEF.md:21`, F10 |

@@ -6,16 +6,16 @@ Plain words only — kickoff names the pieces in `AS-BUILT.md`.
 
 | Change | Count |
 | --- | --- |
-| NEW | 3 |
-| CHANGED | 4 |
+| NEW | 2 |
+| CHANGED | 5 |
 | REMOVED | 0 |
 
 | # | Change | Background work | When it runs | What it touches | On failure | Who is told | Requirement | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WC-1 | CHANGED | compose and send a message (automation, broadcast, team reply) | at send, as today | outgoing message (`content`), tracked links (new rows, codes) — URLs rewritten when `LINK_REDIRECT_BASE_URL` is set | as today; a resend reuses the same tracked links (no doubles) | nobody | `integrations.link-rewrite`, `data.sent-content` | `BRIEF.md:18`, `:31` |
-| WC-2 | NEW | change a tag on contacts (rename, merge, delete) | right after the tag route answers | contacts' tags (a new `rename_tag` bulk action beside `remove_tag`, L-D25), tag counts (through the existing tag paths), the tag rows; no 100k cap (L-D27) | retried in pieces, resumes where it stopped; a repeat changes nothing twice | nobody (the screen shows progress like other bulk actions) | `background.tag-change-job` | `BRIEF.md:87` |
+| WC-2 | NEW | change a tag on contacts (rename, merge, delete) | right after the tag route answers | contacts' tags (a new `rename_tag` bulk action beside `remove_tag`, L-D25), tag counts (through the existing tag paths), the tag rows; no 100k cap (L-D27); rename / merge record **no** tag events so no `tag_added` automation starts (CG1), delete records `removed` events as today | retried in pieces, resumes where it stopped; a repeat changes nothing twice | nobody (the screen shows progress like other bulk actions) | `background.tag-change-job` | `BRIEF.md:87` |
 | WC-3 | NEW | backfill tag rows from the tags contacts hold today | once, at deploy | tag rows | safe to re-run | nobody | `data.contact-tag` | `BRIEF.md:26` |
-| WC-4 | NEW | delete old click rows | daily | link clicks older than 13 months (L-D29) | retried next day; safe to skip | nobody | `background.click-retention` | `BRIEF.md:72` |
+| WC-4 | CHANGED | drop old month partitions (existing partition upkeep — one new table row) | monthly, as today | link clicks older than 13 months (L-D29, TL9) | as today; safe to skip | nobody | `background.click-retention` | `BRIEF.md:72` |
 | WC-5 | CHANGED | send a notification | a notice is emitted, as today | no in-app rows for app kinds; email outbox only | as today; the outbox key keeps one email | the kind's recipients, by email | `notifications.no-in-app-rows`, `quality.no-double-email` | `BRIEF.md:37`, `:90` |
 | WC-6 | CHANGED | "new message in inbox" email | a DM arrives in the inbox | email outbox | as today | the kind's recipients — at most 1 email per conversation per 15 min | `notifications.inbox-email-throttle` | `BRIEF.md:92` |
 | WC-7 | CHANGED | retry failed messages (existing) | the owner asks — now also one team reply | the outgoing message | as today | nobody | `operations.team-reply-retry` | `BRIEF.md:34`, F5 |

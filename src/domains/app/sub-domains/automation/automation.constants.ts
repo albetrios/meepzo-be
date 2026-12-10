@@ -145,6 +145,9 @@ export const AUTOMATION_TARGET_SCOPES = [
   'next',
   'between',
   'from_post',
+  // feat-automation-messages AM9: Live comments — every Live, or the next Live (then locked to it).
+  'any_live',
+  'next_live',
 ] as const;
 
 /** One value of {@link AUTOMATION_TARGET_SCOPES}. */

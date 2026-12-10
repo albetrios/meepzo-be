@@ -405,16 +405,19 @@ function automationLiveChecks(table: AutomationTableColumns) {
         AND (${table.trigger_type} <> 'dm_keyword' OR ${table.keyword_match} = 'any' OR cardinality(${table.keywords}) >= 1)`,
       }),
     ),
+    // live_comment keeps accepting the previous release's `any` for one release (expand / contract,
+    // feat-automation-messages M-D24); the app writes only any_live / next_live.
     check(
       'chk_automations_live_target',
       liveRule({
         table,
-        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific') OR (${table.trigger_type} = 'story_reply' AND ${table.target_scope} = 'between'))
-        AND (${table.trigger_type} IN ('comment', 'story_reply', 'shared_post') OR ${table.target_scope} = 'any')
+        rule: sql`(${table.trigger_type} = 'comment' OR ${table.target_scope} IN ('any', 'specific') OR (${table.trigger_type} = 'story_reply' AND ${table.target_scope} = 'between') OR (${table.trigger_type} = 'live_comment' AND ${table.target_scope} IN ('any_live', 'next_live')))
+        AND (${table.trigger_type} IN ('comment', 'story_reply', 'shared_post') OR ${table.target_scope} = 'any' OR (${table.trigger_type} = 'live_comment' AND ${table.target_scope} IN ('any_live', 'next_live')))
+        AND (${table.target_scope} NOT IN ('any_live', 'next_live') OR ${table.trigger_type} = 'live_comment')
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} = 'story_reply' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL))
         AND (${table.target_scope} <> 'specific' OR ${table.trigger_type} <> 'story_reply' OR (${table.target_instagram_story_id} IS NOT NULL AND ${table.target_instagram_media_id} IS NULL))
-        AND (${table.target_scope} NOT IN ('any', 'between') OR (${table.target_instagram_media_id} IS NULL AND ${table.target_instagram_story_id} IS NULL))
-        AND (${table.target_scope} <> 'next' OR ${table.target_instagram_story_id} IS NULL)
+        AND (${table.target_scope} NOT IN ('any', 'between', 'any_live') OR (${table.target_instagram_media_id} IS NULL AND ${table.target_instagram_story_id} IS NULL))
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR ${table.target_instagram_story_id} IS NULL)
         AND (${table.target_scope} <> 'from_post' OR (${table.target_instagram_media_id} IS NOT NULL AND ${table.target_instagram_story_id} IS NULL AND ${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))`,
       }),
     ),
@@ -434,9 +437,9 @@ function automationLiveChecks(table: AutomationTableColumns) {
       'chk_automations_live_next_post',
       liveRule({
         table,
-        rule: sql`(${table.target_scope} = 'next') = (${table.next_post_status} IS NOT NULL)
-        AND (${table.target_scope} <> 'next' OR (${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))
-        AND (${table.target_scope} <> 'next' OR (${table.next_post_status} = 'linked') = (${table.target_instagram_media_id} IS NOT NULL))`,
+        rule: sql`(${table.target_scope} IN ('next', 'next_live')) = (${table.next_post_status} IS NOT NULL)
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR (${table.target_starts_at} IS NOT NULL AND ${table.target_ends_at} IS NULL))
+        AND (${table.target_scope} NOT IN ('next', 'next_live') OR (${table.next_post_status} = 'linked') = (${table.target_instagram_media_id} IS NOT NULL))`,
       }),
     ),
     check(

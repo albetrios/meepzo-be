@@ -97,6 +97,58 @@ describe('AutomationRepository and AutomationCountRepository (database)', () => 
     ).toBe('chk_automations_live_trigger_fields');
   });
 
+  it('keeps any_live and next_live to Live comments, with the next rules (feat-automation-messages AM9, M-D24)', async () => {
+    const live = { status: 'live', steps: completeAutomationSteps() } as const;
+    const liveComment = { ...live, trigger_type: 'live_comment' } as const;
+    expect(
+      await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'any_live' })),
+    ).toBeUndefined();
+    // The previous release's any stays accepted for one release (expand / contract).
+    expect(
+      await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'any' })),
+    ).toBeUndefined();
+    expect(await brokenConstraint(insertOwn({ ...live, target_scope: 'any_live' }))).toBe(
+      'chk_automations_live_target',
+    );
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'any_live',
+          target_instagram_media_id: '17900000000000001',
+        }),
+      ),
+    ).toBe('chk_automations_live_target');
+    expect(await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'specific' }))).toBe(
+      'chk_automations_live_target',
+    );
+    // next_live: waiting from go-live with no end; linked holds the locked Live's media id.
+    expect(await brokenConstraint(insertOwn({ ...liveComment, target_scope: 'next_live' }))).toBe(
+      'chk_automations_live_next_post',
+    );
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'next_live',
+          next_post_status: 'waiting',
+          target_starts_at: new Date(),
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      await brokenConstraint(
+        insertOwn({
+          ...liveComment,
+          target_scope: 'next_live',
+          next_post_status: 'linked',
+          next_post_linked_at: new Date(),
+          target_starts_at: new Date(),
+        }),
+      ),
+    ).toBe('chk_automations_live_next_post');
+  });
+
   it('keeps a ref code unique per account, drafts included (D43, AC-6.12)', async () => {
     await insertOwn({ trigger_type: 'ref_link', ref_code: 'spring' });
     expect(

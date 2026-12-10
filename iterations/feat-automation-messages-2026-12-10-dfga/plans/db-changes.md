@@ -51,6 +51,8 @@ erDiagram
   }
 ```
 
+**Built (R1):** migrations `20261210053855` + `20261210053856`; `live_comment` also keeps the previous release's `any` for one release ([M-D24](decisions.md), [AS-BUILT R1](../AS-BUILT.md)).
+
 ## Stage 2 — the run's drawn versions
 
 ### automation_run (`app.automation_runs`) — CHANGED
@@ -111,6 +113,8 @@ erDiagram
     choice reason "CHANGED: adds replied"
   }
 ```
+
+**Built (R1):** migration `20261210053857`; plus `20261210053858` — `app.automation_outcome_day_counts`' reason check takes `replied` too (the outcome counts mirror the message reasons) ([AS-BUILT R1](../AS-BUILT.md)).
 
 ## Context — unchanged tables this iteration reads
 

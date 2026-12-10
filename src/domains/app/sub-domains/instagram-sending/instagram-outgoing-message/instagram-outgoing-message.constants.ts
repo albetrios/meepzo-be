@@ -150,6 +150,8 @@ export const INSTAGRAM_MESSAGE_REASONS = [
   'unsent',
   // feat-never-silent RG1: Meta refused because another app or its Business Agent owns her chat.
   'conversation_owned_elsewhere',
+  // feat-automation-messages ASC1: a `no_reply` message she answered first — the run moves on.
+  'replied',
 ] as const;
 
 /** One value of {@link INSTAGRAM_MESSAGE_REASONS}. */

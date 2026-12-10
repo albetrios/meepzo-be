@@ -17,7 +17,7 @@ caller needs; **Idem** `req` = `X-Idempotency-Key` required; `*` = required. "Te
 
 | # | Sub-domain | Folder (`src/domains/app/sub-domains/…`) | Paths (`/app/…`) | Routes changed | Builds on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Automations | `automation/` (+ `automation/automation-run/` run engine and matcher — code only) | `automations` (+ `go-live`, `duplicate`) | 5 changed | channel accounts, Instagram media, uploads, A1, A2 | final (rev 1, confirmed 2026-12-10) |
+| 1 | Automations | `automation/` (+ `automation/automation-run/` run engine and matcher — code only) | `automations` (+ `go-live`, `duplicate`) | 5 changed | channel accounts, Instagram media, uploads, A1, A2 | final (rev 2, M-D24 2026-12-10 — database check only) |
 | 2 | Instagram sending (+ broadcasts' messages) | `instagram-sending/` (+ `instagram-outgoing-message/`; the broadcast routes change only through the shared message schema) | `broadcasts` (+ `send`) | 3 changed | 1 | final (rev 1, confirmed 2026-12-10) |
 
 Domain total: **0 new routes, 8 changed** (automations: create, change, list, read, go-live; broadcasts: create,
@@ -60,7 +60,7 @@ No new folder, table or file. `app.automations` stays in `automation/` (folder r
 
 ---
 
-## 1. Automations — final (rev 1, confirmed 2026-12-10) — nested sub-domain 1.A
+## 1. Automations — final (rev 2 — M-D24, 2026-12-10) — nested sub-domain 1.A
 
 Code: the **`automation` sub-domain folder** — `app/sub-domains/automation/` (the automation at the folder root), plus
 code-only changes in `automation/automation-run/` (the run engine's draw and hello wait, the Live matcher) and
@@ -151,7 +151,7 @@ Every route can answer the errors in 1.5; each route's own errors are in 1.A.9.
 
 | # | Change |
 | --- | --- |
-| AMC1 | One migration on `app.automations` (1.A.3): `chk_automations_target_scope` and `chk_automations_live_target` / the next-post rule widened for `any_live` / `next_live`; `UPDATE … SET target_scope = 'any_live' WHERE trigger_type = 'live_comment'` (incl. soft-deleted rows, so a restore stays valid) |
+| AMC1 | One migration on `app.automations` (1.A.3): `chk_automations_target_scope` and `chk_automations_live_target` / the next-post rule widened for `any_live` / `next_live`; `UPDATE … SET target_scope = 'any_live' WHERE trigger_type = 'live_comment'` (incl. soft-deleted rows, so a restore stays valid). Expand / contract (M-D24): the check still accepts `any` on `live_comment` (what the previous release writes); the app writes only `any_live` / `next_live` and reads `any` as `any_live`; a later migration tightens it |
 | AMC2 | Route text and OpenAPI copy (`en`, `es`) for routes 1–5; `docs/routes.txt` regenerated (no path change); the frontend route map at Close |
 | AMC3 | The untested lists (`instagram-sending.constants.ts`): `live_comment` leaves `APP_UNTESTED_META_TRIGGER_TYPES` (`mention` stays); a new feature `card_images` joins `APP_UNTESTED_META_FEATURES` (M-D11) |
 
@@ -159,11 +159,11 @@ Every route can answer the errors in 1.5; each route's own errors are in 1.A.9.
 
 | Nested sub-domain | Folder (`src/domains/app/sub-domains/automation/…`) | Tables | Routes | Status |
 | --- | --- | --- | --- | --- |
-| 1.A Automations | folder root (+ `automation-run/`) | `app.automations`, `app.automation_runs` | 1–5 | final (rev 1, confirmed 2026-12-10) |
+| 1.A Automations | folder root (+ `automation-run/`) | `app.automations`, `app.automation_runs` | 1–5 | final (rev 2 — M-D24) |
 
 ---
 
-### 1.A Automations — `automation/` (folder root) — final (rev 1, confirmed 2026-12-10)
+### 1.A Automations — `automation/` (folder root) — final (rev 2 — M-D24)
 
 #### 1.A.1 Decisions
 
@@ -189,7 +189,7 @@ None (M-D18).
 | Column | Type | Rule |
 | --- | --- | --- |
 | `steps` | `jsonb` (unchanged) | new keys validated by the DTO, not the database |
-| `target_scope` | `varchar(10)` (unchanged) | `chk_automations_target_scope` adds `any_live`, `next_live`; the live-target rule: `live_comment` uses only `any_live` / `next_live`, other triggers never; `next_live` follows the `next` rules (`next_post_status` set, `target_starts_at` = go-live, no story id; `linked` ⇔ media id) |
+| `target_scope` | `varchar(10)` (unchanged) | `chk_automations_target_scope` adds `any_live`, `next_live`; the live-target rule: `live_comment` uses `any_live` / `next_live` (and, for this release only, the previous release's `any` — M-D24), other triggers never `any_live` / `next_live`; `next_live` follows the `next` rules (`next_post_status` set, `target_starts_at` = go-live, no story id; `linked` ⇔ media id) |
 
 Migration: the checks dropped and re-added `NOT VALID`, the `UPDATE` of `live_comment` rows to `any_live`, then
 `VALIDATE CONSTRAINT`. The partial index on `next_post_status = 'waiting'` (live, not deleted) already covers the
